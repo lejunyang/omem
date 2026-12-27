@@ -12,6 +12,7 @@ import { dropLocalMockSet, useLocalMockSet } from "./mock-local-set.ts";
 export interface BodyScenarioResult {
   beforeClones: number;
   afterStopClones: number;
+  keptLateHar: boolean;
   json: RecordedRequest;
   xhr: RecordedRequest;
   sse: RecordedRequest;
@@ -119,6 +120,13 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     await functions(page, "fetch", "/stopped");
     const afterStopClones = await page.evaluate(before => (window as unknown as TestPage).cloneCount - before, clones);
     await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:resume" }));
+    // DevTools 读完旧请求的响应体时可能已经接着录了。模拟这条迟到的 HAR 消息，检查真实后台与 IndexedDB。
+    await ext.evaluate(async ({ id, origin }) => {
+      const { session } = await chrome.runtime.sendMessage({ type: "omem-record:state" });
+      await chrome.runtime.sendMessage({ type: "omem-record:har", tabId: id, entries: [
+        { id: "dt-late", at: session.bodyStartedAt - 1, method: "GET", url: origin + "/stopped", type: "Fetch", source: "devtools", responseBody: "{}" }
+      ] });
+    }, { id: tabId, origin });
     await functions(page, "fetch", "/resume");
     const resumeBody = (await waitBody("/resume")).responseBody!;
 
@@ -181,7 +189,7 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     const [session] = await readStore(ext, "session") as RecordingSession[];
     const all = await getRequests();
     const status = await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-net:get-cdp-status" }));
-    const result: BodyScenarioResult = { beforeClones, afterStopClones, json, xhr, sse, large: big, originalLargeLength, bodies: session.bodies ?? 0, requests: all.length,
+    const result: BodyScenarioResult = { beforeClones, afterStopClones, keptLateHar: all.some(r => r.url === origin + "/stopped"), json, xhr, sse, large: big, originalLargeLength, bodies: session.bodies ?? 0, requests: all.length,
       mockedFetch, mockedXhr, mocked, navigationBody, navigationBootstrapBody, navigationBootstrapXhrBody, childBootstrapBody, childBootstrapXhrBody, childBody, resumeBody, workerBody, workerRestarted, attachedTabs: status.attachedTabs.length, ...initiators };
     if (process.env.OMEM_ARTIFACTS) {
       const directory = join(process.env.OMEM_ARTIFACTS, "T2");

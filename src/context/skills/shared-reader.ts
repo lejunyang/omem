@@ -1,9 +1,34 @@
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
-import { accessibleSpaces } from "../../core/users.ts";
+import { accessibleSpaces, OWNER, scopeFor } from "../../core/users.ts";
+import { readersFor } from "../../kernel/identity/run-subjects.ts";
+import type { ToolContext } from "../../kernel/tools/context.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { listSkillFiles, readSkill, readSkillFile, skillsOutsideScope, type Skill } from "../../kernel/agent/prompt/specs.ts";
 import { loadSkillGroups, skillEnabled } from "./skill-groups.ts";
+
+export async function hiddenSkills(ctx: ToolContext) {
+  // A skill mounted on a space is read where that space is: a run on a borrowed device or handed out keeps to
+  // its own scope, a member's run to the spaces they can read without a profile widening their account. The owner's
+  // own runs read them all.
+  const [caller, member] = readersFor(ctx);
+  const user = member ?? caller;
+  const outside = ctx.boardAccess && !member ? await skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)
+    : user !== OWNER ? await skillsOutsideScope(ctx.app, undefined, await scopeFor(ctx.app, user, ctx.spaces)) : undefined;
+  // An evaluation arm whose configuration runs without some skills.
+  const off = ctx.view?.hideSkills;
+  return off?.length ? new Set([...(outside ?? []), ...off]) : outside;
+}
+
+/** A rule working for another person may only update their common team skills, including group-wide edits. */
+export async function checkSharedSkillChanges(ctx: ToolContext, names: string[], groups: string[] = []) {
+  if (readersFor(ctx).length < 2) return;
+  const hidden = await hiddenSkills(ctx);
+  if (!hidden?.size) return;
+  const affected = groups.length ? loadSkillGroups(ctx.app).skills : undefined;
+  if (names.some(name => hidden.has(name)) || (affected && [...hidden].some(name => groups.includes(affected[name]?.group ?? ""))))
+    throw new HttpError(403, "这批改动包含双方不能一起访问的技能，请只改双方都能访问的技能");
+}
 
 const missing = () => new HttpError(404, "没有这个共享技能或参考文件");
 

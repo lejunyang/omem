@@ -31,13 +31,20 @@ export class WebError extends HttpError {
   }
 }
 
+const networkFailure = () => new WebError(502, "网络连接失败或请求超时", true);
+
+/** Cancelling a failed stream rejects with the transport error. Keep the original HTTP status. */
+async function discardBody(body: { cancel(): Promise<void> } | null) {
+  try { await body?.cancel(); } catch { /* The stream is already closed or errored. */ }
+}
+
 /** Never include remote response bodies or fetch error messages: they can echo credentials. */
 export async function webFetch(url: string, init: RequestInit = {}) {
   let r: Response;
   try { r = await fetcher(url, { ...init, signal: init.signal ?? AbortSignal.timeout(30_000) }); }
-  catch { throw new WebError(502, "网络连接失败或请求超时", true); }
+  catch { throw networkFailure(); }
   if (!r.ok && !(init.redirect === "manual" && r.status >= 300 && r.status < 400)) {
-    await r.body?.cancel();
+    await discardBody(r.body);
     throw new WebError(502, `提供方返回 HTTP ${r.status}`, r.status === 402 || r.status === 429 || r.status >= 500);
   }
   return r;
@@ -66,7 +73,7 @@ export async function publicFetch(raw: string, init: RequestInit = {}) {
     const r = await webFetch(url, { ...init, redirect: "manual" });
     const next = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
     if (!next) return r;
-    await r.body?.cancel();
+    await discardBody(r.body);
     url = new URL(next, url).toString();
   }
   throw new WebError(502, "重定向次数过多");
@@ -75,7 +82,8 @@ export async function publicFetch(raw: string, init: RequestInit = {}) {
 export async function webJson<T>(url: string, keyHeaders: Record<string, string>, body?: unknown): Promise<T> {
   const r = await webFetch(url, { headers: { "content-type": "application/json", ...keyHeaders },
     ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
-  try { return JSON.parse((await boundedText(r)).text) as T; }
+  const { text } = await boundedText(r);
+  try { return JSON.parse(text) as T; }
   catch { throw new WebError(502, "提供方返回的不是 JSON", true); }
 }
 
@@ -92,6 +100,7 @@ export async function boundedText(r: Response, maxBytes = 2_000_000) {
       chunks.push(next.value.subarray(0, maxBytes - size));
       size += next.value.length;
     }
-  } finally { await reader.cancel(); }
+  } catch { throw networkFailure(); }
+  finally { await discardBody(reader); }
   return { text: Buffer.concat(chunks).toString("utf8"), truncated: size >= maxBytes };
 }

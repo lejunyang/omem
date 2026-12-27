@@ -2,9 +2,10 @@ import { dbBackend, dbTurn, stopDbThreads, dbEvent } from "../../core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
 import { relayOnly } from "../../kernel/base/node-mode.ts";
 import { stopScheduler } from "../../kernel/runs/scheduler.ts";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Command } from "commander";
+import { type Command, InvalidArgumentError } from "commander";
+import { tail } from "../../kernel/peers/maintenance.ts";
 import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
@@ -93,16 +94,20 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
   program
     .command("service [action]")
     .description("后台常驻服务（自带 PM2，崩溃自动重启、日志轮换）：start | stop | restart | status | logs | enable | disable（开机自启）")
-    .option("-n, --lines <n>", "logs：显示最近多少行", (v) => Number(v), 80)
+    .option("-n, --lines <n>", "logs 显示每个日志文件的最后几行", (v) => {
+      const n = Number(v);
+      if (!Number.isSafeInteger(n) || n < 1) throw new InvalidArgumentError("行数须为正整数");
+      return n;
+    }, 80)
     .action(async (action: string | undefined, o) => {
-      const { manageService, formatService } = await import("../../core/service.ts");
+      const { manageService, formatService, serviceLogs } = await import("../../core/service.ts");
       const a = action ?? "status";
       if (a === "logs") {
-        const s = await manageService(home(), "status");
-        for (const f of s.logs) {
+        const { out, err } = serviceLogs(home());
+        for (const f of [out, err]) {
           if (!existsSync(f)) continue;
           console.log(`\x1b[2m==> ${f}\x1b[0m`);
-          console.log(readFileSync(f, "utf8").split("\n").slice(-o.lines).join("\n"));
+          console.log(tail(f, o.lines, Infinity));
         }
         return;
       }

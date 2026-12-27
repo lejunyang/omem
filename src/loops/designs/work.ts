@@ -1,5 +1,5 @@
 import { seqFind } from "../../core/seq.ts";
-import type { App } from "../../core/app.ts";
+import type { App, AppEvent } from "../../core/app.ts";
 import { one, run, dbTurn, dbAfter } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
@@ -86,17 +86,28 @@ export async function designStage(app: App, o: {
   const { runDesigner } = await import("./designer.ts");
   const before = d.revision;
   let res: Awaited<ReturnType<typeof runDesigner>> | null = null;
+  let failure: string | undefined;
   try {
     res = await runDesigner(app, { design: d, run: root, task: o.task, cwd: o.cwd, spaces: o.spaces, signal: o.signal, event: o.event, resumeSessionId: resume });
   } catch (e) {
     if (o.signal.aborted) throw e;
-    o.event("status", { phase: "design", text: `写方案没能完成（${truncate((e as Error).message, 200)}）` });
+    failure = truncate((e as Error).message, 200);
   }
   if (res?.sessionId) await setRunOutput(app, root.id, { designSession: res.sessionId });
-  if (res?.design) {
-    await confirm(app, root, res.design);
+  // submit_design persists the version before the agent's final reply. A person may already
+  // have decided on the web while this run was still running, so no requeue took place.
+  const saved = res ? res.design : await getDesign(app, d.id);
+  if (saved && saved.revision > before && saved.runId === root.id) {
+    if (failure) o.event("status", { phase: "design", text: `写方案的会话中断，已收到第 ${saved.revision} 版` });
+    if (saved.status === "approved") {
+      await setRunOutput(app, root.id, { reviewStage: null });
+      return { wait: false, design: saved };
+    }
+    if (saved.status === "drafting") return designStage(app, o);
+    await confirm(app, root, saved);
     return { wait: true };
   }
+  if (failure) o.event("status", { phase: "design", text: `写方案没能完成（${failure}）` });
   if (before) {
     // A rewrite that came to nothing: the last version is still there to confirm.
     await setDesignStatus(app, d.id, "review");
@@ -189,8 +200,9 @@ export function tasksOf(d: Design, decisionId: string, tasks: CodeTask[]): CodeT
  * field of its own). Once: an open card or a turn already queued is kept.
  */
 async function confirm(app: App, root: Run, d: Design, note = "") {
-  const chain = ((await getRun(app, root.id)).output.codeChain as CodeChain | undefined) ?? null;
-  const prev = (await getRun(app, root.id)).output.designWait as DesignWait | undefined;
+  const current = await getRun(app, root.id);
+  const chain = (current.output.codeChain as CodeChain | undefined) ?? null;
+  const prev = current.output.designWait as DesignWait | undefined;
   const toAssistant = designSettings(app).confirm === "assistant" && !designCounts(d.body).questions && !!chain;
   let wait: DesignWait;
   if (toAssistant) {
@@ -202,6 +214,26 @@ async function confirm(app: App, root: Run, d: Design, note = "") {
     wait = { designId: d.id, by: "owner", askId, at: now() };
   }
   await setRunOutput(app, root.id, { designWait: wait, verdict: "awaiting-design", reviewStage: null });
+  if (current.status === "running") checkDecisionAtFinish(app, root.id, d.id);
+}
+
+/** An answer can arrive before the card id is saved or before the worker marks this round done.
+ * Re-read the decision once the worker has finished. Cancellation and failure stay terminal. */
+function checkDecisionAtFinish(app: App, runId: string, designId: string) {
+  const finished = (event: AppEvent) => {
+    if (event.type !== "run" || event.runId !== runId || event.status === "running") return;
+    app.events.off("event", finished);
+    if (event.status !== "done") return;
+    // Let the worker release this run before giving the same id back to the queue.
+    setImmediate(() => void dbAfter(async () => {
+      if (!app.db.isOpen) return;
+      const design = await findDesign(app, designId);
+      if (design?.workId !== runId || design.status === "review") return;
+      const decision = (await designFeedback(app, designId)).at(-1);
+      if (decision) await resumeDecided(app, design, decision);
+    }).catch((e) => console.warn(`[omem] 交办 ${runId} 结束时核对方案决定失败：${(e as Error).message}`)));
+  };
+  app.events.on("event", finished);
 }
 
 async function askOwner(app: App, root: Run, d: Design, chain: CodeChain | null, note: string): Promise<Ask> {
@@ -320,7 +352,7 @@ registerAskHandler("design-confirm", async (app: App, ask: Ask, ctx) => {
  * Confirmed or sent back from anywhere: the card still out closes, and the first round, which ended
  * waiting, is queued again — it codes from the approved design, or rewrites it by what was said.
  */
-onDesignDecided(async (app, design, d) => {
+async function resumeDecided(app: App, design: Design, d: { action: DesignAction; by: string }) {
   if (design.origin !== "own" || !design.workId) return;
   const root = await one<{ id: string }>(app.db, "select id from runs where id = ? and kind = 'code'", design.workId);
   if (!root) return;
@@ -332,7 +364,8 @@ onDesignDecided(async (app, design, d) => {
   // Discarded while it waited: confirmed for the record, nothing to code.
   if (r.status !== "done" || r.output.verdict !== "awaiting-design" || r.output.discardedAt || r.output.appliedAt) return;
   await requeueRun(app, r.id, { verdict: null, designWait: null, reviewStage: null });
-});
+}
+onDesignDecided(resumeDecided);
 
 /**
  * The owner said to code without waiting for the design (continue_code_run while it waits): the card

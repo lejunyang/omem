@@ -44,7 +44,7 @@ export type StreamSpec = z.infer<typeof streamSchema>;
 
 type Running = { proc: ChildProcess; port: number; token: string; startedAt: string; lastUsed: number; streams: number; idleMs: number; pidFile: string };
 const running = new Map<string, Running>();
-const starting = new Map<string, Promise<Running>>();
+const starting = new Map<string, { ready: Promise<Running>; cancel(): void }>();
 const logs = new Map<string, string[]>();
 const key = (plugin: string, name: string) => `${plugin}/${name}`;
 
@@ -87,16 +87,23 @@ function startReaper() {
   }, 30_000);
   reaper.unref();
   process.on("exit", () => {
-    for (const k of [...running.keys()]) stop(k);
+    for (const k of [...running.keys(), ...starting.keys()]) stop(k);
   });
 }
 
 function stop(k: string, why?: string) {
+  const pending = starting.get(k);
   const r = running.get(k);
-  if (!r) return false;
-  running.delete(k);
-  if (r.proc.exitCode === null && r.proc.pid) killPid(r.proc.pid);
-  rmSync(r.pidFile, { force: true });
+  if (!r && !pending) return false;
+  if (pending) {
+    starting.delete(k);
+    pending.cancel();
+  }
+  if (r) {
+    running.delete(k);
+    if (r.proc.exitCode === null && !r.proc.signalCode && r.proc.pid) killPid(r.proc.pid);
+    rmSync(r.pidFile, { force: true });
+  }
   if (why) remember(k, why);
   return true;
 }
@@ -111,9 +118,12 @@ export function ensureService(app: App, plugin: { id: string; dir: string }, spe
   }
   let p = starting.get(k);
   if (!p) {
-    p = (async () => {
+    // 旧请求可能还在等端口或启动探测。停止后要立刻让出名字，不能清掉下一次启动的记录。
+    const controller = new AbortController(), { signal } = controller;
+    const ready: Promise<Running> = (async () => {
       startReaper();
       const port = await freePort();
+      signal.throwIfAborted();
       const token = randomBytes(24).toString("hex");
       const data = join(app.home, "plugin-data", plugin.id);
       mkdirSync(data, { recursive: true });
@@ -134,29 +144,40 @@ export function ensureService(app: App, plugin: { id: string; dir: string }, spe
         if (running.get(k)?.proc === child) running.delete(k);
         remember(k, `进程结束（${code ?? "信号"}）`);
       });
-      if (child.pid) writeFileSync(pidFile, String(child.pid));
-      remember(k, `启动：${spec.command} ${spec.args.join(" ")}（端口 ${port}）`);
-      for (let i = 0; i < spec.startTimeoutSeconds * 5; i++) {
-        if (failed || child.exitCode !== null || child.signalCode) break;
-        if (await reachable(port)) {
-          const r: Running = { proc: child, port, token, startedAt: new Date().toISOString(), lastUsed: Date.now(), streams: 0, idleMs: spec.idleMinutes * 60_000, pidFile };
-          running.set(k, r);
-          return r;
+      const cleanup = () => {
+        if (child.exitCode === null && !child.signalCode && child.pid) killPid(child.pid);
+        rmSync(pidFile, { force: true });
+      };
+      signal.addEventListener("abort", cleanup, { once: true });
+      try {
+        if (child.pid) writeFileSync(pidFile, String(child.pid));
+        remember(k, `启动：${spec.command} ${spec.args.join(" ")}（端口 ${port}）`);
+        for (let i = 0; i < spec.startTimeoutSeconds * 5; i++) {
+          signal.throwIfAborted();
+          if (failed || child.exitCode !== null || child.signalCode) break;
+          if (await reachable(port)) {
+            signal.throwIfAborted();
+            const r: Running = { proc: child, port, token, startedAt: new Date().toISOString(), lastUsed: Date.now(), streams: 0, idleMs: spec.idleMinutes * 60_000, pidFile };
+            running.set(k, r);
+            return r;
+          }
+          await new Promise((ok) => setTimeout(ok, 200));
         }
-        await new Promise((ok) => setTimeout(ok, 200));
-      }
-      if (child.exitCode === null && child.pid) killPid(child.pid);
-      rmSync(pidFile, { force: true });
-      throw new HttpError(503, `插件 ${plugin.id} 的服务 ${spec.name} 没能启动：${(logs.get(k) ?? []).slice(-6).join("\n") || "没有输出"}`);
-    })().finally(() => starting.delete(k));
+        throw new HttpError(503, `插件 ${plugin.id} 的服务 ${spec.name} 没能启动：${(logs.get(k) ?? []).slice(-6).join("\n") || "没有输出"}`);
+      } catch (error) {
+        if (!signal.aborted) cleanup();
+        throw error;
+      } finally { signal.removeEventListener("abort", cleanup); }
+    })().finally(() => { if (starting.get(k)?.ready === ready) starting.delete(k); });
+    p = { ready, cancel: () => controller.abort(new HttpError(503, `插件 ${plugin.id} 的服务 ${spec.name} 已停止`)) };
     starting.set(k, p);
   }
-  return p.then((r) => ({ port: r.port, token: r.token }));
+  return p.ready.then((r) => ({ port: r.port, token: r.token }));
 }
 
 export const stopService = (plugin: string, name: string) => stop(key(plugin, name), "已停止");
 export function stopPluginServices(plugin: string) {
-  for (const k of [...running.keys()]) if (k.startsWith(`${plugin}/`)) stop(k, "已停止");
+  for (const k of [...running.keys(), ...starting.keys()]) if (k.startsWith(`${plugin}/`)) stop(k, "已停止");
 }
 
 /** A stream opened or closed: open streams keep the service from being stopped as idle. */

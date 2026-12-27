@@ -5,7 +5,11 @@ import { HttpError, newId, now } from "../../../../core/util.ts";
 import { canWrite } from "../../../../core/users.ts";
 import { overrideFeatures } from "../../../identity/features.ts";
 import { loginProvider } from "../../../identity/connections/providers.ts";
-import { markShareable } from "../../../identity/connections/shareable-providers.ts";
+import { isShareable, markShareable } from "../../../identity/connections/shareable-providers.ts";
+import { callConnection, noteSharedUse } from "../../../identity/connections/connection-sharing.ts";
+import { listConnections } from "../../../identity/vault.ts";
+import { secretRevision } from "../../../base/secret-revision.ts";
+import type { ToolContext } from "../../../tools/context.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
 import { deleteSource, findSourceByUri } from "../../../../context/sources/store.ts";
 import { materialIntake } from "../../../identity/capture/arriving.ts";
@@ -52,6 +56,24 @@ const label = (provider: string) => loginProvider(provider)?.label ?? provider;
 export const platformName = (provider: string) => provider.replace(/^connect-/, "");
 export const sourceUri = (provider: string, kind: string, id: string) => `${platformName(provider)}:${kind}/${id}`;
 
+/** 一次工具调用里问到第二个平台才读连接列表。只排除没连过又不能共享的平台，具体用谁的登录仍逐次核对。 */
+export function toolConnections(call: ToolContext, acting: ToolContext) {
+  const { app, userId } = acting;
+  let first: string | undefined;
+  let mine: { revision: number; providers: Promise<Set<string>> } | undefined;
+  return async (provider: string) => {
+    first ??= provider;
+    if (first !== provider && !isShareable(provider)) {
+      const revision = secretRevision(app.home);
+      if (mine?.revision !== revision) {
+        mine = { revision, providers: listConnections(app, userId).then(rows => new Set(rows.map(c => c.provider))) };
+      }
+      if (!(await mine.providers).has(provider)) return null;
+    }
+    return callConnection(app, acting, provider, use => noteSharedUse(call, use));
+  };
+}
+
 /** Keep what a reader gave as a source in a space this person may write. */
 export async function savePlatformDoc(app: App, input: { userId: string; spaceId: string; provider: string; kind: string; id: string; doc: PlatformDoc }) {
   if (!await canWrite(app, input.userId, input.spaceId)) throw new HttpError(403, `无权写空间 ${input.spaceId}`);
@@ -83,7 +105,11 @@ export async function addWatch(app: App, userId: string, input: { provider: stri
   await run(
     app.db,
     `insert into platform_watches(id,user_id,provider,kind,target,title,space_id,created_at) values(?,?,?,?,?,?,?,?)
-     on conflict(user_id, provider, kind, target) do update set title = excluded.title, space_id = excluded.space_id`,
+     on conflict(user_id, provider, kind, target) do update set title = excluded.title,
+       cursor = case when platform_watches.space_id = excluded.space_id then platform_watches.cursor end,
+       last_run_at = case when platform_watches.space_id = excluded.space_id then platform_watches.last_run_at end,
+       last_error = case when platform_watches.space_id = excluded.space_id then platform_watches.last_error end,
+       space_id = excluded.space_id`,
     id, userId, input.provider, input.kind, target, (input.title ?? "").slice(0, 200), input.spaceId, now(),
   );
   return toWatch((await one<Row>(app.db, "select * from platform_watches where user_id = ? and provider = ? and kind = ? and target = ?", userId, input.provider, input.kind, target))!);
@@ -94,6 +120,7 @@ export const removeWatch = async (app: App, userId: string, id: string) => (awai
 
 /** At most this many things read for one watch in one pass; the rest next time (the cursor waits). */
 const PER_PASS = 50;
+class WatchChanged extends Error {}
 type SyncReport = { watches: number; saved: number; failed: number };
 let syncing: Promise<SyncReport> | null = null;
 
@@ -113,11 +140,13 @@ export function syncWatches(app: App, opts: { id?: string; force?: boolean } = {
       if (!opts.force && !opts.id && r.last_run_at && Date.now() - Date.parse(r.last_run_at) < every) continue;
       report.watches++;
       try {
-        report.saved += await syncOne(app, r);
-        await run(app.db, "update platform_watches set last_run_at = ?, last_error = null where id = ?", now(), r.id);
+        const { saved, cursor } = await syncOne(app, r);
+        report.saved += saved;
+        await run(app.db, "update platform_watches set cursor = ?, last_run_at = ?, last_error = null where id = ? and space_id = ?", cursor, now(), r.id, r.space_id);
       } catch (e) {
-        report.failed++;
-        await run(app.db, "update platform_watches set last_run_at = ?, last_error = ? where id = ?", now(), String((e as Error).message).slice(0, 500), r.id);
+        if (e instanceof WatchChanged) continue;
+        const result = await run(app.db, "update platform_watches set last_run_at = ?, last_error = ? where id = ? and space_id = ?", now(), String((e as Error).message).slice(0, 500), r.id, r.space_id);
+        if (result.changes) report.failed++;
       }
     }
     return report;
@@ -129,7 +158,46 @@ export function syncWatches(app: App, opts: { id?: string; force?: boolean } = {
   return p;
 }
 
+type Changes = Awaited<ReturnType<NonNullable<PlatformReader["changes"]>>>;
+type PartialGroup = { from: string | null; at: string; seen: string[] };
+const PARTIAL = "omem:watch:partial:";
+const itemKey = (it: Changes["items"][number]) => `${it.kind}/${it.id}`;
+
+/** 同一更新时间可能有多项。分批读到一半时只给读取器上一个完整的游标，宿主按种类和 id 跳过已读项。 */
+function partialGroup(cursor: string | null): PartialGroup | null {
+  if (!cursor?.startsWith(PARTIAL)) return null;
+  try {
+    const value = JSON.parse(cursor.slice(PARTIAL.length));
+    if ((value.from === null || typeof value.from === "string") && typeof value.at === "string" && Array.isArray(value.seen))
+      return value;
+  } catch { /* 插件自己的游标仍按原样传回 */ }
+  return null;
+}
+
+function nextBatch(changes: Changes, from: string | null, partial: PartialGroup | null) {
+  const seen = new Set(partial?.seen);
+  const items = partial ? changes.items.filter(it => it.cursor !== partial.at || !seen.has(itemKey(it))) : changes.items;
+  const cut = items.length > PER_PASS ? items.slice(0, PER_PASS).findLastIndex(it => it.cursor) : -1;
+  if (cut < 0) return { batch: items, cursor: changes.cursor };
+  const batch = items.slice(0, cut + 1), at = items[cut].cursor!;
+  if (items[cut + 1].cursor !== at) return { batch, cursor: at };
+  const before = batch.findLast(it => it.cursor && it.cursor !== at)?.cursor ?? from;
+  if (partial?.at !== at) seen.clear();
+  for (const it of batch) if (it.cursor === at) seen.add(itemKey(it));
+  return { batch, cursor: PARTIAL + JSON.stringify({ from: before, at, seen: [...seen] } satisfies PartialGroup) };
+}
+
 async function syncOne(app: App, w: Row) {
+  // 等平台返回期间，用户可能取消订阅或改了目标空间。旧请求不能再收、删材料或写进度。
+  const checkWatch = async () => {
+    if (!await one(app.db, "select 1 from platform_watches where id = ? and space_id = ?", w.id, w.space_id))
+      throw new WatchChanged();
+  };
+  const checkSpace = async () => {
+    await checkWatch();
+    if (!await canWrite(app, w.user_id, w.space_id)) throw new HttpError(403, `无权写空间 ${w.space_id}`);
+  };
+  await checkSpace();
   const c = await pluginConnection(app, w.user_id, w.provider);
   if (!c) throw new Error(`没有可用的${label(w.provider)}连接（没连接或要重新授权）`);
   const reader = readerOf(w.provider, w.kind);
@@ -137,6 +205,7 @@ async function syncOne(app: App, w: Row) {
     const r = readerOf(w.provider, kind);
     if (!r.read) return 0;
     const doc = await r.read(c, id);
+    await checkWatch();
     if (!doc?.text.trim()) return 0;
     const saved = await savePlatformDoc(app, { userId: w.user_id, spaceId: w.space_id, provider: w.provider, kind, id: doc.id ?? id, doc }).catch((e) => { if (e instanceof LeftOut) return null; throw e; });
     return saved?.changed ? 1 : 0;
@@ -147,6 +216,7 @@ async function syncOne(app: App, w: Row) {
     for (const g of gone ?? []) {
       const s = await findSourceByUri(app, w.space_id, sourceUri(w.provider, g.kind, g.id));
       if (s && !s.deletedAt) {
+        await checkSpace();
         await deleteSource(app, s.id);
         n++;
       }
@@ -158,18 +228,19 @@ async function syncOne(app: App, w: Row) {
     const r = readerOf(w.provider, kind);
     if (!r.changes) return read(kind, id);
     const inner = await r.changes(c, id, null);
+    await checkWatch();
     let n = 0;
     for (const it of inner.items) n += await read(it.kind, it.id);
     return n + await bury(inner.gone);
   };
-  if (!reader.changes) return read(w.kind, w.target);
-  const { items, cursor, gone } = await reader.changes(c, w.target, w.cursor);
-  // More than one pass holds: stop at an item that says where it is, and go on from there next time.
-  const cut = items.length > PER_PASS ? items.slice(0, PER_PASS).findLastIndex((it) => it.cursor) : -1;
-  const batch = cut >= 0 ? items.slice(0, cut + 1) : items;
+  if (!reader.changes) return { saved: await read(w.kind, w.target), cursor: w.cursor };
+  const partial = partialGroup(w.cursor);
+  const from = partial ? partial.from : w.cursor;
+  const changes = await reader.changes(c, w.target, from);
+  await checkWatch();
+  const { batch, cursor } = nextBatch(changes, from, partial);
   let saved = 0;
   for (const it of batch) saved += await keep(it.kind, it.id);
-  saved += await bury(gone);
-  await run(app.db, "update platform_watches set cursor = ? where id = ?", cut >= 0 ? items[cut].cursor! : cursor, w.id);
-  return saved;
+  saved += await bury(changes.gone);
+  return { saved, cursor };
 }

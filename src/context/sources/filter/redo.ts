@@ -2,7 +2,7 @@ import { seqEvery, seqFilter, seqMap, seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv, tx, dbStart } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
-import { HttpError, json, now } from "../../../core/util.ts";
+import { HttpError, json, now, sameJson } from "../../../core/util.ts";
 import { notify, notifyHost } from "../../../kernel/asks/notify.ts";
 import { channelMaterialsOf, type LineCover } from "../../../kernel/channels/material-points.ts";
 import { doubted, HEARD, settled, waiting, type Waiting } from "../../../kernel/identity/capture/checks.ts";
@@ -36,9 +36,9 @@ const LEFT_OUT = "［这条没有收下］";
 
 /** `lines`: of a chat, only these messages. */
 export async function again(app: App, id: string, messages?: ReadonlySet<string>): Promise<Again> {
-  const s = await getSource(app, id), before = `${s.hash} ${JSON.stringify(s.meta)}`;
+  const s = await getSource(app, id);
   if (s.deletedAt) return "same";
-  if (await copyOf(app, id)) { await catchUp(app, id, true); return changed(app, id, before); }
+  if (await copyOf(app, id)) { await catchUp(app, id, true); return changes(s, await getSource(app, id)).result; }
   const lost = messages ? false : await original(app, s);
   const fresh = await getSource(app, id), userId = await personalSpaceOwner(app, fresh.spaceId);
   if (fresh.kind === "chat") await lookAgain(app, fresh, userId, messages);
@@ -56,14 +56,17 @@ export async function again(app: App, id: string, messages?: ReadonlySet<string>
     if (typeof meant === "string") await asMeant(app, id, userId!, meant);
   }
   for (const c of await all<{ id: string }>(app.db, "select source_id id from source_routes where copy_of = ?", id)) await catchUp(app, c.id, true);
-  const result = await changed(app, id, before);
-  // What it said before a plugin covered some of it is not kept either.
-  if (result === "changed") await forgetVersions(app, id);
+  const { result, forget } = changes(s, await getSource(app, id));
+  if (forget) await forgetVersions(app, id);
   return lost ? "lost" : result;
 }
-async function changed(app: App, id: string, before: string): Promise<Again> {
-  const s = await getSource(app, id);
-  return before === `${s.hash} ${JSON.stringify(s.meta)}` ? "same" : "changed";
+
+/** A change of labels alone is reported too. Keep the old texts unless something else changed. */
+function changes(before: Source, after: Source): { result: "same" | "changed"; forget: boolean } {
+  const { labels: oldLabels, ...was } = before.meta;
+  const { labels, ...current } = after.meta;
+  const forget = before.hash !== after.hash || !sameJson(was, current);
+  return { result: forget || !sameJson(oldLabels, labels) ? "changed" : "same", forget };
 }
 
 /** Kept 仅私下 because they did not want to wait: once looked at, it goes where they meant it to. */

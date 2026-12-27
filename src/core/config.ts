@@ -1,6 +1,7 @@
 import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { acpCatalog, catalogProfile, referencedPluginProfiles, upgradeProfileArgs } from "../kernel/agent/backends/catalog.ts";
 import { omemHome } from "./home.ts";
@@ -164,15 +165,11 @@ export function readConfigDocument(home: string): Record<string, unknown> {
   return configObject(configBytes(configPath(home)));
 }
 
-/** The file a save goes to: the target of config.json when it is a symlink, so the atomic rename replaces what it points at. */
-async function withConfigWriter<T>(home: string, write: (path: string) => T | Promise<T>): Promise<T> {
+/** Resolve the existing symlink before the atomic rename so the link itself survives the save. */
+function writeConfigDocument(home: string, before: string | undefined, document: Record<string, unknown>) {
   mkdirSync(home, { recursive: true });
   const logical = configPath(realpathSync(home));
-  return await write(existsSync(logical) ? realpathSync(logical) : logical);
-}
-
-function writeConfigDocument(target: string, document: Record<string, unknown>) {
-  // withConfigWriter resolved any existing symlink, so the atomic save replaces its actual target.
+  const target = existsSync(logical) ? realpathSync(logical) : logical;
   const mode = process.platform !== "win32" && existsSync(target) ? statSync(target).mode & 0o777 : undefined;
   const temp = mkdtempSync(join(dirname(target), ".config-write-"));
   const candidate = join(temp, "config.json");
@@ -184,6 +181,8 @@ function writeConfigDocument(target: string, document: Record<string, unknown>) 
       fsyncSync(fd);
     }
     finally { closeSync(fd); }
+    // Both a settings validator and a raw edit can await other work after reading the file.
+    if (configBytes(logical) !== before) throw new HttpError(409, "设置已在别处修改，请重新读取后再保存");
     renameSync(candidate, target);
   } finally {
     if (existsSync(candidate)) unlinkSync(candidate);
@@ -191,33 +190,36 @@ function writeConfigDocument(target: string, document: Record<string, unknown>) 
   }
 }
 
-/** Apply an already-authorized, synchronous change to the latest persisted fields, leaving other fields alone. */
+/** Apply an already-authorized change to the latest persisted fields, leaving other fields alone. */
 export async function editConfigDocument<T>(home: string, edit: (raw: Record<string, unknown>) => { changed: boolean; result: T } | Promise<{ changed: boolean; result: T }>): Promise<T> {
-  return withConfigWriter(home, async path => {
-    const raw = configObject(configBytes(path));
-    const { changed, result } = await edit(raw);
-    if (changed) {
-      writeConfigDocument(path, raw);
-      markSecretsChanged(home);
-    }
-    return result;
-  });
+  const before = configBytes(configPath(home));
+  const raw = configObject(before);
+  const { changed, result } = await edit(raw);
+  if (changed) {
+    writeConfigDocument(home, before, raw);
+    markSecretsChanged(home);
+  }
+  return result;
 }
 
 export function loadConfig(home = omemHome()): Config {
   mkdirSync(home, { recursive: true });
-  const path = configPath(home);
-  const raw = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  const raw = readConfigDocument(home);
   // Before 2026-10-18 the default was 127.0.0.1, and saveConfig writes every field, so
   // that value in a file is the old default rather than a choice; "localhost" is how to
   // keep it local now.
   if (raw.host === "127.0.0.1") delete raw.host;
   moveOldSettings(raw);
-  const config = configSchema.parse(raw);
+  const config = effectiveConfig(configSchema.parse(raw));
+  loadedAs.set(resolve(home), structuredClone(config));
+  return config;
+}
+
+/** The merged candidate must have the same defaults and overrides as a fresh load of the same file. */
+function effectiveConfig(config: Config): Config {
   config.ai.decision.thresholds ??= decisionThresholdDefaults();
   if (process.env.OMEM_PORT) config.port = Number(process.env.OMEM_PORT);
   config.database = databaseSelection(config.database);
-  loadedAs.set(resolve(home), structuredClone(config));
   return config;
 }
 
@@ -300,7 +302,7 @@ export function mergeConfig(base: unknown, ours: unknown, theirs: unknown): unkn
  * Save a config. The service, `omem setup` and CLI commands each hold the config they loaded; a
  * plain write of the whole object would undo what another of them (or a hand edit) changed since.
  * So only the fields this process changed are written over the file as it is now, and `config`
- * becomes the merged result (callers then copy it into `app.config`). A synchronous validation
+ * becomes the merged result (callers then copy it into `app.config`). A validation
  * callback can return a response based on that result. If it throws, the save is not applied.
  */
 export function saveConfig(config: Config, home?: string): Promise<void>;
@@ -313,30 +315,38 @@ export async function saveConfig<T>(config: Config, home = omemHome(), validate?
   return result;
 }
 
-/** Inspect the merged settings and synchronously commit that same candidate after validation. */
+/** Save complete top-level sections. Do not await between taking a copy and updating the live config. */
+export async function saveConfigSections(app: { home: string; config: Config }, sections: Partial<Config>) {
+  const next = { ...app.config, ...sections };
+  planConfigWrite(next, app.home).write();
+  Object.assign(app.config, next);
+}
+
+/** Inspect the merged settings and commit that same candidate after validation. */
 export function prepareConfigSave(config: Config, home: string) {
+  const { candidate, write } = planConfigWrite(config, home);
+  return { candidate, write: async () => write() };
+}
+
+function planConfigWrite(config: Config, home: string) {
   const path = configPath(home);
   const base = loadedAs.get(resolve(home));
   const before = configBytes(path);
-  let theirs: unknown;
-  try {
-    theirs = before === undefined ? undefined : JSON.parse(before);
-    // The file may still have settings in their old place: merged as they are now, or they would come back.
-    if (isObject(theirs)) moveOldSettings(theirs);
-  } catch {
-    theirs = undefined;
+  const theirs = before === undefined ? undefined : configObject(before);
+  // Normalize old keys before merging so a save cannot bring them back.
+  if (theirs) {
+    try { moveOldSettings(theirs); }
+    catch { throw new HttpError(409, "设置文件格式有误，请先修复再保存"); }
   }
-  let merged = base && isObject(theirs) ? mergeConfig(base, config, theirs) : config;
+  const merged = base && theirs ? mergeConfig(base, config, theirs) : config;
   let parsed: Config | undefined;
   if (merged !== config) {
-    // A file another hand left unreadable for this version is overwritten as before, not merged.
     const r = configSchema.safeParse((merged as { host?: string }).host === "127.0.0.1" ? { ...(merged as object), host: undefined } : merged);
-    if (r.success) parsed = r.data;
-    else merged = config;
+    if (!r.success) throw new HttpError(409, "设置文件合并后未通过校验，请检查后再保存");
+    parsed = effectiveConfig(r.data);
   }
-  if (parsed && process.env.OMEM_PORT) parsed.port = Number(process.env.OMEM_PORT);
   const candidate = parsed ?? config;
-  async function write() {
+  function write() {
     const security = candidate.security;
     const persisted: Record<string, unknown> = { ...(merged as Config), security: { egress: security.egress, operationRules: security.operationRules,
       ...(security.protectedCommands.length > 0 && { protectedCommands: security.protectedCommands }) } };
@@ -346,13 +356,13 @@ export function prepareConfigSave(config: Config, home: string) {
     if (agents?.policy?.classes?.agents && !agents.policy.assign && !agents.policy.categories) {
       persisted.agents = { ...agents, policy: { ...agents.policy, assign: {} } };
     }
-    await withConfigWriter(home, target => {
-      if (configBytes(target) !== before) throw new HttpError(409, "设置已在别处修改，请重新读取后再保存");
-      writeConfigDocument(target, persisted);
-    });
+    writeConfigDocument(home, before, persisted);
     if (parsed) {
-      // Only the sections the file changed are replaced: others keep their objects (some are held by reference).
-      for (const k of Object.keys(parsed) as (keyof Config)[]) if (!same(config[k], parsed[k])) (config as Record<string, unknown>)[k] = parsed[k];
+      // Parsing a saved default can change key order alone. Keep references to unchanged sections.
+      for (const k of Object.keys(parsed) as (keyof Config)[]) {
+        if (!same(config[k], parsed[k]) && !isDeepStrictEqual(config[k], parsed[k]))
+          (config as Record<string, unknown>)[k] = parsed[k];
+      }
     }
     loadedAs.set(resolve(home), structuredClone(config));
     markSecretsChanged(home);

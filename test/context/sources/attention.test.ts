@@ -61,6 +61,17 @@ describe("how much a source matters", () => {
     expect((await sourceNotes(app, old)).map((n) => n.note)).toEqual(["本人：以 v2 为准"]);
   });
 
+  it("批量定级时，明确给空名单就不选材料，省略名单才按其他条件选", async () => {
+    const filter = { space: "proj", title_contains: "退款方案" };
+    expect((await selectSources(app, filter)).map(row => row.id).sort()).toEqual([current, old].sort());
+    expect((await selectSources(app, { ...filter, ids: [current] })).map(row => row.id)).toEqual([current]);
+    expect(await selectSources(app, { ...filter, ids: [] })).toEqual([]);
+    expect(await selectSources(app, { ids: [] })).toEqual([]);
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
+    const result = await callTool(ctx, "set_source_attention", { ...filter, ids: [], level: "ignore", reason: "已归档" });
+    expect(result.text).toContain("没有符合条件的材料");
+  });
+
   it("gives agents tools to set levels in bulk and annotate, within the spaces they may change", async () => {
     const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
     const set = await callTool(ctx, "set_source_attention", { level: "reference", reason: "历史归档目录", wiki_path_contains: "历史归档" });
@@ -90,9 +101,11 @@ describe("digesting stored material in batches", () => {
     // An Agent's guess is not an example of what the owner wants.
     expect(told).not.toContain("退款方案 v2");
     expect(await ownerChoices(app, "personal")).toBe("");
-    expect(await broughtBy(app, { parentUrl: "lark:doc-v2" })).toBe("跟着《退款方案 v2》里的链接带进来的");
-    expect(await broughtBy(app, { parentUrl: "lark:gone" })).toBe("跟着别的文档里的链接带进来的");
-    expect(await broughtBy(app, {})).toBe("");
+    const reader = { userId: "owner", scope: ["proj"] };
+    expect(await broughtBy(app, { parentUrl: "lark:doc-v2" }, reader)).toBe("跟着《退款方案 v2》里的链接带进来的");
+    expect(await broughtBy(app, { parentUrl: "lark:doc-v2" }, { userId: "owner", scope: ["personal"] })).toBe("跟着别的文档里的链接带进来的");
+    expect(await broughtBy(app, { parentUrl: "lark:gone" }, reader)).toBe("跟着别的文档里的链接带进来的");
+    expect(await broughtBy(app, {}, reader)).toBe("");
   });
 
   it("works through the matching sources one batch at a time, focus first, skipping reference and ignore", async () => {

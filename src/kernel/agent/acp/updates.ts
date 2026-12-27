@@ -1,6 +1,7 @@
 import { dbTurn } from "../../../core/db.ts";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import { agentRunError, type AgentEvent, type TokenCounts } from "../types.ts";
 import type { PromptQueue } from "./watch.ts";
 
@@ -133,9 +134,11 @@ export function toolOutput(content: unknown, raw: unknown): string {
 export function watchQueueLines(stdout: Readable, touch: () => void, emit: (event: AgentEvent) => void, queue: () => PromptQueue | null) {
   // Tap raw lines: the SDK validates session/update against its schema and drops
   // non-standard kinds (traex queue_begin/queue_end), so queue state is read here.
+  // This tap shares stdout with the ACP SDK, which still needs the original bytes.
+  const decoder = new StringDecoder("utf8");
   let pending = "";
   stdout.on("data", (chunk: Buffer) => {
-    pending += chunk.toString("utf8");
+    pending += decoder.write(chunk);
     let nl: number;
     while ((nl = pending.indexOf("\n")) >= 0) {
       const line = pending.slice(0, nl);

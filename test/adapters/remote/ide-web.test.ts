@@ -142,6 +142,9 @@ describe("web VS Code under /ide", () => {
     const strings = await fetch(`${base}/ide/_omem/nls/${commit}/zh-cn.js`, { headers: { cookie } });
     expect(strings.headers.get("content-type")).toMatch(/javascript/);
     expect(await strings.text()).toContain('_VSCODE_NLS_MESSAGES=["复制","Newer"]');
+    const plain = await fetch(strings.url, { headers: { cookie, "accept-encoding": "gzip;q=0" } });
+    expect(plain.headers.get("content-encoding")).toBeNull();
+    expect(await plain.text()).toContain('_VSCODE_NLS_MESSAGES=["复制","Newer"]');
     // Asked again on each load; sent again only when the strings changed.
     expect(strings.headers.get("etag")).toBeTruthy();
     expect((await fetch(`${base}/ide/_omem/nls/${commit}/zh-cn.js`, { headers: { cookie, "if-none-match": strings.headers.get("etag")! } })).status).toBe(304);
@@ -173,6 +176,16 @@ describe("web VS Code under /ide", () => {
     const plain = await fetch(url, { headers: { cookie, "accept-encoding": "identity" } });
     expect(plain.headers.get("content-encoding")).toBeNull();
     expect(await plain.text()).toMatch(/hit 2$/);
+    for (const encoding of ["br, gzip;q=0", "*;q=1, gzip; q=0.000", "gzip-alt", "identity, gzip;q=0.5"]) {
+      const res = await fetch(url, { headers: { cookie, "accept-encoding": encoding } });
+      expect(res.headers.get("content-encoding"), encoding).toBeNull();
+      expect(await res.text()).toContain("ae:" + encoding);
+    }
+    for (const encoding of ["br, GZip; q=0.8", "*;q=0.5", "gzip, *;q=0"]) {
+      const res = await fetch(url, { headers: { cookie, "accept-encoding": encoding } });
+      expect(res.headers.get("content-encoding"), encoding).toBe("gzip");
+      expect(await res.text()).toBe(body);
+    }
     expect((await fetch(url, { headers: { "accept-encoding": "gzip" } })).status).toBe(401);
   }, 30000);
 

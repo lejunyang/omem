@@ -7,6 +7,7 @@ import { getItem } from "../../../context/items/store.ts";
 import { stageRunners } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { runnerApproved } from "../definitions.ts";
 import { reportStage } from "../engine.ts";
+import { deadlineAt } from "../engine/execution.ts";
 import { evidenceSchema, flowContext } from "./signals.ts";
 import { getStage, itemFlow } from "../store.ts";
 import { wholeFlow } from "../team/stages.ts";
@@ -51,7 +52,7 @@ export async function runPluginStage(ctx: RunContext) {
   const s = await getStage(app, itemId, stageId);
   if (s.control.runId !== r.id || s.control.reported || s.state !== "doing") return;
   const item = await getItem(app, itemId), entry = stageRunners.get(d.by.runner), by = { actor: d.by.runner, runId: r.id };
-  const deadline = d.budget?.minutes === undefined ? Infinity : Date.parse(s.enteredAt!) + d.budget.minutes * 60_000;
+  const deadline = deadlineAt(s.enteredAt!, d) ?? Infinity;
   let result = r.output.runnerResult ? resultSchema.parse(r.output.runnerResult) : undefined;
   // The timer set to the deadline can fire a millisecond before Date.now() reaches it (the
   // monotonic loop clock and the wall clock round differently): it still means the deadline.

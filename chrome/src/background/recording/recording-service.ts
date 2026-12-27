@@ -48,6 +48,7 @@ export function createRecordingService() {
   const lastUrl = new Map<number, string>();
   const lastStepByTab = new Map<number, RecordedStep>();
   const visitTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  let recordingPeriod = new AbortController();
   let lastShot = 0;
   let shots = 0;
   let changedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -134,6 +135,16 @@ export function createRecordingService() {
 
   // ---------- 步骤 ----------
 
+  // 接着录时 session 和 tabId 都不变。停录时让这一段排队的截图和换页回调失效。
+  function cancelPending() {
+    recordingPeriod.abort();
+    recordingPeriod = new AbortController();
+    for (const timer of visitTimers.values()) clearTimeout(timer);
+    visitTimers.clear();
+    // 取消尚未用到的截图名额，仍与刚截的图保持间隔。
+    lastShot = Math.min(lastShot, Date.now());
+  }
+
   async function addStep(tabId: number, kind: RecordedStep["kind"], action: StepAction, at: number): Promise<RecordedStep> {
     const previous = lastStepByTab.get(tabId);
     const next = { at, tabId, kind, action };
@@ -163,30 +174,28 @@ export function createRecordingService() {
    * 给一步截可视区：等页面反应一下再截；只截正在显示的标签页（captureVisibleTab 截的是窗口里显示的那个），
    * 太密时跳过（等超过 3 秒就不截了），一次录制最多 200 张。
    */
-  function shootSoon(step: RecordedStep, delay = SHOT_DELAY_MS): void {
-    if (shots >= MAX_SHOTS) return;
-    setTimeout(() => void shoot(step.id, step.tabId).catch(() => undefined), delay);
+  function shootSoon(step: RecordedStep, signal: AbortSignal, delay = SHOT_DELAY_MS): void {
+    if (signal.aborted || shots >= MAX_SHOTS || !recording(step.tabId)) return;
+    setTimeout(() => void shoot(step.id, step.tabId, signal).catch(() => undefined), delay);
   }
 
-  async function shoot(stepId: string, tabId: number): Promise<void> {
-    if (!recording(tabId)) return;
+  async function shoot(stepId: string, tabId: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !recording(tabId)) return;
     const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (!tab?.active || typeof tab.windowId !== "number") return;
+    if (signal.aborted || !tab?.active || typeof tab.windowId !== "number") return;
     const wait = lastShot + SHOT_INTERVAL_MS - Date.now();
     if (wait > 3000) return;
     lastShot = Math.max(Date.now(), lastShot + SHOT_INTERVAL_MS);
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    // 页面上的控制条和红框不进步骤截图
+    if (signal.aborted) return;
+    // 截图失败或排队期间停止也要恢复控制条和红框。
     await setPageOverlayHidden(tabId, true);
-    const dataUrl = await captureVisible(tabId, tab.windowId, { format: "jpeg", quality: 72 }, tab.url);
-    void setPageOverlayHidden(tabId, false);
+    const dataUrl = await captureVisible(tabId, tab.windowId, { format: "jpeg", quality: 72 }, tab.url, signal)
+      .finally(() => setPageOverlayHidden(tabId, false));
+    if (signal.aborted) return;
     const blob = await shrink(dataUrl);
-    // 截图期间这一步可能被删了
-    const step = await store.getStep(stepId);
-    if (!step) return;
-    await store.putImage(stepId, blob);
-    const updated = { ...step, screenshot: stepId };
-    await store.putStep(updated);
+    const updated = await store.putStepImage(stepId, blob, signal);
+    if (!updated || signal.aborted) return;
     if (lastStepByTab.get(tabId)?.id === stepId) lastStepByTab.set(tabId, updated);
     shots += 1;
     changed();
@@ -194,6 +203,7 @@ export function createRecordingService() {
 
   /** 页面地址变了（跳转、前端路由）：记一步“打开页面”；同一个地址重新加载不算。 */
   function scheduleVisit(tabId: number): void {
+    const { signal } = recordingPeriod;
     clearTimeout(visitTimers.get(tabId));
     visitTimers.set(
       tabId,
@@ -201,12 +211,12 @@ export function createRecordingService() {
         visitTimers.delete(tabId);
         if (!recording(tabId)) return;
         const tab = await chrome.tabs.get(tabId).catch(() => null);
-        if (!tab?.url || !/^(https?|file):/.test(tab.url)) return;
+        if (signal.aborted || !tab?.url || !/^(https?|file):/.test(tab.url)) return;
         const url = redactUrl(tab.url);
         if (lastUrl.get(tabId) === url) return;
         lastUrl.set(tabId, url);
         const step = await addStep(tabId, "action", { kind: "navigate", url, title: tab.title ?? "" }, Date.now());
-        if (tab.status === "complete") shootSoon(step, 200);
+        if (tab.status === "complete") shootSoon(step, signal, 200);
       }, 700)
     );
   }
@@ -252,6 +262,7 @@ export function createRecordingService() {
 
   async function stop(): Promise<RecordResponse> {
     if (!session) return { ok: false, error: "没有在录制。" };
+    cancelPending();
     session.status = "stopped";
     session.stoppedAt = Date.now();
     network.stop();
@@ -277,6 +288,7 @@ export function createRecordingService() {
 
   async function discard(): Promise<RecordResponse> {
     const tabs = session?.tabIds ?? [];
+    cancelPending();
     session = null;
     await network.flush();
     network.clear();
@@ -308,12 +320,14 @@ export function createRecordingService() {
   }
 
   async function mark(note: string, element: StepAction | null, tabId?: number): Promise<RecordResponse> {
+    const { signal } = recordingPeriod;
     const target = await markTab(tabId);
     if (target === null || !recording()) return { ok: false, error: "录制中才能加标记。" };
     const tab = await chrome.tabs.get(target).catch(() => null);
+    if (signal.aborted) return { ok: false, error: "录制中才能加标记。" };
     const action: StepAction = { ...(element ?? {}), kind: "mark", note: note.trim().slice(0, 2000), url: element?.url ? redactUrl(element.url) : tab?.url ? redactUrl(tab.url) : undefined, title: element?.title ?? tab?.title };
     const step = await addStep(target, "mark", action, Date.now());
-    shootSoon(step, 50);
+    shootSoon(step, signal, 50);
     return { ok: true };
   }
 
@@ -367,9 +381,10 @@ export function createRecordingService() {
         const tabId = sender.tab?.id;
         // 只认被录的标签页的顶层页面
         if (typeof tabId !== "number" || !recording(tabId) || sender.frameId) return { ok: false };
+        const { signal } = recordingPeriod;
         const { at, ...action } = message.event;
         const step = await addStep(tabId, "action", { ...action, url: action.url ? redactUrl(action.url) : undefined }, at);
-        if (action.kind !== "input") shootSoon(step);
+        if (action.kind !== "input") shootSoon(step, signal);
         return { ok: true };
       }
       case "omem-record:pointed":

@@ -5,6 +5,7 @@ import { json, now } from "../../../core/util.ts";
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 import { catalogChanged, catalogSourceChanged } from "../catalog.ts";
+import { ownLevelRank } from "../intake/attention.ts";
 import { moveAnchors } from "./cite-anchors.ts";
 import { convergeEntriesOnMerge } from "../shared/entries.ts";
 
@@ -73,7 +74,6 @@ export async function findDuplicateDocs(app: App, space?: string): Promise<Dupli
   return out;
 }
 
-const RANK: Record<string, number> = { rule: 0, agent: 1, owner: 2 };
 /** Tables whose rows point at a source by `source_id` and are moved to the kept copy (the index is dropped instead). */
 export async function refTables(app: Pick<App, "db">) {
   const skip = new Set(["sources", "chunks", "symbols", "code_refs", "source_notes", "source_aliases", "source_routes", "cite_anchors"]);
@@ -82,7 +82,7 @@ export async function refTables(app: Pick<App, "db">) {
 }
 
 /** Merge one pair: the docx copy's notes, level and references move to the wiki copy; it becomes an alias. */
-async function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reason = "docx-wiki") {
+async function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reason: string, tables?: string[]) {
   const d = await one<{ text: string; attention: string | null; attention_by: string | null; deleted_at: string | null }>(app.db, "select text, attention, attention_by, deleted_at from sources where id = ?", p.docx.id);
   const w = await one<{ text: string; attention: string | null; attention_by: string | null; deleted_at: string | null }>(app.db, "select text, attention, attention_by, deleted_at from sources where id = ?", p.wiki.id);
   if (!d || !w || d.deleted_at || w.deleted_at) return null;
@@ -115,8 +115,7 @@ async function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reas
   const anchors = await moveAnchors(app, p.docx.id, p.wiki.id, w.text);
   if (anchors) detail.anchors = anchors;
   // The docx copy's level counts when the wiki copy has none from someone as high.
-  const rank = (by: string | null, level: string | null) => (level ? (RANK[by ?? "agent"] ?? 0) : -1);
-  if (d.attention && rank(d.attention_by, d.attention) > rank(w.attention_by, w.attention)) {
+  if (ownLevelRank(d) > ownLevelRank(w)) {
     detail.level = { from: { level: w.attention, by: w.attention_by }, to: { level: d.attention, by: d.attention_by } };
     await run(app.db, "update sources set attention = ?, attention_by = ? where id = ?", d.attention, d.attention_by, p.wiki.id);
   }
@@ -124,7 +123,7 @@ async function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reas
   const entries = await convergeEntriesOnMerge(app, p.docx.id, p.wiki.id);
   if (entries.length) detail.entries = entries;
   const moved: Record<string, number> = {};
-  for (const t of await refTables(app)) {
+  for (const t of tables ?? await refTables(app)) {
     const n = Number((await run(app.db, `update or ignore ${t} set source_id = ? where source_id = ?`, p.wiki.id, p.docx.id)).changes);
     const left = Number((await run(app.db, `delete from ${t} where source_id = ?`, p.docx.id)).changes);
     if (n || left) moved[t] = n;
@@ -171,8 +170,9 @@ export async function mergeDuplicateDocs(app: App, opts: { space?: string; dryRu
   const pairs = (await findDuplicateDocs(app, opts.space)).slice(0, opts.limit ?? 10_000);
   if (opts.dryRun !== false) return { dryRun: true, pairs: pairs.length, sample: pairs.slice(0, 50) };
   const merged: { docx: string; wiki: string; title: string; notes: number; moved: Record<string, number> }[] = [];
+  const tables = pairs.length ? await refTables(app) : [];
   for (const p of pairs) {
-    const detail = await tx(app.db, () => mergePair(app, p));
+    const detail = await tx(app.db, () => mergePair(app, p, "docx-wiki", tables));
     if (!detail) continue;
     merged.push({ docx: p.docx.id, wiki: p.wiki.id, title: p.wiki.title, notes: (detail.notes as unknown[]).length, moved: detail.moved as Record<string, number> });
     console.log(`[omem] 合并重复文档：${p.docx.id}（docx）→ ${p.wiki.id}（知识库）《${p.wiki.title}》`);

@@ -1,5 +1,5 @@
 import { seqEach } from "../../../src/core/seq.ts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deleteAgentSpec, findAgentSpec, listAgentSpecs, listSkills, readRaw, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -14,7 +14,7 @@ import { createSession, pluginContext, sessionView, submitBlock } from "../../..
 import { describePlugin, getPlugin, loadPlugins, setPluginEnabled, setPluginIcon } from "../../../src/kernel/modules/plugins/registry.ts";
 import { pluginStore } from "../../../src/kernel/modules/plugins/store.ts";
 import { webLink } from "../../../src/core/util.ts";
-import { levelOf, nextRating, normalize, pickFromBank, snapshot, wordAccuracy, type BankEntry } from "../../../plugins/english/learner.ts";
+import { levelOf, nextRating, normalize, pickFromBank, practiceProfile, snapshot, wordAccuracy, type BankEntry } from "../../../plugins/english/learner.ts";
 import { commitLibrary, ensureLibraryRepo } from "../../../src/core/git.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -98,7 +98,9 @@ describe("plugins", () => {
     const bad = await callTool(ctx, "english_quiz", { ...quiz, items: [{ ...quiz.items[0], answer: 5 }] });
     expect(bad).toMatchObject({ isError: true });
     expect(bad.text).toMatch(/超出了选项范围/);
-    const shown = await callTool(ctx, "english_quiz", quiz);
+    const shown = await callTool(ctx, "english_quiz", { ...quiz, items: [
+      { ...quiz.items[0], points: ["phrase:to-go", " PHRASE:TO-GO "] }, ...quiz.items.slice(1),
+    ] });
     expect(shown.isError).toBe(false);
     const env = getPlugin("english").env;
     const view = await sessionView(app, env, conversationId, "owner");
@@ -129,9 +131,17 @@ describe("plugins", () => {
     expect(await store.get("attempts", `${block.id}:q4`)).toMatchObject({ score: 0.9, correct: true, errorTags: ["article"] });
     const s = await snapshot(store);
     expect(s.total).toBe(4);
+    expect(await store.get("points", "phrase:to-go")).toMatchObject({ seen: 1, correct: 1, streak: 1 });
     expect(s.skills.find((k) => k.skill === "translation")!.attempts).toBe(1);
     expect(s.weak.map((w) => w.point)).toContain("phrase:medium-rare");
     expect(s.errors).toEqual([{ tag: "article", count: 1 }]);
+    const reads = vi.spyOn(store, "list");
+    const profile = await practiceProfile(store);
+    expect(reads.mock.calls.map(([collection]) => collection)).toEqual(["points"]);
+    reads.mockRestore();
+    expect(profile.weak).toEqual(s.weak);
+    expect(profile.due).toEqual(s.due);
+    expect(profile.skills).toEqual(s.skills.map(({ last7, before, ...skill }) => skill));
     const snap = await callTool(ctx, "english_snapshot", {});
     expect(snap.text).toMatch(/作答 4 题/);
   });
@@ -323,6 +333,10 @@ describe("plugins", () => {
       enabled: false, trigger: { event: "schedule", cron: "0 8 * * *" }, actions: [{ type: "agent", spec: "english-tutor", task: expect.stringContaining("notify") }],
     });
     const expr = { zh: "留出时间", en: "leave time for" };
+    // Fall-back makes 1 November 25 hours long. There should still be 14 distinct local dates.
+    const trend = await snapshot(pluginStore(app, "english", "owner", "english"), Date.parse("2026-11-02T04:30:00Z"), "America/New_York");
+    expect(trend.daily.slice(-2).map(d => d.date)).toEqual(["2026-10-31", "2026-11-01"]);
+    expect(new Set(trend.daily.map(d => d.date)).size).toBe(14);
     const lesson = { theme: "留出时间", expressions: [expr], quiz, speaking: { scene: "和同事安排一次试用" } };
     const first = await callTool(ctx, "english_lesson", lesson);
     expect(first.isError, first.text).toBe(false);

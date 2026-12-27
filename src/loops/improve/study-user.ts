@@ -3,13 +3,24 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
+import { canAccessRun, runAudience } from "../../kernel/identity/permissions.ts";
 import { runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
 
 export type HistoryRow = RunRow & { user_id: string | null; beneficiary_id: string | null };
 
-/** Old children may only have a parent. A turn for a different beneficiary never becomes a private example. */
-export async function ownsExample(app: App, row: Pick<HistoryRow, "id" | "user_id" | "beneficiary_id">, userId: string) {
-  return (row.user_id ?? await runUser(app, row.id)) === userId && (row.beneficiary_id ?? userId) === userId;
+type Example = Pick<HistoryRow, "id" | "user_id" | "beneficiary_id">;
+
+/** 一批候选共用当前可读范围。自己的旧问答也可能读过现在无权查看的空间。 */
+export async function exampleReader(app: App, userId: string) {
+  const viewer = await runAudience(app, userId);
+  return async (row: Example) => {
+    if ((row.user_id ?? await runUser(app, row.id)) !== userId || (row.beneficiary_id ?? userId) !== userId) return false;
+    return !viewer || await canAccessRun(app, userId, row.id, "runs.view", viewer);
+  };
+}
+
+export async function ownsExample(app: App, row: Example, userId: string) {
+  return (await exampleReader(app, userId))(row);
 }
 
 export async function exampleRun(app: App, id: string, userId: string) {
@@ -48,11 +59,12 @@ export async function precedingMessages(app: App, conversation: string, asOf: st
     `select m.role,m.text,m.meta,m.created_at,m.run_id,r.user_id,r.beneficiary_id from messages m left join runs r on r.id=m.run_id
       where m.conversation_id=? and m.created_at<? and json_extract(m.meta,'$.command') is null order by m.created_at desc,m.rowid desc limit ?`,
     conversation, asOf, turns * 2);
+  const readable = userId && rows.length ? await exampleReader(app, userId) : undefined;
   const context: string[] = [];
   let left = 32_000;
   for (const m of rows) {
     const sender = json<{ userId?: string }>(m.meta, {}).userId;
-    if (userId && ((sender && sender !== userId) || (m.run_id && !await ownsExample(app, { ...m, id: m.run_id }, userId)))) break;
+    if (readable && ((sender && sender !== userId) || (m.run_id && !await readable({ ...m, id: m.run_id })))) break;
     const label = `${await speaker(m)}（${localStamp(m.created_at, app.config.timezone)}）：`;
     if (left <= label.length + 1) break;
     context.unshift(label + truncate(await textOf(m), left - label.length - 1));

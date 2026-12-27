@@ -67,3 +67,25 @@ it("并发到达串行落库，DevTools 最后到也保留空 Mock 正文，计�
   expect([...storage.records.values()][0]).toMatchObject({ source: "hook", responseBody: "", responseMocked: true });
   expect(session).toMatchObject({ requests: 1, bodies: 1 });
 });
+
+it("接着录时丢弃迟到的旧请求，保留从新区间第一毫秒开始的请求", async () => {
+  session.bodyStartedAt = 1500;
+  listeners.onBeforeRequest(before);
+  listeners.onCompleted(completed);
+  const old = { id: "old", tabId: 1, at: 1499, method: "GET", url: "https://example.test/old", type: "XHR", source: "devtools" as const };
+  await network.takeHar(1, [old, { ...old, id: "new", at: 1500, url: "https://example.test/new" }]);
+  expect(await network.takeHook(1, hook({ at: 1499 }))).toBe(false);
+  expect([...storage.records.keys()]).toEqual(["new"]);
+  expect(session).toMatchObject({ requests: 1, bodies: 0 });
+});
+
+it("停下再录同址请求，不把新响应补到上次的记录里", async () => {
+  listeners.onBeforeRequest(before);
+  listeners.onCompleted(completed);
+  await network.flush();
+  network.stop();
+  session.bodyStartedAt = 1500;
+  expect(await network.takeHook(1, hook({ at: 1500 }))).toBe(true);
+  expect(session).toMatchObject({ requests: 2, bodies: 1 });
+  expect([...storage.records.values()].map(r => [r.at, r.source])).toEqual([[1000, "webRequest"], [1500, "hook"]]);
+});

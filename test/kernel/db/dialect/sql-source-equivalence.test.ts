@@ -1,7 +1,13 @@
 import { seqMap } from "../../../../src/core/seq.ts";
-import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { readFileSync, rmSync } from "node:fs";
 import ts from "typescript";
+import { sqliteTestApp } from "../../../helpers.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { createUser, addMember } from "../../../../src/core/users.ts";
+import { itemRuns } from "../../../../src/context/items/members/places.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import * as queries from "../../../../src/core/db.ts";
 import { all, exec, openSqliteFile, openDb, sqliteFunction, run, type SqlParams } from "../../../../src/core/db.ts";
 
 // Read the delivered SQL, so a later source edit must still preserve these fixtures.
@@ -121,18 +127,36 @@ describe("源 SQL SQLite 回归", () => {
    } finally { db.close(); }
  });
  it("itemRuns 聚合重复 scope，同一运行优先 item，SQLite 改前改后同结果", async () => {
-   const source = readFileSync("src/context/items/members/places.ts","utf8");
-   const text = source.slice(source.indexOf("`select r.id, r.kind, r.title"));
-   const template = text.slice(1,text.indexOf("`,"));
-   const after = template.replace(/\$\{shared[^}]+\}/g,"coalesce(r.user_id, 'owner')=?").replace(/\$\{visible[^}]+\}/g,"").replace(/\$\{convs[^}]+\}/g,"''").replace(/\$\{chatIds[^}]+\}/g,"''");
-   const db = openDb(":memory:");
+   const app = await sqliteTestApp(), db = app.db;
+   const calls = vi.spyOn(queries, "all");
    try {
-     await run(db,"insert into runs(id,kind,status,title,input,output,user_id,created_at) values('r','ask','running','任务 A','{}','{}','owner','2026')");
-     await run(db,"insert into run_scope(run_id,kind,key,at) values('r','item','i','2026')");
-     const before = after.replace("min(case when s.kind = 'item' then 'item' else 'place' end)","case when s.kind = 'item' then 'item' else 'place' end");
-     expect(await all(db,after,"owner","i")).toEqual(await all(db,before,"owner","i"));
-     expect(await all(db,after,"owner","i")).toHaveLength(1);
-   } finally { db.close(); }
+     await createSpace(app, { id: "team", name: "项目 A" });
+     await createUser(app, { id: "lin", name: "小林" });
+     await addMember(app, "team", "lin", "editor");
+     const item = await upsertItem(app, undefined, { title: "任务 A", spaceId: "team", userId: "owner" });
+     for (const [id, scope, at] of [["r", '["team"]', "2026-01-02"], ["private", '["team","personal"]', "2026-01-01"]]) {
+       await run(db, "insert into runs(id,kind,status,title,input,output,user_id,space_id,scope,created_at) values(?,'ask','running','任务 A','{}','{}','owner','team',?,?)", id, scope, at);
+       await run(db, "insert into run_scope(run_id,kind,key,at) values(?,'item',?,'2026')", id, item.id);
+     }
+     // Capture the executed SQL and bindings, including the current audience and item-only predicates.
+     const also = { member: "lin", ownerId: "owner", spaces: ["team"] };
+     for (const audience of [undefined, also]) {
+       calls.mockClear();
+       const rows = await itemRuns(app, item.id, "owner", false, audience);
+       const statements = calls.mock.calls.filter(([, sql]) => sql.includes("from run_scope s join runs r"));
+       expect(statements).toHaveLength(1);
+       const [, after, ...params] = statements[0];
+       const before = after.replace("min(case when s.kind = 'item' then 'item' else 'place' end)", "case when s.kind = 'item' then 'item' else 'place' end");
+       expect(before).not.toBe(after);
+       expect(await all(db, after, ...params)).toEqual(await all(db, before, ...params));
+       expect(rows.map(r => r.id)).toEqual(audience ? ["r"] : ["r", "private"]);
+     }
+     // The old unaggregated expression could choose either scope on a duplicate.
+     await run(db, "insert into item_materials(item_id,kind,ref,created_at) values(?,'conversation','thread','2026')", item.id);
+     await run(db, "insert into run_scope(run_id,kind,key,at) values('r','conversation','thread','2026')");
+     const rows = await itemRuns(app, item.id, "owner");
+     expect(rows.filter(r => r.id === "r").map(r => r.via)).toEqual(["item"]);
+   } finally { calls.mockRestore(); db.close(); rmSync(app.home, { recursive: true, force: true }); }
  });
 
 });

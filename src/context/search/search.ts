@@ -12,12 +12,16 @@ import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } fr
 import { rerankScores } from "./rerank.ts";
 import { countNoteHits, LEVEL_WEIGHT, levelSql, noteFactor, notesOf, notesOn, noteText, type Level, type SourceNote } from "../sources/intake/attention.ts";
 import { citeBoost, citeCounts } from "../sources/links/cites.ts";
+import { inlinePrefix } from "../sources/links/inline.ts";
 import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { SOURCE_KINDS } from "../sources/store.ts";
 import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
 import { withoutPrivate } from "../../kernel/identity/visibility/private.ts";
+import { spacesWithCapabilityFor, visibleHitsFor } from "../../kernel/identity/visibility/readers.ts";
+import { refsVisible } from "../sources/findings.ts";
+import { entryResolver } from "../sources/shared/access.ts";
 import { type Candidate } from "./candidates.ts";
 import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
@@ -73,6 +77,8 @@ export type Hit = {
 
 export type SearchOptions = {
   userId: string;
+  /** A delegated tool call must satisfy both readers before deduplication, reranking and truncation. */
+  readers?: readonly string[];
   /** Additional sharing rules for sending candidates to a plugin (federation). */
   shared?: SharedSearchAccess;
   /** Origins of the query material, independent of the spaces searched. Null means an unknown origin. */
@@ -155,22 +161,26 @@ export async function withOverlays(app: App, spaces: string[] | undefined, allow
 }
 
 /** Pick the most query-dense window of a chunk as a readable snippet. */
-export function snippet(text: string, query: string, size = 360): string {
-  const qs = new Set(terms(query));
+export function snippet(text: string, query: string, size = 360, keepWholeRefs = false): string {
   if (text.length <= size) return text.trim();
   const lines = text.split("\n");
   let best = 0;
-  let bestScore = -1;
-  lines.forEach((line, i) => {
-    const window = lines.slice(i, i + 4).join(" ");
-    const score = terms(window).filter((t) => qs.has(t)).length;
-    if (score > bestScore) {
-      best = i;
-      bestScore = score;
+  // Spaces between lines separate terms. Count each line once, then slide a four-line sum.
+  // If the first window contains every line, no later window can beat it.
+  if (lines.length > 4) {
+    const qs = new Set(terms(query));
+    const counts = lines.map((line) => terms(line).filter((t) => qs.has(t)).length);
+    let score = 0, bestScore = 0;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      score += counts[i] - (counts[i + 4] ?? 0);
+      if (score >= bestScore) { // Traversing backwards, keep the earlier window on ties.
+        best = i;
+        bestScore = score;
+      }
     }
-  });
-  const out = lines.slice(Math.max(0, best - 1)).join("\n");
-  return (best > 1 ? "…" : "") + out.slice(0, size).trim() + (out.length > size ? "…" : "");
+  }
+  const out = best > 1 ? lines.slice(best - 1).join("\n") : text;
+  return (best > 1 ? "…" : "") + inlinePrefix(out, size, keepWholeRefs).trim() + (out.length > size ? "…" : "");
 }
 
 /**
@@ -204,7 +214,7 @@ export async function shadowedFiles(app: App, spaces?: string[], overlays: strin
  * the correction they point at, so the reader sees “this part is outdated, read X instead” next to the
  * snippet. Citations give at most ×1.1 (sources/cites.ts).
  */
-async function weigh(app: App, hits: Hit[], spaces?: string[]): Promise<Hit[]> {
+async function weigh(app: App, hits: Hit[], spaces?: string[], readers?: readonly string[]): Promise<Hit[]> {
   const ids = hits.flatMap((h) => (h.sourceId && h.type !== "symbol" ? [h.sourceId] : []));
   const notes = await notesOf(app, ids);
   const cites = await citeCounts(app, hits.flatMap((h) => (h.sourceId ? [h.sourceId] : [])));
@@ -225,7 +235,10 @@ async function weigh(app: App, hits: Hit[], spaces?: string[]): Promise<Hit[]> {
       h.score *= f.factor;
     }
     if (drop) continue;
-    h.notes = await seqMap(on, async (n) => noteText(n) + await correction(app, n, spaces));
+    h.notes = await seqMap(on, async (n) => {
+      if (readers && n.ref?.includes("src:") && !await refsVisible(app, readers, [n.ref], spaces)) return noteText({ ...n, ref: null });
+      return noteText(n) + await correction(app, n, spaces, (readers?.length ?? 0) > 1);
+    });
     h.noteIds = on.map((n) => n.id);
     kept.push(h);
   }
@@ -233,7 +246,7 @@ async function weigh(app: App, hits: Hit[], spaces?: string[]): Promise<Hit[]> {
 }
 
 /** The first lines a wrong or outdated note points at (readable spaces only), so the reader need not look them up. */
-async function correction(app: App, n: SourceNote, spaces?: string[]) {
+async function correction(app: App, n: SourceNote, spaces: string[] | undefined, keepWholeRefs: boolean) {
   if ((n.kind !== "wrong" && n.kind !== "outdated") || !n.ref) return "";
   const m = /src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(n.ref);
   if (!m) return "";
@@ -242,13 +255,13 @@ async function correction(app: App, n: SourceNote, spaces?: string[]) {
   if (!s || s.deleted_at || (spaces?.length && !spaces.includes(s.space_id)) || closedClassOf("sources", s)) return "";
   const from = m[2] ? Number(m[2]) : 1;
   const text = s.text.split("\n").slice(from - 1, m[3] ? Number(m[3]) : from + 4).join(" ").replace(/\s+/g, " ").trim();
-  return text ? ` 更正原文：“${text.slice(0, 200)}${text.length > 200 ? "…" : ""}”` : "";
+  return text ? ` 更正原文：“${inlinePrefix(text, 200, keepWholeRefs)}${text.length > 200 ? "…" : ""}”` : "";
 }
 
 type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string; weight?: number };
 
 type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string };
-function chunkHit(r: ChunkRow, query: string): Ranked["hit"] {
+function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["hit"] {
   return {
     type: "chunk",
     id: String(r.id),
@@ -260,7 +273,7 @@ function chunkHit(r: ChunkRow, query: string): Ranked["hit"] {
     sourceKind: r.kind,
     lineStart: r.line_start,
     lineEnd: r.line_end,
-    snippet: snippet(r.text, query),
+    snippet: snippet(r.text, query, 360, keepWholeRefs),
     ...(r.attention ? { attention: r.attention } : {}),
     hash: r.hash,
   };
@@ -271,11 +284,11 @@ function pageRows(app: App, stage: string, ids: string[]) {
     "select id,space_id,slug,title,summary,body,kind from pages where id in (select value from json_each(?))", JSON.stringify(ids));
 }
 /** `section`: the stretch of the page nearest the question (vectors/page-vectors.ts), shown after the summary. */
-function pageHit(r: PageRow, query: string, section?: PageSection): Ranked["hit"] {
-  const said = section ? snippet(r.body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260) : "";
+function pageHit(r: PageRow, query: string, keepWholeRefs: boolean, section?: PageSection): Ranked["hit"] {
+  const said = section ? snippet(r.body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260, keepWholeRefs) : "";
   return {
     type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug,
-    snippet: said ? `${r.summary ? r.summary.slice(0, 200) + "\n" : ""}${said}` : r.summary || snippet(r.body, query),
+    snippet: said ? `${r.summary ? inlinePrefix(r.summary, 200, keepWholeRefs) + "\n" : ""}${said}` : r.summary || snippet(r.body, query, 360, keepWholeRefs),
     ...(said ? { section: section!.heading } : {}), ...matchedAsk(r.asks, query),
   };
 }
@@ -286,6 +299,7 @@ function memoryHit(r: MemoryRow, query = ""): Ranked["hit"] {
 
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
 async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null, off: SearchOff) {
+  const keepWholeRefs = (opts.readers?.length ?? 0) > 1;
   const refs = route.refs.filter(r => route.kinds.includes(r.type === "source" ? "chunk" : r.type));
   const ids = (type: string) => refs.filter(r => r.type === type).map(r => r.id);
   const chunks = new Map(ids("source").flatMap(id => best.has(id) ? [[id, best.get(id)!] as const] : []));
@@ -307,13 +321,13 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
       `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash
        from chunks c join sources s on s.id=c.source_id where c.id in (select value from json_each(?)) and s.deleted_at is null${closed.sql}`, JSON.stringify(chunkIds), ...closed.params);
     for (const r of rows) if ((!under || under.has(r.source_id)) && (!opts.sourceKinds || opts.sourceKinds.includes(r.kind)) &&
-      (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query));
+      (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query, keepWholeRefs));
   }
   const pages = ids("page");
   if (pages.length) {
     const rows = await pageRows(app, "plugin.pages", pages);
     // A plugin's refs to a page of a closed subclass are dropped here, before they are ranked (search/context-off.ts).
-    for (const r of rows) if (!off.pages.length || !closedClassOf("pages", r)) add(pageHit(r, query));
+    for (const r of rows) if (!off.pages.length || !closedClassOf("pages", r)) add(pageHit(r, query, keepWholeRefs));
   }
   const memories = ids("memory");
   if (memories.length) {
@@ -345,9 +359,13 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   if (input.spaces?.length === 0) return [];
   const ov = await withOverlays(app, input.spaces, input.overlays);
   const opts: SearchOptions = { ...input, spaces: ov.spaces };
+  const keepWholeRefs = (opts.readers?.length ?? 0) > 1;
   const excluded = new Set(ov.exclude);
   // Share entries: the originals they open, worked out here for this person, never taken from the caller.
-  const entry = await entryScope(app, opts, opts.spaces);
+  // Pick the first shared entry only among readable targets. Otherwise an inaccessible
+  // first target would mask another entry for the very same original.
+  const targets = opts.entries && opts.readers ? await spacesWithCapabilityFor(app, opts.readers, "sources.view") : null;
+  const entry = await entryScope(app, opts, targets ? targets.filter(id => !opts.spaces || opts.spaces.includes(id)) : opts.spaces);
   const limit = opts.limit ?? 20;
   const pool = Math.max(60, limit * 4);
   const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
@@ -370,7 +388,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const opened = entry ? [...entry.values()].filter(s => !inUnder || inUnder.has(s.originalId)) : undefined;
   // Passages by their words take the longest: asked for while the rest is, one after the other, and put in front of it below.
   const byWords = match && types.has("chunk") && route.fts ? queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}), ...(off.sources.length ? { excludeClasses: off.sources } : {}) } }).then((rows) =>
-    rows.map(({ data: r }, i): Ranked => ({ key: `chunk:${r.id}`, rank: i, via: "全文", hit: chunkHit(r, query) }))) : null;
+    rows.map(({ data: r }, i): Ranked => ({ key: `chunk:${r.id}`, rank: i, via: "全文", hit: chunkHit(r, query, keepWholeRefs) }))) : null;
   // What goes wrong there is thrown where it is awaited.
   byWords?.catch(() => {});
 
@@ -420,7 +438,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         key: `page:${r.id}`,
         rank: i,
         via: "知识页",
-        hit: pageHit(r, query),
+        hit: pageHit(r, query, keepWholeRefs),
       })),
     );
   }
@@ -433,7 +451,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         key: `requirement:${r.id}`,
         rank: i,
         via: "需求点",
-        hit: { type: "requirement", id: r.id, spaceId: r.space_id, title: r.title, path: r.kind, snippet: snippet(`${r.body}\n${r.acceptance}`.trim() || r.title, query) },
+        hit: { type: "requirement", id: r.id, spaceId: r.space_id, title: r.title, path: r.kind, snippet: snippet(`${r.body}\n${r.acceptance}`.trim() || r.title, query, 360, keepWholeRefs) },
       })),
     );
   }
@@ -465,7 +483,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     return ids
       .map((id) => byId.get(id))
       .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
-      .map((r, i) => ({ key: `chunk:${r.id}`, rank: i, via, hit: chunkHit(r, query) }));
+      .map((r, i) => ({ key: `chunk:${r.id}`, rank: i, via, hit: chunkHit(r, query, keepWholeRefs) }));
   };
   if (types.has("chunk") && route.vector) {
     // Kinds not asked for are skipped in the scan: dropped afterwards they would have taken the places of the ones that were.
@@ -484,7 +502,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const owners = !route.vector ? [] : await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
     const pages = new Map(owners.filter(h => h.type === "page").map(h => [h.id, h])), memories = owners.filter(h => h.type === "memory").map(h => h.id);
     const byKey = new Map<string, Ranked["hit"]>();
-    if (pages.size) for (const r of await pageRows(app, "asks.pages", [...pages.keys()])) byKey.set("page:" + r.id, pageHit(r, query, pages.get(r.id)?.section));
+    if (pages.size) for (const r of await pageRows(app, "asks.pages", [...pages.keys()])) byKey.set("page:" + r.id, pageHit(r, query, keepWholeRefs, pages.get(r.id)?.section));
     if (memories.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memories))) byKey.set("memory:" + r.id, memoryHit(r));
     if (owners.length) lists.push(owners.flatMap((v, rank) => {
       const key = v.type + ":" + v.id, hit = byKey.get(key);
@@ -537,12 +555,15 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // “仅私下” leaves here, for every caller: what `userId` may not be given now (kernel/identity/visibility/private.ts).
   const poolHits = await withoutPrivate(app, opts.userId, [...fused.values()], id => !!entry?.has(id));
   const visibleHits = opts.shared ? poolHits.filter(await opts.shared.filter(poolHits)) : poolHits;
-  const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces);
+  const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces, opts.readers);
   const unopened = await unopenedWikiPages(app, Date.now(), { hits: weighed, query });
   for (const h of weighed) if (h.type === "page" && unopened.has(h.id)) h.score *= UNOPENED_PAGE_WEIGHT;
   weighed.sort((a, b) => b.score - a.score);
   // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
   const { hits, projected } = entry ? await projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
+  // Entries must be checked through their target. Filter before a hidden copy can claim the first
+  // position, contribute its id to sameAs/elsewhere, or reach a reranker.
+  const readable = opts.readers ? await visibleHitsFor(app, opts.readers, hits, entry ? entryResolver(app) : undefined) : hits;
   // A symbol hit and a chunk covering the same lines are the same evidence.
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
@@ -559,7 +580,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     return origins.get(id)!;
   };
   const sameThing = new Map<string, Hit>();
-  for (const h of hits) {
+  for (const h of readable) {
     if (opts.visible && h.sourceId && !projected?.has(h) && !await opts.visible(h.sourceId)) continue;
     const origin = h.type === "chunk" && h.sourceId ? await originOf(projected?.get(h) ?? h.sourceId) : null;
     const shown = origin ? sameThing.get(origin) : undefined;

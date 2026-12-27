@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
-import { all, one } from "../../core/db.ts";
+import { one } from "../../core/db.ts";
 import type { AcpHandle } from "../../kernel/agent/acp/acp.ts";
 import { addRunEvent, setRunOutput, stopRequested } from "../../kernel/agent/run/runs.ts";
-import { findThread } from "../../kernel/agent/session/threads.ts";
+import { findThread, messagesById } from "../../kernel/agent/session/threads.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 
 // Warn before the five-minute wait common in long turns; checks after that can be less frequent.
@@ -41,11 +41,9 @@ export async function say(ctx: ToolContext, text: string) {
   const at = Date.now();
   if (said && said.count >= SAY_LIMIT) return `这一轮已发满 ${SAY_LIMIT} 条中途消息，请把剩下的内容写进最后的回答。`;
   if (said && at - Date.parse(said.lastAt) < SAY_INTERVAL_MS) return `两条中途消息至少间隔 ${SAY_INTERVAL_MS / 1000} 秒，先继续手上的工作。`;
-  const questions = await all<{ id: string; meta: string }>(app.db, `select id, meta from messages
-    where id in (select value from json_each(?)) and conversation_id = ? and role = 'user' and json_extract(meta, '$.wake') is null
-    order by created_at, rowid`, JSON.stringify(messageIds), conversationId);
+  const questions = (await messagesById(app, conversationId, messageIds)).filter(m => m.role === "user" && m.meta.wake == null);
   if (!questions.length) return "找不到这一轮的提问，不能发中途消息。";
-  const last = JSON.parse(questions.at(-1)!.meta) as { externalId?: string; larkInThread?: boolean };
+  const last = questions.at(-1)!.meta;
   await setRunOutput(app, runId, { said: { count: (said?.count ?? 0) + 1, lastAt: new Date(at).toISOString() } });
   const sent = await deliverToThread(app, conversationId, text, {
     interim: true, runId, replyTo: questions.map((m) => m.id),

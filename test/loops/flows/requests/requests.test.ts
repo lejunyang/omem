@@ -17,6 +17,7 @@ beforeEach(async () => { app = await setup(); });
 afterEach(() => teardown(app));
 
 it("一句话受理：点一次头，建事项、开始流程、用他自己的登录建好需求单并挂上", async () => {
+  app.config.timezone = "America/New_York";
   await signIn(app, "wang");
   await signIn(app, "owner", "all");
   const said = await propose(app, "wang");
@@ -28,11 +29,12 @@ it("一句话受理：点一次头，建事项、开始流程、用他自己的�
   expect(await items(app)).toEqual([]);
   expect(created(app)).toEqual([]);
 
-  await submit(app, ask, { title: "列表页导出", t0_priority: "高" });
+  await submit(app, ask, { title: "列表页导出", due: "2026-03-08", t0_priority: "高" });
   const [item] = await items(app);
   expect(item).toMatchObject({ title: "列表页导出", user_id: "wang", tier: "tweak" });
+  expect((await getItem(app, item.id)).dueAt).toBe("2026-03-09T03:59:00.000Z");
   expect(await work(app)).toBe(1);
-  expect(created(app)).toMatchObject([{ by: "wang", for: "wang", kind: "stories", fields: { title: "列表页导出", owner: "wang@example.com", due: "2026-12-30", priority: "P1" } }]);
+  expect(created(app)).toMatchObject([{ by: "wang", for: "wang", kind: "stories", fields: { title: "列表页导出", owner: "wang@example.com", due: "2026-03-08", priority: "P1" } }]);
   expect(await tickets(app)).toMatchObject([{ kind: "demoflow:build", state: "agreed" }, { kind: STORY, state: "made", user_id: "wang" }]);
   // 流程照着走：需求单建好了，停在开发。
   expect(await itemFlow(app, item.id)).toMatchObject({ id: "tweak", endedAt: null });

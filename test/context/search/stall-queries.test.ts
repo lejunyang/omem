@@ -1,13 +1,14 @@
 import { seqFilter, seqMap } from "../../../src/core/seq.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, tx } from "../../../src/core/db.ts";
 import { createSpace, deleteSpace, getSpace, spaceContent } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { remember } from "../../../src/context/memory/store.ts";
+import { remember, retract } from "../../../src/context/memory/store.ts";
 import { closeReadProcess, readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
+import type { ScanLinesResult } from "../../../src/context/search/scan-lines.ts";
 import { resolveDesignSources } from "../../../src/loops/designs/assess.ts";
 import { setDocPublicityForTests, syncDocPublic, syncMemberDocAccess } from "../../../src/adapters/channels/lark/auth/lark-readers-sync.ts";
 import { storeConnection } from "../../../src/kernel/identity/vault.ts";
@@ -39,12 +40,14 @@ it("scans committed source text in the read process and keeps line, context and 
   expect(result.text).toContain("1 个材料共 2 行命中，显示前 1 行");
   expect(result.text).toContain(source.id);
   expect(result.text).toContain("L2: 开头 ⏎ Refund one ⏎ 补充");
+  expect(result.text).not.toContain("REFUND two");
   expect(result.text).toContain(memory.id);
   expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "scan-lines", stage: "scan", params: ["personal", "note", "2026-11-01", "2026-12-05", "refund", "退款"] }), 60_000);
+  expect(await request.mock.results[0].value).toMatchObject({ rows: [{ matchCount: 2, matched: [1] }] });
   expect(reader.pids).toHaveLength(1);
 });
 
-it("returns only matching lines and their context from the read process, not whole texts", async () => {
+it("counts every matching line but returns only the requested matches and context from the read process", async () => {
   const { app, ctx } = await setup();
   const filler = Array.from({ length: 5000 }, (_, i) => `普通消息 ${i}`);
   filler[2500] = "这里提到退款";
@@ -53,22 +56,49 @@ it("returns only matching lines and their context from the read process, not who
   const result = await callTool(ctx, "scan", { terms: ["退款"], context: 1 });
   expect(result.text).toContain(big.id);
   expect(result.text).toContain("L2501: 普通消息 2499 ⏎ 这里提到退款 ⏎ 普通消息 2501");
-  const rows = await request.mock.results[0].value as { text?: string; matched?: number[]; snippets?: Record<number, string> }[];
+  const { rows } = await request.mock.results[0].value as ScanLinesResult;
   expect(rows).toHaveLength(1);
   expect(rows[0].text).toBeUndefined();
   expect(rows[0].matched).toEqual([2500]);
   expect(Object.keys(rows[0].snippets!).map(Number)).toEqual([2499, 2500, 2501]);
+  // Unfiltered sources share the display limit even when the last one only contributes to totals.
+  request.mockClear();
+  for (const [date, text] of [
+    ["2026-02-01", "第二份\n退款 ReFuNd\n退款\n尾行"],
+    ["2026-01-01", "第一份\nREFUND"],
+    ["2026-03-01", "第三份退款"],
+  ]) await upsertSource(app, { spaceId: "personal", kind: "note", uri: date, title: "示例", text, meta: { date } });
+  const limited = await callTool(ctx, "scan", { terms: ["退款", "ReFund"], source_kind: "note", context: 1, limit: 2 });
+  expect(limited.text).toContain("3 个材料共 4 行命中，显示前 2 行");
+  expect(limited.text).toContain("（2026-01-01，1 处）\nL2: 第一份 ⏎ REFUND");
+  expect(limited.text).toContain("（2026-02-01，2 处）\nL2: 第二份 ⏎ 退款 ReFuNd ⏎ 退款");
+  expect(limited.text).not.toContain("第三份");
+  expect(await request.mock.results[0].value).toMatchObject({
+    rows: [{ matched: [1] }, { matched: [1] }], omittedSources: 1, omittedHits: 1,
+  });
+  expect((await callTool(ctx, "scan", { terms: ["无此词", "UnKnOwN"] })).text).toBe("0 个材料共 0 行命中；有效记忆 0 条。");
+  expect(reader.pids).toHaveLength(1);
 });
 
-it("keeps the whole text of chats a replay cuts by time, so hidden lines stay hidden", async () => {
+it("counts only sources and lines with visible matches when replaying chats and conversations", async () => {
   const { app, ctx } = await setup();
-  const chat = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_replay", title: "回放群", text: "退款第一条\n退款第二条" });
+  const replay = { ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", cache: new Map() } };
+  const text = "[2026-06-01 00:00] 退款不可见\n续行不可见\n[2026-05-01 09:00] REFUND\n补充\n退款第二条";
+  const chat = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_replay", title: "回放群", text });
   await run(app.db, "update sources set captured_at = ? where id = ?", "2026-01-01T00:00:00.000Z", chat.id);
   const reader = readProcess(app), request = vi.spyOn(reader, "request");
-  await callTool({ ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", cache: new Map() } }, "scan", { terms: ["退款"] });
+  const result = await callTool(replay, "scan", { terms: ["退款", "refund"], context: 1, limit: 1 });
+  expect(result.text).toContain("1 个材料共 2 行命中，显示前 1 行");
+  expect(result.text).toContain("L3: [2026-05-01 09:00] REFUND ⏎ 补充");
+  expect(result.text).not.toContain("不可见");
   expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "scan-lines", textKinds: ["chat", "conversation"] }), 60_000);
-  const rows = await request.mock.results[0].value as { text?: string }[];
-  expect(rows[0].text).toBe("退款第一条\n退款第二条");
+  const { rows } = await request.mock.results[0].value as ScanLinesResult;
+  expect(rows[0].text).toBe(text);
+  const later = await upsertSource(app, { spaceId: "personal", kind: "conversation", uri: "conversation:demo", title: "对话", text: "[2026-06-02 09:00] 退款不可见" });
+  await run(app.db, "update sources set captured_at = ? where id = ?", "2026-02-01T00:00:00.000Z", later.id);
+  expect((await callTool(replay, "scan", { terms: ["不可见"] })).text).toBe("0 个材料共 0 行命中；有效记忆 0 条。");
+  expect((await callTool(replay, "scan", { terms: ["退款", "refund"], context: 1, limit: 1 })).text).toBe(result.text);
+  expect((await callTool(ctx, "scan", { terms: ["退款", "refund"] })).text).toContain("2 个材料共 4 行命中");
 });
 
 it("reports scan timeouts as an incomplete scan with advice instead of empty results", async () => {
@@ -81,15 +111,56 @@ it("reports scan timeouts as an incomplete scan with advice instead of empty res
   expect(result.text).not.toContain("0 个材料");
 });
 
-it("keeps replay capture times and source levels after the asynchronous scan", async () => {
+it("scans a replay's sources and memories at the question time and allowed levels", async () => {
   const { app, ctx } = await setup();
   const old = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "old.md", title: "旧材料", text: "退款旧规则" });
   await upsertSource(app, { spaceId: "personal", kind: "note", uri: "late.md", title: "后来材料", text: "退款新规则" });
-  await run(app.db, "update sources set captured_at = ?, attention = 'focus' where id = ?", "2026-01-01T00:00:00.000Z", old.id);
-  const result = await callTool({ ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", sourceLevels: ["focus"], cache: new Map() } }, "scan", { terms: ["退款"] });
-  expect(result.text).toContain("退款旧规则");
-  expect(result.text).not.toContain("退款新规则");
+  const asOf = "2026-06-01T00:00:00.000Z";
+  await run(app.db, "update sources set captured_at = ?, attention = 'focus' where id = ?", asOf, old.id);
+  for (const level of ["normal", "reference", "ignore"]) {
+    const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: level, title: level, text: "退款 " + level });
+    await run(app.db, "update sources set captured_at = ?, attention = ? where id = ?", asOf, level, src.id);
+  }
+  const scan = async (view?: ToolContext["view"]) => (await callTool({ ...ctx, view }, "scan", { terms: ["退款"] })).text;
+  const baseline = await scan({ asOf });
+  expect(baseline).toContain("3 个材料共 3 行命中");
+  expect(baseline).toContain("退款旧规则");
+  expect(baseline).not.toContain("退款新规则");
+  expect(baseline).not.toContain("退款 ignore");
+  const focused = await scan({ asOf, sourceLevels: ["focus", "reference"] });
+  expect(focused).toContain("2 个材料共 2 行命中");
+  expect(focused).toContain("退款 reference");
+  expect(focused).not.toContain("退款 normal");
+  expect(await scan({ asOf, sourceLevels: ["focus", "normal", "reference", "ignore"] })).toContain("4 个材料共 4 行命中");
+  expect(await scan()).toContain("5 个材料共 5 行命中");
+  await checkReplayMemories(ctx, asOf);
 });
+
+async function checkReplayMemories(ctx: ToolContext, asOf: string) {
+  const { app } = ctx;
+  const past = await remember(app, { spaceId: "personal", kind: "fact", subject: "财务手续", content: "报销单每月二十五日截止。" });
+  const literal = await remember(app, { spaceId: "personal", kind: "fact", content: "表格示例\n（撤回原因：资料不全）" });
+  await run(app.db, "update memories set created_at=? where id in (?,?)", asOf, past.id, literal.id);
+  await retract(app, past.id, "本月改用电子单，报销单停用");
+  const scan = async (term: string) => (await callTool({ ...ctx, view: { asOf } }, "scan", { terms: [term] })).text;
+  expect(await scan("电子单")).not.toContain(past.id);
+  expect(await scan("财务手续")).toContain(past.id);
+  const original = await scan("报销单");
+  expect(original).toContain(past.id);
+  expect(original).not.toContain("电子单");
+  expect(await scan("资料不全")).toContain("（撤回原因：资料不全）");
+  await tx(app.db, async () => {
+    for (let i = 0; i < 60; i++) await run(app.db,
+      "insert into memories(id,space_id,kind,content,created_at,updated_at) values(?,'personal','fact',?,?,?)",
+      `bill-${i}`, `第 ${i} 份电子单`, asOf, asOf);
+  });
+  const full = await scan("电子单");
+  expect(full).toContain("有效记忆 60 条");
+  expect(full).not.toContain(past.id);
+  expect((await callTool(ctx, "scan", { terms: ["报销单"] })).text).not.toContain(past.id);
+  await run(app.db, "update memories set valid_to=? where id=?", asOf, past.id);
+  expect(await scan("报销单")).not.toContain(past.id);
+}
 
 it("keeps member readable-source filtering after scan results return from the child", async () => {
   const { app, ctx } = await setup();
@@ -97,9 +168,11 @@ it("keeps member readable-source filtering after scan results return from the ch
   const sid = (await createSpace(app, { id: "shared", name: "共享空间" })).id;
   await addMember(app, sid, "member", "reader");
   const visible = await upsertSource(app, { spaceId: sid, kind: "note", uri: "visible.md", title: "可读", text: "退款公开规则" });
-  const hidden = await upsertSource(app, { spaceId: sid, kind: "note", uri: "hidden.md", title: "受限", text: "退款受限规则" });
+  const hidden = await upsertSource(app, { spaceId: sid, kind: "note", uri: "hidden.md", title: "受限", text: "退款受限规则", meta: { date: "2020-01-01" } });
   await run(app.db, "update sources set visibility = 'restricted' where id = ?", hidden.id);
-  const result = await callTool({ ...ctx, userId: "member", spaceId: sid, spaces: [sid] }, "scan", { terms: ["退款"] });
+  const result = await callTool({ ...ctx, userId: "member", spaceId: sid, spaces: [sid] }, "scan", { terms: ["退款"], limit: 1 });
+  expect(result.text).toContain("1 个材料共 1 行命中");
+  expect(result.text).toContain("L1: 退款公开规则");
   expect(result.text).toContain(visible.id);
   expect(result.text).not.toContain(hidden.id);
   expect(result.text).not.toContain("退款受限规则");

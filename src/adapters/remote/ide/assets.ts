@@ -117,7 +117,23 @@ export const STATIC = /^\/stable-([0-9a-f]{40})\/static\/[^?#]+$/;
 export const PACKABLE = /^(text\/|application\/(javascript|json|xml|wasm)|image\/svg)/;
 export const IMMUTABLE = "public, max-age=31536000, immutable";
 export const gzipAsync = promisify(gzip);
-export const acceptsGzip = (req: IncomingMessage) => /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+
+/** 只有客户端接受 gzip 才能用压缩缓存。显式权重优先于通配符，q=0 表示拒绝。 */
+export function acceptsGzip(req: IncomingMessage) {
+  let gzipWeight: number | undefined;
+  let wildcard = 0, identity = 0;
+  for (const item of (req.headers["accept-encoding"] ?? "").split(",")) {
+    const match = /^((?:x-)?gzip|identity|\*)(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(item.trim());
+    if (!match) continue;
+    const weight = Number(match[2] ?? 1);
+    if (match[1] === "*") wildcard = weight;
+    else if (match[1].toLowerCase() === "identity") identity = weight;
+    else gzipWeight = weight;
+  }
+  const weight = gzipWeight ?? wildcard;
+  return weight > 0 && weight >= identity;
+}
+
 export const packedPath = (app: App, commit: string, url: string) => join(app.home, "ide", "gzip", commit, createHash("sha1").update(url).digest("hex"));
 let prunedFor = "";
 

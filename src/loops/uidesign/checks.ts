@@ -94,8 +94,8 @@ const toFinding = (r: FindingRow): StoredFinding => {
 const sameness = (f: Pick<Finding, "rule" | "file" | "node" | "actual" | "expected">) => [f.rule, f.file ?? "", f.node ?? "", f.actual ?? "", f.expected ?? ""].join("\u0001");
 
 /** The last check of a target (of this kind) that checked something (not one whose spec did not read), or null. */
-export async function lastCheckOf(app: App, target: string, kind: CheckKind): Promise<UiCheck | null> {
-  const r = await one<CheckRow>(app.db, "select * from uidesign_checks where target = ? and kind = ? and outcome <> 'unchecked' order by created_at desc, id desc limit 1", target, kind);
+export async function lastCheckOf(app: App, spaceId: string, target: string, kind: CheckKind): Promise<UiCheck | null> {
+  const r = await one<CheckRow>(app.db, "select * from uidesign_checks where target = ? and space_id = ? and kind = ? and outcome <> 'unchecked' order by created_at desc, id desc limit 1", target, spaceId, kind);
   return r ? toCheck(r) : null;
 }
 
@@ -103,8 +103,9 @@ export async function lastCheckOf(app: App, target: string, kind: CheckKind): Pr
  * Findings with what people decided on the target's last check carried over: an ignored one stays
  * ignored (its note too). A fixed one that is found again is open: it was not fixed.
  */
-export async function carryStatus(app: App, target: string, kind: CheckKind, findings: Finding[]): Promise<Finding[]> {
-  const last = await lastCheckOf(app, target, kind);
+export async function carryStatus(app: App, spaceId: string, target: string, kind: CheckKind, findings: Finding[]): Promise<Finding[]> {
+  if (!findings.length) return findings;
+  const last = await lastCheckOf(app, spaceId, target, kind);
   if (!last) return findings;
   const before = await all<FindingRow>(app.db, "select * from uidesign_findings where check_id = ? and status = 'ignored' limit 5000", last.id);
   if (!before.length) return findings;
@@ -179,18 +180,26 @@ export async function readCheck(app: App, spaces: string[] | null, id: string): 
 
 export type CheckQuery = { space?: string; work?: string; run?: string; target?: string; kind?: CheckKind; limit?: number };
 
-/** Checks newest first, in the readable spaces; one space at a time by its index. */
+/** Apply all filters, including the readable spaces, before limiting the newest checks. */
 export async function listChecks(app: App, spaces: string[] | null, q: CheckQuery = {}): Promise<UiCheck[]> {
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
   if (q.space && spaces && !spaces.includes(q.space)) throw new HttpError(403, "不能看这个空间");
-  const filter = (rows: CheckRow[]) => rows.filter((r) => (!q.kind || r.kind === q.kind) && (!q.run || r.run_id === q.run) && (!spaces || spaces.includes(r.space_id)));
-  let rows: CheckRow[];
-  if (q.work) rows = filter(await all<CheckRow>(app.db, "select * from uidesign_checks where work_id = ? order by created_at desc limit ?", q.work, limit * 4));
-  else if (q.target) rows = filter(await all<CheckRow>(app.db, "select * from uidesign_checks where target = ? order by created_at desc limit ?", q.target, limit * 4));
-  else {
-    const inSpace = (s: string) => all<CheckRow>(app.db, "select * from uidesign_checks where space_id = ? order by created_at desc limit ?", s, limit * 4);
-    rows = filter(q.space ? await inSpace(q.space) : spaces ? await seqFlatMap(spaces, inSpace) : await all<CheckRow>(app.db, "select * from uidesign_checks order by created_at desc limit ?", limit * 4));
-  }
+  const args = [q.run ?? "", q.run ?? "", q.kind ?? "", q.kind ?? "", limit];
+  // Keep the leading comparison on a column with an index, including for a single space.
+  const read = (space = "") => {
+    if (q.work) return all<CheckRow>(app.db, `select * from uidesign_checks where work_id = ?
+      and (? = '' or target = ?) and (? = '' or space_id = ?) and (? = '' or run_id = ?) and (? = '' or kind = ?)
+      order by created_at desc, id desc limit ?`, q.work, q.target ?? "", q.target ?? "", space, space, ...args);
+    if (q.target) return all<CheckRow>(app.db, `select * from uidesign_checks where target = ?
+      and (? = '' or space_id = ?) and (? = '' or run_id = ?) and (? = '' or kind = ?)
+      order by created_at desc, id desc limit ?`, q.target, space, space, ...args);
+    if (space) return all<CheckRow>(app.db, `select * from uidesign_checks where space_id = ?
+      and (? = '' or run_id = ?) and (? = '' or kind = ?) order by created_at desc, id desc limit ?`, space, ...args);
+    return all<CheckRow>(app.db, `select * from uidesign_checks where (? = '' or run_id = ?) and (? = '' or kind = ?)
+      order by created_at desc, id desc limit ?`, ...args);
+  };
+  if (q.space || !spaces) return (await read(q.space)).map(toCheck);
+  const rows = await seqFlatMap(spaces, read);
   return rows.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)).slice(0, limit).map(toCheck);
 }
 

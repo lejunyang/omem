@@ -20,12 +20,13 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { locate, lostPoint, overlayScript, selectorFor, stableClass, textStart, type ElLike } from "../../../src/loops/uidesign/comment-overlay.ts";
 import {
   addComment, getComment, handOffComments, larkReplyComment, listComments, noteVersionMessage, previewOfUrl, sceneFromPath,
-  setCommentNoticeWindowForTests, settleCommentBatch, versionOfLarkMessage,
+  setCommentNoticeWindowForTests, settleCommentBatch, versionOfLarkMessage, updateComment, protoSceneOf, versionScenes,
 } from "../../../src/loops/uidesign/comments.ts";
 import { registerUiDesignCommentRoutes } from "../../../src/loops/uidesign/http/comments.ts";
 import { overlayTag } from "../../../src/loops/uidesign/comments-preview.ts";
 import { setLintSpecForTests } from "../../../src/loops/uidesign/lint.ts";
-import { getProto, setProtoWaitForTests, startProto } from "../../../src/loops/uidesign/protos/index.ts";
+import { getProto, protoVersions, setProtoWaitForTests, startProto } from "../../../src/loops/uidesign/protos/index.ts";
+import { sceneAddress } from "../../../src/loops/uidesign/protos/repo-proto.ts";
 import { rested, testApp } from "../../helpers.ts";
 
 // ---- the overlay's pure parts ---------------------------------------------------------------------
@@ -240,6 +241,59 @@ describe("原型的新批注提醒", () => {
     await vi.dynamicImportSettled();
     await rested();
   };
+
+  it("长列表先按状态和场景筛选，已处理的旧批注不挡住最新一条", async () => {
+    const rows = Array.from({ length: 300 }, (_, i) => i + 1);
+    await run(store.db, `insert into uidesign_comments(id, proto_id, space_id, seq, version, body, author_name, source, status, created_at, updated_at)
+      values ${rows.map(() => "(?, ?, 'shop', ?, 1, '已改', '小林', 'web', 'done', ?, ?)").join(",")}`,
+      ...rows.flatMap((seq) => [`udc-${seq}`, proto, seq, at, at]));
+    const by = { userId: "owner" };
+    const latest = await addComment(store, by, proto, { body: "补一个空态", source: "web", scene: "empty" });
+    expect((await listComments(store, by, proto, { status: "open" })).map(c => c.id)).toEqual([latest.id]);
+    expect((await listComments(store, by, proto, { version: 1, scene: "empty" })).map(c => c.id)).toEqual([latest.id]);
+    expect((await listComments(store, by, proto)).at(-1)?.id).toBe(latest.id);
+    const protos = await import("../../../src/loops/uidesign/protos/index.ts");
+    const queue = vi.spyOn(protos, "continueProto").mockResolvedValue({ proto: await getProto(store, proto), runId: "r-test-batch" });
+    try {
+      expect((await handOffComments(store, "owner", proto)).comments.map(c => c.id)).toEqual([latest.id]);
+    } finally {
+      queue.mockRestore();
+    }
+  });
+
+  it("批注修改被拒时，保留原来的正文和状态", async () => {
+    const by = { keyId: "key-refund", name: "小周" };
+    const c = await addComment(store, by, proto, { body: "颜色淡一点", preview: "pv-refund", source: "preview" });
+    await expect(updateComment(store, by, c.id, { body: "字号大一点", status: "dropped" }, "pv-refund")).rejects.toThrow(/不能改状态/);
+    expect(await getComment(store, c.id)).toMatchObject({ body: "颜色淡一点", status: "open" });
+    await expect(updateComment(store, { userId: "owner" }, c.id, { status: "done" }, "pv-other")).rejects.toThrow(/没有这个原型/);
+    expect((await getComment(store, c.id)).status).toBe("open");
+  });
+
+  it("独立页面按自己的状态参数切换和定位，场景链接保留原查询和片段", async () => {
+    await createSpace(store, { id: "play", name: "原型工作区", kind: "repo" });
+    await updateSpace(store, "shop", { settings: { uidesign: { playground: { space: "play", stateParam: "mode" } } } });
+    const p = { ...await getProto(store, proto), carrier: "page" as const, repoSpaceId: "play" };
+    const path = "/refund/1?back=/orders?tab=all#title";
+    const address = sceneAddress("/", path, "pending", "mode={scene}");
+    expect.soft(address).toBe("/refund/1?back=/orders?tab=all&mode=pending#title");
+    expect.soft(sceneFromPath("/refund/1?back=/orders?tab=all&mode=pending#title", "mode={scene}")).toBe("pending");
+    expect.soft(await protoSceneOf(store, p, "/refund/1?mode=pending")).toBe("pending");
+    expect((await versionScenes(store, p, "/"))[0].scenes[1].href).toBe("/refund/1?mode=failed");
+  });
+
+  it("超过五百版后，批注和版本列表仍能打开最新版", async () => {
+    const later = Array.from({ length: 500 }, (_, i) => i + 2);
+    await run(store.db, `insert into uidesign_proto_versions(id, proto_id, seq, commit_sha, note, scenes, checks, files, created_at, updated_at)
+      values ${later.map(() => "(?, ?, ?, 'example', '改了间距', '[]', '{}', '[]', ?, ?)").join(",")}`,
+      ...later.flatMap((seq) => [`udv-${seq}`, proto, seq, at, at]));
+    await run(store.db, "update uidesign_protos set version = 501 where id = ?", proto);
+    const versions = await protoVersions(store, proto);
+    expect(versions).toHaveLength(500);
+    expect(versions.at(-1)?.seq).toBe(501);
+    const menu = await versionScenes(store, await getProto(store, proto), "/");
+    expect(menu.map((v) => v.seq)).toEqual(later.slice(-20));
+  });
 
   it("窗口结束后在发起会话发一条，摘要最多一百字，待改取发送时的总数", async () => {
     await addComment(store, { userId: "owner" }, proto, { body: "已有一条", source: "web" });

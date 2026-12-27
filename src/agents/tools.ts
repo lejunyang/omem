@@ -1,5 +1,5 @@
 import { maybe, seqFilter, seqSome } from "../core/seq.ts";
-import { activeAssignment } from "../kernel/identity/run-subjects.ts";
+import { activeAssignment, pinReaders, readersFor } from "../kernel/identity/run-subjects.ts";
 import { withConsultationTool } from "../kernel/identity/consultation.ts";
 import { readingForRun } from "../kernel/identity/visibility/private.ts";
 import "../kernel/modules/host.ts";
@@ -21,7 +21,7 @@ import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
 import { CORE_TOOLS, DIRECT_ALL, TOOL_GROUPS, helpText, MERGED_TOOLS, OTHER_NAMES, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
-import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kernel/tools/catalog.ts";
+import { toolList, contextToolNames, toolSchemas, alwaysApprove, ownerOnlyRead } from "../kernel/tools/catalog.ts";
 import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
@@ -30,7 +30,7 @@ import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
 import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
-import { actingFor, actingMember } from "../loops/rules/acting.ts";
+import { actingMember } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
 import { one, withinTx, dbTurn, dbBegun, dbAfter } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
@@ -171,6 +171,7 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
   if (!ctx.userId?.trim()) return { text: "工具调用缺少使用人。", isError: true };
+  ctx = pinReaders(ctx);
   // One that writes is in a turn as a whole, its checks included; the others only where they hold a call back.
   const own = () => callForCaller(ctx, name, args);
   const call = () => withConsultationTool(ctx, () => tools.some((t) => t.name === name && t.write) ? dbTurn(own) : own());
@@ -258,10 +259,10 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   mark(`tool ${name}`);
   ctx = { ...ctx, ...scope, userId: caller };
   // Intersect the rule's and beneficiary's permissions. A new assignment also uses the beneficiary's account.
-  const member = actingFor(ctx);
-  if (member) {
+  const member = readersFor(ctx)[1];
+  if (member && member !== caller) {
     const as = await (await memberToolAccess(ctx.app, member, ctx))(name);
-    if ("deniedCapability" in as && as.deniedCapability !== "owner") return {
+    if ("deniedCapability" in as && (as.deniedCapability !== "owner" || ownerOnlyRead(tool))) return {
       text: `工具 ${name} 不可用：以${await userName(ctx.app, member)}的身份${as.reason}（${as.deniedCapability}）。请勿重试。`,
       deniedCapability: as.deniedCapability, isError: true,
     };

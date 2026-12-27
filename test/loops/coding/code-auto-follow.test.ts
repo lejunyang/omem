@@ -213,6 +213,9 @@ it("检出前失败的编码轮重试仍受原跟进的预算限制", async () =
   await run(app.db, "update runs set status='failed' where id=?", root.id);
   await run(app.db, "update long_tasks set budget=json_set(budget,'$.codeRounds',1) where id=?", task.id);
   await expect(retryRun(app, root.id)).rejects.toThrow(/已用完/);
+  await setRunOutput(app, root.id, { checkoutPending: true });
+  await expect(retryRun(app, root.id)).rejects.toThrow(/已用完/);
+  expect((await getRun(app, root.id)).status).toBe("failed");
   expect((await supervisorFacts(app, task)).rounds).toBe(1);
 });
 

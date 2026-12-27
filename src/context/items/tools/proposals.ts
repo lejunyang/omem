@@ -12,6 +12,7 @@ import { getItem, itemEvents } from "../store.ts";
 import { anchorItemEvent } from "../../sources/links/cite-anchors.ts";
 import { getRun, runEvents } from "../../../kernel/agent/run/runs.ts";
 import { resolveItemUpdate } from "../changes/update-proposals.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
 
 // The items module's tools (src/context/items/module.ts): in the registry only while it is on.
@@ -57,6 +58,8 @@ export function registerItemProposalTools() {
     description: "查看还没处理的跨空间事项进展提案，读来源后决定应用或驳回（本人事项的进展宿主会直接并入，这里通常只有成员的）。",
     schema: z.object({}),
     handler: async (ctx) => {
+      // A pending proposal belongs to one reviewer, never to both readers of a delegated call.
+      if (readersFor(ctx).length > 1) return "[]";
       const readable = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
       return JSON.stringify(await seqFilter(await all<{ item_id: string; from_space: string }>(ctx.app.db, "select * from item_update_proposals where user_id=? and status='pending' order by created_at", ctx.userId), async (p) => {
         const item = await getItem(ctx.app, p.item_id);

@@ -1,4 +1,4 @@
-import { seqFilter, seqMap } from "../../core/seq.ts";
+import { seqEvery, seqFilter, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
@@ -50,6 +50,8 @@ type Row = {
  * finds the owner's items in every space they may read, agents/runner.ts itemDiscoverySpaces).
  */
 export type Writer = { userId: string; runId: string | null; by: string; scope?: string[] | null; itemScope?: string[] | null };
+export type SourceReaders = string | readonly string[];
+export const readerIds = (readers: SourceReaders) => typeof readers === "string" ? [readers] : readers;
 
 // ------------------------------------------------------------------ references
 
@@ -89,14 +91,16 @@ export async function checkLineRefs(app: App, refs: string[], w: Pick<Writer, "u
  * in the run's scope (when given) and is visible to the reader now. A Feishu document whose access is
  * not known yet counts as not visible here (search shows it by title; a profile or finding does not).
  */
-export async function refsVisible(app: App, userId: string, refs: string[], scope: string[] | null = null, cache = new Map<string, boolean>()) {
+export async function refsVisible(app: App, readers: SourceReaders, refs: string[], scope: string[] | null = null, cache = new Map<string, boolean>()) {
+  const users = readerIds(readers);
+  if (!users.length) return false;
   for (const r of refs) {
     const id = /^src:([A-Za-z0-9_-]+)/.exec(r)?.[1];
     if (!id) return false;
     let ok = cache.get(id);
     if (ok === undefined) {
       const s = await one<{ space_id: string }>(app.db, "select space_id from sources where id = ? and deleted_at is null", id);
-      ok = !!s && (!scope || scope.includes(s.space_id)) && await sourceVisible(app, userId, id) === true;
+      ok = !!s && (!scope || scope.includes(s.space_id)) && await seqEvery(users, async user => await sourceVisible(app, user, id) === true);
       cache.set(id, ok);
     }
     if (!ok) return false;
@@ -235,16 +239,19 @@ export async function reviseFinding(app: App, id: string, change: { patch?: Find
 
 // ------------------------------------------------------------------ reading
 
-async function toFinding(app: App, r: Row, userId: string): Promise<Finding> {
-  let itemId = r.item_id;
-  let itemTitle: string | null = null;
-  if (itemId) {
-    const item = await findItem(app, itemId);
-    if (item && await itemAccess(app, userId, item, "read")) itemTitle = item.title;
-    else itemId = null;
-  }
+/** An attached item's title and id have their own permissions, independent of the cited sources. */
+export async function visibleFindingItem(app: App, id: string | null, readers: SourceReaders, scope?: string[] | null) {
+  if (!id) return null;
+  const users = readerIds(readers);
+  const item = await findItem(app, id);
+  if (!item || !users.length || (users.length > 1 && scope && !scope.includes(item.spaceId))) return null;
+  return await seqEvery(users, user => itemAccess(app, user, item, "read")) ? item : null;
+}
+
+async function toFinding(app: App, r: Row, readers: SourceReaders, scope?: string[] | null): Promise<Finding> {
+  const item = await visibleFindingItem(app, r.item_id, readers, scope);
   return {
-    id: r.id, sourceId: r.source_id, chatId: r.chat_id, threadId: r.thread_id, kind: r.kind as FindingKind, itemId, itemTitle,
+    id: r.id, sourceId: r.source_id, chatId: r.chat_id, threadId: r.thread_id, kind: r.kind as FindingKind, itemId: item?.id ?? null, itemTitle: item?.title ?? null,
     topic: r.topic, summary: r.summary, refs: json<string[]>(r.refs, []), people: json<FindingPerson[]>(r.people, []),
     createdAt: r.created_at, by: r.by, revises: r.revises,
   };
@@ -262,7 +269,7 @@ export type FindingQuery = {
 };
 
 /** Findings as a reader may see them, newest first: current ones only (not corrected, not retracted). */
-export async function listFindings(app: App, userId: string, q: FindingQuery): Promise<Finding[]> {
+export async function listFindings(app: App, readers: SourceReaders, q: FindingQuery): Promise<Finding[]> {
   const limit = Math.min(Math.max(1, q.limit ?? 50), 200);
   const where = ["superseded_at is null", "retracted = 0", "not exists(select 1 from cite_anchors a where a.holder = 'sf:' || source_findings.id and a.origin='recalled' and a.state='changed')"];
   const params: (string | number)[] = [];
@@ -270,10 +277,7 @@ export async function listFindings(app: App, userId: string, q: FindingQuery): P
   if (q.source) { where.push("source_id = ?"); params.push(q.source); }
   if (q.chat) { where.push("chat_id = ?"); params.push(q.chat); }
   if (q.since) { where.push("created_at >= ?"); params.push(q.since); }
-  if (q.item) {
-    const item = await findItem(app, q.item);
-    if (!item || !await itemAccess(app, userId, item, "read")) return [];
-  }
+  if (q.item && !await visibleFindingItem(app, q.item, readers, q.scope)) return [];
   const cache = new Map<string, boolean>();
   const out: Finding[] = [];
   // Read in pages (rows hidden from this reader are skipped), by (created_at, id) so equal times are not lost.
@@ -282,7 +286,7 @@ export async function listFindings(app: App, userId: string, q: FindingQuery): P
   for (let page = 0; out.length < limit && page < 20; page++) {
     const rows = await all<Row>(app.db, `select * from source_findings where ${where.join(" and ")}${cursor ? " and (created_at < ? or (created_at = ? and id < ?))" : ""} order by created_at desc, id desc limit ?`,
       ...params, ...(cursor ? [cursor.at, cursor.at, cursor.id] : []), batch);
-    for (const r of rows) if (out.length < limit && await refsVisible(app, userId, json<string[]>(r.refs, []), q.scope ?? null, cache)) out.push(await toFinding(app, r, userId));
+    for (const r of rows) if (out.length < limit && await refsVisible(app, readers, json<string[]>(r.refs, []), q.scope ?? null, cache)) out.push(await toFinding(app, r, readers, q.scope));
     if (rows.length < batch) break;
     const last = rows[rows.length - 1];
     cursor = { at: last.created_at, id: last.id };
@@ -291,7 +295,7 @@ export async function listFindings(app: App, userId: string, q: FindingQuery): P
 }
 
 /** One finding and the chain it is in (older to newer), as far as the reader may see each. */
-export async function findingChain(app: App, id: string, userId: string, scope: string[] | null = null): Promise<FindingRevision[]> {
+export async function findingChain(app: App, id: string, readers: SourceReaders, scope: string[] | null = null): Promise<FindingRevision[]> {
   let start = await rowOf(app, id);
   if (!start) return [];
   const seen = new Set<string>();
@@ -304,8 +308,8 @@ export async function findingChain(app: App, id: string, userId: string, scope: 
   const chain: Row[] = [];
   for (let r: Row | undefined = start; r && chain.length < 50; r = r.superseded_by ? await rowOf(app, r.superseded_by) : undefined) chain.push(r);
   const cache = new Map<string, boolean>();
-  return seqMap(await seqFilter(chain, (r) => refsVisible(app, userId, json<string[]>(r.refs, []), scope, cache)), async (r) => ({
-    ...await toFinding(app, r, userId), retracted: !!r.retracted, reason: r.reason, supersededAt: r.superseded_at, supersededBy: r.superseded_by, runId: r.run_id,
+  return seqMap(await seqFilter(chain, (r) => refsVisible(app, readers, json<string[]>(r.refs, []), scope, cache)), async (r) => ({
+    ...await toFinding(app, r, readers, scope), retracted: !!r.retracted, reason: r.reason, supersededAt: r.superseded_at, supersededBy: r.superseded_by, runId: r.run_id,
   }));
 }
 

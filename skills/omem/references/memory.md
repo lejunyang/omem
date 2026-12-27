@@ -1,20 +1,27 @@
 # 记忆（memory）
 
-`remember` 可给 `asks`；`supersede` 不给时沿用旧版，给了则替换，`[]` 清空。每条 4–80 字，最多 5 条，自动去重修剪。只补问法用 `add_asks(target="mem:<id>", asks)`，不创建新版本；工具说明见 [wiki.md](wiki.md)。记忆复核角色用 `review_memories` 逐条交结论：keep / rewrite / split / retract，读了来源仍判断不了的交 `unsure`、原样留着。可以分几次交，这次没交的下一批先看。交完后，也可给保留、改写或拆出的真实记忆补问法（改写、拆分用返回的新 id）；`sw` 提案不补。
+`remember` 可给 `asks`；`supersede` 不给时沿用旧版，给了则替换，`[]` 清空。每条 4–80 字，最多 5 条，自动去重修剪。只补问法用 `add_asks(target="mem:<id>", asks)`，不创建新版本；工具说明见 [wiki.md](wiki.md)。
+
+记忆复核角色用 `review_memories` 逐条交结论。只处理本批未回答的条目，可以分几次交。已被本人改过的跳过，这次没看的下一批优先。部分依据被删除的条目留给指定的重写任务，删除后本人改过的也跳过。
+
+- 保留用 `keep`，撤回用 `retract`。读了来源仍判断不了的交 `unsure`，原样留着。
+- 改写用 `rewrite`，在 `content` 里给出完整正文。拆分用 `split`，在 `contents` 里给出至少两条不重复的结论。拆出的记忆保留原来的归属和可见范围。
+- 交完后可用 `add_asks` 给真实记忆补问法。改写、拆分后用返回的新 id，对比提案（`sw`）不补。
 
 ## 查
 
 - `recall`：查记忆，可按 `subject`、`tag`、`folder`（含子目录，`"未归档"` 看没放目录的）筛；目录内找相关经验可用 `recall(folder: "工作/项目A/发布", query: "回滚检查")`：先扩大候选再按目录（含子目录）筛，最多返回 20 条；`agent`、`tag`、`subject` 配合 `query` 同样先取候选再筛。问“之前 / 变化”时加 `include_history: true` 看版本链。
 - 某个 Agent 档案或内置角色的专属记忆：`recall(agent: "名字")`。
+- `list_memory_folders` 列出目录和未归档条数。规则为成员做时，只算发起人和成员都能看的有效记忆。只借登录时按发起人的权限读。
 - 读完整个经验目录：`recall(agent: "名字", folder: "工作/项目A/发布")`（仍含共享记忆），不传 `query` 时可用 `limit` / `offset` 翻页；目录默认每页 200 条，出现“还有记忆”时按提示继续读。空间权限照常生效，做梦也只能读本次有权访问的空间。
 
 ## 写
 
-- `remember` / `supersede` / `forget`：记录、更正、撤回记忆。更正用 `supersede`，不要重复新增。
+- `remember` / `supersede` / `forget`：记录、更正、撤回记忆。更正用 `supersede`，不要重复新增。`forget` 只撤回有效版本，重复提交不会改动原来的撤回时间和理由。
 - `folder`：记忆目录，如 `工作/项目A`。先 `list_memory_folders` 看已有目录和说明，选最具体的；新目录要同时给 `folder_description` 一句说明，最多三层；拿不准就不填，omem 会定期归档。
 - `tags` 只用于跨目录的人、项目、时期。沿用已有的主题名和标签。
 - 教某个 Agent 档案或内置角色（如独立评审 `reviewer`）偏好 / 风格时用 `agent="名字"`，如 `remember(kind: "preference", agent: "reviewer", …)`。
-- `organize_memories` 调整目录：新建、改说明、移动记忆、改名或合并、删除。
+- `organize_memories` 调整目录：新建、改说明、移动记忆、改名或合并、删除。移动记忆会连同历史版本一起移，改名和删除会影响子目录。只要这一步会改到当前看不到的记忆，整步都不执行。用 `supersede` 同时更正和换目录时，两项操作一起生效。
 
 ## 怎么写
 

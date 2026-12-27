@@ -146,7 +146,8 @@ export async function stopStageRun(app: App, itemId: string, runId: string, fail
   const r = await getRun(app, runId);
   const items = Array.isArray(r.input.items) ? r.input.items as StageItem[] : [];
   const rest = items.filter((x) => x.itemId !== itemId);
-  if (items.length > 1 && rest.length) {
+  if (rest.length) {
+    if (rest.length === items.length) return; // This item already left the shared run.
     if (["queued", "running"].includes(r.status)) await run(app.db, "update runs set input=json_set(input,'$.items',json(?)) where id=?", JSON.stringify(rest), runId);
     return;
   }
@@ -166,7 +167,8 @@ export function batchTask(d: FlowStage, key: string, items: StageItem[]) {
 }
 
 export function deadlineAt(entered: string, stage: FlowStage) {
-  return stage.budget?.minutes === undefined ? undefined : Date.parse(entered) + stage.budget.minutes * 60_000;
+  // AbortSignal.timeout requires an integer delay. Round up so a fractional budget never expires early.
+  return stage.budget?.minutes === undefined ? undefined : Math.ceil(Date.parse(entered) + stage.budget.minutes * 60_000);
 }
 export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow, confirmed = false, current = new Date()) {
   const at = current.toISOString();

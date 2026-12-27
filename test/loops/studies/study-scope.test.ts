@@ -9,7 +9,9 @@ import { addMember, createApiToken, createUser } from "../../../src/core/users.t
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { putScope, scopeView } from "../../../src/loops/studies/scope.ts";
 import { chooseDirection, proposeDirections, studyView } from "../../../src/loops/studies/service.ts";
-import { direction, directions } from "../../../src/loops/studies/store.ts";
+import { confirmDirection, direction, directions, findings, recordFinding, saveProposals, trials } from "../../../src/loops/studies/store.ts";
+import { queueFixes, tickFixQueue } from "../../../src/loops/studies/fix-queue.ts";
+import { all, run } from "../../../src/core/db.ts";
 import { resolveEnv } from "../../../src/loops/studies/envs.ts";
 import { configSchema } from "../../../src/core/config.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
@@ -48,6 +50,28 @@ describe("研究范围", () => {
       expect((await studyView(a, item.id)).scope).toEqual({ repos: (await scopeView(a, item.id)).repos, allowCode: false, thirdParty: false, pushRemote: "", pushPrefix: "", fixAI: {} });
       expect((await studyView(a, item.id)).scope).not.toHaveProperty("candidates");
     }
+  });
+  it("排队后失去仓库交办权限，不再启动编码，发现里保留原因", async () => {
+    const app = await fixture();
+    const member = await createUser(app, { name: "小林" });
+    await createSpace(app, { id: "project", name: "项目 A" });
+    mkdirSync(join(app.home, "repo"));
+    await createSpace(app, { id: "repo", name: "仓库 A", kind: "repo", parentId: "project", rootPath: join(app.home, "repo") });
+    await addMember(app, "project", member.id, "editor");
+    const item = await upsertItem(app, undefined, { spaceId: "project", userId: member.id, kind: "watch", title: "研究" }, "user");
+    await putScope(app, item.id, { allowCode: true }, member.id);
+    const [d] = await saveProposals(app, { item: item.id, directions: [plan()] }, 1);
+    await confirmDirection(app, d.id, "", { repo: "abcdef1" }, true);
+    const [t] = await trials(app, item.id);
+    await run(app.db, "update study_trials set state='reported',result='failed' where id=?", t.id);
+    const id = await recordFinding(app, { item: item.id, kind: "defect", title: "退出码异常", trials: [t.id], repro: "无参数时返回失败" });
+    await queueFixes(app, item.id, [id], undefined, member.id);
+    await addMember(app, "project", member.id, "contributor");
+    await tickFixQueue(app, item.id);
+    expect((await findings(app, item.id))[0]).toMatchObject({
+      fix_queued_at: null, work_id: null, fix_note: expect.stringContaining("没有权限"),
+    });
+    expect(await all(app.db, "select id from runs where kind='code'")).toHaveLength(0);
   });
   it("HTTP 校验本人、可写、仓库类型及位置，并返回可选仓库", async () => {
     const a = await fixture(); mkdirSync(join(a.home, "repo")); await createSpace(a, { id: "project", name: "项目 A" }); await createSpace(a, { id: "repo", name: "仓库", kind: "repo", rootPath: join(a.home, "repo"), parentId: "project" });

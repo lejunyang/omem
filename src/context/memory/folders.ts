@@ -1,7 +1,10 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { getMemory, memoryHistory } from "./store.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { seesPrivateIn } from "../../kernel/identity/visibility/private.ts";
+import { privateFilterFor } from "../../kernel/identity/visibility/readers.ts";
+import { memoryHistory } from "./store.ts";
 
 /**
  * Memory folders: each memory has one home inside its space ("工作/项目A/报警排查"), for
@@ -27,14 +30,20 @@ const under = (p: string, root: string) => p === root || p.startsWith(root + "/"
 /** Names that differ only in spacing, case or punctuation are the same folder. */
 const nameKey = (s: string) => s.toLowerCase().replace(/[\s\-_·・、,，.。:：()（）[\]【】"'“”‘’]+/g, "");
 
-export async function listFolders(app: App, spaceIds?: string | string[] | null): Promise<MemoryFolder[]> {
+type FolderOverview = { folders: MemoryFolder[]; unfiled: Record<string, number> };
+
+/** The unfiled entries are one more group in the same count, including across spaces. */
+export async function folderOverview(app: App, spaceIds?: string | string[] | null, viewer?: string | readonly string[]): Promise<FolderOverview> {
+  const readers = typeof viewer === "string" ? [viewer] : viewer;
+  if (readers?.length === 0) return { folders: [], unfiled: {} };
+  const visible = readers ? await privateFilterFor(app, readers, "memories") : { sql: "1=1", params: [] };
   const ids = spaceIds == null ? null : Array.isArray(spaceIds) ? spaceIds : [spaceIds];
   const inSpaces = ids ? `space_id in (${ids.map(() => "?").join(",") || "null"})` : "1";
   const rows = await all<{ space_id: string; path: string; description: string }>(app.db, `select space_id, path, description from memory_folders where ${inSpaces}`, ...(ids ?? []));
   const counts = await all<{ space_id: string; folder: string; n: number }>(
     app.db,
-    `select space_id, folder, count(*) n from memories where status = 'active' and folder != '' and ${inSpaces} group by space_id, folder`,
-    ...(ids ?? []),
+    `select space_id, folder, count(*) n from memories where status = 'active' and ${inSpaces} and ${visible.sql} group by space_id, folder`,
+    ...(ids ?? []), ...visible.params,
   );
   const map = new Map<string, MemoryFolder>();
   const at = (spaceId: string, path: string) => {
@@ -45,15 +54,18 @@ export async function listFolders(app: App, spaceIds?: string | string[] | null)
   };
   for (const r of rows) for (const p of ancestors(r.path)) at(r.space_id, p);
   for (const r of rows) at(r.space_id, r.path).description = r.description;
+  const unfiled: [string, number][] = [];
   for (const c of counts) {
+    if (!c.folder) { unfiled.push([c.space_id, c.n]); continue; }
     at(c.space_id, c.folder).count = c.n;
     for (const p of ancestors(c.folder)) at(c.space_id, p).total += c.n;
   }
-  return [...map.values()].sort((a, b) => a.spaceId.localeCompare(b.spaceId) || a.path.localeCompare(b.path, "zh-Hans-CN"));
+  const folders = [...map.values()].sort((a, b) => a.spaceId.localeCompare(b.spaceId) || a.path.localeCompare(b.path, "zh-Hans-CN"));
+  return { folders, unfiled: Object.fromEntries(unfiled) };
 }
 
-export async function unfiledCount(app: App, spaceId: string) {
-  return (await one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and folder = '' and space_id = ?", spaceId))!.n;
+export async function listFolders(app: App, spaceIds?: string | string[] | null, viewer?: string) {
+  return (await folderOverview(app, spaceIds, viewer)).folders;
 }
 
 /**
@@ -101,22 +113,40 @@ export async function ensureFolder(app: App, spaceId: string, path: string, desc
   });
 }
 
+type FolderWriter = { actor: "agent" | "user"; userId: string };
+
+/** Keep a subtree or a version chain intact if the caller cannot move all of it. */
+async function requireVisible(app: App, spaceId: string, writer: FolderWriter, rows: { visibility?: string }[], missing: string) {
+  if (rows.some(m => m.visibility === "private") && !await seesPrivateIn(app, writer.userId, spaceId))
+    throw new HttpError(404, missing);
+}
+
 /** Put memories (with their earlier versions, so history views agree) into a folder; "" = not filed. */
-export async function moveMemories(app: App, spaceId: string, ids: string[], folder: string, by: "agent" | "user" = "agent") {
+export async function moveMemories(app: App, spaceId: string, ids: string[], folder: string, writer: FolderWriter) {
+  const moved = await tx(app.db, () => moveMemoriesInTransaction(app, spaceId, ids, folder, writer));
+  if (moved) await app.emit({ type: "changed", entity: "memory", id: ids[0], spaceId });
+  return moved;
+}
+
+/** For a correction that changes folders too. The caller commits and notifies once. */
+export async function moveMemoriesInTransaction(app: App, spaceId: string, ids: string[], folder: string, writer: FolderWriter) {
   const at = now();
   let moved = 0;
-  await tx(app.db, async () => {
-    await ensureFolder(app, spaceId, folder, "", by);
-    for (const id of ids) {
-      const m = await getMemory(app, id);
-      if (m.spaceId !== spaceId) throw new HttpError(400, `记忆 ${id} 不在空间 ${spaceId}`);
-      for (const v of await memoryHistory(app, id)) {
-        const changed = (await run(app.db, "update memories set folder = ?, updated_at = ? where id = ? and folder != ?", folder, at, v.id, folder)).changes;
-        if (changed && v.id === id) moved++;
-      }
+  await ensureFolder(app, spaceId, folder, "", writer.actor);
+  for (const id of ids) {
+    const versions = await memoryHistory(app, id);
+    const source = versions[0].spaceId;
+    const missing = `记忆不存在：${id}`;
+    await requireVisible(app, source, writer, versions, missing);
+    if (source !== spaceId) {
+      if (!await can(app, writer.userId, "memories.view", source)) throw new HttpError(404, missing);
+      throw new HttpError(400, `记忆 ${id} 不在空间 ${spaceId}`);
     }
-  });
-  if (moved) await app.emit({ type: "changed", entity: "memory", id: ids[0], spaceId });
+    for (const v of versions) {
+      const changed = (await run(app.db, "update memories set folder = ?, updated_at = ? where id = ? and folder != ?", folder, at, v.id, folder)).changes;
+      if (changed && v.id === id) moved++;
+    }
+  }
   return moved;
 }
 
@@ -125,17 +155,23 @@ export async function moveMemories(app: App, spaceId: string, ids: string[], fol
  * merged (the existing description wins unless it is empty). Moving to the parent removes the
  * folder: its memories and subfolders go one level up ("" at the top = not filed).
  */
-export async function relocateFolder(app: App, spaceId: string, from: string, to: string, by: "agent" | "user" = "agent") {
+export async function relocateFolder(app: App, spaceId: string, from: string, to: string, writer: FolderWriter, description?: string) {
+  const by = writer.actor;
   if (!from) throw new HttpError(400, "要指定目录");
   if (from === to) return 0;
   if (to && under(to, from)) throw new HttpError(400, `不能把「${from}」移到它自己下面`);
-  const existing = await listFolders(app, spaceId);
+  const existing = await listFolders(app, spaceId, writer.userId);
   if (!existing.some((f) => f.path === from)) throw new HttpError(404, `目录不存在：${from}`);
   const map = (p: string) => normalizeFolder(to + p.slice(from.length));
   const at = now();
   let moved = 0;
   await tx(app.db, async () => {
-    for (const m of await all<{ id: string; folder: string }>(app.db, "select id, folder from memories where space_id = ? and (folder = ? or substr(folder, 1, ?) = ?)", spaceId, from, from.length + 1, from + "/")) {
+    const memories = await all<{ id: string; folder: string; visibility: string }>(app.db,
+      "select id, folder, visibility from memories where space_id = ? and (folder = ? or substr(folder, 1, ?) = ?)",
+      spaceId, from, [...from].length + 1, from + "/");
+    await requireVisible(app, spaceId, writer, memories, `目录不存在：${from}`);
+    if (description !== undefined) await ensureFolder(app, spaceId, from, description, by, true);
+    for (const m of memories) {
       await run(app.db, "update memories set folder = ?, updated_at = ? where id = ?", map(m.folder), at, m.id);
       moved++;
     }
@@ -154,8 +190,8 @@ export async function relocateFolder(app: App, spaceId: string, from: string, to
   return moved;
 }
 
-export async function removeFolder(app: App, spaceId: string, path: string, by: "agent" | "user" = "agent") {
-  return relocateFolder(app, spaceId, path, parentFolder(path), by);
+export async function removeFolder(app: App, spaceId: string, path: string, writer: FolderWriter) {
+  return relocateFolder(app, spaceId, path, parentFolder(path), writer);
 }
 
 /**
@@ -183,9 +219,12 @@ export async function ownFolderNote(app: App, agent: string, limit = 12, allowed
 }
 
 /** The folder tree of a space as text for agents: path, counts, description. */
-export async function folderTreeText(app: App, spaceId: string) {
-  const folders = await listFolders(app, spaceId);
-  const unfiled = await unfiledCount(app, spaceId);
+export async function folderTreeText(app: App, spaceId: string, viewer?: string | readonly string[]) {
+  return formatFolderTree(spaceId, await folderOverview(app, spaceId, viewer));
+}
+
+export function formatFolderTree(spaceId: string, { folders, unfiled: counts }: FolderOverview) {
+  const unfiled = counts[spaceId] ?? 0;
   if (!folders.length) return `空间 ${spaceId} 还没有记忆目录${unfiled ? `；${unfiled} 条记忆未归档` : ""}。`;
   return [
     `空间 ${spaceId} 的记忆目录（条数：直接在该目录下 / 含子目录）：`,

@@ -649,25 +649,27 @@ ${WAKE_NOTE}`
           throw e;
         }
       };
+      // 空闲回收可能在查权限时完成。查完再取进程，认领后才让出执行权。
+      const key = step === 0 && !tooLong && !curPrep.isolation.box && !accountOf(used) && liveFor(threadId, person) ? await liveKey(curPrep) : null;
       let l = step === 0 ? live.get(threadId) : undefined;
-      if (l && (curPrep.isolation.box || accountOf(used) || !person || l.person !== person || l.key !== await liveKey(curPrep) || !l.handle.alive() || tooLong)) {
-        await release(threadId);
-        l = undefined;
-      }
-      if (l) {
-        retargetToolToken(l.token, ctx.run.id, curPrep.token);
-        await revokeToolToken(curPrep.token);
-        mode = "live";
-        await emitAttempt({ type: "status", text: `继续会话中的 ${l.handle.agent}` });
-      } else {
+      if (l && (l.person !== person || l.key !== key || !l.handle.alive())) { await release(threadId); l = undefined; }
+      const reused = !!l;
+      if (!l) {
         l = await openSession(curPrep, networkAttempt.signal, emitAttempt, step === 0 && canResume ? mine!.session! : undefined);
         mode = l.handle.resumed ? "resumed" : "fresh";
       }
-      l.busy = true;
-      l.turn.runId = ctx.run.id;
-      l.handle.retargetHost?.(ctx.run.id, hostSlot);
       let done = false;
       try {
+        if (reused) {
+          l.busy = true;
+          clearTimeout(l.timer);
+          retargetToolToken(l.token, ctx.run.id, curPrep.token);
+          await revokeToolToken(curPrep.token);
+          mode = "live";
+          await emitAttempt({ type: "status", text: `继续会话中的 ${l.handle.agent}` });
+        }
+        l.turn.runId = ctx.run.id;
+        l.handle.retargetHost?.(ctx.run.id, hostSlot);
         // A live or resumed session already has the instructions.
         const turn = await turnMessage(curPrep, mode === "fresh", carry);
         const promptText = sessionPrompt(mode === "live" ? { resumed: true } : l.handle, { ...curPrep, ...turn }, turn.prompt, (a) => dbLater(() => emit(a)));
@@ -709,7 +711,6 @@ ${WAKE_NOTE}`
         await save(l.handle.sessionId, r.worn ? maxTurns : mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, curPrep, r.model);
         await retireReplaced(l.handle.sessionId);
         answer = replyOf(r); fallbackAnswer = { id: curPrep.profile.id, model: r.model ?? curPrep.profile.model };
-        done = true;
         afterTurn(app, curPrep.profile);
         await clearDown(app, curPrep.profile, r.model ?? curPrep.profile.model);
         if (step > 0) {
@@ -717,21 +718,19 @@ ${WAKE_NOTE}`
           // Not pinned by the owner: the next turns continue on the backend that answered.
           if (!pinned) await saveAuto({ profile: used.id, model: used.model ?? undefined, effort: used.effort ?? undefined });
         }
+        done = true;
         break;
-      } catch (e) {
-        if ((e as Error).message !== "CANCELLED" || isRetryableAgentError(e)) await release(threadId);
-        throw e;
       } finally {
-        const cur = live.get(threadId);
-        if (cur) {
-          cur.busy = false;
-          if (curPrep.isolation.box || accountOf(curPrep.profile)) await release(threadId);
-          else if (done) await keepAlive(app, cur);
+        if (live.get(threadId) === l) {
+          l.busy = false;
+          // 取消后后端还可能发来上一轮的文字。关闭连接，下一轮按已保存的会话 ID 恢复。
+          if (!done || curPrep.isolation.box || accountOf(curPrep.profile)) {
+            if (networkAttempt.signal.aborted && !ctx.signal.aborted) networkStopped ??= l.handle.stopped;
+            await release(threadId);
+          } else await keepAlive(app, l);
         }
       }
     } catch (e) {
-      // Only the network stopping it closes the session: the attempt's signal also carries the run's own
-      // stop (/stop, a takeover, switch_run_ai), which keeps the warm process for the next turn.
       if (networkAttempt?.signal.aborted && !ctx.signal?.aborted) {
         networkStopped ??= live.get(threadId)?.handle.stopped;
         await release(threadId);

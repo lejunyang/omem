@@ -20,9 +20,34 @@ type Target = { id: string; runId: string; title: string; task: string; board?: 
 type Supplement = Address & { workId: string; messageId: string; externalId: string; replyThread: string; targets: Target[]; quotedRun?: string };
 type Pending = { messageId: string; coordinatorId: string; workId: string; runId: string; userId: string; text: string; at: string; source: Address };
 const waitPrefix = (id: string) => `work-supplement:waiting:${id}/`;
-const staleReport = (id: string) => `work-supplement:obsolete-report:${id}`;
-export const supersededWorkReports = (app: App, ids: string[]) => seqSome(ids, async id => !!await one(app.db, "select 1 from kv where key=?", staleReport(id)));
+export const obsoleteWorkReportPrefix = "work-supplement:obsolete-report:";
+const staleReport = (id: string) => obsoleteWorkReportPrefix + id;
+const isObsolete = async (app: App, id: string) => !!await one(app.db, "select 1 from kv where key=?", staleReport(id));
+export const supersededWorkReports = (app: App, ids: string[]) => seqSome(ids, id => isObsolete(app, id));
 const receiptKey = (s: Supplement) => `work-supplement:applied:${s.messageId}`;
+
+/** One queued turn can contain a person's question, individual reports and a whole board snapshot. */
+export async function currentCoordinationInput(app: App, turn: Run): Promise<Run["input"] | null> {
+  const { input } = turn;
+  const coordinate = input.coordinate as { workId: string; sourceRunIds?: string[] } | undefined;
+  if (!coordinate?.sourceRunIds?.length) return input;
+  const stale = await seqFilter(coordinate.sourceRunIds, id => isObsolete(app, id));
+  if (!stale.length) return input;
+  const messages = await messagesById(app, String(input.conversationId), input.messageIds ?? [input.messageId]);
+  const reports = new Set<string>();
+  const current = messages.filter(m => {
+    const id = (m.meta.agentReport as { runId?: string } | undefined)?.runId;
+    if (m.role !== "assistant" || !id) return true;
+    reports.add(id);
+    return !stale.includes(id);
+  });
+  // The replacement board snapshot includes all its blocks again. Individual reports stand on their own.
+  const staleBoard = stale.some(id => !reports.has(id));
+  const kept = current.filter(m => !staleBoard || m.role !== "assistant" || m.meta.board !== coordinate.workId);
+  if (!kept.length) return null;
+  const sourceRunIds = coordinate.sourceRunIds.filter(id => !stale.includes(id) && (!staleBoard || reports.has(id)));
+  return { ...input, messageIds: kept.map(m => m.id), coordinate: { ...coordinate, sourceRunIds } };
+}
 
 async function originalSender(app: App, w: AgentWork, b: Address) {
   const [channel, bot = "main"] = b.channel.split(":");
@@ -175,8 +200,11 @@ export async function coordinateWorkSupplement(ctx: RunContext) {
       if (!await canGive(ctx.app, r, d.workId, d.userId) || !["queued", "running", "done", "failed"].includes(r.status)) continue;
       if (t.board && !await one(ctx.app.db, "select 1 from agent_work_tasks where id=? and work_id=? and run_id=? and status not in ('accepted','blocked','cancelled')", t.board, d.workId, r.id)) continue;
       const addition: Pending = { messageId: d.messageId, coordinatorId: ctx.run.id, workId: d.workId, runId: r.id, userId: d.userId, text: note.text, at: note.createdAt, source: d };
-      if (r.status === "queued" && await updateQueuedRun(ctx.app, r.id, { input: { ...r.input, task: workSupplementTask(r, [addition]) } })) queued.push(t.id);
-      else {
+      if (r.status === "queued" && await updateQueuedRun(ctx.app, r.id, { input: { ...r.input, task: workSupplementTask(r, [addition]) } })) {
+        // A specifically requested check needs a review even if the original optional task hasn't started yet.
+        if (t.board) await run(ctx.app.db, "update agent_work_tasks set required=1,notice=1 where id=? and run_id=?", t.board, r.id);
+        queued.push(t.id);
+      } else {
         await setKv(ctx.app.db, `${waitPrefix(r.id)}${d.messageId}`, JSON.stringify(addition));
         await setKv(ctx.app.db, staleReport(r.id), d.messageId);
         waiting.push(r.id);
@@ -194,7 +222,7 @@ export async function coordinateWorkSupplement(ctx: RunContext) {
   const { deliverToThread } = await import("../../kernel/agent/session/inbox.ts");
   const answer = result.queued.length || result.waiting.length
     ? [result.queued.length ? `已把补充加入 ${result.queued.length} 个相关子任务的待执行输入。` : "",
-      result.waiting.length ? `${result.waiting.length} 个相关子任务的补查已登记，等当前尝试结束再复核；没有热注入。` : ""].filter(Boolean).join("")
+      result.waiting.length ? `补查要求已记到 ${result.waiting.length} 个相关子任务，当前尝试不会中断。` : ""].filter(Boolean).join("")
     : "我还不能确定补充影响哪一块。请回复补充并指出子任务名，或引用对应的进度消息；没向各块广播。";
   const current = await refreshWork(ctx.app, d.workId);
   if (current && (await originalSender(ctx.app, current, d))?.id === d.replyThread)

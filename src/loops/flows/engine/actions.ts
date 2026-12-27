@@ -21,7 +21,7 @@ import { wholeFlow } from "../team/stages.ts";
 import { choiceDecision, choiceLabel, stageCardLabels } from "../stages/card.ts";
 import { canResumeStage } from "../stages/retry.ts";
 import { addChange } from "../../../context/items/changes/changes.ts";
-import { host, serial, running, definition, resetStreak, withdraw, dropUpstream, stageName, finishUsage, validEvidence } from "./state.ts";
+import { host, serial, running, definition, resetStreak, withdraw, dropUpstream, stageName, finishUsage, validEvidence, roundGate } from "./state.ts";
 import { pauseDownstream, resumeBlockedNow, reopenNow } from "./retry.ts";
 import { question, blockerChoices } from "./questions.ts";
 import { stopStageRun, deadlineAt } from "./execution.ts";
@@ -123,6 +123,7 @@ export async function stageCaller(app: App, itemId: string, stageId: string, use
   const item = await getItem(app, itemId), f = await itemFlow(app, itemId);
   const d = f?.definition.stages.find((x) => x.id === stageId);
   const s = d ? await getStage(app, itemId, stageId) : null;
+  if (f && s && roundGate(f, s) && userId !== item.userId) throw new HttpError(403, "开始新一轮需要事项本人确认");
   const named = !!d && (!!byPerson(d) || !!gatePerson(d));
   if (userId === item.userId || userId === OWNER && named) {
     const holder = s?.assignee && s.assignee !== userId && s.assignee !== item.userId ? s.assignee : null;
@@ -153,6 +154,8 @@ export function recordStage(app: App, itemId: string, stageId: string, note: str
     const f = await running(app, itemId);
     definition(f, stageId);
     const s = await getStage(app, itemId, stageId);
+    // Automatic commit attribution can attach the branch, but cannot consent to the next round.
+    if (expected && roundGate(f, s)) return flowView(app, itemId);
     if (!["pending", "gated"].includes(s.state)) throw new HttpError(409, "只能补录未到或等确认的阶段");
     if (!note.trim()) throw new HttpError(400, "补录需要说明");
     if (await seqSome(refs, async (r) => !/^(src:|run:|design:)/.test(r) || !await validEvidence(app, r))) throw new HttpError(400, "补录依据需要有效的 src:、run: 或 design: 引用");
@@ -274,7 +277,11 @@ export async function actionNow(app: App, itemId: string, stageId: string, actio
   else if (action === "hold") await changeStage(app, itemId, stageId, "gated", { askId: null, control: { ...s.control, reminderAt: now(), reminders: 0 } }, by, note || "本人先别做，暂缓", [], "gate-hold");
   else if (action === "skip" || action === "done" || s.control.question === "done") await finishStage(app, itemId, stageId, action === "skip" ? "skipped" : "done", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, reported: true } }, by, note || "本人确认完成");
   else if (s.control.question === "when") await changeStage(app, itemId, stageId, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, whenYes: true, whenAttempt: s.attempt + 1 } }, by, note || "本人判断这一段要做");
-  else await changeStage(app, itemId, stageId, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, confirmed: true } }, by, note || "本人同意开始", [], s.control.question !== "gate" ? undefined : s.control.gateLimit ? "limit-agree" : note.trim() ? "gate-agree-note" : "gate-agree");
+  else {
+    // Letting another round start is not a proxy answer to the person named on its first stage.
+    const confirmed = !roundGate(f, s) || !gatePerson(d);
+    await changeStage(app, itemId, stageId, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, gateLimit: undefined, confirmed } }, by, note || "本人同意开始", [], s.control.question !== "gate" ? undefined : s.control.gateLimit ? "limit-agree" : note.trim() ? "gate-agree-note" : "gate-agree");
+  }
   await advanceNow(app, itemId, `本人${action}`);
 }
 

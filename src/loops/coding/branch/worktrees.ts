@@ -1,11 +1,11 @@
 import { seqSome } from "../../../core/seq.ts";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, lstatSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { git, gitAsync, resolveRef } from "../../../core/git.ts";
 import { findSpace, type Space } from "../../../core/spaces.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, json } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import type { Remote } from "./delegation-remote.ts";
@@ -165,6 +165,12 @@ export function temporaryWorkBranch(wt: Pick<WorktreeRef, "branch" | "newBranch"
   return !!wt.newBranch && !explicit && wt.branch === `omem/${first}`;
 }
 
+/** Reviews may run separately from their coding round, including when retried. */
+export async function reviewingRounds(app: App) {
+  const reviews = await all<{ input: string; parent_id: string | null }>(app.db, "select input, parent_id from runs where kind = 'review' and status in ('queued','running')");
+  return new Set(reviews.map(r => json<{ codeRunId?: string }>(r.input, {}).codeRunId ?? r.parent_id));
+}
+
 /**
  * The lease can name any coding round. Protect the workspace while the delegation has coding or
  * review work underway, and keep an outside coder's workspace until confirmation or discard.
@@ -269,9 +275,30 @@ export type Settled = { committed: string | null; branch: string; renamed?: stri
 /** Take the coder's pending paths before checks start, including new tests. */
 export function roundCommitFiles(wt: WorktreeRef) {
   const dir = workDirOf(wt);
-  const tracked = git(dir, ["diff", "HEAD", "--name-only", "-z"]).stdout.split("\0").filter(Boolean);
+  const tracked = git(dir, ["diff", "HEAD", "--name-only", "--no-renames", "-z"]).stdout.split("\0").filter(Boolean);
   const untracked = git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout.split("\0").filter(Boolean);
   return [...new Set([...tracked, ...untracked])].filter(p => !p.split("/").includes(".review-tmp"));
+}
+
+/** A staged deletion is already complete. Passing its missing path to add would fail the whole batch. */
+function stageRoundFiles(dir: string, files: string[]) {
+  const checked = (args: string[]) => {
+    const result = git(dir, args);
+    if (!result.ok) throw new Error(`没能准备这一轮要提交的文件：${result.stderr.trim().slice(0, 400)}`);
+    return result.stdout;
+  };
+  const wanted = new Set(files);
+  const extra: string[] = [];
+  const staged = checked(["diff", "--cached", "--name-status", "--no-renames", "-z"]).split("\0");
+  for (let i = 0; i + 1 < staged.length; i += 2) {
+    const path = staged[i + 1];
+    if (!wanted.has(path)) extra.push(path);
+    else if (staged[i] === "D" && !lstatSync(join(dir, path), { throwIfNoEntry: false })) wanted.delete(path);
+  }
+  // Keep the sandbox's own exclusion pathspecs (treeArgs) while treating each selected name literally.
+  const literal = (path: string) => `:(literal)${path}`;
+  if (extra.length) checked(["restore", "--staged", "--", ...extra.map(literal)]);
+  if (wanted.size) checked(["add", "-A", "--", ...[...wanted].map(literal)]);
 }
 
 /**
@@ -285,12 +312,7 @@ export function settleRound(root: string, wt: WorktreeRef, message: string, opts
     throw new Error(`${wt.space} 的${missing}，无法提交剩下的改动；请重试这一轮`);
   }
   const dir = workDirOf(wt);
-  if (opts.commit !== false) {
-    const files = opts.files ?? roundCommitFiles(wt);
-    const staged = git(dir, ["diff", "--cached", "--name-only", "-z"]).stdout.split("\0").filter(p => p && !files.includes(p));
-    if (staged.length) git(dir, ["restore", "--staged", "--", ...staged]);
-    if (files.length) git(dir, ["add", "-A", "--", ...files]);
-  }
+  if (opts.commit !== false) stageRoundFiles(dir, opts.files ?? roundCommitFiles(wt));
   let committed: string | null = null;
   if (opts.commit !== false && git(dir, ["diff", "--cached", "--quiet"]).ok === false) {
     const c = git(dir, [...identity(dir), "commit", "-q", "--no-verify", "-m", message]);

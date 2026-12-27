@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CaptureDialog from "./modules/intake/components/CaptureDialog.vue";
 import CitationDrawer from "./ui/citations/CitationDrawer.vue";
@@ -159,8 +159,8 @@ const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.va
 // Until the router has resolved the address the page was opened at (its view loads on demand), the path
 // still reads "/": judging then would send a member's deep link to 问答.
 // A share link is opened by people without a token, the login page before logging in: no frame, nothing else loaded.
-const BARE = ["#/share/", "#/login"];
-const bare = computed(() => route.path.startsWith("/share/") || route.path === "/login" || route.path === "/cli-login" || (!route.matched.length && [...BARE, "#/cli-login"].some((b) => location.hash.startsWith(b))));
+const login = computed(() => route.path === "/login" || route.path === "/cli-login");
+const bare = computed(() => login.value || route.path.startsWith("/share/") || (!route.matched.length && /^#\/(?:share\/|(?:cli-)?login(?:[?#]|$))/.test(location.hash)));
 const routed = ref(!!route.matched.length);
 void router.isReady().then(() => (routed.value = true));
 const pathOpen = computed(() => !moduleOff.value && (owner.value || !state.me || !routed.value || bare.value || (reviewTab.value
@@ -170,8 +170,6 @@ watch([pathOpen, workFlow], ([ok, redirect]) => {
   if (!ok) void router.replace(route.path === "/code" && visibleCodeTabs().length ? visibleCodeTabs()[0].to : "/ask");
   else if (redirect) void router.replace({ path: `/work/${encodeURIComponent(String(route.params.id))}`, query: { ...route.query, tab: "flow" }, hash: route.hash });
 }, { immediate: true });
-// Live events only with the app frame: a share link is read once, the login pages have nothing to follow.
-watch(bare, (b) => setLiveEvents(!b), { immediate: true });
 // One remote session on a page of its own (Remote.vue): no sidebar, still logged in, dialogs and toasts.
 const solo = computed(() => /^\/remote\/[^/]+/.test(route.path));
 /**
@@ -189,14 +187,26 @@ async function loadActiveContext(): Promise<ReadonlySet<string> | null> {
     return null;
   }
 }
-onMounted(async () => {
-  if (BARE.some((b) => location.hash.startsWith(b))) return;
+// 从登录页或分享页进入应用时，App 本身不会重新挂载。
+let initialized = false;
+watch(bare, async (hidden, _, onCleanup) => {
+  setLiveEvents(!hidden);
+  if (hidden) return;
+  let stale = false;
   window.addEventListener("keydown", onKey);
+  onCleanup(() => {
+    stale = true;
+    window.removeEventListener("keydown", onKey);
+  });
+  if (initialized) return;
+  loadError.value = "";
   try {
     // Publishing me enables both the nav and deep links. Wait for both runtime lists first.
     if (!state.me) {
       const me = await get<NonNullable<typeof state.me>>("/api/me");
+      if (stale) return;
       const [modules, context] = await Promise.all([get<RuntimeModule[]>("/api/modules"), loadActiveContext()]);
+      if (stale) return;
       if (!Array.isArray(modules)) throw new Error("模块列表格式有误");
       runningModules.value = modules;
       activeContextIds.value = context;
@@ -205,15 +215,18 @@ onMounted(async () => {
     setTimeZone(state.me?.timezone);
     void router.isReady().then(() => preloadWhenIdle(activeModules().flatMap(m => m.preload ?? [])));
     await loadSpaces();
+    if (stale) return;
     await refreshUnread();
+    if (stale) return;
     await addPluginPages();
+    if (stale) return;
+    initialized = true;
     void addRemotePage();
   } catch (e) {
     // Going to the login page: nothing failed.
-    if (!(e as { login?: boolean }).login) loadError.value = (e as Error).message;
+    if (!stale && !(e as { login?: boolean }).login) loadError.value = (e as Error).message;
   }
-});
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+}, { immediate: true });
 watch(
   () => route.path,
   () => {
@@ -225,7 +238,11 @@ const cycleTheme = () => (state.theme = state.theme === "auto" ? "dark" : state.
 </script>
 
 <template>
-  <router-view v-if="bare" />
+  <template v-if="bare">
+    <!-- 登录确认码或授权范围变了就重读。分享页自己按编号定位。 -->
+    <router-view :key="login ? route.fullPath : undefined" />
+    <DialogHost v-if="login" />
+  </template>
   <div v-else-if="solo" class="solo">
     <router-view :key="route.path" />
     <DialogHost />

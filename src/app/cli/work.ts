@@ -1,31 +1,24 @@
-import type { Command } from "commander";
+import { Option, type Command } from "commander";
 import { createRun, getRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { listItems, upsertItem } from "../../context/items/store.ts";
+import { itemScope } from "../../context/items/access.ts";
+import { ITEM_KINDS, listItems, upsertItem } from "../../context/items/store.ts";
 import { listMemories } from "../../context/memory/store.ts";
-import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { requireOpenClass } from "../../kernel/modules/context-classes.ts";
+import { requireCliContext } from "./open.ts";
 import type { CliRuntime } from "./runtime.ts";
 
 export function workCommands(program: Command, { open, runJob }: CliRuntime) {
-  // The items module's commands (src/context/items/module.ts): refused while it is off.
-  const openItems = async () => {
-    const app = await open();
-    if (!moduleEnabled("items")) {
-      console.error("模块 items 已关闭");
-      app.db.close();
-      process.exit(1);
-    }
-    return app;
-  };
   program
     .command("items")
     .description("查看事项")
     .option("-a, --all", "包括已完成")
-    .action(async () => {
-      const app = await openItems();
-      for (const i of await listItems(app, { viewer: (await hostAccount(app)).userId, status: program.commands.find((c) => c.name() === "items")!.opts().all ? "all" : "active" }))
+    .action(async (o) => {
+      const app = requireCliContext(await open(), "items");
+      const { userId } = await hostAccount(app);
+      for (const i of await listItems(app, { ...await itemScope(app, userId), status: o.all ? "all" : "active", openClasses: true }))
         console.log(`${i.id}  [${i.kind}/${i.status}] ${i.title}${i.dueAt ? `  截止 ${i.dueAt}` : ""}${i.remindAt ? `  提醒 ${i.remindAt}` : ""}${i.waitingOn ? `  等待 ${i.waitingOn}` : ""}`);
     });
   program
@@ -33,9 +26,11 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("新建待办/提醒")
     .option("--remind <iso>", "提醒时间（ISO）")
     .option("--due <iso>", "截止时间（ISO）")
-    .option("--kind <kind>", "todo | waiting | reminder | watch | decision", "todo")
+    .addOption(new Option("--kind <kind>", "事项类型").choices(ITEM_KINDS).default("todo"))
     .action(async (title: string[], o) => {
-      const i = await upsertItem(await openItems(), undefined, { title: title.join(" "), kind: o.kind, remindAt: o.remind, dueAt: o.due }, "user");
+      const app = requireCliContext(await open(), "items");
+      requireOpenClass("items", { kind: o.kind }, "建工作线");
+      const i = await upsertItem(app, undefined, { ...await hostAccount(app), title: title.join(" "), kind: o.kind, remindAt: o.remind, dueAt: o.due }, "user");
       console.log(`已创建 ${i.id}`);
     });
 
@@ -44,7 +39,7 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("列出当前有效的记忆")
     .option("-s, --space <id>")
     .action(async (o) => {
-      const app = await open();
+      const app = requireCliContext(await open(), "memory");
       for (const m of await listMemories(app, { viewer: (await hostAccount(app)).userId, spaceId: o.space, status: "active" })) console.log(`${m.id}  [${m.kind}] ${m.subject ? m.subject + "：" : ""}${m.content}`);
     });
 

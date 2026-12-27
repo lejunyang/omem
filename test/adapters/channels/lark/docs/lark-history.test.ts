@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as config from "../../../../../src/core/config.ts";
+import { HttpError } from "../../../../../src/core/util.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
@@ -178,12 +180,23 @@ describe("remote-evidence history traversal",()=>{
     expect((await historyScan(app,"oc_left"))?.gaveUp).toBeUndefined();
   });
 
-  it("lets the assistant set the pace and reports overall progress",async()=>{
-    const {app}=await setup();
+  it("lets the assistant set the pace only after saving and reports overall progress", async ({ onTestFinished }) => {
+    const { app } = await setup();
+    onTestFinished(() => app.db.close());
     const { callTool } = await import("../../../../../src/agents/tools.ts");
-    const r=await callTool({userId: "owner", app,runId:null,spaceId:"personal",spaces:null,tools:null,actor:"user"},"set_lark_backfill",{pages_per_minute:120,concurrency:4});
+    const setPace = (pages_per_minute: number, concurrency: number) => callTool(
+      { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" },
+      "set_lark_backfill", { pages_per_minute, concurrency },
+    );
+    const save = vi.spyOn(config, "saveConfig").mockRejectedValueOnce(new HttpError(409, "设置已在别处修改"));
+    onTestFinished(() => { save.mockRestore(); });
+    expect(await setPace(90, 2)).toMatchObject({ isError: true, text: expect.stringContaining("设置已在别处修改") });
+    expect(testLarkConfig(app).capture.backfill).toMatchObject({ pagesPerMinute: 60, concurrency: 1 });
+
+    const r = await setPace(120, 4);
     expect(r.isError).toBe(false);
-    expect(testLarkConfig(app).capture.backfill).toMatchObject({pagesPerMinute:120,concurrency:4});
+    expect(testLarkConfig(app).capture.backfill).toMatchObject({ pagesPerMinute: 120, concurrency: 4 });
+    expect(config.readConfigDocument(app.home)).toMatchObject({ lark: { capture: { backfill: { pagesPerMinute: 120, concurrency: 4 } } } });
     expect(r.text).toContain("要回溯 1 个会话");
     expect(r.text).toContain("未开始 1");
   });

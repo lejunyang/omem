@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Command } from "commander";
+import { describe, expect, it, vi } from "vitest";
+import { cliRuntime } from "../../src/app/cli/runtime.ts";
+import { serviceCommands } from "../../src/app/cli/service.ts";
 import { serviceEnvironment, stillStarting } from "../../src/core/service.ts";
+import { tail } from "../../src/kernel/peers/maintenance.ts";
 
 describe("background service desktop environment", () => {
   it("carries desktop access from the terminal and clears values left by an earlier login", () => {
@@ -20,5 +27,52 @@ describe("service start without a web answer yet", () => {
     expect(stillStarting(false, online(10), { pid: 10, pm2_env: { status: "errored" } })).toBe(false);
     expect(stillStarting(false, null, online(10))).toBe(false);
     expect(stillStarting(false, online(10), null)).toBe(false);
+  });
+});
+
+describe("service logs", () => {
+  const file = () => join(mkdtempSync(join(tmpdir(), "omem-logs-")), "example.log");
+
+  it.each(["", "\n", "\r\n"])("counts the last line once with ending %j and keeps blank lines", (end) => {
+    const path = file();
+    expect(tail(path, 1)).toBe("");
+    writeFileSync(path, "");
+    expect(tail(path, 1)).toBe("");
+    writeFileSync(path, "早先\r\n上一行\r\n\r\n最后一行" + end);
+    expect(tail(path, 1)).toBe("最后一行");
+    expect(tail(path, 3)).toBe("上一行\n\n最后一行");
+    expect(tail(path, 8)).toBe("早先\n上一行\n\n最后一行");
+    writeFileSync(path, "早先\n上一行\n\n");
+    expect(tail(path, 2)).toBe("上一行\n");
+  });
+
+  it("decodes UTF-8 across chunks and never exceeds the remote byte limit", () => {
+    const path = file();
+    const line = "测".repeat(750_000);
+    writeFileSync(path, "前一行\n" + line);
+    const remote = tail(path, 1);
+    expect(Buffer.byteLength(remote)).toBeLessThanOrEqual(2_000_000);
+    expect(remote).toBe("测".repeat(Math.floor(2_000_000 / 3)));
+    expect(tail(path, 1, Infinity)).toBe(line);
+  });
+
+  it("reads both local files even with a broken config and rejects invalid counts", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-logs-"));
+    writeFileSync(join(home, "config.json"), "{");
+    const logs = join(home, "service", "logs");
+    mkdirSync(logs, { recursive: true });
+    for (const stream of ["out", "err"]) writeFileSync(join(logs, `omem.${stream}.log`), `早先\n${stream}\n`);
+    const cli = async (n: string) => {
+      const program = new Command().exitOverride().configureOutput({ writeErr() {} });
+      serviceCommands(program, { ...cliRuntime(program), home: () => home });
+      await program.parseAsync(["service", "logs", "-n", n], { from: "user" });
+    };
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await cli("1");
+      expect(log).toHaveBeenCalledWith("out");
+      expect(log).toHaveBeenCalledWith("err");
+      for (const n of ["0", "-1", "1.5", "abc"]) await expect(cli(n)).rejects.toThrow(/行数/);
+    } finally { log.mockRestore(); }
   });
 });

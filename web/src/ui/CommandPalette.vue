@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import UiCheckbox from "./UiCheckbox.vue";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { idQuery } from "../../../src/kernel/base/id-query";
 import { scopeQuery } from "../../../src/kernel/base/erase-scope";
 import { useRouter } from "vue-router";
@@ -16,55 +16,54 @@ const hits = ref<Hit[]>([]);
 const idHits = ref<IdHit[]>([]);
 const active = ref(0);
 const input = ref<HTMLInputElement>();
+const resultList = ref<HTMLElement>();
 const scopeAll = ref(true);
 const searching = ref(false);
-let timer: ReturnType<typeof setTimeout> | undefined;
-let seq = 0;
+const failure = ref("");
+const retry = ref(0);
+let opener: Element | null = null;
 
 watch(
   () => state.palette,
   async (open) => {
     if (open) {
+      opener = document.activeElement;
       q.value = "";
-      hits.value = [];
-      idHits.value = [];
-      active.value = 0;
       stopPicking();
       await nextTick();
       input.value?.focus();
-    } else {
-      ++seq;
-      clearTimeout(timer);
-      searching.value = false;
-    }
+    } else if (opener instanceof HTMLElement) opener.focus();
   },
 );
-watch([q, scopeAll, () => state.space], () => {
-  clearTimeout(timer);
-  const my = ++seq;
+async function searchHits<T>(path: string) {
+  const data = await get<{ hits: T[] }>(path).catch(() => null);
+  return Array.isArray(data?.hits) ? data.hits : null;
+}
+watch([q, scopeAll, () => state.space, () => state.palette, retry], (_, __, onCleanup) => {
   const query = q.value.trim();
   hits.value = [];
   idHits.value = [];
   active.value = 0;
-  if (!query) return void (searching.value = false);
+  failure.value = "";
+  searching.value = state.palette && !!query;
+  if (!searching.value) return;
   const id = idQuery(query);
   const space = scopeAll.value ? "" : `&space=${encodeURIComponent(state.space)}`;
-  searching.value = true;
-  timer = setTimeout(async () => {
+  let stale = false;
+  const timer = setTimeout(async () => {
     // Publish the indexed result before starting the more expensive text/vector search.
-    if (id) {
-      const ids = await get<{ hits: IdHit[] }>(`/api/lookup?id=${encodeURIComponent(id)}`).catch(() => ({ hits: [] }));
-      if (my !== seq) return;
-      idHits.value = ids.hits;
-    }
-    const r = await get<{ hits: Hit[] }>(`/api/search?q=${encodeURIComponent(id ?? query)}&limit=14${space}`).catch(() => ({ hits: [] }));
-    if (my === seq) {
-      hits.value = r.hits;
-      searching.value = false;
-    }
+    const ids = id ? await searchHits<IdHit>(`/api/lookup?id=${encodeURIComponent(id)}`) : [];
+    if (stale) return;
+    if (ids) idHits.value = ids;
+    const text = await searchHits<Hit>(`/api/search?q=${encodeURIComponent(id ?? query)}&limit=14${space}`);
+    if (stale) return;
+    if (text) hits.value = text.filter(h => h.type !== "requirement" || pageOn("/code/reqs"));
+    if (!text) failure.value = id && ids ? "正文搜索失败。" : "搜索失败。";
+    else if (!ids) failure.value = "按编号查找失败。";
+    searching.value = false;
   }, id ? 0 : 180);
+  onCleanup(() => { stale = true; clearTimeout(timer); });
 });
-onBeforeUnmount(() => { ++seq; clearTimeout(timer); });
 
 // Ticking hits to delete: materials only (a chat's lines, any other whole), kept while the words change; what happens is seen on `/erase` first.
 // What omem made itself (talks with the assistant, code, run outputs) is deleted on its own pages.
@@ -72,6 +71,11 @@ const OWN_KINDS = ["conversation", "activity", "work", "code"];
 type Picked = { key: string; id: string; from?: number; to?: number };
 const picking = ref(false), picked = ref<Picked[]>([]);
 function stopPicking() { picking.value = false; picked.value = []; }
+watch(picking, () => { active.value = 0; input.value?.focus(); });
+function cancel() {
+  if (picking.value) stopPicking();
+  else state.palette = false;
+}
 const material = (h: Hit): Picked | null => (h.sourceId && h.type === "chunk" && !OWN_KINDS.includes(h.sourceKind ?? "")
   ? h.sourceKind === "chat" && h.lineStart ? { key: `${h.sourceId}:${h.lineStart}`, id: h.sourceId, from: h.lineStart, to: h.lineEnd ?? h.lineStart } : { key: h.sourceId, id: h.sourceId } : null);
 const isPicked = (h: Hit) => { const m = material(h); return !!m && picked.value.some((x) => x.key === m.key); };
@@ -151,23 +155,29 @@ function choose(i: number) {
   else if ("hit" in row) {
     const h = row.hit;
     if (h.type === "page") router.push(`/wiki/${h.spaceId}/${h.path}`);
+    else if (h.type === "requirement") router.push(`/code/reqs/${encodeURIComponent(h.id)}`);
     else if (h.type === "memory") openCitation({ kind: "memory", id: h.id }, true);
     else openCitation({ kind: "source", id: h.sourceId, from: h.lineStart, to: h.lineEnd }, true);
   } else row.run();
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key === "ArrowDown") (active.value = Math.min(rows.value.length - 1, active.value + 1)), e.preventDefault();
-  else if (e.key === "ArrowUp") (active.value = Math.max(0, active.value - 1)), e.preventDefault();
-  else if (e.key === "Enter") choose(active.value), e.preventDefault();
-  else if (e.key === "Escape") { if (picking.value) stopPicking(); else state.palette = false; }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const next = active.value + (e.key === "ArrowDown" ? 1 : -1);
+    active.value = Math.max(0, Math.min(rows.value.length - 1, next));
+    void nextTick(() => resultList.value?.querySelector(".row-item.on")?.scrollIntoView({ block: "nearest" }));
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    choose(active.value);
+  }
 }
-const typeLabel: Record<string, string> = { page: "页面", memory: "记忆", chunk: "材料", symbol: "代码" };
+const typeLabel: Record<Hit["type"], string> = { page: "页面", memory: "记忆", chunk: "材料", symbol: "代码", requirement: "需求" };
 const hitLabel = (h: Hit) => (h.type === "chunk" ? (h.sourceKind && sourceKindLabel[h.sourceKind]) || typeLabel.chunk : typeLabel[h.type]);
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 </script>
 
 <template>
-  <div v-if="state.palette" class="overlay" @mousedown.self="state.palette = false">
+  <div v-if="state.palette" class="overlay" @mousedown.self="state.palette = false" @keydown.esc.stop.prevent="cancel">
     <div class="palette" role="dialog" aria-label="搜索与命令">
       <div class="bar">
         <Icon name="search" />
@@ -175,7 +185,7 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
         <span v-if="searching" class="spinner" aria-label="搜索中" />
         <UiCheckbox v-model="scopeAll" size="sm" class="scope small">全部空间</UiCheckbox>
       </div>
-      <div class="rows">
+      <div ref="resultList" class="rows">
         <template v-for="(row, i) in rows" :key="i">
           <button v-if="'idHit' in row" class="row-item id-hit" :class="{ on: i === active }" @mouseenter="active = i" @click="choose(i)">
             <span class="badge accent">{{ idLabel[row.idHit.type] }}</span>
@@ -206,7 +216,11 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
           </button>
         </template>
         <div v-if="searching" class="muted small pad row searching"><span class="spinner" />搜索中…</div>
-        <div v-else-if="q && !hits.length && !idHits.length" class="muted small pad">没有直接命中。按回车让助理调查。</div>
+        <div v-else-if="failure" class="small pad row" role="alert">
+          {{ failure }}<button type="button" class="btn sm" @click="retry++; input?.focus()">重试</button>
+        </div>
+        <div v-else-if="q.trim() && picking && !rows.length" class="muted small pad">没有可勾选的材料。</div>
+        <div v-else-if="q.trim() && !hits.length && !idHits.length" class="muted small pad">没有直接命中。按回车让助理调查。</div>
       </div>
       <div class="foot muted small">
         <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> {{ picking ? "勾选" : "打开" }} · <kbd>Esc</kbd> {{ picking ? "不勾了" : "关闭" }}</span>

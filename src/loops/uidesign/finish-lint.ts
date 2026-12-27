@@ -136,7 +136,7 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
     const c = await recordCheck(app, { ...base, outcome: "unchecked", findings: [], summary: { files: 0, note } });
     return { hold: false, note, reply: note, check: c.id };
   }
-  const carried = await carryStatus(app, target, "source", findings);
+  const carried = await carryStatus(app, space, target, "source", findings);
   const errors = carried.filter((f) => f.status === "open" && f.level === "error").length;
   const warns = carried.filter((f) => f.status === "open" && f.level !== "error").length;
   const spoken = [

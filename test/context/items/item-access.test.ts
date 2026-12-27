@@ -4,7 +4,10 @@ import { run } from "../../../src/core/db.ts";
 import { expect, it } from "vitest";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, removeMember } from "../../../src/core/users.ts";
-import { upsertItem } from "../../../src/context/items/store.ts";
+import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
+import { saveReqs } from "../../../src/context/items/work/requirements.ts";
+import { changeRange } from "../../../src/context/shared/range.ts";
+import { getItem, itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -63,5 +66,34 @@ it("按事项归属和当前的空间授权列出、读取和修改事项", asyn
     expect((await server.inject({ url: "/api/items/" + mine.id, headers })).statusCode).toBe(404);
     for (const space of ["other", "personal-b"]) expect((await create(space)).statusCode).toBe(403);
     expect((await server.inject({ method: "PATCH", url: "/api/items/" + mine.id, payload: { title: "本人修改" } })).statusCode).toBe(200);
+
+    // 收尾预览、提交用同一可见范围。成员的“仅私下”不能由管理员替他处理。
+    const old = { kind: "reminder", remindAt: "2000-01-01T00:00:00Z" } as const;
+    const hidden = await upsertItem(app, undefined, { ...old, title: "个人提醒", userId: "a", spaceId: "personal-a" });
+    await changeRange(app, "a", "item", hidden.id, "private");
+    const privateToo = await upsertItem(app, undefined, { ...old, title: "未勾选的个人提醒", userId: "a", spaceId: "personal-a" });
+    await changeRange(app, "a", "item", privateToo.id, "private");
+    const visible = await upsertItem(app, undefined, { ...old, title: "公开提醒", userId: "a", spaceId: "personal-a" });
+    const finished = await upsertItem(app, undefined, { ...old, title: "已经办完" });
+    const backlog = async (asMember = false) => (await server.inject({ url: "/api/items-expiry", ...(asMember && { headers }) })).json().backlog.map((i: { id: string }) => i.id);
+    expect((await backlog(true)).sort()).toEqual([hidden.id, privateToo.id, visible.id].sort());
+    expect((await backlog()).sort()).toEqual([finished.id, visible.id].sort());
+    await upsertItem(app, finished.id, { status: "done" }, "user");
+    const apply = async (keep: string[]) => (await server.inject({ method: "POST", url: "/api/items-expiry/backlog", payload: { keep } })).json();
+    expect(await apply([finished.id, hidden.id])).toEqual({ expired: [visible.id] });
+    expect((await getItem(app, finished.id)).status).toBe("done");
+    expect((await getItem(app, privateToo.id)).status).toBe("open");
+    expect((await getItem(app, hidden.id)).status).toBe("open");
+    expect((await itemEvents(app, hidden.id)).some(e => e.text.includes("本人保留"))).toBe(false);
+    expect(await apply([visible.id])).toEqual({ expired: [] });
+    expect((await getItem(app, visible.id)).status).toBe("expired");
+
+    // 需求详情也按事项的可见范围列出关联。
+    const { keys } = await saveReqs(app, [{ op: "add", key: "page", title: "填报页面" }], { by: "user" },
+      { canRead() {}, canWrite() {}, defaultSpace: "personal-a" });
+    for (const item of [hidden, visible]) await addLocalMaterials(app, item.id, [{ kind: "req", ref: keys.page }], "a");
+    const linked = async (asMember = false) => (await server.inject({ url: "/api/requirements/" + keys.page, ...(asMember && { headers }) })).json().items.map((i: { id: string }) => i.id);
+    expect((await linked(true)).sort()).toEqual([hidden.id, visible.id].sort());
+    expect(await linked()).toEqual([visible.id]);
   } finally { await server.close(); app.db.close(); }
 });

@@ -19,6 +19,7 @@ export const sha256 = (text: string | Buffer) => createHash("sha256").update(tex
 /** Compare a presented secret with the expected one in constant time (hashed, so lengths match). */
 export const sameSecret = (given: string, expected: string) => !!expected && timingSafeEqual(createHash("sha256").update(given).digest(), createHash("sha256").update(expected).digest());
 
+export const SLUG_MAX_LENGTH = 80;
 export function slugify(text: string): string {
   const slug = text
     .trim()
@@ -26,7 +27,7 @@ export function slugify(text: string): string {
     .replace(/[\s/\\:*?"<>|#%[\]{}]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
-  return slug.slice(0, 80) || "page";
+  return slug.slice(0, SLUG_MAX_LENGTH) || "page";
 }
 
 export function json<T>(text: string | null | undefined, fallback: T): T {
@@ -108,11 +109,6 @@ export function webBase(app: { config: { webUrl?: string } }) {
   return app.config.webUrl?.trim().replace(/\/+$/, "") || null;
 }
 
-/**
- * "YYYY-MM-DD HH:mm" in the given time zone (the owner's `config.timezone`; omitted = this machine's).
- * Stored times are UTC ISO strings; anything shown to the owner or handed to a model to relay goes through this.
- * `short` drops the year.
- */
 /** This machine's own time zone (what `config.timezone` starts as). */
 export function systemZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -138,18 +134,33 @@ export function useProcessZone(z: string) {
   if (validZone(z) && process.env.TZ !== z) process.env.TZ = z;
 }
 
+// Cache only explicit zones. The process's default can change when settings are saved.
+const formats = new Map<string, Intl.DateTimeFormat>();
+function dateFormat(kind: "parts" | "minutes" | "seconds", timeZone?: string) {
+  const key = `${kind}:${timeZone}`;
+  const hit = formats.get(key);
+  if (hit) return hit;
+  const format = kind === "parts"
+    ? new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", weekday: "short", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
+    : new Intl.DateTimeFormat("sv-SE", { timeZone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: kind === "seconds" ? "2-digit" : undefined });
+  if (timeZone) {
+    if (formats.size >= 16) formats.delete(formats.keys().next().value!);
+    formats.set(key, format);
+  }
+  return format;
+}
+
 /** Wall-clock parts of an instant in a time zone (month 1–12, weekday 0 = Sunday). */
 export function zonedParts(t: string | number | Date, timeZone: string) {
   const d = t instanceof Date ? t : new Date(t);
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", weekday: "short", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(d).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(dateFormat("parts", timeZone).formatToParts(d).map((x) => [x.type, x.value]));
   const year = Number(p.year), month = Number(p.month), day = Number(p.day);
   return { year, month, day, hour: Number(p.hour) % 24, minute: Number(p.minute), weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday), date: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
 }
 
-/** The instant a day ("YYYY-MM-DD") starts in a time zone. */
-export function zoneMidnight(day: string, timeZone: string): Date {
-  const target = Date.parse(`${day}T00:00:00Z`);
-  let ms = target;
+/** Start on the side to keep if the clock repeats. A skipped minute alternates between
+ * two offsets, so the third correction keeps the first estimate across the gap. */
+function wallMinute(target: number, timeZone: string, ms: number): Date {
   for (let i = 0; i < 3; i++) {
     const p = zonedParts(ms, timeZone);
     const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
@@ -159,10 +170,27 @@ export function zoneMidnight(day: string, timeZone: string): Date {
   return new Date(ms);
 }
 
+/** Start from the previous offset to get the first midnight, or the first minute after a jump. */
+export function zoneMidnight(day: string, timeZone: string): Date {
+  const target = Date.parse(`${day}T00:00:00Z`);
+  return wallMinute(target, timeZone, target - 86_400_000);
+}
+
+/** The next midnight can be missing. If 23:59 occurs twice, start from the later offset. */
+export function zoneLastMinute(day: string, timeZone: string): Date {
+  const target = Date.parse(`${day}T23:59:00Z`);
+  return wallMinute(target, timeZone, target + 86_400_000);
+}
+
+/**
+ * "YYYY-MM-DD HH:mm" in the given time zone (the owner's `config.timezone`; omitted = this machine's).
+ * Stored times are UTC ISO strings; anything shown to the owner or handed to a model to relay goes through this.
+ * `short` drops the year.
+ */
 export function localStamp(t: string | number | Date, timeZone?: string, opts: { short?: boolean; seconds?: boolean } = {}): string {
   const d = t instanceof Date ? t : new Date(t);
   if (Number.isNaN(d.getTime())) return String(t);
-  const s = d.toLocaleString("sv-SE", { timeZone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", ...(opts.seconds ? { second: "2-digit" } : {}) });
+  const s = dateFormat(opts.seconds ? "seconds" : "minutes", timeZone).format(d);
   return opts.short ? s.slice(5) : s;
 }
 

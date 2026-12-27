@@ -25,7 +25,8 @@
 | 完全自定义的页面 | [页面与 SDK](../develop/page) | 是 | |
 | 题目、问卷这类要判分的内容 | [自定义内容块](../develop/page#自定义内容块) | 是 | 是 |
 | 在事项页、今日页放一张卡 | [界面插槽](../develop/page#界面插槽) | 是 | 是 |
-| 连接新平台、同步它的内容 | [连接器](../develop/extensions#连接器-connector)、[平台包](../develop/extensions#平台包-platform) | 是 | 是 |
+| 给新平台加登录方式 | [连接器](../develop/extensions#连接器-connector) | 是 | 是 |
+| 读取、同步已连接平台的内容 | [平台包](../develop/extensions#平台包-platform) | 是 | |
 | 公司统一登录、内部命令行 | [统一凭据](../develop/extensions#统一凭据-credential) | 是 | 是 |
 | 新的聊天渠道 | [聊天渠道](../develop/extensions#聊天渠道-channel) | 是 | 是 |
 

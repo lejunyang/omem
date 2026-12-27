@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FOLLOW, judgeSetting } from "./materials.ts";
+import { judgeSetting } from "./materials.ts";
 
 /** 要认出来的一类内容。同一段文字，同一组里开着的几类一次问完，所以一组最多八类。 */
 export const guardCheck = z.object({
@@ -49,8 +49,8 @@ export const guardConfig = z.object({
   guests: z.boolean().default(true),
   kinds: z.array(z.enum(GUARD_KINDS)).default(["context"]),
   /** 用哪个模型看：跟着决策模型、指定其中一个，或只用这台机器上的。 */
-  judge: judgeSetting.default(() => FOLLOW),
-  checks: z.array(guardCheck).refine(tooMany, "访客和材料各自最多八类").refine((cs) => new Set(cs.map((c) => c.id)).size === cs.length, "编号重复").default(() => GUARD_CHECKS),
+  judge: judgeSetting.prefault({}),
+  checks: z.array(guardCheck).refine(tooMany, "访客和材料各自最多八类").refine((cs) => new Set(cs.map((c) => c.id)).size === cs.length, "编号重复").prefault(GUARD_CHECKS),
   /** 把握到多少才算。 */
   threshold: z.number().min(0).max(1).default(0.6),
   /** 本机模型的目录，由 omem setup guard 装好后写入；omem 要用时自己启动，闲着就关掉。 */
@@ -59,4 +59,4 @@ export const guardConfig = z.object({
   /** 材料一次看多少字。不设：本机模型 1200，云端 3500。 */
   maxChars: z.number().int().min(200).max(20_000).optional(),
   timeoutMs: z.number().int().min(1000).default(60_000),
-}).default(() => ({ guests: true, kinds: ["context" as const], judge: FOLLOW, checks: GUARD_CHECKS, threshold: 0.6, idleMs: 180_000, timeoutMs: 60_000 }));
+}).prefault({});

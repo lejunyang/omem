@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all } from "../../../src/core/db.ts";
 import { localStamp } from "../../../src/core/util.ts";
@@ -43,6 +43,21 @@ describe("改门槛先试算", () => {
     expect(t).toMatchObject({ next: days.filter((d) => d >= since), days: (await metricPoints(app, m.id)).filter((p) => p.at >= since).length });
     expect(t.days).toBeGreaterThan(28);
     expect(t.now).toEqual((await trialThreshold(app, (await getMetric(app, m.id))!, { threshold: 0.9, baseline: undefined })).next);
+  });
+
+  it("同批的日期和零点合并成一个日值，不同维度各保留自己的值，试算只提醒一次", async () => {
+    const app = await testApp(), m = await visits(app, { baseline: 100, threshold: 0.5 });
+    onTestFinished(() => app.db.close());
+    const day = back(today(app), 1), midnight = `${day}T00:00:00+08:00`;
+    const pc = { 端: "电脑" }, mobile = { 端: "手机" };
+    await recordPoints(app, m.id, [
+      { at: day, value: 100, dims: pc }, { at: midnight, value: 180, dims: pc },
+      { at: midnight, value: 170, dims: mobile }, { at: day, value: 160, dims: mobile },
+    ]);
+    expect(await values(app, m.id)).toEqual([[day, 180], [midnight, 160]]);
+    expect(await trialThreshold(app, m, { threshold: 0.5, baseline: 100 })).toEqual({ now: [day], next: [day], days: 1 });
+    await recordPoints(app, m.id, [{ at: day, value: 155, dims: mobile }]);
+    expect(await values(app, m.id)).toEqual([[day, 180], [midnight, 155]]);
   });
 
   it("助手改的时候回答里带上；分几组的同一天算一次；接口给网页边改边看", async () => {

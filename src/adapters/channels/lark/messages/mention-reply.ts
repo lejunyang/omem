@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { saveConfig } from "../../../../core/config.ts";
+import { saveConfig, saveConfigSections } from "../../../../core/config.ts";
 import { all, one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
@@ -477,6 +477,12 @@ export const larkReply: NonNullable<MentionChannel["reply"]> = {
   mode: async (app, userId, kind) => (moduleEnabled("lark") ? (await mentionSettings(app, userId)).reply.lark[kind] : "off"),
   setMode: async (app, userId, kind, mode) => {
     if (!await isOwner(app, userId)) return setMemberMentions(app, userId, kind === "group" ? { "reply.group": mode } : {});
+    if (mode === "auto") {
+      const mentions = structuredClone(app.config.mentions);
+      mentions.reply.lark[kind] = mode;
+      return saveConfigSections(app, { mentions });
+    }
+    // A step back to drafts still takes effect immediately, even if it cannot be saved.
     app.config.mentions.reply.lark[kind] = mode;
     await saveConfig(app.config, app.home);
   },

@@ -11,7 +11,7 @@ import { HttpError } from "../../../core/util.ts";
 import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../store.ts";
 import { memoryQualityStats, recentRejections } from "../quality.ts";
-import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../folders.ts";
+import { ensureFolder, folderOverview, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../folders.ts";
 import { search } from "../../search/search.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
@@ -24,15 +24,16 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
       req.query,
     );
     const folder = o.unfiled ? null : normalizeFolder(o.folder) || undefined;
-    const inFolder = (m: { folder: string }) => (folder === undefined ? true : folder === null ? !m.folder : m.folder === folder || m.folder.startsWith(folder + "/"));
     // No space named: everything this person can read (all of it for the owner).
     if (o.space) await requirePerm(app, who(req), "memories.view", o.space);
     const readable = o.space ? undefined : (await spacesWithCapability(app, who(req), "memories.view") ?? undefined);
-    if (o.q) {
-      const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, types: ["memory"], limit: 100, includeHistory: o.status === "all" });
-      return (await seqMap(hits, (h) => getMemory(app, h.id))).filter((m) => (!o.tag || m.tags?.includes(o.tag)) && (!o.kind || m.kind === o.kind) && inFolder(m));
-    }
-    return listMemories(app, { viewer: who(req), spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review, limit: 5000 });
+    const filters = { viewer: who(req), spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review };
+    if (!o.q) return listMemories(app, { ...filters, limit: 5000 });
+    const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, types: ["memory"], limit: 100, includeHistory: filters.status !== "active" });
+    // One lookup applies the same filters as the ordinary list. Keep the order of the search hits.
+    const matches = await listMemories(app, { ...filters, ids: hits.map(h => h.id) });
+    const byId = new Map(matches.map(m => [m.id, m]));
+    return hits.flatMap(h => byId.get(h.id) ?? []);
   }));
   // Folders: the tree on the memory page, its upkeep by hand, and an on-demand organizing pass.
   server.get("/api/memory-folders", async (req) => {
@@ -40,7 +41,7 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
     if (space) await requirePerm(app, who(req), "memories.view", space);
     const readable = await spacesWithCapability(app, who(req), "memories.view");
     const spaces = space ? [space] : (await listSpaces(app)).map((s) => s.id).filter((s) => readable === null || readable.includes(s));
-    return { folders: await listFolders(app, spaces), unfiled: Object.fromEntries((await seqMap(spaces, async (s) => [s, await unfiledCount(app, s)])).filter(([, n]) => n)) };
+    return folderOverview(app, spaces, who(req));
   });
   const folderBody = z.object({ space: z.string(), path: z.string().min(1), description: z.string().optional() });
   server.post("/api/memory-folders", async (req) => {
@@ -54,19 +55,19 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   server.patch("/api/memory-folders", async (req) => {
     const b = q(folderBody.extend({ to: z.string().optional() }), req.body);
     const path = normalizeFolder(b.path);
-    if (b.description !== undefined) await ensureFolder(app, b.space, path, b.description, "user", true);
     const to = b.to === undefined ? path : normalizeFolder(b.to);
-    if (to !== path) await relocateFolder(app, b.space, path, to, "user");
+    if (to !== path) await relocateFolder(app, b.space, path, to, { userId: who(req), actor: "user" }, b.description);
+    else if (b.description !== undefined) await ensureFolder(app, b.space, path, b.description, "user", true);
     await app.emit({ type: "changed", entity: "memory", id: to, spaceId: b.space });
     return { path: to };
   });
   server.delete("/api/memory-folders", async (req) => {
     const o = q(z.object({ space: z.string(), path: z.string().min(1) }), req.query);
-    return { moved: await removeFolder(app, o.space, normalizeFolder(o.path), "user") };
+    return { moved: await removeFolder(app, o.space, normalizeFolder(o.path), { userId: who(req), actor: "user" }) };
   });
   server.post("/api/memory-folders/move", async (req) => {
     const b = q(z.object({ space: z.string(), ids: z.array(z.string()).min(1), folder: z.string() }), req.body);
-    return { moved: await moveMemories(app, b.space, b.ids, normalizeFolder(b.folder), "user") };
+    return { moved: await moveMemories(app, b.space, b.ids, normalizeFolder(b.folder), { userId: who(req), actor: "user" }) };
   });
   server.post("/api/memory-folders/organize", async (req) => {
     const b = q(z.object({ space: z.string() }), req.body);

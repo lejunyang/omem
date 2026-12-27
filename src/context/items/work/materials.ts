@@ -1,7 +1,7 @@
-import { seqMap } from "../../../core/seq.ts";
+import { seqEvery, seqMap } from "../../../core/seq.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
-import { canReadRun } from "../../../kernel/identity/permissions.ts";
+import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
+import { can, canAccessRun, canReadRun, runAudienceFor } from "../../../kernel/identity/permissions.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { requireItem } from "../access.ts";
 import type { App } from "../../../core/app.ts";
@@ -96,10 +96,10 @@ async function resolve(app: App, kind: MaterialKind, ref: string): Promise<{ spa
 }
 
 /** Read through the entry's space, keeping the original's own space private. */
-async function materialSourceReadable(app: App, userId: string, ref: string) {
+async function materialSourceReadable(app: App, userId: string, ref: string, readers?: readonly string[]) {
   const e = await entryCite(app, ref);
-  return e ? await can(app, userId, "sources.view", e.entry.spaceId) && e.state === "active" && await sourceReadable(app, userId, e.originalId, e.entry.spaceId)
-    : sourceReadable(app, userId, ref);
+  return e ? await can(app, userId, "sources.view", e.entry.spaceId) && e.state === "active" && await sourceReadable(app, readers ?? userId, e.originalId, e.entry.spaceId)
+    : sourceReadable(app, readers ?? userId, ref);
 }
 
 /**
@@ -200,25 +200,35 @@ export async function removeMaterials(app: App, itemId: string, keys: (number | 
 }
 
 /** Materials with their current state, limited to what this reader may see. */
-export async function materialViews(app: App, itemId: string, userId: string): Promise<MaterialView[]> {
-  const allowed = await accessibleSpaces(app, userId);
+export async function materialViews(app: App, itemId: string, userId: string, also?: { member: string; spaces: string[] | null }): Promise<MaterialView[]> {
+  const readers = also ? [userId, also.member] : [userId];
+  const viewers = await seqMap(readers, async user => ({ user, allowed: await accessibleSpaces(app, user) }));
   const item = await requireItem(app, itemId, userId, "read");
   const views: MaterialView[] = [];
+  const showMissing = !also && userId === OWNER;
+  const seeRun = async (id: string) => {
+    if (!also) return canReadRun(app, userId, id);
+    const audience = await runAudienceFor(app, readers, "runs.view", also.spaces);
+    return canAccessRun(app, userId, id, "runs.view", audience);
+  };
   for (const m of await itemMaterials(app, itemId)) {
     try {
       const r = await resolve(app, m.kind, m.ref);
       if (m.kind === "object") r.spaceId = item.spaceId;
-      // A conversation held in one of their groups reads as theirs (auth/chat-readers.ts).
-      const groupTalk = m.kind === "conversation" && await readerConversation(app, userId, m.ref);
-      const readable = (groupTalk || !allowed || !r.spaceId || allowed.includes(r.spaceId))
-        && (m.kind !== "conversation" || groupTalk || userId === OWNER || (await one<{ user_id: string }>(app.db, "select user_id from conversations where id=?", m.ref))?.user_id === userId)
-        && (m.kind !== "source" || (await can(app, userId, "sources.view", r.spaceId) && await materialSourceReadable(app, userId, m.ref)))
-        && (m.kind !== "req" || await can(app, userId, "requirements.view", r.spaceId))
-        && (m.kind !== "run" || await canReadRun(app, userId, m.ref));
-      const closedEntry = r.entry && entryCiteClosed(r.entry) && await can(app, userId, "sources.view", r.spaceId);
-      if (readable || closedEntry || userId === OWNER) views.push({ ...m, spaceId: r.spaceId, title: readable || closedEntry ? r.title : m.label, status: r.status ?? null, readable, changed: !!(m.meta.hash && r.hash && m.meta.hash !== r.hash), missing: m.kind !== "object" && (r.status === "deleted" || r.status === "revoked") });
+      if (also?.spaces && (!r.spaceId || !also.spaces.includes(r.spaceId))) continue;
+      const readable = await seqEvery(viewers, async ({ user, allowed }) => {
+        // A conversation held in one of their groups reads as theirs (auth/chat-readers.ts).
+        const groupTalk = m.kind === "conversation" && await readerConversation(app, user, m.ref);
+        return (groupTalk || !allowed || !r.spaceId || allowed.includes(r.spaceId))
+          && (m.kind !== "conversation" || groupTalk || user === OWNER || r.userId === user)
+          && (m.kind !== "source" || await can(app, user, "sources.view", r.spaceId))
+          && (m.kind !== "req" || await can(app, user, "requirements.view", r.spaceId));
+      }) && (m.kind !== "source" || await materialSourceReadable(app, userId, m.ref, readers))
+        && (m.kind !== "run" || await seeRun(m.ref));
+      const closedEntry = r.entry && entryCiteClosed(r.entry) && await seqEvery(readers, user => can(app, user, "sources.view", r.spaceId));
+      if (readable || closedEntry || showMissing) views.push({ ...m, spaceId: r.spaceId, title: readable || closedEntry ? r.title : m.label, status: r.status ?? null, readable, changed: !!(m.meta.hash && r.hash && m.meta.hash !== r.hash), missing: m.kind !== "object" && (r.status === "deleted" || r.status === "revoked") });
     } catch {
-      if (userId === OWNER) views.push({ ...m, spaceId: null, title: m.label, status: null, readable: false, changed: false, missing: true });
+      if (showMissing) views.push({ ...m, spaceId: null, title: m.label, status: null, readable: false, changed: false, missing: true });
     }
   }
   return views;
@@ -262,6 +272,9 @@ export async function materialsBrief(app: App, itemId: string, userId: string, o
   // `spaces`: only what is kept there (a shared line's look, items/people.ts); platform objects belong to no space.
   const all_ = (await materialViews(app, itemId, userId)).filter((m) => m.readable && !m.missing && (!opts.spaces || !m.spaceId || opts.spaces.includes(m.spaceId)));
   const reqs = opts.background ? [] : all_.filter((m) => m.kind === "req").map((m) => m.ref);
+  // A link may lead outside the requirements attached to the item, or outside this run's spaces.
+  const allowed = reqs.length && !opts.compact ? await spacesWithCapability(app, userId, "requirements.view") : [];
+  const linkSpaces = opts.spaces?.filter(id => !allowed || allowed.includes(id)) ?? allowed;
   const every = all_.filter((m) => m.kind !== "req");
   // A flow stage reads what it needs with tools: the latest materials and a short description are
   // enough to start (an item's notes and materials grow with every round). Tickets that came along by themselves give way.
@@ -280,7 +293,7 @@ export async function materialsBrief(app: App, itemId: string, userId: string, o
     item.detail ? opts.compact && item.detail.length > COMPACT_DETAIL ? `${item.detail.slice(0, COMPACT_DETAIL)}…（说明较长，完整的用 read_item 看）` : item.detail : "",
     decisions.length ? `本人的业务决定（以这些为准）：\n${decisions.map((d) => `- ${d.at.slice(0, 10)} ${d.text}`).join("\n")}` : "",
     list.length ? `材料（用 read_source 读材料，search 限定到这些空间检索；“运行”是之前为这个事项做过的交办或评审，可用 read_run 看结论）：\n${(await seqMap(list, line)).join("\n")}${every.length > list.length ? `\n- ……另有 ${every.length - list.length} 份较早的材料，用 read_item 看全部` : ""}` : reqs.length ? "" : "这个事项还没有材料。",
-    reqs.length ? await reqBrief(app, reqs, opts) : "",
+    reqs.length ? await reqBrief(app, reqs, { ...opts, linkSpaces }) : "",
   ].filter(Boolean).join("\n\n");
 }
 

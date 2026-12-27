@@ -9,7 +9,7 @@ import { anchorHolder, anchorItemEvent, citeFinding, findingHolder } from "../..
 import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
 import { isBranchReview, othersReviewOf, worktreesOf } from "../code.ts";
 import { canReborrowWorkspace, isBranchWork } from "../branch/code-branch.ts";
-import { SEVERITY_LABEL, type FindingRow } from "./review.ts";
+import { SEVERITY_LABEL, type FindingRow, type ReviewPlan } from "./review.ts";
 import { getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { markNotesDelivered, notesText, pendingNotes, type RoundReview } from "../code-steer.ts";
@@ -32,6 +32,21 @@ export async function workRuns(app: App, runId: string): Promise<string[]> {
   const r = await getRun(app, runId);
   const root = (r.input as { continueFrom?: string; codeRunId?: string }).continueFrom ?? (r.input as { codeRunId?: string }).codeRunId ?? r.id;
   return (await all<{ id: string }>(app.db, "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?) order by created_at", root, root)).map((x) => x.id);
+}
+
+/** A targeted re-review narrows that round alone. Walk back to the last complete plan, also for work without a chat chain. */
+export async function previousReviewChecks(app: App, runId: string, rounds?: string[]) {
+  const ids = rounds ?? await workRuns(app, runId);
+  const index = ids.indexOf(runId);
+  let fallback: string[] | undefined;
+  for (let i = (index < 0 ? ids.length : index) - 1; i >= 0; i--) {
+    const r = await getRun(app, ids[i]);
+    const checks = (r.output.reviewPlan as ReviewPlan | undefined)?.checks;
+    if (!checks?.length) continue;
+    if (!(r.input.reviewOnly as string[] | undefined)?.length || (r.input.roundReview as RoundReview | undefined)?.checks?.length) return checks;
+    fallback ??= checks;
+  }
+  return fallback;
 }
 
 async function findingOf(app: App, runIds: string[], id: number) {

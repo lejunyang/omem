@@ -5,16 +5,17 @@ import { refs } from "../../../kernel/tools/refs.ts";
 import { writeSpace, canRead, inScope, space } from "../../../kernel/tools/scope.ts";
 import { logRejection, formatProblems, similarMemories, checkMemory, markReviewed } from "../quality.ts";
 import { HttpError, truncate, now } from "../../../core/util.ts";
-import { normalizeFolder, folderProblems, ensureFolder, moveMemories, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
+import { normalizeFolder, folderProblems, ensureFolder, moveMemories, moveMemoriesInTransaction, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { isHiddenPrivate, requireOwnSpace } from "../../../kernel/identity/visibility/private.ts";
-import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
-import { remember, getMemory, supersede, retract } from "../store.ts";
+import { getRun } from "../../../kernel/agent/runs/read.ts";
+import { beneficiaryFor, readersFor, runUser } from "../../../kernel/identity/run-subjects.ts";
+import { remember, getMemory, rememberInTransaction, supersedeInTransaction, retract } from "../store.ts";
 import { relatedIds } from "../../../core/spaces.ts";
 import { memoryProblems, provenance } from "./validation.ts";
 import { ownProfile, checkProfile } from "../../../kernel/tools/turn.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, tx } from "../../../core/db.ts";
 import { refreshAnchors } from "../../sources/links/cite-anchors.ts";
 import { noteVersion } from "../../sources/intake/attention.ts";
 import { record } from "../../shared/batch-results.ts";
@@ -139,8 +140,12 @@ export function registerMemoryTools() {
         await logRejection(ctx.app, old.spaceId, { tool: "supersede", kind: old.kind, content: a.content }, problems, provenance(ctx));
         throw new HttpError(422, formatProblems(problems));
       }
-      const m = await supersede(ctx.app, a.memory_id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
-      if (folder !== undefined && folder !== m.folder) await moveMemories(ctx.app, m.spaceId, [m.id], folder, ctx.actor === "user" ? "user" : "agent");
+      const m = await tx(ctx.app.db, async () => {
+        const next = await supersedeInTransaction(ctx.app, old.id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
+        if (folder !== undefined && folder !== next.folder) await moveMemoriesInTransaction(ctx.app, next.spaceId, [next.id], folder, ctx);
+        return next;
+      });
+      await ctx.app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: m.spaceId });
       return `已更正：${a.memory_id} → ${m.id}`;
     },
   });
@@ -163,53 +168,76 @@ export function registerMemoryTools() {
     }),
     handler: async (ctx, a) => {
       const out: string[] = [];
+      if (ctx.role !== "memory-reviewer" || !ctx.runId) throw new HttpError(403, "只有记忆复核任务能提交结论");
+      const batch = await getRun(ctx.app, ctx.runId);
+      if (batch.kind !== "memory-review" || batch.status !== "running" || !batch.spaceId || await runUser(ctx.app, batch.id) !== ctx.userId)
+        throw new HttpError(403, "本次运行不能提交记忆复核结论");
+      await inScope(ctx, batch.spaceId, "记忆");
+      // Rewrites following erasure have their own explicit list, never a general review batch.
+      const rewriting = Array.isArray(batch.input.erased) ? new Set(batch.input.erased) : null;
       const reviewer = provenance(ctx);
       const { erasedVerdict } = await import("../../erasure/memories.ts");
       for (const v of a.verdicts) {
         try {
+          const pending = rewriting ? rewriting.has(v.memory_id) : await one(ctx.app.db,
+            "select 1 from batch_results where task='memory-review' and target=? and run_id=? and space_id=? and result='reading'",
+            v.memory_id, batch.id, batch.spaceId);
+          if (!pending) {
+            out.push(`${v.memory_id} 不在本批待复核清单中，跳过`);
+            continue;
+          }
           if (v.memory_id.startsWith("sw")) {
-            await run(ctx.app.db, "update shadow_writes set verdict = ?, verdict_note = ? where id = ?", v.verdict === "split" ? "rewrite" : v.verdict === "unsure" ? "unclear" : v.verdict, v.reason, v.memory_id);
+            const verdict = v.verdict === "split" ? "rewrite" : v.verdict === "unsure" ? "unclear" : v.verdict;
+            const result = await run(ctx.app.db, "update shadow_writes set verdict = ?, verdict_note = ? where id = ? and space_id = ? and verdict is null and tool in ('remember','supersede')", verdict, v.reason, v.memory_id, batch.spaceId);
+            if (!result.changes) { out.push(`${v.memory_id} 已不是待复核的提案，跳过`); continue; }
             await record(ctx.app, ctx.runId, v.memory_id, ({ keep: "fine", rewrite: "changed", split: "changed", retract: "withdrawn", unsure: "unsure" } as const)[v.verdict]);
             out.push(`${v.memory_id} ${v.verdict}`);
             continue;
           }
           const m = await memoryFor(ctx, v.memory_id);
-          if (m.status !== "active") {
-            out.push(`${m.id} 已不是有效状态，跳过`);
+          if (m.spaceId !== batch.spaceId || m.status !== "active" || (!rewriting && m.createdBy === "user")) {
+            out.push(`${m.id} 已不需要复核，跳过`);
             continue;
           }
-          const erased = await erasedVerdict(ctx.app, m.id, v);
+          const erased = await erasedVerdict(ctx.app, m.id, v, rewriting ? batch.id : null);
           if (erased) { out.push(erased); continue; }
-          if (v.verdict === "split" && (v.contents ?? []).filter((c) => c.trim()).length >= 2) {
-            const parts = v.contents!.map((c) => c.trim()).filter(Boolean);
+          if (v.verdict === "split" || v.verdict === "rewrite") {
+            const split = v.verdict === "split";
+            const parts = (split ? v.contents ?? [] : [v.content ?? ""]).map(c => c.trim()).filter(Boolean);
+            if (!split && !parts.length) {
+              out.push(`${m.id} 改写要在 content 里给出正文，请补全后再交`);
+              continue;
+            }
+            if (split && (parts.length < 2 || new Set(parts).size !== parts.length)) {
+              out.push(`${m.id} 拆分要在 contents 里给出至少两条不重复的结论，请改好后再交`);
+              continue;
+            }
             const bad = (await seqMap(parts, (c) => checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: c, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id }))).find((p) => p.length);
             if (bad) {
-              out.push(`${m.id} 拆分后有一条未通过检查：${bad.map((p) => p.code).join(",")}；请换个写法或 retract`);
+              out.push(`${m.id} ${split ? "拆分后有一条" : "改写"}未通过检查：${bad.map((p) => p.code).join(",")}；请换个写法或 retract`);
               continue;
             }
-            const first = await supersede(ctx.app, m.id, { content: parts[0], sourceRefs: m.sourceRefs, createdBy: "agent", reason: `复核拆分：${v.reason}`, ...reviewer });
-            await markReviewed(ctx.app, m.id, "rewrite", `拆成 ${parts.length} 条：${v.reason}`, reviewer);
-            await markReviewed(ctx.app, first.id, "keep", "复核拆分出的一条", reviewer);
-            const ids = [first.id];
-            for (const c of parts.slice(1)) {
-              const n = await remember(ctx.app, { spaceId: m.spaceId, kind: m.kind, subject: m.subject, content: c, sourceRefs: m.sourceRefs, createdBy: "agent", agent: m.agent, tags: m.tags, folder: m.folder, userId: m.kind === "preference" ? ctx.userId : null, ...reviewer });
-              await markReviewed(ctx.app, n.id, "keep", "复核拆分出的一条", reviewer);
-              ids.push(n.id);
-            }
-            await record(ctx.app, ctx.runId, m.id, "changed", "");
-            out.push(`${m.id} 已拆成 ${ids.join(", ")}`);
-          } else if (v.verdict === "rewrite" && v.content?.trim()) {
-            const problems = await checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: v.content, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id });
-            if (problems.length) {
-              out.push(`${m.id} 改写未通过检查：${problems.map((p) => p.code).join(",")}；请换个写法或 retract`);
-              continue;
-            }
-            const n = await supersede(ctx.app, m.id, { content: v.content, sourceRefs: m.sourceRefs, createdBy: "agent", reason: `复核改写：${v.reason}`, ...reviewer });
-            await markReviewed(ctx.app, m.id, "rewrite", v.reason, reviewer);
-            // The rewrite is the reviewer's own text: it counts as reviewed.
-            await markReviewed(ctx.app, n.id, "keep", "复核改写的新版本", reviewer);
-            await record(ctx.app, ctx.runId, m.id, "changed", "");
-            out.push(`${m.id} → ${n.id} 已改写`);
+            const ids = await tx(ctx.app.db, async () => {
+              const base = { sourceRefs: m.sourceRefs, createdBy: "agent" as const, ...reviewer };
+              const first = await supersedeInTransaction(ctx.app, m.id, { ...base, content: parts[0] });
+              await markReviewed(ctx.app, m.id, "rewrite", split ? `拆成 ${parts.length} 条：${v.reason}` : v.reason, reviewer);
+              const saved = [first.id];
+              if (split) {
+                // Every part belongs to the original person and keeps their explicit privacy choice.
+                const scope = (await one<{ user_id: string | null; visibility: string; visibility_by: string | null; visibility_at: string | null }>(ctx.app.db,
+                  "select user_id, visibility, visibility_by, visibility_at from memories where id = ?", first.id))!;
+                for (const content of parts.slice(1)) {
+                  const n = await rememberInTransaction(ctx.app, { ...base, spaceId: m.spaceId, kind: m.kind, subject: m.subject, content, agent: m.agent, tags: m.tags, folder: m.folder, userId: scope.user_id });
+                  await run(ctx.app.db, "update memories set visibility = ?, visibility_by = ?, visibility_at = ? where id = ?", scope.visibility, scope.visibility_by, scope.visibility_at, n.id);
+                  saved.push(n.id);
+                }
+              }
+              for (const id of saved) await markReviewed(ctx.app, id, "keep", split ? "复核拆分出的一条" : "复核改写的新版本", reviewer);
+              await record(ctx.app, ctx.runId, m.id, "changed", "");
+              return saved;
+            });
+            for (const id of ids) await ctx.app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
+            out.push(split ? `${m.id} 已拆成 ${ids.join(", ")}` : `${m.id} → ${ids[0]} 已改写`);
           } else if (v.verdict === "retract") {
             await retract(ctx.app, m.id, `复核：${v.reason}`);
             await markReviewed(ctx.app, m.id, "retract", v.reason, reviewer);
@@ -240,8 +268,9 @@ export function registerMemoryTools() {
     write: true,
     schema: z.object({ memory_id: z.string(), reason: z.string() }),
     handler: async (ctx, a) => {
-      await memoryFor(ctx, a.memory_id);
-      await retract(ctx.app, a.memory_id, a.reason);
+      const m = await memoryFor(ctx, a.memory_id);
+      if (m.status !== "active") return `${m.id} 已不是有效状态，未改动`;
+      await retract(ctx.app, m.id, a.reason);
       return `已撤回 ${a.memory_id}`;
     },
   });
@@ -251,7 +280,7 @@ export function registerMemoryTools() {
     write: false,
     description: "查看一个空间的记忆目录：每个目录的路径、说明和条数，以及还没归档的条数。写记忆前用它选目录；某个目录里有哪些记忆用 recall(folder=…)。",
     schema: z.object({ space: z.string().optional() }),
-    handler: async (ctx, a) => folderTreeText(ctx.app, await space(ctx, a.space)),
+    handler: async (ctx, a) => folderTreeText(ctx.app, await space(ctx, a.space), readersFor(ctx)),
   });
 
   def({
@@ -285,7 +314,7 @@ export function registerMemoryTools() {
             if (!x.memory_ids?.length) throw new HttpError(400, "move 要给出 memory_ids");
             if (folder) await check(folder, x.description);
             for (const id of x.memory_ids) await memoryFor(ctx, id);
-            const n = await moveMemories(ctx.app, spaceId, x.memory_ids, folder, by);
+            const n = await moveMemories(ctx.app, spaceId, x.memory_ids, folder, ctx);
             if (folder && x.description) await ensureFolder(ctx.app, spaceId, folder, x.description, by);
             out.push(`${i + 1}. ${n} 条放进「${folder || "未归档"}」${n < x.memory_ids.length ? `（另 ${x.memory_ids.length - n} 条本来就在那里）` : ""}`);
           } else if (x.op === "rename") {
@@ -293,11 +322,11 @@ export function registerMemoryTools() {
             if (!folder || !to) throw new HttpError(400, "rename 要给出 folder 和 to");
             const merging = !!await one(ctx.app.db, "select 1 from memory_folders where space_id = ? and path = ?", spaceId, to);
             if (!merging) await check(to, x.description ?? ((await one<{ description: string }>(ctx.app.db, "select description from memory_folders where space_id = ? and path = ?", spaceId, folder))?.description || undefined));
-            const n = await relocateFolder(ctx.app, spaceId, folder, to, by);
+            const n = await relocateFolder(ctx.app, spaceId, folder, to, ctx);
             out.push(`${i + 1}. 「${folder}」${merging ? "并入" : "改为"}「${to}」，涉及 ${n} 条记忆`);
           } else {
             if (!folder) throw new HttpError(400, "remove 要给出目录");
-            const n = await removeFolder(ctx.app, spaceId, folder, by);
+            const n = await removeFolder(ctx.app, spaceId, folder, ctx);
             out.push(`${i + 1}. 已删除「${folder}」，${n} 条记忆上移一层`);
           }
         } catch (e) {

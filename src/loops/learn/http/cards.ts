@@ -1,18 +1,26 @@
+import { Readable } from "node:stream";
 import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createRun } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
+import { now } from "../../../core/util.ts";
 import { goalSummary, listGoals, upsertGoal } from "../goals.ts";
-import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../cards.ts";
+import { createCard, dueCards, exportCards, importCards, listCards, reviewCard, studyStats, updateCard } from "../cards.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerLearningRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------ learning
   server.get("/api/cards", async (req) => {
-    const o = q(z.object({ space: z.string().optional(), due: z.string().optional() }), req.query);
-    const filter = { userId: who(req), spaceId: o.space };
-    return { cards: o.due ? await dueCards(app, filter) : await listCards(app, filter), stats: await studyStats(app, filter) };
+    const o = q(z.object({
+      space: z.string().optional(), due: z.string().optional(), asOf: z.iso.datetime().optional(),
+      limit: z.coerce.number().int().min(1).max(1000).optional(), offset: z.coerce.number().int().nonnegative().optional(),
+    }), req.query);
+    // A later page must not shift when the tutor adds new cards or a reviewed card falls due again.
+    const asOf = o.asOf ? new Date(Math.min(Date.now(), Date.parse(o.asOf))).toISOString() : now();
+    const filter = { userId: who(req), spaceId: o.space, createdThrough: o.due ? undefined : asOf };
+    const cards = o.due ? await dueCards(app, filter, 50, asOf) : await listCards(app, filter, o.limit, o.offset);
+    return { cards, stats: await studyStats(app, filter, asOf), asOf };
   });
   server.post("/api/cards", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), front: z.string().min(1), back: z.string().default("") }), req.body);
@@ -29,22 +37,12 @@ export function registerLearningRoutes(server: FastifyInstance, app: App) {
   // Anki-compatible plain text: one card per line, front<TAB>back (HTML allowed by Anki).
   server.get("/api/cards/export.txt", async (req, reply) => {
     const o = q(z.object({ space: z.string().optional() }), req.query);
-    const clean = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
-    reply.header("content-disposition", `attachment; filename="omem-cards${o.space ? "-" + o.space : ""}.txt"`).type("text/plain; charset=utf-8");
-    return "#separator:tab\n#html:true\n" + (await listCards(app, { userId: who(req), spaceId: o.space })).map((c) => `${clean(c.front)}\t${clean(c.back)}`).join("\n") + "\n";
+    reply.header("content-disposition", `attachment; filename="omem-cards${o.space ? "-" + encodeURIComponent(o.space) : ""}.txt"`).type("text/plain; charset=utf-8");
+    return Readable.from(exportCards(app, who(req), o.space));
   });
   server.post("/api/cards/import", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), text: z.string().min(1) }), req.body);
-    let created = 0;
-    let skipped = 0;
-    const sep = /\t/.test(b.text) ? "\t" : ";";
-    for (const line of b.text.split(/\r?\n/)) {
-      if (!line.trim() || line.startsWith("#")) continue;
-      const [front, ...rest] = line.split(sep);
-      const r = await createCard(app, { userId: who(req), spaceId: b.space, front: front.replace(/<br\s*\/?>/g, "\n"), back: rest.join(sep).replace(/<br\s*\/?>/g, "\n") });
-      r.created ? created++ : skipped++;
-    }
-    return { created, skipped };
+    return importCards(app, who(req), b.space, b.text);
   });
   server.get("/api/learn/goals", async (req) => seqMap(await listGoals(app, who(req)), (g) => goalSummary(app, g)));
   server.post("/api/learn/goals", async (req) => {

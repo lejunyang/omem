@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { rmSync } from "node:fs";
+import fs, { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { askModel } from "../../../src/kernel/agent/backends/oneshot.ts";
 import { createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { onLarkReaction, recordLarkSent } from "../../../src/adapters/channels/lark/cards/lark-feedback.ts";
-import { loadConfig } from "../../../src/core/config.ts";
+import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { larkAskParts } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { interactionForMessage, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
+import { configPath, loadConfig, saveConfig } from "../../../src/core/config.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { listNotifications, notify, setNotificationCard } from "../../../src/kernel/asks/notify.ts";
 import { handleNegativeNotification } from "../../../src/kernel/asks/notify-reactions.ts";
@@ -13,7 +19,7 @@ import { listIgnoreRules } from "../../../src/kernel/asks/notify-lessons.ts";
 import { mentionChannel, type MentionMessage } from "../../../src/loops/mentions/channel.ts";
 import { noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered } from "../../../src/loops/mentions/reply-learn.ts";
 import { afterRefusal, draftStreak, endReplyRest, refusalStreak, REST_AFTER, REST_DAYS, replyRest, replyRests, suggestReplyPromotion } from "../../../src/loops/mentions/reply-ladder.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 vi.mock("../../../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../../../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));
 
@@ -69,6 +75,59 @@ it("asks once, after enough drafts in a row sent unchanged, whether such replies
   expect(loadConfig(app.home).mentions.reply.lark.p2p).toBe("auto");
   expect((await getAsk(app, q.id)).result).toContain("设置 → 代你回复 → 有人找你");
   expect((await one<{ n: number }>(app.db, "select count(*) n from audit_events where action = 'mention-reply.promote'"))?.n).toBe(1);
+});
+
+it("本人确认自动回复遇到设置冲突或写入失败，仍按草稿处理，原卡重试只升一次", async ({ onTestFinished }) => {
+  const owner = "ou_owner", message = "om_promote";
+  Object.assign(testLarkConfig(app), { appId: "cli_test", ownerOpenId: owner });
+  app.config.notify.quietStart = app.config.notify.quietEnd = 0;
+  app.config.mentions.reply = { promoteAfter: 1, lark: { ...app.config.mentions.reply.lark, p2p: "draft", p2pVia: "signed" } };
+  await saveConfig(app.config, app.home);
+  const path = configPath(app.home), saved = readFileSync(path, "utf8");
+  const create = vi.fn(async () => ({ code: 0, data: { message_id: message } }));
+  const patch = vi.fn(async () => ({ code: 0, data: {} }));
+  setLarkClient({ im: { message: { create, patch } } });
+  const parts = larkAskParts(app, () => owner);
+  const unregister = registerChannel(app, larkChannelInstance(app, "main", { ...parts, notice: false }));
+  onTestFinished(() => { unregister(); parts.unregister(); setLarkClient(null); });
+  await drafted("p2p", "sent", 1);
+  const q = (await suggestReplyPromotion(app, "owner", "lark", "p2p"))!;
+  const card = () => interactionForMessage(app, message);
+  await expect.poll(card).toMatchObject({ status: "open", payload: { askId: q.id } });
+  const click = () => handleCardAction(app, { open_message_id: message, operator: { open_id: owner }, action: { name: "opt_0" } });
+  const audits = async () => (await one<{ n: number }>(app.db, "select count(*) n from audit_events where action = 'mention-reply.promote'"))!.n;
+  const pending = async () => {
+    expect(mode("p2p")).toBe("draft");
+    expect(await getAsk(app, q.id)).toMatchObject({ status: "pending", consumed: false, answeredBy: null });
+    expect(await card()).toMatchObject({ status: "open" });
+    expect(await audits()).toBe(0);
+    expect(patch).not.toHaveBeenCalled();
+  };
+
+  writeFileSync(path, "{");
+  await expect(answerAsk(app, q.id, { choice: 0, by: "owner" })).rejects.toMatchObject({ status: 409 });
+  expect(readFileSync(path, "utf8")).toBe("{");
+  await pending();
+  writeFileSync(path, saved);
+
+  const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("配置写入失败"); });
+  syncBuiltinESMExports();
+  try {
+    expect((await click()).toast).toMatchObject({ type: "error", content: "配置写入失败" });
+  } finally { rename.mockRestore(); syncBuiltinESMExports(); }
+  expect(readFileSync(path, "utf8")).toBe(saved);
+  await pending();
+
+  await Promise.all([click(), click()]);
+  await expect.poll(card).toMatchObject({ status: "done" });
+  expect(await getAsk(app, q.id)).toMatchObject({ status: "answered", answeredBy: "owner", choice: 0 });
+  expect(await audits()).toBe(1);
+  expect(mode("p2p")).toBe("auto");
+  expect(loadConfig(app.home).mentions.reply.lark).toMatchObject({ p2p: "auto", p2pVia: "signed" });
+  expect(create).toHaveBeenCalledOnce();
+  await expect.poll(() => patch.mock.calls.length).toBe(1);
+  await expect.poll(async () => (await getAsk(app, q.id)).result).toContain("设置 → 代你回复 → 有人找你");
+  expect(JSON.stringify(patch.mock.calls)).not.toContain("设置 → 代你回复 → 有人找你");
 });
 
 it("leaves the setting alone on a no, when asking is turned off, and when replies are not on drafts", async () => {

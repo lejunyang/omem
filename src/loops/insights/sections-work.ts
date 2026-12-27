@@ -212,7 +212,7 @@ export async function knowledgeSection(c: Ctx, params: Record<string, string> = 
   const showHelpedMemories = shows("memory") && answers.some(r => r.helped);
   const helpedPages: RecordRef[] = [];
   if (c.owner && !specific) {
-    if (!c.f.space && shows(null)) {
+    if (c.canReadAllRuns && !c.f.space && shows(null)) {
       const labels = new Map(contextDeclarations().flatMap(({ declaration }) =>
         declaration.read.injections.map(i => [i.id, i.label ?? declaration.label] as const)));
       const results = new Map<string, { win: number; tie: number; loss: number; paired: number; saved: number }>();
@@ -294,12 +294,12 @@ export async function knowledgeSection(c: Ctx, params: Record<string, string> = 
     if (recalls.length) s.metrics.push(metric(c, `knowledge:recall:${purpose}`, `${label}召回`, xs.length, rr), metric(c, `knowledge:hit:${purpose}`, `${label}引用率`, ratio(xs.filter(r => r.used).length, xs.length), rr, "%", "召回以后被用上的 ÷ 这类召回。不是检索质量的评测。"));
   }
   if (!specific) {
-    const funnel = await searchFunnel(c.app, { from: c.f.start, to: c.f.end, spaces: c.f.space ? [c.f.space].filter(visible) : scope, ...(c.owner ? {} : { userId: c.viewer }) });
+    const funnel = await searchFunnel(c.app, { from: c.f.start, to: c.f.end, spaces: c.f.space ? [c.f.space].filter(visible) : scope, ...(c.owner ? { audience: c.audience } : { userId: c.viewer }) });
     for (const [kind, label] of [["page", "页面"], ["memory", "记忆"], ["definition", "口径条目"]] as const) {
       const values = funnel.byKind[kind];
       if (!values.total || (only && only !== kind)) continue;
       const stages = [["total", "现有"], ["found", "被搜到"], ["opened", "被打开"], ["cited", "被引用"]] as const;
-      const points = stages.map(([key, name]) => metric(c, `knowledge:funnel:${kind}:${key}`, `${label} · ${name}`, values[key], [], undefined, "按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"));
+      const points = stages.map(([key, name]) => metric(c, `knowledge:funnel:${kind}:${key}`, `${label} · ${name}`, values[key], [], undefined, `按现有知识去重。活动来自回答类检索前十条结果，明细保留 ${funnel.observation.retentionDays} 天。`));
       const labels: string[] = stages.map(([, name]) => name);
       if (kind === "page" && helpedPages.length) {
         labels.push("被标为帮上了");
@@ -309,7 +309,7 @@ export async function knowledgeSection(c: Ctx, params: Record<string, string> = 
       s.charts.push({ title: `${label}检索漏斗`, kind: "hbar", labels, series: [{ name: label, values: points.map(p => p.value!) }], points });
     }
     if (!c.f.space) {
-      const misses = await searchMissSummary(c.app, { from: c.f.start, to: c.f.end, ...(c.owner ? {} : { userId: c.viewer }) });
+      const misses = await searchMissSummary(c.app, { from: c.f.start, to: c.f.end, ...(c.owner ? { audience: c.audience } : { userId: c.viewer }) });
       if (misses.searches) s.metrics.push(metric(c, "knowledge:searches", "回答类检索", misses.searches, []), metric(c, "knowledge:unopened", "检索后什么都没打开", misses.unopened, []), metric(c, "knowledge:unopenedRate", "检索后什么都没打开的占比", misses.unopenedRate === null ? null : round(misses.unopenedRate * 100), [], "%"), metric(c, "knowledge:unopenedRuns", "整轮什么都没打开", misses.unopenedRuns, []));
     }
   }
@@ -383,6 +383,12 @@ export async function distillSection(c: Ctx): Promise<Section> {
   const scope = await accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = await distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
+  // 已按写入目标筛过，还要核对提名的来源空间。
+  if (scope) {
+    const readable = (n: (typeof st.rows)[number]) => !n.origin_space || scope.includes(n.origin_space);
+    st.rows = st.rows.filter(readable);
+    st.used = st.used.filter(u => readable(u.n));
+  }
   const pageLink = (id: string) => `#/wiki/${id.split("/").map(encodeURIComponent).join("/")}`;
   const waiting = c.current ? [] : await waitingForUse(c.app, spaces);
   if (waiting.length) s.metrics.push(metric(c, "distill:waitingForUse", "材料变了、等用到再改的页", waiting.length,

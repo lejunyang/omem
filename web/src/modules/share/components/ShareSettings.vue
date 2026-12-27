@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import HelpText from "../../../ui/HelpText.vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { del, get, put } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import SetCard from "../../settings/components/SetCard.vue";
 import SetRow from "../../settings/components/SetRow.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
-import { fmtTime, toast } from "../../../store";
+import { fmtTime, state, toast } from "../../../store";
 import { toWallDate } from "../../../lib/time";
 import { confirmDialog } from "../../../lib/dialog";
 
@@ -18,8 +19,12 @@ import { confirmDialog } from "../../../lib/dialog";
  * by month, the live ones by default, searchable.
  */
 type Share = { id: string; runId: string | null; messageId: string | null; origin: string; title: string; labels: string[]; createdAt: string; expiresAt: string | null; revokedAt: string | null; expired: boolean; views: number; viewedAt: string | null };
+type SharePage = { shares: Share[]; hasMore?: boolean; nextCursor?: string | null; webUrl: boolean; expiryDays: number };
+defineProps<{ inAccount?: boolean }>();
 
 const shares = ref<Share[] | null>(null);
+const cursor = ref<string | null>(null);
+const loading = ref(false);
 const failed = ref("");
 const webUrl = ref(true);
 const expiry = ref(0);
@@ -27,7 +32,9 @@ const filter = ref<string>("live");
 const query = ref("");
 const PAGE = 30;
 const limit = ref(PAGE);
-const dead = (s: Share) => !!s.revokedAt || s.expired;
+const withdrawn = ref(new Set<string>());
+const revoked = (s: Share) => !!s.revokedAt || withdrawn.value.has(s.id);
+const dead = (s: Share) => revoked(s) || s.expired;
 const matched = computed(() => {
   const q = query.value.trim().toLowerCase();
   return (shares.value ?? [])
@@ -35,14 +42,16 @@ const matched = computed(() => {
     .filter((s) => !q || `${s.title} ${s.origin} ${s.labels.join(" ")}`.toLowerCase().includes(q));
 });
 /** The shown rows by month, newest first. */
-const months = computed(() => {
-  const out: { key: string; label: string; rows: Share[] }[] = [];
+const rows = computed(() => {
+  type Month = { label: string; count: number };
+  const out: { share: Share; month?: Month }[] = [];
+  let month: Month | undefined;
   for (const s of matched.value.slice(0, limit.value)) {
     const d = toWallDate(new Date(s.createdAt));
-    const key = `${d.getFullYear()}-${d.getMonth()}`;
-    let g = out.find((x) => x.key === key);
-    if (!g) out.push((g = { key, label: `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`, rows: [] }));
-    g.rows.push(s);
+    const label = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+    if (month?.label !== label) month = { label, count: 0 };
+    month.count++;
+    out.push({ share: s, month: month.count === 1 ? month : undefined });
   }
   return out;
 });
@@ -54,15 +63,29 @@ const EXPIRY = [
   { value: "365", label: "一年" },
 ];
 
+let disposed = false;
+const viewer = state.me?.id;
+const current = () => !disposed && state.me?.id === viewer;
+onBeforeUnmount(() => { disposed = true; });
 async function load() {
+  if (loading.value || !current()) return;
+  const after = cursor.value;
+  loading.value = true;
   failed.value = "";
   try {
-    const r = await get<{ shares: Share[]; webUrl: boolean; expiryDays: number }>("/api/shares");
-    shares.value = r.shares;
-    webUrl.value = r.webUrl;
-    expiry.value = r.expiryDays;
+    const r = await get<SharePage>(after ? `/api/shares?cursor=${encodeURIComponent(after)}` : "/api/shares");
+    if (!current()) return;
+    if (after) limit.value = Math.max(limit.value, matched.value.length + PAGE);
+    shares.value = [...(shares.value ?? []), ...r.shares];
+    cursor.value = r.hasMore ? r.nextCursor ?? null : null;
+    if (!after) {
+      webUrl.value = r.webUrl;
+      expiry.value = r.expiryDays;
+    }
   } catch (e) {
-    failed.value = (e as Error).message;
+    if (current()) failed.value = (e as Error).message;
+  } finally {
+    if (current()) loading.value = false;
   }
 }
 async function saveExpiry(v: string) {
@@ -75,13 +98,17 @@ async function saveExpiry(v: string) {
   }
 }
 async function revoke(s: Share) {
-  if (!(await confirmDialog("撤销这个分享？", { message: "链接会立刻打不开，复制的内容一并删除。飞书里那条消息的引用随之失效。", okText: "撤销", danger: true }))) return;
+  if (!(await confirmDialog("撤销这个分享？", { message: `撤销后，“${s.title || "无标题"}”的链接会立刻失效，分享的副本会被删除。`, okText: "撤销", danger: true }))) return;
+  if (!current()) return;
   try {
-    await del(`/api/shares/${s.id}`);
-    await load();
+    await del(`/api/shares/${encodeURIComponent(s.id)}`);
+    if (!current()) return;
+    // 撤销早期的分享后，保留已经翻到的位置和下一页的游标。
+    withdrawn.value.add(s.id);
+    s.labels = [];
     toast("已撤销", "ok");
   } catch (e) {
-    toast((e as Error).message, "error");
+    if (current()) toast((e as Error).message, "error");
   }
 }
 const day = (iso: string) => {
@@ -89,32 +116,30 @@ const day = (iso: string) => {
   const thisYear = d.getFullYear() === toWallDate(new Date()).getFullYear();
   return `${thisYear ? "" : `${d.getFullYear()}/`}${d.getMonth() + 1}/${d.getDate()}`;
 };
-const status = (s: Share) => (s.revokedAt ? "已撤销" : s.expired ? "已过期" : s.expiresAt ? `${day(s.expiresAt)} 失效` : "长期有效");
+const status = (s: Share) => (revoked(s) ? "已撤销" : s.expired ? "已过期" : s.expiresAt ? `${day(s.expiresAt)} 失效` : "长期有效");
 onMounted(load);
 </script>
 
 <template>
   <div class="stack">
-    <HelpText lead>飞书里的回答引用了 omem 自己的东西（代码、工作文件、记忆、Wiki）时，发送那一刻会把被引的部分复制成一个只读分享，回答里的 (1) (2) 链接打开它。打开不用令牌，只能看到那条消息引用的部分；文档和飞书消息直接链到原处，不经过这里。</HelpText>
-    <div v-if="!webUrl" class="card set-link warn-box">还没有填网页地址：没有地址就不生成分享，回答里这类引用会直接省略。<RouterLink :to="{ path: '/settings', query: { card: 'web-url' } }">去设备页填</RouterLink></div>
-    <SetCard title="有效期" :keys="['shares.expiryDays']">
+    <HelpText v-if="!inAccount" lead>回答里的引用和评审结论可以生成只读链接。拿到链接的人不用登录就能看到分享时的副本。下面只列你自己的分享。</HelpText>
+    <div v-if="!inAccount && !webUrl" class="card set-link warn-box">还没有填网页地址：没有地址就不生成分享，回答里这类引用会直接省略。<RouterLink :to="{ path: '/settings', query: { card: 'web-url' } }">去设备页填</RouterLink></div>
+    <SetCard v-if="!inAccount" title="有效期" :keys="['shares.expiryDays']">
       <SetRow label="新分享的有效期" hint="只影响之后新建的分享">
         <UiSelect :model-value="String(expiry)" size="sm" width="140px" aria-label="新分享的有效期" :options="EXPIRY" @change="saveExpiry" />
       </SetRow>
     </SetCard>
-    <SetCard title="分享链接">
-      <template #aside><span v-if="shares" class="muted small">{{ matched.length }} 条</span></template>
+    <SetCard :title="inAccount ? '聊天引用和评审结论' : '分享链接'">
+      <template #aside><span v-if="shares" class="muted small">{{ matched.length }} 条{{ cursor ? "（仅已加载）" : "" }}</span></template>
+      <template v-if="inAccount" #help>拿到链接的人不用登录就能看分享时的副本。撤销后，原链接立即失效。</template>
       <div class="set-pad tools">
         <label class="search"><Icon name="search" :size="13" /><input v-model="query" placeholder="按标题、来源、引用筛选" aria-label="筛选分享" @input="limit = PAGE" /></label>
         <UiSegmented v-model="filter" size="sm" aria-label="显示哪些" :options="[{ value: 'live', label: '有效的' }, { value: 'all', label: '全部' }]" @change="limit = PAGE" />
       </div>
-      <div v-if="failed" class="set-pad" role="alert"><span class="small">读不到分享：{{ failed }}</span><button class="btn sm" @click="load">重试</button></div>
-      <Skeleton v-else-if="!shares" variant="list" :rows="5" />
-      <p v-else-if="!matched.length" class="set-pad muted small">{{ query.trim() ? "没有匹配的分享。" : filter === "live" ? "没有有效的分享。" : "还没有分享。" }}飞书里的回答引用了代码、工作文件、记忆或 Wiki 时会自动生成。</p>
-      <template v-else>
-        <section v-for="m in months" :key="m.key" class="month">
-          <h4 class="month-head">{{ m.label }}<span class="muted"> · {{ m.rows.length }}</span></h4>
-          <div v-for="s in m.rows" :key="s.id" class="share" :class="{ dead: dead(s) }">
+      <VirtualList v-if="rows.length" :items="rows" :item-key="r => r.share.id" :estimate="60">
+        <template #default="{ item: { share: s, month } }">
+          <h4 v-if="month" class="month-head">{{ month.label }}<span class="muted"> · {{ month.count }}</span></h4>
+          <div class="share" :class="{ dead: dead(s), continued: !month }">
             <span class="sh-day">{{ day(s.createdAt) }}</span>
             <span class="sh-main">
               <span class="sh-title ellipsis" :title="s.title || '（无标题）'">{{ s.title || "（无标题）" }}</span>
@@ -123,12 +148,16 @@ onMounted(load);
                 · 打开 {{ s.views }} 次<template v-if="s.runId"> · <a :href="`#/runs/${s.runId}`" @click.stop>运行</a></template>
               </span>
             </span>
-            <span class="sh-status" :class="{ danger: s.revokedAt, warn: s.expired && !s.revokedAt }" :title="s.expiresAt ? fmtTime(s.expiresAt) : ''">{{ status(s) }}</span>
+            <span class="sh-status" :class="{ danger: revoked(s), warn: s.expired && !revoked(s) }" :title="s.expiresAt ? fmtTime(s.expiresAt) : ''">{{ status(s) }}</span>
             <span class="sh-op"><button v-if="!dead(s)" class="btn ghost sm" :aria-label="`撤销 ${s.title}`" @click="revoke(s)">撤销</button></span>
           </div>
-        </section>
-        <div v-if="matched.length > limit" class="set-pad"><button class="btn ghost sm" @click="limit += PAGE">再看 {{ Math.min(PAGE, matched.length - limit) }} 条（还有 {{ matched.length - limit }} 条）</button></div>
-      </template>
+        </template>
+      </VirtualList>
+      <p v-else-if="shares && !failed && !loading" class="set-pad muted small">{{ cursor ? "已加载的记录里没有符合条件的分享。" : query.trim() ? "没有匹配的分享。" : filter === "live" ? "没有有效的分享。" : "还没有分享。" }}</p>
+      <div v-if="failed" class="set-pad" role="alert"><span class="small">读不到分享：{{ failed }}</span><button class="btn sm" @click="load">重试</button></div>
+      <Skeleton v-else-if="loading || !shares" variant="list" :rows="shares ? 2 : 5" />
+      <div v-else-if="matched.length > limit" class="set-pad"><button class="btn ghost sm" @click="limit += PAGE">再看 {{ Math.min(PAGE, matched.length - limit) }} 条（还有 {{ matched.length - limit }} 条）</button></div>
+      <div v-else-if="cursor" class="set-pad"><button class="btn sm" @click="load">加载更早的分享</button></div>
     </SetCard>
   </div>
 </template>
@@ -187,7 +216,7 @@ onMounted(load);
   padding: 6px 18px;
   min-width: 0;
 }
-.share + .share {
+.share.continued {
   border-top: 1px solid var(--line);
 }
 .share.dead .sh-main {

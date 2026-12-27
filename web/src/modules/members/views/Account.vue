@@ -13,6 +13,7 @@ import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import PageNav from "../../../ui/PageNav.vue";
 import { usePageParts } from "../lib/page-parts";
 import SharedQueries from "../../remote/components/SharedQueries.vue";
+import ShareSettings from "../../share/components/ShareSettings.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
 import MyDecisionPlan from "../../agent/components/decision/MyDecisionPlan.vue";
 import ModuleSlot from "../../ModuleSlot.vue";
@@ -57,6 +58,8 @@ const VIEWS = [{ value: "me" as const, label: "账号" }, { value: "mine" as con
 const view = computed(() => (["mine", "team-documents"].includes(String(route.query.section)) ? "mine" : "me"));
 const show = (to: "me" | "mine") => router.push({ query: to === "mine" ? { section: "mine" } : {} });
 const acc = ref<Account | null>(null);
+const sharesOpen = ref(false);
+watch(view, () => { sharesOpen.value = false; });
 /** The page's map: read from what is rendered, since most parts decide for themselves whether they have anything to show. */
 const parts = ref<HTMLElement>();
 const { groups, active: reading, jump } = usePageParts(parts);
@@ -582,6 +585,11 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
                 </div>
               </div>
             </template>
+            <div class="row wrap">
+              <h2 class="section-title grow">我的分享链接</h2>
+              <button type="button" class="btn sm" :aria-expanded="sharesOpen" @click="sharesOpen = !sharesOpen">{{ sharesOpen ? "收起" : "查看和撤销" }}</button>
+            </div>
+            <ShareSettings v-if="sharesOpen" :key="state.me?.id" in-account />
             <SharedQueries v-if="moduleOn('queries')" />
             <ReceptionLink v-if="moduleOn('lark') && hasCap('lark.reception')" />
           </div>

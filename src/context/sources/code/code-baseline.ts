@@ -7,9 +7,10 @@ import { defaultBaseRef, defaultBaseRefAsync, git, gitAsync, resolveRef, submodu
 import { findSpace, getSpace, updateSpace, type Space } from "../../../core/spaces.ts";
 import { fileParser, parseFileBytes } from "../import.ts";
 import { MAX_INPUT, type FileParsers } from "../../../kernel/modules/plugins/catalog/formats.ts";
-import { HttpError, now, sha256 } from "../../../core/util.ts";
+import { HttpError, now, sameJson, sha256 } from "../../../core/util.ts";
 import { closeCodeImport, openCodeImport, resolveCodeRefs } from "./callgraph.ts";
-import { deleteSource, upsertSource, type SourceKind } from "../store.ts";
+import { globToRegex, looksBinary, MAX_TEXT_BYTES, repoFile, repoFileKind } from "./repo-files.ts";
+import { deleteSource, upsertSource } from "../store.ts";
 import { ensureGrammars } from "./treesitter.ts";
 
 /**
@@ -45,6 +46,8 @@ export type CodeIndexState = {
   /** baseline: which submodules were checked out when it was read. */
   subKey?: string;
   parserKey?: string;
+  /** The paths excluded when this index was built. */
+  exclude?: string[];
   /** directory: HEAD and `git status` at the last read, to tell whether anything changed since. */
   workKey?: string;
   /** When the index was last brought to `commit`. */
@@ -57,19 +60,13 @@ export type CodeIndexState = {
   branchErrors?: Record<string, string>;
 };
 
-const MAX_BYTES = 1_000_000;
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "out", "target", ".next", ".nuxt", ".venv", "venv", "__pycache__", ".idea", ".vscode", "coverage", ".cache", ".turbo", ".gradle", "vendor", ".omem"]);
-const LOCKFILES = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|go\.sum|composer\.lock|Gemfile\.lock|osdk\.lock)$/;
-const BINARY = /\.(png|jpe?g|gif|webp|bmp|ico|svg|pdf|docx?|xlsx?|pptx?|zip|gz|tgz|7z|rar|jar|war|class|so|dll|dylib|exe|bin|wasm|woff2?|ttf|otf|eot|mp3|mp4|mov|avi|webm|wav|flac|db|sqlite|lock|onnx|safetensors|gguf|pt|npy|parquet)$/i;
-
-/** The same files a directory sync takes (import.ts repoFiles), by path. */
+/** A commit may also contain hidden files that the baseline skips. */
 export function indexable(rel: string, parsed = false) {
-  const parts = rel.split("/");
-  if (parts.some((p) => SKIP_DIRS.has(p) || (p.startsWith(".") && p !== ".github"))) return false;
-  if (LOCKFILES.test(rel) || (!parsed && BINARY.test(rel))) return false;
-  return !/\.min\.(js|css)$/.test(rel) && !/\.map$/.test(rel);
+  if (rel.split("/").some(p => p.startsWith(".") && p !== ".github")) return false;
+  return repoFile(rel, () => parsed);
 }
 
+export const excludedPaths = (s: Pick<Space, "settings">) => (s.settings.exclude as string[] | undefined) ?? [];
 export const codeIndexConfig = (s: Pick<Space, "settings">): CodeIndexConfig => (s.settings.codeIndex as CodeIndexConfig | undefined) ?? {};
 export const codeIndexState = (s: Pick<Space, "settings">): CodeIndexState | null => (s.settings.codeIndexState as CodeIndexState | undefined) ?? null;
 
@@ -161,14 +158,6 @@ function readBlobs(repo: string, objects: string[]): Map<string, Buffer> {
   return out;
 }
 
-const docKind = (rel: string): SourceKind => (/\.(md|markdown|mdx|txt|rst|adoc)$/i.test(rel) ? "doc" : "code");
-
-function globToRegex(pattern: string) {
-  const p = pattern.replace(/^\.\//, "").replace(/\/$/, "/**");
-  const re = p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*");
-  return new RegExp(`^${re}${p.includes("*") ? "" : "(/.*)?"}$`);
-}
-
 export type BaselineReport = { created: number; updated: number; unchanged: number; removed: number; skipped: string[]; sourceIds: string[] };
 
 export function baselineParserKey(app: App, list: FileParsers["list"]) {
@@ -201,11 +190,12 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
   const subKey = existsSync(join(git(root, ["rev-parse", "--show-toplevel"]).stdout.trim() || root, ".gitmodules")) ? submodules(root).map((m) => `${m.path}:${m.state === "missing" ? 0 : 1}`).join(",") : "";
   const { parsers } = opts;
   const parserKey = baselineParserKey(app, parsers.list);
-  if (!opts.force && prev?.mode === "baseline" && prev.ref === ref && prev.commit === tip.commit && (prev.subKey ?? "") === subKey && (prev.parserKey ?? "") === parserKey) {
+  const excluded = excludedPaths(space);
+  if (!opts.force && prev?.mode === "baseline" && prev.ref === ref && prev.commit === tip.commit && (prev.subKey ?? "") === subKey && (prev.parserKey ?? "") === parserKey && sameJson(prev.exclude, excluded)) {
     await patchState(app, spaceId, { indexedAt: prev.indexedAt ?? now(), error: null, errorAt: null });
     return report;
   }
-  const exclude = ((space.settings.exclude as string[] | undefined) ?? []).map(globToRegex);
+  const exclude = excluded.map(globToRegex);
   const entries = listTree(root, tip.commit);
   // What each managed source was read from last time (its blob): unchanged blobs are not read again.
   const known = new Map((await all<{ id: string; uri: string; blob: string | null; parser: string | null; version: string | null; deleted_at: string | null }>(app.db,
@@ -225,7 +215,7 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
       continue;
     }
     if (k?.parser) seen.add(e.rel);
-    if (e.size > (parser ? MAX_INPUT : MAX_BYTES)) { report.skipped.push(e.rel); continue; }
+    if (e.size > (parser ? MAX_INPUT : MAX_TEXT_BYTES)) { report.skipped.push(e.rel); continue; }
     seen.add(e.rel);
     if (k && k.parser === (parser?.id ?? null) && k.version === (parser?.version ?? null) && k.blob === e.blob && !k.deleted_at) report.unchanged++;
     else toRead.push({ ...e, parser });
@@ -248,14 +238,14 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
       const blobs = readBlobs(repo, part.map((e) => e.object));
       for (const e of part) {
         const buf = blobs.get(e.object);
-        if (!buf || (!e.parser && buf.subarray(0, 8000).includes(0))) {
+        if (!buf || (!e.parser && looksBinary(buf))) {
           if (known.get(e.rel)?.parser) report.skipped.push(e.rel + "：没有能读这种格式的解析器");
           else { report.skipped.push(e.rel); seen.delete(e.rel); }
           continue;
         }
         try {
           const source = e.parser ? await parseFileBytes(app, parsers, e.parser.id, e.rel, buf)
-            : { kind: docKind(e.rel), title: e.rel, text: buf.toString("utf8"), meta: {} };
+            : { kind: repoFileKind(e.rel), title: e.rel, text: buf.toString("utf8"), meta: {} };
           const r = await upsertSource(app, { ...source, spaceId, uri: e.rel, meta: { ...source.meta, directoryRoot: root, blob: e.blob } });
           // Same text under a new blob (line endings): remember the blob so it is not read again.
           if (r.status === "unchanged") await run(app.db, "update sources set meta = json_set(json_set(meta, '$.blob', ?), '$.directoryRoot', ?) where id = ?", e.blob, root, r.id);
@@ -281,7 +271,7 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
   if (report.created || report.updated || report.removed || interrupted || prev?.mode !== "baseline") await resolveCodeRefs(app, spaceId);
   else await closeCodeImport(app, spaceId);
   const at = now();
-  await patchState(app, spaceId, { mode: "baseline", ref, commit: tip.commit, ...info, subKey, parserKey: parseFailed ? "incomplete" : parserKey, indexedAt: at, dirty: false, error: null, errorAt: null },{ lastSync: new Date().toISOString(), commit: tip.commit });
+  await patchState(app, spaceId, { mode: "baseline", ref, commit: tip.commit, ...info, subKey, exclude: excluded, parserKey: parseFailed ? "incomplete" : parserKey, indexedAt: at, dirty: false, error: null, errorAt: null },{ lastSync: new Date().toISOString(), commit: tip.commit });
   return report;
 }
 
@@ -301,10 +291,10 @@ function hashOf(s: string) {
 }
 
 /** After a directory sync: which branch and commit the working tree had, and whether it had uncommitted changes. */
-export async function recordDirectoryState(app: App, spaceId: string) {
+export async function recordDirectoryState(app: App, spaceId: string, exclude: string[]) {
   const s = await findSpace(app, spaceId);
   if (!s?.rootPath || !existsSync(s.rootPath) || !git(s.rootPath, ["rev-parse", "--git-dir"]).ok) return;
   const w = workKey(s.rootPath);
   const branch = git(s.rootPath, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim();
-  await patchState(app, spaceId, { mode: "directory", ref: branch === "HEAD" ? null : branch, commit: w.head || null, ...(w.head ? commitInfo(s.rootPath, w.head) : {}), dirty: w.dirty, workKey: w.key, indexedAt: now(), error: null, errorAt: null });
+  await patchState(app, spaceId, { mode: "directory", ref: branch === "HEAD" ? null : branch, commit: w.head || null, ...(w.head ? commitInfo(s.rootPath, w.head) : {}), dirty: w.dirty, workKey: w.key, exclude, indexedAt: now(), error: null, errorAt: null });
 }

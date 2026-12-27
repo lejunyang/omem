@@ -11,6 +11,9 @@ import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput 
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { run, dbLater } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
+import { saveReqs } from "../../../src/context/items/work/requirements.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = await testApp();
@@ -46,7 +49,14 @@ describe("coding an outside Agent on another device does itself", () => {
     const peerCtx = (caller: string): ToolContext => ({ userId: "owner", app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "编码" } });
     const ctx = peerCtx("laptop");
     expect((await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "x", conditions: [], execution: { profile: "codex", reason: "y" } })).text).toMatch(/它自己做/);
-    const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", conditions: [], branch: "feat/refund" });
+    const item = await upsertItem(app, undefined, { spaceId: "shop-api", title: "调整退款" });
+    const { keys } = await saveReqs(app, [
+      { op: "add", key: "order", title: "核对退款金额" },
+      { op: "add", key: "note", space: "personal", title: "个人对账清单" },
+      { op: "link", id: "$order", to: "$note", note: "单独记账" },
+    ], { by: "user" }, { defaultSpace: item.spaceId, canRead() {}, canWrite() {} });
+    await addLocalMaterials(app, item.id, [{ kind: "req", ref: keys.order }], "owner");
+    const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", conditions: [], branch: "feat/refund", item_id: item.id });
     expect(started.isError).toBeFalsy();
     const runId = started.text.match(/运行 (r\w+)/)![1];
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "read", path: "refund.ts" })).text).toMatch(/还在准备/);
@@ -54,6 +64,8 @@ describe("coding an outside Agent on another device does itself", () => {
     expect(await runRound(runId)).toBe("awaiting-peer-code");
     const brief = (await callTool(ctx, "code_workspace", { run_id: runId, action: "brief" })).text;
     expect(brief).toContain("退款只按未发货的行计算");
+    expect(brief).toContain("核对退款金额");
+    expect(brief).not.toMatch(/个人对账清单|单独记账/);
     expect(brief).toMatch(/feat\/refund/);
     expect(brief).toMatch(/test：node -e/);
 

@@ -122,13 +122,8 @@ ${Object.entries(plan.scripts).map(([k, v]) => `  ${k}: ${v}`).join("\n")}
       .command(`${name} <id>`)
       .description(on ? "启用插件" : "停用插件：代码不加载，档案、页面和侧栏入口都不出现")
       .action(async (id: string) => {
-        const { saveConfig } = await import("../../../core/config.ts");
-        const app = await open();
-        const disabled = new Set(app.config.plugins.disabled);
-        if (on) disabled.delete(id);
-        else disabled.add(id);
-        app.config.plugins = { ...app.config.plugins, disabled: [...disabled] };
-        await saveConfig(app.config, app.home);
+        const { savePluginEnabled } = await import("../plugins/settings.ts");
+        await savePluginEnabled(await open(), id, on);
         console.log(`已${on ? "启用" : "停用"} ${id}；运行中的 omem 重启后生效（设置 → 插件 里切换不用重启）`);
       });
 }

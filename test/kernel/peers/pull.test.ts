@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -117,9 +117,18 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const remote = await testApp();
     await writePage(local, "personal", "same", { meta: { title: "同名" }, body: "本地版本" });
     await writePage(remote, "personal", "same", { meta: { title: "同名" }, body: "远端版本" });
+    // A restored library uses Git's default quoting of non-ASCII paths.
+    execFileSync("git", ["-C", local.libraryDir, "config", "core.quotepath", "true"]);
+    const skill = "_skills/差旅报销";
+    for (const app of [local, remote]) {
+      mkdirSync(join(app.libraryDir, skill), { recursive: true });
+      writeFileSync(join(app.libraryDir, skill, "SKILL.md"), app === local ? "本机做法" : "对方做法");
+    }
     const f = snapshot(remote);
     const r = await mergeLibrary(local, { dbDir: f, libraryDir: join(f, "library"), filesDir: "", fetchedFiles: [] });
-    expect(r.wiki?.conflicts).toEqual(["personal/wiki/same.md"]);
+    expect(r.wiki?.conflicts).toEqual([`${skill}/SKILL.md`, "personal/wiki/same.md"]);
+    expect(readFileSync(join(local.libraryDir, skill, "SKILL.md"), "utf8")).toBe("本机做法");
+    expect(readFileSync(join(local.libraryDir, skill, "SKILL.remote.md"), "utf8")).toBe("对方做法");
     expect(readFileSync(join(local.libraryDir, "personal/wiki/same.md"), "utf8")).toContain("本地版本");
     expect(readFileSync(join(local.libraryDir, "personal/wiki/same.remote.md"), "utf8")).toContain("远端版本");
   });
@@ -150,13 +159,21 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const home = local.home;
     local.db.close();
     const f = snapshot(remote);
-    const backup = await overwriteLocal(home, { dbDir: f, libraryDir: join(f, "library"), filesDir: join(f, "files"), fetchedFiles: [] });
+    const fetched = { dbDir: f, libraryDir: join(f, "library"), filesDir: join(f, "files"), fetchedFiles: [] };
+    // A file present at download time was removed before the overwrite. Keep the original data.
+    const attachment = "1111111111111111.pdf";
+    await expect(overwriteLocal(home, { ...fetched, reused: [attachment] })).rejects.toThrow(/附件/);
+    writeFileSync(join(local.filesDir, attachment), "pdf");
+    const backup = await overwriteLocal(home, { ...fetched, reused: [attachment] });
+    expect(readFileSync(join(local.filesDir, attachment), "utf8")).toBe("pdf");
     const after = await App.open(home);
     await ensurePersonalSpace(after);
     expect((await all<{ content: string }>(after.db, "select content from memories")).map((m) => m.content)).toEqual(["来自服务器"]);
     expect((await one<{ status: string }>(after.db, "select status from runs"))!.status).toBe("cancelled");
     expect(after.config.port).toBe(5555);
-    expect(existsSync(join(backup, "omem.db"))).toBe(true);
+    const original = await App.open(backup);
+    try { expect(await one(original.db, "select content from memories")).toMatchObject({ content: "本地旧数据" }); }
+    finally { original.db.close(); }
     await run(after.db, "select 1");
   });
 });

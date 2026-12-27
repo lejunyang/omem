@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -7,9 +7,9 @@ import { runRole } from "../../../src/kernel/agent/run/runner.ts";
 import { auditLog } from "../../../src/kernel/identity/permissions.ts";
 import { setGrants } from "../../../src/kernel/peers/mesh.ts";
 import { serviceAccount } from "../../../src/kernel/peers/federation.ts";
-import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { createUser, personalSpaceId, userForToken } from "../../../src/core/users.ts";
 import { waitForRun } from "../../../src/kernel/agent/run/runs.ts";
-import { addPeer, invite } from "../../../src/kernel/peers/peers.ts";
+import { addPeer, findPeer, invite, removePeer } from "../../../src/kernel/peers/peers.ts";
 import { allProfiles, saveConfig } from "../../../src/core/config.ts";
 import { listMemories } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
@@ -83,6 +83,50 @@ describe("an ACP agent of another device", () => {
     const laptop = await node("laptop2", {});
     await addPeer(laptop.app, (await invite(device.app, { userId: "owner", url: device.app.baseUrl! })).code);
     await expect(connectAcp(laptop.app, "device2", "nope")).rejects.toThrow(/没有可用的 Agent nope/);
+    // Saving failed: adding or removing an Agent must not change the in-memory configuration.
+    const config = join(laptop.home, "config.json");
+    const withBrokenConfig = async <T>(action: () => Promise<T>) => {
+      renameSync(config, config + ".saved");
+      mkdirSync(config);
+      try { return await action(); } finally {
+        rmdirSync(config);
+        renameSync(config + ".saved", config);
+      }
+    };
+    const toggle = async (use: boolean, fail = false) => {
+      const save = () => fetch(`${laptop.app.baseUrl}/api/peer/agents`, {
+        method: "POST", headers: { authorization: "Bearer owner-laptop2", "content-type": "application/json" },
+        body: JSON.stringify({ peer: "device2", agent: "fake", use }),
+      });
+      const res = await (fail ? withBrokenConfig(save) : save());
+      await res.text();
+      expect(res.ok).toBe(!fail);
+    };
+    const before = structuredClone(laptop.app.config.agents);
+    const { notify, agents: { roles } } = laptop.app.config;
+    await toggle(true, true);
+    expect(laptop.app.config.agents).toEqual(before);
+    await toggle(true);
+    expect(laptop.app.config.notify).toBe(notify);
+    expect(laptop.app.config.agents.roles).toBe(roles);
+    expect(laptop.app.config.agents.profiles.some(p => p.id === "device2-fake")).toBe(true);
+    laptop.app.config.agents.default = "device2-fake";
+    const enabled = structuredClone(laptop.app.config.agents);
+    await toggle(false, true);
+    expect(laptop.app.config.agents).toEqual(enabled);
+    await toggle(false);
+    expect(laptop.app.config.agents.profiles).toEqual(before.profiles);
+    expect(laptop.app.config.agents.default).toBeUndefined();
+
+    // Unpairing still revokes the device immediately. A retry can clean up the remaining profiles.
+    await toggle(true);
+    const token = findPeer(laptop.app, "device2")!.token;
+    await expect(withBrokenConfig(() => removePeer(laptop.app, "device2"))).rejects.toThrow(/已移除.*已撤销.*Agent.*omem peer remove/);
+    expect(findPeer(laptop.app, "device2")).toBeNull();
+    expect(await userForToken(device.app, token)).toBeNull();
+    expect(laptop.app.config.agents.profiles.some(p => p.id === "device2-fake")).toBe(true);
+    await removePeer(laptop.app, "device2");
+    expect(laptop.app.config.agents.profiles).toEqual(before.profiles);
     const res = await fetch(`${device.app.baseUrl}/api/peer/acp?agent=fake`, { headers: { connection: "Upgrade", upgrade: "omem-acp" } }).catch((e: Error) => e);
     expect(res instanceof Error || res.status !== 101).toBe(true);
   }, 30_000);

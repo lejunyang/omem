@@ -1,9 +1,9 @@
 import { seqMap } from "../../../src/core/seq.ts";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, removeMember } from "../../../src/core/users.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { listShares, prepareShare, readShare, revokeShare } from "../../../src/kernel/identity/shares.ts";
 import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
@@ -316,7 +316,9 @@ describe("share links", () => {
       // The owner lists and revokes them.
       const list = (await server.inject({ url: "/api/shares" })).json();
       expect(list.shares).toHaveLength(1);
+      expect(list).toMatchObject({ hasMore: false, nextCursor: null });
       expect(JSON.stringify(list)).not.toContain(token);
+      await checkSharePages(app, server, list.shares[0].id);
       expect((await server.inject({ method: "DELETE", url: `/api/shares/${list.shares[0].id}` })).statusCode).toBe(200);
       expect((await server.inject({ url: `/api/share/${token}`, ...remote })).statusCode).toBe(404);
     } finally {
@@ -324,6 +326,44 @@ describe("share links", () => {
     }
   });
 });
+
+/** Reuse the HTTP server above. A member has more than one page at the very same time. */
+async function checkSharePages(app: Awaited<ReturnType<typeof testApp>>, server: Awaited<ReturnType<typeof startServer>>, ownerShare: string) {
+  const user = await createUser(app, { id: "writer", name: "小林" });
+  const headers = { authorization: `Bearer ${await createApiToken(app, user.id)}` };
+  const page = (cursor?: string) => server.inject({ url: "/api/shares" + (cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`), headers });
+  const remove = (id: string) => server.inject({ method: "DELETE", url: `/api/shares/${id}`, headers });
+  const add = (id: string, day = 2) => run(app.db, "insert into shares(id,token_hash,user_id,items,created_at) values(?,?,?,?,?)",
+    id, "test-hash-" + id, user.id, JSON.stringify([{ label: "退款说明", text: "只在快照里" }]), `2026-12-0${day}T10:00:00.000Z`);
+  const ids = Array.from({ length: 201 }, (_, i) => `sh${String(i).padStart(3, "0")}`);
+  await tx(app.db, async () => {
+    for (const id of ids.slice(1)) await add(id);
+  });
+  expect((await page()).json()).toMatchObject({ hasMore: false, nextCursor: null });
+  await add(ids[0]);
+  await add("sh-old", 1);
+  const first = (await page()).json();
+  expect(first.shares.map((s: { id: string }) => s.id)).toEqual(ids.slice(1).reverse());
+  expect(first.shares[0].labels).toEqual(["退款说明"]);
+  expect(first.hasMore).toBe(true);
+  expect(first.nextCursor).toBeTruthy();
+  expect(JSON.stringify(first)).not.toMatch(/test-hash|只在快照里|token_hash/);
+  expect((await page(ownerShare)).statusCode).toBe(400);
+  expect((await server.inject({ url: `/api/shares?cursor=${first.nextCursor}` })).statusCode).toBe(400);
+  expect((await page("")).statusCode).toBe(400);
+  expect((await remove(ownerShare)).statusCode).toBe(404);
+  expect((await server.inject({ url: "/api/shares" })).json().shares).toHaveLength(1);
+
+  // Newer shares and revoking the boundary row do not change where the next page starts.
+  await add("sh-new", 3);
+  expect((await remove(first.shares.at(-1).id)).statusCode).toBe(200);
+  const next = (await page(first.nextCursor)).json();
+  expect(next).toMatchObject({ hasMore: false, nextCursor: null, webUrl: true, expiryDays: 0 });
+  expect(next.shares.map((s: { id: string }) => s.id)).toEqual(["sh000", "sh-old"]);
+  expect((await server.inject({ method: "DELETE", url: "/api/shares/sh-old" })).statusCode).toBe(404);
+  expect((await remove("sh-old")).statusCode).toBe(200);
+  expect((await page(first.nextCursor)).json().shares[1]).toMatchObject({ id: "sh-old", labels: [], revokedAt: expect.any(String) });
+}
 
 describe("sharing a review's conclusion", () => {
   it("limits a member's review to the evidence available to both the round and the sharing task", async () => {

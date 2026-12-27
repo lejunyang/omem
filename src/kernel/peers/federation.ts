@@ -31,6 +31,7 @@ export type ShareMode = "query" | "sync";
 export type Share = { space: string; name: string; mode: ShareMode; kinds: string[] };
 export const DEFAULT_KINDS = ["wiki", "memory", "doc"];
 const MAX_TEXT = 400_000;
+export const FED_SEARCH_SPACES = 50;
 
 // ---- serving -------------------------------------------------------------------
 
@@ -214,8 +215,20 @@ type SubRow = { id: string; peer: string; remote_space: string; remote_name: str
 const toSub = (r: SubRow): Subscription => ({ id: r.id, peer: r.peer, remoteSpace: r.remote_space, remoteName: r.remote_name, localSpace: r.local_space, mode: r.mode === "sync" ? "sync" : "query", lastSeq: r.last_seq, syncedAt: r.synced_at, error: r.error });
 export const listSubscriptions = async (app: App) => (await all<SubRow>(app.db, "select * from peer_subscriptions order by created_at")).map(toSub);
 
+type Mirror = { peer: string; remoteSpace: string };
 /** Whether a space mirrors another server's: read-only here (src/kernel/identity/permissions.ts). */
-export const mirrorOf = async (app: App, spaceId: string) => ((await findSpace(app, spaceId))?.settings.mirror as { peer: string; remoteSpace: string } | undefined) ?? null;
+export const mirrorOf = async (app: App, spaceId: string) => ((await findSpace(app, spaceId))?.settings.mirror as Mirror | undefined) ?? null;
+
+/** The old copies stay searchable. Future changes from this peer must not touch them. */
+async function releaseMirror(app: App, s: SubRow) {
+  const sp = await findSpace(app, s.local_space);
+  const mirror = sp?.settings.mirror as Mirror | undefined;
+  if (!sp || mirror?.peer !== s.peer || mirror.remoteSpace !== s.remote_space) return;
+  await run(app.db, `delete from peer_aliases where peer = ? and (
+    (entity = 'source' and local_id in (select id from sources where space_id = ?)) or
+    (entity = 'memory' and local_id in (select id from memories where space_id = ?)))`, s.peer, sp.id, sp.id);
+  await updateSpace(app, sp.id, { settings: { ...sp.settings, mirror: undefined } });
+}
 
 /** Follow a space another server shares with this one; `sync` copies it into a local mirror space. */
 export async function subscribe(app: App, input: { peer: string; remoteSpace: string; localSpace?: string; mode?: ShareMode }) {
@@ -224,29 +237,38 @@ export async function subscribe(app: App, input: { peer: string; remoteSpace: st
   if (!share) throw new HttpError(404, `${input.peer} 没有向这里共享空间 ${input.remoteSpace}`);
   const mode = input.mode ?? share.mode;
   if (mode === "sync" && share.mode !== "sync") throw new HttpError(403, `${input.peer} 只允许检索 ${input.remoteSpace}，不能同步`);
-  const localSpace = input.localSpace ?? slugify(`${input.peer}-${input.remoteSpace}`);
-  const existing = await findSpace(app, localSpace);
-  if (!existing) await createSpace(app, { id: localSpace, name: `${share.name}（${input.peer}）`, kind: "topic", description: `镜像 ${input.peer} 的空间 ${share.name}，只读。` });
-  else if (!await mirrorOf(app, localSpace) && ((await all(app.db, "select 1 from sources where space_id = ? limit 1", localSpace)).length || (await all(app.db, "select 1 from pages where space_id = ? limit 1", localSpace)).length))
+  const previous = await one<SubRow>(app.db, "select * from peer_subscriptions where peer = ? and remote_space = ?", input.peer, input.remoteSpace);
+  const localSpace = input.localSpace ?? previous?.local_space ?? slugify(`${input.peer}-${input.remoteSpace}`);
+  const sp = await findSpace(app, localSpace) ?? await createSpace(app, { id: localSpace, name: `${share.name}（${input.peer}）`, kind: "topic", description: `镜像 ${input.peer} 的空间 ${share.name}，只读。` });
+  const mirror = sp.settings.mirror as Mirror | undefined;
+  if (mirror && (mirror.peer !== input.peer || mirror.remoteSpace !== input.remoteSpace))
+    throw new HttpError(409, `空间 ${localSpace} 已经是其他空间的镜像，换一个空间名`);
+  if (!mirror && await one(app.db, `select 1 where exists(select 1 from sources where space_id = ?)
+    or exists(select 1 from pages where space_id = ?) or exists(select 1 from memories where space_id = ?)`, localSpace, localSpace, localSpace))
     throw new HttpError(409, `空间 ${localSpace} 已有内容，换一个空间名`);
-  const sp = await getSpace(app, localSpace);
-  await updateSpace(app, localSpace, { settings: { ...sp.settings, mirror: { peer: input.peer, remoteSpace: input.remoteSpace }, autoOrganize: false } });
-  await run(
-    app.db,
-    `insert into peer_subscriptions(id,peer,remote_space,remote_name,local_space,mode,created_at) values(?,?,?,?,?,?,?)
-     on conflict(peer, remote_space) do update set mode = excluded.mode, local_space = excluded.local_space, remote_name = excluded.remote_name`,
-    newId("sub"), input.peer, input.remoteSpace, share.name, localSpace, mode, now(),
-  );
-  return toSub((await one<SubRow>(app.db, "select * from peer_subscriptions where peer = ? and remote_space = ?", input.peer, input.remoteSpace))!);
+  return withinTx(app.db, async () => {
+    if (previous && previous.local_space !== localSpace) {
+      await releaseMirror(app, previous);
+      await run(app.db, "update peer_subscriptions set last_seq = 0, synced_at = null, error = null where id = ?", previous.id);
+    }
+    await updateSpace(app, localSpace, { settings: { ...sp.settings, mirror: { peer: input.peer, remoteSpace: input.remoteSpace }, autoOrganize: false } });
+    await run(
+      app.db,
+      `insert into peer_subscriptions(id,peer,remote_space,remote_name,local_space,mode,created_at) values(?,?,?,?,?,?,?)
+       on conflict(peer, remote_space) do update set mode = excluded.mode, local_space = excluded.local_space, remote_name = excluded.remote_name`,
+      newId("sub"), input.peer, input.remoteSpace, share.name, localSpace, mode, now(),
+    );
+    return toSub((await one<SubRow>(app.db, "select * from peer_subscriptions where peer = ? and remote_space = ?", input.peer, input.remoteSpace))!);
+  });
 }
 
 export async function unsubscribe(app: App, id: string) {
-  const s = await one<SubRow>(app.db, "select * from peer_subscriptions where id = ?", id);
-  if (!s) throw new HttpError(404, "没有这个订阅");
-  await run(app.db, "delete from peer_subscriptions where id = ?", id);
-  // The mirror stays as it is (searchable, no longer updated); it is no longer read-only.
-  const sp = await findSpace(app, s.local_space);
-  if (sp?.settings.mirror) await updateSpace(app, sp.id, { settings: { ...sp.settings, mirror: undefined } });
+  await withinTx(app.db, async () => {
+    const s = await one<SubRow>(app.db, "select * from peer_subscriptions where id = ?", id);
+    if (!s) throw new HttpError(404, "没有这个订阅");
+    await run(app.db, "delete from peer_subscriptions where id = ?", id);
+    await releaseMirror(app, s);
+  });
 }
 
 export type PeerHit = FedHit & { peer: string };
@@ -254,20 +276,34 @@ export type PeerHit = FedHit & { peer: string };
 /** Search the spaces subscribed to on other servers, live; a server that does not answer in time is left out. */
 export async function peerSearch(app: App, query: string, opts: { peer?: string; limit?: number; timeoutMs?: number } = {}) {
   const byPeer = new Map<string, string[]>();
-  for (const s of await listSubscriptions(app)) if (!opts.peer || s.peer === opts.peer) byPeer.set(s.peer, [...(byPeer.get(s.peer) ?? []), s.remoteSpace]);
+  for (const s of await listSubscriptions(app)) {
+    if (opts.peer && s.peer !== opts.peer) continue;
+    const spaces = byPeer.get(s.peer) ?? [];
+    spaces.push(s.remoteSpace);
+    byPeer.set(s.peer, spaces);
+  }
+  const limit = opts.limit ?? 8;
   const missed: string[] = [];
   const results = await Promise.all(
     [...byPeer].map(async ([peer, spaces]) => {
+      const hits: PeerHit[] = [];
+      const until = Date.now() + (opts.timeoutMs ?? 5000);
+      // The request has a space limit. Its result count and time budget apply to the whole peer.
       try {
-        const hits = await peerJson<FedHit[]>(app, peer, "/api/fed/search", { query, spaces, limit: opts.limit ?? 8 }, opts.timeoutMs ?? 5000);
-        return hits.map((h) => ({ ...h, peer }) as PeerHit);
+        for (let i = 0; i < spaces.length && hits.length < limit; i += FED_SEARCH_SPACES) {
+          const remaining = until - Date.now();
+          if (remaining <= 0) { missed.push(peer); break; }
+          const batch = spaces.slice(i, i + FED_SEARCH_SPACES);
+          const found = await peerJson<FedHit[]>(app, peer, "/api/fed/search", { query, spaces: batch, limit: limit - hits.length }, remaining);
+          hits.push(...found.map(h => ({ ...h, peer })));
+        }
       } catch {
         missed.push(peer);
-        return [];
       }
+      return hits.slice(0, limit);
     }),
   );
-  return { hits: results.flat().slice(0, (opts.limit ?? 8) * Math.max(1, byPeer.size)), missed };
+  return { hits: results.flat(), missed };
 }
 
 const aliasOf = async (app: App, peer: string, entity: string, remoteId: string) => (await one<{ local_id: string }>(app.db, "select local_id from peer_aliases where peer = ? and entity = ? and remote_id = ?", peer, entity, remoteId))?.local_id ?? null;
@@ -282,8 +318,10 @@ async function localRefs(app: App, peer: string, text: string) {
   });
 }
 
+const mirrorUri = (peer: string, remoteId: string) => `peer:${peer}:${remoteId}`;
+
 async function storeMirrorSource(app: App, peer: string, space: string, remoteId: string, d: { kind: string; uri: string; title: string; originKey?: string | null; text: string }) {
-  const r = await upsertSource(app, { spaceId: space, kind: d.kind as "doc", uri: `peer:${peer}:${remoteId}`, title: d.title, text: d.text, meta: { mirror: { peer, id: remoteId, uri: d.uri }, ...(d.originKey ? { originKey: d.originKey } : {}) } });
+  const r = await upsertSource(app, { spaceId: space, kind: d.kind as "doc", uri: mirrorUri(peer, remoteId), title: d.title, text: d.text, meta: { mirror: { peer, id: remoteId, uri: d.uri }, ...(d.originKey ? { originKey: d.originKey } : {}) } });
   if (d.originKey) await run(app.db, "update sources set origin_key = ? where id = ?", d.originKey, r.id);
   await setAlias(app, peer, "source", remoteId, r.id);
   return r.id;
@@ -309,6 +347,8 @@ export async function syncSubscription(app: App, id: string) {
   try {
     for (let page = 0; page < 50; page++) {
       const r = await peerJson<{ changes: Change[]; next: number; more: boolean }>(app, s.peer, `/api/fed/changes?space=${encodeURIComponent(s.remote_space)}&since=${since}&limit=100`, undefined, 60_000);
+      // The user may have cancelled or redirected the subscription while the request was in flight.
+      if (!await one(app.db, "select 1 from peer_subscriptions where id = ? and local_space = ? and mode = 'sync' and last_seq = ?", id, s.local_space, since)) break;
       // Sources first, so pages and memories that cite them find their local copies.
       const order = { source: 0, page: 1, memory: 2 } as const;
       for (const c of [...r.changes].sort((a, b) => order[a.entity] - order[b.entity])) {
@@ -316,12 +356,12 @@ export async function syncSubscription(app: App, id: string) {
         applied++;
       }
       since = r.next;
-      await run(app.db, "update peer_subscriptions set last_seq = ?, synced_at = ?, error = null where id = ?", since, now(), id);
+      await run(app.db, "update peer_subscriptions set last_seq = ?, synced_at = ?, error = null where id = ? and local_space = ?", since, now(), id, s.local_space);
       if (!r.more) break;
     }
   } catch (e) {
     await recordIncident(app, { area: "sync", code: "subscription-failed", severity: "error", message: String(e) });
-    await run(app.db, "update peer_subscriptions set error = ? where id = ?", (e as Error).message.slice(0, 300), id);
+    await run(app.db, "update peer_subscriptions set error = ? where id = ? and local_space = ?", (e as Error).message.slice(0, 300), id, s.local_space);
     throw e;
   }
   return { applied, lastSeq: since };
@@ -330,9 +370,10 @@ export async function syncSubscription(app: App, id: string) {
 async function applyChange(app: App, s: SubRow, c: Change) {
   const space = s.local_space;
   if (c.entity === "source") {
-    const local = await aliasOf(app, s.peer, "source", c.id);
     if (c.op === "delete") {
-      if (local) await deleteSource(app, local);
+      // After a move the alias may already point to the destination's copy.
+      const local = await one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ? and deleted_at is null", space, mirrorUri(s.peer, c.id));
+      if (local) await deleteSource(app, local.id);
       return;
     }
     await storeMirrorSource(app, s.peer, space, c.id, c.data as { kind: string; uri: string; title: string; originKey?: string | null; text: string });

@@ -2,7 +2,7 @@ import { seqEach } from "../../src/core/seq.ts";
 import { z } from "zod";
 import type { PluginApi, PluginContext, PluginStore } from "../../src/kernel/modules/plugins/types.ts";
 import { material, expression, useMaterials } from "./materials.ts";
-import { applyAttempt, applyPoint, applySpeaking, LEVELS, normalize, PASS, pickFromBank, SKILLS, snapshot, snapshotText, wordAccuracy, type Attempt, type BankEntry, type SpeakingAssessment, type SpeakingRecord } from "./learner.ts";
+import { applyAttempt, applyPoint, applySpeaking, LEVELS, normalize, PASS, pickFromBank, practiceProfile, SKILLS, snapshot, snapshotText, wordAccuracy, type Attempt, type BankEntry, type SpeakingAssessment, type SpeakingRecord } from "./learner.ts";
 
 /**
  * English practice (docs/v2/plugins.md): the tutor hands in a batch of questions with
@@ -128,9 +128,11 @@ async function makeRoomForLesson(store: PluginStore, itemCount: number) {
   for (const r of older.slice(0, excess)) await store.delete("bank", r.key);
 }
 
+const pointKeys = (it: Item) => [...new Set(it.points.map(p => p.trim().toLowerCase()).filter(Boolean))];
+
 function bankItem(it: Item) {
   const { id: _id, ...rest } = it;
-  return { ...rest, points: rest.points.map(p => p.trim().toLowerCase()).filter(Boolean) };
+  return { ...rest, points: pointKeys(it) };
 }
 type SpeakingBlock = z.infer<typeof speakingBlock>;
 const speakingAnswer = z.object({
@@ -195,7 +197,7 @@ export default function register(api: PluginApi) {
         let id = it.id && !used.has(it.id) ? it.id : `q${i + 1}`;
         while (used.has(id)) id += "x";
         used.add(id);
-        return { ...it, id, points: it.points.map((p) => p.trim().toLowerCase()).filter(Boolean) };
+        return { ...it, id, points: pointKeys(it) };
       });
       await useMaterials(ctx, items, warnings, new Date().toISOString());
       return { ...q, items };
@@ -255,9 +257,9 @@ export default function register(api: PluginApi) {
       const block = await ctx.block(a.block_id);
       if (!block || block.kind !== "speaking") throw new Error(`没有这次口语练习：${a.block_id}`);
       if (block.status !== "open") throw new Error("这次口语练习已经交过了；再练一次会新开一次");
-      const s = await snapshot(ctx.store);
+      const s = await practiceProfile(ctx.store);
       const speaking = s.skills.find((k) => k.skill === "speaking");
-      const level = speaking?.attempts ? speaking.level : s.total ? s.skills.filter((k) => k.attempts).sort((x, y) => y.attempts - x.attempts)[0]?.level ?? null : null;
+      const level = speaking?.attempts ? speaking.level : s.skills.filter((k) => k.attempts).sort((x, y) => y.attempts - x.attempts)[0]?.level ?? null;
       // Weak phrases and words make good material; grammar points do not read out as expressions.
       const phrases = s.weak.map((w) => w.point).filter((p) => /^(word|phrase):/.test(p)).slice(0, 6).map((p) => p.replace(/^[a-z]+:/, "").replace(/-/g, " "));
       return JSON.stringify({ instructions: speakingInstructions(block.data as SpeakingBlock, { level, accent: String(ctx.settings().voice ?? "en-US"), phrases }) });
@@ -308,9 +310,9 @@ export default function register(api: PluginApi) {
     schema: z.object({ format: z.enum(["text", "json"]).default("text") }),
     page: true,
     handler: async (ctx, a) => {
-      const s = await snapshot(ctx.store);
+      const s = await snapshot(ctx.store, Date.now(), ctx.app.config.timezone);
       const settings = ctx.settings();
-      const date = lessonDay(ctx);
+      const date = s.daily.at(-1)!.date;
       const current = await ctx.store.get<Lesson>("lessons", date);
       const todayLesson = { date, ready: !!current, theme: current?.theme, link: lessonLink(date) };
       const recentScenes = (await ctx.store.list<Lesson>("lessons", { limit: 7 })).map(r => r.data.speaking.scene);
@@ -395,7 +397,7 @@ export default function register(api: PluginApi) {
       }
       const size = Number(ctx.settings().quizSize) || 8;
       const entries = await ctx.store.list<BankEntry>("bank", { limit: 5000 });
-      const picked = pickFromBank(entries, await snapshot(ctx.store), { size, scene: a.scene });
+      const picked = entries.length < size ? null : pickFromBank(entries, await practiceProfile(ctx.store), { size, scene: a.scene });
       if (!picked) return JSON.stringify({ drawn: false, bank: entries.length });
       const scene = a.scene?.trim();
       const blockId = await ctx.present("quiz", { title: `${scene || "综合"}（题库）`, items: picked.map((e) => e.data.item) }, a.session_id);

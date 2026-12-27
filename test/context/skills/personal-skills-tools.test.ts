@@ -2,20 +2,27 @@ import { describe, expect, it } from "vitest";
 import { evolutionDetail, listEvolution } from "../../../src/loops/improve/evolution.ts";
 import { findPersonalSkill, personalSkillByAgent, personalSkillLines, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
 import { applyProposal, rejectProposal } from "../../../src/context/profiles/proposals/apply.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { personalSkillUse } from "../../../src/context/skills/skill-promote.ts";
 import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
-import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
+import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { fileHistory } from "../../../src/core/git.ts";
 import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, OWNER, personalSpaceId } from "../../../src/core/users.ts";
+import { addMember, createUser, OWNER, personalSpaceId, removeMember, setUserRole } from "../../../src/core/users.ts";
 import { contentVersion, recordChoice } from "../../../src/context/items/choices.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import type { App } from "../../../src/core/app.ts";
-import { testApp } from "../../helpers.ts";
+import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
+import { prepareRun } from "../../../src/kernel/agent/run/prepare.ts";
+import { loadSkillGroups, saveSkillGroups } from "../../../src/context/skills/skill-groups.ts";
+import { createRecording, getRecording } from "../../../src/adapters/remote/recording/recordings.ts";
+import { prepareSkillVectors, suggestSkills } from "../../../src/context/skills/skill-suggest.ts";
+import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 /** 小王 and 小林, members; 小王 edits 项目 A, nobody but the owner reads 项目 B. Everyone may have skills of their own. */
 async function team() {
@@ -70,6 +77,166 @@ describe("personal skills in tools", () => {
       expect(r.isError).toBe(true);
       expect(r.text).toContain("没有名为 weekly 的技能");
     }
+  });
+
+  it("为成员办事只用双方能读的团队技能，切回本人或只借登录保留本人范围", async ({ onTestFinished }) => {
+    const app = await team();
+    const member = "xiaowang";
+    const runId = (await createRun(app, { kind: "agent", title: "核对周报", userId: OWNER, spaceId: "proj" })).id;
+    onTestFinished(() => { releaseAssignment(runId); app.db.close(); });
+    const ctx = { app, userId: OWNER, runId, actor: "agent" as const, spaceId: "proj", spaces: null, tools: null };
+    const read = (name: string, file?: string) => callTool(ctx, "read_skill", { name, file });
+    const list = (group?: string) => callTool(ctx, "list_skills", { group, include_drafts: true });
+    const privateFile = "references/checks.md", script = "scripts/check.txt";
+    for (const [user, name] of [[OWNER, "owner-guide"], [member, "member-guide"]])
+      savePersonalSkill(app, user, { ...weekly, name, files: { [privateFile]: "个人参考" } }, "user");
+    await saveSkill(app, { ...weekly, files: { "references/readme.md": "团队说明", [script]: "内部步骤" } }, "user");
+    for (const name of ["hidden-report", "report-draft", "retired-report"])
+      await saveSkill(app, { ...weekly, name, status: name === "report-draft" ? "draft" : "active" }, "user");
+    await updateSpace(app, "proj", { settings: { skills: ["weekly"] } });
+    await updateSpace(app, "other", { settings: { skills: ["hidden-report"] } });
+    const group = "reports";
+    saveSkillGroups(app, { groups: { reports: { enabled: true, description: "也含 hidden-report" } }, skills: {
+      weekly: { group }, "hidden-report": { group }, "report-draft": { group }, "retired-report": { group, enabled: false },
+    } });
+    const direct = await ctxFor(app, member);
+    expect((await callTool(direct, "read_skill", { name: "member-guide", file: privateFile })).text).toBe("个人参考");
+    expect((await callTool(direct, "read_skill", { name: "owner-guide" })).isError).toBe(true);
+    const own = (await list()).text;
+    expect(own).toContain("owner-guide");
+    expect((await read("weekly", script)).text).toBe("内部步骤");
+
+    await assignRun(app, runId, member, true);
+    for (const text of [(await list()).text, (await list(group)).text, (await read(group)).text]) {
+      expect(text).not.toMatch(/owner-guide|member-guide|hidden-report|report-draft|retired-report/);
+      expect(text).not.toContain(app.libraryDir);
+      expect(text).toContain("reports");
+    }
+    expect((await list(group)).text).toContain("weekly");
+    expect((await read("weekly", "references/readme.md")).text).toBe("团队说明");
+    expect((await read("weekly", "SKILL.md")).text).toContain(weekly.body);
+    expect((await read("weekly", script)).isError).toBe(true);
+    expect((await read("weekly")).text).not.toContain(script);
+    for (const name of ["owner-guide", "member-guide", "hidden-report", "report-draft", "retired-report"]) {
+      expect((await read(name)).isError, name).toBe(true);
+      expect((await read(name, privateFile)).isError, name).toBe(true);
+    }
+    // An approval or omem_call cannot turn a shared run into either person's own conversation.
+    for (const scope of [undefined, "personal", "team"])
+      expect((await callTool({ ...ctx, approved: true }, "save_skill", { ...weekly, name: "new-guide", scope })).isError).toBe(true);
+    expect((await callTool(ctx, "omem_call", { tool: "save_skill", args: { ...weekly, scope: "team", body: "改掉原文" } })).isError).toBe(true);
+    expect((await callTool({ ...ctx, approved: true }, "share_skill", { name: "owner-guide", to: "all", note: "团队版" })).isError).toBe(true);
+    expect(findSkill(app, "weekly")?.body).toBe(weekly.body);
+    expect(findSkill(app, "new-guide")).toBeNull();
+    expect(findSkill(app, "owner-guide")).toBeNull();
+    for (const user of [OWNER, member]) expect(findPersonalSkill(app, user, "new-guide")).toBeNull();
+
+    await removeMember(app, "proj", member);
+    expect((await read("weekly")).isError).toBe(true);
+    await setAssist(app, { people: { [member]: { skills: false } } });
+    expect((await callTool(ctx, "save_skill", weekly)).deniedCapability).toBe("skills.own");
+    await assignRun(app, runId, member, false);
+    expect((await list()).text).toBe(own);
+    expect((await read("weekly", script)).text).toBe("内部步骤");
+    await assignRun(app, runId, member, true);
+    const pending = read("owner-guide");
+    releaseAssignment(runId);
+    expect((await pending).isError).toBe(true);
+    expect((await list()).text).toBe(own);
+    await assignRun(app, runId, null);
+    expect((await read("owner-guide", privateFile)).text).toBe("个人参考");
+  });
+
+  it("为有管理权的成员改团队技能时仍受本轮范围限制，批量改动和个人录制不例外", async ({ onTestFinished }) => {
+    const app = await team();
+    const member = "xiaowang";
+    await setUserRole(app, member, "admin");
+    const runId = (await createRun(app, { kind: "agent", title: "整理技能", userId: OWNER, spaceId: "proj" })).id;
+    onTestFinished(() => { releaseAssignment(runId); app.db.close(); });
+    const ctx = { app, userId: OWNER, runId, actor: "agent" as const, spaceId: "proj", spaces: ["proj"], tools: null };
+    await saveSkill(app, weekly, "user");
+    await saveSkill(app, { ...weekly, name: "other-report" }, "agent");
+    const proposal = await createProposal(app, {
+      target: "assistant", kind: "skill", title: "调整顺序", reason: "复盘",
+      content: { ...weekly, name: "review-guide", body: "只有本人能看的提议" }, runId: null,
+    });
+    const readChange = () => callTool(ctx, "read_change", { id: "proposal:" + proposal });
+    await updateSpace(app, "other", { settings: { skills: ["other-report"] } });
+    saveSkillGroups(app, { groups: { reports: { enabled: true } }, skills: {
+      weekly: { group: "reports" }, "other-report": { group: "reports" },
+    } });
+    const rec = await createRecording(app, { id: "sample-rec", kind: "desktop", goal: "周报", target: "示例", dir: app.home, conversationId: null, userId: OWNER });
+    await assignRun(app, runId, member, true);
+    const save = (extra: Record<string, unknown>) => callTool(ctx, "save_skill", { ...weekly, body: "更新后", ...extra });
+    expect((await save({ name: "other-report" })).isError).toBe(true);
+    expect((await readChange()).isError).toBe(true);
+    const proposed = await callTool(ctx, "propose_profile_change", {
+      target: "reviewer", kind: "skill", title: "调整顺序", reason: "复盘",
+      skill: { ...weekly, name: "other-report", body: "改动" },
+    });
+    expect(proposed.isError, proposed.text).toBe(true);
+    expect((await save({ scope: "personal" })).isError).toBe(true);
+    expect((await save({ from_recording: rec.id })).isError).toBe(true);
+    expect((await save({ files: { "browser/steps.json": "{}" } })).text).toContain("个人录制");
+    expect((await getRecording(app, rec.id)).skill).toBeNull();
+    const change = { name: "weekly", purpose: "汇总" };
+    for (const args of [
+      { skills: [change, { name: "other-report", enabled: false }] },
+      { skills: [change], groups: [{ id: "reports", enabled: false }] },
+    ]) expect((await callTool(ctx, "organize_skills", args)).isError).toBe(true);
+    expect(loadSkillGroups(app).skills.weekly.purpose).toBeUndefined();
+    expect(loadSkillGroups(app).groups.reports.enabled).toBe(true);
+    expect(findSkill(app, "other-report")?.body).toBe(weekly.body);
+    expect((await save({ scope: "team" })).isError).toBe(false);
+    expect(findSkill(app, "weekly")?.body).toBe("更新后");
+    expect((await callTool(ctx, "organize_skills", { skills: [change] })).isError).toBe(false);
+    expect(loadSkillGroups(app).skills.weekly.purpose).toBe("汇总");
+    await assignRun(app, runId, member, false);
+    expect((await readChange()).text).toContain("只有本人能看的提议");
+    expect((await save({ name: "recorded-guide", from_recording: rec.id })).isError).toBe(false);
+    expect((await getRecording(app, rec.id)).skill).toBe("recorded-guide");
+  });
+
+  it("准备运行前已切到为成员做时，技能目录和空间挂载也取交集", async ({ onTestFinished }) => {
+    const app = await team();
+    app.baseUrl = "http://127.0.0.1:1";
+    const runId = (await createRun(app, { kind: "agent", title: "整理周报", userId: OWNER, spaceId: "personal" })).id;
+    onTestFinished(() => { releaseAssignment(runId); app.db.close(); });
+    await saveSkill(app, weekly, "user");
+    await saveSkill(app, { ...weekly, name: "closed-team", description: "核对退款金额和分摊清单" }, "user");
+    await saveSkill(app, { ...weekly, name: "old-guide", status: "draft" }, "user");
+    saveSkillGroups(app, { groups: { reports: { enabled: true, description: "包含 old-guide" } }, skills: {
+      weekly: { group: "reports" }, "old-guide": { group: "reports" },
+    } });
+    await updateSpace(app, "personal", { settings: { skills: ["closed-team"] } });
+    savePersonalSkill(app, OWNER, { ...weekly, name: "owner-guide" }, "user");
+    savePersonalSkill(app, "xiaowang", { ...weekly, name: "member-guide" }, "user");
+    const system = async (forMember: boolean) => {
+      await assignRun(app, runId, "xiaowang", forMember);
+      const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId });
+      try { return prep.system; } finally { await revokeToolToken(prep.token); }
+    };
+    const assigned = await system(true);
+    expect(assigned).toContain("reports");
+    expect(assigned).not.toMatch(/owner-guide|member-guide|closed-team|old-guide/);
+    const loan = await system(false);
+    expect(loan).toContain("closed-team");
+    expect(loan).toContain("old-guide");
+    expect(loan).toContain("owner-guide");
+    expect(loan).not.toContain("member-guide");
+
+    app.config.embeddings.provider = "local";
+    setEmbedderForTests(fakeEmbedder());
+    onTestFinished(() => setEmbedderForTests(null));
+    expect(await prepareSkillVectors(app)).toBe(true);
+    const query = { sourceSpace: "personal", text: "核对退款金额和分摊清单" };
+    expect((await suggestSkills(app, query)).map(hit => hit.name)).toContain("closed-team");
+    await assignRun(app, runId, "xiaowang", true);
+    const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId });
+    try {
+      expect(prep.skillSuggest?.outside).toContain("closed-team");
+      expect((await suggestSkills(app, { ...query, outside: prep.skillSuggest?.outside })).map(hit => hit.name)).not.toContain("closed-team");
+    } finally { await revokeToolToken(prep.token); }
   });
 
   it("leaves a background run, a member without the switch and extra attachments out", async () => {

@@ -180,6 +180,29 @@ describe("复核记忆，逐条记结果", () => {
     expect(await scheduleMemoryReview(app)).toEqual([]);
   });
 
+  it("同一批中途重启，只补没回答的，统计保留本批两次提交的结果", async () => {
+    const app = await setup(), a = await memory(app, "项目 A 周二发布。"), b = await memory(app, "项目 B 周四评审。");
+    const tasks = agent(async (runId, sofar) => {
+      await verdicts(app, runId, { [sofar.length === 1 ? a : b]: "keep" });
+      if (sofar.length === 1) throw new Error("中断");
+    });
+    const [job] = await scheduleMemoryReview(app);
+    await expect(handle(app, job)).rejects.toThrow("中断");
+    expect(await handle(app, job)).toMatchObject({ reviewed: 2, missed: 0 });
+    expect(tasks[1]).not.toContain(a);
+    expect(tasks[1]).toContain(b);
+  });
+
+  it("最后一次重试时本人已改过，保留本人的结论", async () => {
+    const app = await setup(), id = await memory(app, "项目 A 周二发布。");
+    agent(async (_runId, sofar) => {
+      if (sofar.length === 3) await updateMemoryText(app, id, { content: "项目 A 周三发布。" });
+    });
+    for (let i = 0; i < 3; i++) await handle(app, (await scheduleMemoryReview(app))[0]);
+    expect(await getMemory(app, id)).toMatchObject({ createdBy: "user", reviewVerdict: "keep" });
+    expect((await results(app))[id]).toBe("owner");
+  });
+
   it("失败的一批不把记忆标成看过", async () => {
     const app = await setup(), id = await memory(app, "项目 A 每周二发布。");
     agent(async () => { throw new Error("额度用完"); });

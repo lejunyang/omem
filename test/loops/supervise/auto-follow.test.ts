@@ -14,6 +14,9 @@ import { onLarkSent, setLarkClient, setMentionResolver } from "../../../src/adap
 import { setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp, testLarkConfig, rested } from "../../helpers.ts";
+import { planned, setup as study } from "../studies/study-round-fixture.ts";
+import { proposeDirections } from "../../../src/loops/studies/service.ts";
+import { followStudy } from "../../../src/loops/studies/auto-follow.ts";
 
 const opened: App[] = [];
 async function setup() {
@@ -66,6 +69,24 @@ it("原会话退出后保留历史，重启时相同来源也不会再接管", a
   expect(await getLongTask(app, task.id)).toMatchObject({ status: "ended", goal: source.goal });
   expect((await conversationMessages(app, thread.id))[0].meta).not.toHaveProperty("autoFollowId");
   expect((await changeLongTask(app, task.id, { action: "detach" })).status).toBe("ended");
+});
+
+it("研究重新交给跟进后，旧的退出按钮不改变新一轮的确认人", async () => {
+  const { app, item, s, by } = await study({}, "manual", true);
+  const first = (await autoFollowFor(app, "study", item.id))!;
+  await proposeDirections(app, { item: item.id, directions: [planned(1)] }, await by());
+  await changeLongTask(app, first.id, { action: "detach" });
+  expect((await s("plan")).waitingOn).toBe("owner");
+  const next = await followStudy(app, item.id, first.userId);
+  expect(next.id).not.toBe(first.id);
+  const pending = await s("plan");
+  expect(pending.waitingOn).toBe("跟进助手");
+  await changeLongTask(app, first.id, { action: "detach" });
+  expect(await s("plan")).toMatchObject({ waitingOn: "跟进助手", askId: pending.askId });
+  expect(await listAsks(app, { status: "pending" })).toEqual([]);
+  await changeLongTask(app, next.id, { action: "end" });
+  expect((await s("plan")).waitingOn).toBe("owner");
+  expect((await listAsks(app, { status: "pending" })).map(ask => ask.id)).toEqual([pending.askId]);
 });
 
 it("同一原会话内有多个自动跟进时按按钮对应的任务退出", async () => {

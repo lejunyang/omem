@@ -13,10 +13,10 @@ import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
 import { createRun, getRun, registerHandler, ResumeAfterSendBudget, runUser, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
-import { can, isOwner } from "../../kernel/identity/permissions.ts";
+import { can, isOwner, othersPersonal } from "../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { readableSourceIds, readableSourceQuery } from "../../kernel/identity/visibility.ts";
+import { readableSourceIds, readableSourceQuery, sourceVisible } from "../../kernel/identity/visibility.ts";
 import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { finish, offer, record, RETRY_AFTER, RETRY_BATCH } from "../shared/batch-results.ts";
@@ -113,8 +113,10 @@ export async function digestsFor(app: App, userId: string, opts: { all?: boolean
  */
 const BY_INGEST = "(s.attention_by = 'agent' and exists (select 1 from runs ar where ar.id = s.attention_run and ar.kind = 'ingest'))";
 
+type DigestSelection = Pick<DigestJob, "spaceId" | "mode" | "body"> & { id: string | null };
+
 /** Which sources a job covers: its filter in its space; a digest skips reference and ignore. */
-async function pendingSql(app: App, job: Pick<DigestJob, "spaceId" | "mode" | "body"> & { id: string | null }, keepDone = false) {
+async function pendingSql(app: App, job: DigestSelection, keepDone = false) {
   const f: SourceFilter = { ...job.body.filter, space: job.spaceId };
   const w = await filterSql(f, null, app);
   const userId = await digestUser(app, job);
@@ -140,9 +142,11 @@ async function pendingSql(app: App, job: Pick<DigestJob, "spaceId" | "mode" | "b
 }
 
 /** Progress: sources this job already did count even when the batch then lowered their level. */
-export async function countDigest(app: App, job: DigestJob) {
-  const q = await pendingSql(app, job, true);
-  const r = (await one<{ total: number; pending: number | null }>(app.db, `select count(*) total, sum((d.source_id is null or d.hash != s.hash) and ${q.skip}) pending ${q.from}`, ...q.params))!;
+export async function countDigest(app: App, job: DigestSelection) {
+  const q = await pendingSql(app, job, job.id !== null);
+  // A preview has no completed versions yet, so every match is pending.
+  const pending = job.id === null ? "count(*)" : `sum((d.source_id is null or d.hash != s.hash) and ${q.skip})`;
+  const r = (await one<{ total: number; pending: number | null }>(app.db, `select count(*) total, ${pending} pending ${q.from}`, ...q.params))!;
   return { total: r.total, left: r.pending ?? 0 };
 }
 
@@ -150,8 +154,8 @@ export async function countDigest(app: App, job: DigestJob) {
 export async function previewDigestJob(app: App, userId: string, input: unknown) {
   const body = { ...digestInput.parse(input), userId };
   if (!await mayDigest(app, userId, body.space, body.mode)) throw new HttpError(403, "无权整理这个空间的存量材料");
-  const q = await pendingSql(app, { id: null, spaceId: body.space, mode: body.mode, body });
-  return { matched: (await one<{ n: number }>(app.db, `select count(*) n ${q.from}`, ...q.params))!.n };
+  const { total } = await countDigest(app, { id: null, spaceId: body.space, mode: body.mode, body });
+  return { matched: total };
 }
 
 export async function createDigestJob(app: App, userId: string, input: unknown) {
@@ -231,6 +235,11 @@ async function nextBatch(app: App, job: DigestJob, taken: Set<string>) {
   return out;
 }
 
+/** A queued batch may have acquired a prerequisite after it was queued. */
+async function waitingForJob(app: App, job: DigestJob) {
+  return !!job.body.after && !!await one(app.db, "select 1 from digest_jobs where id = ? and status in ('active','paused')", job.body.after);
+}
+
 /**
  * Queue batches until the job has `parallel` in flight, or nothing is left. Returns the new runs.
  * `finishing` is the batch calling this as it ends (still marked running).
@@ -243,10 +252,7 @@ export async function queueNextBatch(app: App, id: string, finishing?: string) {
     await pauseForAccess(app, id);
     return [];
   }
-  if (job.body.after) {
-    const before = await one<{ status: string }>(app.db, "select status from digest_jobs where id = ?", job.body.after);
-    if (before && ["active", "paused"].includes(before.status)) return [];
-  }
+  if (await waitingForJob(app, job)) return [];
   const running = (await inflight(app, id)).filter((r) => r.id !== finishing);
   const taken = new Set(running.flatMap((r) => r.sourceIds));
   const c = await countDigest(app, job);
@@ -283,8 +289,12 @@ export async function updateDigestJob(app: App, userId: string, id: string, patc
   const p = Object.fromEntries(Object.entries(digestInput.pick({ parallel: true, batch: true, chars: true, after: true }).partial().parse(patch)).filter(([, v]) => v !== undefined));
   const job = await digestFor(app, userId, id);
   if (typeof p.after === "string" && p.after) {
-    if (p.after === id) throw new HttpError(400, "整理任务不能等待自己");
-    await digestFor(app, userId, p.after);
+    const seen = new Set([id]);
+    for (let after: string | undefined = p.after; after;) {
+      if (seen.has(after)) throw new HttpError(400, "整理任务不能直接或间接等待自己");
+      seen.add(after);
+      after = (await digestFor(app, userId, after)).body.after;
+    }
   }
   await run(app.db, "update digest_jobs set body = ?, updated_at = ? where id = ?", JSON.stringify({ ...job.body, ...p }), now(), id);
   await queueNextBatch(app, id);
@@ -327,11 +337,16 @@ async function folderLines(app: App, spaceId: string, ids: string[]) {
  * A fact for whoever judges how much it matters — what the owner opened or pasted says more about
  * the owner than what a link in someone's page dragged along.
  */
-export async function broughtBy(app: App, meta: Record<string, unknown>) {
+export async function broughtBy(app: App, meta: Record<string, unknown>, reader: Reader) {
   const url = typeof meta.parentUrl === "string" ? meta.parentUrl : "";
   if (!url) return "";
-  const from = await one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", url);
-  return from?.title ? `跟着《${truncate(from.title, 40)}》里的链接带进来的` : "跟着别的文档里的链接带进来的";
+  // The same URI can have copies in several spaces, each with its own title and permissions.
+  for (const spaceId of reader.scope ?? []) {
+    const p = await one<{ id: string; title: string }>(app.db,
+      "select id, title from sources where space_id = ? and uri = ? and deleted_at is null", spaceId, url);
+    if (p?.title && await sourceVisible(app, reader.userId, p.id) === true) return `跟着《${truncate(p.title, 40)}》里的链接带进来的`;
+  }
+  return "跟着别的文档里的链接带进来的";
 }
 
 /**
@@ -380,7 +395,7 @@ async function sourceLines(app: App, ids: string[], head: number, reader: Reader
     const lv = effectiveLevel(s);
     const level = lv.level !== "normal" ? `，现在：${LEVEL_LABELS[lv.level]}${lv.by === "owner" ? "（本人定的）" : ""}${lv.inherited ? "（随目录）" : ""}` : "";
     const notes = await sourceNotes(app, id);
-    const came = reader ? await broughtBy(app, meta) : "";
+    const came = reader ? await broughtBy(app, meta, reader) : "";
     const top = head ? `\n  开头：${truncate(s.text.slice(0, head).replace(/\s+/g, " "), head)}` : "";
     if (head && s.text) reads.push({ source: id, from: 1, to: s.text.slice(0, head).trimEnd().split("\n").length, version: s.updated_at });
     const chat = reader && head && s.kind === "chat" ? await chatNotes(app, s, reader) : "";
@@ -469,11 +484,19 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   const { jobId, sourceIds: requested } = ctx.run.input as { jobId: string; sourceIds: string[] };
   const job = await getDigestJob(ctx.app, jobId);
   const userId = await requireBatchUser(ctx.app, ctx.run, job);
-  const hashes = await batchSources(ctx.app, userId, job.spaceId, requested);
-  // Started over after a restart: what was answered before it is not read again.
-  for (const [id, hash] of hashes) if (await one(ctx.app.db, "select 1 from digest_done where job_id = ? and source_id = ? and hash = ?", jobId, id, hash)) hashes.delete(id);
-  const sourceIds = [...hashes.keys()];
-  const reader = await isOwner(ctx.app, userId) ? { userId, scope: [job.spaceId] } : null;
+  if (job.status !== "active" || await waitingForJob(ctx.app, job)) {
+    await run(ctx.app.db, "update digest_jobs set run_id = null where id = ? and run_id = ?", jobId, ctx.run.id);
+    return { quiet: true, summary: "整理任务已暂停、停止或在等前置任务，本批未开始" };
+  }
+  // Recheck the selection, permissions and completed versions together, keeping the original batch order.
+  const q = await pendingSql(ctx.app, job);
+  const rows = requested.length ? await all<{ id: string; hash: string }>(ctx.app.db,
+    `select s.id, s.hash ${q.from} and s.id in (${requested.map(() => "?").join(",")}) and (d.source_id is null or d.hash != s.hash)`,
+    ...q.params, ...requested) : [];
+  const hashes = new Map(rows.map(r => [r.id, r.hash]));
+  const sourceIds = [...new Set(requested)].filter(id => hashes.has(id));
+  // A member's personal space can hold private titles and folders even when the instance owner can work there.
+  const reader = await isOwner(ctx.app, userId) && !await othersPersonal(ctx.app, job.spaceId, userId) ? { userId, scope: [job.spaceId] } : null;
   const b = job.body;
   const goal = b.goal ? `\n\n## 本人要的\n\n${b.goal}` : "";
   const forAgent = b.agent ? `\n\n## 经验写给谁\n\n这批材料的经验（遇到 X 先看 Y、某类问题的判断方法）写成 \`${b.agent}\` 的专属记忆：\`remember(kind="experience", agent="${b.agent}", …)\`；案例写成页面（\`cases/<主题>\`），记忆里链接到它。` : "";

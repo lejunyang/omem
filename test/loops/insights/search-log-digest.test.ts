@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
+import * as db from "../../../src/core/db.ts";
 import { run } from "../../../src/core/db.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { learningDigest } from "../../../src/loops/insights/learning-digest.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
@@ -42,4 +44,26 @@ describe("search log learning digest", () => {
     expect(d.body).toContain("从没被搜到过的页面 1 页");
     expect(d.body).not.toContain("昨天（");
   });
+});
+
+it("早报在核查线索汇总前排除曾读过成员个人空间的问答", async () => {
+  const app = await setup();
+  const member = await createUser(app, { name: "示例成员" });
+  const hidden = personalSpaceId(member.id);
+  const at = "2026-12-04T06:00:00.000Z";
+  for (const [id, scope] of [["visible", ["personal"]], ["mixed", ["personal", hidden]]] as const) {
+    await run(app.db, "insert into runs(id,user_id,kind,status,created_at,space_id,scope) values(?,'owner','ask','done',?,'personal',?)", id, at, JSON.stringify(scope));
+    await run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at,settled_at,outcome,miss) values(?,'miss',?,'personal',?,?,'nothing',?)",
+      id, id, at, at, JSON.stringify({ asksAdded: id === "mixed" ? 1 : 0 }));
+  }
+  const digest = () => learningDigest(app, "2026-12-03T00:00:00.000Z", until);
+  expect((await digest())?.counts).toMatchObject({ missChecked: 2, missAsksAdded: 1, knowledgeGaps: 2 });
+  app.config.members.ownerSeesPersonal = false;
+  const lookups = vi.spyOn(db, "all");
+  try {
+    expect((await digest())?.counts).toMatchObject({ missChecked: 1, missAsksAdded: 0, knowledgeGaps: 1 });
+    const reads = lookups.mock.calls.filter(([, sql]) => sql.includes("from runs where id in"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0][1]).toMatch(/^select id from runs/);
+  } finally { lookups.mockRestore(); }
 });

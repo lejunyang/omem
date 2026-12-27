@@ -2,7 +2,7 @@
 let previous = Promise.resolve();
 let lastCapture = 0;
 
-export function captureVisible(tabId: number, windowId: number, options: chrome.tabs.CaptureVisibleTabOptions, url?: string): Promise<string> {
+export function captureVisible(tabId: number, windowId: number, options: chrome.tabs.CaptureVisibleTabOptions, url?: string, signal?: AbortSignal): Promise<string> {
   const capture = previous.then(async () => {
     const wait = lastCapture + 560 - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -12,6 +12,8 @@ export function captureVisible(tabId: number, windowId: number, options: chrome.
       return tab.active && tab.windowId === windowId && (!url || tab.url === url);
     };
     if (!(await matches())) throw new Error("当前显示的标签页已经切换。");
+    // 排队或查标签页时可能已停录，调用 Chrome 截图前做最后一次检查。
+    signal?.throwIfAborted();
     lastCapture = Date.now();
     const data = await chrome.tabs.captureVisibleTab(windowId, options);
     if (!(await matches())) throw new Error("截图期间页面已经切换。");

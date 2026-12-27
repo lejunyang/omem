@@ -6,7 +6,7 @@ import { addMessage, ensureConversation } from "../../../src/kernel/agent/sessio
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp as makeTestApp } from "../../helpers.ts";
+import { rested, testApp as makeTestApp } from "../../helpers.ts";
 
 // File writes without creating library Git history.
 vi.mock("../../../src/core/git.ts", async (original) => ({ ...await original<typeof import("../../../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));
@@ -15,8 +15,8 @@ export const cleanupApps: App[] = [];
 export async function testApp() { const app = await makeTestApp(); cleanupApps.push(app); return app; }
 afterAll(async () => {
   stopWorker();
+  await rested();
   for (const app of cleanupApps) app.db.close();
-  await new Promise((r) => setTimeout(r, 500));
   for (const app of cleanupApps) {
     try { rmSync(app.home, { recursive: true, force: true }); }
     catch { console.log(`Temporary test directory awaiting process exit: ${app.home}`); }
@@ -31,7 +31,8 @@ const FAKE = { id: "fake", transport: "acp" as const, command: process.execPath,
 export async function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?: number; conv?: string; meta?: Record<string, unknown> } = {}) {
   const conv = opts.conv ?? await ensureConversation(app, { spaceId: "personal" });
   const q = await addMessage(app, conv, "user", question, null, opts.meta);
-  const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
+  // 历史回答由夹具补齐，已启动的工作线程不应再执行一遍。
+  const r = await createRun(app, { userId: "owner", kind: "ask", taken: true, spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
   const reply = await addMessage(app, conv, "assistant", answer, r.id);
   const t = at(-(opts.minutesAgo ?? 60));
   await run(app.db, "update messages set created_at = ? where id = ?", t, q);

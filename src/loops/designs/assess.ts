@@ -96,7 +96,7 @@ export async function startAssessment(app: App, o: {
   return { design: await getDesign(app, design.id), run: r };
 }
 
-async function assessTask(app: App, design: Design, o: { note?: string; userId: string }) {
+async function assessTask(app: App, design: Design, o: { note?: string; userId: string; spaces: string[] }) {
   const docs = await seqMap(design.sources, async (s) => {
     const row = await one<{ title: string; space_id: string }>(app.db, "select title, space_id from sources where id = ?", s.replace(/^src:/, ""));
     return `- ${s}${row ? `《${row.title}》（空间 ${row.space_id}）` : ""}`;
@@ -106,7 +106,7 @@ async function assessTask(app: App, design: Design, o: { note?: string; userId: 
     "# 评估技术方案",
     `这是别人写的技术方案${design.author ? `（作者 ${design.author}）` : ""}《${design.title}》。按角色说明里“评估别人的方案”做：先如实提取作者决定了什么，再回到代码核对每个决定依赖的事实，最后写意见。用 submit_design 交一次结果（方案 ${design.id}）。`,
     `## 方案文档\n\n${docs.join("\n")}\n\n用 read_source 读全文（长文档按 source_outline 分段读）。`,
-    design.itemId ? await materialsBrief(app, design.itemId, o.userId) : "",
+    design.itemId ? await materialsBrief(app, design.itemId, o.userId, { spaces: o.spaces }) : "",
     repos.length ? `## 要核对的仓库\n\n${repos.join("\n")}\n\n用 search、find_symbol、read_source（space 写仓库 id）核对方案依赖的事实，code_history 看这些文件以前出过什么问题。` : "没有指定仓库：只能按文档本身评估，依赖代码的事实写成要问作者的（question），不要猜。",
     o.note ? `## 本人关心的\n\n${o.note}` : "",
     design.revision
@@ -130,7 +130,7 @@ export async function runAssessment(ctx: RunContext) {
       role: "tech-designer",
       spaceId: before.spaceId,
       alsoRead: readSpaces,
-      task: await assessTask(ctx.app, before, { note, userId: user }),
+      task: await assessTask(ctx.app, before, { note, userId: user, spaces: readSpaces ?? [before.spaceId] }),
       runId: ctx.run.id,
       signal: ctx.signal,
       onEvent: (e) => ctx.event(e.type, e),

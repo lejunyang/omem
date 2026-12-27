@@ -1,5 +1,5 @@
 import { seqMap } from "../../core/seq.ts";
-import { consumeWorkSupplements, supersededWorkReports, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
+import { consumeWorkSupplements, obsoleteWorkReportPrefix, supersededWorkReports, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
 import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
 import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { workAgentSpec, workCommand, type BoardDevice, type Destination } from "./work-device.ts";
@@ -8,12 +8,13 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { deviceLabels, findPeer, nodeId } from "../../kernel/peers/peers.ts";
-import { addWorkMessage, enqueueCoordination, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
+import { addWorkMessage, enqueueCoordination, MAX_AGENT_WORK_RUNS, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
 import { addRunEvent, cancelRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 const active = "('pending','running','rejected')";
+const maxAttempts = 3;
 type Attempt = { runId: string; status: Run["status"]; queuedAt: string; startedAt: string | null; finishedAt: string | null; result: string | null; device: string; mode?: BoardDevice["mode"]; access?: BoardDevice["access"]; deadline?: string; key?: string; remoteRunId?: string; remoteUrl?: string; lateAt?: string };
 type Verdict = { by: string; at: string; decision: Decision["decision"]; note: string };
 type TaskRow = { id: string; work_id: string; seq: number; title: string; goal: string; accept: string; agent: string | null; execution: string | null; required: number; status: string; attempts: string; report: string; verdict: string | null; run_id: string; scope: string; space_id: string | null; deadline_minutes: number; deadline_at: string; created_at: string; updated_at: string };
@@ -31,7 +32,7 @@ async function attempt(app: App, workId: string, id: string, plan: TaskPlan, by:
     device: destination?.device ?? nodeId(app), ...(destination ? { mode: destination.mode, access: destination.access, deadline, key: runId } : {}) };
   if (destination?.mode === "remote")
     await run(app.db, "insert into board_peer_polls(run_id,task_id,device,seen_at,next_at,deadline) values(?,?,?,?,?,?)", runId,id,destination.device,queuedAt,queuedAt,deadline);
-  await run(app.db, "update agent_work_tasks set run_id=?, attempts=json_insert(attempts,'$[#]',json(?)), deadline_at=?, updated_at=? where id=?",
+  await run(app.db, "update agent_work_tasks set run_id=?, report='', attempts=json_insert(attempts,'$[#]',json(?)), deadline_at=?, updated_at=? where id=?",
     runId, JSON.stringify(entry), deadline, queuedAt, id);
 }
 
@@ -67,7 +68,9 @@ export function reportPage(answer: string, runId: string, offset = 0) {
 
 type AttemptRow = { agent: string | null; task: string; entry: string; ai: string | null; profile_id: string | null; used: number | null; answer: string | null };
 async function snapshot(app: App, workId: string, full = false, visible?: ReadonlySet<string>) {
-  const rows = await all<TaskRow>(app.db, "select * from agent_work_tasks where work_id=? order by seq", workId);
+  const rows = await all<TaskRow & { obsolete: string | null }>(app.db,
+    `select t.*, s.key obsolete from agent_work_tasks t left join kv s on s.key=? || t.run_id
+     where t.work_id=? order by t.seq`, obsoleteWorkReportPrefix, workId);
   // `used`: the last context snapshot; a run's token totals are usage events without it (runs/run-tokens.ts).
   const attempts = await all<AttemptRow>(app.db, `select t.id task,a.value entry,r.ai,r.profile_id,json_extract(r.input,'$.spec') agent,
     (select json_extract(data,'$.used') from run_events where run_id=r.id and type='usage' and json_type(data,'$.used') in ('integer','real') order by seq desc limit 1) used,
@@ -84,10 +87,13 @@ async function snapshot(app: App, workId: string, full = false, visible?: Readon
         ai, backend: ai?.profile ?? a.profile_id, model: ai?.model ?? null, modelLabel: ai?.model ? await modelLabel(ai.model, ai.profile) : null, used: a.used,
         queuedMs: (e.startedAt ? Date.parse(e.startedAt) : end) - Date.parse(e.queuedAt), executionMs: e.startedAt ? end - Date.parse(e.startedAt) : 0 };
     });
+    const report = t.obsolete && (t.status === "done" || t.status === "failed")
+      ? "补查未完成，原报告早于发起人的补充，不能接受。" + (history.length >= maxAttempts ? "重做次数已用完，请标为阻塞。" : "")
+      : t.report;
     return { id: t.id, workId, seq: t.seq, title: t.title, goal: t.goal, accept: t.accept, agent: t.agent, required: !!t.required,
-      execution: t.execution ? JSON.parse(t.execution) : null, status: t.status, attempts: history, report: t.report,
+      execution: t.execution ? JSON.parse(t.execution) : null, status: t.status, attempts: history, report,
       verdict: t.verdict ? JSON.parse(t.verdict) as Verdict : null, deadlineAt: t.deadline_at, createdAt: t.created_at, updatedAt: t.updated_at,
-      ...(full ? { answer: attempts.find(a => a.task === t.id && a.answer)?.answer } : {}) };
+      ...(full ? { obsolete: !!t.obsolete, answer: t.obsolete ? undefined : attempts.find(a => a.task === t.id && a.answer)?.answer } : {}) };
   });
 }
 
@@ -95,7 +101,8 @@ export async function readBoard(app: App, id: string, visible?: ReadonlySet<stri
   const tasks = await snapshot(app, id, false, visible);
   if (!tasks.length) throw new HttpError(404, "找不到任务板");
   const work = (await refreshWork(app, id))!;
-  const required = tasks.filter(t => t.required || t.verdict?.decision === "redo");
+  // A second attempt means the coordinator requested a redo or the sender requested a recheck.
+  const required = tasks.filter(t => t.required || t.attempts.length > 1);
   const status = required.some(t => ["pending","running","rejected"].includes(t.status)) ? "running"
     : required.some(t => t.status === "done" || t.status === "failed") ? "review" : "summarized";
   return { workId: id, title: work.title, askRunId: id, rootConversationId: work.rootConversationId, workConversationId: work.workConversationId, status, tasks };
@@ -103,7 +110,7 @@ export async function readBoard(app: App, id: string, visible?: ReadonlySet<stri
 
 // Called inside the same write transaction as settlement. Clearing notice consumes this wave once.
 async function coordinateIfReady(app: App, workId: string) {
-  if (await one(app.db, `select 1 from agent_work_tasks where work_id=? and (required=1 or json_extract(verdict,'$.decision')='redo') and status in ${active} limit 1`, workId)) return;
+  if (await one(app.db, `select 1 from agent_work_tasks where work_id=? and (required=1 or json_extract(attempts,'$[1].runId') is not null) and status in ${active} limit 1`, workId)) return;
   if (!(await run(app.db, "update agent_work_tasks set notice=0 where work_id=? and notice=1", workId)).changes) return;
   const tasks = await snapshot(app, workId, true);
   const work = (await refreshWork(app, workId))!;
@@ -114,8 +121,9 @@ async function coordinateIfReady(app: App, workId: string) {
     if (t.status === "cancelled") return heading;
     if (t.status !== "done" && t.status !== "failed") return `${heading}\n可选块仍在执行，本轮可先汇总必选结果。`;
     const a = t.attempts.at(-1)!;
+    const limit = t.obsolete && work.runs >= MAX_AGENT_WORK_RUNS ? `工作已达 ${MAX_AGENT_WORK_RUNS} 轮上限。` : "";
     // model-id-ok: a.agent / t.agent 是 Agent 档案名（assistant 等），不是后端；后端和模型都写名字
-    return `${heading}\n本轮验收 ID：${t.id}\n验收条件：${t.accept}\n执行：${a.deviceName} ${a.mode === "remote" ? "在对方跑" : a.mode === "borrow" ? "借后端" : "本机"} · ${a.agent ?? t.agent ?? "临时助手"} · ${backendLabel(a.backend) || "未知后端"} · ${a.modelLabel ?? "未知模型"} · 用时 ${took(a.executionMs)}\n报告（运行 ${a.runId}）：\n${reportPage(t.answer || t.report, a.runId)}`;
+    return `${heading}\n本轮验收 ID：${t.id}\n验收条件：${t.accept}\n执行：${a.deviceName} ${a.mode === "remote" ? "在对方跑" : a.mode === "borrow" ? "借后端" : "本机"} · ${a.agent ?? t.agent ?? "临时助手"} · ${backendLabel(a.backend) || "未知后端"} · ${a.modelLabel ?? "未知模型"} · 用时 ${took(a.executionMs)}\n报告（运行 ${a.runId}）：\n${reportPage(t.answer || t.report, a.runId)}${limit}`;
   });
   const text = [`任务板 ${workId}。请对标有“本轮验收 ID”的块用 work_review 提交决定。退回重做后结束本轮；其余情况验收完即可向本人汇总，每个论断注明来自哪一块。`, ...reports].join("\n\n");
   const msg = await addWorkMessage(app, work, { role: "assistant", text, meta: { command: true, board: workId } });
@@ -124,7 +132,9 @@ async function coordinateIfReady(app: App, workId: string) {
     await wakeSupervisor(app, task.id, `任务板 ${workId} 的必选块已收齐，请用 work_status 查看结果，按验收条件用 work_review 提交决定。`);
     return;
   }
-  await enqueueCoordination(app, work, msg, tasks.filter(t => t.attempts.at(-1)?.finishedAt).map(t => t.attempts.at(-1)!.runId), `验收：${work.title}`);
+  // One obsolete source would suppress the entire turn, including reports from unrelated tasks.
+  const sources = tasks.filter(t => !t.obsolete && t.attempts.at(-1)?.finishedAt).map(t => t.attempts.at(-1)!.runId);
+  await enqueueCoordination(app, work, msg, sources, `验收：${work.title}`);
 }
 
 async function finishAttempt(app: App, t: TaskRow, status: string, report: string, at = now()) {
@@ -141,9 +151,20 @@ export async function queueSettledBoardSupplement(app: App, worker: Run) {
     const t = await one<TaskRow>(app.db, "select * from agent_work_tasks where run_id=? and status in ('done','failed')", worker.id);
     if (!t) return;
     const additions = await waitingWorkSupplements(app, worker);
-    if (!additions.length || (JSON.parse(t.attempts) as Attempt[]).length >= 3) return;
+    if (!additions.length) return;
+    const work = await refreshWork(app, t.work_id);
+    if (!work) return;
+    if ((JSON.parse(t.attempts) as Attempt[]).length >= maxAttempts || work.runs >= MAX_AGENT_WORK_RUNS) {
+      // The original review may already be queued. It will be skipped now that this report is obsolete.
+      await consumeWorkSupplements(app, worker, additions);
+      await run(app.db, "update agent_work_tasks set notice=1 where id=?", t.id);
+      await coordinateIfReady(app, t.work_id);
+      return true;
+    }
     try {
-      await attempt(app, t.work_id, t.id, { ...t, agent: t.agent ?? undefined, execution: JSON.parse(t.execution ?? "null") ?? undefined,
+      // A recheck inherits the worker that actually ran, including a borrowed backend's read-only scope.
+      await attempt(app, t.work_id, t.id, { ...t, agent: String(worker.input.spec ?? t.agent ?? "assistant"),
+        boardDevice: worker.input.boardDevice as BoardDevice | undefined, execution: JSON.parse(t.execution ?? "null") ?? undefined,
         scope: JSON.parse(t.scope), required: !!t.required, spaceId: t.space_id ?? undefined, deadline_minutes: t.deadline_minutes }, additions.at(-1)!.coordinatorId, undefined, workSupplementTask(worker, additions));
       await run(app.db, "update agent_work_tasks set status='rejected', verdict=null, notice=1 where id=?", t.id);
       await consumeWorkSupplements(app, worker, additions);
@@ -179,7 +200,7 @@ export async function reviewBoard(app: App, workId: string, decisions: Decision[
       const status = { redo: "rejected", block: "blocked", accept: "accepted" }[d.decision];
       await run(app.db, "update agent_work_tasks set status=?, verdict=?, updated_at=? where id=?", status, JSON.stringify(verdict), at, t.id);
       if (d.decision === "redo") {
-        if (JSON.parse(t.attempts).length >= 3) throw new HttpError(400, "每块最多重做 2 次，请接受或标阻塞");
+        if (JSON.parse(t.attempts).length >= maxAttempts) throw new HttpError(400, `每块最多重做 ${maxAttempts - 1} 次，请接受或标阻塞`);
         const execution = d.device === "local" ? d.execution : d.execution ?? JSON.parse(t.execution ?? "null") ?? undefined;
         await run(app.db, "update agent_work_tasks set notice=1, execution=? where id=?", JSON.stringify(execution ?? null), t.id);
         const agent = d.boardDevice?.mode === "remote" ? t.agent ?? undefined : workAgentSpec(app, t.agent ?? undefined, t.space_id!)?.name ?? "assistant";
@@ -209,22 +230,20 @@ export async function maintainBoards(app: App, restart = false) {
   if (!restart && !await one(app.db, `select 1 from agent_work_tasks where status in ${active} and deadline_at<=? limit 1`, now())) return;
   const changed = await tx(app.db, async () => {
     // Read the current attempt under the write lock: another process may have just retried it.
-    const rows = await all<TaskRow & { board_device: string | null; state: string | null; ended: string | null; answer: string | null; error: string | null }>(app.db,
-      `select t.*, json_extract(r.input,'$.boardDevice') board_device,r.status state,r.finished_at ended,substr(json_extract(r.output,'$.answer'),1,2000) answer,r.error
+    const rows = await all<TaskRow & { state: string | null; ended: string | null; answer: string | null; error: string | null }>(app.db,
+      `select t.*,r.status state,r.finished_at ended,substr(json_extract(r.output,'$.answer'),1,2000) answer,r.error
        from agent_work_tasks t left join runs r on r.id=t.run_id where t.status in ${active}
        ${restart ? "and (r.id is null or (r.status!='queued' and json_extract(r.input,'$.boardDevice.mode') is not 'remote') or t.deadline_at<=?)" : "and t.deadline_at<=? limit 100"}`, now());
     const boards = new Set<string>();
     for (const t of rows) {
       const ended = t.state && ["done","failed","cancelled"].includes(t.state);
       const timeout = (t.ended ?? now()) >= t.deadline_at;
-      if (!ended && t.state) {
-        await stopBoardRun(app, t);
-        if (restart && t.state === "running" || t.board_device) {
-          await run(app.db, "update runs set status='failed',error='服务重启',finished_at=? where id=?", now(), t.run_id);
-        }
-      }
       const report = timeout ? "超时" : ended ? t.error || t.answer || "已结束" : "服务重启";
+      if (!ended && t.state) await stopBoardRun(app, t, { error: report, interrupted: restart && t.state === "running" });
       await finishAttempt(app, t, ended && !timeout ? t.state! : "failed", report, t.ended ?? now());
+      // A restart may have interrupted the worker or its settlement. Recheck marked reports before review.
+      if (t.state && t.state !== "cancelled" && await supersededWorkReports(app, [t.run_id]))
+        await queueSettledBoardSupplement(app, await getRun(app, t.run_id));
       boards.add(t.work_id);
     }
     for (const id of boards) await coordinateIfReady(app, id);
@@ -234,12 +253,17 @@ export async function maintainBoards(app: App, restart = false) {
 }
 
 type Poll = { run_id: string; task_id: string; device: string; remote_run: string | null; seen_at: string; deadline: string };
-async function stopBoardRun(app: App, task: TaskRow) {
+async function stopBoardRun(app: App, task: TaskRow, failure?: { error: string; interrupted: boolean }) {
   if ((JSON.parse(task.attempts) as Attempt[]).at(-1)?.mode === "remote") {
     await run(app.db, "update board_peer_polls set next_at=? where run_id=?", now(),task.run_id);
-    await run(app.db, "update runs set status='cancelled',finished_at=? where id=?", now(),task.run_id);
-    await app.emit({ type: "run", runId: task.run_id, status: "cancelled" });
-  } else await cancelRun(app, task.run_id);
+  } else {
+    await cancelRun(app, task.run_id);
+    // Local workers, including those borrowing a backend, keep their slot until they exit.
+    if (!failure?.interrupted) return;
+  }
+  const status = failure ? "failed" : "cancelled";
+  await run(app.db, "update runs set status=?,error=?,finished_at=? where id=?", status, failure?.error ?? null, now(), task.run_id);
+  await app.emit({ type: "run", runId: task.run_id, status });
 }
 
 async function current(app: App, p: Poll) {

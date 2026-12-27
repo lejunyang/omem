@@ -10,6 +10,7 @@ import { type PointVerdict, scoringPoints } from "./scoring.ts";
 
 // ------------------------------------------------------------------ one evaluation
 export type EvalRow = { id: string; user_id: string; title: string; set_spec: string; case_ids: string; configs: string; status: string; task_run_id: string | null; judge: string; summary: string; created_at: string; finished_at: string | null };
+export const evalCaseIds = (r: EvalRow) => [...new Set(json<string[]>(r.case_ids, []))];
 type ResultRow = { id: string; eval_run_id: string; case_id: string; config: string; run_id: string | null; status: string; health: string; health_note: string; answer: string; score: number | null; points: string; misses: string; frozen_used: string; cost: string; error: string | null; at: string; turns: number; resolved_at: number | null; resolution_checked: number };
 type PairRow = { id: string; eval_run_id: string; case_id: string; a: string; b: string; verdict: string; agree: number; reason: string; judge: string; at: string };
 
@@ -30,9 +31,18 @@ export type ConfigSummary = ResolutionSummary & { key: string; label: string; do
 export type PairSummary = { a: string; b: string; aWins: number; bWins: number; ties: number; disagreed: number };
 export type EvalSummary = { cases: number; drifted: number; configs: ConfigSummary[]; pairs: PairSummary[]; error?: string };
 
-export async function summarize(app: App, evalId: string, configs: EvalConfig[]): Promise<EvalSummary> {
+type EvalResults = { results: ResultRow[]; pairs: PairRow[] };
+async function readResults(app: App, evalId: string): Promise<EvalResults> {
   const results = await all<ResultRow>(app.db, "select * from eval_results where eval_run_id = ?", evalId);
   const pairs = await all<PairRow>(app.db, "select * from eval_pairs where eval_run_id = ?", evalId);
+  return { results, pairs };
+}
+
+export async function summarize(app: App, evalId: string, configs: EvalConfig[]): Promise<EvalSummary> {
+  return summaryOf(configs, await readResults(app, evalId));
+}
+
+function summaryOf(configs: EvalConfig[], { results, pairs }: EvalResults): EvalSummary {
   const byConfig = configs.map((cfg) => {
     const mine = results.filter((r) => r.config === cfg.key);
     const scored = mine.filter((r) => r.status === "done" && r.score !== null);
@@ -71,16 +81,17 @@ export function summaryLine(s: EvalSummary) {
 }
 
 export type EvalListItem = { id: string; title: string; set: string; status: string; createdAt: string; finishedAt: string | null; runId: string | null; cases: number; configs: { key: string; label: string }[]; judge: { profile?: string; model?: string; sameFamily?: boolean }; summary: EvalSummary | null; progress: number };
-const toItem = async (app: App, r: EvalRow): Promise<EvalListItem> => {
+const toItem = async (app: App, r: EvalRow, loaded?: EvalResults): Promise<EvalListItem> => {
   const configs = json<EvalConfig[]>(r.configs, []);
-  const ids = json<string[]>(r.case_ids, []);
+  const ids = evalCaseIds(r);
   const live = r.status === "running" || r.status === "queued";
-  const summary = live ? await summarize(app, r.id, configs) : json<EvalSummary | null>(r.summary, null);
+  const summary = live ? summaryOf(configs, loaded ?? await readResults(app, r.id)) : json<EvalSummary | null>(r.summary, null);
+  const progress = live ? summary!.cases : loaded ? new Set(loaded.results.map(x => x.case_id)).size
+    : (await one<{ n: number }>(app.db, "select count(distinct case_id) n from eval_results where eval_run_id = ?", r.id))!.n;
   if (summary?.configs) summary.configs = summary.configs.map((c) => ({ ...resolutionSummary([]), ...c, live: c.live ?? 0 }));
   return {
     id: r.id, title: r.title, set: r.set_spec, status: r.status, createdAt: r.created_at, finishedAt: r.finished_at, runId: r.task_run_id, cases: ids.length, configs: configs.map((c) => ({ key: c.key, label: c.label })),
-    judge: json(r.judge, {}), summary,
-    progress: (await one<{ n: number }>(app.db, "select count(distinct case_id) n from eval_results where eval_run_id = ?", r.id))!.n,
+    judge: json(r.judge, {}), summary, progress,
   };
 };
 
@@ -96,9 +107,8 @@ export async function getEval(app: App, id: string, userId: string) {
   const r = await one<EvalRow>(app.db, "select * from eval_runs where id = ? and user_id = ?", id, userId);
   if (!r) throw new HttpError(404, `没有这次评测：${id}`);
   const configs = json<EvalConfig[]>(r.configs, []);
-  const results = await all<ResultRow>(app.db, "select * from eval_results where eval_run_id = ?", id);
-  const pairs = await all<PairRow>(app.db, "select * from eval_pairs where eval_run_id = ?", id);
-  const ids = json<string[]>(r.case_ids, []);
+  const { results, pairs } = await readResults(app, id);
+  const ids = evalCaseIds(r);
   const cases = new Map((await all<{ id: string; title: string; question: string; reference: string; rubric: string; original: string; turns: string; added_by: string; status: string }>(app.db, "select id, title, question, reference, rubric, original, turns, added_by, status from eval_cases where id in (select value from json_each(?))", JSON.stringify(ids))).map((c) => [c.id, c]));
   const rows: CaseRow[] = ids.map((caseId) => {
     const c = cases.get(caseId);
@@ -114,7 +124,7 @@ export async function getEval(app: App, id: string, userId: string) {
     }
     return { caseId, title: c?.title ?? caseId, question: c?.question ?? "", reference: !!c && (!!c.reference.trim() || json<unknown[]>(c.rubric, []).length > 0), addedBy: c?.added_by ?? "owner", deleted: !c || c.status === "deleted", results: mine, pairs: pairs.filter((p) => p.case_id === caseId).map((p) => ({ a: p.a, b: p.b, verdict: p.verdict, agree: !!p.agree, reason: p.reason })) };
   });
-  return { ...await toItem(app, r), configDetails: configs.map(({ role, skills, ...c }) => ({ ...c, ...(role ? { role: { rev: role.rev, source: role.source, custom: !role.rev && !role.source } } : {}), ...(skills ? { skills: skills.map(({ text: _t, ...s }) => s) } : {}) })), rows };
+  return { ...await toItem(app, r, { results, pairs }), configDetails: configs.map(({ role, skills, ...c }) => ({ ...c, ...(role ? { role: { rev: role.rev, source: role.source, custom: !role.rev && !role.source } } : {}), ...(skills ? { skills: skills.map(({ text: _t, ...s }) => s) } : {}) })), rows };
 }
 
 type CompareResult = Pick<ResultView, "status" | "score" | "turns" | "resolvedAt" | "resolutionChecked"> & { misses: number; live: number };

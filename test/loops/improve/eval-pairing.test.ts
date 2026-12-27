@@ -91,13 +91,13 @@ describe("evaluation scouts over fake ACP", () => {
     app.config.agents.roles["eval-judge"] = "fake";
     app.config.agents.roles["pair-scout"] = "fake";
     server = await startServer(app, { port: 0, quiet: true });
-    // Billing hooks report complete token totals separately from ACP context occupancy.
+    // 与后端一样每轮报本轮用量，由 addRunEvent 合入运行累计。
     app.events.on("event", async event => {
       if (event.type !== "run-event" || event.event.type !== "usage") return;
       const data = event.event.data as { used?: number; input?: number };
       if ((data.used !== 30 && data.used !== 50) || data.input !== undefined) return;
       const scout = data.used === 30;
-      await addRunEvent(app, event.runId, "usage", { input: scout ? 20 : 100, output: scout ? 5 : 10, cached: scout ? 4 : 10 });
+      await addRunEvent(app, event.runId, "tokens", { input: scout ? 20 : 100, output: scout ? 5 : 10, cached: scout ? 4 : 10 });
     });
     await startWorker(app);
     const old = new Date(Date.now() - 3600_000).toISOString();
@@ -134,6 +134,7 @@ describe("evaluation scouts over fake ACP", () => {
     expect(b).toMatchObject({ status: "done", score: 1, pairing: [{ status: "done", revised: true, changed: true, notes: [{ delivered: true, beforeAnswer: false, cited: true }] }] });
     expect(b.answer).toContain("新做法");
     expect(b.pairing?.[0].usage).toEqual({ input: 20, output: 5, cached: 4, reported: 1, missing: 0 });
+    expect((await latestUsage(app, b.runId!)).usage).toMatchObject({ input: 200, output: 20, cached: 20 });
     expect(b.usage).toEqual({ input: 220, output: 25, cached: 24, reported: 3, missing: 0 });
     expect(e.summary?.configs[1]).toMatchObject({ usage: b.usage, pairing: { notes: 1, beforeAnswer: 0, cited: 1, adopted: 1, changed: 1, usage: b.pairing?.[0].usage } });
     expect((await compareConfigs(app, e.id, "A", "B", "owner")).tally.b).toBe(1);

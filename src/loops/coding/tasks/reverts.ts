@@ -181,7 +181,8 @@ async function applyOtherRevert(app: App, rootId: string, worktrees: WorktreeRef
     const wt = worktrees.find((w) => w.space === r.file!.space);
     if (!wt) return false;
     const there = git(wt.path, ["cat-file", "-e", `${r.file.rev}:${r.file.path}`]).ok;
-    const restored = there ? git(wt.path, ["checkout", r.file.rev, "--", r.file.path]) : git(wt.path, ["rm", "-q", "-f", "--ignore-unmatch", "--", r.file.path]);
+    const path = `:(literal)${r.file.path}`;
+    const restored = there ? git(wt.path, ["checkout", r.file.rev, "--", path]) : git(wt.path, ["rm", "-q", "-f", "--ignore-unmatch", "--", path]);
     if (!restored.ok) return false;
     if (git(wt.path, ["diff", "--cached", "--quiet"]).ok) return true;
     if (!commit(wt.path, `${revertLabel(r)}${trailer}`)) { git(wt.path, ["reset", "-q", "--hard", "HEAD"]); return false; }

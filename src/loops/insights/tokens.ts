@@ -18,10 +18,10 @@ export const TOKEN_SQL = `select r.id, json_extract(e.data, '$.input') input, js
   from runs r indexed by runs_insights cross join run_events e on e.run_id = r.id and e.seq = (${LAST_SPLIT_USAGE})
   where r.created_at >= ? and r.created_at < ?`;
 export type Usage = { input: number; output: number; cached: number | null };
-const read = new WeakMap<Ctx, Map<string, Usage>>();
+const read = new WeakMap<RunRow[], Map<string, Usage>>();
 /** The period's counts, read once per counting and kept to the runs the viewer may see. */
 export async function tokenUsage(c: Ctx): Promise<Map<string, Usage>> {
-  let used = read.get(c);
+  let used = read.get(c.base);
   if (!used) {
     const visible = new Set(c.base.map(r => r.id));
     used = new Map();
@@ -31,12 +31,14 @@ export async function tokenUsage(c: Ctx): Promise<Map<string, Usage>> {
       const cached = r.cached === null || r.cached === undefined ? null : Number(r.cached);
       used.set(r.id, { input: Number(r.input) || 0, output: Number(r.output) || 0, cached: Number.isFinite(cached) ? cached : null });
     }
-    read.set(c, used);
+    read.set(c.base, used);
   }
   return used;
 }
 
 type Part = "all" | "input" | "output" | "cached";
+// 合计、每日走势和各张拆分表反复引用同一次运行，每个分项只保留一份带值明细。
+const values = new WeakMap<Usage, Partial<Record<Part, RecordRef>>>();
 const partOf = (u: Usage, part: Part) => part === "input" ? u.input : part === "output" ? u.output : part === "cached" ? u.cached ?? 0 : u.input + u.output;
 /** The columns a split shows for a part: both halves side by side for the total, else the one asked for. */
 const columns = (part: Part): [Part, string][] => part === "all" ? [["input", "输入"], ["output", "输出"]] : [[part, TOKEN_PARTS.find(p => p.value === part)!.label]];
@@ -70,7 +72,12 @@ export async function tokensSection(c: Ctx, params: Record<string, string> = {})
   const sum = (rs: RunRow[], p: Part) => rs.reduce((n, r) => n + partOf(used.get(r.id)!, p), 0);
   // Nothing reported is not zero tokens: the totals are then “—”.
   const total = (p: Part) => reported.length ? sum(reported, p) : null;
-  const withValue = (rs: RunRow[], p: Part): RecordRef[] => rs.map(r => ({ ...refRun(r), value: partOf(used.get(r.id)!, p) }));
+  const withValue = (rs: RunRow[], p: Part): RecordRef[] => rs.map(r => {
+    const usage = used.get(r.id)!;
+    let parts = values.get(usage);
+    if (!parts) values.set(usage, parts = {});
+    return parts[p] ??= { ...refRun(r), value: partOf(usage, p) };
+  });
   const cached = reported.filter(r => used.get(r.id)!.cached !== null);
   const selected = part === "cached" ? cached : reported;
   const missing = ran.filter(r => !used.has(r.id));

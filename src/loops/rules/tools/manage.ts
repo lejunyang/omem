@@ -1,4 +1,4 @@
-import { seqFilter, seqMap } from "../../../core/seq.ts";
+import { seqEvery, seqFilter, seqMap } from "../../../core/seq.ts";
 import { RULES_MODULE } from "../module/activation.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
@@ -7,7 +7,7 @@ import { OWNER, userName } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { ruleAccess, sharedRuleGrant } from "../members/access.ts";
 import { deleteOwnRule, ownContexts, ownRule, ownRuleInput, ownRules, saveOwnRule } from "../members/personal.ts";
-import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
+import { beneficiaryFor, readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { ruleScope, ruleSummary } from "../visibility.ts";
 import { currentChatIn } from "../conditions.ts";
 import { runLarkChat } from "../../../kernel/tools/turn.ts";
@@ -70,14 +70,19 @@ export function registerListRulesTool() {
       // Which spaces' rules: this conversation's (and global ones), one named space, or every space this run reads.
       const one = a.space && a.space !== "all" ? await space(ctx, a.space) : null;
       const inScope = async (r: { spaceId?: string }) => (a.space === "all" ? !r.spaceId || await canRead(ctx, r.spaceId) : one ? r.spaceId === one : !r.spaceId || r.spaceId === ctx.spaceId);
-      // A global rule may still name a private space inside a condition.
-      const mine = await ruleScope(ctx.app, ctx.userId, ctx.spaces);
-      const rules = await seqFilter(await listRules(ctx.app), async r => await inScope(r) && (await ruleAccess(ctx.app, ctx.userId, r, mine)).view);
-      if (!await can(ctx.app, ctx.userId, "rules.edit"))
-        return JSON.stringify(await seqMap(rules, async r => (await ruleAccess(ctx.app, ctx.userId, r, mine)).edit ? { ...r, canEdit: true } : { ...ruleSummary(r), canEdit: false }));
+      // 空间交集还不够。只获准看空间规则的人不能看全局规则，查看摘要也不等于能读条件和动作参数。
+      const readers = await seqMap(readersFor(ctx), async id => ({ id, allowed: await ruleScope(ctx.app, id, ctx.spaces) }));
+      const rules = [];
+      for (const rule of await listRules(ctx.app)) {
+        if (!await inScope(rule)) continue;
+        const access = await seqMap(readers, r => ruleAccess(ctx.app, r.id, rule, r.allowed));
+        if (access.every(a => a.view)) rules.push({ rule, canEdit: access.every(a => a.edit), detail: access.every(a => a.detail) });
+      }
+      const full = rules.length ? rules.every(r => r.detail) : await seqEvery(readers, r => can(ctx.app, r.id, "rules.edit"));
+      if (!full) return JSON.stringify(rules.map(({ rule, canEdit }) => ({ ...(canEdit ? rule : ruleSummary(rule)), canEdit })));
       const where = async (id?: string) => (id ? `空间 ${(await findSpace(ctx.app, id))?.name ?? id}（${id}）` : "全局");
       return rules.length
-        ? (await seqMap(rules, async (r) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  ${await where(r.spaceId)} · 触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`)).join("\n")
+        ? (await seqMap(rules, async ({ rule: r }) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  ${await where(r.spaceId)} · 触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`)).join("\n")
         : "还没有规则。";
     },
   });

@@ -1,8 +1,9 @@
+import type { CallReaders } from "../identity/run-subjects.ts";
 import type { App } from "../../core/app.ts";
 import type { CommandSandbox } from "../agent/commands/command-executor.ts";
 
 // Browser and replay add their optional fields next to the types they own.
-export interface ToolContext {
+export interface ToolContext extends CallReaders {
   /** The request came from a sandbox with no access to this host's files. */
   via?: "cloud-http";
   /** The token this context was looked up by: a tool that runs a protected command for the agent (run_protected_command) runs it as this run, through the command gate. */

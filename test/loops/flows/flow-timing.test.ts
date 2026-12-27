@@ -37,6 +37,14 @@ describe("阶段开始时间纯函数", () => {
     for (const t of ["2026-11-01T05:30Z", "2026-11-01T06:30Z"]) expect(stageTiming(d(t), "America/New_York", { window: "01:00-02:00" }).ready).toBe(true);
     expect(nextRoundAt(d("2026-03-08T06:00Z"), "America/New_York", "day")).toBe("2026-03-09T04:00:00.000Z");
   });
+  it("按当地日期找下一轮，遇到午夜跳时或跳过一整天时仍从第一个有效时刻开始", () => {
+    expect(nextRoundAt(d("2026-11-15T22:00Z"), "Asia/Kathmandu", ["mon"])).toBe("2026-11-22T18:15:00.000Z");
+    expect(nextRoundAt(d("2018-11-03T12:00Z"), "America/Sao_Paulo", "day")).toBe("2018-11-04T03:00:00.000Z");
+    expect(nextRoundAt(d("2010-03-04T06:00Z"), "Antarctica/Casey", "day")).toBe("2010-03-04T13:00:00.000Z");
+    const before = d("2011-12-29T11:00Z");
+    expect(nextRoundAt(before, "Pacific/Apia", "day")).toBe("2011-12-30T10:00:00.000Z");
+    expect(nextRoundAt(before, "Pacific/Apia", ["fri"])).toBe("2012-01-05T10:00:00.000Z");
+  });
   it("推进留未开始并说明等待时刻，巡检到点开始，不重复记录同一等待", async () => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(d("2026-11-15T00:00Z"));
     const app = await testApp(); apps.push(app); app.config.timezone = "UTC";

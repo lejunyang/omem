@@ -30,14 +30,15 @@ export async function recordAccess(app: App, kind: string, resource: string, use
     apply_at=coalesce(excluded.apply_at,apply_at)`, kind, resource, user, +allowed, at, source, url, url ? at : null);
 }
 
-async function visibleRecords(app: App, requester: string, resource: string, kind?: string) {
+async function visibleRecords(app: App, readers: readonly string[], resource: string, kind?: string) {
+  const visible = readers.map(() => `(?=? or a.user_id=? or ${shares})`).join(" and ") || "1=0";
   return all<{ kind: string; name: string; allowed: number; observed_at: string; apply_at: string | null; apply_url: string | null }>(app.db,
     `select a.kind,u.name,a.allowed,a.observed_at,a.apply_url,a.apply_at from credential_access a
      join users u on u.id=a.user_id left join credential_holds h on h.user_id=a.user_id and h.kind=a.kind
      where a.resource=? and a.observed_at>? ${kind ? "and a.kind=?" : ""}
      and u.disabled_at is null and u.status='active' and u.kind='person'
-     and (?=? or a.user_id=? or ${shares}) order by a.observed_at desc,a.kind,a.user_id`,
-    resource, cutoff(), ...(kind ? [kind] : []), requester, OWNER, requester, requester);
+     and ${visible} order by a.observed_at desc,a.kind,a.user_id`,
+    resource, cutoff(), ...(kind ? [kind] : []), ...readers.flatMap(user => [user, OWNER, user, user]));
 }
 
 export async function knownAccess(app: App, kind: string, resource: string, user: string, dynamic = false) {
@@ -169,9 +170,12 @@ export async function holderCanRead(ctx: { app: App; runId: string; userId: stri
   return false;
 }
 
-export async function whoCan(app: App, requester: string, runId: string | null, resource: string, kind?: string) {
-  let rows = await visibleRecords(app, requester, resource, kind);
-  if (!rows.length) {
+export async function whoCan(app: App, userId: string | readonly string[], runId: string | null, resource: string, kind?: string) {
+  const readers = typeof userId === "string" ? [userId] : userId;
+  let rows = await visibleRecords(app, readers, resource, kind);
+  // A joint lookup is limited to existing records. It cannot initiate a check using either person's login.
+  if (!rows.length && readers.length === 1) {
+    const [requester] = readers;
     const jobs: { method: CredentialMethod; target: string }[] = [];
     for (const method of credentialMethods()) {
       if (!method.precheck || kind && kind !== method.kind) continue;
@@ -189,7 +193,7 @@ export async function whoCan(app: App, requester: string, runId: string | null, 
       }
     }
     await Promise.all([dbTurn(() => worker()), dbTurn(() => worker())]);
-    rows = await visibleRecords(app, requester, resource, kind);
+    rows = await visibleRecords(app, readers, resource, kind);
   }
   const people = (allowed: number) => rows.filter(row => row.allowed === allowed)
     .map(row => ({ kind: row.kind, name: row.name, observedAt: row.observed_at }));

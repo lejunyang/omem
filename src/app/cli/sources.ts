@@ -132,8 +132,9 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         console.log(`已保存 ${r.id}`);
       }
       if (o.ingest && ids.length) {
-        const r = await runJob(async (a) => await scheduleIngest(a, o.space, ids) ?? { runId: "" }, { stream: false });
-        console.log((r.output as { summary?: string }).summary ?? "");
+        const r = await runJob(async (a) => await scheduleIngest(a, o.space, ids) ?? { runId: null, reply: "本次没有需要等待的整理任务。" }, { stream: false });
+        const summary = (r.output as { summary?: string }).summary;
+        if (summary) console.log(summary);
       }
     });
 

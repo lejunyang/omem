@@ -1,6 +1,7 @@
 import { seqMap } from "../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as queries from "../../../src/core/db.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
@@ -219,7 +220,7 @@ describe("交给改：一次交多条，宿主逐条交办，评审通过即标�
   it("按顺序一次一条，用范围里的 AI；评审通过标改好、没过留给本人，队列接着走", async () => {
     const f = await setup(undefined, 3); await f.finishTrial(); await f.finishTrial(); await f.finishTrial();
     const ts = await trials(f.app, f.item.id), titles = ["退出码错误", "配置缺字段时崩溃", "帮助文本拼错"];
-    const [a, b, c] = await seqMap(titles, (title, i) => recordFinding(f.app, { item: f.item.id, kind: i ? "gap" : "defect", title, repro: "### 现象\n照做复现", trials: [ts[i].id], distinct_from: [] }));
+    const [b, a, c] = await seqMap(titles, (title, i) => recordFinding(f.app, { item: f.item.id, kind: i ? "gap" : "defect", title, repro: "### 现象\n照做复现", trials: [ts[i].id], distinct_from: [] }));
     const { queueFixes, tickFixQueue, unqueueFix } = await import("../../../src/loops/studies/fix-queue.ts");
     const { studyOperation } = await import("../../../src/loops/flows/engine.ts");
     const tick = () => studyOperation(f.app, f.item.id, () => tickFixQueue(f.app, f.item.id));
@@ -227,7 +228,17 @@ describe("交给改：一次交多条，宿主逐条交办，评审通过即标�
     f.app.config.agents.profiles.push(agentProfileSchema.parse({ id: "coder-ai", transport: "acp", command: "node", model: "big" }));
     await putScope(f.app, f.item.id, { fixAI: { coder: { profile: "coder-ai" }, reviewer: { profile: "coder-ai" } } }, "owner");
     await expect(() => queueFixes(f.app, f.item.id, [a], undefined, "someone")).rejects.toThrow();
-    await queueFixes(f.app, f.item.id, [a, b, c], "只改报错，不动别的", "owner"); await unqueueFix(f.app, f.item.id, c, "owner");
+    // Hand in a newer finding first. Repeating a waiting one must not move it.
+    await queueFixes(f.app, f.item.id, [a, b, a], "只改报错，不动别的", "owner");
+    await queueFixes(f.app, f.item.id, [c, b], undefined, "owner");
+    const reads = vi.spyOn(queries, "all");
+    const view = await studyView(f.app, f.item.id);
+    const ledger = await readLedger(f.app, { item: f.item.id }, null);
+    expect(reads.mock.calls.filter(([, sql]) => sql.includes("select * from study_findings"))).toHaveLength(2);
+    reads.mockRestore();
+    expect([a, b, c].map(id => view.findings.find(x => x.id === id)!.queued)).toEqual([1, 2, 3]);
+    expect(ledger).toContain(`${a}（new，排第 1 个等改）`);
+    await unqueueFix(f.app, f.item.id, c, "owner");
     await tick();
     const first = (await findings(f.app, f.item.id)).find((x) => x.id === a)!;
     expect(first.work_id).toBeTruthy(); expect((await findings(f.app, f.item.id)).find((x) => x.id === b)!.work_id).toBeNull();

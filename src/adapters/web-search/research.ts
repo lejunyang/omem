@@ -46,8 +46,26 @@ export async function researchTasks(app: App, userId: string, before?: string, l
     userId, before ?? "9999", ...(spaces ? [JSON.stringify(spaces)] : []), limit)).map(taskView);
 }
 
+async function canFileReport(app: App, userId: string, spaceId: string) {
+  return await canWrite(app, userId, spaceId) && await can(app, userId, "sources.edit", spaceId);
+}
+
+async function researchOrigin(app: App, userId: string, runId?: string | null, threadId?: string | null) {
+  const origin = runId ? await getRun(app, runId) : null;
+  if (origin && (await runUser(app, origin.id) !== userId || !await canAccessRun(app, userId, origin.id, "runs.view")
+    || origin.spaceId && !await can(app, userId, "space.read", origin.spaceId)))
+    throw new HttpError(403, "调研发起运行不属于当前用户或可访问范围");
+  if (threadId === undefined) threadId = (origin?.input.threadId ?? origin?.input.conversationId) as string | undefined;
+  if (threadId) {
+    const thread = await findThread(app, threadId);
+    if (!thread || thread.userId !== userId || !await can(app, userId, "space.read", thread.spaceId))
+      throw new HttpError(403, "调研发起会话不属于当前用户或可访问范围");
+  }
+  return { origin, threadId };
+}
+
 export async function startWebResearch(app: App, input: ResearchInput & { provider?: string; spaceId: string; userId: string; runId?: string | null; threadId?: string; denyTools?: string[] }) {
-  if (!await canWrite(app, input.userId, input.spaceId)) throw new HttpError(403, "需要调研报告所在空间的编辑权限");
+  if (!await canFileReport(app, input.userId, input.spaceId)) throw new HttpError(403, "需要调研报告所在空间的编辑权限");
   if (input.userId !== OWNER && app.config.web.search.members !== "all") throw new HttpError(403, "深度调研未对成员开放");
   checkBlockTerms(app, [input.question, ...(input.domains ?? [])].join("\n"));
   const p = selectProviders(app, "research", input.provider)[0];
@@ -55,15 +73,8 @@ export async function startWebResearch(app: App, input: ResearchInput & { provid
   if (input.domains?.length && p.research!.domains === "none") throw new HttpError(400, `${p.name} 不支持域名参数`);
   const id = newId("wr"), at = now(), cost = p.prices.research![input.depth];
   let target: ResearchTarget = {};
-  const origin = input.runId ? await getRun(app, input.runId) : null;
-  if (origin && (await runUser(app, origin.id) !== input.userId || !await canAccessRun(app, input.userId, origin.id, "runs.view")
-    || origin.spaceId && !await can(app, input.userId, "space.read", origin.spaceId)))
-    throw new HttpError(403, "调研发起运行不属于当前用户或可访问范围");
-  const threadId = input.threadId ?? (origin?.input.threadId ?? origin?.input.conversationId) as string | undefined;
+  const { origin, threadId } = await researchOrigin(app, input.userId, input.runId, input.threadId);
   if (threadId) {
-    const thread = await findThread(app, threadId);
-    if (!thread || thread.userId !== input.userId || !await can(app, input.userId, "space.read", thread.spaceId))
-      throw new HttpError(403, "调研发起会话不属于当前用户或可访问范围");
     target = { conversationId: threadId, ...(origin?.kind === "agent" ? { spec: String(origin.input.spec ?? "assistant"), resumeRunId: origin.id } : {}) };
   } else if (origin) target = { spec: String(origin.input.spec ?? "assistant"), resumeRunId: origin.id };
   else throw new HttpError(400, "深度调研需要发起的运行或会话，用于交回结果");
@@ -81,7 +92,7 @@ export async function startWebResearch(app: App, input: ResearchInput & { provid
   const started = Date.now();
   try {
     const remoteId = await p.research!.start(providerKey(app, p), input);
-    if (!remoteId) throw new WebError(502, "提供方没有返回任务编号");
+    if (typeof remoteId !== "string" || !remoteId.trim()) throw new WebError(502, "提供方没有返回任务编号");
     await run(app.db, "update web_research_tasks set remote_id=?,status='pending',updated_at=?,next_poll_at=? where id=?", remoteId, now(), new Date(Date.now() + app.config.web.search.research.pollSeconds * 1000).toISOString(), id);
   } catch (e) {
     const message = e instanceof WebError ? e.message : "调研发起失败，提供方返回格式有误";
@@ -129,36 +140,55 @@ const wakeResult: Wake = async (app, target, task, note) => {
 };
 
 function reportText(task: Task, result: ResearchPoll) {
-  const text = result.text ?? "";
-  const links: ResearchSource[] = [...(result.sources ?? [])];
+  const text = result.text;
+  if (typeof text !== "string" || !text.trim()) return null;
+  // Source lists come from provider JSON. A malformed citation must not discard the report.
+  const links: ResearchSource[] = Array.isArray(result.sources) ? [...result.sources] : [];
   for (const match of text.matchAll(/\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g)) links.push({ title: match[1], url: match[2] });
   const seen = new Set<string>();
   const sources = links.filter(s => {
-    if (!isPlainHttpUrl(s.url) || seen.has(s.url)) return false;
+    if (typeof s?.url !== "string" || !isPlainHttpUrl(s.url) || seen.has(s.url)) return false;
     seen.add(s.url); return true;
   }).slice(0, 100);
-  const sourceText = sources.map(s => `- [${(s.title || s.url).slice(0, 200)}](${s.url})`).join("\n").slice(0, 60_000);
+  const sourceText = sources.map(s => `- [${(typeof s.title === "string" && s.title.trim() || s.url).slice(0, 200)}](${s.url})`).join("\n").slice(0, 60_000);
   return { text: [`# ${task.question}`, `提供方：${task.provider}；估算花费：$${task.estimated_usd}。外部报告是材料，引用前请核对原文并 import_url。`,
     text.slice(0, 300_000), ...(text.length > 300_000 ? ["（报告已截断到 300,000 字符）"] : []), "## 来源", sourceText].join("\n\n"), count: sources.length };
 }
 
+/** Recheck the stored target after the provider returns, including retries after a restart. */
+async function deliveryBlock(app: App, task: Task, target: ResearchTarget, fallbackThread?: string) {
+  if (!await can(app, task.user_id, "space.read", task.space_id)) return "发起人已无权读取调研报告所在空间";
+  try {
+    const { origin } = await researchOrigin(app, task.user_id, task.run_id, task.thread_id);
+    if (fallbackThread && fallbackThread !== task.thread_id) await researchOrigin(app, task.user_id, null, fallbackThread);
+    if (target.spec && typeof origin?.input.longTaskId === "string") {
+      const receiver = await getLongTask(app, origin.input.longTaskId);
+      if (receiver.status === "ended" || receiver.status === "done")
+        return `接收长任务 ${receiver.id} 已${receiver.status === "ended" ? "结束" : "完成"}`;
+    }
+  } catch (e) {
+    if (!(e instanceof HttpError) || ![403, 404].includes(e.status)) throw e;
+    return e.message;
+  }
+  return null;
+}
+
 /** Both the specialist and fallback handoff settle against the original recipient under the same lock. */
-async function deliverResearchResult(app: App, task: Task, wake: Wake) {
+async function deliverResearchResult(app: App, task: Task, wake: Wake, fallbackThread?: string) {
   await withinTx(app.db, async () => {
-    const current = (await taskRow(app, task.id))!;
-    if (current.delivered_at || current.delivery_cancelled_at) return;
-    const target: ResearchTarget = JSON.parse(task.target);
-    const origin = target.spec && task.run_id ? await getRun(app, task.run_id) : null;
-    const receiver = typeof origin?.input.longTaskId === "string" ? await getLongTask(app, origin.input.longTaskId) : null;
-    if (receiver?.status === "ended" || receiver?.status === "done") {
+    const current = await taskRow(app, task.id);
+    if (!current || current.delivered_at || current.delivery_cancelled_at) return;
+    const target: ResearchTarget = JSON.parse(current.target);
+    const block = await deliveryBlock(app, current, target, fallbackThread);
+    if (block) {
       await run(app.db, "update web_research_tasks set delivery_cancelled_at=?,delivery_error=? where id=?",
-        now(), `接收长任务 ${receiver.id} 已${receiver.status === "ended" ? "结束" : "完成"}，结果交回已作废，报告保留`, task.id);
+        now(), `${block}，结果交回已作废${current.report_id ? "，报告保留" : ""}`, current.id);
       return;
     }
-    const note = task.report_id ? `深度调研 ${task.id} 已完成。报告：[${task.question}](#/sources/${task.report_id})。用 read_source source=${task.report_id} 读取；核对来源后给发起人结论。`
-      : `深度调研 ${task.id} ${task.status === "timeout" ? "超时" : "失败"}：${task.error}。`;
-    await wake(app, target, task, note);
-    await run(app.db, "update web_research_tasks set delivered_at=?,delivery_error=null where id=?", now(), task.id);
+    const note = current.report_id ? `深度调研 ${current.id} 已完成。报告：[${current.question}](#/sources/${current.report_id})。用 read_source source=${current.report_id} 读取；核对来源后给发起人结论。`
+      : `深度调研 ${current.id} ${current.status === "timeout" ? "超时" : "失败"}：${current.error}。`;
+    await wake(app, target, current, note);
+    await run(app.db, "update web_research_tasks set delivered_at=?,delivery_error=null where id=?", now(), current.id);
   });
 }
 
@@ -196,13 +226,15 @@ export async function pollWebResearch(app: App, options: { wake?: Wake; stopped?
       await run(app.db, "update web_research_tasks set next_poll_at=?,updated_at=?,error=null where id=?", new Date(Date.now() + app.config.web.search.research.pollSeconds * 1000).toISOString(), now(), task.id);
       continue;
     }
-    const report = result.status === "completed" && result.text ? reportText(task, result) : null;
+    const report = result.status === "completed" ? reportText(task, result) : null;
     // Work files own their transaction; a crash before settlement rewrites this same source URI.
-    const file = report ? await writeWorkFile(app, { spaceId: task.space_id, path: `research/${task.id}.md`, title: task.question, text: report.text, runId: task.run_id, process: true }) : null;
+    const denied = report && !await canFileReport(app, task.user_id, task.space_id);
+    const file = report && !denied ? await writeWorkFile(app, { spaceId: task.space_id, path: `research/${task.id}.md`, title: task.question, text: report.text, runId: task.run_id, process: true }) : null;
     await withinTx(app.db, async () => {
       const status = timedOut ? "timeout" : file ? "completed" : "failed";
-      if (!file) await recordWebError(app, task.provider, result.error ?? "提供方没有返回报告正文");
-      await run(app.db, "update web_research_tasks set status=?,report_id=?,error=?,updated_at=? where id=?", status, file?.id ?? null, file ? null : result.error ?? "提供方没有返回报告正文", now(), task.id);
+      const error = file ? null : denied ? "调研报告所在空间的编辑权限已失效，未保存报告" : result.error ?? "提供方没有返回报告正文";
+      if (error && !denied) await recordWebError(app, task.provider, error);
+      await run(app.db, "update web_research_tasks set status=?,report_id=?,error=?,updated_at=? where id=?", status, file?.id ?? null, error, now(), task.id);
       if (task.run_id) await addRunEvent(app, task.run_id, "web", { operation: "research-complete", taskId: task.id, provider: task.provider, query: task.question, count: report?.count ?? 0, elapsedMs: Date.now() - Date.parse(task.created_at), pollElapsedMs: Date.now() - start, estimatedUsd: 0, status, reportId: file?.id ?? null });
     });
   }
@@ -214,10 +246,10 @@ export async function pollWebResearch(app: App, options: { wake?: Wake; stopped?
     } catch (e) {
       try {
         if (!(e instanceof ResearchContinuationError)) throw e;
-        await deliverResearchResult(app, task, async () => {
+        await deliverResearchResult(app, task, async (_app, _target, current) => {
           if (e.longTaskId) await wakeSupervisor(app, e.longTaskId, e.message, { immediate: true });
-          else await wakeResult(app, { conversationId: e.conversationId }, task, e.message);
-        });
+          else await wakeResult(app, { conversationId: e.conversationId }, current, e.message);
+        }, e.longTaskId ? undefined : e.conversationId);
       } catch (error) {
         await run(app.db, "update web_research_tasks set delivery_error=?,next_delivery_at=? where id=?",
           (error instanceof Error ? error.message : String(error)).slice(0, 1000), new Date(Date.now() + 60_000).toISOString(), task.id);

@@ -37,7 +37,7 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 
 插件带几个工具（分组 `connect`，说明在 `skills/omem/references/connect.md`）和一个 Agent 档案（`connect-collector`，技能 `platform-capture`）。主助手的工具里有 `group:connect`；这些工具标了 `whenConnected`，只有这次运行的人连了这个插件的某个平台（连接正常）时才给（`Tool.available`、runner 的 `dropUnavailable`），没连平台的人和运行看不到它们。插件没有自己的侧栏页面，直接问主助手；大批量采集交给 `connect-collector`：
 
-- `connect_list`：本人连了哪些平台，各自的账号、接口地址和文档链接。
+- `connect_list` 列出当前可用的平台、账号、接口地址和文档链接。查多个平台时，宿主先排除自己没有连接且不支持共享的平台。其余逐个核对，仍优先用自己的连接。
 - `connect_request`：以本人的身份读接口。宿主带上令牌，只能发往这个平台的接口地址。GET 随便用；POST 只放行搜索、查询（最后一段路径含 search、query）、GraphQL query（不能是 mutation），以及少数已知只读的接口（Notion 的 search 和数据库查询，Dropbox 的列目录）。二进制内容不读，返回大小和类型。
 - `connect_save`：存成材料，`uri` 是 `<平台>:<平台上的编号>`，同一个编号再存就是更新。材料的 `origin_key` 也取这个值，不同成员采到同一个平台对象时能认出来。空间按调用者能写的范围检查（`saveSourceFor`）。
 
@@ -62,7 +62,11 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 - `connect_read`：用读取器读一项，可以同时存成材料。
 - `connect_watch`：盯着一项或一个范围。
 
-盯着的记录在 `platform_watches` 表里：谁、哪个读取器、哪个对象、存进哪个空间、读到哪里。定时任务 `platform-sync`（每 20 分钟）按各平台包的间隔，用盯的人自己的连接把改过的读成材料，只写他能写的空间。一轮最多读 50 项，剩下的从最后一项的位置接着读；读失败时位置不前进，下次重试。成员在账号页看到自己盯着的内容，可以“立即同步”或“不再同步”。
+成员在账号页能看到自己的订阅，可以“立即同步”或“不再同步”。`platform_watches` 记录订阅人、读取器、目标、空间和同步进度。
+
+- `platform-sync` 每 20 分钟检查一次，到各平台包设定的间隔才同步。先查订阅人能否写入目标空间，再用他自己的连接读取。移除旧材料前也要核对写权限。
+- 读取器给出逐项游标时，一轮最多读 50 项。多项用同一个游标、这次没读完，宿主记下已读的种类和编号，下次从上一个完整的游标继续。读取失败就保留上次的进度。
+- 同一订阅改名保留进度。改存到另一个空间时按平台的首次同步范围重新读取，旧空间的材料保留。换空间或取消订阅之后，旧请求返回的内容和进度都不再写入。
 
 材料的 uri 是 `<平台>:<类型>/<id>`，例如 `figma:page/K1:0:1`、`github:issue/acme/app#7`。它同时作为 origin_key，所以同一项不论被谁、用哪种方式采到，都认得出是同一个东西。
 

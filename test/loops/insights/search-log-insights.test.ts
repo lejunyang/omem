@@ -4,9 +4,10 @@ import { queryPlan } from "../../db-backends.ts";
 import { testBackend } from "../../test-database.ts";
 import { run, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { createUser, addMember, createApiToken } from "../../../src/core/users.ts";
+import { createUser, addMember, createApiToken, personalSpaceId } from "../../../src/core/users.ts";
 import { insightBreakdown, insights, type Filters } from "../../../src/loops/insights/insights.ts";
 import { searchFunnel, searchMisses, searchMissSummary } from "../../../src/loops/insights/search-funnel.ts";
+import { RUN_DATA_DAYS } from "../../../src/kernel/base/retention.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
@@ -136,6 +137,32 @@ describe("search log insights", () => {
       expect((await server.inject({ url: "/api/insights/search-misses?from=2026-12-01&to=2026-12-05&limit=1" })).statusCode).toBe(200);
       expect((await server.inject({ url: path + "&space=team" })).json().byKind.page.total).toBe(1);
       expect((await server.inject({ url: "/api/insights/search-misses?limit=201" })).statusCode).toBe(400);
+
+      const personal = personalSpaceId("member");
+      for (const [id, space, scope] of [["visible", "team", ["team"]], ["hidden", personal, [personal]], ["mixed", "team", ["team", personal]]] as const) {
+        await run(app.db, "insert into runs(id,user_id,kind,status,created_at,space_id,scope) values(?,'member','ask','done',?,?,?)", id, from, space, JSON.stringify(scope));
+        await log(app, id, id, id === "mixed" ? ["page:team/shared"] : [], [], [], 0, space, "member", id === "visible" ? from : "2026-12-04T00:00:00.000Z");
+        await task(app, "task-" + id, id, "unfinished");
+        await run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at,settled_at,outcome,miss) values(?,'miss',?,?,?,?,'nothing',?)",
+          id, id, space, from, from, JSON.stringify({ queries: [{ query: id, hash: id, eligible: true }] }));
+      }
+      const query = "?from=2026-12-01&to=2026-12-05";
+      const misses = "/api/insights/search-misses" + query;
+      const gaps = "/api/insights/knowledge-gaps" + query;
+      expect((await server.inject(misses)).body).toContain("task-hidden");
+      app.config.members.ownerSeesPersonal = false;
+      const limited = (await server.inject(misses + "&limit=1")).json();
+      expect(limited.summary).toMatchObject({ searches: 1, unopened: 1, unopenedRuns: 1, tasks: { total: 1 } });
+      expect(limited.candidates).toMatchObject([{ runId: "visible", tasks: [{ id: "task-visible" }] }]);
+      const visible = (await server.inject(gaps)).json();
+      expect(visible.gaps).toMatchObject([{ runId: "visible" }]);
+      expect((await server.inject(gaps + "&space=" + personal)).statusCode).toBe(403);
+      const funnel = (await server.inject(path)).json();
+      expect(funnel.observation.retentionDays).toBe(RUN_DATA_DAYS);
+      expect(funnel.byKind.page.found).toBe(0);
+      const section = (await insights(app, "owner", { from: "2026-12-01", to: "2026-12-05" }, { sections: ["knowledge"] })).sections[0];
+      expect(section.metrics.find(m => m.key === "knowledge:searches")?.value).toBe(1);
+      expect(section.metrics.find(m => m.key === "knowledge:funnel:page:total")?.note).toContain(String(RUN_DATA_DAYS));
     } finally { await server.close(); }
   });
   it("queries sixty thousand searches within seconds without reading run events", async () => {

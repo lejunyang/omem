@@ -1,11 +1,12 @@
 import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { hasHostTools } from "../../kernel/agent/backends/capabilities.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { open } from "node:fs/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
-import { HttpError, truncate } from "../../core/util.ts";
+import { one, withinTx } from "../../core/db.ts";
+import { HttpError, sha256, truncate } from "../../core/util.ts";
 import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { nodeId } from "../../kernel/peers/peers.ts";
 import { gitAsync } from "../../core/git.ts";
@@ -13,7 +14,8 @@ import { remoteKey } from "../../kernel/base/repositories.ts";
 import { getSpace, listSpaces, type Space } from "../../core/spaces.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
 import { cancelRun, createRun, getRun, runUser, setRunOutput, type RunContext, type RunStatus } from "../../kernel/agent/run/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../kernel/agent/run/artifacts.ts";
+import { artifactPath, artifactsByIds } from "../../kernel/agent/run/artifacts.ts";
+import { collectTrialEvidence } from "./evidence.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { workDirOf } from "../coding/branch/workspaces.ts";
@@ -76,8 +78,9 @@ function requireOwnDevice(caller: string) {
 }
 
 /** POST /api/peer/trial: check, then queue the trial's run here; the caller asks for the result by its id. */
-export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
+export async function acceptPeerTrial(app: App, caller: string, body: unknown, attempt?: string) {
   const userId = requireOwnDevice(caller);
+  if (attempt !== undefined && (typeof attempt !== "string" || !/^[1-9]\d{0,9}$/.test(attempt))) throw new HttpError(400, "试验的尝试次数要填正整数");
   const parsed = peerTrialRequestSchema.safeParse(body);
   if (!parsed.success) throw new HttpError(400, `试验的写法不对：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   const req = parsed.data;
@@ -90,12 +93,21 @@ export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
     repos.push({ space: found.space.id, commit: r.commit, remotes: found.remotes });
   }
   const spaces = [...new Set(repos.map((r) => r.space))];
-  const created = await createRun(app, {
-    kind: "peer-trial", userId, spaceId: spaces[0] ?? personalSpaceId(userId), title: truncate(`${req.from.title} · ${req.trial.object} × ${req.trial.check}（${req.from.node} 派来的试验）`, 120),
-    input: { request: req, repos, spaces } satisfies Input,
-    trigger: { via: "peer", by: { key: `user:${userId}`, name: "你" }, where: req.from.node, source: { kind: "peer", id: req.from.node, name: req.from.node } },
+  // Retransmissions share an indexed lane, even after the first run ended. Older callers omit attempt.
+  const lane = attempt ? `peer-trial:${sha256(JSON.stringify([req.from.node, req.from.item, req.trial.id, attempt]))}` : null;
+  const runId = await withinTx(app.db, async () => {
+    if (lane) {
+      const previous = await one<{ id: string }>(app.db, "select id from runs where lane=? and kind='peer-trial' and user_id=?", lane, userId);
+      if (previous) return previous.id;
+    }
+    const created = await createRun(app, {
+      kind: "peer-trial", lane, userId, spaceId: spaces[0] ?? personalSpaceId(userId), title: truncate(`${req.from.title} · ${req.trial.object} × ${req.trial.check}（${req.from.node} 派来的试验）`, 120),
+      input: { request: req, repos, spaces } satisfies Input,
+      trigger: { via: "peer", by: { key: `user:${userId}`, name: "你" }, where: req.from.node, source: { kind: "peer", id: req.from.node, name: req.from.node } },
+    });
+    return created.id;
   });
-  return { node: nodeId(app), runId: created.id };
+  return { node: nodeId(app), runId };
 }
 
 async function peerRun(app: App, caller: string, id: string) {
@@ -114,20 +126,38 @@ export async function peerTrialResult(app: App, caller: string, id: string): Pro
   const report = r.output.trialReport as Report | undefined;
   return { node: nodeId(app), status: r.status, minutes, error: r.error, ai: r.ai, report: ended && report ? { ...report, evidence: undefined, ...await evidenceFiles(app, report.evidence) } as PeerTrialResult["report"] : null };
 }
+/** Read only the bytes that can go back, including the truncation note in the limit. */
+async function readEvidence(path: string, size: number, room: number) {
+  const file = await open(path, "r");
+  try {
+    const data = Buffer.allocUnsafe(Math.min(size, room));
+    for (let offset = 0; offset < data.length;) {
+      const { bytesRead } = await file.read(data, offset, data.length - offset);
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    if (size <= room) return data;
+    const note = Buffer.from(`\n\n[以下截断，原文件 ${(size / 1024 / 1024).toFixed(1)} MB]\n`);
+    let end = room - note.length;
+    // Keep the last UTF-8 character whole.
+    while (end > 0 && (data[end] & 0xc0) === 0x80) end--;
+    note.copy(data, end);
+    return data.subarray(0, end + note.length);
+  } finally { await file.close(); }
+}
+
 export async function evidenceFiles(app: App, ids: string[]) {
   const files: { name: string; size: number; truncated: boolean; data: string }[] = [], omitted: string[] = [];
   let total = 0;
   for (const a of await artifactsByIds(app, ids)) {
-    const path = artifactPath(app, a);
-    if (a.kind === "site" || !existsSync(path)) { omitted.push(`${a.name} 是一个目录或已不在，没有带回`); continue; }
+    if (a.kind === "site") { omitted.push(`${a.name} 是一个目录，没有带回`); continue; }
     const textual = a.kind === "text" || /^text\/|json/.test(a.mime);
     const room = Math.min(MAX_EVIDENCE_FILE, MAX_EVIDENCE_TOTAL - total);
     if (a.size > room && (!textual || room < 1024)) { omitted.push(`${a.name}（${(a.size / 1024 / 1024).toFixed(1)} MB）超过带回的上限，留在 ${nodeId(app)} 上`); continue; }
-    let data = readFileSync(path);
-    const truncated = data.length > room;
-    if (truncated) data = Buffer.concat([data.subarray(0, room), Buffer.from(`\n\n[以下截断：原文件 ${(a.size / 1024 / 1024).toFixed(1)} MB，只带回前 ${(room / 1024 / 1024).toFixed(1)} MB]\n`)]);
+    const data = await readEvidence(artifactPath(app, a), a.size, room).catch(() => null);
+    if (!data) { omitted.push(`${a.name} 已不在或无法读取，没有带回`); continue; }
     total += data.length;
-    files.push({ name: a.name, size: a.size, truncated, data: data.toString("base64") });
+    files.push({ name: a.name, size: a.size, truncated: a.size > room, data: data.toString("base64") });
   }
   return { files, omitted };
 }
@@ -141,19 +171,26 @@ export async function cancelPeerTrialRun(app: App, caller: string, id: string) {
 
 /** trial_report in a trial sent here: kept with the run (files only: this device's src: ids do not open on the other one). */
 export async function reportPeerTrial(app: App, runId: string, report: TrialReport, by: string) {
-  const r = await peerRun(app, await runUser(app, runId), runId), input = r.input as Input;
-  if (r.kind !== "peer-trial" || r.status !== "running") throw new HttpError(409, "这个试验已不是进行中的运行");
-  if (report.trial !== input.request.trial.id) throw new HttpError(403, `这次运行只做试验 ${input.request.trial.id}`);
-  const evidence: string[] = [];
-  for (const ref of report.evidence ?? []) {
-    if (ref.startsWith("src:")) throw new HttpError(400, "派来的试验证据只收 $OMEM_ARTIFACTS 里的文件，不收 src: 引用");
-    const taken = await attachPath(app, runId, ref, [artifactInbox(app, runId)], { source: "agent", by });
-    if (!taken.made.length || taken.skipped.length) throw new HttpError(400, `证据没有收下：${taken.skipped.join("；") || ref}`);
-    evidence.push(...taken.made.map((a) => a.id));
+  const caller = await runUser(app, runId);
+  const check = async () => {
+    const r = await peerRun(app, caller, runId), input = r.input as Input;
+    if (r.status !== "running" || r.output.trialReport) throw new HttpError(409, "这个试验已结束或已交结果");
+    if (report.trial !== input.request.trial.id) throw new HttpError(403, `这次运行只做试验 ${input.request.trial.id}`);
+    return input;
+  };
+  const input = await check();
+  if (report.evidence?.some(ref => ref.startsWith("src:"))) throw new HttpError(400, "派来的试验证据只收 $OMEM_ARTIFACTS 里的文件，不收 src: 引用");
+  const { evidence, discard } = await collectTrialEvidence(app, runId, report, by);
+  try {
+    await withinTx(app.db, async () => {
+      await check();
+      const kept: Report = { result: resultSchema.parse(report.result), summary: report.summary, unsure: !!report.unsure, findings: report.findings ?? [], evidence };
+      await setRunOutput(app, runId, { trialReport: kept });
+    });
+  } catch (error) {
+    await discard();
+    throw error;
   }
-  if (report.evidence_text) evidence.push((await attachText(app, runId, report.evidence_text, { source: "agent", by, caption: "试验证据" })).id);
-  const kept: Report = { result: resultSchema.parse(report.result), summary: report.summary, unsure: !!report.unsure, findings: report.findings ?? [], evidence };
-  await setRunOutput(app, runId, { trialReport: kept });
   return `已记下试验结果；${input.request.from.node} 会来取结果和证据。`;
 }
 export const isPeerTrialRun = async (app: App, runId: string | null | undefined) => !!runId && !!await one(app.db, "select 1 from runs where id=? and kind='peer-trial'", runId);
@@ -237,8 +274,8 @@ export async function runPeerTrial(ctx: RunContext) {
 }
 
 export function registerPeerTrialRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  server.post("/api/peer/trial", async (req, reply) => {
-    try { return await acceptPeerTrial(app, who(req), req.body); }
+  server.post<{ Querystring: { attempt?: string } }>("/api/peer/trial", async (req, reply) => {
+    try { return await acceptPeerTrial(app, who(req), req.body, req.query.attempt); }
     catch (e) {
       const code = (e as { code?: string; repo?: string }).code;
       if (code === "no-repo") return reply.status(409).send({ error: (e as Error).message, code, repo: (e as { repo?: string }).repo });

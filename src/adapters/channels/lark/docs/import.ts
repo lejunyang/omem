@@ -17,7 +17,7 @@ import { kbHomeFor, noteKbRoute, pinned, type KbHome } from "../../../../context
 import { larkActing } from "../lark-cli.ts";
 import { type LarkDocMeta, normalizeDocUrl, fetchDoc, label, type Ctx, localize } from "./content.ts";
 import { newMediaCost, noteMediaCost } from "./media.ts";
-import { docLinks, childPages, findLarkDoc, rewriteLinks } from "./links.ts";
+import { docLinks, childPages, findLarkDoc, rewriteDocUrls, rewriteLinks } from "./links.ts";
 import { larkConfig } from "../module/config.ts";
 
 export const MISSING_PREFIX = "lark_doc_missing:reader:";
@@ -442,11 +442,7 @@ export async function relinkParent(app: App, parentId: string, url: string, id: 
     parentId,
   );
   if (!p || p.deleted_at) return;
-  const esc = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const text = p.text
-    .replace(new RegExp(`\\[([^\\]]*)\\]\\(${esc}[^)\\s]*\\)`, "g"), (_, t: string) => `[${t || label(title)}](src:${id})`)
-    .replace(new RegExp(`(?<![(\\[<"])${esc}[^\\s)"'<>\\]]*`, "g"), () => `[${label(title)}](src:${id})`);
-  const linked = text.replace(new RegExp(`href="${esc}[^"]*"`, "g"), `href="src:${id}"`);
+  const linked = rewriteDocUrls(p.text, new Map([[url, { id, title }]]));
   if (linked === p.text) return;
   const meta = json<LarkDocMeta>(p.meta, {} as LarkDocMeta);
   if (meta.missing) delete meta.missing[url];

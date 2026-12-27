@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { roleFile } from "../../../src/kernel/agent/role-catalog.ts";
 import { helpText, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { resolve } from "node:path";
@@ -66,7 +66,7 @@ describe("what the instructions carry", () => {
   it("checks the owner's role copy on load and renders both parts of an agent profile", async () => {
     const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
-    const { customizeRole, saveRoleOverride } = await import("../../../src/kernel/agent/prompt/builtin-roles.ts");
+    const { customizeRole, resolveRoleMerge, saveRoleOverride } = await import("../../../src/kernel/agent/prompt/builtin-roles.ts");
     const { readAgentSpec, saveAgentSpec } = await import("../../../src/kernel/agent/prompt/specs.ts");
     const { revokeToolToken } = await import("../../../src/agents/tools.ts");
     const original = customizeRole(app, "coder");
@@ -83,9 +83,53 @@ describe("what the instructions carry", () => {
         if ("spec" in actor) expect(prepared.system).toContain("## 常规");
       }
     }
-    saveRoleOverride(app, "coder", original + extra.replace("when: chat", "when: typo"));
+    const bad = original + extra.replace("when: chat", "when: typo");
+    expect(() => saveRoleOverride(app, "coder", bad)).toThrow(expect.objectContaining({ status: 400, message: expect.stringContaining("typo") }));
+    expect(() => resolveRoleMerge(app, "coder", bad)).toThrow("typo");
+    expect(loadRole("coder", app).body).toContain(extra);
+    // A copy edited outside omem must still be checked on load and can be corrected.
+    writeFileSync(resolve(app.libraryDir, "_roles/coder.md"), bad);
     expect(() => loadRole("coder", app)).toThrow("typo");
+    saveRoleOverride(app, "coder", original);
+    expect(loadRole("coder", app).body).not.toContain(extra);
     app.db.close();
+  });
+
+  it("rejects invalid scene words before replacing a profile and lets either editor repair an old file", async () => {
+    const app = await testApp();
+    const { readAgentSpec, readRaw, saveAgentSpec, saveRaw } = await import("../../../src/kernel/agent/prompt/specs.ts");
+    const name = "reader";
+    const good = "## 交谈\n<!-- when: chat -->\n先看原文。";
+    const bad = "## 交谈\n<!-- tools: search -->\n<!-- when: chat -->\n<!-- when: !typo -->\n先看原文。";
+    try {
+      saveAgentSpec(app, { name, description: "阅读", prompt: good, tools: ["search"] }, "user");
+      const file = resolve(app.libraryDir, "_agents/reader.md");
+      const raw = readRaw(app, "agent", name);
+      const invalid = raw.replace(good, bad);
+      for (const save of [
+        () => saveAgentSpec(app, { name, prompt: bad }, "user"),
+        () => saveAgentSpec(app, { name, instructions: bad }, "user"),
+        () => saveRaw(app, "agent", name, invalid),
+        () => saveRaw(app, "agent", name, raw.replace("---\n", `---\ninstructions: ${JSON.stringify(bad)}\n`)),
+      ]) {
+        expect(save).toThrow(/未知场景词：!typo/);
+        expect(readRaw(app, "agent", name)).toBe(raw);
+      }
+      for (const repair of [
+        () => saveAgentSpec(app, { name, prompt: good }, "user"),
+        () => saveRaw(app, "agent", name, raw),
+      ]) {
+        writeFileSync(file, invalid);
+        expect(() => readAgentSpec(app, name)).toThrow("!typo");
+        repair();
+        expect(readAgentSpec(app, name)).toMatchObject({ prompt: good, tools: ["search"] });
+      }
+      writeFileSync(file, invalid.replace("---\n", "---\nstatus: draft\n"));
+      const { callTool } = await import("../../../src/agents/tools.ts");
+      const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: new Set(["save_agent"]), userId: "owner", actor: "agent" as const };
+      expect(await callTool(ctx, "save_agent", { name, prompt: good })).toMatchObject({ isError: false });
+      expect(readAgentSpec(app, name)).toMatchObject({ prompt: good, tools: ["search"], status: "draft" });
+    } finally { app.db.close(); }
   });
 
   it("leaves out the shared guide's sections about tools the run does not have", async () => {

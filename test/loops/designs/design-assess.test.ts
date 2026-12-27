@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { createRun, listRuns, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -8,6 +8,9 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { OWNER } from "../../../src/core/users.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { runDesigner } from "../../../src/loops/designs/designer.ts";
@@ -31,13 +34,23 @@ it("assesses someone else's design through ACP/MCP, notifies, reports back, and 
     await run(app.db, "update runs set status = 'done' where id = ?", ask.id);
     return ask;
   });
-  const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent", userId: OWNER };
-  const started = await callTool(ctx, "assess_design", { title: "退款改造技术方案", sources: [`src:${doc.id}`], repo_spaces: ["shop-api"], author: "小王", note: "重点看对账" });
+  const item = await upsertItem(app, undefined, { title: "退款改造", spaceId: "shop" });
+  await addLocalMaterials(app, item.id, [
+    { kind: "space", ref: "shop-api", note: "按订单行核算" },
+    { kind: "space", ref: "personal", note: "个人对账清单" },
+  ], "owner");
+  const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop", spaces: ["shop", "shop-api"], tools: null, actor: "agent", userId: OWNER };
+  const started = await callTool(ctx, "assess_design", { item_id: item.id, title: "退款改造技术方案", sources: [`src:${doc.id}`], repo_spaces: ["shop-api"], author: "小王", note: "重点看对账" });
   expect(started.isError, started.text).toBe(false);
   const job = (await listRuns(app, { parentId: ask.id, kind: "design" }))[0];
+  const roles = vi.spyOn(runner, "runRole");
   await startWorker(app);
   const done = await waitForRun(app, job.id);
+  const task = roles.mock.calls.find(([, input]) => input.runId === job.id)?.[1].task;
+  roles.mockRestore();
   expect(done.status, done.error ?? "").toBe("done");
+  expect(task).toContain("按订单行核算");
+  expect(task).not.toContain("个人对账清单");
   const said = JSON.parse(String(done.output.summary).replace(/^评估完成 /, ""));
   expect(said).toEqual({ read: true, submitted: "ok", hasDoc: true, hasRepo: true, hasNote: true });
   const d = await getDesign(app, job.input.designId as string);

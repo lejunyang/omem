@@ -1,12 +1,15 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { callTool, dropUnavailable, issueToolToken, toolContextForToken, toolList } from "../../../../src/agents/tools.ts";
 import { appConfig, setAppConfig } from "../../../../src/kernel/identity/login/apps.ts";
 import { connectWithCredentials } from "../../../../src/kernel/identity/connections/connections.ts";
 import { beginLogin, completeLogin } from "../../../../src/kernel/identity/login/login.ts";
 import { canLogIn, loginProvider, loginProviders, setAuthFetchForTests } from "../../../../src/kernel/identity/connections/providers.ts";
+import * as vault from "../../../../src/kernel/identity/vault.ts";
+import { setConnectionSharing } from "../../../../src/kernel/identity/connections/connection-sharing.ts";
 import { findConnection, storeConnection } from "../../../../src/kernel/identity/vault.ts";
 import { one } from "../../../../src/core/db.ts";
 import { createUser, identitiesOf } from "../../../../src/core/users.ts";
+import { toolConnections } from "../../../../src/kernel/modules/plugins/catalog/platforms.ts";
 import { loadPlugins } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -59,6 +62,58 @@ describe("connect plugin", async () => {
     const names = new Set(["connect_read", "search"]);
     await dropUnavailable(app, "nobody", names);
     expect([...names]).toEqual(["search"]);
+  });
+
+  it("列平台避开逐个空查，保留共享权限、自己的过期连接和关键词筛选", async () => {
+    await createUser(app, { name: "成员甲", id: "viewer" });
+    await createUser(app, { name: "成员乙", id: "other" });
+    const list = toolList().find(t => t.name === "connect_list")!;
+    const own = (userId: string, provider: string, accountName: string) =>
+      storeConnection(app, { userId, provider, accountId: "demo", accountName, scopes: [], accessToken: "demo" });
+    const lookup = vi.spyOn(vault, "findConnection"), scan = vi.spyOn(vault, "listConnections");
+    const read = async (userId: string, query?: string, ownLogin = false) => {
+      lookup.mockClear(); scan.mockClear();
+      const text = String(await list.handler({ app, userId, runId: null, spaceId: "personal-" + userId, actor: "user", tools: null, spaces: null, ownLogin }, { query }));
+      const lookups = lookup.mock.calls.length + scan.mock.calls.length;
+      return { text, lookups };
+    };
+    try {
+      const empty = await read("viewer");
+      expect(empty.text).toContain("还没有连接任何平台");
+      await own("viewer", "connect-github", "个人账号");
+      await own("owner", "connect-figma", "共享账号");
+      await setConnectionSharing(app, "owner", "connect-figma", { scope: "members", members: ["viewer"] });
+      const visible = await read("viewer");
+      expect(visible.text).toContain("个人账号");
+      expect(visible.text).toContain("共享账号");
+      const excluded = await read("other");
+      expect(excluded.text).not.toContain("共享账号");
+      expect((await read("viewer", "figma", true)).text).not.toContain("共享账号");
+      const filtered = await read("viewer", "GITHUB");
+      expect(filtered.text).toContain("个人账号");
+      expect(filtered.text).not.toContain("共享账号");
+      expect((await read("viewer", "no-such-connector")).lookups).toBe(0);
+      const figma = await own("viewer", "connect-figma", "自己的设计账号");
+      const direct = await read("viewer", "figma");
+      expect(direct.text).toContain("自己的设计账号");
+      expect(direct.text).not.toContain("共享账号");
+      await vault.markConnection(app, figma.id, "expired", "请重新授权");
+      const expired = await read("viewer");
+      expect(expired.text).not.toContain("共享账号");
+      expect(expired.text).not.toContain("自己的设计账号");
+      expect(direct.lookups).toBe(1);
+      expect(filtered.lookups).toBe(1);
+      expect(Math.max(empty.lookups, visible.lookups, excluded.lookups, expired.lookups)).toBeLessThanOrEqual(10);
+      // 两项的小目录。工具还在执行时，刚连上或撤销的平台也要按本次状态判断。
+      const caller = await ctx();
+      const connection = toolConnections(caller, caller);
+      expect(await connection("connect-gitee")).toBeNull();
+      expect(await connection("connect-google-drive")).toBeNull();
+      const added = await own("ann", "connect-google-drive", "新账号");
+      expect(await connection("connect-google-drive")).toMatchObject({ account: "新账号" });
+      await vault.deleteConnection(app, added.id);
+      expect(await connection("connect-google-drive")).toBeNull();
+    } finally { lookup.mockRestore(); scan.mockRestore(); }
   });
 
   it("keeps the owner's app settings in secrets, and asks for them on the authorization page", async () => {

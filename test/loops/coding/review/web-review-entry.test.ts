@@ -1,4 +1,5 @@
 /// <reference path="../../../../web/src/env.d.ts" />
+import { getEventListeners } from "node:events";
 import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
@@ -46,7 +47,8 @@ it.each([false, true])("opens review settings from the member's sidebar and an o
   Object.assign(state, { me });
   followMe(() => me);
   vi.stubGlobal("location", { hash: "" });
-  vi.stubGlobal("window", { addEventListener: vi.fn() });
+  const events = new EventTarget();
+  vi.stubGlobal("window", events);
   const responses: Record<string, unknown> = {
     "/api/me": me, "/api/plugins": [],
     "/api/modules": [{ id: "coding" }, { id: "skills" }],
@@ -65,7 +67,9 @@ it.each([false, true])("opens review settings from the member's sidebar and an o
   ] });
   const render = async (url: string) => {
     await router.push(url);
-    return renderToString(createSSRApp(App).use(router));
+    const html = await renderToString(createSSRApp(App).use(router));
+    expect(getEventListeners(events, "keydown")).toHaveLength(0);
+    return html;
   };
   const sidebar = await render("/ask");
   const entry = sidebar.match(/href="([^"]+)"[^>]*>(?:(?!<\/a>).)*评审设置<\/a>/s)?.[1];

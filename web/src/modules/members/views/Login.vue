@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, logout } from "../../../api";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
-import { promptDialog } from "../../../lib/dialog";
+import { closeDialog, dialogs, promptDialog } from "../../../lib/dialog";
 
 /**
  * Logging in (src/auth, docs/v2/kernel/multi-user.md): the providers the owner turned on, an invite's note,
@@ -87,9 +87,18 @@ const granted = computed(() => route.query.granted === "1");
 // A platform people only connect (GitHub through the connect plugin) is not on the login list: the account page's list has it.
 const connectable = ref<Provider | null>(null);
 const askedProviderOf = (sess: Session) => [...sess.login.providers, ...(sess.login.primary ? [sess.login.primary] : [])].find((p) => p.id === askedProvider.value) ?? connectable.value;
+let disposed = false;
+let tokenPrompt: number | undefined;
+onBeforeUnmount(() => {
+  disposed = true;
+  if (tokenPrompt !== undefined) closeDialog(tokenPrompt, null);
+});
 async function useToken() {
-  const t = (await promptDialog("使用访问令牌", { message: "在运行 omem 的机器上执行 omem user token <用户>，把令牌粘贴到这里。", placeholder: "令牌", okText: "保存" }))?.trim();
-  if (!t) return;
+  const answer = promptDialog("使用访问令牌", { message: "在运行 omem 的机器上执行 omem user token <用户>，把令牌粘贴到这里。", placeholder: "令牌", okText: "保存" });
+  tokenPrompt = dialogs.stack.at(-1)?.id;
+  const t = (await answer)?.trim();
+  tokenPrompt = undefined;
+  if (disposed || !t) return;
   try {
     localStorage.setItem("omem-token", t);
   } catch {}
@@ -98,13 +107,16 @@ async function useToken() {
 }
 onMounted(async () => {
   try {
-    s.value = await get<Session>(`/api/auth/session?lacking=1${invite.value ? `&invite=${encodeURIComponent(invite.value)}` : ""}`);
+    const session = await get<Session>(`/api/auth/session?lacking=1${invite.value ? `&invite=${encodeURIComponent(invite.value)}` : ""}`);
+    if (disposed) return;
+    s.value = session;
     for (const p of [...s.value.login.providers, ...(s.value.login.primary ? [s.value.login.primary] : [])]) {
       const known = new Set((p.features ?? []).filter((f) => !f.lacking).map((f) => f.id));
       picked.value[p.id] ??= p.id === askedProvider.value ? askedFeatures.value.filter((f) => known.has(f)) : [];
     }
     if (asking.value && s.value.user?.status === "active" && !picked.value[askedProvider.value]) {
       const c = await get<{ available: Provider[] }>("/api/auth/connections").catch(() => null);
+      if (disposed) return;
       const p = c?.available.find((x) => x.id === askedProvider.value) ?? null;
       if (p) {
         connectable.value = p;
@@ -115,7 +127,7 @@ onMounted(async () => {
     // Already in (and allowed): nothing to do here, unless a link asks for an authorization or reports one.
     if (s.value.user?.status === "active" && !s.value.restricted && !error.value && !asking.value && !granted.value) await router.replace(back.value);
   } catch (e) {
-    failed.value = (e as Error).message;
+    if (!disposed) failed.value = (e as Error).message;
   }
 });
 </script>

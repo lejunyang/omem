@@ -1,5 +1,23 @@
 # 验证记录
 
+## 2026-12-27 写截图时删除步骤或放弃录制
+
+- `recording-service.test.ts` 用假时钟延迟写图回执，分别删除步骤、放弃整段录制，确认回执到了也不会恢复步骤。用四种随机顺序运行该文件，9 项均通过。
+- 另在临时 Chromium 里用扩展的存储代码做对照。在 `images.put` 发出时，立即排入删除步骤或清空录制的 IndexedDB 事务，各试三次。修前六次都剩下一步，引用的截图已经删掉。修后步骤和截图都清空。
+- `record.e2e.test.ts` 从侧边栏删掉一个带截图的点击，检查步骤和图片都已删除。录制与浮层的 3 项浏览器测试、驱动类型检查及 `pnpm --filter omem-chrome run check`（类型、957 项单测和构建）均通过。
+
+## 2026-12-27 停录时取消未执行的截图和换页记录
+
+- `recording-service.test.ts` 用假时钟检查两次点击等截图配额时停录，以及点击、换页后立刻停止又接着录。已排队的截图和换页不再执行。截图失败时后台也会通知页面恢复浮层。
+- `record-overlay.e2e.test.ts` 在无头 Chromium 里等页面藏好浮层，暂缓回执。停录后才让后台收到回执，确认没有调用 `captureVisibleTab`。同一用例还核对正常录制的截图不含控制条和红框。
+- `pnpm --filter omem-chrome run check` 通过类型检查、124 个文件的 955 项单测和构建。录制、浮层两份浏览器测试共 3 项通过，浮层测试驱动另过 TypeScript 检查。
+
+## 2026-12-27 接着录时只合并本段请求
+
+- `recording-network.test.ts` 覆盖停录后迟到的 webRequest、DevTools HAR 和页面钩子记录，以及前后两段相隔不到三秒、请求地址相同的情况。接着录的第一毫秒发起的请求也应保留。
+- `pnpm --filter omem-chrome run check` 通过类型检查、124 个文件的 953 项单测和构建。录制的浏览器测试驱动另外通过 TypeScript 检查。
+- `pnpm --filter omem-chrome run test:e2e -- e2e/record.e2e.test.ts` 两项通过。无头 Chromium 运行本地测试页和真实扩展，在接着录后模拟一条迟到的 HAR 消息，核对 IndexedDB 没有保存这条请求。未手动打开 DevTools。
+
 ## 2026-12-19 网页诊断、侧边栏对话和 JSON 响应
 
 - 扩展类型检查、950 项单测和构建通过。Chromium 全套 136 项首轮通过 134 项，连接切换和标签页恢复各失败一项。包含这两项的 9 个文件单独复测，26 项均通过。切页收起对话的键盘操作也已单独验证。

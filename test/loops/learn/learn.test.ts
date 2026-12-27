@@ -59,6 +59,34 @@ describe("learning goals", () => {
     } finally { app.db.close(); }
   });
 
+  it("目标换空间后，进度、聊天复习和自动补卡都不带出原空间的卡片", async () => {
+    const app = await testApp();
+    const role = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("没有新材料，不应调用模型"));
+    try {
+      const userId = "owner";
+      const spaceId = "practice";
+      await createSpace(app, { id: spaceId, name: "练习" });
+      const goal = await upsertGoal(app, undefined, { userId, title: "练习", spaceId: "personal" });
+      const old = (await createCard(app, { userId, spaceId: "personal", front: "原空间例句", back: "释义", goalId: goal.id })).card;
+      await run(app.db, "update cards set state = ? where id = ?", JSON.stringify({ lapses: 3 }), old.id);
+      await upsertGoal(app, goal.id, { userId, lastFedAt: new Date().toISOString(), lastRemindedAt: new Date().toISOString() });
+      const moved = await upsertGoal(app, goal.id, { userId, spaceId });
+      expect(moved).toMatchObject({ lastFedAt: null, lastRemindedAt: null });
+      const owner = await peerToolContext(app, { userId, session: "学习" }, null);
+      const result = await callTool({ ...owner, spaces: [spaceId] }, "learning_progress", { goal: goal.id });
+      expect(result.text).toContain("0 张卡");
+      expect(result.text).not.toContain(old.front);
+      const review = await receive(app, { userId, channel: "lark", chatId: "oc_me", text: `/review ${goal.id}` });
+      expect(review.reply).toContain("没有到期的卡片");
+      const job = await createRun(app, { kind: "learn-feed", userId, spaceId, title: "补卡", input: { goalId: goal.id } });
+      await __testHandlers.get("learn-feed")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+      expect(role).not.toHaveBeenCalled();
+      await createCard(app, { userId, spaceId, front: "新例句", back: "释义", goalId: goal.id });
+      expect(await studyStats(app, { userId, goalId: goal.id })).toMatchObject({ total: 1, due: 1 });
+      expect(await studyStats(app, { userId })).toMatchObject({ total: 2, due: 2 });
+    } finally { role.mockRestore(); app.db.close(); }
+  });
+
   it("排队后目标换人、换空间或成员失去权限，不能按旧授权出卡", async () => {
     const app = await testApp();
     const role = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("不应调用模型"));
@@ -113,6 +141,102 @@ describe("learning goals", () => {
       expect(request.task).not.toContain("仅限老师");
       expect(request.readScope).toEqual([spaceId]);
     } finally { role.mockRestore(); app.db.close(); }
+  });
+
+  it("拒绝无效的提醒时间和新卡数，设为零只提醒复习", async () => {
+    const app = await testApp();
+    try {
+      const userId = "owner", spaceId = "personal";
+      const goal = await upsertGoal(app, undefined, { userId, spaceId, title: "练习", remindAt: "0:00", dailyNew: 0 });
+      for (const remindAt of ["", "24:00", "13:60", "8:99"])
+        await expect(upsertGoal(app, goal.id, { userId, remindAt })).rejects.toThrow("提醒时间");
+      for (const dailyNew of [-1, 1.5, 101])
+        await expect(upsertGoal(app, goal.id, { userId, dailyNew })).rejects.toThrow("新卡");
+      await createCard(app, { userId, spaceId, front: "例句", back: "释义", goalId: goal.id });
+      await learningTick(app);
+      expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(0);
+      expect((await listNotifications(app, userId)).some(n => n.body.includes("1 张卡到期"))).toBe(true);
+    } finally { app.db.close(); }
+  });
+
+  it("出卡执行中不再排队，失败不跳过材料，卡片备好后再提醒", async () => {
+    const app = await testApp();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-21T12:00:00Z") });
+    const role = vi.spyOn(runner, "runRole").mockRejectedValueOnce(new Error("出卡失败"))
+      .mockResolvedValue({ text: "已出卡", profileId: "fake" } as Awaited<ReturnType<typeof runner.runRole>>);
+    try {
+      const userId = "owner", spaceId = "personal";
+      const goal = await upsertGoal(app, undefined, { userId, spaceId, title: "练习", remindAt: "00:00" });
+      const note = await upsertSource(app, { spaceId, kind: "note", uri: "note:practice", title: "例题", text: "练习" });
+      await run(app.db, "update sources set updated_at=? where id=?", "2026-08-15T00:00:00.000Z", note.id);
+      const job = await createRun(app, { kind: "learn-feed", userId, spaceId, title: "出卡", taken: true, input: { goalId: goal.id } });
+      const feed = (run: typeof job) => __testHandlers.get("learn-feed")!({ app, run, signal: new AbortController().signal, event() {}, output() {} });
+      await learningTick(app);
+      expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(1);
+      expect((await getGoal(app, goal.id)).lastRemindedAt).toBeNull();
+      await expect(feed(job)).rejects.toThrow("出卡失败");
+      expect((await getGoal(app, goal.id)).lastFedAt).toBeNull();
+      await run(app.db, "update runs set status='failed' where id=?", job.id);
+      await learningTick(app);
+      expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(1);
+      vi.setSystemTime(new Date("2026-08-22T12:00:00Z"));
+      await learningTick(app);
+      const retry = await listRuns(app, { kind: "learn-feed", status: "queued" });
+      expect(retry).toHaveLength(1);
+      await feed(retry[0]);
+      expect(role).toHaveBeenCalledTimes(2);
+      expect(role.mock.calls[1][1].task).toContain("例题");
+      expect((await getGoal(app, goal.id)).lastFedAt).toBeTruthy();
+      await feed(retry[0]);
+      expect(role).toHaveBeenCalledTimes(2);
+      await createCard(app, { userId, spaceId, front: "例句", back: "释义", goalId: goal.id });
+      await learningTick(app);
+      await learningTick(app);
+      expect((await listNotifications(app, userId)).filter(n => n.body.includes("1 张卡到期"))).toHaveLength(1);
+      // Returning to this space later must not resurrect a failure that was already retried.
+      await run(app.db, "update runs set status='done' where id=?", retry[0].id);
+      vi.setSystemTime(new Date("2026-09-24T12:00:00Z"));
+      await createSpace(app, { id: "practice", name: "练习" });
+      await upsertGoal(app, goal.id, { userId, spaceId: "practice" });
+      await upsertGoal(app, goal.id, { userId, spaceId });
+      await learningTick(app);
+      const [back] = await listRuns(app, { kind: "learn-feed", status: "queued" });
+      await feed(back);
+      expect(role).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); role.mockRestore(); app.db.close(); }
+  });
+
+  it("23:59 的提醒在跨过午夜的那次检查补上，每晚只发一次", async () => {
+    const app = await testApp();
+    app.config.timezone = "America/New_York";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-08T04:57:00Z") }); // 3 月 7 日 23:57
+    try {
+      const userId = "owner", spaceId = "personal";
+      const goal = await upsertGoal(app, undefined, { userId, spaceId, title: "睡前练习", remindAt: "23:59", dailyNew: 0 });
+      await createCard(app, { userId, spaceId, front: "例句", back: "释义", goalId: goal.id });
+      const reminders = async () => (await listNotifications(app, userId)).filter(n => n.title.includes(goal.title));
+      await learningTick(app);
+      expect(await reminders()).toHaveLength(0);
+      vi.setSystemTime(new Date("2026-03-08T05:12:00Z"));
+      await learningTick(app);
+      await learningTick(app);
+      expect(await reminders()).toHaveLength(1);
+      vi.setSystemTime(new Date("2026-03-09T04:12:00Z")); // 夏令时，次日 00:12
+      await learningTick(app);
+      expect(await reminders()).toHaveLength(2);
+    } finally { vi.useRealTimers(); app.db.close(); }
+  });
+
+  it("冬令时多出的一小时不重复计算复习天数", async () => {
+    const app = await testApp();
+    app.config.timezone = "America/New_York";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-02T04:30:00Z") }); // 11 月 1 日 23:30
+    try {
+      const userId = "owner";
+      const { card } = await createCard(app, { userId, spaceId: "personal", front: "例句", back: "释义" });
+      await reviewCard(app, card.id, 3, userId);
+      expect((await learningProgress(app, { userId })).streak).toBe(1);
+    } finally { vi.useRealTimers(); app.db.close(); }
   });
 
   it("feeds once a day, reminds at the goal's time, and tracks progress", async () => {

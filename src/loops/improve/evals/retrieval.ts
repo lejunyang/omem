@@ -1,11 +1,10 @@
-import { seqFind, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { scopeFor } from "../../../core/users.ts";
 import { truncate } from "../../../core/util.ts";
 import { filterHits } from "../replay-view.ts";
 import { search, type SearchOptions } from "../../../context/search/search.ts";
-import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
-import { getCase, loadFrozen, resolveSet, type EvalCase } from "./cases.ts";
+import { aliasTargets } from "../../../context/sources/links/duplicates.ts";
+import { loadFrozen, resolveSet } from "./cases.ts";
 
 /**
  * Retrieval on the owner's own questions, without running an agent (docs/v2/loops/evals.md “检索评测”).
@@ -34,14 +33,13 @@ const dcg = (grades: number[]) => grades.reduce((s, g, i) => s + (2 ** g - 1) / 
 
 export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<RetrievalReport> {
   const { userId } = opts;
-  const cases: EvalCase[] = opts.caseIds?.length ? await seqMap(opts.caseIds, (id) => getCase(app, id, userId)) : await resolveSet(app, opts.set ?? "default", userId);
+  const cases = await resolveSet(app, opts.caseIds?.length ? opts.caseIds : opts.set ?? "default", userId);
   const rows: RetrievalRow[] = [];
   let withoutEvidence = 0;
   const spaces = await scopeFor(app, userId, null) ?? undefined;
   for (const c of cases) {
     const gold = c.materials.gold;
-    const total = gold.sources.length + gold.memories.length + gold.pages.length;
-    if (!total) {
+    if (!gold.sources.length && !gold.memories.length && !gold.pages.length) {
       withoutEvidence++;
       continue;
     }
@@ -50,17 +48,31 @@ export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<R
     const hits = await filterHits(app, { asOf: c.asOf }, found);
     const ms = performance.now() - started;
     const seen = new Set<string>();
-    const ranked: { key: string | null; grade: number }[] = await seqMap(hits, async (h) => {
+    // 收题后重复材料可能被合并。两边用同一批别名，漏项仍显示当时冻结的标题。
+    const ids = gold.sources.map(s => s.id);
+    if (ids.length) for (const h of hits) if (h.sourceId) ids.push(h.sourceId);
+    const aliases = ids.length ? await aliasTargets(app, [...new Set(ids)]) : undefined;
+    const canonical = (id: string) => aliases?.get(id) ?? id;
+    const sources = new Map<string, typeof gold.sources[number]>();
+    for (const source of gold.sources) {
+      const id = canonical(source.id);
+      const prior = sources.get(id);
+      if (!prior) sources.set(id, source);
+      else sources.set(id, { id: prior.id, ranges: prior.ranges.length && source.ranges.length ? [...prior.ranges, ...source.ranges] : [] });
+    }
+    const total = sources.size + gold.memories.length + gold.pages.length;
+    const ranked: { key: string | null; grade: number }[] = hits.map((h) => {
       let key: string | null = null;
       let grade = 0;
       if (h.type === "memory" && gold.memories.includes(h.id)) [key, grade] = [`mem:${h.id}`, 2];
       else if (h.type === "page" && gold.pages.includes(h.id)) [key, grade] = [`page:${h.id}`, 2];
       else if (h.sourceId) {
-        const g = await seqFind(gold.sources, async (s) => s.id === await canonicalSourceId(app, h.sourceId!));
+        const id = canonical(h.sourceId);
+        const g = sources.get(id);
         if (g) {
           const from = h.lineStart ?? 1;
           const to = h.lineEnd ?? from;
-          key = `src:${g.id}`;
+          key = `src:${id}`;
           grade = !g.ranges.length || g.ranges.some(([a, b]) => from <= b && to >= a) ? 2 : 1;
         }
       }
@@ -75,7 +87,7 @@ export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<R
     const first = ranked.slice(0, 10).findIndex((r) => r.key);
     const { pack } = loadFrozen(app, c.id);
     const missed = [
-      ...gold.sources.filter((s) => !top50.has(`src:${s.id}`)).map((s) => pack.sources.get(s.id)?.title || pack.sources.get(s.id)?.uri || s.id),
+      ...[...sources].filter(([id]) => !top50.has(`src:${id}`)).map(([, s]) => pack.sources.get(s.id)?.title || pack.sources.get(s.id)?.uri || s.id),
       ...gold.pages.filter((p) => !top50.has(`page:${p}`)).map((p) => `页面 ${pack.pages.get(p)?.title ?? p}`),
       ...gold.memories.filter((m) => !top50.has(`mem:${m}`)).map((m) => `记忆：${truncate(pack.memories.get(m)?.content ?? m, 40)}`),
     ];

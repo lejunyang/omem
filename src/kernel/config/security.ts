@@ -89,7 +89,7 @@ export const securityFields = {
      */
     ownerGit: z.boolean().default(true),
     confirm: z.object({ inviteAsOwner: z.boolean().default(false) }).default({ inviteAsOwner: false }),
-  }).default({ lending: "auto", ownerFallback: false, ownerGit: true, confirm: { inviteAsOwner: false } }),
+  }).prefault({}),
   /**
    * omem tools an agent may only use with the owner's OK (e.g. lark_send, apply_code_run, forget):
    * the call waits for approval on a card or in the web, a refusal's reason goes back to the agent.
@@ -101,7 +101,7 @@ export const securityFields = {
    */
   approvals: z
     .object({ tools: z.array(z.string()).default([]), report: z.array(z.string()).optional(), promoteAfter: z.number().int().min(0).max(100).optional(), waitSeconds: z.number().int().min(0).max(50).default(40) })
-    .default({ tools: [], waitSeconds: 40 }),
+    .prefault({}),
   /** Questions, suggestions and approvals nobody answered for this many days lapse (agents/ask-expiry.ts); 0 keeps them. */
   asks: z.object({
     staleDays: z.number().int().min(0).max(365).default(7),

@@ -38,9 +38,18 @@ describe("级别是拆成多件的", () => {
     expect((await getAsk(app, ask.id)).result).toMatch(/^受理了：\[退款改造\]\(.*#\/work\/.*\)。助手去读材料拆成几件了，拆好请.*确认$/);
   });
   it("同意过的单子照建；负责人没有能用的 AI 时线照建，写明没能去拆、怎么再来", async () => {
+    // 负责人没登录自己的 AI，拆分也不能用这台机器上的共享后端。
+    app.config.agents.members.backgroundShared = false;
+    app.config.members.assist.people.lin = { uses: ["own"] };
     await signIn(app, "wang");
     await propose(app, "wang", { title: "退款改造", tier: "ticketed", owner: "小林" });
-    await submit(app, await card(app)); await work(app);
+    const ask = await card(app);
+    await submit(app, ask);
+    const result = (await getAsk(app, ask.id)).result;
+    expect(result).toContain("助手没能去拆：本人给的 AI 账号来源按顺序都用不了");
+    expect(result).toContain("在线页上可以再点“拆成多件”");
+
+    await work(app);
     const [item, line] = await items(app);
     expect(await tickets(app)).toMatchObject([{ kind: STORY, state: "made", user_id: "wang" }]);
     expect((await itemEvents(app, item.id)).some(e => e.kind === "request")).toBe(true);

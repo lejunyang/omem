@@ -25,12 +25,12 @@ import { HttpError, truncate } from "../../core/util.ts";
 import { resolveBrowserSite } from "../mocks/sites.ts";
 import { checkProbe } from "./check/page-rules.ts";
 import { carryStatus, checkFindings, recordCheck, type CheckSummary, type StoredFinding, type UiCheck } from "./checks.ts";
-import { protoByPreview, previewOfUrl, sceneFromPath } from "./comments.ts";
+import { protoByPreview, previewOfUrl, protoSceneOf, sceneFromPath } from "./comments.ts";
 import { compareAndRecord, resolveBaseline } from "./compare-check.ts";
 import { compMatchers, type CollectOptions } from "./probe/collect.ts";
 import { saveProbe } from "./probe/store.ts";
 import { ProbeError, probeFromResult } from "./probe/server.ts";
-import { readProto, type UiProto } from "./protos/index.ts";
+import { readable as canReadProto, versionOf, type UiProto } from "./protos/store.ts";
 import { repoProtoOf } from "./protos/repo-proto.ts";
 import { hasSpaceSpec, loadSpecNamed, pickSpaceSpec, spaceSpecs, specNameFor, SpecError, type SpaceSpec } from "./spec.ts";
 import { pageWhere } from "./spec-scope.ts";
@@ -132,14 +132,14 @@ async function locate(app: App, userId: string, url: string, given: string | und
   if (given) {
     if (!canRead(given)) throw new HttpError(403, "不能看这个空间");
     const space = await getSpace(app, given);
-    const repo = proto ? await findSpace(app, proto.repoSpaceId) : space.kind === "repo" ? space : null;
-    return { space, ...(proto && await canReadProto(app, userId, proto) ? { proto } : {}), scene: sceneIn(repo, preview ? preview.path : u.pathname + u.search) };
+    if (proto && preview && await canReadProto(app, userId, proto)) return { space, proto, scene: await protoSceneOf(app, proto, preview.path) };
+    return { space, scene: sceneIn(space.kind === "repo" ? space : null, preview ? preview.path : u.pathname + u.search) };
   }
   if (proto && preview) {
     // A prototype's preview: its repository (whose spec it is built to), else its business space.
     if (!await canReadProto(app, userId, proto)) throw new HttpError(404, "这个预览不是你能看的原型");
     const id = canRead(proto.repoSpaceId) ? proto.repoSpaceId : proto.spaceId;
-    return { space: await getSpace(app, id), proto, scene: sceneIn(await findSpace(app, proto.repoSpaceId), preview.path) };
+    return { space: await getSpace(app, id), proto, scene: await protoSceneOf(app, proto, preview.path) };
   }
   const matches = await resolveBrowserSite(app, userId, u.href);
   const places = [...new Map(matches.map((m) => [m.repo ?? m.space, m])).values()];
@@ -155,22 +155,12 @@ async function locate(app: App, userId: string, url: string, given: string | und
   return { choose: "none", spaces: await specSpaces(app, readable) };
 }
 
-async function canReadProto(app: App, userId: string, p: UiProto): Promise<boolean> {
-  try {
-    await readProto(app, userId, p.id);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** A preview page's prototype: whether its confirmed version has a snapshot of this scene to compare with. */
-async function protoOffer(app: App, userId: string, p: UiProto, scene: string | null): Promise<WalkProto> {
-  const full = await readProto(app, userId, p.id);
+async function protoOffer(app: App, p: UiProto, scene: string | null): Promise<WalkProto> {
   const base = { id: p.id, title: p.title, version: p.version, confirmedVersion: p.confirmedVersion ?? null, scene };
   if (!p.confirmedVersion) return { ...base, baseline: null, why: "这个原型还没有确认过版本" };
   if (!scene) return { ...base, baseline: null, why: "从地址里认不出是哪个场景" };
-  const v = full.versions.find((x) => x.seq === p.confirmedVersion);
+  const v = await versionOf(app, p.id, p.confirmedVersion);
   const s = v?.scenes.find((x) => x.name === scene);
   if (!s) return { ...base, baseline: null, why: `确认的第 ${p.confirmedVersion} 版没有场景 ${scene}` };
   if (!s.probe) return { ...base, baseline: null, why: `确认的第 ${p.confirmedVersion} 版的场景 ${scene} 没有存页面快照` };
@@ -275,7 +265,7 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
     return { state: "no-spec", space, specs, message: `空间「${space.name}」还没有设计规范${why}` };
   }
   const target = walkTarget(input.url, where.scene);
-  const proto = where.proto ? await protoOffer(app, userId, where.proto, where.scene) : undefined;
+  const proto = where.proto ? await protoOffer(app, where.proto, where.scene) : undefined;
   if (input.probe === undefined) {
     return { state: "ready", space, spec: which.name, specs, scene: where.scene, target, collect: { components: compMatchers(spec) }, ...(proto ? { proto } : {}) };
   }
@@ -284,7 +274,7 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
   const probeId = saveProbe(app, null, probe, space.id);
   const base = { spaceId: space.id, runId: null, target, scene: where.scene, probeId, spec: which.name, by: userId };
   const r = checkProbe(probe, spec);
-  const findings = await carryStatus(app, target, "page", r.findings);
+  const findings = await carryStatus(app, space.id, target, "page", r.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(r.more).reduce((n, x) => n + x, 0);
   const page = await recordCheck(app, {

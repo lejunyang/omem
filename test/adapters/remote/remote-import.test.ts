@@ -140,6 +140,25 @@ describe("recordings imported from the Chrome extension", async () => {
     expect(kept).not.toContain("abc-secret-token");
   });
 
+  it("读取录制步骤跳过损坏的行，末页之后不再回到第一步", async () => {
+    const response = await post({ steps: recording.steps.slice(0, 2), organize: false });
+    const { recording: rec } = await response.json() as { recording: { id: string; dir: string } };
+    const read = (from: number) => readRecording(app, rec.id, "owner", { part: "steps", from, limit: 1 });
+    expect(await read(1)).toContain("from=2 接着看");
+    expect(await read(2)).not.toContain("接着看");
+    expect(await read(3)).toBe("没有更多录制步骤。");
+
+    const file = join(rec.dir, "steps.jsonl");
+    appendFileSync(file, 'null\n[]\n{"id":4,"kind":"mark","action":{"note":"已核对"}}\n{"id":');
+    expect(await read(2)).toContain("from=4 接着看");
+    expect(await read(3)).toBe("#4 备注：已核对");
+    const more = Array.from({ length: 58 }, (_, i) => JSON.stringify({ id: i + 5, kind: "mark" }));
+    appendFileSync(file, "\n" + more.join("\n"));
+    const summary = await readRecording(app, rec.id, "owner", {});
+    expect(summary).toContain("#4 备注：已核对");
+    expect(summary).toContain("共 61 步，part=steps from=62 接着看");
+  });
+
   it("keeps the chosen retry's bodies and correlations together in reads and skill files", async () => {
     const response = await post({
       organize: false,

@@ -20,7 +20,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, OWNER } from "../../../src/core/users.ts";
 import { ciProviders } from "../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import type { CiStatus } from "../../../src/kernel/modules/plugins/types.ts";
-import { testApp } from "../../helpers.ts";
+import { rested, testApp } from "../../helpers.ts";
 
 type App = Awaited<ReturnType<typeof testApp>>;
 let next: (CiStatus | Error)[] = [];
@@ -79,7 +79,12 @@ beforeEach(async () => {
   calls = 0;
   provider();
 });
-afterEach(() => { ciProviders.delete("fake:ci"); });
+afterEach(async () => {
+  await rested();
+  ciProviders.delete("fake:ci");
+  ciProviders.delete("fake:local");
+  app.db.close();
+});
 
 describe("推送后盯 CI", () => {
   it("推送后建 watch、同一提交不重复、认不出的远端不盯，结果写回交办", async () => {
@@ -93,9 +98,30 @@ describe("推送后盯 CI", () => {
     expect((await getRun(app, r.id)).output.ci).toEqual([expect.objectContaining({ id: w.id, state: "watching", branch: "feat/x" })]);
     expect((await runEvents(app, r.id)).some((e) => JSON.stringify(e.data).includes("开始盯 acme/app feat/x"))).toBe(true);
 
-    const app2 = await testApp();
-    await createSpace(app2, { id: "other", name: "别的", kind: "repo", rootPath: mkdtempSync(join(tmpdir(), "omem-ci-none-")) });
-    expect(await watchPush(app2, { userId: OWNER, pushed: [{ space: "other", branch: "main", head: sha("b") }] })).toEqual([]);
+    await createSpace(app, { id: "other", name: "别的", kind: "repo", rootPath: mkdtempSync(join(tmpdir(), "omem-ci-none-")) });
+    expect(await watchPush(app, { userId: OWNER, pushed: [{ space: "other", branch: "main", head: sha("b") }] })).toEqual([]);
+  });
+
+  it("同一提交在不同用户、分支和交办中各自跟踪，手动推送不互相取消", async () => {
+    await repo(app);
+    await createUser(app, { id: "member-a", name: "成员 A" });
+    await createUser(app, { id: "member-b", name: "成员 B" });
+    const manual = async (userId: string, branch: string, head: string) =>
+      (await watchPush(app, { userId, manual: true, pushed: [{ space: "shop", branch, head }] }))[0];
+    const a = await manual("member-a", "feat/a", sha("a"));
+    const b = await manual("member-b", "feat/a", sha("a"));
+    const otherBranch = await manual("member-a", "feat/b", sha("a"));
+    expect(b).toMatchObject({ userId: "member-b", branch: "feat/a" });
+    expect(otherBranch).toMatchObject({ userId: "member-a", branch: "feat/b" });
+    expect(new Set([a.lineage, b.lineage, otherBranch.lineage]).size).toBe(3);
+    const later = await manual("member-b", "feat/a", sha("b"));
+    expect(later.lineage).toBe(b.lineage);
+    expect((await getWatch(app, b.id)).state).toBe("stopped");
+    expect((await getWatch(app, a.id)).state).toBe("watching");
+    const work = await delegation(app, { userId: "member-a" });
+    const [w] = await watchPush(app, { userId: "member-a", runId: work.id, pushed: [{ space: "shop", branch: "feat/a", head: sha("a") }] });
+    expect(w.rootRunId).toBe(work.id);
+    expect((await watchesOfRoot(app, work.id)).map(x => x.id)).toEqual([w.id]);
   });
 
   it("退避、出错指数退避、没有检查当作没有 CI、等太久放弃并告诉本人", async () => {
@@ -295,9 +321,8 @@ describe("推送点", () => {
     writeFileSync(join(path, "app.txt"), "after\n"); sh(path, "add", "app.txt");
     const op = await actCodeGit(app, r.id, { space: "shop", action: "commit_push", message: "退款状态", expected_state: (await readCodeGit(app, r.id, "shop")).state });
     expect(op.pushed).toBe(true);
-    await new Promise((res) => setTimeout(res, 300));
+    await rested();
     expect(await watchesOfRoot(app, r.id)).toEqual([expect.objectContaining({ provider: "fake:local", sha: op.head, branch: "feature/refund", rootRunId: null, runId: r.id })]);
-    ciProviders.delete("fake:local");
   });
 });
 

@@ -147,8 +147,8 @@ def({
   handler: async (ctx, a) => {
     if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起原型转正");
     const user = ctx.userId;
-    const { readProto } = await import("../protos/index.ts");
-    await codeSpace(ctx, (await readProto(ctx.app, user, a.proto)).repoSpaceId);
+    const { readProtoHead } = await import("../protos/index.ts");
+    await codeSpace(ctx, (await readProtoHead(ctx.app, user, a.proto)).repoSpaceId);
     const { promoteProto } = await import("../protos/promote.ts");
     const { proto, runId } = await promoteProto(ctx.app, { userId: user, id: a.proto, branch: a.branch, note: a.note, parentRunId: ctx.runId });
     return `已交办原型「${proto.title}」第 ${proto.promote!.version} 版的转正，运行 ${runId}${proto.promote!.checkCommand ? `，检查命令：${proto.promote!.checkCommand}` : ""}。评审通过后原型进“前端迁移完成”；后两档由人确认。进度用 read_run 或 uidesign_proto_status(proto="${proto.id}")。`;

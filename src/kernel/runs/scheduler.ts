@@ -63,18 +63,22 @@ export async function upsertSchedule(app: App, input: Partial<Schedule> & { kind
   if (inactive.has(input.kind) || (existing && inactive.has(existing.kind))) throw new HttpError(400, "模块已关闭，不能修改定时任务");
   new Cron(input.cron, { paused: true, timezone: app.config.timezone }).stop(); // validates
   const id = input.id ?? newId("sch");
+  // Like a preset switch, re-enabling skips missed times while off. Never-run tasks keep their null marker.
   await run(
     app.db,
     `insert into schedules(id,kind,cron,space_id,config,enabled) values(?,?,?,?,?,?)
-     on conflict(id) do update set cron=excluded.cron, space_id=excluded.space_id, config=excluded.config, enabled=excluded.enabled`,
+     on conflict(id) do update set cron=excluded.cron, space_id=excluded.space_id, config=excluded.config,
+       last_run_at=case when schedules.enabled=0 and excluded.enabled=1 and schedules.last_run_at is not null then ? else schedules.last_run_at end,
+       enabled=excluded.enabled`,
     id,
     input.kind,
     input.cron,
     input.spaceId ?? null,
     JSON.stringify(input.config ?? {}),
     input.enabled ? 1 : 0,
+    now(),
   );
-  await restartScheduler(app);
+  await refreshScheduler(app);
   return toSchedule((await one<Row>(app.db, "select * from schedules where id = ?", id))!);
 }
 
@@ -161,9 +165,12 @@ let zoneNow = "";
 let zoneChangedAt = 0;
 
 export async function restartScheduler(app: App) {
+  installTimers(app, await listSchedules(app));
+}
+
+function installTimers(app: App, listed: Schedule[]) {
   if (zoneNow && zoneNow !== app.config.timezone) zoneChangedAt = Date.now();
   zoneNow = app.config.timezone;
-  const listed = await listSchedules(app);
   // Stopped and set up again in one go: two restarts at once would leave the timers of one of them running.
   if (scheduler) stopScheduler(scheduler.app);
   const jobs: Cron[] = [];
@@ -182,12 +189,15 @@ export async function restartScheduler(app: App) {
 
 /** Refresh existing timers without starting background jobs in setup or the CLI. */
 export async function refreshScheduler(app: App) {
-  if (scheduler?.app === app) await restartScheduler(app);
+  if (scheduler?.app !== app) return;
+  const listed = await listSchedules(app);
+  // The service may have stopped while we were reading the new settings.
+  if (scheduler?.app === app) installTimers(app, listed);
 }
 
 /** After the owner changed the time zone: the timers are made again in it, if this process runs them. */
 export async function rezoneScheduler(app: App) {
-  if (scheduler && zoneNow !== app.config.timezone) await restartScheduler(app);
+  if (zoneNow !== app.config.timezone) await refreshScheduler(app);
 }
 
 /** How late a missed firing may still be made up: later than this it waits for its next time. */
@@ -232,9 +242,10 @@ export async function triggerSchedule(app: App, id: string) {
   const s = (await listSchedules(app)).find((x) => x.id === id);
   if (!s) return false;
   const runner = runners.get(s.kind);
+  if (!runner) return false;
   // What stops it from starting is told to whoever pressed it; what goes wrong later, nobody waits for.
   let begun = false;
-  if (runner) await dbStart(async () => { try { await runner(app, s); } catch (e) { if (!begun) throw e; await failed(app, s, e); } });
+  await dbStart(async () => { try { await runner(app, s); } catch (e) { if (!begun) throw e; await failed(app, s, e); } });
   begun = true;
   await run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
   return true;
@@ -248,5 +259,5 @@ export async function deleteSchedule(app: App, id: string) {
   const row = await one<{ kind: string }>(app.db, "select kind from schedules where id = ?", id);
   if (row && inactive.has(row.kind)) throw new HttpError(400, "模块已关闭，不能删除定时任务");
   await run(app.db, "delete from schedules where id = ?", id);
-  await restartScheduler(app);
+  await refreshScheduler(app);
 }

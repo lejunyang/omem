@@ -383,8 +383,12 @@ export async function resetAgentSession(app: App, id: string) {
 export type ThreadMessage = { id: string; role: string; text: string; createdAt: string; meta: Record<string, unknown> };
 
 export async function messagesById(app: App, conversationId: string, ids: unknown) {
-  return (await all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select id, role, text, created_at createdAt, meta
-    from messages where conversation_id=? and id in (select value from json_each(?)) order by rowid`, conversationId, JSON.stringify(ids ?? [])))
+  // 从本轮的消息 ID 查主键，避免在长会话里从头找。按消息时间还原顺序，同一刻写入的按入库顺序排。
+  const wanted = [...new Set((Array.isArray(ids) ? ids : [ids]).filter(id => typeof id === "string" && id))];
+  if (!wanted.length) return [];
+  return (await all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select m.id, m.role, m.text, m.created_at createdAt, m.meta
+    from json_each(?) i cross join messages m on m.id=i.value
+    where m.conversation_id=? order by m.created_at, m.rowid`, JSON.stringify(wanted), conversationId))
     .map(m => ({ ...m, meta: json<Record<string, unknown>>(m.meta, {}) }));
 }
 
@@ -396,11 +400,12 @@ export function guestSender(messages: { meta: Record<string, unknown> }[]) {
   return senders.size === 1 && typeof id === "string" && id ? id : null;
 }
 
-export async function threadMessages(app: App, id: string, opts: { limit?: number; after?: string | null; before?: string | null } = {}): Promise<ThreadMessage[]> {
+export async function threadMessages(app: App, id: string, opts: { limit?: number; after?: string | null; before?: string | null; skipCommands?: boolean } = {}): Promise<ThreadMessage[]> {
   const where = ["conversation_id = ?"];
   const params: (string | number)[] = [id];
   if (opts.after) where.push("created_at > ?") && params.push(opts.after);
   if (opts.before) where.push("created_at < ?") && params.push(opts.before);
+  if (opts.skipCommands) where.push("coalesce(json_extract(meta, '$.command'), 0) = 0");
   return (await all<{ id: string; role: string; text: string; created_at: string; meta: string }>(
     app.db,
     `select * from (select id, role, text, created_at, meta from messages where ${where.join(" and ")} order by created_at desc limit ?) order by created_at`,

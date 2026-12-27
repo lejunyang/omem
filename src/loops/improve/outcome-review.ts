@@ -7,7 +7,7 @@ import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { pageKind } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { hostAccount, isLibraryJob, requireLibraryJob } from "../../kernel/identity/space-jobs.ts";
-import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
+import { HttpError, json, localStamp, now, truncate, zoneMidnight } from "../../core/util.ts";
 import { notifyHost } from "../../kernel/asks/notify.ts";
 import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
 import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
@@ -62,12 +62,7 @@ export async function sweepJob(app: App): Promise<SweepJob | null> {
   return v ? json<SweepJob | null>(v, null) : null;
 }
 const dayOf = (app: App, at: string | number) => localStamp(at, app.config.timezone).slice(0, 10);
-const dayStart = (app: App, at: number) => {
-  // Local midnight: step back from `at` by the local clock time.
-  const s = localStamp(at, app.config.timezone, { seconds: true });
-  const [h, m, sec] = s.slice(11).split(":").map(Number);
-  return new Date(at - ((h * 60 + m) * 60 + (sec || 0)) * 1000).toISOString();
-};
+const dayStart = (app: App, at: number) => zoneMidnight(dayOf(app, at), app.config.timezone).toISOString();
 
 /** The window the sweep works on now: the regular days, and the job's further back while it lasts. */
 async function windowOf(app: App, at: number) {

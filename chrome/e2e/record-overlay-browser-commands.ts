@@ -25,6 +25,7 @@ export interface RecordOverlayScenarioResult {
   toastAfterStop: string;
   hiddenWhenOff: { bar: boolean; frame: boolean };
   barWhenTurnedOn: boolean;
+  capturesAfterStop: number;
 }
 
 type CommandContext = { context: BrowserContext };
@@ -79,6 +80,42 @@ function liveLuminance(ext: Page, points: Array<{ x: number; y: number }>, viewp
     },
     { spots: points, width: viewportWidth }
   );
+}
+
+/** 等页面藏好浮层再停录，随后放开截图队列。用前后两条消息定时序，不靠恰好在某毫秒停止。 */
+async function stopBeforeCapture(context: BrowserContext, ext: Page, page: Page): Promise<number> {
+  const gate = await context.serviceWorkers()[0].evaluateHandle(() => {
+    const { sendMessage, captureVisibleTab } = chrome.tabs;
+    let ready!: () => void, release!: () => void, restored!: () => void;
+    const hidden = new Promise<void>(resolve => { ready = resolve; });
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const done = new Promise<void>(resolve => { restored = resolve; });
+    let captures = 0;
+    Object.assign(chrome.tabs, {
+      async sendMessage(...args: [number, { type?: string; hidden?: boolean }]) {
+        const result = await Reflect.apply(sendMessage, chrome.tabs, args);
+        if (args[1]?.type === "omem-record:capture") {
+          if (args[1].hidden) { ready(); await wait; }
+          else restored();
+        }
+        return result;
+      },
+      captureVisibleTab(...args: unknown[]) {
+        captures++;
+        return Reflect.apply(captureVisibleTab, chrome.tabs, args);
+      }
+    });
+    return { hidden, release, done, count: () => captures, reset: () => Object.assign(chrome.tabs, { sendMessage, captureVisibleTab }) };
+  });
+  try {
+    await page.click("#grant");
+    await gate.evaluate(state => state.hidden);
+    await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:stop" }));
+    return await gate.evaluate(async state => { state.release(); await state.done; return state.count(); });
+  } finally {
+    await gate.evaluate(state => { state.release(); state.reset(); });
+    await gate.dispose();
+  }
 }
 
 const runRecordOverlayScenario: BrowserCommand<[string], RecordOverlayScenarioResult> = async (commandContext, origin) => {
@@ -178,7 +215,8 @@ const runRecordOverlayScenario: BrowserCommand<[string], RecordOverlayScenarioRe
       barAfterStop,
       toastAfterStop,
       hiddenWhenOff,
-      barWhenTurnedOn
+      barWhenTurnedOn,
+      capturesAfterStop: await stopBeforeCapture(context, ext, page)
     };
   } catch (error) {
     await page.screenshot({ path: "e2e/__screenshots__/record-overlay-failure.png" }).catch(() => undefined);

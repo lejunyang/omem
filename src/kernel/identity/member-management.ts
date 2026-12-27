@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { getUser, OWNER } from "../../core/users.ts";
+import { getUser, OWNER, type User } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { capabilityAccess, capabilityCatalog, globalCapability, legacyCapabilities, PROFILE_PROPOSALS_DECIDE, type Capability, type Override } from "./capabilities.ts";
 import { can, findRole, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
@@ -12,9 +12,15 @@ export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "
 
 export type MemberAction = "read" | "manage" | "identity" | "revokeInvite";
 
+const instanceOwner = (actor: string) => actor === OWNER;
+
+/** After checking settings.members, which accounts can this person manage? */
+export const mayManageMember = (actor: string, target: User) =>
+  instanceOwner(actor) || (target.id !== actor && target.kind === "person" && ordinaryRoles.includes(target.role));
+
 export async function requireMemberAction(app: App, actor: string, action: MemberAction, id?: string) {
   if (!(await capabilityAccess(app, actor, null)).source("settings.members")) throw new HttpError(403, "没有管理成员的权限");
-  if (actor === OWNER || action === "read") return;
+  if (instanceOwner(actor) || action === "read") return;
   if (action === "identity") throw new HttpError(403, "只有主人能管理登录身份和会话");
   if (!id) return;
   if (action === "revokeInvite") {
@@ -23,8 +29,7 @@ export async function requireMemberAction(app: App, actor: string, action: Membe
     return;
   }
   const target = await getUser(app, id);
-  if (target.id === actor || target.kind !== "person" || !ordinaryRoles.includes(target.role))
-    throw new HttpError(403, "只能管理其他普通成员");
+  if (!mayManageMember(actor, target)) throw new HttpError(403, "只能管理其他普通成员");
 }
 
 /** A whole-form save can grant access by clearing a deny as well as by adding an allow. */

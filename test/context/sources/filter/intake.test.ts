@@ -11,6 +11,7 @@ import { bringText, importDirectory, importFile } from "../../../../src/context/
 import { saveClip } from "../../../../src/context/sources/intake/clips.ts";
 import { bringIn } from "../../../../src/context/sources/filter/intake.ts";
 import { again, recover } from "../../../../src/context/sources/filter/redo.ts";
+import { versionFile } from "../../../../src/context/sources/versions.ts";
 import { getSource, sourceText } from "../../../../src/context/sources/store.ts";
 import { checksOf, waiting } from "../../../../src/kernel/identity/capture/checks.ts";
 import { chooseFilter, nothingOn } from "../../../../src/kernel/identity/capture/filters.ts";
@@ -128,14 +129,15 @@ it("没响应：上传当场说明，可以先存成仅私下；恢复以后看�
   filter.state.fails = new Error("坏了");
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
-    const upload = async (query: string) => {
+    const upload = async (query: string, name = "说明.md") => {
       const form = new FormData();
-      form.append("file", new Blob(["月薪 30000"], { type: "text/markdown" }), "说明.md");
-      return (await (await fetch(`${app.baseUrl}/api/sources/upload?space=team${query}`, { method: "POST", body: form })).json()).results[0];
+      form.append("file", new Blob(["月薪 30000"], { type: "text/markdown" }), name);
+      return (await fetch(`${app.baseUrl}/api/sources/upload?space=team${query}`, { method: "POST", body: form })).json();
     };
-    expect(await upload("")).toMatchObject({ held: true, error: expect.stringContaining("没有响应") });
+    expect(await upload("")).toMatchObject({ results: [{ held: true, error: expect.stringContaining("没有响应") }] });
     expect(await all(app.db, "select 1 from sources where uri = '说明.md'")).toEqual([]);
-    const r = await upload("&unseen=1");
+    const { results: [r], ingestRun } = await upload("&unseen=1&ingest=0");
+    expect(ingestRun).toBeNull();
     expect(await getSource(app, r.id)).toMatchObject({ spaceId: "personal", visibility: "private" });
     await recover(app);
     expect((await getSource(app, r.id)).visibility).toBe("private");
@@ -145,6 +147,8 @@ it("没响应：上传当场说明，可以先存成仅私下；恢复以后看�
     expect(there?.text).toBe("月薪 ［已隐去：薪资］");
     expect(await getSource(app, r.id)).toMatchObject({ spaceId: "personal", visibility: "space" });
     expect(await waiting(app)).toEqual([]);
+    expect(await upload("&ingest=0", "资料.md")).toMatchObject({ results: [{ status: "created" }], ingestRun: null });
+    expect(await upload("", "计划.md")).toMatchObject({ results: [{ status: "created" }], ingestRun: expect.any(String) });
   } finally { await server.close(); }
 });
 
@@ -177,12 +181,28 @@ it("打开了但没有加载成功的，不会当成没打开", async () => {
   expect((await bringText(app, "personal", { text: "一句话" }, by)).status).toBe("created");
 });
 
+it("重新处理只贴标签，记作有变化，保留原件的旧正文", async () => {
+  const put = (text: string) => bringText(app, "team", { text, uri: "note/label" }, by);
+  const { id } = await put("第一版");
+  await put("第二版");
+  const versions = () => all(app.db, "select hash from source_versions where source_id = ?", id);
+  const before = await versions();
+  expect(before).toHaveLength(1);
+  filter = addFilter(app, { can: ["tags"], check: () => ({ tags: ["用法"] }) });
+  expect(await again(app, id)).toBe("changed");
+  expect((await meta(id)).labels).toEqual(["用法"]);
+  expect(await versions()).toEqual(before);
+  expect(await again(app, id)).toBe("same");
+});
+
 it("改了设置以后要的时候才重新处理已经收的；恢复不了的说出来", async () => {
   const old = await bringText(app, "team", { text: "月薪 30000", uri: "note/old" }, by);
   filter = addFilter(app, {});
+  const before = (await getSource(app, old.id)).hash;
   expect(await sourceText(app, old.id)).toContain("30000");
   expect(await again(app, old.id)).toBe("changed");
   expect(await sourceText(app, old.id)).toBe("月薪 ［已隐去：薪资］");
+  expect(existsSync(join(app.home, versionFile(before)))).toBe(false);
   app.config.materials.filters[filter.key].on = "off";
   // 贴进来的文字没有平台可以重新读。
   expect(await again(app, old.id)).toBe("lost");

@@ -156,10 +156,11 @@ export async function commandConflicts(app: App, userId: string): Promise<Comman
   const profiles = await seqFilter(allProfiles(app.config), p => backendAvailable(p, app.home, app, userId));
   const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
   const choice = (p: AgentProfile) => p.keyRef || p.peer ? p.id : backendProgram(p);
+  const isConflict = (word: string, list: AgentProfile[]) => !/\s/.test(word) && new Set(list.map(choice)).size > 1;
   const label = (p: AgentProfile) => ({ id: p.id, name: p.name ?? p.id });
   const out: CommandConflict[] = [];
   for (const [word, list] of backendWords(profiles, devices)) {
-    if (/s/.test(word) || new Set(list.map(choice)).size < 2) continue;
+    if (!isConflict(word, list)) continue;
     out.push({ word, kind: "backend", backends: list.map(label), current: (await parseAiSpec(app, "/" + word, { userId })).ai?.profile ?? null, preferred: app.config.commands?.prefer[word] ?? null });
   }
   const byModel = new Map<string, AgentProfile[]>();
@@ -169,7 +170,7 @@ export async function commandConflicts(app: App, userId: string): Promise<Comman
     if (!byModel.get(key)!.includes(p)) byModel.get(key)!.push(p);
   }
   for (const [word, list] of byModel) {
-    if (/s/.test(word) || new Set(list.map(choice)).size < 2) continue;
+    if (!isConflict(word, list)) continue;
     out.push({ word, kind: "model", backends: list.map(label), current: (await modelOwner(app, allProfiles(app.config), word, userId))?.profile.id ?? null, preferred: app.config.commands?.prefer[word] ?? null });
   }
   return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.word.localeCompare(b.word));

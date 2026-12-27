@@ -145,6 +145,7 @@ export default defineConfig({
         text: "功能",
         activeMatch: "^/(guide/what-is-omem|features/(?!plugin-dev))",
         items: [
+          { text: "按任务找功能", link: "/guide/what-is-omem" },
           { text: "飞书", link: "/features/lark" },
           { text: "知识与记忆", link: "/features/sources" },
           { text: "Agent 与自动化", link: "/features/agents" },

@@ -48,32 +48,37 @@ flowchart LR
 
 ## 快速开始
 
-需要 **Node.js 22.18+**（推荐 24），以及至少一个已登录的 ACP / CLI Agent（Codex、Claude Code、Gemini CLI 等），或者一个 OpenAI / Anthropic / 火山方舟等 API Key。详见[安装指南](https://lejunyang.github.io/omem/guide/getting-started)。
+两个安装包都提供 `omem` 命令，同一台机器装一个就行。完整版也能连接远程服务。
+
+### 在本机或常驻服务器运行
+
+需要 **Node.js 22.18+**（推荐 24）。问答和整理需要可用的 Agent。可以登录 Codex、Claude Code 或 Gemini CLI，也可以给已安装的兼容后端配置 API Key。详见[安装指南](site/guide/getting-started.md)。
 
 ```bash
-# 安装发布版（推荐）
 npm install -g @omem-ai/app
-
-# 或从源码运行
-pnpm install && pnpm run build
-npm install -g .                  # 可选：链接全局 omem 命令
-
-# 只连接远程 omem 的轻量客户端
-npm install -g @omem-ai/cli
+omem setup                        # 选择 Agent、模型、渠道和定时任务，最后可以启动服务
+omem service start                # 向导里没启动时再运行，前台调试用 omem serve
+omem service enable               # 可选，设置开机或登录后自启
 ```
 
-```bash
-omem setup                        # 交互式配置 Agent、模型、飞书渠道和定时任务
-omem service start                # 后台常驻运行；前台调试用 omem serve
-omem service enable               # 开机自启
-```
+从源码运行时，在仓库目录执行 `pnpm install && pnpm run build`。可以用 `pnpm run cli setup` 和 `pnpm run cli service start`，也可以执行 `npm install -g .` 链接全局命令。
 
-浏览器打开 `http://127.0.0.1:4317` 后：
+服务启动后，在浏览器里打开 `http://127.0.0.1:4317`。
 
-1. 在 **设置 → 后端与模型** 确认 Agent 可用。
+1. 在 **设置 → AI → 后端与模型** 确认 Agent 可用。
 2. 在问答里说“创建一个项目空间”或“关联这个仓库”。
 3. 在 **Wiki** 点“开始起草”，或直接提问、交代事情。
 4. 按 <kbd>Ctrl K</kbd> 搜索或提问，按 <kbd>Ctrl J</kbd> 保存材料。
+
+### 只连接已有服务
+
+用浏览器直接打开服务地址即可。想在终端调用工具或给本机 Agent 接 MCP，可以装轻量客户端（Node.js 20+）。把示例地址换成你的服务地址，在浏览器里核对确认码。
+
+```bash
+npm install -g @omem-ai/cli
+omem login https://omem.example.com --remote work --default
+omem tool list_spaces             # 查看当前账号能访问的空间
+```
 
 想进一步调整：[设置参考](https://lejunyang.github.io/omem/settings/) · [开发插件](https://lejunyang.github.io/omem/features/plugin-dev) · [命令行](site/guide/cli.md)。
 

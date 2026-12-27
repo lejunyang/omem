@@ -189,7 +189,7 @@ describe("delegation sandbox mounts", () => {
     }
   });
 
-  it.skipIf(!sandboxSupport().ok).each(["acp", "claude-cli"] as const)("sends the current mounts on resumed %s turns", async transport => {
+  it.skipIf(!sandboxSupport().ok).for(["acp", "claude-cli"] as const)("sends the current mounts on resumed %s turns", { timeout: 30_000 }, async (transport, { signal, onTestFinished }) => {
     const profile = agentProfileSchema.parse({ id: "resume-fixture", transport, command: process.execPath,
       args: [resolve(transport === "acp" ? "test/fake-acp-agent.ts" : "test/fake-claude-cli.ts")], env: { FAKE_MODE: "echo" } });
     const baseUrl = app.baseUrl, settings = app.config.agents.ownSandbox;
@@ -197,33 +197,37 @@ describe("delegation sandbox mounts", () => {
     vi.stubEnv("HOME", home);
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(profile);
+    // A timed-out turn may still be unwinding when the next test leases a workspace on this app.
+    onTestFinished(() => {
+      app.config.agents.profiles.pop();
+      app.config.agents.ownSandbox = settings;
+      app.baseUrl = baseUrl;
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    });
     const turn = async (trees: (typeof lead)[], resumeSessionId?: string) => {
       const r = await createRun(app, { userId: "owner", kind: "code", title: "多仓续聊", spaceId: a.id });
-      const result = await runner.runRole(app, { role: "coder", profileId: profile.id, spaceId: a.id,
+      const result = await runner.runRole(app, { role: "coder", profileId: profile.id, spaceId: a.id, signal,
         cwd: trees.length === 1 ? trees[0].slot : dirname(trees[0].path), runId: r.id, task: "核对当前目录", artifacts: true, persistSession: true, resumeSessionId,
         worktrees: trees.map(t => ({ ...t, branch: "fixture", base: "HEAD" })) });
+      signal.throwIfAborted();
       return { sessionId: result.sessionId, inbox: join(app.home, "artifacts", "inbox", r.id), echo: JSON.parse(result.text) };
     };
-    try {
-      app.config.agents.ownSandbox = { mode: "require", writable: [], hidden: [] };
-      const first = await turn([lead]);
-      expect(first.echo.prompt.match(/在 omem 沙箱里。可写：/g)).toHaveLength(1);
-      expect(first.echo.prompt).toContain(first.inbox);
-      expect(first.sessionId).toBeTruthy();
-      const second = await turn([helper, helperApi], first.sessionId);
-      expect(second.echo).toMatchObject({ session: first.sessionId, resumed: true });
-      expect(second.echo.prompt).not.toContain("# 角色：");
-      expect(second.echo.prompt).not.toContain(first.inbox);
-      expect(second.echo.prompt).not.toContain(lead.slot);
-      for (const path of [helper.slot, helperApi.slot, second.inbox]) expect(second.echo.prompt).toContain(path);
-      app.config.agents.ownSandbox.mode = "off";
-      const third = await turn([helper, helperApi], second.sessionId);
-      expect(third.echo.prompt).not.toContain("在 omem 沙箱里。可写：");
-    } finally {
-      app.config.agents.profiles.pop(); app.config.agents.ownSandbox = settings; app.baseUrl = baseUrl;
-      vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true });
-    }
-  }, 30000);
+    app.config.agents.ownSandbox = { mode: "require", writable: [], hidden: [] };
+    const first = await turn([lead]);
+    expect(first.echo.prompt.match(/在 omem 沙箱里。可写：/g)).toHaveLength(1);
+    expect(first.echo.prompt).toContain(first.inbox);
+    expect(first.sessionId).toBeTruthy();
+    const second = await turn([helper, helperApi], first.sessionId);
+    expect(second.echo).toMatchObject({ session: first.sessionId, resumed: true });
+    expect(second.echo.prompt).not.toContain("# 角色：");
+    expect(second.echo.prompt).not.toContain(first.inbox);
+    expect(second.echo.prompt).not.toContain(lead.slot);
+    for (const path of [helper.slot, helperApi.slot, second.inbox]) expect(second.echo.prompt).toContain(path);
+    app.config.agents.ownSandbox.mode = "off";
+    const third = await turn([helper, helperApi], second.sessionId);
+    expect(third.echo.prompt).not.toContain("在 omem 沙箱里。可写：");
+  });
 
   // Rewrites a checkout's .git pointer: Git for Windows hides that file, and a hidden file cannot be opened for writing there.
   it.skipIf(process.platform === "win32")("mounts the assigned slot and reads Git metadata from the registered repository", async () => {

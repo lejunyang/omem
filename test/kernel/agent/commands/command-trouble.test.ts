@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken, type ToolContext } from "../../../../src/agents/tools.ts";
 import { loadPlugins, trustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { toolCapability } from "../../../../src/kernel/identity/tools.ts";
+import { configPath } from "../../../../src/core/config.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createUser, updateUser } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
@@ -244,6 +245,18 @@ posixIt("沙箱：本人沙箱里只读的位置，问本人要不要加进可�
   // The same question is not asked twice while it waits.
   expect((await report({ kind: "sandbox", target: join(out, "other.md"), access: "write" }, ctx)).text).toContain("之前问过");
   await answerAsk(app, ask.id, { by: "owner", choice: 0 });
+  expect(app.config.agents.ownSandbox.writable).toEqual([out]);
+
+  // Approving another directory must not make it writable if the settings cannot be saved.
+  const more = join(home, "drafts");
+  mkdirSync(more);
+  await report({ kind: "sandbox", target: join(more, "notes.md"), access: "write" }, ctx);
+  const [next] = await listAsks(app, { status: "pending" });
+  expect(next.question).toContain("~/drafts");
+  const file = configPath(app.home);
+  renameSync(file, file + ".saved");
+  mkdirSync(file);
+  await expect(answerAsk(app, next.id, { by: "owner", choice: 0 })).rejects.toThrow();
   expect(app.config.agents.ownSandbox.writable).toEqual([out]);
 });
 

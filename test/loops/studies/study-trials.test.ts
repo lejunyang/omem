@@ -13,7 +13,7 @@ import { addMember, createApiToken, createUser } from "../../../src/core/users.t
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { answerAsk } from "../../../src/kernel/asks/asks.ts";
 import { createRun, getRun, trackAbort, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
-import { artifactInbox } from "../../../src/kernel/agent/run/artifacts.ts";
+import { artifactInbox, listArtifacts } from "../../../src/kernel/agent/run/artifacts.ts";
 import { seedBuiltinSkills } from "../../../src/kernel/agent/prompt/specs.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -285,7 +285,10 @@ describe("记录、发现、证据和权限", () => {
   it("产物入库，候选发现不自动成为正式发现，视图带试验依据", async () => {
     const f = await setup(); await select(f, 1); const r = (await f.s("try")).by!, t = (await f.s("try")).control.trialId!;
     const path = join(artifactInbox(f.app, r), "failure.log"); writeFileSync(path, "demo-cli --bad\nexpected: exit 1\nactual: exit 0");
-    await reportTrial(f.app, { trial: t, result: "failed", summary: "异常参数返回成功", evidence: [path], findings: [{ kind: "defect", title: "异常参数返回成功", repro: "执行 demo-cli --bad，预期 1，实际 0" }] }, { actor: "assistant", runId: r, userId: "owner" });
+    await expect(reportTrial(f.app, { trial: t, result: "failed", summary: "证据不全", evidence: [path, "missing.log"] },
+      { actor: "assistant", runId: r, userId: "owner" })).rejects.toThrow("missing.log");
+    expect(await listArtifacts(f.app, r)).toHaveLength(0);
+    await reportTrial(f.app, { trial: t, result: "failed", summary: "异常参数返回成功", evidence: [path, path], findings: [{ kind: "defect", title: "异常参数返回成功", repro: "执行 demo-cli --bad，预期 1，实际 0" }] }, { actor: "assistant", runId: r, userId: "owner" });
     expect(await findings(f.app, f.item.id)).toEqual([]); expect(JSON.parse((await trial(f.app, t)).evidence)[0]).toMatch(/^af/); await terminal(f);
     const id = await recordFinding(f.app, { item: f.item.id, kind: "defect", title: "异常参数返回成功", repro: "执行 demo-cli --bad，预期 1，实际 0", trials: [t] });
     const v = await studyView(f.app, f.item.id); expect(v.trials[0].artifacts).toHaveLength(1); expect(v.findings[0]).toMatchObject({ id, trials: [{ id: t, result: "failed", artifacts: [{ kind: "text" }] }] });
@@ -436,6 +439,10 @@ describe("发现写法、改好与避开做过的方向", () => {
     const tool = (a: object, patch: Partial<ToolContext> = {}) => callTool({ ...ctx(f), ...patch }, "revise_study_finding", { item: f.item.id, finding: id, ...a });
     expect((await tool({ title: "别人改" }, { userId: "another" })).isError).toBe(true);
     expect((await tool({})).isError).toBe(true);
+    expect((await tool({ state: "rejected" })).isError).toBe(false);
+    expect((await tool({ title: "不应保存", state: "fixed" })).isError).toBe(true);
+    expect((await findings(f.app, f.item.id))[0]).toMatchObject({ state: "rejected", title: "报错不带字段名", revised: null });
+    expect((await tool({ state: "confirmed" })).isError).toBe(false);
     expect((await tool({ repro: "### 条件\n第一版改写", kind: "defect" })).isError).toBe(false);
     await tool({ title: "配置报错不带字段名", repro: "### 条件\n第二版" });
     let v = (await studyView(f.app, f.item.id)).findings[0];

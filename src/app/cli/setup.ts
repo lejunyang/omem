@@ -1,17 +1,26 @@
-import type { Command } from "commander";
+import { Argument, InvalidArgumentError, Option, type Command } from "commander";
 import type { CliRuntime } from "./runtime.ts";
+
+const integer = (min: number, max: number) => (text: string) => {
+  const n = Number(text);
+  if (!text.trim() || !Number.isInteger(n) || n < min || n > max) throw new InvalidArgumentError(`请输入 ${min} 到 ${max} 的整数`);
+  return n;
+};
 
 export function setupCommand(program: Command, { home, open }: CliRuntime) {
   program
-    .command("setup [component]")
-    .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | device | emulator | ffmpeg | guard | shell-gate")
+    .command("setup")
+    .description("设置向导。可选数据库、Agent、模型、文档解析、渠道、会话、定时任务和实例预设")
+    .addArgument(new Argument("[component]", "只设置指定组件").choices([
+      "database", "embeddings", "rerank", "guard", "documents", "document-models", "desktop", "device", "emulator", "ffmpeg", "shell-gate",
+    ]))
     .option("--model <id-or-dir>", "embeddings：模型 id、本地目录，或 bge-small-zh / bge-base-zh / bge-m3（经 osdk 下载）；rerank：模型 id 或本地目录（默认经 osdk 下载 bge-reranker-v2-m3）；guard：2b（默认）或 08b")
     .option("--confirm-rebuild <token>", "embeddings：确认上一次预览的索引重建")
-    .option("--no-osdk", "不经 osdk，直接从 Hugging Face 下载")
-    .option("--threads <n>", "rerank：每个进程的 onnxruntime 线程数，0 = 按进程数平分，最多 16")
+    .option("--no-osdk", "embeddings 和 rerank 直接从 Hugging Face 下载模型")
+    .option("--threads <n>", "rerank 每个进程的线程数（1 到 256）。填 0 按进程数平分，每个最多 16", integer(0, 256))
     .option("--off", "rerank：关闭重排")
-    .option("--concurrency <n>", "ffmpeg：同时压缩几个文件")
-    .option("--auto <mode>", "ffmpeg：新下载的附件自动压缩，lossy | lossless | off")
+    .option("--concurrency <n>", "ffmpeg 同时压缩的文件数（1 到 64）", integer(1, 64))
+    .addOption(new Option("--auto <mode>", "ffmpeg 自动压缩新下载的附件").choices(["lossy", "lossless", "off"]))
     .option("--from <dir>", "emulator 从本机已有的 WasmDroid 发布目录导入页面和系统镜像")
     .option("--check", "shell-gate 检查启动文件，database 检查驱动、连接和表结构版本，emulator 校验已安装的镜像")
     .option("--install-driver", "database：安装/更新 PostgreSQL 或 MySQL 可选驱动依赖，不提问")
@@ -79,18 +88,13 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         if (o.off) {
           app.config.rerank.enabled = false;
           await saveConfig(app.config, app.home);
-          return console.log("重排已关闭。");
+          return console.log("已保存关闭重排的设置。正在运行的服务请重启后再用。");
         }
         const model = o.model ?? (o.osdk !== false && setup.osdkAvailable() ? setup.osdkReranker() : setup.RERANKER.repo);
-        if (o.threads !== undefined) {
-          const n = Number(o.threads);
-          if (!Number.isInteger(n) || n < 0 || n > 256) throw new Error("--threads 要是 0 到 256 的整数（0 = 按进程数平分，最多 16）");
-          app.config.rerank.threads = n;
-        }
-        app.config.rerank = { ...app.config.rerank, enabled: true, model };
+        app.config.rerank = setup.localRerank(app.config.rerank, model, { threads: o.threads ?? app.config.rerank.threads });
         await saveConfig(app.config, app.home);
         // model-id-ok: 重排模型名，不是 Agent 的模型
-        console.log(`重排已开启（${model}${app.config.rerank.threads ? `，${app.config.rerank.threads} 线程` : ""}）。下一次检索生效，不用重启服务。`);
+        console.log(`已选择本机重排（${model}${app.config.rerank.threads ? `，${app.config.rerank.threads} 线程` : ""}）。正在运行的服务请重启后再用。`);
         return;
       }
       if (component === "guard") {
@@ -140,13 +144,8 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         if (!setup.installFfmpeg()) throw new Error("没有装好 ffmpeg");
         console.log(setup.ffmpegStateLine());
         const media = app.config.media;
-        if (o.concurrency) {
-          const n = Number(o.concurrency);
-          if (!Number.isInteger(n) || n < 1 || n > 64) throw new Error("--concurrency 要是 1 到 64 的整数");
-          media.concurrency = n;
-        }
+        if (o.concurrency) media.concurrency = o.concurrency;
         if (o.auto) {
-          if (!["lossy", "lossless", "off"].includes(o.auto)) throw new Error("--auto 只能是 lossy、lossless 或 off");
           media.auto.enabled = o.auto !== "off";
           if (o.auto !== "off") media.auto.mode = o.auto;
         }
@@ -154,6 +153,5 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         console.log(`同时压缩 ${media.concurrency} 个；新下载的附件${media.auto.enabled ? `自动${media.auto.mode === "lossy" ? "有损" : "无损"}压缩（${media.auto.deleteOriginals ? "删除" : "保留"}原文件）` : "不自动压缩"}`);
         return;
       }
-      throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup guard [--model 2b|08b] | omem setup documents | omem setup desktop | omem setup device | omem setup emulator [--from <dir> | --check] | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
     });
 }

@@ -281,8 +281,7 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ id, events: z.number().int().min(0).max(500).default(60) }),
     run: async (app, a) => {
       const m = await import("../agent/run/runs.ts");
-      const events = await m.runEvents(app, a.id);
-      return { run: await m.getRun(app, a.id), events: events.slice(-a.events) };
+      return { run: await m.getRun(app, a.id), events: await m.runEvents(app, a.id, 0, a.events) };
     },
   },
   "schedule-run": { description: "立即触发一个定时任务", schema: z.object({ id }), run: async (app, a) => ({ ok: await triggerSchedule(app, a.id) }) },

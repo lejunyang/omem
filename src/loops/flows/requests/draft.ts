@@ -3,8 +3,9 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
-import { HttpError, truncate, zonedParts, zoneMidnight } from "../../../core/util.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
 import type { Item } from "../../../context/items/store.ts";
+import { dayOf, dueAtOf } from "../../../context/items/tracking/days.ts";
 import { accountOf } from "../../../context/items/tracking/people.ts";
 import { remoteAddress } from "../../../kernel/agent/git/git-host.ts";
 import type { UiField } from "../../../kernel/asks/ui-blocks.ts";
@@ -22,14 +23,12 @@ export type Ticket = { kind: string; values: Values; own: string[] };
 const DONE = "\n\n怎么算做完：";
 export const composeDetail = (f: Pick<Facts, "detail" | "done">) => `${f.detail}${DONE}${f.done}`;
 export const DAY = /^\d{4}-\d{2}-\d{2}$/;
-/** 截止写到那一天结束；读回来是哪一天。 */
-export const dueAtOf = (app: App, day: string | null) => day && new Date(zoneMidnight(day, app.config.timezone).getTime() + 86_340_000).toISOString();
-const dueDay = (app: App, dueAt: string | null) => !dueAt || DAY.test(dueAt) ? dueAt : zonedParts(dueAt, app.config.timezone).date;
+export { dueAtOf };
 /** 受理时记在时间线上的那一条，`actor` 是谁提的；不是受理来的没有。 */
 export const requesterOf = async (app: App, itemId: string) => (await one<{ actor: string }>(app.db, "select actor from item_events where item_id=? and kind='request' order by id limit 1", itemId))?.actor ?? null;
 export async function factsOf(app: App, item: Item): Promise<Facts> {
   const at = item.detail.lastIndexOf(DONE);
-  return { title: item.title, detail: at < 0 ? item.detail : item.detail.slice(0, at), done: at < 0 ? "" : item.detail.slice(at + DONE.length), due: dueDay(app, item.dueAt), ownerId: item.userId, requesterId: await requesterOf(app, item.id), spaceId: item.spaceId };
+  return { title: item.title, detail: at < 0 ? item.detail : item.detail.slice(0, at), done: at < 0 ? "" : item.detail.slice(at + DONE.length), due: item.dueAt && dayOf(app, item.dueAt), ownerId: item.userId, requesterId: await requesterOf(app, item.id), spaceId: item.spaceId };
 }
 
 /** 事项走到那一步才有的：编码交办的分支和仓库、挂着的另一种单子。 */

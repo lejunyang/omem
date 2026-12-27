@@ -4,7 +4,7 @@ import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { appendToSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { addChange, lineTimeline, recordChange, sourceKeys } from "../../../src/context/items/changes/changes.ts";
+import { addChange, allNoted, lineTimeline, recordChange, sourceKeys } from "../../../src/context/items/changes/changes.ts";
 import { defineMetric, recordPoints } from "../../../src/context/metrics/metrics.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -71,6 +71,37 @@ describe("变化台账：一件事只记一次", () => {
     expect(await sourceKeys(t.app, [`src:${doc.id}#L3-L4`])).toEqual(before);
     // Memories, items and plain words are no source.
     expect(await sourceKeys(t.app, ["mem:m_1", "item:i_1", "随便一句"])).toEqual([]);
+  });
+
+  it("判断是否已经记过时，消息编号逐字匹配", async () => {
+    const t = await setup();
+    const seen = await t.say("计划已确认", "om_aXb");
+    const another = await t.say("上线时间仍未确认", "om_a_b");
+    const lower = await t.say("还要再测一次", "om_axb");
+    await recordChange(t.app, { itemId: t.item.id, type: "scope", summary: "计划已确认", refs: [seen], origin: "follow" });
+    expect(await allNoted(t.app, t.item.id, [seen])).toBe(true);
+    expect(await allNoted(t.app, t.item.id, [another])).toBe(false);
+    expect(await allNoted(t.app, t.item.id, [lower])).toBe(false);
+  });
+
+  it("一条来源里有十多项不同的决定，每项都能按原样重放", async () => {
+    const t = await setup();
+    const put = (n: number) => addChange(t.app, { itemId: t.item.id, type: "decision", summary: `第 ${n} 项决定`, source: "event:choices", origin: "owner", runId: "r_demo" });
+    const ids: (string | null)[] = [];
+    for (let i = 0; i < 12; i++) ids.push(await put(i));
+    expect(new Set(ids).size).toBe(12);
+    expect(await put(11)).toBe(ids[11]);
+    expect(await rows(t.app, t.item.id)).toHaveLength(12);
+  });
+
+  it("同一批决定的依据部分重叠时，编号不冲突", async () => {
+    const t = await setup();
+    const put = (summary: string, refs: string[]) => addChange(t.app, { itemId: t.item.id, type: "decision", summary, refs, origin: "owner", runId: "r_demo" });
+    await put("先做退款", ["msg:a", "msg:c"]);
+    await put("按单退费", ["msg:b", "msg:c"]);
+    const last = await put("下周验收", ["msg:b"]);
+    expect(await put("下周验收", ["msg:b"])).toBe(last);
+    expect(await rows(t.app, t.item.id)).toHaveLength(3);
   });
 
   it("本人处理过的变化，后来者不改它的说法", async () => {

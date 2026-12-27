@@ -4,6 +4,7 @@ import { DOC_URL, normalizeDocUrl, attrs, label, anchor } from "./content.ts";
 
 // ---- linked docs ---------------------------------------------------------------------
 type Link = { url: string; title: string };
+type LocalDocs = ReadonlyMap<string, { id: string; title: string }>;
 
 /** `<cite doc-id … file-type="wiki|docx|doc">` and plain doc links, by normalized URL. */
 export function docLinks(text: string, origin: string, self: string) {
@@ -52,12 +53,12 @@ export async function findLarkDoc(app: App, spaceId: string, url: string, includ
 }
 
 /** Rewrite cites and doc links: local copies become `src:` links, the rest stay Feishu links. */
-export function rewriteLinks(text: string, origin: string, local: Map<string, { id: string; title: string }>) {
+export function rewriteLinks(text: string, origin: string, local: LocalDocs) {
   const linkFor = (url: string, title: string) => {
     const l = local.get(url);
     return l ? anchor(`src:${l.id}`, label(title || l.title)) : anchor(url, label(title || "飞书文档"));
   };
-  let out = text.replace(/<cite\b[^>]*?>\s*<\/cite>/g, (tag) => {
+  const out = text.replace(/<cite\b[^>]*?>\s*<\/cite>/g, (tag) => {
     const a = attrs(tag);
     const type = { wiki: "wiki", docx: "docx", doc: "docs" }[a["file-type"] ?? ""];
     if (type && a["doc-id"]) return linkFor(`${origin}/${type}/${a["doc-id"]}`, a.title ?? "");
@@ -65,8 +66,14 @@ export function rewriteLinks(text: string, origin: string, local: Map<string, { 
     if (kind && a["doc-id"]) return anchor(`${origin}/${kind}/${a["doc-id"]}`, label(a.title || "飞书文件"));
     return a.title ? label(a.title) : "";
   });
+  return rewriteDocUrls(out, local);
+}
+
+/** Use the same whole-token lookup for the first import and for links filled in later. */
+export function rewriteDocUrls(text: string, local: LocalDocs) {
+  if (!local.size) return text;
   // <a href="feishu doc url"> → <a href="src:id">.
-  out = out.replace(/(<a\b[^>]*\bhref=")([^"]+)"/g, (whole, pre: string, href: string) => {
+  let out = text.replace(/(<a\b[^>]*\bhref=")([^"]+)"/g, (whole, pre: string, href: string) => {
     try {
       const l = local.get(normalizeDocUrl(href.replace(/&amp;/g, "&")).url);
       return l ? `${pre}src:${l.id}"` : whole;
@@ -78,7 +85,7 @@ export function rewriteLinks(text: string, origin: string, local: Map<string, { 
   out = out.replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (whole, text: string, href: string) => {
     try {
       const l = local.get(normalizeDocUrl(href).url);
-      return l ? `[${text || l.title}](src:${l.id})` : whole;
+      return l ? `[${text || label(l.title)}](src:${l.id})` : whole;
     } catch {
       return whole;
     }

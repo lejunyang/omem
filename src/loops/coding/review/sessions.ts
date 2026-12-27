@@ -3,7 +3,7 @@ import type { App } from "../../../core/app.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { loadRole } from "../../../kernel/agent/run/runner.ts";
 import {
-  BUILTIN_CHECKS, checkBrief, FINDING_FORMAT, REVIEW_TOOLS, reviewChecks, reviewPickAllowed, rotatedExecution, SEVERITY_LABEL,
+  BUILTIN_CHECKS, checkBrief, FINDING_FORMAT, namedReviewAI, REVIEW_TOOLS, reviewChecks, reviewPickAllowed, rotatedExecution, SEVERITY_LABEL,
   type CheckInfo, type ReviewPlan,
 } from "./review.ts";
 
@@ -15,32 +15,34 @@ import {
  * and AI are its own), and so does a check whose AI the owner named.
  */
 
-/** One session of a round: its checks, and its place among the shared ones (0 is the first; null: a profile's own). */
+/** One session of a round: its checks, and its place among the shared ones (0 is the first; null: a profile's own or an explicitly named AI). */
 export type ReviewSession = { names: string[]; at: number | null };
 
 /** auto: together, apart where review-lead says so; two: always two when there are two checks; separate: one per check. */
 export const SESSION_MODES = ["auto", "two", "separate"] as const;
 export const MAX_SESSIONS = 3;
 
-type NamedAIs = { reviewExecutions?: Record<string, Execution>; roundReview?: { ais?: Record<string, Execution> } };
+type NamedAIs = Parameters<typeof namedReviewAI>[0];
 
 export function reviewSessions(app: App, plan: Pick<ReviewPlan, "checks" | "sessions">, input: NamedAIs = {}): ReviewSession[] {
   const mode = app.config.review.sessions ?? "auto";
   if (mode === "separate") return plan.checks.map((n) => ({ names: [n], at: null }));
   const order = new Map(reviewChecks(app).map((c, i) => [c.name, i]));
   const checks = [...plan.checks].sort((a, b) => (order.get(a) ?? order.size) - (order.get(b) ?? order.size));
-  const named = { ...input.reviewExecutions, ...input.roundReview?.ais };
-  const shared = checks.filter((n) => BUILTIN_CHECKS[n]);
+  // A study sets one AI for the whole review. Only a per-check pick needs its own session.
+  const perCheck = input.studyFindingId ? { ...input, reviewExecution: undefined } : input;
+  const shared = checks.filter((n) => BUILTIN_CHECKS[n] && !namedReviewAI(perCheck, n));
   const asked = (n: string) => plan.sessions?.[n] ?? 1;
   // Two sessions whatever review-lead said: it did not divide them, so every other check goes to the second.
   const alternate = mode === "two" && new Set(shared.map(asked)).size === 1;
-  const groups = new Map<string, string[]>();
+  const groups = new Map<number | string, string[]>();
   for (const n of checks) {
-    const key = BUILTIN_CHECKS[n] ? JSON.stringify([alternate ? shared.indexOf(n) % 2 : asked(n), named[n] ?? null]) : n;
+    const i = shared.indexOf(n);
+    const key = i < 0 ? n : alternate ? i % 2 : asked(n);
     groups.set(key, [...(groups.get(key) ?? []), n]);
   }
   let at = 0;
-  return [...groups.values()].map((names) => ({ names, at: BUILTIN_CHECKS[names[0]] ? at++ : null }));
+  return [...groups].map(([key, names]) => ({ names, at: typeof key === "number" ? at++ : null }));
 }
 
 /** A session's name in events and on the page: its checks (`reviewer+review-business`), read back by `sessionChecks`. */

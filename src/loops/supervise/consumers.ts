@@ -66,16 +66,16 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }, { kind: "chats", required: false }],
     files: ["supervisor-code.ts", "supervisor-report.ts", "supervisor.ts"],
   },
-  // long-tasks.ts：upsertItem / addItemEvent 保存长任务进展；auto-follow.ts 把跟进提示写回会话。
+  // long-tasks.ts 保存进展、撤销旧提问或把问题交还本人；auto-follow.ts 把跟进提示写回会话。
   {
     id: "supervise.long-tasks",
     roles: [],
     runs: [],
     reads: [
       { kind: "items", required: false }, { kind: "flows", required: false }, { kind: "chats", required: false },
-      { kind: "sources", required: false },
+      { kind: "sources", required: false }, { kind: "asks", required: false },
     ],
-    writes: [{ kind: "items", required: true }, { kind: "chats", required: false }],
+    writes: [{ kind: "items", required: true }, { kind: "chats", required: false }, { kind: "asks", required: false }],
     files: ["auto-follow.ts", "long-tasks-http.ts", "long-tasks.ts"],
   },
   // wakes.ts：唤醒交回会话；运行进展是支撑记录。

@@ -9,6 +9,7 @@ import { gitAsync } from "../../../src/core/git.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
+import * as peers from "../../../src/kernel/peers/peers.ts";
 import { addPeer, invite } from "../../../src/kernel/peers/peers.ts";
 import { shareInvite } from "../../../src/kernel/peers/federation.ts";
 import { remoteKey } from "../../../src/kernel/base/repositories.ts";
@@ -19,15 +20,15 @@ import { getStage, itemFlow } from "../../../src/loops/flows/store.ts";
 import { getItem } from "../../../src/context/items/store.ts";
 import { startTrial } from "../../../src/loops/studies/trials.ts";
 import { answerAsk } from "../../../src/kernel/asks/asks.ts";
-import { getRun, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds } from "../../../src/kernel/agent/run/artifacts.ts";
+import { createRun, getRun, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { artifactInbox, artifactPath, artifactsByIds, collectInbox, listArtifacts } from "../../../src/kernel/agent/run/artifacts.ts";
 import { seedBuiltinSkills } from "../../../src/kernel/agent/prompt/specs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { proposeDirections, readLedger, studyView } from "../../../src/loops/studies/service.ts";
 import { trials } from "../../../src/loops/studies/store.ts";
 import { checkEnvPeers } from "../../../src/loops/studies/envs.ts";
-import { acceptPeerTrial, cancelPeerTrialRun, peerTrialResult, findRepoByRemotes, MAX_EVIDENCE_FILE } from "../../../src/loops/studies/remote-host.ts";
+import { acceptPeerTrial, cancelPeerTrialRun, peerTrialResult, findRepoByRemotes, evidenceFiles, MAX_EVIDENCE_FILE, MAX_EVIDENCE_TOTAL } from "../../../src/loops/studies/remote-host.ts";
 import { PEER_LOST_MS, PEER_RETRY_MS } from "../../../src/loops/studies/remote.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
@@ -104,6 +105,28 @@ async function setup(o: Opts = {}) {
 }
 
 describe("把试验派给另一台设备", () => {
+  it("证据截断说明也计入单份和总量上限，中文不截在半个字上", async () => {
+    const app = await testApp(); apps.push(app);
+    const r = await createRun(app, { kind: "peer-trial", userId: "owner", spaceId: "personal", title: "证据", taken: true });
+    const inbox = artifactInbox(app, r.id);
+    writeFileSync(join(inbox, "0.log"), "开头");
+    const content = "文".repeat(Math.ceil(MAX_EVIDENCE_FILE / 3) + 10);
+    for (let i = 1; i <= 5; i++) writeFileSync(join(inbox, `${i}.log`), content);
+    const { made } = await collectInbox(app, r.id, { source: "agent", by: "test" });
+    const { files, omitted } = await evidenceFiles(app, made.map(a => a.id));
+    expect(files).toHaveLength(5);
+    expect(omitted).toEqual([expect.stringContaining("5.log")]);
+    const contents = files.map(file => Buffer.from(file.data, "base64"));
+    expect(contents.reduce((sum, data) => sum + data.length, 0)).toBeLessThanOrEqual(MAX_EVIDENCE_TOTAL);
+    expect(contents[0].toString()).toBe("开头");
+    for (const data of contents.slice(1)) {
+      expect(data.length).toBeLessThanOrEqual(MAX_EVIDENCE_FILE);
+      expect(data.length).toBeGreaterThan(MAX_EVIDENCE_FILE - 1024);
+      expect(data.toString()).toContain("以下截断");
+      expect(data.toString()).not.toContain("�");
+    }
+  });
+
   it("那台按远端地址认出仓库，取一次缺的提交，在自己的工作区里跑；结果和证据回到本机的研究记录", async () => {
     const f = await setup();
     await f.select();
@@ -131,8 +154,18 @@ describe("把试验派给另一台设备", () => {
       // Only this trial, only files.
       expect((await callTool(f.tool(input.runId!), "trial_report", { trial: "st_other", result: "passed", summary: "别的" })).isError).toBe(true);
       expect((await callTool(f.tool(input.runId!), "trial_report", { trial: t0.id, result: "passed", summary: "引用", evidence: ["src:abcdef12"] })).isError).toBe(true);
+      const incomplete = await callTool(f.tool(input.runId!), "trial_report", {
+        trial: t0.id, result: "failed", summary: "证据不全", evidence: ["exit.log", "missing.log"],
+      });
+      expect(incomplete.isError).toBe(true);
+      expect(await listArtifacts(f.there, input.runId!)).toHaveLength(0);
       const ok = await callTool(f.tool(input.runId!), "trial_report", { trial: t0.id, result: "failed", summary: "失败时退出码仍是 0", evidence: [join(inbox, "exit.log"), join(inbox, "trace.log")], findings: [{ kind: "defect", title: "失败退出码是 0", repro: "demo run --fail; echo $?" }] });
       expect(ok.isError).toBe(false);
+      const duplicate = await callTool(f.tool(input.runId!), "trial_report", {
+        trial: t0.id, result: "passed", summary: "第二次交结果", evidence_text: "重复提交",
+      });
+      expect(duplicate.isError).toBe(true);
+      expect(await listArtifacts(f.there, input.runId!)).toHaveLength(2);
     });
     // The owner's checkout there is left as it was; the commit was fetched into its repository; the workspace is given back.
     expect(await git(f.rootThere, "rev-parse", "HEAD")).toBe(f.firstThere);
@@ -152,7 +185,7 @@ describe("把试验派给另一台设备", () => {
     expect(files.map((a) => a.name).sort()).toEqual(["exit.log", "trace.log"]);
     expect(readFileSync(artifactPath(f.here, files.find((a) => a.name === "exit.log")!), "utf8")).toContain("exit 0");
     const cut = readFileSync(artifactPath(f.here, files.find((a) => a.name === "trace.log")!), "utf8");
-    expect(cut.length).toBeLessThan(MAX_EVIDENCE_FILE + 200); expect(cut).toContain("以下截断");
+    expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(MAX_EVIDENCE_FILE); expect(cut).toContain("以下截断");
     const view = (await studyView(f.here, f.item.id)).trials.find((x) => x.id === t.id)!;
     expect(view).toMatchObject({ peer: "build-box", peerRunId: remote.id, runId: local.id, result: "failed" });
     expect(await readLedger(f.here, { item: f.item.id }, null)).toContain("在设备 build-box 上跑");
@@ -239,12 +272,36 @@ describe("把试验派给另一台设备", () => {
     await stopFlow(g.here, g.item.id, "owner");
     expect((await getRun(g.there, second.id)).status).toBe("cancelled");
     expect((await trials(g.here, g.item.id))[0].state).toBe("queued");
+
+    // The same trial may be attempted again. Concurrent copies of that new attempt still run once.
+    const request = (await getRun(g.there, second.id)).input.request;
+    const resend = (attempt: number) => peers.peerFetch(g.here, "build-box", `/api/peer/trial?attempt=${attempt}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+    });
+    expect((await resend(0)).status).toBe(400);
+    const [a, b] = await Promise.all([resend(2), resend(2)]);
+    const next = (await g.remoteRuns())[1];
+    expect(next.id).not.toBe(second.id);
+    expect(await a.json()).toMatchObject({ runId: next.id });
+    expect(await b.json()).toMatchObject({ runId: next.id });
+    expect(await g.remoteRuns()).toHaveLength(2);
   }, 90_000);
 
-  it("准备不了工作区时那台交回“跑不了”", async () => {
+  it("接单后回包丢失，重发取回原运行；准备不了工作区时那台交回“跑不了”", async () => {
     const f = await setup();
+    const send = peers.peerFetch;
+    const lost = vi.spyOn(peers, "peerFetch").mockImplementationOnce(async (...args) => {
+      const reply = await send(...args);
+      await reply.text();
+      throw new Error("丢失接单回包");
+    });
     await f.select();
+    lost.mockRestore();
     const [remote] = await f.remoteRuns();
+    expect((await trials(f.here, f.item.id))[0]).toMatchObject({ state: "queued", failures: 1, attempts: 0 });
+    await flowReminders(f.here, new Date(Date.parse((await f.stage()).control.waitUntil!) + 1000));
+    expect(await f.remoteRuns()).toHaveLength(1);
+    expect((await trials(f.here, f.item.id))[0]).toMatchObject({ peer_run: remote.id, state: "running", attempts: 1 });
     // The commit is nowhere to be fetched from.
     const input = (await getRun(f.there, remote.id)).input as { repos: { commit: string }[] };
     input.repos[0].commit = "0123456789abcdef0123456789abcdef01234567";

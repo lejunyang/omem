@@ -8,7 +8,7 @@ import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { requireItem } from "../../../src/context/items/access.ts";
@@ -17,6 +17,7 @@ import { describeStage, parseFlow, parseFlowForSave, saveFlow } from "../../../s
 import { flowStageCards, flowView, ownerAction, recordStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, stageLog } from "../../../src/loops/flows/store.ts";
 import { personLabel, personStagesFor } from "../../../src/loops/flows/people.ts";
+import { queueReconcile } from "../../../src/loops/flows/reconcile.ts";
 import { flowBoard } from "../../../src/loops/flows/http.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
@@ -147,6 +148,33 @@ describe("by: person", () => {
     expect(await s("a")).toMatchObject({ state: "doing", assignee: "xw" });
     expect((await getAsk(app, (await s("a")).askId!)).userId).toBe("xw");
   });
+  it("对账不能替指定的人确认完成", async () => {
+    const { app, item, s } = await started([{ id: "a", name: "联调", by: { person: "小王" } }]);
+    const card = (await s("a")).askId;
+    const r = (await queueReconcile(app, item.id, new Date(Date.now() + 7 * 3600_000)))!;
+    await run(app.db, "update runs set status='running' where id=?", r.id);
+    await setRunOutput(app, r.id, { reconcileVersions: { a: (await stageLog(app, item.id))[0].id } });
+    await expect(reportStage(app, item.id, "a", { state: "done", note: "接口已联调", evidence: [r.id] }, { actor: "flow-reconcile", userId: "owner", runId: r.id })).rejects.toThrow("承担人");
+    expect(await s("a")).toMatchObject({ state: "doing", assignee: "xw", askId: card });
+    expect((await getAsk(app, card!)).status).toBe("pending");
+  });
+  it.each([["小王", "xw"], ["item-owner", "owner"]])("助手重复交结果仍等 %s 确认，原卡显示最新结论", async (person, userId) => {
+    const { app, item, s } = await started([{ id: "a", name: "联调", by: { person } }, { id: "b", name: "上线", by: "wait" }]);
+    const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "核对" });
+    const ctx = { app, userId: "owner", runId: r.id, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" as const };
+    const submit = (note: string) => callTool(ctx, "stage_report", { item: item.id, stage: "a", state: "done", note, evidence: [r.id] });
+    expect((await submit("接口已联调")).isError).not.toBe(true);
+    const first = (await s("a")).askId;
+    expect(first).toBeTruthy();
+    expect((await submit("补查退款接口也已通过")).isError).not.toBe(true);
+    expect(await s("a")).toMatchObject({ state: "doing", askId: first });
+    expect((await s("b")).state).toBe("pending");
+    const check = await getAsk(app, first!);
+    expect(check).toMatchObject({ userId, status: "pending" });
+    expect(check.question).toContain("补查退款接口也已通过");
+    await answerAsk(app, check.id, { choice: 0, by: userId });
+    expect((await s("b")).state).toBe("doing");
+  });
   it("别人替他说做完了先问他；要本人点头的，他说了再问本人", async () => {
     const { app, item, s } = await started([{ id: "a", name: "联调", by: { person: "小王" }, done: "confirm" }]);
     const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "核对" });
@@ -155,6 +183,8 @@ describe("by: person", () => {
     expect(check).toMatchObject({ userId: "xw" });
     expect(await s("a")).toMatchObject({ state: "doing", assignee: "xw" });
     expect((await personStagesFor(app, "xw"))[0]?.kind).toBe("check");
+    await reportStage(app, item.id, "a", { state: "done", note: "退款接口也已联调", evidence: [r.id] }, { actor: "assistant", userId: "owner", runId: r.id });
+    expect(await s("a")).toMatchObject({ state: "doing", assignee: "xw", askId: check.id });
     await answerAsk(app, check.id, { choice: 0, by: "xw" });
     const nod = await getAsk(app, (await s("a")).askId!);
     expect(nod.userId).toBe("owner");
@@ -180,9 +210,36 @@ describe("by: person", () => {
     expect(await s("b")).toMatchObject({ state: "done", by: "person:xw" });
     expect((await lastLog(app, item.id, "b")).note).toBe("小王补录：上周就联调过了");
   });
+  it("新一轮等事项主人同意时，指定的人不能用补录放行", async () => {
+    const { app, item, s } = await setup();
+    await saveFlow(app, YAML.stringify({ id: "team", name: "团队交付", repeat: { from: "a", every: "done", auto: 0 },
+      stages: [{ id: "a", name: "联调", by: { person: "小王" } }, { id: "b", name: "核对", by: "wait", needs: [] }] }), "user");
+    await startFlow(app, item.id, "team", owner);
+    await ownerAction(app, item.id, "a", "done", "联调通过", "xw");
+    await ownerAction(app, item.id, "b", "done", "已核对", "owner");
+    const card = (await s("a")).askId!;
+    await expect(recordStage(app, item.id, "a", "上周已联调", [], "xw")).rejects.toThrow("事项本人");
+    expect((await getAsk(app, card)).status).toBe("pending");
+    expect((await s("b")).state).toBe("pending");
+    await answerAsk(app, card, { choice: 0, by: "owner" });
+    expect(await s("a")).toMatchObject({ state: "doing", assignee: "xw" });
+  });
 });
 
 describe("gate: person", () => {
+  it("本人同意开新一轮后，仍等指定的人放行第一段", async () => {
+    const { app, item, s } = await setup();
+    await saveFlow(app, YAML.stringify({ id: "team", name: "团队交付", repeat: { from: "a", every: "done", auto: 0 },
+      stages: [{ id: "a", name: "上线", by: "wait", gate: { person: "小林" } }] }), "user");
+    await startFlow(app, item.id, "team", owner);
+    await answerAsk(app, (await s("a")).askId!, { choice: 0, by: "xl" });
+    await ownerAction(app, item.id, "a", "done", "已上线", "owner");
+    expect(await s("a")).toMatchObject({ round: 2, state: "gated", control: { gateLimit: true } });
+    await answerAsk(app, (await s("a")).askId!, { choice: 0, by: "owner" });
+    expect(await s("a")).toMatchObject({ state: "gated", assignee: "xl", control: { gateLimit: false } });
+    await answerAsk(app, (await s("a")).askId!, { choice: 0, by: "xl" });
+    expect(await s("a")).toMatchObject({ state: "doing", attempt: 1 });
+  });
   it("只有那个人、事项主人或本人能确认开始", async () => {
     const { app, item, s } = await started([{ id: "a", name: "上线", by: "wait", gate: { person: "小林" } }]);
     expect(await s("a")).toMatchObject({ state: "gated", waitingOn: "小林", assignee: "xl" });

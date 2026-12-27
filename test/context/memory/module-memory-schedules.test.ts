@@ -36,6 +36,7 @@ it("关库前停掉记忆定时任务和每分钟的补跑巡查", async () => {
   const app = await testApp();
   vi.useFakeTimers();
   try {
+    await restartScheduler(app);
     await upsertSchedule(app, { id: "memory-review", kind: "memory-review", cron: "20 1 * * *", enabled: true });
     expect(vi.getTimerCount()).toBe(2);
   } finally { app.db.close(); }

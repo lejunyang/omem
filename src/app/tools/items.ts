@@ -1,23 +1,24 @@
-import { seqFind, seqMap, seqReplace } from "../../core/seq.ts";
+import { seqEvery, seqFind, seqMap, seqReplace } from "../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { userName, nameForOthers, OWNER, scopeFor } from "../../core/users.ts";
 import { def } from "../../kernel/tools/registry.ts";
-import { ITEM_KINDS, upsertItem, addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
+import { ITEM_KINDS, upsertItem, addItemEvent, getItem, itemEvents, itemAudienceFilter, type ItemEvent } from "../../context/items/store.ts";
 import { NEXT_KINDS } from "../../context/items/work/line-schemas.ts";
 import { CHANGE_TYPES, addChange } from "../../context/items/changes/changes.ts";
 import { refs } from "../../kernel/tools/refs.ts";
-import { requireItem, itemAccess, writableParents, itemScope } from "../../context/items/access.ts";
+import { requireItem, itemAccess, writableParents, itemToolScope } from "../../context/items/access.ts";
 import { inScope, space, runThread } from "../../kernel/tools/scope.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { all, one } from "../../core/db.ts";
 import { ancestorIds, MAX_DEPTH } from "../../context/items/tree.ts";
 import { ownTurn, turnLine, notOwnersBusiness } from "../../kernel/tools/turn.ts";
-import type { App } from "../../core/app.ts";
+import { itemReferences } from "../../context/items/tools/list.ts";
 import { citeText } from "../../context/sources/links/cite-anchors.ts";
 import { can } from "../../kernel/identity/permissions.ts";
+import { readersFor } from "../../kernel/identity/run-subjects.ts";
 import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { itemTier, requireTier, setTierByPerson } from "../../context/items/tracking/classify.ts";
 import { closedClassOf, requireOpenClass } from "../../kernel/modules/context-classes.ts";
@@ -271,17 +272,17 @@ const FLOW_LOG_SHOWN = 15;
 const EVENTS_SHOWN = 40;
 
 /** The newest events of an item's timeline (before `before`, an event id, when paging back), and how many are older. */
-async function itemTimeline(app: App, id: string, before?: number) {
-  const events = (await itemEvents(app, id)).filter((e) => !before || e.id < before);
+async function itemTimeline(ctx: ToolContext, recent: ItemEvent[], earlier: number) {
+  const { app } = ctx;
   // Each entry's citations as they read now (sources/cite-anchors.ts); one whose citation changed or went says how to read it as cited.
-  const shown = await seqMap(events.slice(-EVENTS_SHOWN), async ({ syncKey, ...e }) => {
+  const shown = await seqMap(recent, async ({ syncKey, ...e }) => {
     if (!syncKey || !(e.text.includes("src:") || e.sourceRefs.some((r) => r.includes("src:")))) return e;
     const holder = `item-event:${syncKey}`;
     const text = await citeText(app, holder, e.text, { footer: false }), sourceRefs = await seqMap(e.sourceRefs, (r) => citeText(app, holder, r, { footer: false }));
     const flagged = [text, ...sourceRefs].some((t) => /（材料已[改删]）/.test(t)) && !/（材料已[改删]）/.test([e.text, ...e.sourceRefs].join("\n"));
     return { ...e, text, sourceRefs, ...(flagged ? { asCited: holder } : {}) };
   });
-  return { events: shown, ...(shown.some((e) => "asCited" in e) ? { citeNote: "时间线里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited 填那条的 asCited" } : {}),...(events.length > shown.length ? { earlierEvents: { count: events.length - shown.length, before: shown[0].id } } : {}) };
+  return { events: shown, ...(shown.some((e) => "asCited" in e) ? { citeNote: "时间线里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited 填那条的 asCited" } : {}),...(earlier ? { earlierEvents: { count: earlier, before: shown[0].id } } : {}) };
 }
 
 export function registerReadItemTool() {
@@ -292,29 +293,57 @@ export function registerReadItemTool() {
     schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id"),
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),
     handler: async (ctx, a) => {
+      const readers = readersFor(ctx), member = readers[1];
       const item = await requireItem(ctx.app, a.item_id, ctx.userId, "read");
+      if (member && !await itemAccess(ctx.app, member, item, "read")) throw new HttpError(404, "事项不存在");
       requireOpenClass("items", item, `读工作线 ${item.id}`);
-      const readable = (await itemScope(ctx.app, ctx.userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces)).spaceIds ?? null;
+      const discovery = await itemToolScope(ctx, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces);
+      const readable = discovery.spaceIds ?? null;
       if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能读取该事项");
+      const also = member ? { member, spaces: readable, ownerId: item.userId } : undefined;
       const { listWorkFiles } = await import("../../context/sources/work.ts");
-      const files = (await listWorkFiles(ctx.app, { item: item.id, spaces: readable, userId: ctx.userId })).map((f) => ({ id: `src:${f.id}`, path: f.uri, title: f.title, updatedAt: f.updatedAt, expiresAt: f.expiresAt, lines: f.lines }));
+      const files = (await listWorkFiles(ctx.app, { item: item.id, spaces: readable, userId: readers })).map((f) => ({ id: `src:${f.id}`, path: f.uri, title: f.title, updatedAt: f.updatedAt, expiresAt: f.expiresAt, lines: f.lines }));
       const { materialViews } = await import("../../context/items/work/materials.ts");
-      const materials = (await materialViews(ctx.app, item.id, ctx.userId)).filter(m => !readable || (m.spaceId && readable.includes(m.spaceId))).map((m) => ({ id: m.id, kind: m.kind, ref: m.kind === "source" ? `src:${m.ref}` : m.ref, title: m.title, ...m.meta, hash: undefined, readable: m.readable, ...(m.changed ? { changedSinceAdded: true } : {}), ...(m.missing ? { missing: true } : {}) }));
+      const materials = (await materialViews(ctx.app, item.id, ctx.userId, also)).filter(m => !readable || (m.spaceId && readable.includes(m.spaceId))).map((m) => ({ id: m.id, kind: m.kind, ref: m.kind === "source" ? `src:${m.ref}` : m.ref, title: m.title, ...m.meta, hash: undefined, readable: m.readable, ...(m.changed ? { changedSinceAdded: true } : {}), ...(m.missing ? { missing: true } : {}) }));
       // Where the work goes on and what is running for it (items/places.ts).
       const { itemPlaces, itemRuns } = await import("../../context/items/members/places.ts");
-      const places = (item.userId === ctx.userId ? await itemPlaces(ctx.app, item.id, ctx.userId) : []).map(({ link: _, spaceId: __, ...p }) => ({ ...p, ref: p.kind === "source" ? `src:${p.ref}` : p.ref }));
-      const runs = (await itemRuns(ctx.app, item.id, ctx.userId, item.userId !== ctx.userId)).filter((r) => r.id !== ctx.runId);
+      const places = (!also && item.userId === ctx.userId ? await itemPlaces(ctx.app, item.id, ctx.userId) : []).map(({ link: _, spaceId: __, ...p }) => ({ ...p, ref: p.kind === "source" ? `src:${p.ref}` : p.ref }));
+      const runs = (await itemRuns(ctx.app, item.id, ctx.userId, item.userId !== ctx.userId, also)).filter((r) => r.id !== ctx.runId);
       // Where it hangs and what hangs under it (items/tree.ts); a line's suggested next steps (items/lines.ts).
-      const own = await privateFilter(ctx.app, ctx.userId, "items");
+      const own = discovery.also ? await itemAudienceFilter(ctx.app, discovery) : await privateFilter(ctx.app, ctx.userId, "items");
       const parent = item.parentId ? await one<{ id: string; title: string; kind: string; status: string }>(ctx.app.db, `select id, title, kind, status from items where id = ? and (? is null or space_id in (select value from json_each(?))) and ${own.sql}`, item.parentId, readable && JSON.stringify(readable), readable && JSON.stringify(readable), ...own.params) ?? null : null;
       const children = (await all<{ id: string; title: string; kind: string; status: string; due_at: string | null }>(ctx.app.db, `select id, title, kind, status, due_at from items where parent_id = ? and (? is null or space_id in (select value from json_each(?))) and ${own.sql} order by created_at`, item.id, readable && JSON.stringify(readable), readable && JSON.stringify(readable), ...own.params)).map((c) => ({ id: c.id, title: c.title, kind: c.kind, status: c.status, dueAt: c.due_at }));
       const next = await all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
       // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
-      const told = item.userId === ctx.userId && item.userId === OWNER ? (await (await import("../../loops/chat/owner-now.ts")).toldOwner(ctx.app, [item.id])).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
+      const told = !also && item.userId === ctx.userId && item.userId === OWNER ? (await (await import("../../loops/chat/owner-now.ts")).toldOwner(ctx.app, [item.id])).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
       const tier = await itemTier(ctx.app, item);
       // Said here so nobody has to look for proposals that are mostly not there (list_item_proposals).
-      const waiting = (await one<{ n: number }>(ctx.app.db, "select count(*) n from item_update_proposals where user_id = ? and status = 'pending' and item_id = ?", ctx.userId, item.id))!.n;
-      return JSON.stringify({ item, ...(waiting ? { toCheck: `有 ${waiting} 条别处来的进展等你核对，用 list_item_proposals 看` } : {}), ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}), ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: await can(ctx.app,ctx.userId,"flows.view",item.spaceId) ? flowForAgent(await (await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...await itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+      const waiting = also ? 0 : (await one<{ n: number }>(ctx.app.db, "select count(*) n from item_update_proposals where user_id = ? and status = 'pending' and item_id = ?", ctx.userId, item.id))!.n;
+      const flow = await seqEvery(readers, user => can(ctx.app, user, "flows.view", item.spaceId))
+        ? flowForAgent(await (await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null;
+      const summary = {
+        item: also ? { ...item, parentId: parent?.id ?? null } : item,
+        ...(waiting ? { toCheck: `有 ${waiting} 条别处来的进展等你核对，用 list_item_proposals 看` } : {}),
+        ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}),
+        ...(parent ? { parent } : {}), ...(children.length ? { children } : {}),
+        ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow,
+      };
+      const related = { ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) };
+      const events = (await itemEvents(ctx.app, item.id)).filter(e => !a.events_before || e.id < a.events_before);
+      const recent = events.slice(-EVENTS_SHOWN);
+      // A watch accepts both bare material ids and source references. Keep the caller's spelling.
+      const watched = also && Array.isArray(item.watch?.sources) ? item.watch.sources.filter(s => typeof s === "string") : [];
+      const watchRefs = watched.map(s => s.startsWith("src:") ? s : "src:" + s);
+      const visible = await itemReferences(ctx, [summary, related], recent, [...item.sourceRefs, ...watchRefs]);
+      const shown = visible.clean(summary);
+      if (also) {
+        shown.item.sourceRefs = visible.refs(item.sourceRefs);
+        if (shown.item.watch?.sources) {
+          const allowed = new Set(visible.refs(watchRefs));
+          shown.item.watch.sources = watched.filter((_, i) => allowed.has(watchRefs[i]));
+        }
+      }
+      return JSON.stringify({ ...shown, ...await itemTimeline(ctx, recent.map(visible.event), events.length - recent.length), ...visible.clean(related) });
     },
   });
 }

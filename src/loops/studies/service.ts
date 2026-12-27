@@ -8,7 +8,8 @@ import { HttpError, json, newId, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
 import { describeStage } from "../flows/definitions.ts";
 import { answerAsk, getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
-import { artifactInbox, artifactsByIds, attachPath, attachText } from "../../kernel/agent/run/artifacts.ts";
+import { artifactsByIds } from "../../kernel/agent/run/artifacts.ts";
+import { collectTrialEvidence } from "./evidence.ts";
 import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { changeStage, getStage, itemFlow, type FlowActor } from "../flows/store.ts";
 import { studyOperation } from "../flows/engine.ts";
@@ -20,7 +21,7 @@ import { checkDirectionChoice, resolveEnv, thirdPartyReason } from "./envs.ts";
 import { captureBaseline } from "./workspace.ts";
 import { studyPushes } from "./push.ts";
 import { findingFix } from "./fix.ts";
-import { queuePosition } from "./fix-queue.ts";
+import { queuePositions } from "./fix-queue.ts";
 
 /** Resolve the stage from the host's flow copy, never from the caller's task text. */
 export async function runStage(app: App, runId: string) {
@@ -106,19 +107,18 @@ export async function reportTrial(app: App, report: TrialReport, by: FlowActor &
   const { r, f, d } = await runStage(app, by.runId);
   const s = d && f ? await getStage(app, f.itemId, d.id) : null;
   if (r.kind !== "study-trial" || !f || f.endedAt || f.startedAt !== r.input.flowStartedAt || !s || s.state !== "doing" || s.control.runId !== by.runId || t.state !== "running") throw new HttpError(409, "这个试验已不是当前的运行");
-  const evidence: string[] = [];
-  for (const ref of report.evidence ?? []) {
-    if (ref.startsWith("src:")) { evidence.push(ref); continue; }
-    const taken = await attachPath(app, by.runId, ref, [artifactInbox(app, by.runId)], { source: "agent", by: by.actor });
-    if (!taken.made.length || taken.skipped.length) throw new HttpError(400, `证据没有收下：${taken.skipped.join("；") || ref}`);
-    evidence.push(...taken.made.map((a) => a.id));
+  const { evidence, discard } = await collectTrialEvidence(app, r.id, report, by.actor);
+  let filed = false;
+  try {
+    // Revalidate after copying artifacts: an owner action may have cancelled this run meanwhile.
+    await studyOperation(app, t.item_id, async () => {
+      if ((await trial(app, t.id)).state !== "running" || (await itemFlow(app, t.item_id))?.endedAt || (await getStage(app, t.item_id, d!.id)).control.runId !== by.runId) throw new HttpError(409, "试验已结束或被取消");
+      await run(app.db, "update study_trials set state='reported',result=?,summary=?,evidence=?,findings=?,unsure=?,updated_at=? where id=?", report.result, report.summary, JSON.stringify(evidence), JSON.stringify(report.findings ?? []), report.unsure ? 1 : 0, now(), t.id);
+      filed = true; // A later failure advancing the flow must not remove evidence already on the trial.
+    });
+  } finally {
+    if (!filed) await discard();
   }
-  // Revalidate after copying artifacts: an owner action may have cancelled this run meanwhile.
-  await studyOperation(app, t.item_id, async () => {
-    if ((await trial(app, t.id)).state !== "running" || (await itemFlow(app, t.item_id))?.endedAt || (await getStage(app, t.item_id, d!.id)).control.runId !== by.runId) throw new HttpError(409, "试验已结束或被取消");
-    if (report.evidence_text) evidence.push((await attachText(app, r.id, report.evidence_text, { source: "agent", by: by.actor, caption: "试验证据" })).id);
-    await run(app.db, "update study_trials set state='reported',result=?,summary=?,evidence=?,findings=?,unsure=?,updated_at=? where id=?", report.result, report.summary, JSON.stringify(evidence), JSON.stringify(report.findings ?? []), report.unsure ? 1 : 0, now(), t.id);
-  });
   return "已记下试验结果；候选发现由小结归并。";
 }
 /**
@@ -182,6 +182,7 @@ export async function readLedger(app: App, input: { item: string; direction?: st
   // A summary that already read the record misses a trial filed afterwards (recordFollowTrial restarts it).
   if (runId) await setRunOutput(app, runId, { ledgerReadAt: now() });
   const history = await trials(app, input.item);
+  const entries = await findings(app, input.item), positions = queuePositions(entries);
   const currentRound = !input.direction && input.round === undefined ? (await itemFlow(app, input.item))?.round : undefined;
   const related = (await directions(app, input.item)).filter((d) => {
     if (input.direction && d.id !== input.direction) return false;
@@ -198,9 +199,9 @@ export async function readLedger(app: App, input: { item: string; direction?: st
       `${t.id} 第 ${t.round} 轮 方向 ${t.direction_id} ${t.object} × ${t.check}（${t.state}/${t.result ?? "未交"}${t.peer ? `，在设备 ${t.peer} 上跑` : ""}）`,
       t.summary, `证据：${t.evidence}${await images(app, t)}`, `候选发现：${t.findings}`,
     ].join("\n")),
-    "## 已有发现", ...await seqMap(await findings(app, input.item), async (f) => {
+    "## 已有发现", ...await seqMap(entries, async (f) => {
       const fix = await findingFix(app, f);
-      const queued = await queuePosition(app, input.item, f.id);
+      const queued = positions.get(f.id);
       return `${f.id}（${f.fixed_at ? `已改好：${f.fixed_note || "未写依据"}` : f.state}${queued ? `，排第 ${queued} 个等改` : ""}）${f.title}\n${f.repro}\n本人判定原因：${f.state_reason || "未写"}\n依据：${f.trials}${f.work_id ? `\n已有改动：${fix?.status ?? "交办记录不可用"}；重跑：${fix?.verified ?? "未验证"}；试验：${fix?.reruns.join("、") || "无"}` : ""}`;
     }),
   ].join("\n\n");
@@ -226,6 +227,7 @@ export async function chooseDirection(app: App, itemId: string, directionId: str
 /** The ledger as the item page shows it: directions with how their trials went, the latest trials, findings with the trials they rest on. */
 export async function studyView(app: App, itemId: string) {
   const item = await getItem(app, itemId), history = await trials(app, itemId);
+  const entries = await findings(app, itemId), positions = queuePositions(entries);
   const present = async (t: Trial) => {
     const evidence = json<string[]>(t.evidence, []);
     return { id: t.id, directionId: t.direction_id, round: t.round, seq: t.seq, object: t.object, check: t.check, env: t.env, state: t.state, result: t.result, summary: t.summary,
@@ -242,8 +244,8 @@ export async function studyView(app: App, itemId: string) {
         createdAt: d.created_at, updatedAt: d.updated_at };
     }),
     trials: await seqMap([...history].sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id)).slice(0, 200), present),
-    findings: await seqMap(await findings(app, itemId), async (f) => ({ id: f.id, kind: f.kind, title: f.title, repro: f.repro, state: f.state, stateReason: f.state_reason, sameAs: f.same_as, createdAt: f.created_at, updatedAt: f.updated_at,
-      round: f.round, fixedAt: f.fixed_at, fixedNote: f.fixed_note, queued: await queuePosition(app, itemId, f.id), fixNote: f.fix_note, revised: f.revised ? json<{ kind: string; title: string; repro: string } | null>(f.revised, null) : null,
+    findings: await seqMap(entries, async (f) => ({ id: f.id, kind: f.kind, title: f.title, repro: f.repro, state: f.state, stateReason: f.state_reason, sameAs: f.same_as, createdAt: f.created_at, updatedAt: f.updated_at,
+      round: f.round, fixedAt: f.fixed_at, fixedNote: f.fixed_note, queued: positions.get(f.id) ?? null, fixNote: f.fix_note, revised: f.revised ? json<{ kind: string; title: string; repro: string } | null>(f.revised, null) : null,
       fix: await findingFix(app, f), trials: await seqFlatMap(json<string[]>(f.trials, []), async (id) => { const t = history.find((t) => t.id === id); return t ? [await present(t)] : []; }) })),
     coverage: await coverage(app, item), idleRounds: await idleRounds(app, itemId),
   };

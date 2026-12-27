@@ -4,11 +4,12 @@ import { createReadStream, existsSync, readdirSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { allProfiles, saveConfig } from "../../../core/config.ts";
+import { allProfiles, saveConfigSections } from "../../../core/config.ts";
 import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { bearerToken as bearer } from "../../identity/http.ts";
 import { q, who } from "../../http/request.ts";
+import type { NodeCard } from "../mesh.ts";
 
 export async function registerPeerRoutes(server: FastifyInstance, app: App) {
   server.get("/api/peer/commands", async () => {
@@ -140,14 +141,14 @@ export async function registerDeviceRoutes(server: FastifyInstance, app: App, re
   });
   server.post("/api/peer/add", async (req) => {
     const b = q(z.object({ code: z.string().trim().min(8), via: z.string().optional(), url: z.string().url().optional() }), req.body);
-    const { addPeer, peerJson } = await import("../peers.ts");
+    const { addPeer, probePeer } = await import("../peers.ts");
     let p;
     try {
       p = await addPeer(app, b.code, { via: b.via || undefined, url: b.url });
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }
-    const error = await peerJson<{ node: string }>(app, p.id, "/api/diag", undefined, 20_000).then(() => null, (e: Error) => e.message);
+    const error = await probePeer(app, p.id, 20_000).then(() => null, (e: Error) => e.message);
     return { id: p.id, online: !error, error, ...(await peerView()) };
   });
   server.patch("/api/peers/:id", async (req) => {
@@ -179,14 +180,17 @@ export async function registerDeviceRoutes(server: FastifyInstance, app: App, re
   // Is it there, which version, which ACP agents it could lend (its own, installed).
   server.get("/api/peers/:id/status", async (req) => {
     const id = (req.params as { id: string }).id;
-    const { peerJson } = await import("../peers.ts");
+    const { peerJson, probePeer } = await import("../peers.ts");
     const started = Date.now();
     try {
-      const d = await peerJson<{ node?: string; version?: string | null }>(app, id, "/api/diag", undefined, 15_000);
-      const s = await peerJson<{ agents?: { id: string; name?: string; transport: string; installed?: boolean; peer?: unknown }[] }>(app, id, "/api/settings", undefined, 15_000).catch(() => ({ agents: [] }));
+      const d = await probePeer(app, id, 15_000);
+      const s = d.card ? { agents: [] } : await peerJson<{ agents?: { id: string; name?: string; transport: string; installed?: boolean; peer?: unknown }[] }>(app, id, "/api/settings", undefined, 15_000).catch(() => ({ agents: [] }));
       let agents = (s.agents ?? []).filter((a) => a.transport === "acp" && a.installed && !a.peer).map((a) => ({ id: a.id, name: a.name ?? a.id }));
       // Another person's server does not show its settings: what it lends is on its card (core/mesh.ts).
-      if (!agents.length) agents = ((await peerJson<{ ai?: { id: string; model: string | null }[] }>(app, id, "/api/fed/card", undefined, 15_000).catch(() => ({ ai: [] }))).ai ?? []).map((a) => ({ id: a.id, name: a.model ? `${a.id} · ${a.model}` : a.id }));
+      if (!agents.length) {
+        const card = d.card ?? await peerJson<NodeCard>(app, id, "/api/fed/card", undefined, 15_000).catch(() => null);
+        agents = (card?.ai ?? []).map((a) => ({ id: a.id, name: a.model ? `${a.id} · ${a.model}` : a.id }));
+      }
       return { online: true, ms: Date.now() - started, version: d.version ?? null, agents };
     } catch (e) {
       return { online: false, error: (e as Error).message, agents: [] };
@@ -202,10 +206,10 @@ export async function registerDeviceRoutes(server: FastifyInstance, app: App, re
     }
     const id = `${b.peer}-${b.agent}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
     if (allProfiles(app.config).some((p) => p.id === id && !(p.peer?.id === b.peer && p.peer.agent === b.agent))) throw new HttpError(409, `已经有名为 ${id} 的 Agent 配置`);
-    const rest = app.config.agents.profiles.filter((p) => !(p.peer?.id === b.peer && p.peer.agent === b.agent));
+    const profiles = app.config.agents.profiles.filter((p) => !(p.peer?.id === b.peer && p.peer.agent === b.agent));
     const name = `${(b.name ?? b.agent).replace(/\s*\(ACP\)$/, "")}（${b.peer}）`;
-    app.config.agents.profiles = [...rest, { id, name, transport: "acp", command: "omem", args: [], env: {}, idleTimeoutMs: 600_000, peer: { id: b.peer, agent: b.agent } }];
-    await saveConfig(app.config, app.home);
+    profiles.push({ id, name, transport: "acp", command: "omem", args: [], env: {}, idleTimeoutMs: 600_000, peer: { id: b.peer, agent: b.agent } });
+    await saveConfigSections(app, { agents: { ...app.config.agents, profiles } });
     return peerView();
   });
   // A device paired with us asks to forget it: the token it holds stops working.

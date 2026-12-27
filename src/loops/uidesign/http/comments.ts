@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { HttpError } from "../../../core/util.ts";
 import { addComment, commentView, getComment, handOffComments, listComments, previewOfUrl, protoByPreview, protoSceneOf, storeCommentImage, updateComment, type Commenter } from "../comments.ts";
-import { readProto } from "../protos/index.ts";
+import { readProtoHead } from "../protos/index.ts";
 
 /**
  * Comments on a prototype over omem's own API (docs/v2/loops/ui-design.md §7): the list, adding one (from the
@@ -26,7 +26,7 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
       status: z.enum(["open", "doing", "done", "dropped"]).optional(),
       scene: z.string().max(80).optional(),
     }), req.query);
-    const p = await readProto(app, who(req), id(req));
+    const p = await readProtoHead(app, who(req), id(req));
     return { proto: { id: p.id, title: p.title, version: p.version, status: p.status }, comments: (await listComments(app, by(req), p.id, q)).map((c) => commentView(p, by(req), c)) };
   });
 
@@ -47,7 +47,7 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
       note: z.string().max(8000).optional(),
       image: z.object({ data: z.string().max(20_000_000), name: z.string().max(120).optional() }).optional(),
     }), req.body);
-    const p = await readProto(app, who(req), id(req));
+    const p = await readProtoHead(app, who(req), id(req));
     const at = b.pageUrl ? previewOfUrl(b.pageUrl) : null;
     const onPage = at && at.preview === p.previewId ? at : null;
     let shot: { id: string; url: string } | null = null;
@@ -71,7 +71,7 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
   server.post("/api/uidesign/comments/:id", async (req) => {
     const b = parse(z.object({ status: z.enum(["open", "done", "dropped"]).optional(), body: z.string().max(8000).optional() }), req.body);
     const c = await updateComment(app, by(req), id(req), b);
-    return commentView(await readProto(app, who(req), c.protoId), by(req), await getComment(app, c.id));
+    return commentView(await readProtoHead(app, who(req), c.protoId), by(req), await getComment(app, c.id));
   });
 
   server.post("/api/uidesign/protos/:id/comments/hand-off", async (req) => {
@@ -86,7 +86,7 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
     const at = previewOfUrl(q.url);
     const p = at ? await protoByPreview(app, at.preview) : null;
     if (!at || !p) throw new HttpError(404, "这个页面不是原型的预览");
-    await readProto(app, who(req), p.id);
+    await readProtoHead(app, who(req), p.id);
     return { proto: { id: p.id, title: p.title, version: p.version, status: p.status }, scene: await protoSceneOf(app, p, at.path) };
   });
 }

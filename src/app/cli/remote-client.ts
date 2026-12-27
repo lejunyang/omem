@@ -17,12 +17,25 @@ export type ClientFile = { default?: string; remotes: Record<string, RemoteEntry
 export const clientPath = () => join(omemHome(), "client.json");
 
 export function readClient(): ClientFile {
+  const path = clientPath();
+  let text: string;
   try {
-    const v = JSON.parse(readFileSync(clientPath(), "utf8")) as Partial<ClientFile>;
-    return { default: v.default, remotes: v.remotes && typeof v.remotes === "object" ? v.remotes : {} };
-  } catch {
-    return { remotes: {} };
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { remotes: Object.create(null) };
+    throw e;
   }
+  // A damaged file must not make the full CLI fall back to the local library or overwrite saved logins.
+  const invalid = () => new Error(`远程地址文件格式不对，请检查 ${path}`);
+  let v: ClientFile;
+  try { v = JSON.parse(text); } catch { throw invalid(); }
+  if (!v || typeof v !== "object" || Array.isArray(v) || (v.default !== undefined && (typeof v.default !== "string" || !v.default))
+    || !v.remotes || typeof v.remotes !== "object" || Array.isArray(v.remotes)) throw invalid();
+  for (const e of Object.values(v.remotes)) {
+    if (!e || typeof e.url !== "string" || (e.token !== undefined && typeof e.token !== "string")
+      || (e.authCmd !== undefined && typeof e.authCmd !== "string")) throw invalid();
+  }
+  return { default: v.default, remotes: Object.assign(Object.create(null), v.remotes) };
 }
 
 export function writeClient(c: ClientFile) {
@@ -36,9 +49,14 @@ export function writeClient(c: ClientFile) {
   }
 }
 
+// Only the selected address needs validation. An old, invalid entry must still be replaceable.
+export const trimUrl = (url: string) => url.trim().replace(/\/+$/, "");
+
 export const normalizeUrl = (url: string) => {
-  const u = url.trim().replace(/\/+$/, "");
-  if (!/^https?:\/\/[^/]/.test(u)) throw new Error(`地址要以 http:// 或 https:// 开头：${url}`);
+  const u = trimUrl(url);
+  if (!/^https?:\/\/[^/]/i.test(u) || !URL.canParse(u)) throw new Error("请填写有效的 http:// 或 https:// 服务地址");
+  const parsed = new URL(u);
+  if (parsed.username || parsed.password || /[?#]/.test(u)) throw new Error("服务地址不能带账号、密码、查询参数或页面锚点");
   return u;
 };
 
@@ -67,6 +85,7 @@ export type RemoteTarget = {
  * a saved remote with the same address has.
  */
 export function resolveRemote(o: { url?: string; remote?: string }, env: NodeJS.ProcessEnv = process.env): RemoteTarget | null {
+  if (o.url === "" || o.remote === "") throw new Error("远程地址或名字不能为空");
   const file = readClient();
   const entryOf = (name: string) => {
     const e = file.remotes[name];
@@ -75,12 +94,11 @@ export function resolveRemote(o: { url?: string; remote?: string }, env: NodeJS.
   };
   const envCred = (): Credential | null => (env.OMEM_AUTH_CMD && env.OMEM_RUN_TICKET ? { kind: "cmd", command: env.OMEM_AUTH_CMD } : env.OMEM_TOKEN ? { kind: "token", value: env.OMEM_TOKEN } : env.OMEM_AUTH_CMD ? { kind: "cmd", command: env.OMEM_AUTH_CMD } : null);
   const entryCred = (e: RemoteEntry | undefined): Credential | null => (e?.authCmd ? { kind: "cmd", command: e.authCmd } : e?.token ? { kind: "token", value: e.token } : null);
-  const sameUrl = (url: string) => Object.entries(file.remotes).find(([, e]) => normalizeUrl(e.url) === url);
   // A run's token without an address is for the omem on this machine (what `omem tool` always did).
-  const direct = o.url ?? (o.remote ? undefined : (env.OMEM_URL ?? (env.OMEM_TOKEN ? "http://127.0.0.1:4317" : undefined)));
+  const direct = o.url ?? (o.remote ? undefined : (env.OMEM_URL || (env.OMEM_TOKEN ? "http://127.0.0.1:4317" : undefined)));
   if (direct) {
     const url = normalizeUrl(direct);
-    const saved = sameUrl(url);
+    const saved = Object.entries(file.remotes).find(([, e]) => trimUrl(e.url) === url);
     return { name: saved?.[0], url, credential: envCred() ?? entryCred(saved?.[1]), runTicket: env.OMEM_RUN_TICKET };
   }
   const name = o.remote ?? file.default;

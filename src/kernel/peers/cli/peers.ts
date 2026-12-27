@@ -229,11 +229,11 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
     .option("--via <peer>", "经由哪个设备转发")
     .option("--url <url>", "覆盖配对码里的地址")
     .action(async (code: string, o) => {
-      const { addPeer, peerJson } = await import("../peers.ts");
+      const { addPeer, probePeer } = await import("../peers.ts");
       const app = await open();
       const p = await addPeer(app, code, { via: o.via, url: o.url });
       try {
-        const d = await peerJson<{ node: string; version: string | null }>(app, p.id, "/api/diag", undefined, 20_000);
+        const d = await probePeer(app, p.id, 20_000);
         console.log(`已添加设备 ${p.id}${p.via ? `（经 ${p.via}）` : `（${p.url}）`}，连接正常：${d.node} · ${d.version ?? "版本未知"}`);
       } catch (e) {
         console.log(`已添加设备 ${p.id}，但现在连不上：${(e as Error).message}\n对方上线后直接用即可，不用重新配对；地址变了用 omem peer url ${p.id} <新地址>。`);
@@ -345,7 +345,10 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
     .description("移除设备：先请对方撤销给本机的令牌（对方在线且支持时），本机用它的 Agent 的配置一并删除")
     .action(async (id: string) => {
       const { removePeer } = await import("../peers.ts");
-      const r = await removePeer(await open(), id);
+      const app = await open();
+      const hadAgents = app.config.agents.profiles.some(p => p.peer?.id === id);
+      const r = await removePeer(app, id);
+      if (!r.removed && hadAgents) return console.log(`已清理设备 ${id} 留下的 Agent 配置。`);
       console.log(!r.removed ? `没有 ${id}` : r.revoked ? `已移除 ${id}，对方已撤销令牌` : `已移除 ${id}；对方没有确认撤销令牌，在那台机器上用 omem user tokens owner 查看、omem user revoke owner peer:<名字> 撤销`);
     });
   peer

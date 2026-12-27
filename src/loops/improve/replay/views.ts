@@ -1,7 +1,7 @@
-import { seqEvery, seqFilter, seqMap } from "../../../core/seq.ts";
+import { seqEvery } from "../../../core/seq.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
-import { canAccessRun } from "../../../kernel/identity/permissions.ts";
-import type { RunAudience } from "../../../kernel/identity/run-scope.ts";
+import { canAccessRun, runAudience } from "../../../kernel/identity/permissions.ts";
+import { runPredicate, type RunAudience } from "../../../kernel/identity/run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile, ReplayAxis } from "../../../core/config.ts";
 import { all, one } from "../../../core/db.ts";
@@ -21,7 +21,8 @@ export type ReplayView = {
   checks: { baseline: string[]; variant: string[] }; effects: { id: string; effect: string; targetKind: string; targetId: string | null; /** A skill's name, when it is known. */ targetName?: string; note: string; status: string }[];
 };
 
-async function toView(app: App, r: ReplayRow): Promise<ReplayView> {
+type EffectRow = { replay_id: string; id: string; effect: string; target_kind: string; target_id: string | null; note: string; status: string };
+function toView(r: ReplayRow, effects: EffectRow[] = []): ReplayView {
   const v = json<{ question?: string; skillName?: string; injection?: string }>(r.variant, {});
   const j = json<{ reason?: string; by?: string; agree?: boolean; sameFamily?: boolean }>(r.judge, {});
   const c = json<{ baseline?: ArmCheck; variant?: ArmCheck }>(r.checks, {});
@@ -30,20 +31,76 @@ async function toView(app: App, r: ReplayRow): Promise<ReplayView> {
     id: r.id, at: r.at, finishedAt: r.finished_at, status: r.status, signal: r.signal, axis: r.axis, axisLabel: `${AXIS_LABEL[r.axis] ?? r.axis}${v.skillName || v.injection ? `「${v.skillName ?? v.injection}」` : ""}`, verdict: r.verdict, verdictLabel: VERDICT_LABEL[r.verdict ?? ""] ?? "进行中",
     taskType: r.task_type, question: v.question ?? "", reason: j.reason ?? "", by: j.by ?? null, agree: j.agree ?? null, sameFamily: !!j.sameFamily, baseRunId: r.base_run_id, runId: r.task_run_id,
     checks: { baseline: issues(c.baseline), variant: issues(c.variant) },
-    effects: (await all<{ id: string; effect: string; target_kind: string; target_id: string | null; note: string; status: string }>(app.db, "select id, effect, target_kind, target_id, note, status from replay_effects where replay_id = ? order by at", r.id)).map((e) => ({ id: e.id, effect: e.effect, targetKind: e.target_kind, targetId: e.target_id, ...(e.target_kind === "skill" ? { targetName: v.skillName ?? /^skill:(.+)$/.exec(e.target_id ?? "")?.[1] } : {}), note: e.note, status: e.status })),
+    effects: effects.map((e) => ({ id: e.id, effect: e.effect, targetKind: e.target_kind, targetId: e.target_id, ...(e.target_kind === "skill" ? { targetName: v.skillName ?? /^skill:(.+)$/.exec(e.target_id ?? "")?.[1] } : {}), note: e.note, status: e.status })),
   };
 }
 
+const replayLinks = ["base_run_id", "task_run_id", "baseline_run_id", "arm_run_id"] as const;
+
+function replayAccess(viewer: RunAudience | undefined) {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (viewer) {
+    const access = runPredicate(viewer);
+    for (const column of replayLinks) {
+      where.push(`(r.${column} is null or exists (select 1 from runs where id=r.${column} and ${access.sql}))`);
+      params.push(...access.params);
+    }
+  }
+  return { where, params };
+}
+
+/** 原题、复盘任务和两次重答都可能被引用。先筛范围再取最近几题，避免被看不到的题占满。 */
+async function replayRows(app: App, viewer: RunAudience | undefined,
+  opts: { since?: string; limit: number; profile?: string } | { finishedAfter: string }) {
+  const { where, params } = replayAccess(viewer);
+  let join = "";
+  const digest = "finishedAfter" in opts;
+  if (digest) {
+    where.push("r.finished_at > ? and r.status in ('done', 'failed')");
+    params.push(opts.finishedAfter);
+  } else {
+    if (opts.since) {
+      where.push("r.at > ?");
+      params.push(opts.since);
+    }
+    if (opts.profile !== undefined) {
+      join = "join runs b on b.id = r.base_run_id";
+      where.push("r.verdict in ('win', 'loss', 'tie')");
+      where.push(opts.profile === "assistant" ? "b.kind = 'ask'" : "b.kind = 'agent' and json_extract(b.input, '$.spec') = ?");
+      if (opts.profile !== "assistant") params.push(opts.profile);
+    }
+    params.push(opts.limit);
+  }
+  return all<ReplayRow>(app.db, `select r.* from replays r ${join} ${where.length ? "where " + where.join(" and ") : ""}
+    order by r.at ${digest ? "asc" : "desc limit ?"}`, ...params);
+}
+
+async function replayViews(app: App, rows: ReplayRow[]) {
+  if (!rows.length) return [];
+  const effects = new Map<string, EffectRow[]>();
+  for (const e of await all<EffectRow>(app.db, `select replay_id, id, effect, target_kind, target_id, note, status from replay_effects
+    where replay_id in (select value from json_each(?)) order by at`, JSON.stringify(rows.map(r => r.id)))) {
+    const list = effects.get(e.replay_id) ?? [];
+    list.push(e);
+    effects.set(e.replay_id, list);
+  }
+  return rows.map(r => toView(r, effects.get(r.id)));
+}
+
 export async function listReplays(app: App, opts: { limit?: number; since?: string } = {}): Promise<ReplayView[]> {
-  return seqMap(await all<ReplayRow>(app.db, `select * from replays ${opts.since ? "where at > ?" : ""} order by at desc limit ?`, ...(opts.since ? [opts.since] : []), Math.min(opts.limit ?? 30, 200)), (r) => toView(app, r));
+  const viewer = await runAudience(app, (await hostAccount(app)).userId);
+  return replayViews(app, await replayRows(app, viewer, { since: opts.since, limit: Math.min(opts.limit ?? 30, 200) }));
 }
 
 /** For the settings page, the Agent page and `peer call <id> replays`: is it on, who judges, what happened last. */
 export async function replayStatus(app: App) {
   const judge = await judgeChoice(app);
+  const { userId } = await hostAccount(app);
+  const { where, params } = replayAccess(await runAudience(app, userId));
   const schedule = await one<{ enabled: number; cron: string; last_run_at: string | null }>(app.db, "select enabled, cron, last_run_at from schedules where id = 'replay'");
   let assistant: AgentProfile | null = null;
-  try { assistant = await resolveRunProfile(app, { userId: (await hostAccount(app)).userId, actor: { role: "assistant" } }); } catch {}
+  try { assistant = await resolveRunProfile(app, { userId, actor: { role: "assistant" } }); } catch {}
   const since = new Date(Date.now() - 28 * 86400_000).toISOString();
   const counts = await all<{ verdict: string; n: number }>(app.db, "select coalesce(verdict, 'running') verdict, count(*) n from replays where at > ? group by verdict", since);
   const agree = (await one<{ n: number; a: number }>(app.db, "select count(*) n, coalesce(sum(json_extract(judge, '$.agree') = 1), 0) a from replays where at > ? and json_extract(judge, '$.by') = 'judge'", since))!;
@@ -56,7 +113,8 @@ export async function replayStatus(app: App) {
     last: json<Record<string, unknown> | null>((await one<{ value: string }>(app.db, "select value from kv where key = 'replay_last'"))?.value, null),
     max: app.config.replay.max,
     days28: { verdicts: Object.fromEntries(counts.map((c) => [c.verdict, c.n])), judged: agree.n, agreed: agree.a },
-    pendingEffects: (await one<{ n: number }>(app.db, "select count(*) n from replay_effects where status = 'pending'"))!.n,
+    pendingEffects: (await one<{ n: number }>(app.db, `select count(*) n from replay_effects e join replays r on r.id = e.replay_id
+      where e.status = 'pending' ${where.length ? "and " + where.join(" and ") : ""}`, ...params))!.n,
   };
 }
 
@@ -108,9 +166,9 @@ export async function replayModelEvidence(app: App): Promise<Map<string, { type:
  */
 export async function replayDigest(app: App, since: string): Promise<{ text: string; effects: { id: string; label: string }[] } | null> {
   if (!moduleEnabled("improve")) return null;
-  const rows = await all<ReplayRow>(app.db, "select * from replays where finished_at > ? and status in ('done', 'failed') order by at", since);
-  if (!rows.length) return null;
-  const views = await seqMap(rows, (r) => toView(app, r));
+  const viewer = await runAudience(app, (await hostAccount(app)).userId);
+  const views = await replayViews(app, await replayRows(app, viewer, { finishedAfter: since }));
+  if (!views.length) return null;
   const decided = views.filter((v) => v.verdict && v.verdict !== "failed");
   const lines = decided.length && decided.every((v) => v.verdict === "tie")
     ? [`${decided.length} 题都持平${views.length > decided.length ? `（另有 ${views.length - decided.length} 题没跑完）` : ""}`]
@@ -149,21 +207,15 @@ export async function replayDreamText(app: App, memoryIds: string[]) {
 /** A comparison can quote any of the original, baseline or trial answers. */
 export async function canReadReplay(app: App, viewer: RunAudience | undefined,
   r: Pick<ReplayRow, "task_run_id" | "base_run_id" | "baseline_run_id" | "arm_run_id">) {
-  return !viewer || await seqEvery([r.base_run_id, r.task_run_id, r.baseline_run_id, r.arm_run_id], async id => !id || await canAccessRun(app, viewer.userId, id, "runs.view", viewer));
+  return !viewer || await seqEvery(replayLinks.map(k => r[k]), async id => !id || await canAccessRun(app, viewer.userId, id, "runs.view", viewer));
 }
 
 /** What the coach is told about a profile's replays (its runs that were replayed, the last 28 days). */
 export async function replayCoachText(app: App, profile: string, viewer?: RunAudience) {
   const since = new Date(Date.now() - 28 * 86400_000).toISOString();
-  const rows = await seqFilter(await all<ReplayRow>(
-    app.db,
-    `select r.* from replays r join runs b on b.id = r.base_run_id where r.at > ? and r.verdict in ('win', 'loss', 'tie') and (${profile === "assistant" ? "b.kind = 'ask'" : "b.kind = 'agent' and json_extract(b.input, '$.spec') = ?"}) order by r.at desc limit 20`,
-    since,
-    ...(profile === "assistant" ? [] : [profile]),
-  ), r => canReadReplay(app, viewer, r));
-  if (!rows.length) return "";
-  return (await seqMap(rows, async (r) => {
-    const v = await toView(app, r);
+  const rows = await replayRows(app, viewer, { since, profile, limit: 20 });
+  return rows.map((r) => {
+    const v = toView(r);
     return `- ${v.id}（${v.taskType ?? "未标题型"}）「${truncate(v.question, 60)}」：${v.axisLabel} → ${v.verdictLabel}${v.reason ? `：${truncate(v.reason, 100)}` : ""}`;
-  })).join("\n");
+  }).join("\n");
 }

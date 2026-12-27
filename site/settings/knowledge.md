@@ -370,7 +370,7 @@ omem wiki asks-backfill --space shop --limit 5
 | --- | --- | --- |
 | 复核新记忆<br>`memory.review.enabled` | **开** / 关 | 关掉后，助理写的经验和偏好不再经过复核 |
 | 复核用 | **按角色“复核记忆”的设置**，或另选后端、模型、强度 | 最好和写记忆的不是同一个模型 |
-| 引用变了的记忆每天复核<br>`memory.review.citedPerDay` | 0–200，**20** | 代码改得频繁、复核跟不上时调大，0 是不复核 |
+| 引用变了的记忆每天复核<br>`memory.review.citedPerDay` | 网页 0–200，配置文件 0–500，默认 **20** | 代码改得频繁、复核跟不上时调大，0 是不复核 |
 | 复核材料标注<br>`notes.review.enabled` | **开** / 关 | |
 | 每批标注数<br>`notes.review.batch` | 1–100，**20** | |
 | 对比运行<br>`memory.compare` | **没有** | 想比较哪个模型记得更好时加。写入只记录不生效，每加一个模型，整理的花费多一份 |
@@ -503,13 +503,11 @@ PDF、Office 文档按顺序试几种工具，前一种不行再试下一种。
 
 ### 整理新材料的低频项
 
-三档的等待时间和次数在[定时任务](./schedules)的“聊天按档位读”里改。下面几个只能改文件：
+在[定时任务](./schedules#聊天新消息攒一批再整理)里能改攒多少行或多少字开始读，也能给每档设等待时间和每天次数。下表列的是配置文件里另外几项。
 
 | 键（`ingest` 下） | 默认 | 含义 |
 | --- | --- | --- |
-| `chatLines` | 300 | 一份聊天积压到这么多行就读，不再等安静 |
-| `chatChars` | 30000 | 同上，按字数算 |
-| `quietMinutes` | 30 | 常规档没单独设时的安静时间 |
+| `quietMinutes` | 30 | 常规档没单独设时的安静时间。旧文件只写了 `chatWaitMinutes` 时沿用那个值 |
 | `maxWaitMinutes` | 180 | 常规档没单独设时的最长等待 |
 | `tiers.storeAfterEmpty` | 10 | 连续读空这么多次的群，每周提议改为只入库。0 是不提议 |
 
@@ -569,7 +567,7 @@ curl -X PUT http://localhost:4317/api/web/settings \
 
 | 键 | 默认 | 含义 |
 | --- | --- | --- |
-| `providers[].dailyCap` / `monthlyCap` | 不限 | 每天、每月最多调用几次，到了就换下一家 |
+| `providers[].dailyCap` / `monthlyCap` | 不限 | 每天、每月最多调用几次。达到上限，未指定服务的搜索和网页读取会换下一家。深度调研只交给一家，不自动重发 |
 | `order` | 空 | 通用、代码、学术、新闻各按什么顺序找。空着按 `providers` 里的先后 |
 | `blockTerms` | 空 | 查询里出现这些词就不发出去，最多 200 个 |
 | `members` | `search` | 成员能用到哪一步：`off` 不能用、`search` 搜索和读取、`all` 还能发起深度调研 |

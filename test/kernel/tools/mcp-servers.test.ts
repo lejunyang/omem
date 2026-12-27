@@ -1,11 +1,12 @@
-import { readFileSync, existsSync } from "node:fs";
+import fs, { readFileSync, existsSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { join, resolve } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { deleteMcpServer, listMcpServers, mcpServersFor, saveMcpServer } from "../../../src/kernel/agent/mcp-servers.ts";
 import { listRoleStates, setRoleMcp } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
@@ -82,6 +83,41 @@ it("saves names and set flags, keeps null values and removes omitted secrets", a
   expect(readKeys(app.home)["mcp:docs"]).toBeUndefined();
   expect(mcpServersFor(app, ["docs"])).toEqual({});
   await expect(() => deleteMcpServer(app, "docs")).rejects.toThrow("没有名为");
+});
+
+it("设置无法保存时，编辑或删除 MCP 服务不改变当前命令和密钥", async () => {
+  const app = await setup();
+  await saveMcpServer(app, "docs", { ...command, secrets: { TOKEN: "old-value" } });
+  const path = join(app.home, "config.json"), original = readFileSync(path, "utf8");
+  const before = mcpServersFor(app, ["docs"]), keys = readKeys(app.home);
+  const edit = () => saveMcpServer(app, "docs", { url: "https://example.com/mcp", secrets: { Authorization: "new-value" } });
+  writeFileSync(path, "{");
+  for (const update of [edit, () => deleteMcpServer(app, "docs")]) {
+    await expect(update()).rejects.toMatchObject({ status: 409 });
+    expect(mcpServersFor(app, ["docs"])).toEqual(before);
+    expect(readKeys(app.home)).toEqual(keys);
+    expect(readFileSync(path, "utf8")).toBe("{");
+  }
+  writeFileSync(path, original);
+  const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("写入失败"); });
+  syncBuiltinESMExports();
+  try { await expect(edit()).rejects.toThrow("写入失败"); }
+  finally { rename.mockRestore(); syncBuiltinESMExports(); }
+  expect(mcpServersFor(app, ["docs"])).toEqual(before);
+  expect(readKeys(app.home)).toEqual(keys);
+  expect(readFileSync(path, "utf8")).toBe(original);
+});
+
+it("MCP 服务地址被别处改过，拒绝把新密钥交给改后的地址", async () => {
+  const app = await setup();
+  const url = "https://example.com/mcp";
+  await saveMcpServer(app, "docs", { url, secrets: { Authorization: "old-value" } });
+  const path = join(app.home, "config.json"), other = JSON.parse(readFileSync(path, "utf8"));
+  other.mcp.servers.docs.url = "https://second.example.org/mcp";
+  writeFileSync(path, JSON.stringify(other));
+  await expect(saveMcpServer(app, "docs", { url, secrets: { Authorization: "new-value" } })).rejects.toMatchObject({ status: 409 });
+  expect(mcpServersFor(app, ["docs"]).docs).toMatchObject({ url, headers: { Authorization: "old-value" } });
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(other);
 });
 
 it("validates command-or-url, URL, names and missing kept values without changing saved data", async () => {

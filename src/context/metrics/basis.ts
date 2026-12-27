@@ -17,9 +17,13 @@ export type BasisChange = {
 
 const HOUR = 3600_000, DAY = 86400_000;
 export const WHOLE_DAY = /^\d{4}-\d\d-\d\d(T00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?)?$/;
-type Of = Pick<Metric, "schedule" | "changedBasis">;
+type Of = Pick<Metric, "schedule" | "providerId" | "changedBasis">;
 
-const since = (m: Pick<Of, "schedule">, c: BasisChange, at: string) => (m.schedule !== "hourly" && WHOLE_DAY.test(at) ? at.slice(0, 10) >= c.day : Date.parse(at) >= Date.parse(c.at));
+/** Midnight denotes the written calendar day unless the series measures individual hours. */
+export const isDayInput = (m: Pick<Of, "schedule">, at: string) => m.schedule !== "hourly" && WHOLE_DAY.test(at);
+/** Providers store days as dates and timed readings as ISO instants, even at UTC midnight. */
+export const isWholeDay = (m: Pick<Of, "schedule" | "providerId">, at: string) => isDayInput(m, at) && !(m.providerId && at.endsWith(".000Z"));
+const since = (m: Of, c: BasisChange, at: string) => (isWholeDay(m, at) ? at.slice(0, 10) >= c.day : Date.parse(at) >= Date.parse(c.at));
 /** Whether a figure is of what the metric measures now. */
 export const current = (m: Of, at: string) => !m.changedBasis?.length || since(m, m.changedBasis.at(-1)!, at);
 export const ofBasis = <P extends { at: string }>(m: Of, points: P[]) => (m.changedBasis?.length ? points.filter((p) => current(m, p.at)) : points);
@@ -33,12 +37,12 @@ export function basisMarks(m: Of, points: { at: string }[], label: (at: string) 
 }
 
 /** The change, from right after the newest figure there is; none while the last change has no figure of its own yet. */
-export async function changeBasis(app: App, m: Pick<Metric, "id" | "schedule" | "changedBasis" | "script">, note: string): Promise<BasisChange[] | undefined> {
+export async function changeBasis(app: App, m: Pick<Metric, "id" | "schedule" | "providerId" | "changedBasis" | "script">, note: string): Promise<BasisChange[] | undefined> {
   const newest = (await one<{ at: string | null }>(app.db, "select max(at) at from metric_points where metric_id = ?", m.id))?.at;
   if (!newest || !current(m, newest)) return m.changedBasis;
   const zone = app.config.timezone, day = (at: string) => localStamp(at, zone).slice(0, 10);
   const at = m.schedule === "hourly" ? new Date(Math.floor(Date.parse(newest) / HOUR) * HOUR + HOUR).toISOString() : now();
   // A script gives whole days: what it says of a day there is already a figure for does not replace it.
-  const whole = m.schedule !== "hourly" && (m.script || WHOLE_DAY.test(newest));
+  const whole = m.schedule !== "hourly" && (m.script || isWholeDay(m, newest));
   return [...(m.changedBasis ?? []), { at, day: whole ? new Date(Date.parse(newest.slice(0, 10)) + DAY).toISOString().slice(0, 10) : day(at), note }];
 }

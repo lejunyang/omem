@@ -114,6 +114,20 @@ describe("OneBot 入站空间和群前文", () => {
     expect(JSON.parse(message.meta).context).toBe(input.context);
   }, 40000);
 
+  it("发给助手的问题只去掉机器人的 @ 段，保留其他人和原文中的数字，群材料保留原话", async () => {
+    const answer = vi.spyOn(common, "answerFromChannel").mockResolvedValue(null);
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 7, user_id: 42, self_id: 1, message: [
+      { type: "at", data: { qq: "1" } },
+      { type: "text", data: { text: " 帮我问 " } },
+      { type: "at", data: { qq: "12" } },
+      { type: "text", data: { text: " 包名@123 对吗" } },
+    ] }));
+    await expect.poll(() => answer.mock.calls.length).toBe(1);
+    expect(answer.mock.calls[0][1].text).toBe("帮我问 @12 包名@123 对吗");
+    const source = (await one<{ id: string }>(runtime.app.db, "select id from sources where uri=? and space_id=? limit 1", "onebot:group:7", groupSpace))!;
+    expect(await sourceText(runtime.app, source.id)).toContain("@1 帮我问 @12 包名@123 对吗");
+  });
+
   it("空回答保持不发消息", async () => {
     const answer = vi.spyOn(common, "answerFromChannel").mockResolvedValue("");
     const before = sent.length;

@@ -79,7 +79,8 @@ export async function dispatchPeerTrial(app: App, item: Item, f: ItemFlow, d: Fl
     repos, ...(by.agent ? { agent: by.agent } : {}), ...(by.skill ? { skill: by.skill } : {}), ...(typeof tier === "string" ? { tier } : {}), minutes: Math.min(minutes, 24 * 60),
   };
   let reply: Reply<{ runId?: string }>;
-  try { reply = await call<{ runId?: string }>(app, peer, "/api/peer/trial", body); }
+  // attempts advances only after an acknowledgement, so a lost response repeats the same number.
+  try { reply = await call<{ runId?: string }>(app, peer, `/api/peer/trial?attempt=${t.attempts + 1}`, body); }
   catch (e) { return { ok: false, retry: true, reason: `连不上 ${peer}：${(e as Error).message}` }; }
   if (reply.status >= 500) return { ok: false, retry: true, reason: `${peer} 出错：${reply.data.error ?? reply.status}` };
   if (reply.status === 404 && !reply.data.code) return { ok: false, retry: false, reason: `${peer} 上的 omem 还不能接受试验，先更新它` };

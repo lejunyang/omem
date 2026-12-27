@@ -4,7 +4,7 @@ import { all } from "../../../core/db.ts";
 import { scopeFor } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { questionOf, type Question, type RunRow } from "../replay.ts";
-import { exampleRun, ownsExample, type HistoryRow } from "../study-user.ts";
+import { exampleRun, exampleReader, type HistoryRow } from "../study-user.ts";
 
 export type CaseRange = { scope?: "session" | "turn"; from?: string; to?: string };
 export type Original = {
@@ -60,13 +60,14 @@ export async function caseQuestions(app: App, id: string, opts: CaseRange = {}, 
   const after: Question[] = [];
   const pause = (prev: Question, next: Question) => Date.parse(next.asOf) - Date.parse(prev.answerAt ?? prev.run.finished_at ?? prev.asOf);
   const separated = (prev: Question, next: Question) => pause(prev, next) > GAP;
+  const readable = await exampleReader(app, userId);
   for (const step of [-1, 1]) {
     let last = anchor;
     for (let i = at + step; i >= 0 && i < rows.length; i += step) {
       const row = rows[i];
       // Wakes, coordination, front-desk replies and turns folded into another are not questions: step over them.
       if (joinedInto(row) || row.kind !== "ask" || !ended(row)) continue;
-      if (!await ownsExample(app, row, userId) || (row.space_id ?? "personal") !== anchor.spaceId) break;
+      if (!await readable(row) || (row.space_id ?? "personal") !== anchor.spaceId) break;
       const q = await questionOf(app, row, userId);
       if (!q) continue;
       if (step < 0 ? separated(q, last) : separated(last, q)) break;

@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { HttpError, newId, now } from "../../core/util.ts";
+import { HttpError, newId, now, zonedParts } from "../../core/util.ts";
 import { learningProgress, studyStats } from "./cards.ts";
 
 /**
@@ -69,7 +69,8 @@ export async function scheduledGoals(app: App) {
 
 export async function upsertGoal(app: App, id: string | undefined, input: Partial<Omit<LearnGoal, "id" | "createdAt" | "updatedAt">> & { userId: string }) {
   if (!input.userId?.trim()) throw new HttpError(400, "学习目标需要指定用户");
-  if (input.remindAt && !/^\d{1,2}:\d{2}$/.test(input.remindAt)) throw new HttpError(400, "提醒时间写成 HH:MM");
+  if (input.remindAt !== undefined && !/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(input.remindAt)) throw new HttpError(400, "提醒时间写成 HH:MM，范围 00:00–23:59");
+  if (input.dailyNew !== undefined && (!Number.isInteger(input.dailyNew) || input.dailyNew < 0 || input.dailyNew > 100)) throw new HttpError(400, "每天新卡数应是 0 到 100 的整数");
   const at = now();
   if (!id) {
     if (!input.title || !input.spaceId) throw new HttpError(400, "学习目标需要标题和空间");
@@ -93,6 +94,10 @@ export async function upsertGoal(app: App, id: string | undefined, input: Partia
   const g = await getGoal(app, id);
   if (g.userId !== input.userId) throw new HttpError(404, "学习目标不存在");
   const n = { ...g, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as LearnGoal;
+  if (n.spaceId !== g.spaceId) {
+    n.lastFedAt = null;
+    n.lastRemindedAt = null;
+  }
   await run(
     app.db,
     "update learn_goals set space_id=?, title=?, detail=?, daily_new=?, remind_at=?, status=?, updated_at=?, last_fed_at=?, last_reminded_at=? where id=?",
@@ -110,14 +115,17 @@ export async function upsertGoal(app: App, id: string | undefined, input: Partia
   return getGoal(app, id);
 }
 
+/** Only mark the materials read once the tutor succeeds, and only in the original space. */
+export async function markFed(app: App, goal: LearnGoal, through: string) {
+  await run(app.db, `update learn_goals set last_fed_at=?, updated_at=?
+    where id=? and user_id=? and space_id=? and status='active' and daily_new>0 and (last_fed_at is null or last_fed_at < ?)`,
+    through, now(), goal.id, goal.userId, goal.spaceId, through);
+}
+
 /** Local date (YYYY-MM-DD) and minutes since midnight in the configured time zone. */
-export function localClock(app: App, d = new Date()) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-      .formatToParts(d)
-      .map((p) => [p.type, p.value]),
-  );
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, minutes: Number(parts.hour) * 60 + Number(parts.minute) };
+export function localClock(app: App, d: string | Date = new Date()) {
+  const { date, hour, minute } = zonedParts(d, app.config.timezone);
+  return { date, minutes: hour * 60 + minute };
 }
 
 export async function goalSummary(app: App, g: LearnGoal) {

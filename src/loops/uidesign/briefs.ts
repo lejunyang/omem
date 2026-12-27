@@ -286,11 +286,11 @@ export async function protoOptionsReady(app: App, p: { id: string; title: string
  */
 async function narrowProto(app: App, b: UiBrief, decision: string | null): Promise<string> {
   if (b.covered !== "choice" || !decision) return "";
-  const { getProto, protoVersions, versionOptions, continueProto } = await import("./protos/index.ts");
+  const { getProto, versionOf, versionOptions, continueProto } = await import("./protos/index.ts");
   const row = await one<{ id: string }>(app.db, "select id from uidesign_protos where brief_id = ? and status in ('drafting','review') order by created_at desc limit 1", b.id);
   if (!row) return "";
   const p = await getProto(app, row.id);
-  const latest = (await protoVersions(app, p.id)).find((v) => v.seq === p.version);
+  const latest = await versionOf(app, p.id, p.version);
   if (latest && !versionOptions(latest).length) return "";
   const who = b.designer === OWNER ? "本人" : await userName(app, b.designer);
   try {

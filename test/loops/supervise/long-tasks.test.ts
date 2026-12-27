@@ -1,8 +1,11 @@
 import { seqMap } from "../../../src/core/seq.ts";
 import { afterAll, describe, expect, it } from "vitest";
-import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { changeLongTask, confirmLongTaskBrief, getLongTask, longTaskInThread, saveLongTaskReport, startLongTask } from "../../../src/loops/supervise/long-tasks.ts";
-import { submitSupervisorReport } from "../../../src/loops/supervise/supervisor-report.ts";
+import { askFollowAi, submitSupervisorReport } from "../../../src/loops/supervise/supervisor-report.ts";
+import { supervisorState } from "../../../src/loops/supervise/supervisor.ts";
+import { createWorkerAsk } from "../../../src/loops/supervise/supervisor-code.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { reportSchema } from "../../../src/loops/supervise/supervisor-schema.ts";
 import { createThread, getThread, resolveThread, setChatSettings, updateThread } from "../../../src/kernel/agent/session/threads.ts";
 import type { App } from "../../../src/core/app.ts";
@@ -74,6 +77,39 @@ describe("长任务存储和授权", () => {
     await expect(change({ action: "resume" })).rejects.toThrow();
   });
 
+  it("直接确认任务书收回旧草案，结束时收回仍在等回答的跟进问题", async () => {
+    const app = await setup(), task = await startLongTask(app, input);
+    const round = (await one<{ id: string }>(app.db, "select id from runs where lane=?", "supervisor:" + task.id))!;
+    await run(app.db, "update runs set status='running' where id=?", round.id);
+    await submitSupervisorReport(app, round.id, { stage: "起草", status: "on-track", brief: { doneWhen: ["旧条件"], scope: [], outOfScope: [] },
+      goalCheck: [], decisions: [], actions: [], askOwner: [], progress: { done: [], doing: [], next: [] } });
+    const draft = (await supervisorState(app, task.id)).briefAsk!;
+    const active = await changeLongTask(app, task.id, { action: "brief", brief: { doneWhen: ["新条件"] } });
+    expect((await getAsk(app, draft)).status).toBe("cancelled");
+    expect((await supervisorState(app, task.id)).briefAsk).toBeUndefined();
+    await askFollowAi(app, active);
+    const changeAi = (await listAsks(app, { conversationId: task.threadId, status: "pending" })).find(ask => ask.handler === "supervisor-ai")!;
+    await changeLongTask(app, task.id, { action: "pause" });
+    expect((await getAsk(app, changeAi.id)).status).toBe("pending");
+    await changeLongTask(app, task.id, { action: "end" });
+    expect((await getAsk(app, changeAi.id)).status).toBe("cancelled");
+    expect((await getLongTask(app, task.id)).brief.doneWhen).toEqual(["新条件"]);
+  });
+
+  it("结束跟进后，工作者未答的问题和后来提的问题都能由本人处理", async () => {
+    const app = await setup(), task = await startLongTask(app, input);
+    await confirmLongTaskBrief(app, task.id, { doneWhen: ["核验完成"] });
+    const worker = await createRun(app, { userId: task.userId, spaceId: task.spaceId, kind: "agent", title: "核验", input: { longTaskId: task.id } });
+    const ask = (question: string) => createWorkerAsk(app, { userId: task.userId, runId: worker.id, question });
+    const before = await ask("是否保留示例？");
+    expect(await listAsks(app, { runId: worker.id })).toEqual([]);
+    await changeLongTask(app, task.id, { action: "end" });
+    const after = await ask("是否保留附录？");
+    const pending = await listAsks(app, { runId: worker.id, status: "pending" });
+    expect(pending.map(a => a.id).sort()).toEqual([before.id, after.id].sort());
+    for (const question of pending) expect(question.toName).not.toBe("助手");
+  });
+
   it("暂停后在首版确认卡上修改任务书和预算，继续时沿用确认值", async () => {
     const app = await setup(), task = await startLongTask(app, input);
     const round = (await one<{ id: string }>(app.db, "select id from runs where lane=?", "supervisor:" + task.id))!;
@@ -97,10 +133,14 @@ describe("长任务存储和授权", () => {
   it("每轮报告写入同一次运行和事项时间线，完成跟随事项一起关闭", async () => {
     const app = await setup(), task = await startLongTask(app, input);
     const round = (await one<{ id: string }>(app.db, "select id from runs where lane=?", "supervisor:" + task.id))!;
-    await confirmLongTaskBrief(app, task.id, { doneWhen: ["验收通过"] });
+    const active = await confirmLongTaskBrief(app, task.id, { doneWhen: ["验收通过"] });
+    await askFollowAi(app, active);
+    const [select] = await listAsks(app, { conversationId: task.threadId, status: "pending" });
     const report = reportSchema.parse({ stage: "验收", status: "done", goalCheck: ["通过"], decisions: [{ what: "收尾", why: "已验收" }],
       actions: [], askOwner: [], progress: { done: ["验收"], doing: [], next: [] } });
     await saveLongTaskReport(app, task.id, round.id, report, "两处入口已通过验收");
+    expect((await getAsk(app, select.id)).status).toBe("cancelled");
+    await expect(askFollowAi(app, await getLongTask(app, task.id))).rejects.toThrow("已结束");
     expect(await getLongTask(app, task.id)).toMatchObject({ status: "done", notes: [{ runId: round.id, decisions: report.decisions }] });
     expect((await getItem(app, task.itemId)).status).toBe("done");
     expect(await itemEvents(app, task.itemId)).toContainEqual(expect.objectContaining({ kind: "supervise", text: "两处入口已通过验收" }));

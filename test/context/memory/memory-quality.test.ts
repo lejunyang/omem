@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { checkMemory, memoryQualityStats, unreviewedMemories } from "../../../src/context/memory/quality.ts";
-import { getMemory, listMemories, remember } from "../../../src/context/memory/store.ts";
+import { getMemory, listMemories, remember, updateMemoryText } from "../../../src/context/memory/store.ts";
+import { offer } from "../../../src/context/shared/batch-results.ts";
+import { setRange } from "../../../src/context/shared/range.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
@@ -112,6 +114,13 @@ describe("memory write-time checks", () => {
   }, 60_000);
 });
 
+async function reviewerFor(app: Awaited<ReturnType<typeof testApp>>, ids: string[]) {
+  const job = await createRun(app, { kind: "memory-review", spaceId: "personal", userId: "owner", title: "核对新记忆" });
+  await run(app.db, "update runs set status='running' where id=?", job.id);
+  await offer(app, { kind: job.kind, spaceId: "personal", runId: job.id }, ids.map(id => ({ id, version: id })));
+  return ctxFor(app, { role: "memory-reviewer", runId: job.id, model: "judge" });
+}
+
 describe("shadow runs and review", () => {
   it("records shadow writes without applying them, still checks memories, and grades them blind", async () => {
     const app = await testApp();
@@ -129,7 +138,7 @@ describe("shadow runs and review", () => {
     const live = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 B 由小王负责。", createdBy: "agent", model: "gpt-x" });
     expect((await unreviewedMemories(app)).map((m) => m.id)).toEqual([live.id]);
     const sw = (await one<{ id: string }>(app.db, "select id from shadow_writes where tool = 'remember'"))!.id;
-    const reviewer = await ctxFor(app, { role: "memory-reviewer", model: "judge" });
+    const reviewer = await reviewerFor(app, [live.id, sw]);
     const out = await callTool(reviewer, "review_memories", {
       verdicts: [
         { memory_id: live.id, verdict: "rewrite", reason: "主语不清", content: "小王负责项目 B。" },
@@ -137,6 +146,8 @@ describe("shadow runs and review", () => {
       ],
     });
     expect(out.text).toMatch(/已改写/);
+    const repeated = await callTool(reviewer, "review_memories", { verdicts: [{ memory_id: sw, verdict: "retract", reason: "重复提交" }] });
+    expect(repeated.text).toContain("跳过");
     expect(await getMemory(app, live.id)).toMatchObject({ status: "superseded", reviewVerdict: "rewrite" });
     const next = (await listMemories(app, { status: "active" }))[0];
     expect(next).toMatchObject({ content: "小王负责项目 B。", reviewVerdict: "keep" });
@@ -148,7 +159,7 @@ describe("shadow runs and review", () => {
   it("splits a memory that holds several independent conclusions", async () => {
     const app = await testApp();
     const m = await remember(app, { spaceId: "personal", kind: "agreement", subject: "项目 A", content: "项目 A 周四评审，预算 120 元，由小王负责。", createdBy: "agent", tags: ["项目A"] });
-    const reviewer = await ctxFor(app, { role: "memory-reviewer", model: "judge" });
+    const reviewer = await reviewerFor(app, [m.id]);
     const out = await callTool(reviewer, "review_memories", {
       verdicts: [{ memory_id: m.id, verdict: "split", reason: "三件事", contents: ["项目 A 在周四评审。", "项目 A 预算 120 元。", "小王负责项目 A。"] }],
     });
@@ -188,4 +199,76 @@ describe("recall accounting", () => {
     expect(b.used).toBe(0);
     app.db.close();
   });
+});
+
+it("复核没给出改写正文、拆分不足两条或给出重复内容时，不会改成保留或写入重复版本", async () => {
+  const app = await testApp();
+  const original = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 预算 120 元，由小王负责。" });
+  const reviewer = await reviewerFor(app, [original.id]);
+  const review = async (v: Record<string, unknown>) =>
+    callTool(reviewer, "review_memories", { verdicts: [{ memory_id: original.id, reason: "分开记录", ...v }] });
+  try {
+    for (const v of [
+      { verdict: "rewrite", content: " " },
+      { verdict: "split", contents: ["项目 A 周一发布。", " "] },
+      { verdict: "split", contents: ["小王负责项目 A。", " 小王负责项目 A。 "] },
+    ]) {
+      await review(v);
+      expect(await getMemory(app, original.id)).toMatchObject({ status: "active", reviewedAt: null, reviewVerdict: null });
+      expect(await listMemories(app, {})).toHaveLength(1);
+    }
+    expect((await review({ verdict: "split", contents: ["小王负责项目 A。", "项目 A 预算 120 元。"] })).text).toContain("已拆成");
+  } finally { app.db.close(); }
+});
+
+it("群聊中写入检查发现近似记忆，不会在拒绝消息里引用仅私下的正文和编号", async () => {
+  const app = await testApp();
+  try {
+    const content = "项目 A 的退款申请统一交给轮值同事，申请人需要写清原订单号、购买时间和申请理由。";
+    const m = await remember(app, { spaceId: "personal", kind: "fact", content: content + "私下备注。" });
+    await setRange(app, "owner", "memory", m.id, "private");
+    const job = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "询问退款", input: { conversationId: "group" } });
+    const ctx = await ctxFor(app, { role: "assistant", runId: job.id });
+    const out = await callTool(ctx, "remember", { kind: "fact", content });
+    expect(out.isError).toBe(true);
+    expect(out.text).not.toContain(m.id);
+    expect(out.text).not.toContain("私下备注");
+    const personal = await callTool({ ...ctx, runId: null }, "remember", { kind: "fact", content });
+    expect(personal.text).toContain(m.id);
+  } finally { app.db.close(); }
+});
+
+it("复核只受理本批未回答的条目，重复、批外和本人刚改过的都跳过", async () => {
+  const app = await testApp();
+  try {
+    const create = (content: string) => remember(app, { spaceId: "personal", kind: "fact", content });
+    const target = await create("会议在周一。"), other = await create("周三发布。"), edited = await create("周二值班。");
+    const reviewer = await reviewerFor(app, [target.id, edited.id]);
+    await updateMemoryText(app, edited.id, { content: "周四值班。" });
+    const submit = (id: string, verdict: string) => ({ memory_id: id, verdict, reason: "核对过" });
+    const denied = await callTool({ ...reviewer, role: "assistant" }, "review_memories", { verdicts: [submit(target.id, "retract")] });
+    expect(denied.isError).toBe(true);
+    await callTool(reviewer, "review_memories", { verdicts: [
+      submit(target.id, "keep"), submit(target.id, "retract"), submit(other.id, "retract"), submit(edited.id, "retract"),
+    ] });
+    expect(await getMemory(app, target.id)).toMatchObject({ status: "active", reviewVerdict: "keep" });
+    expect(await getMemory(app, other.id)).toMatchObject({ status: "active", reviewedAt: null });
+    expect(await getMemory(app, edited.id)).toMatchObject({ status: "active", content: "周四值班。", createdBy: "user" });
+  } finally { app.db.close(); }
+});
+
+it("拆分后每一条都保留原记忆的仅私下设置和所属成员", async () => {
+  const app = await testApp();
+  try {
+    const original = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 预算 120 元，由小王负责。", userId: "owner" });
+    await setRange(app, "owner", "memory", original.id, "private");
+    const reviewer = await reviewerFor(app, [original.id]);
+    const out = await callTool(reviewer, "review_memories", { verdicts: [{
+      memory_id: original.id, verdict: "split", reason: "分开记录", contents: ["小王负责项目 A。", "项目 A 预算 120 元。"],
+    }] });
+    expect(out.text).toContain("已拆成");
+    const rows = await all(app.db, "select visibility, user_id, visibility_by from memories where status='active'");
+    const expected = { visibility: "private", user_id: "owner", visibility_by: "owner" };
+    expect(rows).toEqual([expected, expected]);
+  } finally { app.db.close(); }
 });

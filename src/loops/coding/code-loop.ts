@@ -1,12 +1,12 @@
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
-import { truncate } from "../../core/util.ts";
+import { one, tx } from "../../core/db.ts";
+import { HttpError, truncate } from "../../core/util.ts";
 import { pendingNotes } from "./code-steer.ts";
 import { returnFailedTasks, reviewCheckFacts, runStageChecks, type RepositoryCheckChoice } from "./checks/code-check-plan.ts";
 import { hasBranchSyncRequests } from "./branch/code-round-sync.ts";
 import { reviewMetrics, worktreesOf } from "./code.ts";
 import { changeBase } from "./branch/code-branch.ts";
-import { addTask, headsAt, listCheckpoints, listTasks, setWorkState, tasksFromRuling, isLater, deliverableStage, toDecide, taskList, workRootOf, workState } from "./tasks/code-tasks.ts";
+import { addTask, headsAt, lastRound, listCheckpoints, listTasks, setWorkState, tasksFromRuling, isLater, deliverableStage, toDecide, taskList, workRootOf, workState } from "./tasks/code-tasks.ts";
 import { joinRound, keepSession, lookRunning, planLook, sessionFor, startLook } from "./branch/code-overlap.ts";
 import { reviewRound, type RoundContext } from "./review/review-chain.ts";
 import { fixedReviewPlan, matchesReview, namedReviewAI, reviewChecks, roundFindings, type ReviewMetrics, type ReviewPlan } from "./review/review.ts";
@@ -15,7 +15,7 @@ import { getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { reviewWorkspace, workDirOf } from "./branch/workspaces.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review/review-resume.ts";
 import { roundOf, brokenChecks, hostFindings, verifyTasks, changeFacts, checkHistory, patchedAgain } from "./loop/checks.ts";
-import { nextStep, askDeliver } from "./loop/advance.ts";
+import { nextStep, askDeliver, reviewAgain } from "./loop/advance.ts";
 import { arbitrate } from "./loop/disputes.ts";
 
 export { type VerifyVerdict, recordVerification, checkHistory, patchedAgain } from "./loop/checks.ts";
@@ -44,6 +44,21 @@ export { ruleDispute, askReviewer } from "./loop/disputes.ts";
 export async function taskReview(app: App, codeRunId: string, rc: RoundContext): Promise<{ verdict: string; continuedRunId?: string }> {
   const run = await getRun(app, codeRunId);
   const rootId = await workRootOf(app, run.id);
+  // A partially successful stage may already have turned findings into tasks. Replacing its
+  // reviews would erase those findings. Keep them and retry the same stretch in a new round.
+  if (rc.retryAll) {
+    const next = await tx(app.db, async () => {
+      const last = await lastRound(app, rootId);
+      if (last.id !== run.id) throw new HttpError(409, "交办已有新轮次，请在最新一轮查看评审");
+      const at = (await workState(app, rootId)).stageAt;
+      if (!at || at !== last.output.reviewCheckpoint || (last.output.reviewRetry as { runId?: string } | undefined)?.runId === rc.runId) return null;
+      const next = await reviewAgain(app, rootId, { from: Number(last.output.reviewFrom ?? 0) });
+      const { reviewPlan, reviewPlanDraft, reviewCheckpoint, reviewPlanHeads } = last.output;
+      await setRunOutput(app, next.id, { reviewPlan, reviewPlanDraft, reviewCheckpoint, reviewPlanHeads, reviewNote: rc.note });
+      return next;
+    });
+    if (next) return { verdict: "continuing", continuedRunId: next.id };
+  }
   // A second look that went on beside this round finishes first: what it adds belongs to its stage.
   const look = lookRunning(rootId);
   if (look) {
@@ -176,7 +191,7 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
   const samePlan = saved.reviewCheckpoint === latest && sameReviewHeads(saved.reviewPlanHeads, heads);
   const reuse = saved.reviewPlan && samePlan;
   if (!samePlan) await setRunOutput(app, run.id, { reviewPlan: null, reviewPlanDraft: null, reviewStage: null });
-  await setRunOutput(app, run.id, { reviewCheckpoint: latest, reviewPlanHeads: heads });
+  await setRunOutput(app, run.id, { reviewFrom: w.stageAt ?? 0, reviewCheckpoint: latest, reviewPlanHeads: heads });
   const plan = reuse ? saved.reviewPlan as ReviewPlan : await planStage(app, run, rc, since);
   if (reuse) rc.event("status", { text: "沿用这一检查点的评审计划" });
   await setRunOutput(app, run.id, { reviewPlan: plan, reviewCheckpoint: latest, reviewPlanHeads: heads });
@@ -196,6 +211,7 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
   // The requirement split once per work (later stages keep it unless the owner asks again).
   const split = !await one(app.db, "select 1 from runs where (id = ? or json_extract(input, '$.continueFrom') = ?) and json_extract(output, '$.changePoints') is not null", rootId, rootId);
   const res = await reviewRound(app, run.id, rc, {
+    note: rc.note ?? (saved.reviewNote as string | undefined),
     task: {
       since,
       split,

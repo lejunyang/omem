@@ -3512,6 +3512,25 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator("#set-member-assist").scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
   } },
+  // 账号页的个人分享列表。示例链接只用作展示，不生成能访问的分享。
+  { name: "account-shares", path: "/account", init: { "omem-token": xiaolinToken }, before: async (p) => {
+    const titles = [
+      "部分发货的订单怎样退款", "退款记录页的分摊明细评审", "退款金额核对表", "线上退款失败的三笔订单",
+      "订单优惠的分摊规则", "退款申请页评审", "退款失败重试方案", "本周验收记录",
+      "运费怎么退", "售后入口评审", "对账导出字段", "订单取消和退款的区别",
+    ];
+    const shares = titles.map((title, i) => ({
+      id: `demo-${i}`, title, origin: title.endsWith("评审") ? "代码评审" : "飞书 · 退款改造群",
+      labels: ["退款改造需求", "技术方案"], views: (i * 5 + 3) % 11, createdAt: ago(i * 4),
+      expiresAt: i % 3 === 0 ? ago(-7) : null, expired: false, revokedAt: null,
+    }));
+    await p.route("**/api/shares", route => route.fulfill({ json: { shares, hasMore: false, nextCursor: null, webUrl: true, expiryDays: 0 } }));
+  }, prepare: async p => {
+    await p.getByRole("button", { name: "查看和撤销" }).click();
+    await p.locator(".share").first().waitFor();
+    await p.locator("button[data-nav='我的分享链接']").click();
+    await p.mouse.move(4, 4);
+  } },
   // 账号 → 助手替我做的事 as 小林 sees it: what the owner turned on for him, which account the routine work
   // takes now, and the two items he may turn off himself.
   { name: "account-assist", path: "/account", init: { "omem-token": xiaolinToken }, prepare: async (p) => {

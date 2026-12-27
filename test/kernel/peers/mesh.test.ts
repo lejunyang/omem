@@ -176,6 +176,8 @@ describe("lending an AI backend to another person's server", async () => {
     // Not lent: the connection is refused with the reason.
     await expect(connectAcp(B, "lender", "fake")).rejects.toThrow();
     await setGrants(A, r.userId, [{ kind: "ai", name: "fake", daily: 2 }]);
+    const status = await b.server.inject({ method: "GET", url: "/api/peers/lender/status" });
+    expect(status.json()).toMatchObject({ online: true, version: null, agents: [{ id: "fake" }] });
     expect((await nodeCard(A, r.userId)).ai).toEqual([expect.objectContaining({ id: "fake", daily: 2, left: 2 })]);
     const first = await connectAcp(B, "lender", "fake");
     first.socket.destroy();

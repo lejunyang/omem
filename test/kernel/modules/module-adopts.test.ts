@@ -246,6 +246,15 @@ it("接管定时保留停用、自定义 cron 和配置，关闭不注册，再�
     expect(await triggerSchedule(app, tick)).toBe(true);
     expect(scheduled).toHaveBeenCalledTimes(2);
     expect(fallback).not.toHaveBeenCalled();
+
+    // A previous version left the schedule behind but its module is no longer installed.
+    const last = await record();
+    setModulesForTests([]);
+    syncModules({});
+    expect(await triggerSchedule(app, tick)).toBe(false);
+    expect(await record()).toEqual(last);
+    expect(scheduled).toHaveBeenCalledTimes(2);
+    expect(fallback).not.toHaveBeenCalled();
   } finally { app.db.close(); }
 });
 

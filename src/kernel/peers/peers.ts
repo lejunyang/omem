@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
+import type { NodeCard } from "./mesh.ts";
 import { activeUser, createApiToken, findUser } from "../../core/users.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
 import { HttpError } from "../../core/util.ts";
@@ -196,7 +197,13 @@ export async function removePeer(app: App, id: string) {
   let revoked = false;
   if (p && !p.via && !backOnly(p)) revoked = await peerJson<{ revoked: boolean }>(app, id, "/api/peer/unpair", {}, 5000).then((r) => r.revoked, () => false);
   savePeers(app, before.filter((x) => x.id !== id));
-  await dropPeerAgents(app, (x) => x.id === id);
+  try {
+    await dropPeerAgents(app, (x) => x.id === id);
+  } catch {
+    const token = revoked ? "对方已撤销给本机的令牌。" : "请在对方的设备页确认令牌是否已撤销。";
+    const name = /^[a-z0-9][a-z0-9-]*$/.test(id) ? id : "<设备名>";
+    throw new HttpError(409, `本机已移除设备「${id}」。${token}本机的 Agent 配置还没清理。检查 config.json 的格式和写入权限，修好后再运行 omem peer remove ${name}。`);
+  }
   return { removed: !!p, revoked };
 }
 
@@ -205,15 +212,16 @@ export async function removePeer(app: App, id: string) {
  * fallback list that named them go back to choosing on their own.
  */
 export async function dropPeerAgents(app: App, which: (peer: { id: string; agent: string }) => boolean) {
-  const a = app.config.agents;
-  const gone = new Set(a.profiles.filter((x) => x.peer && which(x.peer)).map((x) => x.id));
+  const { saveConfigSections } = await import("../../core/config.ts");
+  const { agents } = app.config;
+  const gone = new Set(agents.profiles.filter((x) => x.peer && which(x.peer)).map((x) => x.id));
   if (!gone.size) return;
+  const a = { ...agents, roles: { ...agents.roles } };
   a.profiles = a.profiles.filter((x) => !gone.has(x.id));
   for (const [role, profile] of Object.entries(a.roles)) if (gone.has(profile)) delete a.roles[role];
   if (a.default && gone.has(a.default)) a.default = undefined;
   a.fallback = a.fallback.filter((x) => !gone.has(x.profile));
-  const { saveConfig } = await import("../../core/config.ts");
-  await saveConfig(app.config, app.home);
+  await saveConfigSections(app, { agents: a });
 }
 
 /**
@@ -312,10 +320,23 @@ async function backFetch(app: App, p: Peer, path: string, init: RequestInit & { 
 
 export async function peerJson<T = unknown>(app: App, id: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
   const res = await peerFetch(app, id, path, body === undefined ? { timeoutMs } : { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" }, timeoutMs });
+  return peerReply<T>(id, res);
+}
+
+async function peerReply<T>(id: string, res: Response): Promise<T> {
   const text = await res.text();
   const data = text ? (() => { try { return JSON.parse(text); } catch { return text; } })() : null;
   if (!res.ok) throw new Error(`${id}：${(data as { error?: string })?.error ?? res.statusText}`);
   return data as T;
+}
+
+/** A shared service account can read its card but cannot run device diagnostics. */
+export async function probePeer(app: App, id: string, timeoutMs: number): Promise<{ node: string; version: string | null; card?: NodeCard }> {
+  const res = await peerFetch(app, id, "/api/diag", { timeoutMs });
+  if (res.status !== 403) return peerReply(id, res);
+  await res.body?.cancel();
+  const card = await peerJson<NodeCard>(app, id, "/api/fed/card", undefined, timeoutMs);
+  return { node: card.node, version: null, card };
 }
 
 /** The code version this instance runs (git commit of the package, if it is a checkout). */

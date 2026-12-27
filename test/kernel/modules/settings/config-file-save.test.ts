@@ -1,8 +1,8 @@
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { configPath, editConfigDocument, readConfigDocument } from "../../../../src/core/config.ts";
+import { configPath, editConfigDocument, loadConfig, readConfigDocument, saveConfig } from "../../../../src/core/config.ts";
 
 const homes = new Set<string>();
 function home() {
@@ -42,4 +42,33 @@ it.skipIf(process.platform === "win32")("配置软链不被替换，读取和两
   expect(lstatSync(configPath(link)).isSymbolicLink()).toBe(true);
   expect(readConfigDocument(actual)).toEqual({ count: 2 });
   expect(readConfigDocument(link)).toEqual({ count: 2 });
+});
+
+it("原文编辑等候期间别人保存了设置，拒绝覆盖新文件", async () => {
+  const dir = home();
+  await update(dir);
+  const pending = editConfigDocument(dir, async raw => {
+    raw.language = "en";
+    await update(dir);
+    return { changed: true, result: null };
+  });
+  await expect(pending).rejects.toMatchObject({ status: 409, message: expect.stringContaining("设置已在别处修改") });
+  expect(readConfigDocument(dir)).toEqual({ count: 2 });
+  expect(readdirSync(dir)).toEqual(["config.json"]);
+});
+
+it.each([
+  '{"language":"zh-CN",',
+  '[]',
+  '{"notify":{"perDay":-1},"language":"zh-CN"}',
+])("整份保存不覆盖无法读取或合并后不合法的文件（%#）", async invalid => {
+  const dir = home(), path = configPath(dir);
+  const config = loadConfig(dir);
+  config.concurrency = 3;
+  writeFileSync(path, invalid);
+  await expect(saveConfig(config, dir)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("设置文件") });
+  expect(readFileSync(path, "utf8")).toBe(invalid);
+  writeFileSync(path, '{"language":"en"}');
+  await saveConfig(config, dir);
+  expect(readConfigDocument(dir)).toMatchObject({ language: "en", concurrency: 3 });
 });

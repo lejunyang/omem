@@ -65,10 +65,6 @@ export async function putStep(step: RecordedStep): Promise<void> {
   await done((await store(STEPS, "readwrite")).put(step));
 }
 
-export async function getStep(id: string): Promise<RecordedStep | null> {
-  return ((await done((await store(STEPS)).get(id))) as RecordedStep | undefined) ?? null;
-}
-
 /** 删掉一步和它的截图。 */
 export async function deleteStep(id: string): Promise<void> {
   const db = await openDb();
@@ -102,9 +98,26 @@ export async function listRequests(): Promise<RecordedRequest[]> {
   return (await done((await store(REQUESTS)).getAll())) as RecordedRequest[];
 }
 
-
-export async function putImage(key: string, blob: Blob): Promise<void> {
-  await done((await store(IMAGES, "readwrite")).put({ key, blob }));
+/** 步骤和截图在同一事务更新。先删就跳过截图，后删就连图一起清掉，不能等写完图再单独写回旧步骤。 */
+export async function putStepImage(key: string, blob: Blob, signal: AbortSignal): Promise<RecordedStep | null> {
+  const db = await openDb();
+  if (signal.aborted) return null;
+  const tx = db.transaction([STEPS, IMAGES], "readwrite");
+  const steps = tx.objectStore(STEPS);
+  const request = steps.get(key);
+  return new Promise((resolve, reject) => {
+    let updated: RecordedStep | null = null;
+    request.onsuccess = () => {
+      const step = request.result as RecordedStep | undefined;
+      if (!step || signal.aborted) return;
+      updated = { ...step, screenshot: key };
+      tx.objectStore(IMAGES).put({ key, blob });
+      steps.put(updated);
+    };
+    tx.oncomplete = () => resolve(updated);
+    tx.onabort = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function getImage(key: string): Promise<Blob | null> {

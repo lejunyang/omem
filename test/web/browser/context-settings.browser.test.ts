@@ -1,5 +1,5 @@
-import { chromium, type Page } from "playwright";
-import { expect, it } from "vitest";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { overflowIssues } from "../../../scripts/overflow-check.ts";
 
 const origin = "http://fixture.invalid";
@@ -31,6 +31,7 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none", r
     "/api/modules": ["memory", "wiki", "lines", "telegram", "onebot", "metrics"].map(id => ({ id, label: id })),
     "/api/memory-folders": { folders: [], unfiled: {} },
     "/api/wiki/personal": { nav: [], pages: [], aliases: [], stalePages: [] }, "/api/runs": { runs: [] },
+    "/api/wiki/personal/sections": { sections: [], problems: [] },
     "/api/spaces": [{ id: "personal", kind: "personal", name: "个人空间", settings: {} }],
     "/api/spaces/personal": { guide: "", content: [] }, "/api/access/roles": { roles: [] },
     "/api/auth/account": { user: { id: "demo", role: "owner", name: "小林" }, via: "local", identities: [], sessions: [],
@@ -79,11 +80,18 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none", r
   return { calls, writes, errors };
 }
 
-const built = it.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1");
+const testBuiltWeb = process.env.OMEM_TEST_BUILT_WEB === "1";
+const built = it.runIf(testBuiltWeb);
+// Each browser.newPage() owns a fresh context. Closing the page discards its cookies, routes and storage.
+let browser: Browser;
+beforeAll(async () => {
+  if (testBuiltWeb) browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+}, 30_000);
+afterAll(async () => { await browser?.close(); });
+
 built.each([1440, 390])("普通成员有记忆和 Wiki 权限，模块都开，仅记忆种类关闭（%i）", async width => {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
   try {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
     const { calls, writes, errors } = await fixture(page, "none");
     const memory = ".side a[href='#/memory']";
     await page.addInitScript(selector => {
@@ -115,7 +123,7 @@ built.each([1440, 390])("普通成员有记忆和 Wiki 权限，模块都开，�
     expect(calls.filter(path => /^\/api\/(memories|memory-|settings|presets|context)/.test(path))).toEqual([]);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
-  } finally { await browser.close(); }
+  } finally { await page.close(); }
 }, 30_000);
 
 built.each([
@@ -127,9 +135,8 @@ built.each([
   { name: "读取失败", status: 503, body: { error: "暂时不可用" }, outcome: "notice" },
   { name: "响应缺少列表", status: 200, body: {}, outcome: "notice" },
 ])("普通成员冷启动直达记忆：$name", async runtime => {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  const page = await browser.newPage();
   try {
-    const page = await browser.newPage();
     const { calls, writes, errors } = await fixture(page, "none", runtime);
     await page.goto(`${origin}/#/memory`);
     const opens = runtime.outcome === "open" || runtime.outcome === "notice";
@@ -149,13 +156,12 @@ built.each([
     expect(calls).not.toContain("/api/context");
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
-  } finally { await browser.close(); }
+  } finally { await page.close(); }
 }, 30_000);
 
 built.each([1440, 390])("知识开关、预设确认、关闭态与直达（%i）", async width => {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
   try {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
     const { calls, writes, errors } = await fixture(page, "owner");
     let release!: () => void;
     const waiting = new Promise<void>(resolve => { release = resolve; });
@@ -223,7 +229,9 @@ built.each([1440, 390])("知识开关、预设确认、关闭态与直达（%i�
       await page.waitForURL(url => url.hash === "#/ask");
     }
     await page.goto(`${origin}/#/insights?tab=omem`);
-    await page.getByRole("radio", { name: "工作数据" }).waitFor();
+    const tabs = page.getByRole("radiogroup", { name: "看哪类数据" });
+    await tabs.getByRole("radio", { name: "工作指标", exact: true, checked: true }).waitFor();
+    expect(await tabs.getByRole("radio").count()).toBe(1);
     expect(await page.getByRole("radio", { name: "omem 自己" }).count()).toBe(0);
     expect(calls.filter(path => /^\/api\/(lark|mentions|listen|rules|work|flows|memories|uidesign|insights)(\/|$)/.test(path))).toEqual([]);
     expect(writes).toEqual([
@@ -232,13 +240,12 @@ built.each([1440, 390])("知识开关、预设确认、关闭态与直达（%i�
       ...[1, 2].flatMap(version => [["/api/presets/on-call/preview", {}], ["/api/presets/on-call/apply", { revision: revision(version) }]]),
     ]);
     expect(errors).toEqual([]);
-  } finally { await browser.close(); }
+  } finally { await page.close(); }
 }, 90_000);
 
 built.each(["none", "view", "edit"] as const)("成员的系统设置权限：%s", async access => {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  const page = await browser.newPage();
   try {
-    const page = await browser.newPage();
     const { calls, writes, errors } = await fixture(page, access);
     let release!: () => void;
     const promise = new Promise<void>(resolve => { release = resolve; });
@@ -262,5 +269,5 @@ built.each(["none", "view", "edit"] as const)("成员的系统设置权限：%s"
     expect(writes).toEqual(access === "edit" ? [["/api/context", { id: "memory", enabled: true }]] : []);
     expect(calls).not.toContain("/api/presets");
     expect(errors).toEqual([]);
-  } finally { await browser.close(); }
+  } finally { await page.close(); }
 }, 30_000);

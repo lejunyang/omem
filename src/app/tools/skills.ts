@@ -9,12 +9,14 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { ownTurn, checkProfile, ownProfile } from "../../kernel/tools/turn.ts";
 import { browserStepsSchema, BROWSER_STEPS_FILE, validateBrowserSteps } from "../../adapters/remote/browser/browser-steps.ts";
 import { can } from "../../kernel/identity/permissions.ts";
+import { readersFor } from "../../kernel/identity/run-subjects.ts";
 import { findSkill, skillHeld, skillEditedByOwner, saveSkill, findAgentSpec, saveAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { one } from "../../core/db.ts";
 import { upkeepRoles } from "../../core/config.ts";
+import { moduleRoleFile } from "../../kernel/agent/role-catalog.ts";
 import { updateRoleMeta } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { addRunEvent } from "../../kernel/agent/run/runs.ts";
-import { hiddenSkills } from "../../context/skills/tools/library.ts";
+import { checkSharedSkillChanges, hiddenSkills } from "../../context/skills/shared-reader.ts";
 
 // The skills module's tools (src/context/skills/module.ts): in the registry only while it is on.
 const def = moduleDef("skills");
@@ -31,6 +33,7 @@ function registerOrganizeSkillsTool() {
       groups: z.array(z.object({ id: z.string(), title: z.string().optional(), description: z.string().optional(), enabled: z.boolean().optional() })).max(50).optional(),
     }),
     handler: async (ctx, a) => {
+      await checkSharedSkillChanges(ctx, a.skills?.map(s => s.name) ?? [], a.groups?.map(g => g.id));
       const { organizeSkills } = await import("../../context/skills/agent-skills.ts");
       const target = { kind: "skill-groups", id: "skill-groups" } as const;
       const before = await beforeBehavior(ctx, target);
@@ -88,7 +91,15 @@ function registerSaveSkillTool() {
       attach: z.boolean().optional().describe("保存后是否挂到目标档案，默认 true；false 表示只建技能、不改任何档案"),
     }),
     handler: async (ctx, a) => {
-      const manages = await can(ctx.app, ctx.userId, "agents.manage");
+      const [caller, member] = readersFor(ctx);
+      const manages = await can(ctx.app, caller, "agents.manage") && (!member || await can(ctx.app, member, "agents.manage"));
+      if (member) {
+        // Neither person's own turn. Recordings also belong to a single account.
+        if (!manages || a.scope === "personal") throw new HttpError(403, "为成员办事时只能保存双方都有权管理的团队技能，个人技能请在自己的对话里保存");
+        if (a.from_recording !== undefined || a.browser_steps !== undefined || a.files?.[BROWSER_STEPS_FILE] !== undefined)
+          throw new HttpError(403, "为成员办事时不能把个人录制存成团队技能");
+        await checkSharedSkillChanges(ctx, [a.name]);
+      }
       if ((a.scope ?? (manages ? "team" : "personal")) === "personal") {
         if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined)
           throw new HttpError(400, "个人技能不挂档案，也不带录制和浏览器固定步骤：去掉 agent、attach、from_recording、browser_steps、recording_requests");
@@ -147,30 +158,27 @@ function registerSaveSkillTool() {
           }
         }
       }
+      const target = !methodBatch && a.attach !== false ? a.agent ?? ownProfile(ctx) : null;
+      if (target) {
+        checkProfile(ctx, target);
+        // A disabled module still reserves its role names, but cannot accept a skill.
+        moduleRoleFile(target);
+      }
       const before = await beforeBehavior(ctx, targetSkill, fileNames);
       const sk = await saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: "active", runId: ctx.runId }, ctx.actor);
       await noteBehavior(ctx, targetSkill, sk.name, before, a, fileNames);
       if (a.from_recording) await (await import("../../adapters/remote/recording/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
-      // Skills are reusable global files; "belonging to" an agent means being listed in
-      // that spec's frontmatter. Name the target when teaching as the main assistant;
-      // inside a spec the new skill defaults onto that spec.
-      let attachedTo: string | null = null;
-      if (!methodBatch && a.attach !== false) {
-        const target = a.agent ?? ownProfile(ctx);
-        if (target) {
-          checkProfile(ctx, target);
-          const spec = findAgentSpec(ctx.app, target);
-          const mount = { kind: spec ? "agent" : "role", id: target } as const;
-          const priorMount = await beforeBehavior(ctx, mount);
-          if (spec) {
-            if (!spec.skills.includes(sk.name)) saveAgentSpec(ctx.app, { name: target, skills: [...spec.skills, sk.name] }, ctx.actor);
-          } else updateRoleMeta(ctx.app, target, (m) => (m.skills.includes(sk.name) ? m : { ...m, skills: [...m.skills, sk.name] }), ctx.actor);
-          await noteBehavior(ctx, mount, target, priorMount, { ...a, change_effect: `「${target}」以后可以用技能「${sk.name}」。` });
-          attachedTo = target;
-        }
+      if (target) {
+        const spec = findAgentSpec(ctx.app, target);
+        const mount = { kind: spec ? "agent" : "role", id: target } as const;
+        const priorMount = await beforeBehavior(ctx, mount);
+        if (spec) {
+          if (!spec.skills.includes(sk.name)) saveAgentSpec(ctx.app, { name: target, skills: [...spec.skills, sk.name] }, ctx.actor);
+        } else updateRoleMeta(ctx.app, target, (m) => (m.skills.includes(sk.name) ? m : { ...m, skills: [...m.skills, sk.name] }), ctx.actor);
+        await noteBehavior(ctx, mount, target, priorMount, { ...a, change_effect: `「${target}」以后可以用技能「${sk.name}」。` });
       }
-      const where = attachedTo ? `，并挂到 ${attachedTo}` : "";
-      if (ctx.role === "dreamer" && ctx.runId && attachedTo) await addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: attachedTo });
+      const where = target ? `，并挂到 ${target}` : "";
+      if (ctx.role === "dreamer" && ctx.runId && target) await addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: target });
       return `已保存技能 ${sk.name}${where}，已经生效${ctx.actor === "agent" && ctx.runId ? "；宿主会告诉本人改了什么，本人 7 天内可以撤回" : ""}。`;
     },
   });

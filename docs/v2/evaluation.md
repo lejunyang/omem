@@ -49,11 +49,34 @@ node scripts/eval-longmemeval.ts .scratch/bench/locomo/locomo_lme.json --recall
 node scripts/bench/fetch.ts t2retrieval    # 生成 .scratch/bench/t2retrieval/corpus.jsonl / queries.jsonl
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2            # 全文
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector   # 融合
-node scripts/eval-retrieval.ts … --vector-only | --fts-weight 0.3
+node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector-only
+node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector --fts-weight 0.3
 ```
+
+`--home` 用独立的评测目录。复用时会核对文档 ID、标题和正文。换语料或向量模型要换空目录，旧库不会清空。向量没算完就停止，模型可用后用原命令继续。脚本只用本机向量和重排，不调用召回插件。
+
+- `--limit` 先截取问题，再排除没有正例的题。`queries` 是参与计分的题数，`withoutEvidence` 是排除的题数。问题集为空或全无正例时报错，有正例但没找到的题按零分算。
+- `--limit`、`--rerank-top`、`--rerank-tokens` 只接受正整数。融合时的全文权重 `--fts-weight` 可以是 0 或正的有限数，默认 0.5。参数缺值或数值不合法时，在打开评测库前报错。
+- `avgMs`、`p95Ms` 统计每问调用 `search` 的耗时，含首次启动读进程，不含建库和补向量。
+- `partialQueries` 统计检索记录中有通道超时或报错的题数。开向量时看 `vectorQueries`（向量返回过候选），开重排时看 `rerankedQueries`（结果里至少一条有重排分）。这些题仍按实际返回的顺序计分。
+
+只检查脚本的参数、语料复用和计分，跑 `pnpm exec vitest run test/context/search/evaluation/eval-retrieval.test.ts`。测试用虚构语料和假向量，无需下载模型。
 
 转换（`scripts/bench/cmteb_to_jsonl.py`，原来的 `prep-t2.py` 并进了这里）：读 `C-MTEB/T2Retrieval` 的 corpus/queries parquet 和 `C-MTEB/T2Retrieval-qrels` 的 dev，`random.seed(7)` 抽 400 个有正例的问题，加 15,000 篇随机干扰文档，写成 JSONL（`{"id","text"}` 与 `{"id","text","rels":{docId:grade}}`）。步骤和种子没变，抽出来的子集和上表一致。
 2026-10-30，材料治理第一期（目录档继承、标注按比例和复核状态生效、被引用加分、相同内容折叠）前后，同一份 17,086 篇语料和 400 个问题：全文 nDCG@10 69.01 → 69.01（Recall@10 67.47、Recall@50 78.17、MRR@10 79.78 不变），全文 + 向量（权重 0.5）86.61 → 86.61（Recall@10 85.55、Recall@50 95.60、MRR@10 93.67 不变）。公开集没有关注程度、标注和引用，这组数字说明新规则在没有这些信号时不改变排序；它们对真实材料的效果要在常驻服务器上看复核和命中。耗时这次在高负载的机器上测，前后不可比（同一代码两次 FTS 平均 51 ms 和 72 ms），单独测新增的引用和标注查询每次约 0.15 ms。
+
+### 搜索结果的摘要（2026-12-27）
+
+摘要选命中词最多的连续四行。现在每行只分词一次，四行以内直接取开头。用 `81c4ed940a` 作对照，在同一个 SQLite 库跑上面的全文命令，17,086 篇、400 问。前后 nDCG@10 都是 69.01，Recall@10 为 67.47，Recall@50 为 78.17，MRR@10 为 79.78。平均每问从 60.5 ms 降到 34.9 ms。
+
+另在同一进程预热前 10 问，再逐题交替调用两版 `search`，第二轮交换先后。每轮每版共返回 18,005 条，逐字段相同，均无通道报错或超时。
+
+| 400 问全文检索 | 平均耗时，改前 → 改后 | P95，改前 → 改后 |
+| --- | --- | --- |
+| 第一轮 | 54.17 → 31.53 ms | 88.34 → 54.04 ms |
+| 第二轮 | 61.83 → 36.44 ms | 105.12 → 62.72 ms |
+
+这份语料都是单行，另取前 1,000 篇每 32 个字符换行。只测 `snippet`，按顺序循环配对这 400 问，每版跑 5 轮。处理全部单行文档的总耗时中位数从 1,663.26 ms 降到 10.30 ms，处理这 1,000 篇多行文本从 398.13 ms 降到 109.83 ms，摘要逐条相同。这里没有运行模型，耗时不含向量和重排。
 
 ### 问法检索对照（2026-12-05）
 
@@ -126,10 +149,8 @@ q8 和 GPU 上 FP16 的结果一致（91.58 对 91.65）。耗时基本和条数
 
 ```bash
 osdk model sync rerank-m3
-node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector --rerank "$(osdk model path rerank-m3 --stable)" [--rerank-top 20] [--rerank-tokens 512]
+node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector --rerank "$(osdk model path rerank-m3 --stable)" --rerank-top 20 --rerank-tokens 512
 ```
-
-`prep_t2.py`：用 huggingface_hub 下载 `C-MTEB/T2Retrieval` 的 corpus/queries parquet 和 `C-MTEB/T2Retrieval-qrels` 的 dev，`random.seed(7)` 抽 400 个有正例的问题，加 15,000 篇随机干扰文档，写成 JSONL（`{"id","text"}` 与 `{"id","text","rels":{docId:grade}}`）。
 
 ### 向量图索引对照（2026-12-10）
 
@@ -165,8 +186,10 @@ T2Retrieval 子集（上面同一份 17,086 篇、400 个问题，bge-small-zh�
 
 ```bash
 OMEM_VECTOR_GRAPH_MIN=off node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2-graph --vector
-node scripts/eval-retrieval.ts …（同上，不设变量；先跑一次让图建好，输出里 vectorIndex.bytes 约为片段数 × 8 时才是图在用）
+node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2-graph --vector
 ```
+
+第二条命令先跑一次让图建好，再跑一次计分。`vectorIndex.bytes` 约为片段数 × 8 时才是图在用。
 
 ## 长期记忆问答：LongMemEval_s（cleaned）小样本
 

@@ -1,5 +1,5 @@
 import { seqEach } from "../../core/seq.ts";
-import { restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
+import { readableSourceQuery, restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
 import { prepareArchive, finishArchive, movable, moveSource } from "./intake/archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
@@ -148,7 +148,7 @@ export class WrittenElsewhere extends Error {
  * Store the latest version of a source and rebuild its chunks/index. This table has the newest
  * original only (what a document said before is in versions.ts); conversation sources append.
  */
-export async function upsertSource(app: App, input: UpsertInput): Promise<UpsertResult> {
+export async function upsertSource(app: App, input: UpsertInput, opts?: { forgetOnTextChange: boolean }): Promise<UpsertResult> {
   watchCatalog(app);
   const prepared = await prepareArchive(app, input);
   if (prepared) {
@@ -195,7 +195,11 @@ export async function upsertSource(app: App, input: UpsertInput): Promise<Upsert
     const patched = chatBefore !== null && await patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
     if (existing) {
       if (!patched) await clearIndex(app, id);
-      if (existing.hash !== hash) await keepVersion(app, id, at);
+      if (!existing.deleted_at && existing.hash !== hash) {
+        // Reprocessing can cover what was visible before. Never write that text to a new history file.
+        if (opts?.forgetOnTextChange) await forgetVersions(app, id);
+        else await keepVersion(app, existing, at);
+      }
       await run(
         app.db,
         "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key) where id=?",
@@ -435,10 +439,15 @@ export async function readSource(app: App, id: string, from?: number, to?: numbe
   return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
 }
 
-export async function listSources(app: App, opts: { userId?: string; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
+export async function listSources(app: App, opts: { userId?: string; readers?: readonly string[]; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
-  if (opts.userId) {
+  if (opts.readers && opts.readers.length > 1) {
+    // Use the same intersection for the total and the page, before LIMIT.
+    const q = await readableSourceQuery(app, opts.readers, opts.spaceId);
+    where.push(`sources.id in (${q.sql})`);
+    params.push(...q.params);
+  } else if (opts.userId) {
     const filter = await restrictedSourceFilter(app, opts.userId);
     where.push(filter.sql);
     params.push(...filter.params);

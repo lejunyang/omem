@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
@@ -5,13 +7,15 @@ import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { search } from "../../../../src/context/search/search.ts";
-import { confirm, eraseNow, undo } from "../../../../src/context/erasure/service.ts";
+import { textIndex } from "../../../../src/context/search/text-index.ts";
+import { confirm, eraseNow, erasure, goOn, undo } from "../../../../src/context/erasure/service.ts";
 import { assignSources, homingOverview, returnSource } from "../../../../src/context/sources/intake/homing.ts";
 import { saveArchiveRule, sourceRoute } from "../../../../src/context/sources/intake/archive.ts";
 import { memberDocs, returnMemberDocs } from "../../../../src/context/sources/intake/member-moves.ts";
 import { bringIn } from "../../../../src/context/sources/filter/intake.ts";
-import { redoState, startRedo } from "../../../../src/context/sources/filter/redo.ts";
+import { again, redoState, startRedo } from "../../../../src/context/sources/filter/redo.ts";
 import { catchUpAll, fileSource } from "../../../../src/context/sources/filter/share.ts";
+import { versionFile } from "../../../../src/context/sources/versions.ts";
 import { getSource, sourceText } from "../../../../src/context/sources/store.ts";
 import { sourceMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { recallLarkMaterial } from "../../../../src/adapters/channels/lark/messages/recall-material.ts";
@@ -56,6 +60,52 @@ it("移到团队空间：个人那份留着原文，团队那份打码；原文�
   await doc("# 方案\n再改");
   expect(await catchUpAll(app)).toEqual([]);
   expect(await all(app.db, "select 1 from sources where space_id = 'team' and deleted_at is null")).toEqual([]);
+});
+
+it.each(["skip", "mine", "private"] as const)("插件要求 %s，团队副本不接收这次文档更新", async verdict => {
+  filter.stop();
+  filter = addFilter(app, { moments: ["share"], check: ({ text }) => {
+    if (!text.includes("未公开")) return {};
+    return verdict === "skip" ? { keep: "skip" } : { scope: verdict };
+  } });
+  const { id } = await doc("已经公开的版本");
+  const copy = await fileSource(app, id, "team", "本人指定空间");
+  await doc("未公开的修订");
+  await catchUpAll(app);
+  expect(await textOf(app, id)).toBe("未公开的修订");
+  expect(await textOf(app, copy.id)).toBe("已经公开的版本");
+  expect(await catchUpAll(app)).toEqual([]);
+  await doc("新的公开版本");
+  expect(await catchUpAll(app)).toEqual([copy.id]);
+  expect(await textOf(app, copy.id)).toBe("新的公开版本");
+});
+
+it.each(["原件", "副本"])("从%s重新处理，团队副本不再保留打码前的旧版", async target => {
+  filter.stop();
+  filter = addFilter(app, { moments: ["share"], check: () => ({}) });
+  const { id } = await doc("第一稿，月薪 30000");
+  const copy = await fileSource(app, id, "team", "本人指定空间");
+  await doc("第二稿，月薪 32000");
+  await catchUpAll(app);
+  const versions = (source: string) => all(app.db, "select hash from source_versions where source_id = ?", source);
+  expect(await versions(copy.id)).toHaveLength(1);
+  expect(await textOf(app, copy.id)).toContain("32000");
+
+  // 只换了解析器或标题，副本同步这些信息，保留正文历史。
+  await bringIn(app, { spaceId: "personal", kind: "doc", uri: copy.uri, title: "方案修订", text: "第二稿，月薪 32000", meta: { parser: "v2" } }, by);
+  await again(app, copy.id);
+  const current = await getSource(app, copy.id);
+  expect(current).toMatchObject({ title: "方案修订", meta: { parser: "v2" } });
+  expect(await versions(copy.id)).toHaveLength(1);
+
+  filter.stop();
+  filter = addFilter(app, { moments: ["share"] });
+  await again(app, target === "原件" ? id : copy.id);
+  expect(await textOf(app, copy.id)).toBe("第二稿，月薪 ［已隐去：薪资］");
+  expect(await versions(copy.id)).toEqual([]);
+  expect(existsSync(join(app.home, versionFile(current.hash)))).toBe(false);
+  expect(await textOf(app, id)).toContain("32000");
+  expect(await versions(id)).toHaveLength(1);
 });
 
 it("按归档规则收进来就归团队的，也是两份；清单里能看到，能移回", async () => {
@@ -133,18 +183,34 @@ it("聊天按行对应：引用里的也打码，之后的消息只看新的，�
   expect(lines[1]).toContain("月薪 ［已隐去：薪资］ (om_2)");
   expect(lines[2]).toContain("↩ 回复 小王「我的月薪 ［已隐去：薪资］」: 知道了 (om_3)");
   expect(await textOf(app, id)).toContain("30000");
-  const expected = ["chunks.text", "lark_messages.content", "sources.text"];
-  if (pgMode) expected.push("chunks_bm25_df.term", "chunks_bm25_terms.term");
+  const mine = personalSpaceId("owner"), index = await textIndex(app);
+  const hits = async (term: string, space: string) => (await index.query("chunk", { terms: [term], spaces: [space], limit: 10 })).map(h => h.data.source_id);
+  expect(await hits("30000", mine)).toEqual([id]);
+  expect(await hits("30000", "team")).toEqual([]);
+  const columns = await tablesWith(app, "30000"), expected = ["chunks.text", "lark_messages.content", "sources.text"];
+  // PostgreSQL 的 BM25 也把词项存在普通表里。它只能指向个人原件，文档数也必须对得上。
+  if (pgMode) {
+    const postings = await all(app.db, `select p.term, c.source_id, c.space_id, m.space_id index_space
+      from chunks_bm25_terms p left join chunks_bm25 m on m.id = p.id left join chunks c on c.id = p.id where p.term like ?`, "%30000%");
+    expect(postings).toEqual([{ term: "30000", source_id: id, space_id: mine, index_space: mine }]);
+    const df = await all<{ term: string; n: number }>(app.db, "select term, sum(documents) n from chunks_bm25_df where term like ? group by term", "%30000%");
+    expect(df.map(r => [r.term, Number(r.n)])).toEqual([["30000", postings.length]]);
+    expected.push("chunks_bm25_terms.term", "chunks_bm25_df.term");
+  }
   if (mysqlMode) expected.push("chunks_text.body", "text_df.term");
-  expect((await tablesWith(app, "30000")).sort()).toEqual(expected.sort());
+  expect(columns.sort()).toEqual(expected.sort());
   const before = filter.seen.length;
   await capture(app, "owner", CHAT, [say("4", "月薪 40000")], "group");
   expect(await catchUpAll(app)).toEqual([copy]);
   expect(filter.seen.slice(before).flatMap((b) => b.items.map((i) => i.text))).toEqual(["月薪 40000"]);
   expect((await textOf(app, copy)).split("\n")[3]).toContain("月薪 ［已隐去：薪资］ (om_4)");
+  expect(await hits("40000", mine)).toEqual([id]);
+  expect(await hits("40000", "team")).toEqual([]);
   await recallLarkMaterial(app, CHAT, "om_4");
   await catchUpAll(app);
   expect((await textOf(app, copy)).split("\n")[3]).toContain("已撤回");
+  expect(await hits("40000", mine)).toEqual([]);
+  expect(await hits("40000", "team")).toEqual([]);
 });
 
 it("网页上看团队那份也是打过码的；附件不给，图片照给", async () => {
@@ -175,10 +241,10 @@ it("换月以后新的那份也跟着过去，旧档的地址一起改", async (
 
 it("删掉个人那份，团队那份一起没；反悔了一起回来", async () => {
   const { id, copy } = await sharedChat();
-  const { id: erasure } = await confirm(app, "owner", { scope: { kind: "chat", source: id } });
+  const { id: first } = await confirm(app, "owner", { scope: { kind: "chat", source: id } });
   await catchUpAll(app);
   expect([(await getSource(app, id)).deletedAt, (await getSource(app, copy)).deletedAt].every(Boolean)).toBe(true);
-  await undo(app, "owner", erasure);
+  await undo(app, "owner", first);
   await catchUpAll(app);
   expect(await textOf(app, copy)).toContain("［已隐去：薪资］");
   await confirm(app, "owner", { scope: { kind: "messages", source: id, messages: ["om_1"] } });
@@ -186,6 +252,8 @@ it("删掉个人那份，团队那份一起没；反悔了一起回来", async (
   expect((await textOf(app, copy)).split("\n")[0]).toContain("已删除");
   const { id: last } = await confirm(app, "owner", { scope: { kind: "chat", source: id } });
   await eraseNow(app, "owner", last);
+  await goOn(app);
+  expect((await erasure(app, "owner", last)).status).toBe("erased");
   await catchUpAll(app);
   expect(await sourceText(app, copy)).toBe("");
 });

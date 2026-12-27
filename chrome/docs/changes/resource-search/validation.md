@@ -67,6 +67,8 @@
 
 ## 2026-07-05 资源树 UI 改造
 
+原计划见[资源树界面改造](../../archive/2026-07/tree-ui-plan.md)。
+
 - 已将资源搜索左侧从卡片式资源列表改为 Sources 风格树：
   - 结构为 `top/frame -> origin -> path folder -> file`。
   - 文件节点支持点击，通过 `chrome.devtools.panels.openResource` 定位到源代码。
@@ -84,6 +86,8 @@
   - `pnpm build`：通过；Vite 对测试页 public fixture 的普通脚本和 CSS 路径提示为构建提示，不影响产物复制和运行时加载。
 
 ## 2026-07-05 资源树行为修正
+
+原计划见[资源树行为修正](../../archive/2026-07/tree-behavior-plan.md)。
 
 - 已按用户反馈修正资源树默认行为：
   - 新增“跳过 chrome-extension 资源”开关，默认选中，默认过滤扩展自身资源。
