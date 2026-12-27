@@ -19,7 +19,18 @@ const comment = (body: string | vscode.MarkdownString, who = author, label?: str
 export class Workbench implements vscode.TreeDataProvider<Item> {
   readonly controller = vscode.comments.createCommentController("omem", "omem");
   findings: FindingThread[] = [];
-  fixPoints: FixPoint[] = [];
+  private readonly points = new Map<string, FixPoint[]>();
+  private readonly workOf = new WeakMap<vscode.CommentThread, string>();
+
+  private get work() {
+    return JSON.stringify([this.current.project?.key, this.current.run?.rounds[0]]);
+  }
+
+  get fixPoints() {
+    let points = this.points.get(this.work);
+    if (!points) this.points.set(this.work, points = []);
+    return points;
+  }
   private readonly conversations = new WeakMap<vscode.CommentThread, string>();
   private readonly threadFinding = new WeakMap<vscode.CommentThread, FindingThread>();
   private readonly changed = new vscode.EventEmitter<Item | undefined>();
@@ -77,6 +88,7 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
       ft.thread = this.controller.createCommentThread(ft.uri, new vscode.Range(line, 0, line, 0), []);
       ft.thread.collapsibleState = ft.finding.severity === "blocker" || ft.finding.severity === "major" ? vscode.CommentThreadCollapsibleState.Expanded : vscode.CommentThreadCollapsibleState.Collapsed;
       this.threadFinding.set(ft.thread, ft);
+      this.workOf.set(ft.thread, this.work);
       this.render(ft);
     }
     const rank = { blocker: 0, major: 1, minor: 2, nit: 3 };
@@ -113,7 +125,8 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
       note = await vscode.window.showInputBox({ title: `不改 #${ft.finding.id}`, prompt: "业务上怎么定的？之后的评审不再提这个问题", ignoreFocusOut: true });
       if (!note?.trim()) return;
     }
-    await this.api.put(`/api/runs/${this.current.run!.id}/findings/${ft.finding.id}`, { decision, ...(note ? { note } : {}) });
+    if (!this.current.run || !this.findings.includes(ft) || (ft.thread && this.workOf.get(ft.thread) !== this.work)) throw new Error("请重新打开当前交办的评审问题");
+    await this.api.put(`/api/runs/${this.current.run.id}/findings/${ft.finding.id}`, { decision, ...(note ? { note } : {}) });
     ft.finding.decision = decision;
     ft.finding.decision_note = note ?? "";
     this.render(ft);
@@ -126,6 +139,7 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
   startThread(editor: vscode.TextEditor) {
     const sel = editor.selection;
     const thread = this.controller.createCommentThread(editor.document.uri, new vscode.Range(sel.start.line, 0, sel.end.line, 0), []);
+    this.workOf.set(thread, this.work);
     thread.contextValue = "draft";
     // An empty thread gets VS Code's own delete button; ours is for threads with something in them.
     thread.label = "问 omem，或记为修改点";
@@ -196,7 +210,7 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
     ].filter(Boolean).join("\n\n");
     try {
       const before = this.conversations.get(thread);
-      const r = await this.api.post<{ conversationId: string; runId?: string }>("/api/ask", { text: body, space: run?.space ?? undefined, conversationId: before });
+      const r = await this.api.post<{ conversationId: string; runId?: string }>("/api/ask", { text: body, space: this.current.project?.space?.id ?? run?.space ?? undefined, conversationId: before });
       this.conversations.set(thread, r.conversationId);
       const answer = await this.follow(r.conversationId, r.runId, (live) => update(live));
       update(answer);
@@ -255,6 +269,7 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
     const text = reply.text.trim();
     if (!text) return;
     const thread = reply.thread;
+    if (!this.current.run || (this.workOf.has(thread) && this.workOf.get(thread) !== this.work)) throw new Error("请在原交办里记修改点");
     const ft = this.threadFinding.get(thread);
     const { file, text: quote, range } = this.excerpt(thread);
     const existing = this.fixPoints.find((p) => p.thread === thread);
@@ -272,7 +287,7 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
   deleteThread(arg: unknown) {
     const thread = arg instanceof FixPointItem ? arg.point.thread : ((arg as { thread?: vscode.CommentThread })?.thread ?? (arg as vscode.CommentThread));
     if (!thread) return;
-    this.fixPoints = this.fixPoints.filter((p) => p.thread !== thread);
+    for (const [key, points] of this.points) this.points.set(key, points.filter((p) => p.thread !== thread));
     // A finding's thread stays; only the fix point written in it goes.
     if (this.threadFinding.has(thread)) thread.comments = thread.comments.filter((c) => c.label !== "修改点");
     else thread.dispose();
@@ -289,7 +304,8 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
       prompt: "还有什么要补充的（可以不填）。没选“改”的未定问题会记为暂不改",
       ignoreFocusOut: true,
     });
-    if (extra === undefined) return null;
+    if (extra === undefined || this.current.run !== run) return null;
+    const key = this.work;
     const points = this.fixPoints.map((p, i) => `${i + 1}. ${p.file}：${p.text}\n\n\`\`\`\n${p.quote.replace(/```/g, "ˋˋˋ")}\n\`\`\``);
     const text = [points.length ? `代码里标出的修改点：\n\n${points.join("\n\n")}` : "", extra.trim()].filter(Boolean).join("\n\n");
     if (!chosen.length && !text) {
@@ -297,8 +313,8 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
       return null;
     }
     const next = await this.api.post<Run>(`/api/runs/${run.id}/fix`, { findingIds: chosen.map((f) => f.finding.id), text: text || undefined });
-    for (const p of this.fixPoints) if (!this.threadFinding.has(p.thread)) p.thread.dispose();
-    this.fixPoints = [];
+    for (const p of this.points.get(key) ?? []) if (!this.threadFinding.has(p.thread)) p.thread.dispose();
+    this.points.delete(key);
     this.changed.fire(undefined);
     return next;
   }

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { Api, Run, Space } from "./api";
+import type { Api, Run } from "./api";
 import type { Current } from "./current";
 
 /**
@@ -20,36 +20,19 @@ export class Delegate implements vscode.CodeLensProvider {
 
   /** The open task document, if any. */
   taskDoc() {
-    return vscode.workspace.textDocuments.find((d) => !d.isClosed && MARK.test(d.lineAt(0).text));
+    return vscode.workspace.textDocuments.find((d) => !d.isClosed && MARK.exec(d.lineAt(0).text)?.[1] === this.current.project?.space?.id && !!this.current.project?.space);
   }
 
   async open(): Promise<vscode.TextDocument | undefined> {
-    const spaces = (await this.api.get<Space[]>("/api/spaces")).filter((s) => s.kind === "repo" && s.rootPath);
-    if (!spaces.length) {
-      void vscode.window.showWarningMessage("omem 里还没有代码仓库空间：先在网页“设置 → 空间”里关联仓库");
-      return;
-    }
-    const here = this.guessSpace(spaces);
-    const picked = await vscode.window.showQuickPick(
-      spaces.map((s) => ({ label: s.name, description: s.id, detail: s.rootPath ?? undefined, picked: s.id === here, s })).sort((a, b) => Number(b.s.id === here) - Number(a.s.id === here)),
-      { title: "交办到哪个仓库", placeHolder: "几个仓库一起改的，到网页或问答里交办" },
-    );
-    if (!picked) return;
+    if (!this.current.project?.space) await this.current.choose();
+    const space = this.current.project?.space;
+    if (!space) return;
     const doc = await vscode.workspace.openTextDocument({
       language: "markdown",
-      content: `<!-- omem 交办 · 空间 ${picked.s.id}（${picked.s.name}）。写好任务后点上面的“提交交办”；第一行文字是标题。 -->\n\n`,
+      content: `<!-- omem 交办 · 空间 ${space.id}（${space.name}）。写好任务后点上面的“提交交办”；第一行文字是标题。 -->\n\n`,
     });
     await vscode.window.showTextDocument(doc, { preview: false });
     return doc;
-  }
-
-  private guessSpace(spaces: Space[]) {
-    if (this.current.run?.space) return this.current.run.space;
-    const folders = (vscode.workspace.workspaceFolders ?? []).flatMap((f) => {
-      const at = this.api.conn.path(f.uri);
-      return at ? [norm(at)] : [];
-    });
-    return spaces.find((s) => s.rootPath && folders.includes(norm(s.rootPath)))?.id;
   }
 
   /** Quote the editor's selection into the task document (opening one when none is open). */
@@ -69,6 +52,7 @@ export class Delegate implements vscode.CodeLensProvider {
     const doc = uri ? vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString()) : this.taskDoc();
     const space = doc && MARK.exec(doc.lineAt(0).text)?.[1];
     if (!doc || !space) return;
+    if (space !== this.current.project?.space?.id) throw new Error("任务文档的仓库和当前项目不同，请先切换项目");
     const task = doc.getText().split("\n").slice(1).join("\n").trim();
     if (!task) {
       void vscode.window.showWarningMessage("任务还是空的");
@@ -80,8 +64,3 @@ export class Delegate implements vscode.CodeLensProvider {
     return run;
   }
 }
-
-const norm = (p: string) => {
-  const s = p.replace(/\\/g, "/").replace(/\/+$/, "");
-  return process.platform === "win32" ? s.toLowerCase() : s;
-};

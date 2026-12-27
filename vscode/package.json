@@ -1,7 +1,7 @@
 {
   "name": "omem-vscode",
   "displayName": "omem",
-  "description": "在 VS Code 里发起 omem 交办编码、看过程、处理评审问题、就代码提问",
+  "description": "在 VS Code 里和 omem 聊当前项目、引用代码和文件、交办编码、跟进评审",
   "version": "0.1.0",
   "publisher": "omem",
   "private": true,
@@ -68,20 +68,30 @@
     },
     "views": {
       "omem": [
-        { "id": "omem.runs", "name": "交办" },
-        { "id": "omem.tasks", "name": "修改项", "when": "omem.taskMode" },
-        { "id": "omem.design", "name": "方案", "when": "omem.hasDesign" },
-        { "id": "omem.changes", "name": "改动的文件", "when": "omem.hasChanges" },
-        { "id": "omem.review", "name": "修改单" }
+        { "id": "omem.chat", "name": "项目对话", "type": "webview", "when": "!omem.inWork" },
+        { "id": "omem.runs", "name": "项目交办", "when": "omem.inWork" },
+        { "id": "omem.tasks", "name": "修改项", "when": "omem.inWork && omem.taskMode" },
+        { "id": "omem.design", "name": "方案", "when": "omem.inWork && omem.hasDesign" },
+        { "id": "omem.changes", "name": "改动的文件", "when": "omem.inWork && omem.hasChanges" },
+        { "id": "omem.review", "name": "修改单", "when": "omem.inWork && omem.hasRun" }
       ]
     },
     "viewsWelcome": [
       { "view": "omem.runs", "when": "!omem.connected", "contents": "还没连上 omem。\n[连接 omem](command:omem.connect)\n可以连这台机器上的 omem、另一台机器的 omem（粘贴配对码或链接），或本机 omem peer add 配好的设备。" },
+      { "view": "omem.runs", "when": "omem.connected && !omem.hasProject", "contents": "当前文件夹还没有对应的仓库空间。\n[选择项目](command:omem.project)" },
+      { "view": "omem.runs", "when": "omem.connected && omem.hasProject", "contents": "这个项目还没有交办。\n[发起交办](command:omem.delegate)" },
       { "view": "omem.review", "when": "!omem.connected", "contents": "连上 omem 后，这里是当前交办的评审问题和修改点。" },
       { "view": "omem.review", "when": "omem.connected", "contents": "当前文件夹不是 omem 交办的工作区。\n在“交办”里选一个运行看评审，或打开它的工作区。\n[发起交办](command:omem.delegate)" }
     ],
     "commands": [
+      { "command": "omem.showChat", "title": "返回项目对话", "category": "omem", "icon": "$(arrow-left)" },
+      { "command": "omem.showWork", "title": "查看项目交办", "category": "omem", "icon": "$(git-pull-request)" },
+      { "command": "omem.newChat", "title": "新建项目对话", "category": "omem", "icon": "$(add)" },
+      { "command": "omem.history", "title": "项目对话记录", "category": "omem", "icon": "$(history)" },
+      { "command": "omem.addSelection", "title": "将选区加入 omem 对话", "category": "omem" },
+      { "command": "omem.addFile", "title": "将文件加入 omem 对话", "category": "omem" },
       { "command": "omem.connect", "title": "连接 omem…", "category": "omem", "icon": "$(plug)" },
+      { "command": "omem.project", "title": "选择当前项目…", "category": "omem", "icon": "$(repo)" },
       { "command": "omem.refresh", "title": "刷新", "category": "omem", "icon": "$(refresh)" },
       { "command": "omem.delegate", "title": "交办编码", "category": "omem", "icon": "$(add)" },
       { "command": "omem.submitTask", "title": "提交交办", "category": "omem" },
@@ -158,7 +168,11 @@
         { "command": "omem.changes.openAll", "when": "omem.hasChanges" },
         { "command": "omem.changes.clear", "when": "omem.hasChanges" }
       ],
+      "explorer/context": [
+        { "command": "omem.addFile", "when": "!explorerResourceIsFolder", "group": "omem@1" }
+      ],
       "editor/context": [
+        { "command": "omem.addSelection", "when": "editorHasSelection", "group": "omem@0" },
         { "command": "omem.askSelection", "when": "editorHasSelection", "group": "omem@1" },
         { "command": "omem.fixSelection", "when": "editorHasSelection && omem.hasRun", "group": "omem@2" },
         { "command": "omem.quoteToTask", "when": "editorHasSelection", "group": "omem@3" }
@@ -175,7 +189,11 @@
         { "command": "omem.thread.delete", "when": "commentController == omem && commentThread =~ /^(asked|fixpoint)$/", "group": "inline@9" }
       ],
       "view/title": [
+        { "command": "omem.showChat", "when": "view == omem.runs", "group": "navigation@0" },
+        { "command": "omem.connect", "when": "view == omem.chat", "group": "omem@1" },
+        { "command": "omem.refresh", "when": "view == omem.chat", "group": "omem@2" },
         { "command": "omem.delegate", "when": "view == omem.runs", "group": "navigation@1" },
+        { "command": "omem.project", "when": "view == omem.runs", "group": "navigation@7" },
         { "command": "omem.connect", "when": "view == omem.runs", "group": "navigation@8" },
         { "command": "omem.refresh", "when": "view == omem.runs || view == omem.review", "group": "navigation@9" },
         { "command": "omem.startFix", "when": "view == omem.review && omem.hasRun", "group": "navigation@1" },
@@ -217,14 +235,16 @@
       ]
     },
     "keybindings": [
+      { "command": "omem.addSelection", "key": "ctrl+alt+shift+a", "mac": "cmd+alt+shift+a", "when": "editorHasSelection" },
       { "command": "omem.askSelection", "key": "ctrl+alt+a", "mac": "cmd+alt+a", "when": "editorHasSelection" }
     ]
   },
   "scripts": {
     "build": "tsc -p .",
     "watch": "tsc -w -p .",
-    "test": "npm run build && node test/run.mjs",
-    "package": "vsce package --no-dependencies --allow-missing-repository"
+    "test": "npm run build && node --test test/stream.test.cjs && node test/run.mjs",
+    "test:webview": "node test/webview.mjs",
+    "package": "tsc -p . && vsce package --no-dependencies --allow-missing-repository"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

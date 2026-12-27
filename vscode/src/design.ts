@@ -78,7 +78,10 @@ export class Design implements vscode.TreeDataProvider<DesignItem> {
   async load() {
     const run = this.current.run;
     const work = run ? await this.api.get<{ design: { id: string } | null }>(`/api/code-works/${run.id}`).catch(() => null) : null;
-    this.data = work?.design ? await this.api.get<DesignData>(`/api/designs/${work.design.id}`).catch(() => null) : null;
+    if (run !== this.current.run) return null;
+    const data = work?.design ? await this.api.get<DesignData>(`/api/designs/${work.design.id}`).catch(() => null) : null;
+    if (run !== this.current.run) return null;
+    this.data = data;
     await vscode.commands.executeCommand("setContext", "omem.hasDesign", !!this.data);
     this.changed.fire();
     return this.data;

@@ -102,6 +102,18 @@ const scenarioB = serveOnly && process.argv.includes("--scenario=b");
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",");
 const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "site/public/screens");
 mkdirSync(out, { recursive: true });
+// The extension needs no omem service or web build. For a single shot skip seeding the whole site.
+if (!serveOnly && (!only || only.includes("vscode-chat"))) {
+  const { vscodeChat } = await import("./doc-screens-vscode.ts");
+  const preview = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: process.platform === "win32" ? "msedge" : "chrome" });
+  try {
+    const page = await preview.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light", deviceScaleFactor: 2, reducedMotion: "reduce" });
+    await vscodeChat(page);
+    await page.screenshot({ path: join(out, "vscode-chat.png") });
+    console.log(overflowReport("vscode-chat", await overflowIssues(page)));
+  } finally { await preview.close(); }
+  if (only?.length === 1) process.exit(0);
+}
 // Rebuilding only the web app empties web/dist: plugin pages would be captured as a "not built" notice.
 const unbuilt = readdirSync("plugins").filter((id) => existsSync(join("plugins", id, "web", "index.html")) && !existsSync(join("web", "dist", "plugins", id, "index.html")));
 if (unbuilt.length) throw new Error(`插件页面还没有构建（${unbuilt.join("、")}），先运行 pnpm run build`);

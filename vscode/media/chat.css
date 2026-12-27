@@ -1,0 +1,161 @@
+:root {
+  color-scheme: light dark;
+  --surface: var(--vscode-sideBar-background, #202124);
+  --fg: var(--vscode-sideBar-foreground, var(--vscode-foreground, #dfdfdf));
+  --muted: var(--vscode-descriptionForeground, #a4a6ab);
+  --line: var(--vscode-widget-border, color-mix(in srgb, var(--fg) 17%, transparent));
+  --hover: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--fg) 9%, transparent));
+  --accent: var(--vscode-focusBorder, #389eff);
+  --chip: color-mix(in srgb, var(--fg) 8%, transparent);
+  --code: var(--vscode-editor-font-family, monospace);
+  --radius: 6px;
+}
+* { box-sizing: border-box; }
+[hidden], .symbols { display: none !important; }
+body {
+  height: 100vh; margin: 0 auto; max-width: 820px; padding: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  color: var(--fg); background: var(--surface); font: var(--vscode-font-size, 13px)/1.55 var(--vscode-font-family, system-ui, sans-serif);
+}
+svg { display: block; width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+svg.chev { width: 12px; height: 12px; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; max-width: 100%;
+  padding: 5px; border: 1px solid transparent; border-radius: var(--radius);
+  background: none; color: inherit; font: inherit; cursor: pointer; line-height: 1.25;
+}
+button span, button strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+button:disabled { opacity: .42; cursor: default; }
+button:enabled:hover { background-color: var(--hover); }
+button:focus-visible, summary:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+button.primary, #submit { background: var(--vscode-button-background,#1673c4); color: var(--vscode-button-foreground, white); }
+button.primary:hover, #submit:enabled:hover { background: var(--vscode-button-hoverBackground,#1165ab); }
+header, #controls, #actions { display: flex; align-items: center; gap: 2px; }
+header { padding: 6px 9px 5px; }
+#project { margin-right: auto; justify-content: flex-start; flex: 0 1 auto; }
+#project strong { font-weight: 600; }
+header button:not(#project), #controls button:last-child, #actions button { flex: none; }
+[data-action=work] { font-size: .95em; gap: 4px; padding-inline: 7px; margin-left: 3px; border-color: var(--line); }
+#scope { display: flex; align-items: center; gap: 5px; padding: 0 14px 8px; color: var(--muted); font-size: .91em; }
+#scope .open-web { color: inherit; margin-left: auto; }
+#scope svg { width: 13px; height: 13px; }
+#scope span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#scope button { padding: 1px 2px; color: var(--vscode-textLink-foreground); flex: none; }
+main { flex: 1 1 auto; overflow: auto; min-height: 0; padding: 0 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#welcome { display: flex; flex-direction: column; min-height: 100%; }
+#intro { margin: auto; text-align: center; padding-block: clamp(14px, 6vh, 48px); max-width: 100%; }
+.logo { width: 42px; height: 42px; margin: auto; stroke-width: 1.45; }
+h1 { font-size: 1.2em; font-weight: 600; margin: 8px 0 18px; }
+#starters { width: fit-content; max-width: 100%; display: flex; flex-direction: column; gap: 2px; margin: auto; }
+#starters button { gap: 9px; padding: 8px 10px; justify-content: flex-start; }
+#starters button svg { color: var(--muted); }
+#offline p { font-size: .95em; color: var(--muted); }
+.primary { padding: 7px 14px; }
+#recent { margin-bottom: 10px; }
+#recent button { width: 100%; gap: 8px; justify-content: flex-start; text-align: left; padding: 7px 5px; }
+#recent > button { justify-content: space-between; color: var(--muted); font-size: .92em; }
+#recents svg, time { color: var(--muted); }
+#recents time { margin-left: auto; font-size: .84em; white-space: nowrap; }
+#loading { padding-top: 24px; }
+#loading i { display: block; height: 12px; width: 90%; border-radius: 3px; background: var(--chip); margin: 0 0 10px; animation: pending 1.6s infinite; }
+#loading i:nth-child(2) { width: 78%; }
+#loading i:last-child { width: 58%; }
+article { margin: 16px 0 20px; position: relative; }
+.user {
+  margin-left: auto; max-width: 94%; width: fit-content; border-radius: 12px 12px 3px 12px;
+  background: var(--vscode-chat-requestBubbleBackground, var(--chip)); padding: 9px 12px; white-space: pre-wrap;
+}
+.author { white-space: nowrap; display: flex; align-items: center; gap: 6px; margin-bottom: 9px; font-weight: 600; }
+.author svg { width: 18px; height: 18px; }
+.author small { overflow: hidden; text-overflow: ellipsis; font-weight: 400; font-size: .88em; color: var(--muted); }
+.copy { flex: none; margin-left: auto; padding: 3px; color: var(--muted); }
+.copy svg { width: 14px; height: 14px; }
+#earlier { width: 100%; margin-top: 7px; font-size: .92em; color: var(--muted); }
+.answer { line-height: 1.65; }
+.table { overflow-x: auto; margin: 10px 0; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th, td { padding: 5px 8px; border: 1px solid var(--line); min-width: 6em; }
+th { font-weight: 600; background: var(--chip); }
+.answer p { white-space: pre-wrap; margin: .65em 0; }
+.answer li { margin: .24em 0; }
+.answer ul, .answer ol { padding-inline-start: 1.6em; }
+.answer h2, .answer h3 { font-size: 1.08em; margin: 1em 0 .3em; }
+.answer code, pre { font: .95em/1.5 var(--code); }
+.answer code { background: var(--chip); padding: 1px 4px; border-radius: 3px; }
+.block { background: var(--vscode-editor-background, #171819); margin: 9px 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.block > div { display: flex; align-items: center; padding: 3px 7px 3px 10px; color: var(--muted); font-size: .88em; border-bottom: 1px solid var(--line); }
+.block pre { margin: 0; padding: 10px; overflow: auto; }
+blockquote { margin: .6em 0; border-left: 3px solid var(--vscode-textBlockQuote-border, var(--accent)); padding-left: 10px; color: var(--muted); }
+details, .files { font-size: .92em; margin-top: 6px; color: var(--muted); white-space: normal; }
+details pre { white-space: pre-wrap; margin: 4px 0; }
+summary { cursor: pointer; }
+.phase { font-size: .93em; color: var(--muted); }
+.phase::before { content: ""; display: inline-block; border-radius: 50%; width: 7px; height: 7px; margin-right: 6px; background: var(--accent); animation: pending 1.5s infinite; }
+@keyframes pending { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+footer { position: relative; padding: 6px 10px 4px; flex: none; }
+#bottom { position: absolute; top: -34px; left: calc(50% - 14px); background: var(--surface); border: 1px solid var(--line); border-radius: 50%; }
+aside { display: flex; align-items: flex-start; padding: 5px; margin-bottom: 4px; gap: 3px; color: var(--muted); font-size: .92em; }
+aside span { flex: 1; overflow-wrap: anywhere; max-height: 14vh; overflow: auto; }
+aside button { flex: none; padding: 1px; }
+aside.error { color: var(--vscode-errorForeground, #e96d64); }
+#composer {
+  background: var(--vscode-input-background, #2e3034); color: var(--vscode-input-foreground, var(--fg));
+  border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 10px; padding: 7px;
+}
+#composer:focus-within { border-color: var(--accent); }
+#chips { display: flex; flex-wrap: wrap; gap: 4px; overflow-y: auto; max-height: 19vh; }
+.chip { display: inline-flex; max-width: 100%; gap: 4px; background: var(--chip); align-items: center; border-radius: 5px; padding-left: 6px; font-size: .9em; }
+.chip svg { width: 13px; height: 13px; }
+.chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip button { padding: 3px; flex: none; }
+.chip img { width: 34px; height: 34px; object-fit: cover; border-radius: 4px; margin-left: -6px; }
+.chip.auto { color: var(--muted); background: transparent; outline: 1px dashed var(--line); outline-offset: -1px; }
+.chip.auto button:first-child { padding: 3px 0; flex: 1; }
+textarea {
+  display: block; width: 100%; height: auto; max-height: 25vh; resize: none; margin: 0; padding: 8px 4px;
+  font: inherit; line-height: 1.55; color: inherit; background: none; border: 0; outline: 0; overflow: auto;
+}
+textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
+#actions button { font-size: .92em; padding: 5px; }
+#submit { margin-left: auto; border-radius: 50%; }
+#submit svg { stroke-width: 2.2; }
+#controls { padding-top: 3px; color: var(--muted); font-size: .92em; gap: 0; }
+#controls button { padding: 6px 4px; gap: 4px; }
+#controls button:last-child { margin-left: auto; }
+#controls svg:not(.chev) { width: 14px; height: 14px; }
+.chip button.preview { flex: 0 1 auto; padding: 0; }
+.files button { padding: 1px 0; color: var(--vscode-textLink-foreground, inherit); }
+#pending { width: 100%; justify-content: space-between; text-align: left; color: var(--vscode-textLink-foreground); padding-bottom: 8px; }
+dialog { max-width: 94%; max-height: 88%; width: max-content; padding: 10px; border: 1px solid var(--line); color: var(--fg); background: var(--surface); border-radius: 8px; }
+dialog::backdrop { background: #0007; }
+dialog > div { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+dialog strong { overflow-wrap: anywhere; }
+dialog button { flex: none; }
+dialog img { display: block; max-width: 100%; max-height: 70vh; margin: auto; }
+dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#drop { position: fixed; inset: 5px; display: grid; place-items: center; pointer-events: none; border: 2px dashed var(--accent); border-radius: 10px; background: var(--surface); opacity: .96; }
+@media (max-width: 300px) {
+  header { padding-inline: 4px; gap: 0; }
+  footer { padding-inline: 6px; }
+  #controls svg.chev { display: none; }
+  #controls button { padding-inline: 3px; }
+  main { padding-inline: 10px; }
+}
+@media (max-width: 265px) { #actions button span { display: none; } }
+@media (max-width: 230px) {
+  header button { padding-inline: 3px; }
+  [data-action=work] span, #project svg:first-child, #controls svg { display: none; }
+  #controls button:last-child svg { display: block; }
+  #actions { gap: 0; }
+  #actions button { padding: 4px; }
+}
+@media (max-height: 500px) {
+  #intro { padding-block: 12px; }
+  .logo { display: none; }
+  h1 { font-size: 1.06em; margin: 6px 0; }
+  #starters button { padding-block: 5px; }
+  textarea { max-height: 18vh; }
+  #chips { max-height: 12vh; }
+  footer { max-height: 62vh; overflow-y: auto; }
+}

@@ -19,18 +19,24 @@ export class Status implements vscode.Disposable {
     this.item.show();
   }
 
-  /** Ask omem who we are; the answer (or why not) goes to the status bar and the views. */
+  private checkId = 0;
+
+  /** Ask omem who we are. Only the latest check can update the status bar. */
   async check() {
-    const where = this.api.conn.describe();
+    const id = ++this.checkId;
+
     this.item.text = `$(sync~spin) omem`;
     try {
+      const where = this.api.conn.describe();
       await this.api.get("/api/me");
+      if (id !== this.checkId) return true;
       this.item.text = `$(plug) omem`;
       this.item.tooltip = `已连上：${where}\n点击更换连接`;
       this.item.backgroundColor = undefined;
       await vscode.commands.executeCommand("setContext", "omem.connected", true);
       return true;
     } catch (e) {
+      if (id !== this.checkId) return false;
       this.item.text = `$(debug-disconnect) omem 未连接`;
       this.item.tooltip = `${(e as Error).message}\n点击设置连接`;
       this.item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");

@@ -1,50 +1,111 @@
 import * as vscode from "vscode";
-import type { Api, Folder, Reviews, Run, RunAt } from "./api";
+import type { Api, Folder, Run, RunAt } from "./api";
+import { activeFolder, belongs, identify, norm, type Project, type Work } from "./project";
 
-/**
- * The delegation this window works on: the one whose worktree (or applied target) is the open
- * folder, or the one picked in the run list. Its folders map review file paths to local files.
- */
+/** One project per sidebar. Selecting a review cannot change the project of a chat. */
 export class Current {
   run: RunAt | null = null;
   folders: Folder[] = [];
+  private info?: Awaited<ReturnType<typeof identify>>;
+  private generation = 0;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
+  private readonly projectChanged = new vscode.EventEmitter<Project | undefined>();
+  readonly onDidChangeProject = this.projectChanged.event;
 
-  constructor(private readonly api: Api) {}
+  private readonly api: Api;
+  private readonly state: vscode.Memento;
 
-  /** Find the delegation of an open workspace folder. */
-  async detect() {
-    for (const f of vscode.workspace.workspaceFolders ?? []) {
-      // A folder on another machine than omem's is not one of its delegations.
-      const path = this.api.conn.path(f.uri);
-      if (!path) continue;
-      const { runs } = await this.api.get<{ runs: RunAt[] }>(`/api/code-runs/at?folder=${encodeURIComponent(path)}`);
-      if (runs[0]) return this.set(runs[0]);
+  constructor(api: Api, state: vscode.Memento) {
+    this.api = api;
+    this.state = state;
+  }
+
+  get project() {
+    return this.info?.project;
+  }
+
+  async reset() {
+    ++this.generation;
+    this.info = undefined;
+    this.projectChanged.fire(undefined);
+    await this.commit(null, []);
+  }
+
+  async detect(folder = this.project?.folder ?? activeFolder(), refresh = false) {
+    const generation = ++this.generation;
+    const found = await identify(this.api, this.state, folder);
+    if (generation !== this.generation) return;
+    const changed = found.project.key !== this.project?.key;
+    this.info = found;
+    this.projectChanged.fire(found.project);
+    if (!changed && refresh && this.run) return this.select(this.run.id);
+    await this.commit(found.project.checkout ?? null, found.folders);
+  }
+
+  async choose() {
+    const info = this.info;
+    if (!info) return vscode.commands.executeCommand("omem.connect");
+    const roots = vscode.workspace.workspaceFolders ?? [];
+    const { space, folder, manual } = info.project;
+    const picks: (vscode.QuickPickItem & { root?: vscode.WorkspaceFolder; bind?: string })[] = [];
+    if (roots.length > 1) {
+      picks.push({ label: "工作区文件夹", kind: vscode.QuickPickItemKind.Separator });
+      for (const root of roots) picks.push({ label: root.name, description: root === folder ? "当前项目" : undefined, root });
     }
-    await this.set(null);
+    if (manual && folder) {
+      picks.push({ label: "为这个文件夹指定仓库空间", kind: vscode.QuickPickItemKind.Separator });
+      for (const s of info.repos) picks.push({ label: s.name, description: s.id, bind: s.id });
+      if (space) picks.push({ label: "取消指定，使用个人空间对话", bind: "" });
+    }
+    if (!picks.some((p) => !p.kind)) {
+      void vscode.window.showInformationMessage(space ? `当前项目已关联 ${space.name}（${space.id}）` :
+        folder ? "没有可选的仓库空间，在 omem 的空间设置里关联仓库后刷新。" : "请先在 VS Code 打开项目文件夹。");
+      return;
+    }
+    const pick = await vscode.window.showQuickPick(picks, { title: `当前项目 · ${folder?.name ?? "未打开文件夹"}`, matchOnDescription: true });
+    if (!pick || info !== this.info) return;
+    if (pick.bind !== undefined) await this.state.update(info.binding, pick.bind || undefined);
+    await this.detect(pick.root ?? folder);
   }
 
-  /** Work on a delegation picked by id (any of its rounds). */
+  /** Recheck on open, even for ids from commands and stale tree items. */
+  async work(id: string) {
+    const project = this.project;
+    const space = project?.space?.id;
+    if (!space) throw new Error("先为当前项目选择仓库空间");
+    const work = await this.api.get<Work & { roundList: { id: string; status: string }[] }>(`/api/code-works/${encodeURIComponent(id)}`);
+    if (this.project !== project || !belongs(work, space)) throw new Error("这次交办不属于当前项目");
+    return work;
+  }
+
   async select(runId: string) {
-    const { run } = await this.api.get<{ run: Run }>(`/api/runs/${runId}`);
-    const rounds = run.kind === "code" ? (await this.api.get<Reviews>(`/api/runs/${runId}/reviews`)).rounds.map((r) => r.runId) : [run.id];
-    const last = rounds.at(-1) ?? run.id;
-    const lastRun = last === run.id ? run : (await this.api.get<{ run: Run }>(`/api/runs/${last}`)).run;
-    await this.set({ id: lastRun.id, rounds, title: lastRun.title, status: lastRun.status, space: lastRun.spaceId, folder: lastRun.output.appliedAt ? "applied" : "work" });
+    const generation = ++this.generation;
+    const work = await this.work(runId);
+    const last = work.roundList.at(-1)!;
+    const run: RunAt = { id: last.id, rounds: work.roundList.map((r) => r.id), title: work.title, status: last.status, space: work.spaceId, folder: "work" };
+    await this.open(run, generation);
   }
 
-  /** A new round started from here (a fix): it becomes the one to follow. */
   async advance(next: Run) {
-    if (!this.run) return;
-    await this.set({ ...this.run, id: next.id, rounds: [...this.run.rounds, next.id], title: next.title, status: next.status });
+    if (!this.run || next.input.continueFrom !== this.run.rounds[0]) return;
+    await this.open({ ...this.run, id: next.id, rounds: [...this.run.rounds, next.id], title: next.title, status: next.status }, ++this.generation);
   }
 
-  async set(run: RunAt | null) {
+  private async open(run: RunAt, generation: number) {
+    const { folders } = await this.api.get<{ folders: Folder[] }>(`/api/runs/${run.id}/folders`);
+    if (generation !== this.generation) throw new Error("当前项目或交办已切换");
+    await this.commit({ ...run, folder: folders[0]?.kind ?? "work" }, folders);
+  }
+
+  private async commit(run: RunAt | null, folders: Folder[]) {
     this.run = run;
-    this.folders = run ? (await this.api.get<{ folders: Folder[] }>(`/api/runs/${run.id}/folders`)).folders : [];
-    await vscode.commands.executeCommand("setContext", "omem.hasRun", !!run);
+    this.folders = folders;
     this.changed.fire();
+    await Promise.all([
+      vscode.commands.executeCommand("setContext", "omem.hasRun", !!run),
+      vscode.commands.executeCommand("setContext", "omem.hasProject", !!this.project?.space),
+    ]);
   }
 
   /** Whether a file is inside one of the delegation's folders. */
@@ -84,8 +145,3 @@ export class Current {
     return this.folders.length > 1 ? `${f.space}/${rel}` : rel;
   }
 }
-
-const norm = (p: string) => {
-  const s = p.replace(/\\/g, "/").replace(/\/+$/, "");
-  return process.platform === "win32" ? s.toLowerCase() : s;
-};
