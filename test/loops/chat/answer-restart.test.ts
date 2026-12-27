@@ -249,7 +249,7 @@ it("模型处理期间补入更早的消息，旧结果不能让进度越过漏�
 
 it("整理第二批时归档了群消息，保存的关注摘要同时保留入队和归档空间", async () => {
   const app = await testApp();
-  const model = vi.spyOn(runner, "runRole").mockResolvedValueOnce(generated("上批摘要"))
+  const model = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("意外的摘要调用")).mockResolvedValueOnce(generated("上批摘要"))
     .mockImplementationOnce(async () => {
       await run(app.db, "insert into lark_message_lines(source_id,message_id,line) values('archive','om_in_flight',1)");
       return generated("两批摘要");

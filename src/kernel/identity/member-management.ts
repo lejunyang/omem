@@ -12,7 +12,7 @@ export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "
 
 export type MemberAction = "read" | "manage" | "identity" | "revokeInvite";
 
-const instanceOwner = (actor: string) => actor === OWNER;
+export const instanceOwner = (actor: string) => actor === OWNER;
 
 /** After checking settings.members, which accounts can this person manage? */
 export const mayManageMember = (actor: string, target: User) =>

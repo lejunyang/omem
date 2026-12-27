@@ -4,6 +4,7 @@ import { extensions } from "../modules/extension-points.ts";
 import { channelList, channelOf, deliverTo } from "../channels/registry.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
+import { instanceOwner } from "../identity/member-management.ts";
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
 import "../../context/search/asks/asks-backfill.ts";
@@ -589,8 +590,20 @@ async function summarySpace(ctx: RunContext, t: Thread, user: string) {
 }
 
 async function summarizeBatch(ctx: RunContext, t: Thread, user: string, spaceId: string, fresh: ThreadMessage[]) {
-  // Group members in a 关注's conversation speak for themselves: only the owner's own words are “本人”.
-  const who = (m: ThreadMessage) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理");
+  // 普通私聊里本人的消息省略用户 ID。群消息、关注和旧成员会话缺少署名时不能这样推断。
+  const personal = t.channel !== "listen" && !t.settings.group && instanceOwner(t.userId)
+    && (t.channel === "web" || t.channel === "cli" || t.settings.group === false);
+  const who = (m: ThreadMessage) => {
+    if (m.role !== "user") {
+      const agent = handedReportAgent(m.meta);
+      return agent ? `${agent} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理";
+    }
+    const { speaker, asker, userId } = m.meta;
+    if (typeof speaker === "string" && speaker.trim()) return speaker;
+    if (typeof asker === "string" && asker.trim()) return asker;
+    if (typeof userId === "string" && userId.trim()) return instanceOwner(userId) ? "本人" : "成员";
+    return personal ? "本人" : "未署名";
+  };
   const transcript = fresh.map((m) => `${who(m)}（${localStamp(m.createdAt, ctx.app.config.timezone)}）：${truncate(countedText(m), 1200)}`).join("\n\n");
   const listening = t.channel === "listen"
     ? "\n\n这是助手替本人关注的群（一个或几个）的会话：写成三段，“在聊的话题”（谁在推进什么）、“没结的问题”（谁问了什么、还在等什么）、“已有结论”（定了什么、查清了什么，带人名）。只写群里的事，不写助手的处理过程。"
