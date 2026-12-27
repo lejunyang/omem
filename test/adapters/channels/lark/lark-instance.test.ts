@@ -6,6 +6,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
+import { writeWorkFile } from "../../../../src/context/sources/work.ts";
 import { createAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
 import { __testHandlers, createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
@@ -171,6 +172,26 @@ it("登记实例后，会话的后续结果仍由机器人原来的发送函数�
   expect(mainRequests.filter(r => r.method === "create" || r.method === "reply")).toHaveLength(1);
   const meta = JSON.parse((await one<{ meta: string }>(app.db, "select meta from messages where conversation_id=? order by rowid desc limit 1", t.id))!.meta);
   expect(meta.larkMessageId).toMatch(/^om_main_/);
+});
+
+it("会后回复把本轮草稿的行内代码链接还原成引用，飞书打开个人材料页", async () => {
+  app.config.webUrl = "https://omem.example.test";
+  const dm = await createThread(app, { channel: "lark", key: "oc_demo", spaceId: "personal", userId: "owner" });
+  await start();
+  const job = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "会后整理", input: {
+    spec: "assistant", task: "整理会议，起草方案", rule: { id: "rule_demo", name: "项目 A" }, meetingId: "m_demo",
+    threadId: dm.id, topLevel: true, assistantScope: { userId: "owner" },
+  } });
+  const file = await writeWorkFile(app, { spaceId: "personal", path: "会议/方案", text: "方案初稿", runId: job.id });
+  const link = `[方案草稿](src:${file.id})`;
+  const text = "已经写好 `" + link + "`。";
+  vi.spyOn(runner, "runRole").mockResolvedValue({ text, profileId: "fake", ai: { profile: "fake" }, agent: "fake", stopReason: "end_turn" });
+  const out = await __testHandlers.get("agent")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+  const sent = JSON.parse(mainRequests[0].args.data.content).body.elements[0].content;
+  expect(sent).toBe(`已经写好 [方案草稿](https://omem.example.test/#/sources/${file.id})。`);
+  expect(out).toMatchObject({ answer: `已经写好 ${link}。` });
+  expect(await one(app.db, "select text from messages where conversation_id = ?", dm.id)).toEqual({ text: `已经写好 ${link}。` });
+  expect(await one(app.db, "select 1 from shares")).toBeUndefined();
 });
 
 it("sendTo 的请求与 sendLark 相同，并保留发送记录", async () => {

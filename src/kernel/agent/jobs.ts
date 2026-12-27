@@ -2,6 +2,7 @@ import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { batchScreenHandlers, guestPolicyHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
 import { extensions } from "../modules/extension-points.ts";
 import { channelList, channelOf, deliverTo } from "../channels/registry.ts";
+import { restoreWorkFileLinks } from "../channels/citations.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
@@ -235,6 +236,7 @@ async function answerTurn(ctx: RunContext) {
   }
   const pair = pairForRun(ctx.app, ctx.run.id);
   if (pair) answer = await finishPairAnswer(ctx, pair, answer);
+  answer = await restoreWorkFileLinks(ctx.app, ctx.run.id, answer);
   // The first backend's safeguards declined the request and another answered: one line under the answer says so.
   if (r.refused) answer += `\n\n（${r.refused}。）`;
   const pairing = pair ? { pairing: await pairMeta(pair) } : {};
@@ -526,6 +528,7 @@ async function runAgentTask(ctx: RunContext) {
     const style = rule || (!ctx.run.parentId && !agentWorkId) ? await answerPick(ctx) : null;
     if (style) answer = await stageResult(ctx, "reply/style", "写法检查", () => checkAnswer(ctx, style, answer,
       async (prompt, signal) => replyOf(await go(session, prompt, "agent/restyle", signal))));
+    answer = await restoreWorkFileLinks(ctx.app, ctx.run.id, answer);
   }
   // A line's next step the owner said 就这么做 to: done, its conclusion goes to the line and the owner (items/lines.ts).
   const lineNext = (ctx.run.input as { lineNext?: string }).lineNext;

@@ -7,7 +7,7 @@ import { addMember, createApiToken, createUser, removeMember } from "../../../sr
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { listShares, prepareShare, readShare, revokeShare } from "../../../src/kernel/identity/shares.ts";
 import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
-import { resolveCardCitations, resolveCitations, resolveCitationsNow } from "../../../src/kernel/channels/citations.ts";
+import { resolveCardCitations, resolveCitations, resolveCitationsNow, restoreWorkFileLinks } from "../../../src/kernel/channels/citations.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -45,6 +45,16 @@ async function fixture() {
 }
 
 describe("citations in messages sent outside omem", () => {
+  it("只还原这次运行写的工作文件链接，保留行号、示例和代码块", async () => {
+    const { app, work } = await fixture();
+    const draft = await upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/draft", title: "草稿", text: "初稿", meta: { runId: "r_owner" } });
+    const link = `[草稿](src:${draft.id}#L1-L2)`;
+    const examples = ["`src:" + draft.id + "`", "`引用 " + link + "`", "`[旧稿](src:" + work.id + ")`", "```md\n`" + link + "`\n```"].join("\n");
+    const md = "看 `" + link + "`。\n" + examples;
+    expect(await restoreWorkFileLinks(app, "r_owner", md)).toBe("看 " + link + "。\n" + examples);
+    expect(await restoreWorkFileLinks(app, "r_other", md)).toBe(md);
+  });
+
   it("links words that are part of the sentence and turns trailing references into numbers", async () => {
     const { app, code, work, doc, chat, mem } = await fixture();
     const md = [

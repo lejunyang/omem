@@ -227,6 +227,21 @@ function splitCode(md: string) {
   return md.split(CODE).map((text, i) => ({ text, code: i % 2 === 1 }));
 }
 
+/** A draft linked as inline code would stay literal both in the thread and on delivery.
+ * Only unwrap a complete link to a work file this run wrote. Code samples stay code. */
+export async function restoreWorkFileLinks(app: App, runId: string, md: string) {
+  if (!md.includes("`[") || !md.includes("](src:")) return md;
+  const parts = splitCode(md);
+  for (const part of parts) {
+    if (!part.code) continue;
+    const id = /^`\[[^\]\n`]+\]\(src:([\w-]+)(?:#L\d+(?:-L?\d+)?)?\)`$/.exec(part.text)?.[1];
+    if (!id) continue;
+    const file = await one<{ meta: string }>(app.db, "select meta from sources where id = ? and kind = 'work' and deleted_at is null", id);
+    if (json<{ runId?: string }>(file?.meta, {}).runId === runId) part.text = part.text.slice(1, -1);
+  }
+  return parts.map(p => p.text).join("");
+}
+
 function isTrailing(text: string, start: number, end: number, label: string | null, prev: Entry | null): boolean {
   if (label === null) return true;
   // Right after another citation: the same kind (a row of trailing references, or of named links).
