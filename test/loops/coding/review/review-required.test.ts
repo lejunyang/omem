@@ -15,8 +15,9 @@ import "../../../../src/kernel/agent/jobs.ts";
 import { acceptPeerSubmission, askConfirm, peerReviewTask, peerSubmitted, reviewRound, setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
 import { recordReview, reviewFor, roundFindings } from "../../../../src/loops/coding/review/review.ts";
 import { setFindingDecision } from "../../../../src/loops/coding/review/review-fix.ts";
-import { applyCodeRun } from "../../../../src/loops/coding/code.ts";
+import { applyCodeRun, discardCodeRun } from "../../../../src/loops/coding/code.ts";
 import { confirmBranchRun, deliverBranchWork } from "../../../../src/loops/coding/branch/code-branch.ts";
+import { codeWork } from "../../../../src/loops/coding/tasks/code-works.ts";
 import { setRoundReview } from "../../../../src/loops/coding/code-steer.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
@@ -150,11 +151,50 @@ it.each([true, false])("单项或全部失败保留失败记录，不产生通�
   await expect(start()).rejects.toThrow(/评审没有完成/);
   expect((await reviewFor(app, id, 1, "review-business"))?.verdict).toBe("failed");
   expect((await output()).verdict).not.toBe("approved");
-  expect((await pending())[0].options.some(o => o.label.includes("放行"))).toBe(false);
+  const [card] = await pending();
+  expect(card.options.map(o => o.label)).toEqual(["重试评审"]);
+  await expect(answerAsk(app, card.id, { choice: 1, by: "owner" })).rejects.toMatchObject({ status: 400 });
+  expect((await pending())[0].id).toBe(card.id);
+  await run(app.db, "update runs set status='failed' where id=?", id);
+  expect((await codeWork(app, id))?.next.actions).toEqual(["discard"]);
   expect(called).not.toContain("review-summary");
   fail.clear();
   await resume(await choose("重试"));
   expect((await output()).verdict).toBe("approved");
+});
+
+it("外部设备的点名项全部失败只能请原设备补交，清理评审工作区后卡片失效", async () => {
+  const { app, code, id, start, pending } = await setup(["review-business"], ["review-business"]);
+  const input = { ...code.input, branches: { personal: { branch: "demo" } }, peerReviewer: { caller: "paired-demo" } };
+  await run(app.db, "update runs set input=? where id=?", JSON.stringify(input), id);
+  await expect(start()).rejects.toThrow(/评审没有完成/);
+  const [card] = await pending();
+  expect(card.options.map(o => o.label)).toEqual(["请原设备补交"]);
+  expect((await codeWork(app, id))?.next.actions).toEqual(["clean"]);
+  await discardCodeRun(app, id);
+  expect((await getAsk(app, card.id)).status).toBe("cancelled");
+});
+
+it("外部设备只缺可选项时按已有结果汇总，不提供放行", async () => {
+  const { app, code, id, start, pending, output } = await setup([]);
+  const input = { ...code.input, branches: { personal: { branch: "demo" } }, peerReviewer: { caller: "paired-demo" } };
+  await run(app.db, "update runs set input=? where id=?", JSON.stringify(input), id);
+  await recordReview(app, { codeRunId: id, round: 1, check: "reviewer", verdict: "approved", summary: "已查", findings: [] });
+  expect((await start()).verdict).toBe("approved");
+  expect((await output()).reviewLead).toMatchObject({ summary: expect.stringContaining("业务") });
+  expect(await pending()).toHaveLength(0);
+});
+
+it("没有点名项时，旧版的全失败卡可拒绝重试，不能视作放行", async () => {
+  const { app, start, pending, output, called } = await setup([], ["review-business"]);
+  await expect(start()).rejects.toThrow(/评审没有完成/);
+  const [card] = await pending();
+  expect(card.options.map(o => o.label)).toEqual(["重试评审", "不用了"]);
+  await answerAsk(app, card.id, { choice: 1, by: "owner" });
+  expect(await pending()).toHaveLength(0);
+  expect((await output()).reviewWaiver).toBeFalsy();
+  expect((await output()).verdict).not.toBe("approved");
+  expect(called).not.toContain("review-summary");
 });
 
 it("没有提交也没有旧版文字结论时按未完成处理；下一轮的点名不能改本轮的要求", async () => {

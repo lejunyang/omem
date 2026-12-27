@@ -44,8 +44,11 @@ export async function askRetry(app: App, run: Run, chain: CodeChain | null, fail
   const must = failed.filter(f => o.required?.includes(f.name));
   const partial = (o.partial || !!must.length) && !all;
   const peer = !!run.input.peerReviewer;
-  const labels = peer ? ["请原设备补交", ...(partial ? [WAIVE] : [RETRY_NO])]
-    : partial ? [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL, must.length ? WAIVE : RETRY_NO] : ["重试评审", RETRY_NO];
+  const retry = peer ? "请原设备补交" : "重试评审";
+  // A required review with no result needs its retry card until the work is discarded.
+  const labels = partial
+    ? [...(peer ? [retry] : [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL]), must.length ? WAIVE : RETRY_NO]
+    : must.length ? [retry] : [retry, RETRY_NO];
   return createAsk(app, {
     ...await reviewAddress(app, run),
     conversationId: chain ? await reportConversation(app, chain) : null,
