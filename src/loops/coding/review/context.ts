@@ -157,7 +157,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   const diffText = diffs.join("\n\n");
   const reviewTask = `${brief}\n\n## ${since ? "上次评审以后的 diff（之前的改动已经评审过，需要时在工作区里读）" : "完整 diff"}\n\n${truncate(diffText, 80000)}`;
 
-  return { run, input, out, plan, round, branchReview, root, worktrees, results, multi, workspace, spaces, indexed, infos, label, reviewTask, brief, diffText };
+  return { run, input, out, plan, round, branchReview, root, original, worktrees, results, multi, workspace, spaces, indexed, infos, label, reviewTask, brief, diffText };
 }
 
 export const SPLIT_BRIEF = [

@@ -387,6 +387,7 @@ function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boole
   // Stopped by the owner: that says more than a question still open from the round they stopped.
   if (last.status === "cancelled" && last.stopped)
     return set("stopped", "你停下的", "", "idle", `${round}：${last.stopped}${p?.owner ? `（还有 ${p.owner} 项等你决定）` : ""}`, "接着做就重试这一轮（接着上次的进度）；不要了就丢弃。", ["retry", "discard"]);
+  if (last.status === "done" && last.verdict === "awaiting-review") return waiting("review-incomplete", "点名评审未完成", "warn", "owner", "还有你点名的评审项没查完", "在评审卡上补审，或明确放行本轮缺项后再汇总。");
   if (p?.owner) return waiting("owner-tasks", `等你决定 ${p.owner} 项`, "warn", "owner", "其他项照常推进", "回答“概览”里等你决定的问题，回答后马上排下一轮。");
   if (last.verdict === "sync-conflict") return waiting("sync", "同步有冲突", "warn", "owner", "Git 同步停在冲突上", "在“分支”里继续或放弃这次同步。", ["branch"]);
   if (last.status === "failed") return waiting("failed", "这一轮失败了", "danger", "owner", `${round}失败`, "重试会接着上次的进度做；不要了就丢弃。", ["retry", "discard"]);

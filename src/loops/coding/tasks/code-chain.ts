@@ -282,9 +282,9 @@ export async function settleCodeChain(app: App, runId: string) {
     if (r.status === "done" && r.output.verdict === "awaiting-design") return;
     const approved = r.status === "done" && r.output.verdict === "approved";
     // Coding is done and the review plan waits for the owner: no handoff yet, the plan ask is it.
-    if (r.status === "done" && r.output.verdict === "awaiting-plan") {
+    if (r.status === "done" && (r.output.verdict === "awaiting-plan" || r.output.verdict === "awaiting-review")) {
       const next = await setChainAwaitingUser(app, chain, true);
-      next.waitReason = "plan";
+      next.waitReason = r.output.verdict === "awaiting-review" ? "review" : "plan";
       await saveCodeChain(app, next, next.askRunId, ...next.rounds);
       return;
     }
@@ -553,7 +553,7 @@ async function wakeAssistantForCodeResult(app: App, runId: string) {
       await setRunOutput(app, runId, { codeResultHandedOff: true });
     return;
   }
-  if (!chain || !messageId || r.output.codeResultHandedOff || chain.lastCodeRunId !== r.id || r.output.verdict === "awaiting-plan" || r.output.verdict === "awaiting-design") return;
+  if (!chain || !messageId || r.output.codeResultHandedOff || chain.lastCodeRunId !== r.id || r.output.verdict === "awaiting-plan" || r.output.verdict === "awaiting-review" || r.output.verdict === "awaiting-design") return;
   // Stopped on the owner's word: whoever stopped it already told them.
   if (r.output.stoppedByOwner) return;
   // An automatic next round is already queued: nothing to tell yet.

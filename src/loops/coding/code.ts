@@ -1,4 +1,5 @@
 import { maybe, seqFlatMap, seqMap } from "../../core/seq.ts";
+import { requiredChecks } from "./review/required.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireCodeUser } from "./review-decisions.ts";
 import { receiveMemberGit } from "../../kernel/agent/git/member-git.ts";
@@ -755,7 +756,7 @@ ${input.task}
   const { fixedReviewPlan } = await import("./review/review.ts");
   const previousChecks = continueFrom ? await (await import("./review/review-fix.ts")).previousReviewChecks(app, run.id, chain?.rounds) : undefined;
   // The owner's choice for this round on (read now: it may have been set while the round coded).
-  const owned = ((await getRun(app, run.id)).input as { roundReview?: RoundReview }).roundReview;
+  const owned = (await getRun(app, run.id)).input.roundReview as RoundReview | undefined;
   const metrics = await reviewMetrics(worktrees, results, input.task, app);
   const named = input.reviewChecks ?? [];
   // A module's delegation reviewed once (a style-only one): the functional check, once for the whole batch.
@@ -781,6 +782,10 @@ ${input.task}
     const { leadReviewPlan } = await import("./code-loop.ts");
     plan = await leadReviewPlan(app, await getRun(app, run.id), { runId: run.id, signal: ctx.signal, event: ctx.event }, { facts: truncate(statText || "（没有统计）", 8000), metrics, must: named, maxRounds });
   }
+  const current = await getRun(app, run.id);
+  const latest = (current.input.roundReview as RoundReview | undefined)?.checks;
+  if (latest?.length && latest.join() !== owned?.checks?.join()) plan = fixedReviewPlan(app, metrics, latest, { maxRounds, reasons: [`本人指定这一轮起只做 ${latest.join("、")}`] });
+  plan.required = requiredChecks(plan, current, first, false);
   await ctx.output({ reviewPlan: plan });
   const { reviewRound } = await import("./review/review-chain.ts");
   if (input.peerReviewer) {

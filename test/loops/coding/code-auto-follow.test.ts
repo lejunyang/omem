@@ -110,15 +110,16 @@ it("接管前的编码轮计入预算，退出后继续原交办，重复补挂�
   expect(await longTaskForRun(app, resumed.run.id)).toBeNull();
 });
 
-it("达标交办停在旧的评审计划确认卡时，连续启动两次只补挂一个跟进", async () => {
+it.each(["awaiting-plan", "awaiting-review"])("达标交办等待评审决定（%s），连续启动两次只补挂一个跟进", async verdict => {
   const { app, ask, delegate } = await setup();
   app.config.longTasks.auto.code = false;
   const root = await delegate(3);
   await codeChainFor(app, root);
-  // Cards like this were sent before review tiers were removed; runs may still wait on one.
-  const card = await createAsk(app, { ...await reviewAddress(app, root), question: "按计划开始评审吗？", options: [{ label: "按计划开始评审" }], context: { handler: "review-plan", codeRunId: root.id } });
+  const old = verdict === "awaiting-plan";
+  const card = await createAsk(app, { ...await reviewAddress(app, root), question: old ? "按计划开始评审吗？" : "补审没查完的业务项吗？",
+    options: [{ label: old ? "按计划开始评审" : "只重试业务" }], context: { handler: old ? "review-plan" : "review-retry", codeRunId: root.id } });
   expect(card.status).toBe("pending");
-  await setRunOutput(app, root.id, { verdict: "awaiting-plan", reviewAskId: card.id });
+  await setRunOutput(app, root.id, { verdict, reviewAskId: card.id });
   await run(app.db, "update runs set status='done' where id in (?,?)", ask.id, root.id);
   expect(await trySettleCodeChain(app, root.id)).toBe(true);
   expect(await all(app.db, "select id from runs where status in ('queued','running')")).toHaveLength(0);

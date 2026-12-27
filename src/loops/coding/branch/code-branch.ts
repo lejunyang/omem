@@ -1,3 +1,4 @@
+import { requireReviewed } from "../review/required.ts";
 import { seqFind, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { renameMemberGit } from "../../../kernel/agent/git/member-git.ts";
@@ -236,6 +237,7 @@ export async function deliverBranchWork(app: App, runId: string, opts: { force?:
 }
 async function deliverBranchWorkNow(app: App, runId: string, first: string, opts: { force?: boolean; heads?: Record<string, string>; exact?: boolean; bases?: Record<string, string> }) {
   const firstRun = await getRun(app, first);
+  const waived = requireReviewed(firstRun);
   if (firstRun.output.appliedAt || firstRun.output.discardedAt) throw new HttpError(409, "这次交办已经确认或丢弃了");
   const coding = (await rounds(app, first)).some((r) => ["queued", "running"].includes(r.status));
   if (coding && !opts.heads) throw new HttpError(409, "这一轮还在编码，结束后再推送");
@@ -258,7 +260,8 @@ async function deliverBranchWorkNow(app: App, runId: string, first: string, opts
   const pushed: Awaited<ReturnType<typeof pushWorkBranch>>[] = [];
   const notes: string[] = [];
   for (const wt of wts) {
-    const rev = opts.heads?.[wt.space];
+    const rev = opts.heads?.[wt.space] ?? waived?.[wt.space];
+    if (waived && rev !== waived[wt.space]) throw new HttpError(409, "该检查点和本轮放行的提交不同，请重新评审");
     if (wt.pending && !rev) throw new HttpError(409, `${wt.space} 有一轮的提交没能放回分支 ${wt.branch}（${wt.pending.slice(0, 8)}，在工作区里）：等下一轮合并进来再推送`);
     const t = await targetOf(app, runId, wt.space, { idle: !opts.heads });
     if (!git(t.root, ["remote", "get-url", "origin"]).ok) { notes.push(`${wt.space}：没有 origin，只在本地`); continue; }
@@ -363,6 +366,8 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
   if (run.status === "failed" && run.output.verdict && run.output.reviewStage === "done" && await reviveReviewedRun(app, run.id)) run = await getRun(app, runId);
   const first = String(run.input.continueFrom ?? run.id);
   const firstRun = await getRun(app, first);
+  const waived = requireReviewed(firstRun);
+  if (waived && opts.squash?.trim()) throw new HttpError(409, "压缩会改变本轮放行的提交，请先压缩再重新评审");
   if (run.status !== "done") throw new HttpError(400, "只能确认已完成的交办");
   if (firstRun.input.taskMode && (await rounds(app, first)).some(round => round.status === "queued" || round.status === "running")) throw new HttpError(409, "还有编码回合在进行，请等待整份交付或确认单独的中途检查点");
   if (firstRun.output.appliedAt) throw new HttpError(409, "这次交办已经确认过");
@@ -410,13 +415,14 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
       notes.push(`${wt.space}：${landLocally(t.root, wt, await landingBranch(app, first, wt))}`);
       continue;
     }
-    const p = await pushWorkBranch(remote, t.root, wt, force, pushed);
+    const p = await pushWorkBranch(remote, t.root, wt, force, pushed, waived?.[wt.space]);
     pushed.push(p);
     if (p.rewritten) notes.push(rewrittenNote(p));
   }
   // Pushing took a while: a round queued meanwhile (a 续一轮 from the card) would code in a workspace about to go back.
   if ((await rounds(app, first)).some((round) => round.status === "queued" || round.status === "running"))
     throw new HttpError(409, `${pushed.map((p) => p.branch).join("、") || "分支"} 已推送；推送时又开始了一轮编码，这次先不确认，等这一轮结束再确认`);
+  if (waived) requireReviewed(await getRun(app, first));
   // Every workspace goes back, the repositories left alone too: their branches stay where they are.
   for (const wt of every) {
     const root = (await getSpace(app, wt.space)).rootPath!;
