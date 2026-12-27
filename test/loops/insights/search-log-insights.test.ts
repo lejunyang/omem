@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { testBackend } from "../../test-database.ts";
-import { run, tx } from "../../../src/core/db.ts";
+import { exec, run, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, addMember, createApiToken } from "../../../src/core/users.ts";
 import { insightBreakdown, insights, type Filters } from "../../../src/loops/insights/insights.ts";
@@ -154,6 +154,8 @@ describe("search log insights", () => {
         await run(app.db, sql, ...rows.flat());
       }
     });
+    // PostgreSQL 在这批行提交前自动统计过的话，会把表当成空的，直到下一次统计。搬库结束时也这样更新一次。
+    if (testBackend === "postgres") await exec(app.db, "analyze");
     const start = performance.now(); const funnel = await searchFunnel(app, { from, to, spaces: null }); const funnelMs = performance.now() - start;
     const next = performance.now(); const misses = await searchMisses(app, { from, to, limit: 50 }); const missesMs = performance.now() - next;
     console.log(`search-log benchmark: 60000 searches, 10 results; funnel=${funnelMs.toFixed(1)}ms, misses=${missesMs.toFixed(1)}ms`);

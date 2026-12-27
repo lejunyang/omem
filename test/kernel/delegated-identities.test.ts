@@ -14,7 +14,7 @@ import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createUser } from "../../src/core/users.ts";
 import { runSubjects } from "../../src/kernel/identity/run-subjects.ts";
 import { endActing, setActing } from "../../src/loops/rules/acting.ts";
-import { testApp } from "../helpers.ts";
+import { rested, testApp } from "../helpers.ts";
 
 const { execute } = vi.hoisted(() => ({
   execute: vi.fn(async (_app: unknown, _input: unknown) => ({ text: "已核对", profileId: "fake", agent: "fake" })),
@@ -44,7 +44,7 @@ async function fixture(forMember = true) {
   await setActing(app, parent.id, "dev", forMember);
   const ctx: ToolContext = { app, actor: "agent", userId: "owner", spaceId: "shop", spaces: ["shop", "personal"], tools: null, runId: parent.id };
   const children = async () => seqMap(await all<{ id: string }>(app.db, "select id from runs where parent_id=?", parent.id), r => getRun(app, r.id));
-  return { app, ctx, children, close: () => { endActing(parent.id); app.db.close(); } };
+  return { app, ctx, children, close: async () => { endActing(parent.id); await rested(); app.db.close(); } };
 }
 
 it.each([true, false])("规则转交档案和回复通知跟着受益人，替成员做事为 %s", async forMember => {
@@ -67,7 +67,7 @@ it.each([true, false])("规则转交档案和回复通知跟着受益人，替�
     expect(execute.mock.calls[0][1]).toMatchObject({ userId });
     expect((await listNotifications(app, userId, 20)).some(n => n.body.includes("已核对"))).toBe(true);
     expect((await listNotifications(app, forMember ? "owner" : "dev", 20)).some(n => n.body.includes("已核对"))).toBe(false);
-  } finally { close(); }
+  } finally { await close(); }
 });
 
 it("规则替成员请教档案，保留成员和规则都可用的范围", async () => {
@@ -77,7 +77,7 @@ it("规则替成员请教档案，保留成员和规则都可用的范围", asyn
     expect(out.isError, out.text).toBe(false);
     expect(await runUser(app, (await children())[0].id)).toBe("dev");
     expect(execute.mock.calls[0][1]).toMatchObject({ userId: "dev", readScope: ["shop"] });
-  } finally { close(); }
+  } finally { await close(); }
 });
 
 it("缺少用户字段时拒绝调用，成员不能越过空间边界请教档案或使用本人的跨设备授权", async () => {
@@ -93,7 +93,7 @@ it("缺少用户字段时拒绝调用，成员不能越过空间边界请教档�
     expect(out).toMatchObject({ isError: true, text: expect.stringContaining("缺少使用人") });
     expect(await children()).toHaveLength(0);
     expect(execute).not.toHaveBeenCalled();
-  } finally { close(); }
+  } finally { await close(); }
 });
 
 it.each([true, false])("编码交办和分支评审用同一个受益人，替成员做事为 %s", async forMember => {
@@ -107,7 +107,7 @@ it.each([true, false])("编码交办和分支评审用同一个受益人，替�
     const userId = forMember ? "dev" : "owner";
     expect(await seqMap(await children(), r => runUser(app, r.id))).toEqual([userId, userId]);
     expect(ctx.userId).toBe("owner");
-  } finally { close(); }
+  } finally { await close(); }
 });
 
 it("交办要先批准时只有受益人能答，执行时继续按同一成员校验", async () => {
@@ -134,7 +134,7 @@ it("交办要先批准时只有受益人能答，执行时继续按同一成员�
     await expect(answerAsk(app, stale.id, { by: "dev", approved: true })).rejects.toMatchObject({ status: 403 });
     expect((await getAsk(app, stale.id)).status).toBe("pending");
     expect(await children()).toHaveLength(1);
-  } finally { close(); }
+  } finally { await close(); }
 });
 
 it("卡片已收下回答、尚未执行时切回本人，不执行失效的交办", async () => {
@@ -149,5 +149,5 @@ it("卡片已收下回答、尚未执行时切回本人，不执行失效的交�
     await setActing(app, ctx.runId!, "dev", true);
     await vi.waitFor(async () => expect((await getAsk(app, card.id)).result).toMatch(/失败.*失效/));
     expect(await children()).toHaveLength(0);
-  } finally { close(); }
+  } finally { await close(); }
 });

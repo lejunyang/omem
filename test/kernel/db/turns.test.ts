@@ -182,10 +182,13 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
 
   it("what was started and left running does not get in between later on", async () => {
     const said: string[] = [], left: Promise<void>[] = [];
+    let goOn!: () => void;
+    const started = new Promise<void>((go) => { goOn = go; });
     await dbTurn(async () => {
-      for (const who of ["a", "b", "c"]) left.push(dbTurn(async () => { await value(); said.push(who); await later(1); for (let i = 0; i < 3; i++) { await add(); said.push(who); await later(1); } }));
+      for (const who of ["a", "b", "c"]) left.push(dbTurn(async () => { await value(); said.push(who); await started; for (let i = 0; i < 3; i++) { await add(); said.push(who); await later(1); } }));
       await value();
       said.push("goes on");
+      goOn();
       await later(10);
       // Back with a run of queries of its own: the ones it left running wait until it is through.
       for (let i = 0; i < 30; i++) { await add(); said.push("mine"); }

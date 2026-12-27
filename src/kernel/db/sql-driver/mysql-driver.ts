@@ -1,6 +1,6 @@
 import { setImmediate as yieldLoop } from "node:timers/promises";
 import type { SqlParams, SqlRow } from "../sync.ts";
-import { Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
+import { notOpen, Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
 import { translate, type Translation } from "../sql-dialect/index.ts";
 import { splitStatements } from "../sql-dialect/lexer.ts";
 import type { MysqlPlan } from "../sql-dialect/mysql/index.ts";
@@ -162,7 +162,7 @@ export class MysqlDriver implements DbEngine {
     });
   }
   scan(sql: string, params: SqlParams) {
-    if (this.closing) throw new SqlDriverError("disconnected", {}, "MySQL");
+    if (this.closing) throw notOpen();
     const t = this.plan(sql), plan = t.mysql!;
     const values = bind(plan.slots, reorderParameters(t.parameters, params));
     return this.scans.rows(sql, c => c.cursor(t.sql, values), (columns, data) => rows(columns, data, plan));

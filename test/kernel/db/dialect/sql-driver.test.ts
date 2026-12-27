@@ -143,6 +143,14 @@ describe("asynchronous driver", () => {
     // One connection for the outer scan, one for all the inner ones.
     expect(open).toHaveBeenCalledTimes(2);
   });
+  it("says the database is not open once it was closed, as node:sqlite does", async () => {
+    const { driver } = fakeDriver({ execute: async () => result([[1]]) });
+    expect(await driver.get("select 1 as value")).toEqual({ value: 1 });
+    await driver.close();
+    const notOpen = { code: "ERR_INVALID_STATE", message: "database is not open" };
+    await expect(driver.get("select 1 as value")).rejects.toMatchObject(notOpen);
+    await expect(driver.run("update t set v = 1")).rejects.toMatchObject(notOpen);
+  });
   it("rejects COMMIT answered as ROLLBACK and preserves original error on rollback failure", async () => {
     const original = new Error("callback");
     const { driver, transport } = fakeDriver({ execute: async sql => {

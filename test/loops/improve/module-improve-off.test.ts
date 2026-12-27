@@ -201,7 +201,8 @@ it("关闭停止夜间收题和工具录像，定时行和游标原样保留，�
     expect(existsSync(tapePath(app, asked.runId!))).toBe(true);
     expect(await triggerSchedule(app, "eval-collect")).toBe(true);
     await expect.poll(async () => (await all(app.db, "select id from eval_cases where added_by='assistant'")).length).toBe(1);
-    expect(await one(app.db, "select value from kv where key='eval_collect_last'")).toBeTruthy();
+    // 先收题，再记下这一次的结果。
+    await expect.poll(async () => (await one<{ value: string }>(app.db, "select value from kv where key='eval_collect_last'"))?.value).toBeTruthy();
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 

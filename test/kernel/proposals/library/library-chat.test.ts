@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { readyHome } from "../../../helpers.ts";
+import { readyHome, rested } from "../../../helpers.ts";
 import { boot } from "../../../../src/main.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
@@ -54,5 +54,5 @@ it("主助手在对话里把团队空间的记忆提到全库，能管理设置�
     expect((await openProposalAsk(app, p.ref))!.policy.users).toEqual(["owner"]);
     const done = await decideProposal(app, { userId: "owner", runId: null }, p.ref, { action: "adopt", version: p.version });
     expect(await getMemory(app, done.resultRefs[0].slice(4))).toMatchObject({ spaceId: "library", subject: "退款流程", status: "active" });
-  } finally { await releaseAll(); await server.close(); app.db.close(); }
+  } finally { await releaseAll(); await server.close(); await rested(); app.db.close(); }
 }, 90000);

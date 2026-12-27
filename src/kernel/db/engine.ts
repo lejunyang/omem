@@ -16,6 +16,8 @@ export type Lane = "read" | "write" | "scan";
 /** Milliseconds waiting for a reader, waiting on its thread and executing the statement. */
 export type Spent = { lane: Lane; sql: string; line: number; thread: number; work: number };
 export const threadWatch: { spent?: (s: Spent) => void } = {};
+/** What a query gets after its database was closed: the same as from node:sqlite, whichever database it is. */
+export const notOpen = () => Object.assign(new Error("database is not open"), { code: "ERR_INVALID_STATE" });
 
 const READERS = 3, MOST_READERS = 8, PATIENCE_MS = 200, QUIET_MS = 60_000;
 type Reader = { close(): Promise<void> };
@@ -48,7 +50,7 @@ export class Readers<T extends Reader> {
     }, PATIENCE_MS).unref();
   }
   async use(fn: (reader: T, line: number) => Promise<unknown>, first = false) {
-    if (this.closed) throw new Error("database is not open");
+    if (this.closed) throw notOpen();
     let slot = this.slots.find(s => !s.busy), line = 0;
     if (slot) {
       slot.busy = true;
@@ -80,7 +82,7 @@ export class Readers<T extends Reader> {
   async close() {
     this.closed = true;
     clearTimeout(this.looking);
-    for (const w of this.line.splice(0)) w.fail(new Error("database is not open"));
+    for (const w of this.line.splice(0)) w.fail(notOpen());
     await Promise.all(this.slots.map(s => { clearTimeout(s.quiet); return s.reader.close(); }));
   }
 }
