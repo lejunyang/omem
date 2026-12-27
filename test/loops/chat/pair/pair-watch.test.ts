@@ -78,7 +78,7 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     Object.assign(app.config.pairing.watch, { enabled: true, askOwner: false, members: false, maxLooks: 4, afterMinutes: 5, afterToolCalls: 40, everyMinutes: 5 });
     time = manualClock(); setPairWatchClockForTests(app, time.clock);
   });
-  afterAll(async () => { await releaseAll(); await server.close(); });
+  afterAll(async () => { await releaseAll(); await server.close(); }, 60_000);
   const go = (key: string, part: string) => writeFileSync(join(home, `${key}.${part}.go`), "");
   const ready = (key: string, part: string) => vi.waitFor(() => expect(existsSync(join(home, `${key}.${part}.ready`))).toBe(true), { timeout: 15_000 });
   const begin = async (key: string, suffix = "", userId = "owner") => {

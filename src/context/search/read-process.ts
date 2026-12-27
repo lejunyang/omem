@@ -40,8 +40,8 @@ export class SearchTimeout extends Error {
   constructor() { super("检索通道超时"); this.name = "SearchTimeout"; }
 }
 
-/** What a query gets when its caller names no limit, counted from the moment the process takes work. */
-const QUERY_MS = 5000;
+/** What a query gets when its caller names no limit, counted from the moment the process takes work. OMEM_READ_WAIT_MS: for tests on a busy machine. */
+const QUERY_MS = Number(process.env.OMEM_READ_WAIT_MS) || 5000;
 /** How long such a query waits for the process to start, and when a process that is still not up has hung. */
 const START_MS = 15_000, START_HUNG_MS = 60_000;
 

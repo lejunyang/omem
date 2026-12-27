@@ -30,8 +30,11 @@ export default function setup() {
   for (const name of process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = root;
   process.env.OMEM_TEST_ROOT = root;
   // Every process a test starts (search readers, the CLI, a service) loads the TypeScript sources again: Node
-  // keeps what it compiled here, or a reader needs over four of its five seconds on a busy machine to start.
+  // keeps what it compiled here, or a reader needs over four seconds on a busy machine to start.
   process.env.NODE_COMPILE_CACHE ??= join(root, "compile-cache");
+  // Past its time a query comes back empty, and the test fails on that instead of on what it checks. Still
+  // under a test's own 20 seconds, so one that really hangs says which part of the search did not finish.
+  process.env.OMEM_READ_WAIT_MS ??= "15000";
   placeholderAgent(root);
   return () => remove(root);
 }
