@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { App } from "../../core/app.ts";
-import { newId, now } from "../../core/util.ts";
+import { newId, now, sha256 } from "../../core/util.ts";
 import { markSecretsChanged } from "../base/secret-revision.ts";
 
 /**
@@ -84,13 +84,18 @@ export function closeVault(home: string) {
   handles.delete(home);
 }
 
-function seal(app: App, s: Secrets) {
+// 有的平台没有返回账号编号。仅在重新授权时更换分页标记，刷新令牌不影响订阅进度。
+type StoredSecrets = Secrets & { watchGrant?: string };
+const anonymous = (accountId: string) => !accountId || accountId === "default";
+const tokens = ({ accessToken, refreshToken }: StoredSecrets): Secrets => ({ accessToken, refreshToken });
+
+function seal(app: App, s: StoredSecrets) {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", keyOf(app.home), iv);
   const body = Buffer.concat([c.update(JSON.stringify(s), "utf8"), c.final()]);
   return [iv, c.getAuthTag(), body].map((b) => b.toString("base64")).join(".");
 }
-function open(app: App, sealed: string): Secrets {
+function open(app: App, sealed: string): StoredSecrets {
   const [iv, tag, body] = sealed.split(".").map((p) => Buffer.from(p, "base64"));
   const d = createDecipheriv("aes-256-gcm", keyOf(app.home), iv);
   d.setAuthTag(tag);
@@ -127,7 +132,15 @@ export async function listConnections(app: App, userId?: string): Promise<Connec
 }
 export async function connectionSecrets(app: App, id: string): Promise<Secrets | null> {
   const r = await one(db(app), "select secret from connections where id = ?", id) as { secret: string } | undefined;
-  return r ? open(app, r.secret) : null;
+  return r ? tokens(open(app, r.secret)) : null;
+}
+
+/** 只供宿主绑定同步进度。旧授权没有分页标记时继续认原连接，下一次重新授权才换。 */
+export async function watchAccount(app: App, userId: string, provider: string) {
+  const row = await one<Row>(db(app), "select * from connections where user_id = ? and provider = ?", userId, provider);
+  if (!row) return null;
+  const grant = anonymous(row.account_id) ? open(app, row.secret).watchGrant : undefined;
+  return { key: sha256(JSON.stringify([row.id, row.account_id, grant])), active: row.status === "active" };
 }
 
 /** Secret values for outbound telemetry redaction, read together without per-connection queries. */
@@ -135,7 +148,7 @@ export async function telemetrySecrets(app: App): Promise<Secrets[]> {
   if (!existsSync(join(app.home, "secrets", "vault.db"))) return [];
   const rows = await all(db(app), "select secret from connections limit 20001") as { secret: string }[];
   if (rows.length > 20000) throw new Error("连接密钥超过上报遮盖上限");
-  return rows.map(row => open(app, row.secret));
+  return rows.map(row => tokens(open(app, row.secret)));
 }
 
 const at = (seconds: number | undefined) => (seconds ? new Date(Date.now() + seconds * 1000).toISOString() : null);
@@ -147,7 +160,7 @@ export async function storeConnection(
 ): Promise<Connection> {
   const old = await findConnection(app, input.userId, input.provider);
   const keepRefresh = !input.refreshToken && old && old.accountId === input.accountId ? (await connectionSecrets(app, old.id))?.refreshToken ?? null : null;
-  const secret = seal(app, { accessToken: input.accessToken, refreshToken: input.refreshToken ?? keepRefresh });
+  const secret = seal(app, { accessToken: input.accessToken, refreshToken: input.refreshToken ?? keepRefresh, watchGrant: anonymous(input.accountId) ? newId("wg") : undefined });
   const scopes = [...new Set([...(old && old.accountId === input.accountId ? old.scopes : []), ...input.scopes])].sort();
   const t = now();
   const refreshExpires = input.refreshToken ? at(input.refreshExpiresIn) : keepRefresh ? old!.refreshExpiresAt : null;
@@ -158,13 +171,34 @@ export async function storeConnection(
   return (await findConnection(app, input.userId, input.provider))!;
 }
 
-/** New tokens from a refresh (the old refresh token is used up). */
-export async function replaceTokens(app: App, id: string, t: { accessToken: string; refreshToken?: string | null; expiresIn?: number; refreshExpiresIn?: number; scope?: string }) {
-  const old = await connectionSecrets(app, id);
-  const refresh = t.refreshToken ?? old?.refreshToken ?? null;
-  const c = await getConnection(app, id);
-  await run(db(app), "update connections set secret = ?, expires_at = ?, refresh_expires_at = coalesce(?, refresh_expires_at), scopes = coalesce(?, scopes), status = 'active', last_error = null, updated_at = ? where id = ?", seal(app, { accessToken: t.accessToken, refreshToken: refresh }), at(t.expiresIn), t.refreshToken ? at(t.refreshExpiresIn) : null, t.scope ? JSON.stringify([...new Set([...(c?.scopes ?? []), ...t.scope.split(/\s+/).filter(Boolean)])].sort()) : null, now(), id);
-  markSecretsChanged(app.home);
+type Renewal = { accessToken: string; refreshToken?: string | null; expiresIn?: number; refreshExpiresIn?: number; scope?: string };
+
+/** 等平台续期时用户可能已重新授权。连接 id 不会变，成功和拒绝都只能写回原来那份授权。 */
+export async function refreshAuthorization(app: App, id: string) {
+  const row = await one<Row>(db(app), "select * from connections where id = ?", id);
+  if (!row) return null;
+  const old = open(app, row.secret);
+  return {
+    refreshToken: old.refreshToken,
+    async replace(t: Renewal) {
+      const secret = seal(app, { accessToken: t.accessToken, refreshToken: t.refreshToken ?? old.refreshToken, watchGrant: old.watchGrant });
+      const scopes = t.scope ? JSON.stringify([...new Set([...toConnection(row).scopes, ...t.scope.split(/\s+/).filter(Boolean)])].sort()) : null;
+      const result = await run(db(app), `update connections set secret = ?, expires_at = ?, refresh_expires_at = coalesce(?, refresh_expires_at),
+        scopes = coalesce(?, scopes), status = 'active', last_error = null, updated_at = ? where id = ? and secret = ?`,
+        secret, at(t.expiresIn), t.refreshToken ? at(t.refreshExpiresIn) : null, scopes, now(), id, row.secret);
+      if (result.changes) markSecretsChanged(app.home);
+      return result.changes > 0;
+    },
+    async expire(why: string) {
+      const result = await run(db(app), "update connections set status = 'expired', last_error = ?, updated_at = ? where id = ? and secret = ? and status <> 'expired'",
+        why.slice(0, 500), now(), id, row.secret);
+      return result.changes > 0;
+    },
+  };
+}
+
+export async function replaceTokens(app: App, id: string, t: Renewal) {
+  await (await refreshAuthorization(app, id))?.replace(t);
 }
 
 /** The access token was turned down before its time: the next use refreshes it (connections.ts). */
