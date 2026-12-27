@@ -6,7 +6,7 @@ import { turnSpaceFor, userName } from "../../../core/users.ts";
 import type { AcpHandle } from "../acp/acp.ts";
 import type { PreparedRun } from "../run/runner.ts";
 import { createRun, runsInLane } from "../run/runs.ts";
-import { backgroundThreads, findThread, type guestSender, threadMessages, type Thread } from "./threads.ts";
+import { backgroundThreads, findThread, type guestSender, summaryMessages, type Thread } from "./threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
 import { injectSayNudge, sayAllowed } from "../../../loops/chat/say.ts";
 import { personSessions, type PersonSession } from "./person-sessions.ts";
@@ -102,14 +102,17 @@ export async function keepAlive(app: App, l: Live) {
 
 /** Queue a summary refresh when enough has happened since the last one. */
 export async function maybeSummarize(app: App, threadId: string, minNew = 10) {
-  const t = await findThread(app, threadId);
-  if (!t) return null;
-  const fresh = await threadMessages(app, threadId, { after: t.summaryAt, limit: minNew, skipCommands: true });
-  if (fresh.length < minNew) return null;
-  const lane = `summary:${threadId}`;
-  if ((await runsInLane(app, lane)).length) return null;
-  const spaceId = await turnSpaceFor(app, t.userId, t.spaceId);
-  return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId, userId: t.userId, lane, input: { threadId } });
+  return dbTurn(async () => {
+    const t = await findThread(app, threadId);
+    if (!t) return null;
+    // 上次还有没整理完的批次，最后只剩一两条也要能接上。
+    const needed = t.summaryAt && t.settings.summaryCursor?.pending ? 1 : minNew;
+    if ((await summaryMessages(app, t, needed)).length < needed) return null;
+    const lane = `summary:${t.id}`;
+    if ((await runsInLane(app, lane)).length) return null;
+    const spaceId = await turnSpaceFor(app, t.userId, t.spaceId);
+    return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId, userId: t.userId, lane, input: { threadId: t.id } });
+  });
 }
 
 export async function sessionForTurn(app: App, t: Thread, guestSenderId: ReturnType<typeof guestSender>, userId: string, space: string) {

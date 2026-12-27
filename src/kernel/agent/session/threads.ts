@@ -47,6 +47,8 @@ export type ThreadSettings = {
   links?: string[];
   /** The linked origin of a separate task is navigation only, not investigation context. */
   separatedFrom?: string;
+  /** 与 summaryAt 一起定位本会话最后一条已整理的消息。 */
+  summaryCursor?: { messageId: string; pending: boolean };
   /** Sources used by the summarizer for this watch conversation. */
   summaryOrigins?: { hash: string; spaces: string[] | null };
   /** Last channel message id seen in this thread (replies go under it, e.g. inside a topic). */
@@ -313,7 +315,7 @@ export async function resolveThread(app: App, addr: ThreadAddress): Promise<{ th
   const t = toThread(row);
   if (key === addr.chatId && expired) {
     await archiveThread(app, t.id);
-    return { thread: await createThread(app, { spaceId: t.spaceId, channel: addr.channel, key, title: addr.title, parentId: t.id, settings: { ...t.settings, links: [] }, userId: t.userId }), started: "renewed" };
+    return { thread: await createThread(app, { spaceId: t.spaceId, channel: addr.channel, key, title: addr.title, parentId: t.id, settings: { ...t.settings, links: [], summaryCursor: undefined, summaryOrigins: undefined }, userId: t.userId }), started: "renewed" };
   }
   return { thread: t, started: null };
 }
@@ -340,6 +342,9 @@ export async function updateThread(
   // Dropping the session forgets every person's (agents/person-sessions.ts); the columns copy the latest.
   if (patch.agentSession === null) await clearPersonSessions(app, id);
   const settings = { ...t.settings, ...patch.settings };
+  // 渠道更新回复位置时可能带着之前读到的整份设置，不能把摘要的进度和来源一起改回去。
+  settings.summaryCursor = patch.summaryAt === undefined ? t.settings.summaryCursor : patch.settings?.summaryCursor;
+  settings.summaryOrigins = patch.summary === undefined ? t.settings.summaryOrigins : patch.settings?.summaryOrigins;
   // A tool or routing change must not inherit the previous selection's owner exception.
   if (patch.settings && !Object.hasOwn(patch.settings, "ownerNamedAi") &&
       (["profile", "model", "effort"] as const).some(k => settings[k] !== t.settings[k])) delete settings.ownerNamedAi;
@@ -385,11 +390,7 @@ export type ThreadMessage = { id: string; role: string; text: string; createdAt:
 export async function messagesById(app: App, conversationId: string, ids: unknown) {
   // 从本轮的消息 ID 查主键，避免在长会话里从头找。按消息时间还原顺序，同一刻写入的按入库顺序排。
   const wanted = [...new Set((Array.isArray(ids) ? ids : [ids]).filter(id => typeof id === "string" && id))];
-  if (!wanted.length) return [];
-  return (await all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select m.id, m.role, m.text, m.created_at createdAt, m.meta
-    from json_each(?) i cross join messages m on m.id=i.value
-    where m.conversation_id=? order by m.created_at, m.rowid`, JSON.stringify(wanted), conversationId))
-    .map(m => ({ ...m, meta: json<Record<string, unknown>>(m.meta, {}) }));
+  return wanted.length ? readMessages(app, conversationId, { ids: wanted }) : [];
 }
 
 /** undefined for a regular turn, null for a guest turn without one verified sender. */
@@ -400,18 +401,52 @@ export function guestSender(messages: { meta: Record<string, unknown> }[]) {
   return senders.size === 1 && typeof id === "string" && id ? id : null;
 }
 
-export async function threadMessages(app: App, id: string, opts: { limit?: number; after?: string | null; before?: string | null; skipCommands?: boolean } = {}): Promise<ThreadMessage[]> {
-  const where = ["conversation_id = ?"];
-  const params: (string | number)[] = [id];
-  if (opts.after) where.push("created_at > ?") && params.push(opts.after);
-  if (opts.before) where.push("created_at < ?") && params.push(opts.before);
-  if (opts.skipCommands) where.push("coalesce(json_extract(meta, '$.command'), 0) = 0");
-  return (await all<{ id: string; role: string; text: string; created_at: string; meta: string }>(
-    app.db,
-    `select * from (select id, role, text, created_at, meta from messages where ${where.join(" and ")} order by created_at desc limit ?) order by created_at`,
-    ...params,
-    opts.limit ?? 200,
-  )).map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.created_at, meta: json(m.meta, {}) }));
+type MessageWindow = { limit?: number; after?: string | null; before?: string | null; skipCommands?: boolean };
+
+export function threadMessages(app: App, id: string, opts: MessageWindow = {}) {
+  return readMessages(app, id, opts);
+}
+
+export const SUMMARY_BATCH = 80;
+export const SUMMARY_BATCHES = 2;
+
+/** 从上次写到的地方往后读，取最早的有效消息。排队、整理和查看进度都用同一条边界。 */
+export function summaryMessages(app: App, t: Thread, limit: number) {
+  return readMessages(app, t.id, { limit, skipCommands: true, after: t.summaryAt, oldest: true, cursor: t.settings.summaryCursor?.messageId });
+}
+
+async function readMessages(app: App, id: string, opts: { ids: string[] } | (MessageWindow & { oldest?: boolean; cursor?: string })) {
+  // 消息 ID 不按时间生成。同一毫秒内按入库顺序读，保存消息 ID，读取时再找它在本库的位置。
+  const order = "m.created_at, m.rowid";
+  const fields = "m.id, m.role, m.text, m.created_at, m.meta";
+  const params: (string | number)[] = [];
+  let sql: string;
+  if ("ids" in opts) {
+    sql = `select ${fields} from json_each(?) i cross join messages m on m.id=i.value
+      where m.conversation_id=? order by ${order}`;
+    params.push(JSON.stringify(opts.ids), id);
+  } else {
+    const where = ["m.conversation_id = ?"];
+    params.push(id);
+    if (opts.after && opts.cursor) {
+      // 先限定索引范围。锚点丢失时从同一毫秒重读，不能把后面的消息一起跳过。
+      where.push(`m.created_at >= ? and coalesce((${order}) > (select ${order} from messages m
+        where m.id = ? and m.conversation_id = ? and m.created_at = ?), true)`);
+      params.push(opts.after, opts.cursor, id, opts.after);
+    } else if (opts.after) {
+      // 旧摘要只存了时间，保留原先的严格下界。
+      where.push("m.created_at > ?");
+      params.push(opts.after);
+    }
+    if (opts.before) { where.push("m.created_at < ?"); params.push(opts.before); }
+    if (opts.skipCommands) where.push("coalesce(json_extract(m.meta, '$.command'), 0) = 0");
+    const selection = `select ${fields} from messages m where ${where.join(" and ")}`;
+    sql = opts.oldest ? `${selection} order by ${order} limit ?`
+      : `select * from (${selection} order by m.created_at desc limit ?) order by created_at`;
+    params.push(opts.limit ?? 200);
+  }
+  return (await all<{ id: string; role: string; text: string; created_at: string; meta: string }>(app.db, sql, ...params))
+    .map(m => ({ id: m.id, role: m.role, text: m.text, createdAt: m.created_at, meta: json<Record<string, unknown>>(m.meta, {}) }));
 }
 
 export async function listThreads(app: App, opts: { channel?: string; spaceId?: string; query?: string; limit?: number; includeArchived?: boolean; userId?: string } = {}) {

@@ -279,4 +279,15 @@ it("summarizes with the conversation owner's actual workspace without moving the
     expect(model.mock.calls.at(-1)?.[1]).toMatchObject({ runId: job.id, spaceId: execution, spaces: [execution] });
     expect(await getThread(app, thread.id)).toMatchObject({ summary: "摘要", spaceId: original });
   }
+  // 排队时可读，模型返回前被移出项目，旧权限下的摘要不能写回。
+  await addMember(app, spaceId, userId, "reader");
+  const t = await createThread(app, { userId, channel: "web", spaceId });
+  await addMessage(app, t.id, "user", "核对项目材料");
+  const job = (await maybeSummarize(app, t.id, 1))!;
+  model.mockImplementationOnce(async () => {
+    await removeMember(app, spaceId, userId);
+    return { text: "过期的摘要", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" } };
+  });
+  await summarize({ app, signal: new AbortController().signal, event() {}, output() {}, run: job });
+  expect(await getThread(app, t.id)).toMatchObject({ summary: "", summaryAt: null });
 });

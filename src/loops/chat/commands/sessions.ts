@@ -12,7 +12,7 @@ import type { Run } from "../../../kernel/agent/runs/read.ts";
 import { one } from "../../../core/db.ts";
 import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "../../../kernel/agent/session/sessions.ts";
 import { personSessions } from "../../../kernel/agent/session/person-sessions.ts";
-import { archiveThread, canReadThread, chatContextOf, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
+import { archiveThread, canReadThread, chatContextOf, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, summaryMessages, updateThread, SUMMARY_BATCH, SUMMARY_BATCHES, type Thread } from "../../../kernel/agent/session/threads.ts";
 import { refuse, type Command, chatKey } from "./types.ts";
 import { backendLabel, modelLabel } from "../../../kernel/agent/ai/model-names.ts";
 
@@ -170,13 +170,17 @@ export const sessionCommands: Record<string, Command> = {
   },
   summary: {
     usage: "/summary [refresh]",
-    help: "查看本会话摘要；refresh 立即重新整理",
+    help: "查看本会话摘要，refresh 从上次进度接着整理",
     run: async ({ app, thread, args }) => {
       if (args.trim() === "refresh") {
         const r = await maybeSummarize(app, thread.id, 1);
-        return r ? `正在整理摘要（${r.id}）。` : "没有新的内容需要整理，或已在整理中。";
+        if (r) return `正在整理摘要（${r.id}）。这次最多整理 ${SUMMARY_BATCH * SUMMARY_BATCHES} 条，完成后用 /summary 查看进度。`;
+        return (await runsInLane(app, `summary:${thread.id}`)).length
+          ? "正在整理摘要，完成后用 /summary 查看进度。" : "没有新的内容需要整理。";
       }
-      return thread.summary || "还没有摘要（消息够多时会自动整理，或 /summary refresh）。";
+      const summary = thread.summary || "还没有摘要。";
+      if (!(await summaryMessages(app, thread, 1)).length) return summary;
+      return `${summary}\n\n还有消息未整理。可用 /summary refresh 继续整理。`;
     },
   },
   compact: {

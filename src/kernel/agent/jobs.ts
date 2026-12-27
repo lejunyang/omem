@@ -14,7 +14,7 @@ import { labelReplies, replyLine } from "../../loops/chat/reply-outcomes.ts";
 import { executionArgs, type Execution } from "./execution.ts";
 import type { App } from "../../core/app.ts";
 import type { RuleTrigger } from "../../loops/rules/actions.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, withinTx } from "../../core/db.ts";
 import { canReadConversation, turnSpaceFor } from "../../core/users.ts";
 import { notify } from "../asks/notify.ts";
 import { ownReplyStop, ruleRunClaims } from "../runs/handling.ts";
@@ -37,7 +37,7 @@ import { ruleAnswer } from "./answer/runs.ts";
 import { answerPick, checkAnswer } from "./answer/check/answer.ts";
 import { settleOutputs } from "./answer/check/calls.ts";
 import { readAgentSpec } from "./prompt/specs.ts";
-import { addMessage, getThread, handedReportAgent, threadMessages, updateThread, messagesById } from "./session/threads.ts";
+import { addMessage, getThread, handedReportAgent, summaryMessages, updateThread, messagesById, SUMMARY_BATCH, SUMMARY_BATCHES, type Thread, type ThreadMessage } from "./session/threads.ts";
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./run/runs.ts";
 import { aiLoginWait } from "./credentials/credential-wait.ts";
 import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
@@ -581,19 +581,16 @@ async function runAgentTask(ctx: RunContext) {
   return { answer, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
 }
 
-registerHandler("thread-summary", async (ctx) => {
-  const { threadId } = ctx.run.input as { threadId: string };
-  const t = await getThread(ctx.app, threadId);
-  const user = await runUser(ctx.app, ctx.run.id);
+async function summarySpace(ctx: RunContext, t: Thread, user: string) {
+  if (t.userId !== user || !await canReadConversation(ctx.app, user, { user_id: t.userId, space_id: t.spaceId })) return null;
+  // A member's execution workspace can differ from the conversation's space.
   const spaceId = await turnSpaceFor(ctx.app, user, t.spaceId);
-  // Conversation placement is independent from the member's execution workspace.
-  // Recheck here so older queued jobs and permission changes do not reuse a private workspace.
-  if (t.userId !== user || !await canReadConversation(ctx.app, user, { user_id: t.userId, space_id: t.spaceId })
-    || !await can(ctx.app, user, "space.read", spaceId)) return { quiet: true };
-  const fresh = await threadMessages(ctx.app, threadId, { after: t.summaryAt, limit: 80, skipCommands: true });
-  if (!fresh.length) return { quiet: true };
+  return await can(ctx.app, user, "space.read", spaceId) ? spaceId : null;
+}
+
+async function summarizeBatch(ctx: RunContext, t: Thread, user: string, spaceId: string, fresh: ThreadMessage[]) {
   // Group members in a 关注's conversation speak for themselves: only the owner's own words are “本人”.
-  const who = (m: (typeof fresh)[number]) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理");
+  const who = (m: ThreadMessage) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理");
   const transcript = fresh.map((m) => `${who(m)}（${localStamp(m.createdAt, ctx.app.config.timezone)}）：${truncate(countedText(m), 1200)}`).join("\n\n");
   const listening = t.channel === "listen"
     ? "\n\n这是助手替本人关注的群（一个或几个）的会话：写成三段，“在聊的话题”（谁在推进什么）、“没结的问题”（谁问了什么、还在等什么）、“已有结论”（定了什么、查清了什么，带人名）。只写群里的事，不写助手的处理过程。"
@@ -608,15 +605,69 @@ registerHandler("thread-summary", async (ctx) => {
   const origins = t.channel === "listen"
     ? mergeOrigins(summaryOrigins(t), await watchSourceSpaces(ctx.app, t.spaceId, fresh.filter(m => m.role === "user")))
     : undefined;
-  const r = await agent(ctx, "summarizer", spaceId, task, [spaceId]);
-  const summary = r.text.trim();
-  if (summary) {
-    await updateThread(ctx.app, threadId, {
-      summary, summaryAt: fresh[fresh.length - 1].createdAt,
-      ...(origins !== undefined && { settings: { summaryOrigins: { hash: sha256(summary), spaces: origins } } }),
+  // 同一运行恢复时，只有同一批原话和同一份旧摘要才能复用结果。
+  const stageKey = `agent/summarizer/${sha256(JSON.stringify([t.id, user, spaceId, fresh.map(m => m.id), task]))}`;
+  ctx.signal.throwIfAborted();
+  const r = await agent(ctx, "summarizer", spaceId, task, [spaceId], undefined, undefined, { stageKey });
+  return { summary: r.text.trim(), origins };
+}
+
+registerHandler("thread-summary", async (ctx) => {
+  const { threadId } = ctx.run.input as { threadId: string };
+  const user = await runUser(ctx.app, ctx.run.id);
+  const saved = (await getRun(ctx.app, ctx.run.id)).output;
+  let batches = typeof saved.summaryBatches === "number" ? Math.max(0, saved.summaryBatches) : 0;
+  let more = !batches || saved.summaryPending === true;
+  let summary = typeof saved.summary === "string" ? saved.summary : "";
+  while (more && batches < SUMMARY_BATCHES) {
+    ctx.signal.throwIfAborted();
+    const t = await getThread(ctx.app, threadId);
+    const spaceId = await summarySpace(ctx, t, user);
+    if (!spaceId) return { quiet: true };
+    const fresh = await summaryMessages(ctx.app, t, SUMMARY_BATCH + 1);
+    if (!fresh.length) return batches ? { summary } : { quiet: true };
+    more = fresh.length > SUMMARY_BATCH;
+    if (more) fresh.pop();
+    const result = await summarizeBatch(ctx, t, user, spaceId, fresh);
+    ctx.signal.throwIfAborted();
+    if (!result.summary) {
+      ctx.event("status", { text: "本批没有生成摘要，进度已保留。可用 /summary refresh 继续。" });
+      return { summary, summaryPending: true };
+    }
+    const last = fresh.at(-1)!;
+    // 模型运行时其他会话操作仍可进行。旧结果不能覆盖刚更新的摘要，也不能带到另一个空间。
+    const written = await withinTx(ctx.app.db, async () => {
+      const current = await getThread(ctx.app, threadId);
+      if (current.summary !== t.summary || current.summaryAt !== t.summaryAt || current.spaceId !== t.spaceId
+        || current.channel !== t.channel || current.key !== t.key || current.settings.group !== t.settings.group
+        || !sameJson(current.settings.summaryCursor, t.settings.summaryCursor)
+        || !sameJson(current.settings.summaryOrigins, t.settings.summaryOrigins)
+        || await summarySpace(ctx, current, user) !== spaceId) return false;
+      // 新消息追加到末尾不影响本批。补入旧消息或关注材料来源改变时，保留原进度，防止漏读。
+      const head = await summaryMessages(ctx.app, current, fresh.length);
+      if (fresh.some((m, i) => head[i]?.id !== m.id || head[i].createdAt !== m.createdAt || head[i].text !== m.text
+        || (t.channel === "listen" && !sameJson(head[i].meta, m.meta)))) return false;
+      // 等待模型时可能新增或撤下归档副本，消息本身没有变化。两个时点的来源都要保留。
+      const origins = result.origins ? mergeOrigins(result.origins,
+        await watchSourceSpaces(ctx.app, current.spaceId, head.filter(m => m.role === "user"))) : result.origins;
+      ctx.signal.throwIfAborted();
+      await updateThread(ctx.app, threadId, {
+        summary: result.summary, summaryAt: last.createdAt,
+        settings: {
+          summaryCursor: { messageId: last.id, pending: more },
+          ...(origins !== undefined && { summaryOrigins: { hash: sha256(result.summary), spaces: origins } }),
+        },
+      });
+      await setRunOutput(ctx.app, ctx.run.id, { summary: result.summary, summaryBatches: batches + 1, summaryPending: more });
+      ctx.signal.throwIfAborted();
+      return true;
     });
-    ctx.event("summary-written", {});
+    if (!written) return { quiet: true };
+    summary = result.summary;
+    batches++;
+    ctx.event("summary-written", { batch: batches, messages: fresh.length, more });
   }
+  if (more) ctx.event("status", { text: "还有消息未整理。下次自动整理会接着处理，也可用 /summary refresh 继续。" });
   return { summary };
 });
 
