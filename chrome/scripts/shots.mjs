@@ -17,7 +17,8 @@
 // 诊断页“站点没授权”那一张要换一个没有主机权限的浏览器：最后另起一个，只给 omem 的地址授权，测试页用 localhost 打开。
 // 侧边栏在这里是一个普通标签页：后台的「这一页」不把它自己当成一页，显示的是它前一个网页的（context-service.ts）。
 import { createServer as createHttpServer } from "node:http";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vue from "@vitejs/plugin-vue";
@@ -28,6 +29,7 @@ import { createMockApi, shootMock } from "./shots-mock.mjs";
 import { shootLogin } from "./shots-login.mjs";
 import { createWalkApi, shootWalk } from "./shots-walk.mjs";
 import { createTabsApi, shootTabs } from "./shots-tabs.mjs";
+import { fillRecording } from "../e2e/record-steps.ts";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
 async function routeDiagnosticFixture(page) {
@@ -152,23 +154,23 @@ const omemUrl = `http://127.0.0.1:${fake.address().port}`;
 const originalManifest = await readFile(manifestPath, "utf8");
 const manifest = JSON.parse(originalManifest);
 manifest.host_permissions = [...new Set([...(manifest.host_permissions ?? []), "http://127.0.0.1/*", "<all_urls>"])];
-await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-
-// 依赖预构建的缓存按进程分开：node_modules 和别的检出共用（worktree 的联接）时，别处的 vite 动了同一份缓存会让这里的服务重启
-const server = await createServer({ root, configFile: false, cacheDir: join(root, "node_modules", ".cache", `vite-shots-${process.pid}`), plugins: [vue()], server: { port: 0, host: "127.0.0.1" }, logLevel: "error" });
-await server.listen();
-const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
-const profile = join(root, "node_modules", ".cache", `shots-${process.pid}`);
-const browser = await chromium.launchPersistentContext(profile, {
-  // 无头模式下只有完整版 chromium（不是 headless shell）能加载扩展。
-  headless: true,
-  channel: "chromium",
-  colorScheme: dark ? "dark" : "light",
-  reducedMotion: "reduce",
-  args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`, "--no-first-run"]
-});
-
+let scratch, server, browser;
 try {
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  // Vite 缓存和扩展资料按进程分开，避免其他工作树的录制或截图影响这次数据。
+  scratch = await mkdtemp(join(tmpdir(), "omem-shots-"));
+  server = await createServer({ root, configFile: false, cacheDir: join(scratch, "vite"), plugins: [vue()], server: { port: 0, host: "127.0.0.1" }, logLevel: "error" });
+  await server.listen();
+  const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
+  const profile = join(scratch, "profile");
+  browser = await chromium.launchPersistentContext(profile, {
+    // 无头模式下只有完整版 chromium（不是 headless shell）能加载扩展。
+    headless: true,
+    channel: "chromium",
+    colorScheme: dark ? "dark" : "light",
+    reducedMotion: "reduce",
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`, "--no-first-run"]
+  });
   const worker = browser.serviceWorkers()[0] ?? (await browser.waitForEvent("serviceworker"));
   const extensionId = new URL(worker.url()).host;
   const extUrl = (path) => `chrome-extension://${extensionId}/${path}`;
@@ -457,6 +459,48 @@ try {
   await side.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:stop" }));
   await side.waitForTimeout(500);
   await sideShots("record-{w}-stopped");
+  // 录制越过上限时，核对控制条、每段范围和失败后重试。沿用同一个假服务和临时录制库。
+  if (!only.length || only.some(prefix => prefix.startsWith("side-record-long") || "side-record-long".startsWith(prefix))) {
+    const command = op => side.evaluate(({ op, tabId }) => chrome.runtime.sendMessage({
+      type: "omem-record:" + op, tabId, note: "核对可退金额", element: null
+    }), { op, tabId: recordTab });
+    const capture = async (page, name, sizes = [320, 400]) => {
+      for (const width of sizes) {
+        await page.setViewportSize({ width, height: 840 });
+        await page.waitForTimeout(200);
+        await shoot(page, `side-record-long-${name}-${width}`);
+      }
+    };
+    await command("resume");
+    await fillRecording(side, recordTab, 899);
+    await command("mark");
+    await side.getByTestId("record-limit").waitFor();
+    await fixture.locator("omem-record-root .rec-limit").waitFor();
+    await capture(side, "warning");
+    await capture(fixture, "bar", [390, 1440]);
+    await fillRecording(side, recordTab, 1249);
+    await command("mark");
+    await command("stop");
+    await side.getByTestId("record-part").nth(1).waitFor();
+    await capture(side, "preview", [320, 390, 400, 1440]);
+    const path = omemUrl + "/api/remote/recordings/import";
+    let failedOnce = false;
+    await side.route(path, route => {
+      const index = route.request().postDataJSON().segment.index;
+      if (index === 2 && !failedOnce) {
+        failedOnce = true;
+        return route.fulfill({ status: 503, json: { error: "服务暂时不可用。" } });
+      }
+      return route.fulfill({ json: { recording: { id: "rec-example-" + index }, conversationId: null } });
+    });
+    await side.getByTestId("record-save-parts").click();
+    await side.getByText(/第 2 段未确认保存/).waitFor();
+    await capture(side, "retry");
+    await side.getByTestId("record-save-parts").click();
+    await side.getByText(/全部 2 段已保存/).waitFor();
+    await capture(side, "saved");
+    await side.unroute(path);
+  }
   await side.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:discard" }));
 
   // 录制页：这个窗口没有能录的网页
@@ -944,12 +988,11 @@ try {
     }
   }
 } finally {
-  await browser.close();
-  await server.close();
+  // 依赖或浏览器启动失败时，也不能把测试权限留在待加载的扩展里。
+  await Promise.allSettled([browser?.close(), server?.close()]);
   fake.close();
   await writeFile(manifestPath, originalManifest);
-  await rm(profile, { recursive: true, force: true }).catch(() => undefined);
-  await rm(join(root, "node_modules", ".cache", `vite-shots-${process.pid}`), { recursive: true, force: true }).catch(() => undefined);
+  if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
 }
 
 console.log(`截图已写入 ${outDir}`);

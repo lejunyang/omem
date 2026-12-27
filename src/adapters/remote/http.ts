@@ -259,8 +259,9 @@ export async function registerRemoteRoutes(server: FastifyInstance, app: App, wh
     // Made during a demonstration: it goes on that timeline and waits for the demonstration's stop.
     if (b.demoId) {
       const demo = await requireDemo(app, b.demoId, userId);
-      const r = await importRecording(app, userId, { ...b, conversationId: demo.conversationId });
-      await attachRecording(app, demo.id, r, b.startedAt ?? null, userId);
+      if (b.segment && demo.status !== "active") throw new HttpError(409, "演示已结束，请刷新后再保存录制");
+      const r = await importRecording(app, userId, { ...b, conversationId: demo.conversationId },
+        recording => attachRecording(app, demo.id, recording, b.startedAt ?? null, userId));
       return { recording: await getRecording(app, r.id), conversationId: demo.conversationId, demoId: demo.id };
     }
     const context = b.contextId ? await (await import("../../loops/intake/listen.ts")).requireContext(app, b.contextId) : null;

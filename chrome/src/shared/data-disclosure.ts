@@ -53,7 +53,7 @@ export const DISCLOSURE_GROUPS: DisclosureGroup[] = [
       { title: "整理标签页", text: "点「让助手整理」时，或打开「允许助手查看全部标签页」后助手调用时，发送全部普通标签页的标题、遮盖后的地址（可改成只发站点）和分组、闲置状态。不发无痕窗口、页面内容或收起来的完整地址。" },
       // sidepanel/pick/use-clip-send.ts → use-omem.ts send() POST /api/clips（shared/pick/pick-clip.ts 定内容）
       { title: "选择", text: "点发送时，选中的元素的内容和样式、截图和你写的话。" },
-      // sidepanel/recording/use-recording.ts → use-omem.ts importRecording() POST /api/remote/recordings/import
+      // sidepanel/recording/use-recording.ts → use-omem.ts recordingDestination.send() POST /api/remote/recordings/import
       { title: "录制", text: "录完交给 omem 时，操作步骤、请求和响应（遮住密钥）、每一步的截图。" },
       // sidepanel/diagnostics/DiagnosticPanel.vue → POST /api/clips
       { title: "诊断", text: "点「问 omem」「存为材料」或「记进演示」时，发送保留的报错和网络请求。可附上遮盖常见凭据后的请求头、响应头、正文和可视区截图。" },

@@ -9,6 +9,7 @@ import { brandSvg } from "../shared/brand";
 import { clipText, cssPath, type ElementLike } from "../shared/pick/element-context";
 import { DEFAULT_RECORD_OVERLAY, formatElapsed, normalizeRecordOverlay, type RecordOverlaySettings } from "../shared/recording/record-overlay";
 import { isSensitiveField, type StepAction, VALUE_LIMIT } from "../shared/recording/recording";
+import { recordingLimitHint } from "../shared/recording/recording-segments";
 import { RECORD_CAPTURE_MESSAGE, RECORD_PAGE_STATE_MESSAGE, type RecordPageState } from "../shared/recording/recording-messages";
 import { SIDEPANEL_OPEN_MESSAGE } from "../shared/sidepanel";
 import { nearestHeading } from "./actuator/dom-context";
@@ -194,6 +195,7 @@ function createRecorder(): RecorderApi {
       </div>
       <div class="card rec-toast" role="status" data-capture="hide" hidden></div>
       <div class="bar rec-bar" role="toolbar" aria-label="录制" data-capture="hide" hidden>
+        <span class="card rec-limit" role="status" hidden></span>
         ${brandSvg(20)}
         <span class="dot live" aria-hidden="true"></span>
         <span class="mono strong rec-time" title="录了多久">00:00</span>
@@ -232,6 +234,9 @@ function createRecorder(): RecorderApi {
     const bar = overlay.$<HTMLElement>(".rec-bar");
     bar.hidden = !(live && settings.bar);
     overlay.$<HTMLElement>(".rec-steps").textContent = `${state.steps} 步`;
+    const hint = overlay.$<HTMLElement>(".rec-limit");
+    hint.textContent = recordingLimitHint(state.steps);
+    hint.hidden = !hint.textContent;
     tick();
     if (live) overlay.mount();
     clearInterval(clock);

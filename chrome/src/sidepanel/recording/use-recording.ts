@@ -1,8 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { RecordingImportResponse } from "../../shared/omem-client";
-import { planUpload, type RecordedStep, type RecordingSession, type StepAction } from "../../shared/recording/recording";
+import { MAX_UPLOAD_STEPS, planUpload, type ImportRequest, type RecordedStep, type RecordingSession, type RecordingVersion, type StepAction } from "../../shared/recording/recording";
 import { RECORD_CHANGED_MESSAGE, type RecordMessage, type RecordResponse, type RecordStateResponse } from "../../shared/recording/recording-messages";
-import { getImage, listRequests, listSteps } from "../../shared/recording/recording-store";
+import { getImage, listRequests, listSteps, matchesRecording } from "../../shared/recording/recording-store";
 import { imageForUpload } from "../pick/image-data";
 import type { OmemContext } from "../use-omem";
 
@@ -18,8 +18,19 @@ export interface TabChoice {
   active: boolean;
 }
 
+/** 每次只读这一份需要的图片。分段回执会跳过已存的段，读图失败时需保留重试机会。 */
+async function uploadImages(keys: string[], segmented = false) {
+  const images: Array<{ key: string; data: string }> = [];
+  for (const key of keys) {
+    const blob = await getImage(key).catch(() => null);
+    if (blob) images.push({ key, data: await imageForUpload(blob) });
+    else if (segmented) throw new Error("有一张截图读不到，请重试。");
+  }
+  return images;
+}
+
 /** 侧栏的录制：读后台的状态和库里的步骤、开始停止、加标记、删步骤、上传给 omem。 */
-export function useRecording() {
+export function useRecording(omem: OmemContext) {
   const session = ref<RecordingSession | null>(null);
   const items = shallowRef<RecordedItem[]>([]);
   const loading = ref(true);
@@ -55,8 +66,9 @@ export function useRecording() {
       next.push({ step, thumbUrl: thumbs.get(step.id) ?? null });
     }
     if (seq !== loadSeq) return;
+    const ids = new Set(steps.map(step => step.id));
     for (const [id, url] of thumbs) {
-      if (!steps.some((step) => step.id === id)) {
+      if (!ids.has(id)) {
         URL.revokeObjectURL(url);
         thumbs.delete(id);
       }
@@ -131,7 +143,7 @@ export function useRecording() {
   const stop = async () => report(await send({ type: "omem-record:stop" }), "没能停止录制。");
   const resume = async () => report(await send({ type: "omem-record:resume" }), "没能继续录制。");
   const addTab = async (tabId: number) => report(await send({ type: "omem-record:add-tab", tabId }), "这个标签页不能录制。");
-  const setGoal = async (goal: string) => void (await send({ type: "omem-record:set-goal", goal }));
+  const setGoal = async (goal: string) => report(await send({ type: "omem-record:set-goal", goal, sessionId: session.value?.id }), "没能保存录制说明。");
   const deleteStep = async (id: string) => void (await send({ type: "omem-record:delete-step", id }));
 
   async function discard(): Promise<void> {
@@ -150,26 +162,39 @@ export function useRecording() {
     return ok;
   }
 
-  /** 上传：读库里的步骤、请求和要带的截图，交给 omem；成功后清掉这次录制。 */
-  async function upload(omem: OmemContext, options: { organize: boolean; contextId?: string; itemId?: string; demoId?: string }): Promise<RecordingImportResponse> {
+  /** 绑定本人点击时所见的版本和连接。单份与分段都在准备好图片后最后核对一次。 */
+  function uploadSnapshot(goal: string) {
+    const current = session.value;
+    const destination = omem.recordingDestination.value;
+    if (!destination || current?.status !== "stopped") throw new Error("请先停止录制，并以本人身份连接 omem。");
+    const steps = items.value.map(item => item.step);
+    const expected: RecordingVersion = { id: current.id, stoppedAt: current.stoppedAt, goal, stepIds: steps.map(s => s.id).sort() };
+    const submit = async (body: Omit<ImportRequest, "images">, keys: string[], valid: () => boolean) => {
+      const images = await uploadImages(keys, !!body.segment);
+      if (!await matchesRecording(expected)) {
+        await reload();
+        throw new Error("录制已变化，请核对后再保存。");
+      }
+      if (destination !== omem.recordingDestination.value || !valid()) throw new Error("录制或目标已变化，请重新确认。");
+      return destination.send({ ...body, images });
+    };
+    return { expected, steps, submit };
+  }
+
+  /** 单份上传维持原有清理行为，只清除本次实际发送的录制。 */
+  async function upload(goal: string, options: { organize: boolean; contextId?: string; itemId?: string; demoId?: string }, valid: () => boolean): Promise<RecordingImportResponse> {
     const current = session.value;
     if (!current) throw new Error("没有录制");
-    const [steps, requests] = await Promise.all([listSteps(), listRequests()]);
-    const plan = planUpload(current, steps, requests);
-    const images: Array<{ key: string; data: string }> = [];
-    for (const key of plan.imageKeys) {
-      const blob = await getImage(key).catch(() => null);
-      if (blob) images.push({ key, data: await imageForUpload(blob) });
+    const snapshot = uploadSnapshot(goal);
+    if (!snapshot.steps.length || snapshot.steps.length > MAX_UPLOAD_STEPS) throw new Error("请核对录制步骤后再保存。");
+    if (goal !== current.goal && !await setGoal(goal)) throw new Error("没能保存录制说明。");
+    const plan = planUpload({ ...current, goal }, snapshot.steps, await listRequests());
+    const result = await snapshot.submit({ ...plan.body, ...options }, plan.imageKeys, valid);
+    if (!result.recording?.id) throw new Error("没有收到录制编号。");
+    if (valid()) {
+      report(await send({ type: "omem-record:discard", expected: snapshot.expected }), "录制已变化，保留当前内容。");
+      await reload();
     }
-    const result = await omem.importRecording({
-      ...plan.body,
-      images,
-      organize: options.organize,
-      ...(options.contextId ? { contextId: options.contextId } : {}),
-      ...(options.itemId ? { itemId: options.itemId } : {}),
-      ...(options.demoId ? { demoId: options.demoId } : {})
-    });
-    await discard();
     return result;
   }
 
@@ -194,7 +219,8 @@ export function useRecording() {
     start,
     stop,
     tabs,
-    upload
+    upload,
+    uploadSnapshot
   };
 }
 

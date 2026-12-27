@@ -119,6 +119,14 @@ it("停止又接着录，不再为前一段的点击截图或补记换页", asyn
   expect(store.putStep).toHaveBeenCalledTimes(1);
 });
 
+it("同一毫秒点击后提交，步骤带有录制顺序，供读库和分段时还原", async () => {
+  store.getSession.mockResolvedValue(structuredClone(stored));
+  const service = createRecordingService();
+  const at = Date.now();
+  for (const kind of ["click", "submit"] as const) await service.handleMessage({ type: "omem-record:event", event: { kind, at } }, sender());
+  expect(store.putStep.mock.calls.map(([s]) => [s.at, s.order, s.action.kind])).toEqual([[at, 1, "click"], [at, 2, "submit"]]);
+});
+
 it("截图失败后恢复页面浮层，等待截图配额时停止就不再截图", async () => {
   store.getSession.mockResolvedValue(structuredClone(stored));
   const service = createRecordingService();

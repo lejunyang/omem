@@ -38,7 +38,7 @@
 .rec-tally b {
   font: 600 16px/1.2 var(--mono);
 }
-/* “请求 · 3 个带响应体”在 320 宽放不下一行：换行，不省略 */
+/* 请求正文计数在窄侧边栏换行，不省略。 */
 .rec-tally small {
   color: var(--muted);
   font-size: 11px;
@@ -100,7 +100,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 18px;
+  min-width: 18px;
+  padding: 0 3px;
   height: 18px;
   margin-top: 1px;
   color: var(--muted);
@@ -158,4 +159,28 @@
 }
 .rec-upload .ui-select {
   width: 100%;
+}
+.rec-parts p,
+.rec-parts ol {
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.rec-parts li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.rec-parts strong {
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.rec-part-saved {
+  color: var(--ok);
+}
+.rec-part-warning {
+  color: var(--warn);
 }

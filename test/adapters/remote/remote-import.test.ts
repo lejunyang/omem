@@ -11,6 +11,7 @@ import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
+import { getDemo, startDemo, stopDemo } from "../../../src/adapters/remote/demos.ts";
 import { redactBody, redactUrl } from "../../../src/adapters/remote/recording/redact.ts";
 import { getRecording, readRecording } from "../../../src/adapters/remote/recording/recordings.ts";
 
@@ -277,6 +278,60 @@ describe("recordings imported from the Chrome extension", async () => {
     expect(k.conversationId).toBeNull();
     expect((await getRecording(app, k.recording.id)).conversationId).toBeNull();
     expect((await post({ steps: [], contextId: "ctx-none" })).status).toBe(404);
+  });
+
+  it("单份仍限 1000 步，分段只保存，同一段并发重试也只留一份", async () => {
+    const steps = Array.from({ length: 1000 }, (_, i) => ({ ...recording.steps[0], at: t + i }));
+    const plain = { steps, organize: false };
+    const over = { ...plain, steps: [...steps, recording.steps[1]] };
+    const segment = { index: 2, first: 1001, key: "a".repeat(64) };
+    expect((await post(plain)).status).toBe(200);
+    expect((await post(over)).status).toBe(400);
+    expect((await post({ ...over, segment })).status).toBe(400);
+    expect((await post({ ...recording, segment })).status).toBe(400);
+    const part = { ...recording, segment, organize: false };
+    expect((await post({ ...part, itemId: "item" })).status).toBe(400);
+    expect((await post({ ...part, segment: { ...segment, index: 0 } })).status).toBe(400);
+    const [first, retry] = await Promise.all([post(part), post(part)]);
+    expect([first.status, retry.status]).toEqual([200, 200]);
+    const { recording: saved, conversationId } = await first.json() as { recording: { id: string; dir: string; summary: unknown }; conversationId: string | null };
+    expect(conversationId).toBeNull();
+    expect(saved.summary).toMatchObject({ segment: { index: 2, first: 1001, last: 1006 }, actions: 5, marks: 1, screenshots: 1 });
+    expect(await readRecording(app, saved.id, "owner", {})).toContain("原录制第 1001–1006 步");
+    const draft = JSON.parse(await readRecording(app, saved.id, "owner", { part: "replay" }));
+    expect(draft).toMatchObject({ segment: { index: 2, first: 1001, last: 1006 }, browser_steps: { recording: saved.id } });
+    expect(draft.browser_steps.steps.find((s: { sourceStep: number }) => s.sourceStep === 3).value).toBe("{{input_3}}");
+    expect(draft.note).toContain("在本段内重新编号");
+    expect(await retry.json()).toMatchObject({ recording: { id: saved.id } });
+    expect((await post(part, member)).status).toBe(403);
+    expect(readFileSync(join(saved.dir, "steps.jsonl"), "utf8")).not.toContain("hunter2");
+    expect(readFileSync(join(saved.dir, "evidence/network.jsonl"), "utf8")).not.toContain("abc-secret-token");
+    // 沿用旧 key 也不能拿旧结果冒充当前内容，或改写已经入库的步骤。
+    const changed = await post({ ...part, steps: part.steps.slice(0, 1) });
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).not.toMatchObject({ recording: { id: saved.id } });
+    expect((await getRecording(app, saved.id)).summary.actions).toBe(5);
+    const another = await post({ ...part, segment: { ...segment, key: "b".repeat(64) } });
+    expect(another.status).toBe(200);
+    const next = await another.json() as { recording: { id: string } };
+    expect(next.recording.id).toMatch(/^rec\w+$/);
+    expect(next.recording.id).not.toBe(saved.id);
+  });
+
+  it("分段回执丢失后重试不重复记进演示，演示结束不追加", async () => {
+    const demo = await startDemo(app, "owner", { goal: "核对订单" });
+    const part = { ...recording, organize: false, demoId: demo.id, segment: { key: "a".repeat(64), index: 1, first: 1 } };
+    // 在另一窗口单独保存的段不参与结束演示时按时间补收的录制。
+    expect((await post({ ...part, demoId: undefined })).status).toBe(200);
+    const r = await post(part);
+    expect(r.status).toBe(200);
+    expect(await post(part).then(response => response.json())).toEqual(await r.json());
+    expect((await getDemo(app, demo.id, "owner")).entries.recording).toBe(1);
+    expect((await post({ ...part, segment: { ...part.segment, index: 2, first: 7 } })).status).toBe(200);
+    expect((await getDemo(app, demo.id, "owner")).entries.recording).toBe(2);
+    await stopDemo(app, "owner", demo.id, "none");
+    expect((await getDemo(app, demo.id, "owner")).entries.recording).toBe(2);
+    expect((await post({ ...part, segment: { ...part.segment, index: 3, first: 13 } })).status).toBe(409);
   });
 
   it("is the owner's only, and takes only images", async () => {

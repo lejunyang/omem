@@ -260,12 +260,17 @@ export function useOmem() {
     return { demo: normalizeDemo(result.demo), conversationId: result.conversationId };
   }
 
-  /** 录制交给 omem：只有本人能上传（本人的令牌）；截图可能有几十张，等久一点。 */
-  async function importRecording(body: ImportRequest): Promise<RecordingImportResponse> {
+  /** 预览和发送用同一个连接与凭据。读截图期间切换账号时，旧请求也不会被转到新地址。 */
+  const recordingDestination = computed(() => {
     const connection = active.value;
-    if (!connection) throw new Error("还没有连接 omem");
-    return requestFor(connection, connections.value)<RecordingImportResponse>("/api/remote/recordings/import", { body, timeoutMs: 180_000 });
-  }
+    const target = endpoint();
+    if (!connection || !target || status.value.state !== "ok" || status.value.me.id !== "owner") return null;
+    const request = requestFor(connection, connections.value);
+    return {
+      key: JSON.stringify([account.value, target.base]),
+      send: (body: ImportRequest) => request<RecordingImportResponse>("/api/remote/recordings/import", { body, timeoutMs: 180_000 })
+    };
+  });
 
   /** 录制可以接着的关注（只有本人看得到）和进行中的事项；读不到就当没有。 */
   async function recordingTargets(): Promise<RecordingTarget[]> {
@@ -362,7 +367,7 @@ export function useOmem() {
     followUp,
     turnStatus,
     demos,
-    importRecording,
+    recordingDestination,
     listPeers,
     loaded,
     login,
