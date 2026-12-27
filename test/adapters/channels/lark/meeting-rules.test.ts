@@ -342,7 +342,7 @@ describe("meetings started in a group", () => {
   const started = (no: string, topic = "小王的视频会议", end: string | null = null) => JSON.stringify({ topic, meet_number: no, start_time: String(Date.now() - 30_000), end_time: end });
   const group = (no: string, extra: Partial<Parameters<typeof groupMeetingStarted>[2]> = {}) => ({ chatId: "oc_team", chatName: "项目 A 群", raw: started(no), senderName: "小王", byOwner: false, ...extra });
   /** The fake bot: `list_by_no` knows (or not) the meeting's id, the join may say it too. */
-  function fakeBot(o: { listed?: string; joinSays?: string }) {
+  function fakeBot(o: { listed?: string; joinSays?: string; summaryOff?: boolean }) {
     const calls: any[] = [];
     const cards: any[] = [];
     setLarkClient(
@@ -350,6 +350,7 @@ describe("meetings started in a group", () => {
         request: async (r: any) => {
           calls.push(r);
           if (r.url.endsWith("/meetings/list_by_no")) return o.listed ? { code: 0, data: { meeting_briefs: [{ id: o.listed, meeting_no: r.params.meeting_no, topic: "t" }] } } : { code: 99991672, msg: "scope missing" };
+          if (r.url.endsWith("/bots/join") && o.summaryOff) return { code: 10022, msg: "AI Summary is off" };
           if (r.url.endsWith("/bots/join")) return { code: 0, data: o.joinSays ? { meeting: { meeting_id: o.joinSays } } : {} };
           if (r.url.endsWith("/bots/events")) return { code: 0, data: { events: [], has_more: false } };
           return { code: 0, data: {} };
@@ -386,6 +387,63 @@ describe("meetings started in a group", () => {
     expect(await all(app.db, "select meeting_id from lark_meetings")).toHaveLength(1);
     // Trying the rules: the group rule sees it, the owner's-meetings rule (no group) does too now that the owner is in.
     expect((await testRule(app, "owner", groups)).matches[0].chat).toContain("项目 A 群");
+  });
+
+  it("轮询发现本人加入群会议后，继续重试入会并更新原来的失败通知", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const { app } = await setup();
+      const state = { summaryOff: true };
+      const bot = fakeBot(state);
+      const no = "123123123";
+      await saveRule(app, { name: "群会议", description: "直接入会", enabled: true, trigger: { event: "meeting", meetingFrom: "both" }, actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true }] });
+      await groupMeetingStarted(app, "main", group(no));
+      const [first] = await listNotifications(app, "owner");
+      expect(first.body).toContain("没有打开 AI 纪要");
+      expect(await one(app.db, "select meeting_id from lark_meetings")).toEqual({ meeting_id: `no:${no}` });
+
+      setMeetingConsumerForTests(() => null);
+      setLarkCliForTests(async (args) => ({ data: args[1] === "+meeting-list-active" ? { meetings: [{ meeting_id: "m-real", meeting_no: no }] } : {} }));
+      await tickMeetings(app);
+      expect(await all(app.db, "select meeting_id, owner_in from lark_meetings")).toEqual([{ meeting_id: "m-real", owner_in: 1 }]);
+      expect(bot.joins()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await rested();
+      expect(bot.joins()).toHaveLength(2);
+      expect(await listNotifications(app, "owner")).toHaveLength(1);
+
+      state.summaryOff = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await rested();
+      expect(bot.joins()).toHaveLength(3);
+      expect(await listNotifications(app, "owner")).toMatchObject([{ replaces: first.id, tone: "done", title: expect.stringContaining("已入会") }]);
+      const row = await one<{ bots: string }>(app.db, "select bots from lark_meetings where meeting_id = 'm-real'");
+      expect(JSON.parse(row!.bots)).toMatchObject([{ bot: "main", ok: true }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("下一场群会议复用会议号时，上一场的定时器不能替它入会", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const { app } = await setup();
+      const state = { summaryOff: true };
+      const bot = fakeBot(state);
+      const no = "456456456";
+      await saveRule(app, { name: "群会议", description: "直接入会", enabled: true, trigger: { event: "meeting", meetingFrom: "group" }, actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
+      await groupMeetingStarted(app, "main", group(no));
+      await ownerJoinedMeeting(app, { id: "m-first", no });
+      await meetingEnded(app, "m-first", "会议结束");
+      // The next meeting starts outside the ten-minute deduplication window, before the old timer runs.
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      await groupMeetingStarted(app, "main", group(no));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await rested();
+      expect(bot.joins()).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("without the id from the number: keyed by the number, asked on a card, and renamed once the bot's join says the id", async () => {

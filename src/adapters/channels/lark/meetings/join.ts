@@ -144,11 +144,15 @@ export function foldPeople(start: Person[], events: NormEvent[]) {
   return [...people.values()];
 }
 
+/** A group meeting keeps its start time when its id changes. The number alone may be used again. */
+const meetingKey = (row: Row) => row.chat_id && row.meeting_no
+  ? `meeting:no:${row.meeting_no}:${row.started_at}` : `meeting:${row.meeting_id}`;
+
 /** The rule event for a meeting as it stands. */
 function eventOf(row: Row): ChannelEvent {
   const people = peopleOf(row);
   return {
-    key: `meeting:${row.meeting_id}`,
+    key: meetingKey(row),
     kind: "meeting",
     at: row.started_at,
     meeting: {
@@ -281,11 +285,11 @@ export async function startListenPlan(app: App, id: string, plan: MeetingPlan): 
   return startPlan(app, row.meeting_id, plan);
 }
 
-/** The notification that said a meeting's bots could not get in (while its retries run in this process). */
-const joinFailures = new Map<string, string>();
+/** Keep the failure card with its retries, even when the meeting id changes. */
+type JoinRetry = { count: number; notificationId?: string };
 
 /** Bring the bots in and start listening, as the plan says. Returns what happened. */
-export async function startPlan(app: App, id: string, plan: MeetingPlan, opts: { retry?: number } = {}): Promise<string> {
+export async function startPlan(app: App, id: string, plan: MeetingPlan, retry?: JoinRetry): Promise<string> {
   const row = (await getRow(app, id))!;
   const joined: Joined[] = [];
   for (const ref of plan.bots) {
@@ -315,22 +319,22 @@ export async function startPlan(app: App, id: string, plan: MeetingPlan, opts: {
   ].filter(Boolean);
   // AI Summary off is often only so far: the owner may turn it on once in. Try again quietly for a while.
   const waiting = !anyIn && failed.length > 0 && failed.every((j) => SUMMARY_OFF.test(j.error ?? ""));
-  if (waiting && (opts.retry ?? 0) < SUMMARY_RETRIES) {
-    const t = setTimeout(() => dbEvent(() => retryJoin(app, id, plan, (opts.retry ?? 0) + 1)), SUMMARY_RETRY_MS);
+  const next: JoinRetry = { count: (retry?.count ?? 0) + 1, notificationId: retry?.notificationId };
+  if (waiting && next.count <= SUMMARY_RETRIES) {
+    const t = setTimeout(() => dbEvent(() => retryJoin(app, row, plan, next)), SUMMARY_RETRY_MS);
     t.unref?.();
   }
   // Each meeting is told on its own: the owner can open AI Summary in this one and the bots come in.
   // The retries of one meeting say nothing more until a bot gets in.
   // The rule can keep this to its run log (notifyJoinFail: false); then nothing is said when a retry gets in either.
   const tell = plan.notifyJoinFail !== false;
-  if (failed.length && !opts.retry && tell) {
+  if (failed.length && !retry && tell) {
     const n = await notifyHost(app, { title: `会议「${row.topic || "无标题"}」：机器人没能入会`, body: `${failed.map((j) => `- ${j.name}：${j.error}`).join("\n")}\n\n${waiting ? `打开 AI 纪要后，${Math.round((SUMMARY_RETRIES * SUMMARY_RETRY_MS) / 60_000)} 分钟内 omem 会自动再拉一次，不用再操作。` : ""}${plan.ruleId === INVITED || plan.contextId ? plan.ruleName : `规则「${plan.ruleName}」`}。`, ...(plan.contextId ? {} : { link: plan.ruleId === INVITED ? "#/rules" : `#/rules?id=${plan.ruleId}` }) });
-    joinFailures.set(id, n.id);
+    next.notificationId = n.id;
   }
-  if (opts.retry && anyIn && tell) {
+  if (retry && anyIn && tell) {
     // It got in after all: this meeting's card that said it could not now says so, instead of a second message.
-    const told = joinFailures.get(id);
-    joinFailures.delete(id);
+    const told = retry.notificationId;
     await notifyHost(app, { title: `会议「${row.topic || "无标题"}」：机器人已入会`, body: `打开 AI 纪要后已经把 ${joined.filter((j) => j.ok).map((j) => j.name).join("、")} 拉进会议。`, link: "#/rules", ...(told ? { replaces: told, tone: "done" as const } : {}) });
   }
   return parts.join("；") || "没有要做的";
@@ -343,11 +347,12 @@ const SUMMARY_RETRY_MS = 60_000;
 const SUMMARY_RETRIES = 30;
 
 /** Again after AI Summary was off, while the meeting goes on and nobody settled it another way. */
-async function retryJoin(app: App, id: string, plan: MeetingPlan, retry: number) {
-  const row = await getRow(app, id);
-  if (!row || !["listening", "joined"].includes(row.status)) return;
+async function retryJoin(app: App, previous: Row, plan: MeetingPlan, retry: JoinRetry) {
+  // Polling can replace no:<number> between attempts. A later meeting may reuse the number.
+  const row = await findRow(app, previous.meeting_id);
+  if (!row || meetingKey(row) !== meetingKey(previous) || row.plan !== previous.plan || !["listening", "joined"].includes(row.status)) return;
   if (json<Joined[]>(row.bots, []).some((b) => b.ok)) return;
-  await startPlan(app, id, plan, { retry }).catch((e) => log(`会议「${row.topic}」（${id}）：再拉机器人失败：${(e as Error).message}`));
+  await startPlan(app, row.meeting_id, plan, retry).catch((e) => log(`会议「${row.topic}」（${row.meeting_id}）：再拉机器人失败：${(e as Error).message}`));
 }
 
 // ---- a bot invited from the meeting itself ----------------------------------------------------------
