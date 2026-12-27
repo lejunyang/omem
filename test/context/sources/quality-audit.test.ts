@@ -13,13 +13,13 @@ import { aiText, aiTextLabel } from "../../../src/kernel/agent/ai/model-names.ts
 import { saveProbe } from "../../../src/loops/improve/probe.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { recordCheck } from "../../../src/context/wiki/verify.ts";
-import { testApp } from "../../helpers.ts";
+import { advanceAndWait, testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { testBackend } from "../../test-database.ts";
 
 type TestApp = Awaited<ReturnType<typeof testApp>>;
 const apps: TestApp[] = [];
-afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
 async function setup() {
   const app = await testApp();
   apps.push(app);
@@ -325,11 +325,13 @@ it.each(["source", "node"] as const)("lets the owner accept or keep a wrong %s l
   expect((await reviewQueue(app, "personal")).levels).toEqual([]);
   expect(await levelOf(app, id, type === "node")).toMatchObject({ level: "focus", by: "owner" });
   // A separate decision exercises acceptance without overriding that owner's choice.
+  if (type === "node") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const next = await doc(app, "accept/b.md");
   if (type === "source") await setAttention(app, [next], "ignore", "agent");
   else await setNodeLevel(app, "personal", "dir:accept", "ignore", "agent");
   const accepted = await levelRecord(app, (await levelCandidates(app))[0]);
   await reviewLevelAudit(app, "personal", accepted, "accept");
+  if (type === "node") await advanceAndWait(3000);
   expect(await levelOf(app, next, type === "node")).toMatchObject({ level: "normal", by: "owner" });
   expect(await one(app.db, `select ${levelSql()} level from sources s where s.id = ?`, next)).toMatchObject({ level: null });
   expect((await reviewQueue(app, "personal")).levels).toEqual([]);
@@ -347,7 +349,8 @@ it("uses bounded source evidence and 15 titles spread over a folder, updating ne
   expect(evidence.split("\n").filter((s) => s.startsWith("- "))).toHaveLength(15);
   expect(evidence).toContain("00.md");
   expect(evidence).toContain("29.md");
-  await doc(app, "spread/new.md");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const added = await doc(app, "spread/new.md");
   await run(app.db, "update sources set uri = 'elsewhere/a.md' where id = ?", ids[0]);
   // Written around upsertSource: the cached tree is told, as every such write in src does.
   await catalogSourceChanged(app, ids[0]);
@@ -358,6 +361,8 @@ it("uses bounded source evidence and 15 titles spread over a folder, updating ne
   const source = (await levelCandidates(app)).find((r) => r.key === ids[1])!;
   expect((await levelEvidence(app, source)).length).toBeLessThan(4500);
   expect(await all(app.db, "select name from sqlite_master where name glob 'source_catalog_*'")).toEqual([]);
+  await advanceAndWait(3000);
+  expect(await levelOf(app, added, true)).toMatchObject({ level: "ignore", inherited: true });
 });
 
 it("shows the writer's and the checker's AI by name on the quality page, and keeps their IDs in the record", async () => {
