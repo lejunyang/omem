@@ -493,3 +493,38 @@ it("列表和正文损坏都保留原范围，也不回显响应中的隐私信�
   expect(await cursor(id)).toBe(start);
   expect((await listWatches(app, "ann"))[0].lastError).not.toContain("private-marker");
 });
+
+it.each([mail, calendar])("%s 详情返回 null、编号不符或结构不全时不能推进进度", async provider => {
+  await account(provider);
+  const { id } = await watch(provider);
+  const gmail = provider === mail;
+  const valid = await detail("invalid", gmail).json() as Record<string, unknown>;
+  const list = () => Response.json({ [gmail ? "threads" : "items"]: [{ id: "invalid", updated }] });
+  let start: string | null = null;
+  for (const body of [null, { ...valid, id: undefined }, { ...valid, id: "wrong" }, { id: "invalid" }]) {
+    route = (_, item) => item ? Response.json(body) : list();
+    expect(await sync(id)).toMatchObject({ failed: 1, saved: 0 });
+    start ??= await cursor(id);
+    expect(await cursor(id)).toBe(start);
+    expect((await listWatches(app, "ann"))[0].lastError).toContain("详情格式");
+  }
+  route = (_, item) => item ? Response.json(valid) : list();
+  expect(await sync(id)).toMatchObject({ failed: 0, saved: 1 });
+});
+
+it.each([mail, calendar])("%s 详情响应流出错时只显示错误类别和 HTTP 状态", async provider => {
+  await account(provider);
+  const { id } = await watch(provider);
+  const key = provider === mail ? "threads" : "items";
+  for (const status of [503, 200, 0]) {
+    route = (_, item) => {
+      if (!item) return Response.json({ [key]: [{ id: "broken", updated }] });
+      if (!status) throw new Error("private-demo-content");
+      return new Response(new ReadableStream({ start(c) { c.error(new Error("private-demo-content")); } }), { status });
+    };
+    expect(await sync(id)).toMatchObject({ failed: 1, saved: 0 });
+    const error = (await listWatches(app, "ann"))[0].lastError;
+    expect(error).not.toContain("private-demo-content");
+    expect(error).toContain(status === 503 ? "503" : "详情");
+  }
+});

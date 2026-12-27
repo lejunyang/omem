@@ -14,16 +14,18 @@ async function call(c: PluginConnection, path: string): Promise<Response> {
 const json = async <T>(c: PluginConnection, path: string) => (await (await call(c, path)).json()) as T;
 
 // 列表和正文可能分两轮读取。条目已被删除时跳过该项，权限和临时故障仍保留进度等待重试。
-async function detail<T>(c: PluginConnection, path: string) {
+async function detail<T extends { id: string }>(c: PluginConnection, path: string, id: string, valid: (item: T) => boolean) {
   if (!inBatch(c)) return json<T>(c, path);
-  const response = await c.fetch(path);
+  const response = await c.fetch(path).catch(() => { throw new Error("Google 读取详情失败"); });
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     if (response.status === 404 || response.status === 410) return null;
     throw new Error(`Google 读取详情失败（HTTP ${response.status}）`);
   }
-  try { return await response.json() as T; }
-  catch { throw new Error("Google 返回的详情格式不正确"); }
+  // 即使返回 200，空响应或另一条记录也不能算作本次采集成功。
+  const item = await response.json().catch(() => null) as T | null;
+  if (item?.id !== id || !valid(item)) throw new Error("Google 返回的详情格式不正确");
+  return item;
 }
 
 type DriveFile = { id: string; name: string; mimeType: string; modifiedTime: string; webViewLink?: string };
@@ -131,7 +133,9 @@ export default function register(api: PluginApi) {
         label: "邮件会话",
         id: "Gmail 会话 id",
         async read(c, id): Promise<PlatformDoc | null> {
-          const t = await detail<{ id: string; messages: Message[] }>(c, `/gmail/v1/users/me/threads/${encodeURIComponent(id.trim())}?format=full`);
+          const t = await detail<{ id: string; messages: Message[] }>(c, `/gmail/v1/users/me/threads/${encodeURIComponent(id.trim())}?format=full`, id.trim(),
+            t => Array.isArray(t.messages) && t.messages.length > 0 && t.messages.every(m =>
+              !!m?.payload && typeof m.payload === "object" && Number.isFinite(new Date(Number(m.internalDate)).getTime())));
           if (!t?.messages?.length) return null;
           const parts = t.messages.map((m) => {
             const p = m.payload;
@@ -164,7 +168,8 @@ export default function register(api: PluginApi) {
         async read(c, id): Promise<PlatformDoc | null> {
           const i = id.lastIndexOf("/");
           const [cal, ev] = i > 0 ? [id.slice(0, i), id.slice(i + 1)] : ["primary", id];
-          const e = await detail<Event>(c, `/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(ev)}`);
+          const e = await detail<Event>(c, `/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(ev)}`, ev,
+            e => e.status === "cancelled" || [e.start, e.end].every(t => Number.isFinite(Date.parse(t?.dateTime ?? t?.date ?? ""))));
           if (!e || e.status === "cancelled") return null;
           const lines = [
             `- 时间：${when(e.start)} – ${when(e.end)}`,
