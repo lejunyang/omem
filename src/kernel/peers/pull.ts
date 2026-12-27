@@ -157,10 +157,12 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
   }
   const backup = `${home}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   mkdirSync(backup, { recursive: true });
+  // Previous texts are local files. The backup needs them beside the database that names them.
+  const replaced = ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos", "source-versions"];
   const moved: string[] = [];
   let replacing = false;
   try {
-    for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos"])
+    for (const name of replaced)
       if (existsSync(join(home, name))) { renameSync(join(home, name), join(backup, name)); moved.push(name); }
     replacing = true;
     cpSync(join(dir, "omem.db"), join(home, "omem.db"));
@@ -170,13 +172,20 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
     mkdirSync(join(home, "files"), { recursive: true });
     if (existsSync(files)) copyDirContents(files, join(home, "files"));
     // Attachments not transferred because this machine had them: from the backup.
-    if (typeof fetched !== "string") for (const name of fetched.reused ?? []) if (existsSync(join(backup, "files", name)) && !existsSync(join(home, "files", name))) cpSync(join(backup, "files", name), join(home, "files", name));
+    if (typeof fetched !== "string") for (const name of fetched.reused ?? []) {
+      const dest = join(home, "files", name);
+      if (existsSync(dest)) continue;
+      const original = join(backup, "files", name);
+      if (!existsSync(original)) throw new Error("本机要复用的附件已不存在，请重新拉取");
+      cpSync(original, dest);
+    }
     if (existsSync(join(dir, "runs"))) cpSync(join(dir, "runs"), join(home, "runs"), { recursive: true });
     const db = openDb(join(home, "omem.db"));
     try {
       await tx(db, async () => {
-        // Older snapshot producers may include quota counters for runs on the other machine.
+        // Older snapshots can carry quota counters or previous-version metadata without its text.
         await run(db, "delete from cloud_tool_usage");
+        await run(db, "delete from source_versions");
         for (const table of deviceTables) {
           await run(db, `delete from ${table}`);
           const cols = await columns(db, table);
@@ -228,7 +237,7 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
       });
     } finally { db.close(); }
   } catch (e) {
-    if (replacing) for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos"]) rmSync(join(home, name), { recursive: true, force: true });
+    if (replacing) for (const name of replaced) rmSync(join(home, name), { recursive: true, force: true });
     for (const name of moved) renameSync(join(backup, name), join(home, name));
     rmSync(backup, { recursive: true, force: true });
     throw e;
@@ -505,7 +514,7 @@ function mergeWikiFiles(app: App, remoteLibrary: string, log: (s: string) => voi
   }
   const merge = git(lib, ["-c", "user.name=omem", "-c", "user.email=omem@localhost", "merge", "-q", "--no-edit", "--allow-unrelated-histories", "-m", "pull: merge remote library", "refs/omem/pulled"]);
   if (!merge.ok) {
-    const unmerged = git(lib, ["diff", "--name-only", "--diff-filter=U"]).stdout.split("\n").filter(Boolean);
+    const unmerged = git(lib, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout.split("\0").filter(Boolean);
     if (!unmerged.length) throw new Error(`知识库合并失败：${merge.stderr.trim().slice(-400)}`);
     for (const path of unmerged) {
       // Keep one side; save the other next to it so nothing is lost.

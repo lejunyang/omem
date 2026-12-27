@@ -12,6 +12,7 @@ import { defaultSchedule, ensureDefaultSchedules, listSchedules, scheduleLabels,
 import { modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import { sceneOf } from "../../src/loops/insights/scenes.ts";
 import { testApp } from "../helpers.ts";
+import { callTool } from "../../src/agents/tools.ts";
 
 declare module "../../src/kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds { "sample-run": true }
@@ -28,6 +29,12 @@ it("模块关着时仍保留角色名和定时数据，运行不能启动，重�
   const queue = async (notBefore?: string) => (await createRun(app, { userId: "owner", kind: "sample-run", title: "校对", notBefore })).id;
   const tick = "sample-daily";
   const enable = () => syncModules({});
+  const directory = async () => {
+    const out = await callTool({ app, userId: "owner", runId: null, actor: "agent", spaceId: "personal", spaces: null,
+      tools: new Set(["list_agents", "run_agent"]) }, "list_agents", {});
+    expect(out.isError, out.text).toBe(false);
+    return out.text;
+  };
   try {
     setModulesForTests([...modules(), {
       id: "sample", label: "校对",
@@ -40,6 +47,7 @@ it("模块关着时仍保留角色名和定时数据，运行不能启动，重�
     expect(upkeepRoles.has(role)).toBe(true);
     expect(loadRole(role, app).tools).toEqual(["search"]);
     customizeRole(app, role);
+    expect((await directory()).split("\n").find(line => line.startsWith("内置角色"))).toContain(role);
     await ensureDefaultSchedules(app);
     expect(scheduleLabels[tick]).toBe("每天校对");
     expect(await triggerSchedule(app, tick)).toBe(true);
@@ -54,6 +62,7 @@ it("模块关着时仍保留角色名和定时数据，运行不能启动，重�
     expect(upkeepRoles.has(role)).toBe(false);
     expect(isBuiltinRole(role)).toBe(true);
     expect(listRoleStates(app).some(r => r.name === role)).toBe(false);
+    expect(await directory()).not.toContain(role);
     expect(() => loadRole(role, app)).toThrow(/模块 sample 已关闭/);
     expect(() => loadRole(role)).toThrow(/模块 sample 已关闭/);
     expect(() => saveAgentSpec(app, { name: role, description: "同名", prompt: "校对" })).toThrow(/内置角色/);

@@ -23,22 +23,29 @@ export async function findingFix(app: App, f: Finding) {
 }
 export async function fixFinding(app: App, itemId: string, finding: string, note: string | undefined, user: string) {
   await assertOwner(app, itemId, user);
-  for (const repo of (await studyScope(app, itemId)).repos) await requirePerm(app, user, "code.delegate", repo.id);
-  const item = await getItem(app, itemId);
-  if (!await canWrite(app, user, item.spaceId)) throw new HttpError(403, "事项空间不可写");
   return queueFindingFix(app, itemId, finding, note);
 }
+
+/** Check both when joining the queue and when the change actually starts. */
+export async function requireFixScope(app: App, itemId: string) {
+  const item = await getItem(app, itemId);
+  if (!await canWrite(app, item.userId, item.spaceId)) throw new HttpError(403, "事项空间不可写");
+  const scope = await studyScope(app, itemId);
+  if (!scope.allowCode) throw new HttpError(409, "先在研究范围里打开可以改代码");
+  if (!scope.repos.length) throw new HttpError(409, "先在研究范围里登记仓库");
+  for (const repo of scope.repos) await requirePerm(app, item.userId, "code.delegate", repo.id);
+  return { item, scope };
+}
+
 /** The owner action and unattended stages share enqueueing, baseline selection and ledger writes. */
 export async function queueFindingFix(app: App, itemId: string, finding: string, note?: string) {
-  const item = await getItem(app, itemId), scope = await studyScope(app, itemId);
-  if (!scope.allowCode) throw new HttpError(409, "先在研究范围里打开可以改代码");
   const f = (await findings(app, itemId)).find((f) => f.id === finding);
   if (!f) throw new HttpError(404, "没有这条发现");
   if (!["new", "confirmed", "later"].includes(f.state)) throw new HttpError(409, "这条发现的状态不能发起修改");
   if (f.fixed_at) throw new HttpError(409, "这条发现已标为改好");
   const previous = f.work_id ? await codeWork(app, f.work_id) : null;
   if (previous && previous.stage.group !== "ended") throw new HttpError(409, "这条发现已有进行中的交办");
-  if (!scope.repos.length) throw new HttpError(409, "先在研究范围里登记仓库");
+  const { item, scope } = await requireFixScope(app, itemId);
   const evidence = await seqMap(json<string[]>(f.trials, []), (id) => trial(app, id));
   const startCommits = evidence.length ? json<Record<string, string>>((await direction(app, evidence[0].direction_id)).baseline, {}) : {};
   const missing = scope.repos.filter((repo) => !startCommits[repo.id]);

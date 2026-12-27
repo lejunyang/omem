@@ -9,7 +9,7 @@ import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts"
 import { sourceText } from "../../../context/sources/store.ts";
 import { gatePaths } from "../../../kernel/agent/commands/command-gate.ts";
 import { questionOf, signalOf, SIGNAL_LABEL } from "../replay.ts";
-import { ownsExample, privateStudyUser, type HistoryRow } from "../study-user.ts";
+import { exampleReader, privateStudyUser, type HistoryRow } from "../study-user.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../replay-view.ts";
 import { toolList } from "../../../agents/tools.ts";
 import { pageAsOf, readPage } from "../../../context/wiki/store.ts";
@@ -442,12 +442,13 @@ export async function defaultSet(app: App, userId: string) {
 }
 
 /** `default`, `all`, `tag:<标签>`, or case ids separated by commas. */
-export async function resolveSet(app: App, spec: string, userId: string): Promise<EvalCase[]> {
+export async function resolveSet(app: App, spec: string | string[], userId: string): Promise<EvalCase[]> {
+  if (Array.isArray(spec)) return seqMap(new Set(spec), (id) => getCase(app, id, userId));
   const s = spec.trim();
   if (!s || s === "default") return defaultSet(app, userId);
   if (s === "all") return (await listCases(app, { userId, status: "all" })).filter((c) => c.status !== "retired").reverse();
   if (s.startsWith("tag:")) return (await defaultSet(app, userId)).filter((c) => c.tags.includes(s.slice(4).trim()));
-  return seqMap(s.split(/[,\s]+/).filter(Boolean), (id) => getCase(app, id, userId));
+  return resolveSet(app, s.split(/[,\s]+/).filter(Boolean), userId);
 }
 
 export type CasePatch = { reference?: string; rubric?: string[]; tags?: string[]; pinned?: boolean; status?: "active" };
@@ -648,8 +649,9 @@ export async function collectNightly(app: App, opts: { now?: Date; max?: number 
   const added: EvalCase[] = [];
   const picked: { runId: string; signal: "negative" | "correction" }[] = [];
   const userId = (await hostAccount(app)).userId;
+  const readable = await exampleReader(app, userId);
   for (const r of rows) {
-    if (!await ownsExample(app, r, userId)) continue;
+    if (!await readable(r)) continue;
     const q = await questionOf(app, r, userId);
     if (!q || !q.answer.trim()) continue;
     const signal = await signalOf(app, q, null);

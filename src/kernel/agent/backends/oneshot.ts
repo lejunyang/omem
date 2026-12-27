@@ -21,6 +21,7 @@ import { replyOf } from "../types.ts";
  * as fallback; null when none answers, and callers fall back to doing nothing.
  */
 export async function askModel(app: App, prompt: string, opts: { task: string; timeoutMs?: number; signal?: AbortSignal; userId: string; memberRouting?: boolean }): Promise<string | null> {
+  if (opts.signal?.aborted) return null;
   const profiles = allProfiles(app.config);
   let base: AgentProfile | undefined;
   try {
@@ -30,9 +31,10 @@ export async function askModel(app: App, prompt: string, opts: { task: string; t
   }
   const chain = base ? [base, ...profiles.filter((p) => p.id !== base!.id)] : profiles;
   const ctrl = new AbortController();
+  const signal = opts.signal ? AbortSignal.any([opts.signal, ctrl.signal]) : ctrl.signal;
+  if (signal.aborted) return null;
   const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 45_000);
   timer.unref();
-  opts.signal?.addEventListener("abort", () => ctrl.abort(), { once: true });
   try {
     const available = await seqFilter(chain, p => backendAvailable(p, app.home, app, opts.userId));
     const eligible = opts.memberRouting ? await seqFlatMap(available, async p => {
@@ -40,7 +42,7 @@ export async function askModel(app: App, prompt: string, opts: { task: string; t
       return plan.kind === "ready" && !await excluded(app, plan.profile) ? [plan.profile] : [];
     }) : await seqFilter(available, async p => !await accountBlocked(app, opts.userId, p));
     for (const candidate of eligible.slice(0, 2)) {
-      if (ctrl.signal.aborted) break;
+      if (signal.aborted) break;
       const send = agentSend(app, "oneoff", opts.task);
       try {
         const profile = opts.memberRouting ? candidate : await accountFor(app, opts.userId, candidate);
@@ -48,8 +50,9 @@ export async function askModel(app: App, prompt: string, opts: { task: string; t
         const isolation = await ownRun(app, profile, cwd, true, undefined, { userId: opts.userId, kind: opts.userId !== "owner" ? null : undefined });
         const access = runAccess(app.config.agents.fullAccess, { owner: opts.userId === "owner", box: isolation.box, allowWrites: false });
         await recordIsolation(app, null, opts.userId, profile);
+        if (signal.aborted) break;
         const r = await send.run(profile, () => runBackend(app, profile, { cwd, userId: opts.userId, ownSandbox: isolation.box, ...access, prompt,
-          ...(modelTask(opts.task)?.replayOf && { relay: { replay: true } }), allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, (a) => dbLater(() => send.event(a))));
+          ...(modelTask(opts.task)?.replayOf && { relay: { replay: true } }), allowWrites: false, modes: ["read-only"], signal }, (a) => dbLater(() => send.event(a))));
         const text = replyOf(r).trim();
         if (text) return text;
       } catch (e) {

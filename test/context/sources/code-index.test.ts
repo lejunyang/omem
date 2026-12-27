@@ -105,6 +105,37 @@ describe("a repository indexed from its baseline", async () => {
     }
   }, 60_000);
 
+  it("基线提交没变，修改排除路径后同步也会移除或恢复文件", async () => {
+    const { local } = remoteRepo({ "docs/guide.md": "指南", "src/main.ts": "export const n = 1;" });
+    const space = "paths";
+    await createSpace(app, { id: space, name: "路径", kind: "repo", rootPath: local });
+    const sync = () => syncDirectoryLocally(app, space, fileParsers(app, space, "owner"));
+    const exclude = async (paths: string[]) => updateSpace(app, space, { settings: { ...(await getSpace(app, space)).settings, exclude: paths } });
+    expect(await sync()).toMatchObject({ created: 2 });
+    const id = (await textOf(space, "docs/guide.md"))!.id;
+    await exclude(["docs/"]);
+    expect(await sync()).toMatchObject({ removed: 1, unchanged: 1 });
+    expect((await textOf(space, "docs/guide.md"))!.deleted_at).toBeTruthy();
+    expect(await sync()).toMatchObject({ removed: 0, unchanged: 0 });
+    // Older indexes did not record their exclusions. Clearing the last one must still revisit the file list.
+    const settings = (await getSpace(app, space)).settings;
+    const { exclude: _, ...oldState } = settings.codeIndexState as Record<string, unknown>;
+    await updateSpace(app, space, { settings: { ...settings, codeIndexState: oldState, exclude: [] } });
+    const refresh = await refreshRepoSpaces(app, { userId: "owner", spaces: [space] });
+    expect(refresh.spaces[0]).toMatchObject({ synced: true });
+    await sql(app.db, "update runs set status = 'done' where kind = 'sync' and space_id = ?", space);
+    expect(await sync()).toMatchObject({ updated: 1, unchanged: 1 });
+    expect(await textOf(space, "docs/guide.md")).toMatchObject({ id, text: "指南", deleted_at: null });
+
+    await updateSpace(app, space, { settings: { ...(await getSpace(app, space)).settings, codeIndex: { mode: "directory" }, exclude: ["docs/*.md"] } });
+    expect(await sync()).toMatchObject({ removed: 1, unchanged: 1 });
+    const queued = async () => (await refreshRepoSpaces(app, { userId: "owner", spaces: [space] })).spaces[0].synced;
+    expect(await queued()).toBe(false);
+    await exclude([]);
+    expect(await queued()).toBe(true);
+    await sql(app.db, "update runs set status = 'done' where kind = 'sync' and space_id = ?", space);
+  });
+
   it("starts on the baseline for a new space with origin, and the working tree does not leak into it", async () => {
     const first = await syncDirectoryLocally(app, "shop", fileParsers(app, "shop", "owner"));
     expect(first.created).toBe(3);

@@ -202,6 +202,7 @@ describe("vector index loading", () => {
       const third = new MemoryIndex({ snapshotDir: dir, snapshotMin: 1000 });
       await third.prepare(app, ["personal"]);
       expect(third.counters).toMatchObject({ snapshotReads: 0, fullLoads: 1 });
+      await third.prepare(app, []);
       await run(app.db, "update kv set value = 'test:model' where key = 'embedding_model'");
       const again = new MemoryIndex({ snapshotDir: dir, snapshotMin: 1000 });
       await again.prepare(app, ["personal"]);
@@ -214,10 +215,14 @@ describe("vector index loading", () => {
       expect(fourth.counters).toMatchObject({ snapshotReads: 0, fullLoads: 1 });
       expect((await fourth.search(app, spread(7000), ["personal"], 1))[0].chunkId).toBe(p[2]);
       // A damaged file is dropped.
+      await fourth.prepare(app, []);
+      expect(fourth.counters.snapshotWrites).toBe(1);
       for (const f of readdirSync(dir)) writeFileSync(join(dir, f), "broken");
       const fifth = new MemoryIndex({ snapshotDir: dir, snapshotMin: 1000 });
       await fifth.prepare(app, ["personal"]);
       expect(fifth.counters.fullLoads).toBe(1);
+      await fifth.prepare(app, []);
+      expect(fifth.counters.snapshotWrites).toBe(1);
     } finally { app.db.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -237,6 +242,8 @@ describe("vector index loading", () => {
       await second.prepare(app, ["personal"]);
       expect(second.counters).toMatchObject({ snapshotReads: 1, fullLoads: 1 });
       expect((await second.search(app, spread(4242), ["personal"], 1))[0].score).toBeCloseTo(1, 2);
+      await second.prepare(app, []);
+      expect(second.counters.snapshotWrites).toBe(1);
     } finally { app.db.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 

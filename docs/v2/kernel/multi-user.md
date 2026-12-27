@@ -1,31 +1,20 @@
 # 多用户、权限与连接器
 
-> 状态：六期都已实现（2026-11-05）。和下文不同的：连接的元数据也放在 `secrets/vault.db`；本人仍用 lark-cli 自己的登录；多维表格在 omem 里只存链接、不存内容，按用户分开存的是正文里带着别的文件内容（电子表格、同步块）的文档；向量按切块的正文和标题完全相同复用，不按块哈希。令牌接口、`user_info`、文档权限接口和 lark-cli 以成员身份调用，都用假凭据对真实飞书核对过返回格式和失败时的处理（失败是 `invalid_grant` 加错误码，坏令牌的 `user_info` 是 HTTP 200 加 `code`，lark-cli 被拒时是 `authentication` / `token_invalid`）；真正的授权登录、增量授权、刷新、lark-cli 以成员身份调用和权限判断的结果还要本人在真实租户上走一遍（../acceptance.md 的第 1、3、6 期）。
+六期功能已于 2026-11-05 实现。每个人用自己的账号登录，按空间和角色使用资料。平台授权保存在连接器里，采集和工具调用时按身份选用。不同的 omem 服务也能按空间查询或同步。
 
-要做四件事：
+飞书接口早期用假凭据核对过返回格式和失败处理。授权登录、增量授权、刷新、以成员身份调用 lark-cli 和实际权限判断仍需在真实租户验收，见[验收记录](../acceptance.md)第 1、3、6 期。
 
-1. 别人用自己的账号登录 omem，先支持飞书；登录后在账号页“已连接的应用”里再连接别的平台。
-2. 授权得到的令牌存下来，成为“连接器”：用来采集材料、给 Agent 调用，插件也能接新的平台。
-3. 本人（owner）用“角色 + 权限”管住每个人能看什么、能改什么、能让 Agent 做什么。
-4. 多个 omem 服务之间按选择共享内容，可以远端查询，也可以定时同步，不产生重复。
+本文早期设计和实现有几处差别。本人沿用 lark-cli 的登录。多维表格只存链接，正文含有电子表格或同步块的文档按用户分开存。切块的正文和标题完全相同才复用向量。
 
 ## 现状
 
-代码里已经有的（`src/core/users.ts`）：
-
-- `users`（owner / member）、`space_members`（reader / editor / owner）、`identities`（渠道 + 外部 id → 用户）、`api_tokens`（按用户发的令牌，设备配对也是一个令牌）。
-- 大部分业务表带 `user_id`：会话、事项、记忆、卡片、运行、通知、插件记录。
-- `accessibleSpaces` / `scopeFor` / `canWrite` 已经用在工具、检索和运行上；成员私聊机器人时会话进他自己的个人空间。
-- HTTP：本机请求不带令牌就当本人；成员令牌只能访问 `MEMBER_ROUTES` 里列出的 6 类接口（`src/app/http/server.ts`）。
-- 以本人身份用飞书的工具都经过 `ownerOnly`（`src/agents/tools.ts`），成员的运行用不了。
-
-还缺的：
-
-- 没有登录。网页靠本机信任，或手贴令牌（存在 localStorage）。
-- 飞书的个人身份只有一份，就是 lark-cli 自己保存的那个登录。`lark-auth.ts` 的 scope 缓存是全局的，只能代表本人。
-- 权限只有 owner / member 两档，成员能用哪些接口是写死的白名单。
-- 设备配对发的是本人令牌，对端拿到全部权限；拉取按“空间 id + URI”对齐材料，两个人各自建的空间对不上。
-- 采集时会沿用“这个聊天已有材料所在的空间”（`captureSpace`，`src/kernel/identity/capture-space.ts`）。第二个人采集同一个单聊，会写进第一个人的个人空间。
+| 要核对什么 | 当前做法 | 入口 |
+| --- | --- | --- |
+| 谁在用 | 网页用登录会话，命令行和 MCP 可用个人令牌。多人登录默认关闭 | `src/kernel/identity/http.ts`、`login/` |
+| 能进哪些空间 | 每人一个个人空间。共享空间按角色开放，业务空间下的仓库也继承上级授权 | `src/core/users.ts`、`src/kernel/identity/permissions.ts` |
+| 能做什么 | 先看全局角色、空间角色和个人设置，再核对当前请求或运行的范围 | `src/kernel/identity/capabilities.ts`、`routes.ts`、`tools.ts` |
+| 用谁的平台账号 | 成员可在账号页连接平台。连接与令牌按账号保存 | `src/kernel/identity/connections/`、`vault.ts` |
+| 对端能看什么 | 本人的设备用配对令牌。另一套 omem 通过服务账号访问指定的共享空间 | `src/kernel/peers/federation.ts` |
 
 ## 先回答“会不会重复”
 
@@ -66,18 +55,20 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 ### 账号和身份分开
 
 - 账号是 omem 自己的 `users.id`，不拿任何平台的 id 当主键。
-- 身份是 `identities` 的一行：（提供方, 租户, 外部 id）→ 用户。一个账号可以有多个身份。
-- 登录方（`auth.providers`）：本人在设置里打开的提供方。每个都能登录，也都能新建账号（新账号先进待批准，见“注册策略”）。
-- 主要登录方（`auth.primary`，可以不设）：设了以后，从别的机器打开网页只能用它登录（飞书还包括机器人登录链接），其他提供方只能在登录后到“账号 → 已连接的应用”里绑定。本人会把飞书设为主要登录方。
+- `identities` 用渠道和外部 ID 找到用户，另存租户和应用 ID。一个账号可以绑定多个身份。
+- 实例主人用 `auth.providers` 选择登录方，用 `auth.signup` 分别设置新用户怎么注册。
+- 设了主要登录方（`auth.primary`）后，通常只能用它登录网页。登录后可以在“账号 → 已连接的应用”里绑定其他平台。单个账号或邀请可以另行允许其他登录方。
   - 设主要登录方之前用别的提供方建的账号，下次用旧方式登录时只拿到一个受限会话，只能做“绑定飞书”这一件事，绑好以后恢复正常。
   - 要绑的飞书身份已经属于另一个账号时直接拒绝，交给本人处理（在成员页把它从那个账号解绑，或停用那个账号）。
-- 不做账号合并，也不按邮箱或名字自动认人。两个账号是不是同一个人，只能靠同时证明控制了两边，猜错就会把别人的数据并进来。主要登录方设好以后，这种情况基本不会出现。
+- 网页登录和鉴权插件没有找到已绑定的身份时，`claimByEmail` 只用登录方核实过的邮箱查预建账号。候选必须已启用、已批准，且还没有绑定这个渠道的登录身份。只匹配到一个就认领，有多个就通知实例主人核对。
+- 新成员的 ID 优先取邮箱前缀，没有邮箱时取名字。用户 ID 或 `personal-<id>` 已占用时，自动生成的 ID 加序号，命令行指定的 ID 则提示更换。
 
 ### 飞书身份
 
-- 身份键用 `union_id` + `tenant_key`。机器人应用、lark-cli 的应用、`lark.bots` 里的其他机器人，看到的是同一个 union_id。
+- 网页登录优先用 `union_id`，缺少时用 `open_id`，另存 `tenant_key`。按邮箱认领时先看企业邮箱，再看联系邮箱。
 - 每个应用里的 open_id 记成这个身份的别名（`identities.kind = 'alias'`，带 `app_id`），`resolveIdentity` 按 open_id 查照样能命中。
 - 第一次用飞书登录的人，如果 open_id 已经在 `identities` 里（存量的 `--lark ou_xxx`），或者等于 `lark.ownerOpenId`，直接认成那个账号，并补上 union_id。
+- 第一次找机器人走 `src/adapters/channels/lark/identity/lark-identity.ts`。它先查邮箱和飞书用户 ID。两者都没匹配到时，只在没填邮箱的可用账号里找同名的人。多人匹配就通知实例主人核对。
 
 ### 登录方式
 
@@ -86,17 +77,15 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | 飞书 OAuth | 网页登录 | 授权码 + PKCE，用机器人应用的 App ID。回调地址 `<webUrl>/api/auth/lark/callback` 要先加进开发者后台的“重定向 URL”。回调是浏览器跳转，飞书服务器不会访问它，局域网地址也能用。 |
 | 机器人登录链接 | 手机上，或者不想走授权页 | 私聊机器人“登录网页”，机器人回一张卡片，链接带一次性码（5 分钟有效、只能用一次、只认发消息的那个 open_id）。身份由飞书推来的事件本身证明，不需要 OAuth。 |
 | 其他平台 OAuth | 没设主要登录方时用来登录和注册，设了以后只用来绑定 | 经连接器完成授权后，服务端拿令牌调这个平台的“我是谁”接口取身份，不信任浏览器传来的身份信息。 |
-| API 令牌 | CLI、设备、外部 Agent | 现有的 `api_tokens`，不变。`omem peer invite` 配对的本人设备拿的是本人令牌，照旧当作本人。成员从自己的电脑用 CLI 和 MCP、鉴权插件（JWT）、按邮箱预建账号见 [remote-clients.md](../app/remote-clients.md)（设计稿）。 |
-| 本机访问 | 运行 omem 的那台机器 | 照旧：本机来的请求不用登录，当作本人。 |
+| API 令牌 | CLI、设备、外部 Agent | `omem login <地址>` 显示十分钟有效的确认码。网页批准后命令行领取一次个人令牌。设备配对使用单独的令牌。见[远程客户端](../app/remote-clients.md) |
+| 本机访问 | 运行 omem 的那台机器 | 未配置访问令牌时，符合本机来源检查的请求可以本人身份进入 |
 
-**本机访问和本人设备保持现状。** 本机来的请求不用登录、当作本人（`trustedLocal`，`src/kernel/http/origin.ts`）；本人设备的配对令牌也当作本人。登录只给从别的机器打开网页的人用。
-
-只补一处：打开多人登录（`auth.enabled`）后，经反向代理进来的请求不算本机。在同一台机器上放 nginx 或 Caddy 对外提供登录时，代理转进来的请求来源 IP 是 127.0.0.1；如果代理还把 Host 换成了上游地址（nginx 不配 `proxy_set_header Host` 时就是这样），外面的人不登录就成了本人。规则：带 `X-Forwarded-For`、`Forwarded`、`X-Real-IP` 任意一个的请求不走本机信任；`omem peer open` 的转发只加 `X-Forwarded-Host`，不受影响。部署说明里写明代理要传 `Host` 或 `X-Forwarded-For`。
+打开多人登录后，`trustedLocal` 排除带 `X-Forwarded-For`、`Forwarded` 或 `X-Real-IP` 的请求。反向代理要保留原来的 Host 或传递客户端地址。本人设备经 `omem peer open` 转发时使用配对令牌。
 
 ### 会话
 
 - 登录后下发 `omem_sid` cookie：HttpOnly、SameSite=Lax，https 下加 Secure。服务端只存哈希（`auth_sessions`：用户、创建 / 最近使用 / 过期时间、IP、UA、登录方式）。
-- 30 天滑动过期。每个人在设置里能看到自己登录过的设备并逐个退出；本人可以踢掉任何人的会话；停用用户时他的会话全部失效。
+- 服务端会话按 `auth.sessionDays` 续期，默认 30 天。每个人能从账号页逐个退出登录设备。实例主人可以让一位成员的所有浏览器退出，停用成员也会清除这些会话。命令行令牌单独撤销。
 - 非 GET 请求再查一次 Origin（沿用 `src/kernel/http/origin.ts` 的同源判断），防 CSRF。
 - 从别的机器登录的网页不再把令牌存进 localStorage，粘贴令牌的入口留给旧用法。事件流、图片、下载会自动带上 cookie，不再需要 `?token=`。
 
@@ -106,11 +95,11 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 - `approve`：第一次登录的人进入“待批准”，本人在成员页批准并选角色，批准时通过机器人通知他。批准之前他只能看到“等待批准”。
 - `closed`：只有本人建过或邀请过的人能登录。
-- `open`：直接以默认角色（viewer）进入。
+- `open` 让新用户直接以成员（`member`）身份进入。
 
 飞书企业自建应用只有本企业、并且在应用“可用范围”里的人能授权，企业外的人用不了飞书登录。主要登录方是飞书时，要给企业外的人用，本人可以在他的账号上打开“允许用其他登录方”（`users.settings.loginAny`，只对这一个账号生效），或者直接给他一个 API 令牌。
 
-邀请：本人在成员页生成邀请链接（只能用一次，可以预设角色和空间，7 天有效），对方用主要登录方登录（没设主要登录方时用任一登录方；邀请上勾了“允许用其他登录方”时也可以）就建好账号，不用再批准。
+邀请链接默认有效期为 7 天，只供新用户使用一次，可以预设角色和空间。设了主要登录方时，受邀人要用它登录，除非邀请上勾了“允许用其他登录方”。通过邀请注册不用再批准。
 
 ### 绑定
 
@@ -121,7 +110,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 3. X 已经属于当前账号：只更新令牌。
 4. X 属于另一个账号：拒绝，提示“这个账号已经对应另一个 omem 账号，请联系本人”。本人在成员页能看到每个身份绑在谁身上，可以解绑。
 
-解绑主要登录方的身份要本人操作；解绑以后这个账号就只剩受限会话（只能重新绑定）。
+成员要解绑主要登录方的身份，需联系实例主人。已登录的浏览器会话可在成员页单独清除。
 
 ## 二、角色与权限
 
@@ -134,7 +123,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 - 本人（owner）有全部实例管理权限，不能改角色、不能删、不能停用，系统里至少有一个 owner。
 - 个人空间只属于空间主人。给其他人分配这个空间的角色会被拒绝，邀请也不能指定个人空间。要让成员共同读写，请把内容放在共享空间后授予用户、贡献者或编辑者角色。
 - `@*` 不包括别人的个人空间。实例主人默认能看成员的个人空间，可以在「设置 → 成员 → 个人空间」关掉。成员在「我的账号」能看到当前状态。
-- 只做授予，不做“禁止”型权限，判断规则保持简单。
+- 逐项能力可以按人或按空间允许、拒绝。空间能力只在成员能读的空间里生效。全局和空间两处只要有一处明确拒绝，这项能力就不能用。
 - Wiki 不做页级权限，要分开看的内容就分到不同空间。
 
 ### 权限清单
@@ -143,15 +132,16 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 | 权限 | 说明 | 默认给 |
 | --- | --- | --- |
-| `users.manage` | 用户、角色、邀请、批准、身份解绑 | owner |
+| `users.manage` | 兼容旧角色的成员管理权，可读改动记录。修改角色定义、管理他人的登录身份和会话仅限实例主人 | owner |
 | `settings.manage` | 渠道、AI 后端、系统设置 | owner |
 | `agents.manage` | Agent 档案、技能、规则、定时任务（这些全库共用） | owner、admin |
 | `spaces.create` | 新建空间（建的人是这个空间的 manager） | admin、member |
 | `runs.read.all` | 管所有人的运行：看（含不属于任何空间的）、停止、重试、删产物 | owner、admin |
 | `code.delegate` | 在所有能进的空间交办编码和评审（在宿主机上跑命令），把本机目录或仓库关联到空间 | owner |
-| `desktop.control` | 操作桌面（aad） | owner |
-| `connector.use:<provider>` | 能连接哪个平台 | member 及以上：lark |
-| `share.external` | 生成对外分享链接 | member 及以上 |
+| `desktop.control` | 录制自己的远程浏览器操作。桌面仅限实例主人 | owner |
+| `connector.use` | 用自己的账号连接第三方平台 | owner、admin、member |
+| `share.external` | 生成对外分享链接 | owner、admin、member |
+| `tools.external` | 用自己的客户端调用 CLI / MCP 工具，仍按账号核对工具和空间 | 所有内置全局角色 |
 
 成员的运行沿用本人的候选、适用说明和总体偏好，也可按个人设置指定默认后端、模型或写选型偏好。允许借用时，本人额度充足用本人登录，额度紧张用成员自己的登录。缺登录时，飞书机器人发官方授权卡片，授权完成后原运行继续。Linux 上用 bubblewrap 隔离成员自己的账号。逐后端账号策略与完整流程见 [agent-accounts.md](agent-accounts.md)。全局的 `code.delegate` 和 `desktop.control` 默认只给本人，原因是它们在宿主机上动手，与额度无关。以后要按后端限制时，再加 `agent.backend:<id>`。
 
@@ -173,13 +163,15 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 内置角色
 
-全局角色：
+| 全局角色 | 默认范围 |
+| --- | --- |
+| `owner` 主人 | 管理实例，成员个人空间的可见性由 `members.ownerSeesPersonal` 控制 |
+| `admin` 管理员 | 管理共享空间、普通成员、Agent 和规则。没有全局交办编码、设备或系统管理权 |
+| `member` 成员 | 新建空间、连接平台和生成分享链接 |
+| `viewer` 访客 | 可以提问，空间角色仍能授予写入权限。例如授予贡献者后能在对应空间写记忆 |
+| `observer` 网页只读观察者 | 默认可以看获准空间的工作进展和提问，不继承普通空间角色的写入权限 |
 
-- owner：全部。
-- admin：所有空间的 manager，加上 `agents.manage`、`spaces.create`、`runs.read.all`；没有 `settings.manage`、`code.delegate`、`desktop.control`，也不能改 owner。
-- member：`spaces.create`、`connector.use:lark`、`share.external`。
-- viewer：只能读被加入的空间，可以提问，不能写。
-- pending：待批准，什么权限都没有。
+`pending` 是等待批准的账号状态。批准前不能使用业务接口。
 
 空间角色：
 
@@ -473,16 +465,17 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 运行记录
 
-- 自己的运行总能看。
-- 别人的运行，要在这条运行能读的**每个**空间里都有 `runs.view`（或者有 `runs.read.all`）才能看全文，否则只能看到标题、状态、耗时和用量。运行的事件里可能有它读过的任何空间的内容，只核对运行所在的那一个空间不够。运行建立时把 `scopeFor` 的结果记进 `runs.scope`，判断用它。
-- peer-agent、规则、定时任务产生的运行，归建立规则或任务的那个人。
+- 运行可能引用它读过的任何空间。`runAudience` 和 `runPredicate` 会对照当前权限检查运行所在空间和 `runs.scope` 中的每个空间。
+- 自己的运行也要核对当前范围。查看别人的运行需要所有相关空间的 `runs.view`，管理运行的全局权限仍受个人空间设置限制。撤权后列表、详情和后续事件都按新范围过滤。
 
 ### 在哪里检查
 
-1. **HTTP 路由声明权限。** 每个路由带 `config: { perm, space? }`（space 是从参数或 body 里取空间的函数），由一个 preHandler 统一判断，`MEMBER_ROUTES` 删掉。`test/kernel/identity/permissions.test.ts` 遍历全部 `/api/` 路由，要求每个都声明了权限；分享链接、登录回调这类公开路由显式标 `public`。网页版 VS Code（`/ide`）只给本人。
-2. **工具声明权限。** 按 `TOOL_GROUPS` 给每组一个默认权限（`read` → `space.read`，`curate` → `memory.write` / `wiki.write`，编码交办 → `code.delegate`……），个别工具再覆盖。`scopeFor(app, userId, requested, perm)` 加一个参数，返回用户有这项权限的空间。建立运行的工具清单时就去掉用户没有权限的工具，不要等调用时才报错，免得 Agent 反复尝试。内置插件带来的工具（connect、各平台包；`src/kernel/identity/tools.ts` 的 `setPluginToolCapabilities`，加载时登记、卸载时去掉）按调用者自己算：只读的要“提问”（`ask.send`），会写入的要在本次运行的空间里有“改材料”（`sources.edit`），保存时宿主照旧按空间再核对。数据目录里装的插件是本人为自己信任的代码，在 omem 进程里运行时能做 omem 能做的一切，它的工具只给本人；平台对象的动作（`object-actions` 组）也只给本人。既不在覆盖表、也不是插件工具、也不在任何分组里的工具只给本人。
+1. **HTTP 路由**由 `src/kernel/identity/routes.ts` 及其子文件登记，`checkRoute` 统一核对。公开分享和登录回调单独处理。`test/kernel/identity/permissions.test.ts` 核对路由登记和实际访问结果。
+2. **工具清单和调用**都经过权限检查。`src/kernel/identity/tools.ts` 按工具、插件声明和分组查权限。`scopeFor(app, userId, requested)` 取请求范围与用户可读空间的交集，可写范围另算。
+   - 内置平台工具按调用者身份工作。没有另行声明时，读取需要 `ask.send`，写入需要本次可写空间的 `sources.edit`。保存时宿主再核对目标空间。
+   - 未登记的工具、数据目录里的私有插件工具和 `object-actions` 组的动作默认只给本人。
 3. **以谁的身份调用外部平台。** 成员有 `connector.use` 权限时可用 `lark_read` 和文档的读取、新建、编辑、移动、复制工具。调用由 `asLarkUser` 绑定到发起成员自己的飞书连接。缺连接或缺授权时给他授权链接，关掉功能时提示他重新打开。共享文档按该成员的批准执行。本人的运行沿用本机 lark-cli 登录。`lark_write`、`lark_invite`、目录长期授权和文档工具的机器人身份仅供本人的运行。
-4. **后台任务。** 规则、定时任务、做梦、复盘都带 `user_id`，按建立者的权限运行；本人建的照旧能用全部空间。
+4. **后台任务**记录发起人、为谁做和实际使用的身份，按运行范围核对。见[运行身份](../restructure/identity.md)。
 5. **审计。** 角色、空间成员、身份绑定、连接、共享的变化写进 `audit_events`（谁、什么时候、改了什么），在设置 → 成员里能看到。
 
 ### 界面
@@ -736,12 +729,12 @@ omem peer invite --for 小王的服务 --share project-a:query --share handbook:
 
 | 表 | 变化 |
 | --- | --- |
-| `users` | 加 `kind`（person / service）、`status`（active / pending / disabled）、`email`、`avatar`；`role` 改为引用 `roles.id` |
-| `roles` | 新表：id、名字、层级（global / space）、权限列表、是否内置 |
+| `users` | `kind` 区分个人与服务账号，`status` 为 active 或 pending，停用时间记在 `disabled_at`。另存全局角色 ID、邮箱和头像 |
+| `roles` | 自定义角色的名字、作用范围和权限列表。内置角色由 `BUILTIN_ROLES` 提供 |
 | `space_members` | `role` 改为空间角色 id（reader / contributor / editor / manager），owner 迁成 manager |
 | `identities` | 加 `tenant`、`kind`（login / alias）、`app_id`、`display`、`verified_at`；`channel` 列沿用为提供方 |
 | `auth_sessions`、`auth_states`、`invites` | 新表 |
-| `connections` | 新表，只有元数据；令牌在 `secrets/vault.db` |
+| `connections` | 连接元数据和令牌都保存在 `secrets/vault.db` |
 | `sources` | 加 `origin_key`（建索引）、`visibility`（`memories`、`pages`、`items` 有同名列，见“仅私下”）；新表 `source_viewers(source_id, user_id, evidence, at)` |
 | `lark_messages` | `source_id` / `line` 挪到 `lark_message_lines`，旧列保留一段时间做兼容读取 |
 | `lark_cursors` | 加 `capturer` |
@@ -757,7 +750,7 @@ omem peer invite --for 小王的服务 --share project-a:query --share handbook:
 每一期单独可用，按顺序做：
 
 1. **登录与会话**：`auth_sessions`；登录方与主要登录方（`auth.providers` / `auth.primary`，受限会话只能绑定主要登录方）；飞书 OAuth 登录（只要基本信息）；机器人登录链接；邀请与待批准；经反向代理的请求不走本机信任；网页登录页和“设置 → 账号”。`identities` 升级（union_id、别名），存量用户和本人自动认领。本机访问和本人设备的配对令牌不变。
-2. **角色与权限**：`roles` 和权限清单；路由声明权限并加测试；工具按权限裁剪；`scopeFor` 带权限参数；运行 `scope` 与可见性；成员与角色页；审计。删掉 `MEMBER_ROUTES`。
+2. **角色与权限**引入角色和逐路由权限检查。工具按用户权限和空间范围裁剪，运行的可见范围记在 `scope`，成员页提供管理和审计入口。
 3. **连接器与飞书多用户**：vault；`AuthBroker` 的内置实现；飞书提供方与功能开关；lark-cli 按用户注入令牌；`asRunUser` 代替 `ownerOnly`；按用户采集（修正 `captureSpace`、`capturer`、`lark_message_lines`、`origin_key`、`source_viewers`）。
 4. **插件连接器**：清单里的 `connectors`、`api.connector`、`ctx.connection`。Nango broker 先不做。
 5. **多服务连接**：服务账号与共享授权；远端查询与引用时落地；变更日志与订阅；按 origin_key 去重。
@@ -765,14 +758,14 @@ omem peer invite --for 小王的服务 --share project-a:query --share handbook:
 
 ## 七、已定（2026-11-05）
 
-1. 任何打开的登录方都能新建账号；可以设一个主要登录方，设了以后只能用它登录，其他提供方只用来绑定。本人用飞书作为主要登录方。
-2. 新账号进入待批准。
+1. 登录方式由实例主人选择。可以指定主要登录方，给个别账号或邀请单独放开。
+2. 新账号默认等待批准，按登录方分别设置，见[注册策略](#注册策略)。
 3. 空间里的飞书文档默认对空间成员可见；“按来源权限过滤”是空间的可选设置。
-4. AI 后端和额度暂时不限制；交办编码和操作桌面只给本人。成员用自己的 AI 账号见 [agent-accounts.md](agent-accounts.md)。
+4. 桌面仅限本人。交办编码可以[按空间授权](#交办编码按空间给)。成员使用自己的 AI 账号见 [agent-accounts.md](agent-accounts.md)。
 5. 不部署 Nango（免费自托管只能用 Docker Compose，还要 Postgres、Redis 和五个服务），只留 broker 接口。
 6. `members.ownerSeesPersonal` 默认开，只有本人能改。关闭时即使有 `runs.read.all`，也看不到涉及其他人个人空间的运行。见[个人空间的验收范围](../restructure/identity.md#6-谁能看成员的个人空间)。
 7. 不做账号合并。绑定时身份已属于另一个账号就拒绝，交给本人解绑。
-8. 本机访问不用登录、当作本人；`omem peer invite` 配对的本人设备当作本人。都保持现状，只加“经反向代理的请求不算本机”这一条。
+8. 未配置访问令牌时，本机请求按来源判定。`omem peer invite` 配对的本人设备使用本人的令牌。
 
 ## 八、需要实测
 

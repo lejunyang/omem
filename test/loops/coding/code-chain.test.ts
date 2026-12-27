@@ -3,6 +3,7 @@ import { codeChainFor, codeChainRounds, finishCodeAssistantTurn, followOwner, qu
 import { answerAsk, createAsk, getAsk, listAsks, waitForAnswer } from "../../../src/kernel/asks/asks.ts";
 import { codeQuestionAnswers } from "../../../src/loops/coding/code-questions.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { retryRun } from "../../../src/kernel/agent/run/retry.ts";
 import { createRun, getRun, listRuns, runUser, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { pendingView } from "../../../src/context/items/pending.ts";
@@ -28,6 +29,37 @@ async function fixture() {
 }
 
 describe("delegated coding chains", () => {
+  it.each([
+    { fromBranches: { api: "feature/refund" }, branchNames: { web: "fix/refund" } },
+    { branches: { api: { branch: "feature/refund" }, web: { branch: "fix/refund" } }, fetch: false, othersWork: true },
+  ])("uses the original checkout targets on retry after checkout", async targets => {
+    const { app, code } = await fixture();
+    await run(app.db, "update runs set status='failed', input=? where id=?", JSON.stringify({ task: "退款", repos: ["web", "api"], ...targets }), code.id);
+    await codeChainFor(app, await getRun(app, code.id));
+    await setRunOutput(app, code.id, { worktrees: ["web", "api"].map(space => ({ space, path: "work/" + space, branch: "fix/refund", base: "h" })) });
+    expect((await retryRun(app, code.id)).input).toMatchObject({ continueFrom: code.id, ...targets });
+  });
+
+  it("reopens a failed first checkout without carrying over failure notices or duplicating a live round", async () => {
+    const { app, code, ask } = await fixture();
+    const chain = (await codeChainFor(app, code))!;
+    await run(app.db, "update runs set status='cancelled' where id=?", code.id);
+    await setRunOutput(app, code.id, { checkoutPending: true, stoppedByOwner: "暂停" });
+    await trySettleCodeChain(app, code.id);
+    expect((await getRun(app, code.id)).output.codeResultMessageId).toBeTruthy();
+    const review = await createRun(app, { userId: "owner", kind: "review", title: "确认", input: { codeRunId: code.id } });
+    await expect(retryRun(app, code.id)).rejects.toMatchObject({ status: 409 });
+    await run(app.db, "update runs set status='cancelled' where id=?", review.id);
+    const again = await retryRun(app, code.id);
+    expect(again).toMatchObject({ id: code.id, status: "queued", output: { codeChain: chain } });
+    expect(again.output.stoppedByOwner).toBeUndefined();
+    expect(again.output.codeResultMessageId).toBeUndefined();
+    expect((await getRun(app, ask.id)).output.codeChain).toEqual(chain);
+    await run(app.db, "update runs set status='failed' where id=?", code.id);
+    await createRun(app, { userId: "owner", kind: "code", title: "继续", input: { continueFrom: code.id } });
+    await expect(retryRun(app, code.id)).rejects.toMatchObject({ status: 409 });
+  });
+
   it("builds the first round from the parent ask and remembers the lark topic", async () => {
     const { app, ask, code } = await fixture();
     const chain = (await codeChainFor(app, await getRun(app, code.id)))!;

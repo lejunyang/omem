@@ -74,12 +74,12 @@ export async function resolveBaseline(app: App, who: Caller, raw: string): Promi
     const key = `figma:${ref.file}:${ref.node}`;
     return { probe, key, pairsKey: key, probeId: id, label: `Figma 节点 ${ref.node}（${ref.file}）` };
   }
-  const { readProto } = await import("./protos/index.ts");
-  const p = await readProto(app, who.userId, ref.id);
+  const { readProtoHead, versionOf } = await import("./protos/index.ts");
+  const p = await readProtoHead(app, who.userId, ref.id);
   if (!who.canRead(p.repoSpaceId) && !who.canRead(p.spaceId)) throw new HttpError(404, `没有这个原型：${ref.id}`);
   const seq = ref.version ?? p.confirmedVersion;
   if (!seq) throw new HttpError(409, `原型 ${p.id} 还没有确认过版本：写明版本号（proto:${p.id}:<版本>:<场景>），或先确认一版`);
-  const v = p.versions.find((x) => x.seq === seq);
+  const v = await versionOf(app, p.id, seq);
   if (!v) throw new HttpError(404, `原型 ${p.id} 没有第 ${seq} 版`);
   const names = v.scenes.map((s) => s.name);
   if (!ref.scene) throw new HttpError(400, `要写场景：proto:${p.id}:${seq}:<场景>，第 ${seq} 版的场景有 ${names.join("、") || "（没有）"}`);
@@ -261,7 +261,7 @@ export async function compareAndRecord(app: App, c: CompareInput): Promise<Compa
     throw new HttpError(400, `没法对照：${(e as Error).message}`);
   }
   if (!c.spec) notes.push("这个空间没有设计规范：按默认容差比，组件的样式覆盖都不算预期内");
-  const findings = await carryStatus(app, c.target, "compare", result.findings);
+  const findings = await carryStatus(app, c.spaceId, c.target, "compare", result.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(result.more).reduce((n, x) => n + x, 0);
   const head = compareText(result, { perRule: 0 }).split("\n")[0];

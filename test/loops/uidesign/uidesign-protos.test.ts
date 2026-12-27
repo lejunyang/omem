@@ -46,6 +46,7 @@ const saidBy = async (runId: string) => {
 };
 
 const app = await testApp();
+const promptLog = join(app.home, "prototype-prompts.jsonl");
 let server: Awaited<ReturnType<typeof startServer>>;
 let repoDir = "";
 const captured: string[] = [];
@@ -55,7 +56,7 @@ const lintSpec = JSON.parse(readFileSync(join(import.meta.dirname, "../../fixtur
 beforeAll(async () => {
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
-    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign-proto" } })];
+    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign-proto", FAKE_PROMPT_LOG: promptLog } })];
   app.config.notify.quietStart = 0;
   app.config.notify.quietEnd = 0;
   app.config.preview = { ...app.config.preview, port: await freePort() };
@@ -180,6 +181,8 @@ describe("仓库里的原型", () => {
     const said2 = await saidBy(next.runId);
     expect(said2.resumed).toBe(true);
     expect(said2.session).toBe(session);
+    expect(readFileSync(promptLog, "utf8")).toContain("最后一版存下后、确认前");
+    expect(next.proto.runId).toBe(next.runId);
     expect(said2.results.map((r) => r.isError)).toEqual([false, false]);
     p = await getProto(app, proto.id);
     expect(p).toMatchObject({ status: "review", version: 2, holderRunId: runId, handoff: { version: 2, deviations: ["失败提示用 Alert 不用 Toast：停留时间要更长"] } });

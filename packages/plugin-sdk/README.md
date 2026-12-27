@@ -106,7 +106,7 @@ const object: PluginObject = {
 
 完整的链接匹配、读取及字段例子在 `plugins/github/server.ts`。宿主全名为 `<插件 id>:<kind>`；kind 用小写字母开头，后接小写字母、数字或短横线。statuses 非空，final 必须是已声明状态；poll 默认 15 分钟，最短 1 分钟，宿主每 5 分钟看一次哪些到期。对象只有事项关联且事项未结束、对象未到终态时才轮询，用事项主人的登录（团队订阅带来的，用订阅上写明的那个人的），按插件既有的进程内或隔离方式执行。插件停用或卸载后保留最后状态并标记来源已停用，不再轮询。
 
-`ctx.emit({ kind: "received", keys: { object: "example/shop#7" }, payload: { note: "状态已读取" } })` 记录 `plugin.<插件 id>.received`，keys 与 payload 序列化后各不超过 4000 字符；本步只记录，不触发规则或流程。对象状态变化由宿主另记 `object.<全名>.<状态>` 并推进关联事项。不提供写平台对象的动作或按钮；界面插槽见下一节。
+`await ctx.emit({ kind: "received", keys: { object: "example/shop#7" }, payload: { note: "状态已读取" } })` 记录 `plugin.<插件 id>.received`，并发出可触发规则的 `plugin.signal` 事件。`keys` 与 `payload` 序列化后各不超过 4000 字符。对象状态变化由宿主另记 `object.<全名>.<状态>` 并推进关联事项。给对象加按钮见[动作](#动作)。
 
 `read` 可以多交 `revision`（你自己定的变化标记，比如头提交加评论数）和 `note`（这次变了什么）：状态没变而修订变了，宿主记 `object.<全名>.updated`，流程可以写 `done: { object, status: "updated" }`，规则的对象触发可选“有更新”。`updated` 是保留字，不能当状态名。
 

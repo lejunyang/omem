@@ -21,6 +21,7 @@ omem 是本人的个人记忆与助理系统：文档、代码、聊天、笔记
 omem tool                                   # 列出能用的工具
 omem tool help remember                     # 一个工具的说明和参数
 omem tool help memory                       # 一类工具的做法（同 references/memory.md）
+omem tool help group:wake                   # 查唤醒和规则这一组，查唤醒工具的参数用 help wake
 omem tool search query="退款 幂等" space=project-a
 omem tool remember '{"kind":"fact","content":"…","source_refs":["src:…#L3-L5"]}'
 omem tool upsert_item -f item.json          # 参数多或在 Windows 上时用文件（- 为标准输入）
@@ -61,7 +62,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 
 常用的工具直接作为 MCP 工具列出（检索、读材料、记忆、事项、问本人、发飞书消息等）。其余的不单独列出，避免占上下文：
 
-- `omem_help(topic)`：`topic` 填工具名看完整说明和参数，填分组 id 看这一类的做法，填节名（说明里写作 `omem_help("节名")`）只看那一节，不填列出全部能用的工具。
+- `omem_help(topic)`：`topic` 填工具名看完整说明和参数，填分组 id 看这一类的做法。分组与工具同名时，写 `group:wake` 查分组。填节名（说明里写作 `omem_help("节名")`）只看那一节，不填列出全部能用的工具。
 - `omem_call(tool, args)`：调用没有单独列出的工具，权限和直接调用一样。它的说明里列着本次能用的工具名。
 
 不确定参数时先 `omem_help`，不要猜。

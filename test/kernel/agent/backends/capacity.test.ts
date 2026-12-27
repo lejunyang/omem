@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import * as quota from "../../../../src/kernel/agent/accounts/quota.ts";
+import { describe, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import type { AgentProfile } from "../../../../src/core/config.ts";
 import { acquire, backendUsedOf, disabledReason, excluded, excludedReason, hasRoom, holdForRun, limitOf, loadReport, releaseRun, sourceOf, usedOf } from "../../../../src/kernel/agent/backends/capacity.ts";
@@ -8,6 +9,23 @@ const fakeApp = (perModel: number, limits: { profile: string; model?: string; ma
 const p = (id: string, model?: string, source?: string): AgentProfile => ({ id, transport: "acp", command: id, args: [], env: {}, idleTimeoutMs: 1000, model, source });
 
 describe("model capacity", () => {
+  it("keeps a candidate when its load changes while the alternatives are ranked", async () => {
+    const app = fakeApp(1);
+    const options = [p("first", "m1"), p("second", "m2")];
+    holdForRun(app, options[1], "busy");
+    // The first reading puts m1 last. Reading it again for each rank used to drop it entirely.
+    const load = vi.spyOn(quota, "loadAvoid").mockResolvedValueOnce("负载高").mockResolvedValue(null);
+    try {
+      const slot = await acquire(app, options, { runId: null, waitUntil: Date.now() });
+      slot.release();
+      expect(slot.index).toBe(0);
+      expect(load.mock.calls.map(([, profile]) => profile.id)).toEqual(["first", "second"]);
+    } finally {
+      load.mockRestore();
+      releaseRun("busy");
+    }
+  });
+
   it("waits for a slot on a full model and takes it when one is released", async () => {
     const app = fakeApp(1);
     const a = await acquire(app, [p("codex", "m1")], { runId: "r1" });

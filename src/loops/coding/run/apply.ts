@@ -3,18 +3,21 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, dbStart } from "../../../core/db.ts";
+import { all, dbStart, run, withinTx } from "../../../core/db.ts";
 import { git, gitAsync, resolveRef } from "../../../core/git.ts";
 import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
 import { lapseWorkAsks } from "../../../kernel/asks/ask-expiry.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { dropWorktreeSpace, worktreeSpacesOf } from "../branch/worktree-index.ts";
 import { leasedTo, releaseWorkspace, workDirOf } from "../branch/workspaces.ts";
+import { reviewingRounds } from "../branch/worktrees.ts";
+import { roundsOf } from "../tasks/code-works.ts";
 import { checkedOutAt, confirmBranchRun, isBranchWork, releaseBranchRun, releaseBranchRunAsync } from "../branch/code-branch.ts";
+import { latestRound } from "../code-steer.ts";
 import { type CodeInput, isBranchReview } from "./request.ts";
-import { worktreesOf, patchFiles } from "./worktrees.ts";
+import { worktreesOf, patchFiles, type RepoResult } from "./worktrees.ts";
 import { workRoundIds } from "./sync.ts";
 
 function branchFromRef(ref: string): string | null {
@@ -34,9 +37,13 @@ async function applyTargets(app: App, runId: string): Promise<ApplyTarget[]> {
   if (isBranchReview(r)) throw new HttpError(400, "分支评审只给评审意见，没有可应用的改动；要改，基于该分支交办编码（from_branch）");
   if (r.output.appliedAt || first.output.appliedAt) throw new HttpError(409, "这次交办已经应用过");
   if (r.output.discardedAt || first.output.discardedAt) throw new HttpError(409, "这次交办已经丢弃");
+  // Applying a historical patch would also release the workspace holding the newer changes.
+  if ((await latestRound(app, runId)).id !== runId) throw new HttpError(409, "这次交办已经续轮，请核对最新一轮的改动后再应用");
   if ((first.output.syncPending as unknown[] | undefined)?.length) throw new HttpError(409, "还有没处理完的 Git 冲突，先在提醒卡片里继续或放弃这次同步");
   const wts = await worktreesOf(app, first.id);
   const withPatch = (await patchFiles(app, runId)).filter(p => readFileSync(p.file, "utf8").trim());
+  const missing = ((r.output.repos ?? []) as RepoResult[]).find(repo => repo.diffBytes > 0 && !withPatch.some(p => p.space === repo.space));
+  if (missing) throw new HttpError(409, `${missing.space} 缺少本轮补丁，无法应用。编码工作区已保留`);
   // A space with only sync commits (a merge, a pull) is applied too, by fast-forward.
   const all = [...withPatch, ...wts.filter(w => w.syncHead && !withPatch.some(p => p.space === w.space)).map(w => ({ space: w.space, file: "" }))];
   const targets = await seqMap(all, async (p): Promise<ApplyTarget> => {
@@ -140,9 +147,8 @@ export async function codeApplyTargets(app: App, runId: string): Promise<Applied
 }
 
 /** Remove the run's worktrees and branches, and the temporary index of what they changed. */
-async function* worktreeRemoval(app: App, runId: string, opts: { applied?: boolean } = {}) {
-  const leasedBy = String((await getRun(app, runId)).input.continueFrom ?? runId);
-  for (const wt of await worktreesOf(app, runId)) {
+async function* worktreeRemoval(app: App, leasedBy: string, opts: { applied?: boolean } = {}) {
+  for (const wt of await worktreesOf(app, leasedBy)) {
     if (wt.commits) continue;
     const root = (await findSpace(app, wt.space))?.rootPath;
     if (!root || !existsSync(root)) continue;
@@ -153,7 +159,7 @@ async function* worktreeRemoval(app: App, runId: string, opts: { applied?: boole
     }
     if (wt.branch) yield { root, args: ["branch", "-D", wt.branch] };
   }
-  for (const s of await worktreeSpacesOf(app, runId)) { await dbStart(() => dropWorktreeSpace(app, s.id)); }
+  for (const s of await worktreeSpacesOf(app, leasedBy)) { await dbStart(() => dropWorktreeSpace(app, s.id)); }
 }
 
 async function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = {}) {
@@ -257,32 +263,54 @@ export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?
     return { applied: true, spaces: applied, targets: appliedTo };
   }
   for (const id of new Set([firstId, runId])) await setRunOutput(app, id, { appliedAt, appliedTo });
-  await removeWorktreesAsync(app, runId, { applied: true });
+  await removeWorktreesAsync(app, firstId, { applied: true });
   for (const id of await workRoundIds(app, firstId)) await cancelHostAsks(app, id, ROUND_ASKS);
   // Questions its agents still had open lapse with it (ask-expiry.ts).
   await lapseWorkAsks(app, firstId);
   return { applied: true, spaces: applied, targets: appliedTo };
 }
 
-export async function discardCodeRun(app: App, runId: string) {
-  const r = await getRun(app, runId);
-  if ((await getRun(app, String(r.input.continueFrom ?? r.id))).output.appliedAt && isBranchWork(await worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
-  await releaseBranchRun(app, runId, { discard: true });
-  await removeWorktrees(app, runId);
-  await finishDiscard(app, runId, r);
+/** Recheck the cleanup list and close the delegation before releasing its workspaces outside the transaction. */
+async function beginDiscard(app: App, runId: string, listed?: ReadonlySet<string>) {
+  return withinTx(app.db, async () => {
+    const r = await getRun(app, runId);
+    const first = String(r.input.continueFrom ?? r.id);
+    const root = first === runId ? r : await getRun(app, first);
+    if (root.output.appliedAt && (listed || isBranchWork(await worktreesOf(app, first)))) throw new HttpError(409, "这次交办已经确认过");
+    const work = await roundsOf(app, [first]);
+    const reviewing = listed && await reviewingRounds(app);
+    if (work.some(w => ((listed || w.id !== runId) && (w.status === "queued" || w.status === "running")) || reviewing?.has(w.id)))
+      throw new HttpError(409, "这次交办还有进行中的编码或评审，不能丢弃");
+    if (listed) {
+      if (work.at(-1)?.id !== runId || root.output.discardedAt || root.output.supersededBy)
+        throw new HttpError(409, "交办状态已变化，请重新核对最新一轮");
+      if ((await worktreesOf(app, first)).some(w => !listed.has(w.space)))
+        throw new HttpError(409, "清单只列出了部分仓库，不能丢弃整次交办。请列出全部仓库后再确认");
+    }
+    const discardedAt = new Date().toISOString();
+    // Mirror the decision on the lease holder without firing a second code.discarded rule.
+    if (first !== runId) await run(app.db, "update runs set output = ? where id = ?", JSON.stringify({ ...root.output, discardedAt }), first);
+    await setRunOutput(app, runId, { discardedAt });
+    return first;
+  });
 }
 
-async function finishDiscard(app: App, runId: string, r: Run) {
-  await setRunOutput(app, runId, { discardedAt: new Date().toISOString() });
-  for (const id of await workRoundIds(app, String(r.input.continueFrom ?? r.id))) await cancelHostAsks(app, id, [...ROUND_ASKS, "code-sync", "work-deliver", "design-confirm"]);
-  await lapseWorkAsks(app, runId);
+export async function discardCodeRun(app: App, runId: string) {
+  const first = await beginDiscard(app, runId);
+  await releaseBranchRun(app, first, { discard: true });
+  await removeWorktrees(app, first);
+  await finishDiscard(app, first);
+}
+
+async function finishDiscard(app: App, first: string) {
+  for (const id of await workRoundIds(app, first)) await cancelHostAsks(app, id, [...ROUND_ASKS, "code-sync", "work-deliver", "design-confirm"]);
+  await lapseWorkAsks(app, first);
 }
 
 /** Background cleanup waits for Git without blocking other runs. */
-export async function discardCodeRunAsync(app: App, runId: string) {
-  const r = await getRun(app, runId);
-  if ((await getRun(app, String(r.input.continueFrom ?? r.id))).output.appliedAt && isBranchWork(await worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
-  await releaseBranchRunAsync(app, runId, { discard: true });
-  await removeWorktreesAsync(app, runId);
-  await finishDiscard(app, runId, r);
+export async function discardCodeRunAsync(app: App, runId: string, listed?: ReadonlySet<string>) {
+  const first = await beginDiscard(app, runId, listed);
+  await releaseBranchRunAsync(app, first, { discard: true });
+  await removeWorktreesAsync(app, first);
+  await finishDiscard(app, first);
 }

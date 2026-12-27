@@ -24,10 +24,11 @@ import { decideProposal, listVisibleProposals, readProposalDetail, submitProposa
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { defaultSchedule, ensureDefaultSchedules, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { registeredRoutes, startServer } from "../../../src/app/http/server.ts";
+import { setRange } from "../../../src/context/shared/range.ts";
 import { ensureFolder } from "../../../src/context/memory/folders.ts";
 import { logRejection } from "../../../src/context/memory/quality.ts";
 import { memoryModule } from "../../../src/context/memory/module.ts";
-import { remember, supersede } from "../../../src/context/memory/store.ts";
+import { getMemory, remember, retract, supersede } from "../../../src/context/memory/store.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/prepare.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { passiveForTurn } from "../../../src/kernel/agent/session/recall.ts";
@@ -108,6 +109,44 @@ it("全开保持记忆的接口规则、角色、工具、定时、拉取表与�
       expect(result.statusCode, result.body).toBe(200);
       expect(result.json().result).toEqual([]);
     }
+    const memory = (day: string) => remember(app, { spaceId: "personal", kind: "fact", content: `发布日程在${day}。` });
+    const old = await memory("周一");
+    const current = await supersede(app, old.id, { content: "发布日程改到周二。", createdBy: "user" });
+    const pending = await memory("周三");
+    const gone = await retract(app, (await memory("周四")).id);
+    const matching = async (filter: string) => {
+      const result = await http.inject(`/api/memories?q=${encodeURIComponent("发布日程")}&${filter}`);
+      expect(result.statusCode, result.body).toBe(200);
+      return result.json<{ id: string }[]>().map(r => r.id);
+    };
+    expect(await matching("status=superseded")).toEqual([old.id]);
+    expect(await matching("status=retracted")).toEqual([gone.id]);
+    expect(await matching("review=pending")).toEqual([pending.id]);
+    expect(await matching("review=keep")).toEqual([current.id]);
+    expect(await matching("status=all&review=keep")).toEqual([current.id]);
+    expect(await matching("status=all&kind=agreement")).toEqual([]);
+    await createUser(app, { id: "editor", name: "项目成员" });
+    const space = personalSpaceId("editor");
+    await ensureFolder(app, space, "工作", "原说明", "user");
+    const visible = await remember(app, { spaceId: space, kind: "fact", content: "发布计划。", folder: "工作" });
+    const secret = await remember(app, { spaceId: space, kind: "fact", content: "私人计划。", folder: "工作/排期" });
+    await setRange(app, "editor", "memory", secret.id, "private");
+    const move = await http.inject({ method: "POST", url: "/api/memory-folders/move", payload: { space, ids: [secret.id], folder: "项目" } });
+    expect(move.statusCode).toBe(404);
+    const wrongSpace = (id: string) => http.inject({ method: "POST", url: "/api/memory-folders/move", payload: { space: "personal", ids: [id], folder: "项目" } });
+    expect((await wrongSpace(secret.id)).statusCode).toBe(404);
+    expect((await wrongSpace("missing")).statusCode).toBe(404);
+    expect((await wrongSpace(visible.id)).statusCode).toBe(400);
+    const rename = () => http.inject({ method: "PATCH", url: "/api/memory-folders", payload: { space, path: "工作", to: "项目", description: "改过的说明" } });
+    const remove = () => http.inject({ method: "DELETE", url: `/api/memory-folders?space=${space}&path=${encodeURIComponent("工作")}` });
+    expect((await rename()).statusCode).toBe(404);
+    expect((await remove()).statusCode).toBe(404);
+    expect((await http.inject(`/api/memory-folders?space=${space}`)).json().folders).toContainEqual(expect.objectContaining({ path: "工作", total: 1, description: "原说明" }));
+    expect((await getMemory(app, visible.id)).folder).toBe("工作");
+    expect((await getMemory(app, secret.id)).folder).toBe("工作/排期");
+    await setRange(app, "editor", "memory", secret.id, "mine");
+    expect((await rename()).statusCode).toBe(200);
+    expect((await getMemory(app, secret.id)).folder).toBe("项目/排期");
     expect(findProposalKind("memory.promote")?.promotions).toEqual([{ from: "personal", to: "space" }, { from: "space", to: "library" }]);
   } finally { await http.close(); app.db.close(); }
 }, 120000);

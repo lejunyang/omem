@@ -9,7 +9,7 @@ import { hostAccount, requireHostAccount, requireHostRun } from "../../kernel/id
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { createRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { writeWorkFile } from "../../context/sources/work.ts";
-import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
+import { casesForMessage, casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { declinedStandards, proposeStandard, tighterScenes } from "./watch-standard.ts";
@@ -234,7 +234,7 @@ export async function learnFromHistory(app: App, contextId: string, opts: { chat
         : await one<Asked>(app.db, "select message_id, sender_name, sender_kind, content from lark_messages where chat_id = ? and create_ms < ? and create_ms > ? and sender_kind = 'user' and trim(content) != '' order by create_ms desc limit 1", chatId, m.create_ms, m.create_ms - 2 * 3600_000);
       if (!asked) continue;
       const id = await ownCaseId(app, m.message_id, c.id);
-      if (await one(app.db, "select 1 from reply_samples where id = ? or (context_id = ? and instr(message_ids, ?) > 0)", id, c.id, asked.message_id)) continue;
+      if ((await casesForMessage(app, c.id, asked.message_id, id)).length) continue;
       const at = new Date(m.create_ms).toISOString();
       await run(
         app.db,
@@ -254,21 +254,30 @@ export async function collectOwnerReplies(app: App) {
   const key = "listen_owner_replies_ms";
   const from = Number((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? Date.now() - 3600_000);
   let latest = from;
+  let through = Infinity;
   let n = 0;
   // The owner's replies teach the owner's 关注 only.
   for (const c of await listContexts(app, { activeOnly: true, userId: (await hostAccount(app)).userId })) {
     if (!c.chats.length) continue;
-    const mine = await all<{ message_id: string; chat_id: string; parent_id: string | null; content: string; create_ms: number }>(
-      app.db,
-      `select message_id, chat_id, parent_id, content, create_ms from lark_messages where sender_kind = 'owner' and parent_id is not null and create_ms > ?
-       and chat_id in (${c.chats.map(() => "?").join(",")}) order by create_ms limit 200`,
-      from, ...c.chats,
-    );
+    type Reply = { message_id: string; chat_id: string; parent_id: string; content: string; create_ms: number };
+    const pageSize = 200;
+    const replies = (tail?: Reply) => all<Reply>(app.db,
+      `select message_id, chat_id, parent_id, content, create_ms from lark_messages
+       where sender_kind = 'owner' and parent_id is not null and chat_id in (${c.chats.map(() => "?").join(",")})
+         and ${tail ? "create_ms = ? and message_id > ? order by message_id" : "create_ms > ? order by create_ms, message_id limit ?"}`,
+      ...c.chats, ...(tail ? [tail.create_ms, tail.message_id] : [from, pageSize]));
+    const mine = await replies();
+    // 各关注共用时间游标。满一页时收齐最后一毫秒，游标不能越过任何一个关注的页尾。
+    if (mine.length === pageSize) {
+      const last = mine.at(-1)!;
+      through = Math.min(through, last.create_ms);
+      mine.push(...await replies(last));
+    }
     for (const m of mine) {
       latest = Math.max(latest, m.create_ms);
-      const asked = await one<{ sender_name: string; sender_kind: string; content: string }>(app.db, "select sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id!);
+      const asked = await one<{ sender_name: string; sender_kind: string; content: string }>(app.db, "select sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id);
       if (!asked || asked.sender_kind === "owner" || asked.sender_kind === "app") continue;
-      const existing = await one<{ id: string }>(app.db, "select id from reply_samples where context_id = ? and instr(message_ids, ?) > 0", c.id, m.parent_id!);
+      const [existing] = await casesForMessage(app, c.id, m.parent_id);
       if (existing) {
         await run(app.db, "update reply_samples set owner_reply = coalesce(owner_reply, ?), owner_reply_at = coalesce(owner_reply_at, ?) where id = ?", truncate(m.content, 800), new Date(m.create_ms).toISOString(), existing.id);
         continue;
@@ -285,6 +294,6 @@ export async function collectOwnerReplies(app: App) {
       n++;
     }
   }
-  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, String(latest));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, String(Math.min(latest, through)));
   return n;
 }

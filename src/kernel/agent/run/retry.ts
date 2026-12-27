@@ -30,6 +30,11 @@ export async function retryRun(app: App, id: string, expectedUserId?: string): P
   if (r.kind === "code" && r.status === "queued" && r.output.quotaWait && await (await import("../../../loops/coding/code-steer.ts")).endQuotaWait(app, r.id)) return { ...await getRun(app, r.id), continued: true };
   if (r.status === "queued" || r.status === "running") throw new HttpError(409, "这次运行还没结束");
   if (r.kind === "code") {
+    if (r.output.verdict === "awaiting-design") throw new HttpError(409, "这次交办正在等方案确认，请先处理方案");
+    if (r.output.checkoutPending) {
+      const { retryCheckout } = await import("../../../loops/coding/tasks/code-chain.ts");
+      return { ...await retryCheckout(app, r.id, userId), continued: true };
+    }
     const continued = await continueCode(app, r, userId);
     if (continued) return { ...continued, continued: true };
     // A failure before checkout has no worktree to continue, but its retry still uses the same budget.

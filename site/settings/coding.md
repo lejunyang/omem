@@ -241,7 +241,12 @@ omem 自己发现的约定来自评审：同类问题在两次不同的交办里
 | `omem.home` | 数据目录 | 本机数据目录不在 `~/.omem` |
 | `omem.sshHost` | SSH 主机名 | 要从插件里用 Remote-SSH 打开工作区 |
 
-快捷键 <kbd>Ctrl+Alt+A</kbd>（Mac 是 <kbd>Cmd+Alt+A</kbd>）在 VS Code 的键盘快捷方式里改。网页版里插件自动装好、自动连上，不用设。
+在 VS Code 的键盘快捷方式里可以改这两个组合键，Mac 上把 Ctrl 换成 Cmd。
+
+- <kbd>Ctrl+Alt+Shift+A</kbd> 把选区带到[项目对话](../features/ide#直接聊当前项目)。
+- <kbd>Ctrl+Alt+A</kbd> 在代码行上开评论线程，单独提问或记修改点。
+
+网页版里插件自动装好、自动连上，不用设。
 
 ## 浏览器扩展
 

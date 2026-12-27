@@ -83,16 +83,18 @@ export async function keepAlive(app: App, l: Live) {
   l.lastUsed = Date.now();
   const minutes = app.config.sessions.liveMinutes;
   if (minutes <= 0) return release(l.threadId);
-  l.timer = setTimeout(() => dbEvent(async () => {
+  // 回调可能已经排队，清掉定时器也撤不回。只回收这一次空闲的进程。
+  const timer = setTimeout(() => dbEvent(async () => {
+    if (live.get(l.threadId) !== l || l.busy || l.timer !== timer) return;
     await release(l.threadId);
     await maybeSummarize(app, l.threadId, 3);
   }), minutes * 60_000);
-  l.timer.unref();
+  l.timer = timer.unref();
   // Least recently used goes first when too many are open.
   const max = app.config.sessions.maxLive;
-  const idle = [...live.values()].filter((x) => !x.busy).sort((a, b) => a.lastUsed - b.lastUsed);
-  while (live.size > max && idle.length) {
-    const victim = idle.shift()!;
+  while (live.size > max) {
+    const victim = [...live.values()].filter((x) => !x.busy).sort((a, b) => a.lastUsed - b.lastUsed)[0];
+    if (!victim) break;
     await release(victim.threadId);
     await maybeSummarize(app, victim.threadId, 3);
   }
@@ -102,7 +104,7 @@ export async function keepAlive(app: App, l: Live) {
 export async function maybeSummarize(app: App, threadId: string, minNew = 10) {
   const t = await findThread(app, threadId);
   if (!t) return null;
-  const fresh = (await threadMessages(app, threadId, { after: t.summaryAt, limit: minNew + 1 })).filter((m) => !m.meta.command);
+  const fresh = await threadMessages(app, threadId, { after: t.summaryAt, limit: minNew, skipCommands: true });
   if (fresh.length < minNew) return null;
   const lane = `summary:${threadId}`;
   if ((await runsInLane(app, lane)).length) return null;

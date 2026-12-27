@@ -1,3 +1,5 @@
+import { spacePredicate } from "../../kernel/identity/permissions.ts";
+import { spacesWithCapabilityFor } from "../../kernel/identity/visibility/readers.ts";
 import { restrictedSourceFilter } from "../../kernel/identity/visibility.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
@@ -174,12 +176,19 @@ export async function undoWorkFile(app: App, input: {
 export type WorkFile = { id: string; spaceId: string; uri: string; title: string; updatedAt: string; expiresAt: string | null; links: WorkLinks; lines: number };
 
 /** Live working files tied to an item or a rule (or all of them in some spaces). */
-export async function listWorkFiles(app: App, opts: { item?: string; rule?: string; spaces?: string[] | null; userId?: string; limit?: number } = {}): Promise<WorkFile[]> {
+export async function listWorkFiles(app: App, opts: { item?: string; rule?: string; spaces?: string[] | null; userId?: string | readonly string[]; limit?: number } = {}): Promise<WorkFile[]> {
   const where = ["kind = 'work'", "deleted_at is null"];
   const params: string[] = [];
   if (opts.userId) {
-    const filter = await restrictedSourceFilter(app, opts.userId);
-    where.push(filter.sql); params.push(...filter.params);
+    const readers = typeof opts.userId === "string" ? [opts.userId] : opts.userId;
+    if (readers.length !== 1) {
+      const allowed = spacePredicate(await spacesWithCapabilityFor(app, readers, "sources.view"));
+      where.push(allowed.sql); params.push(...allowed.params);
+    }
+    for (const reader of readers) {
+      const filter = await restrictedSourceFilter(app, reader);
+      where.push(filter.sql); params.push(...filter.params);
+    }
   }
   if (opts.item) where.push("json_extract(meta, '$.links.item') = ?"), params.push(opts.item);
   if (opts.rule) where.push("json_extract(meta, '$.links.rule') = ?"), params.push(opts.rule);

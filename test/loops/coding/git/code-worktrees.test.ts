@@ -2,9 +2,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun } from "../../../../src/loops/coding/code.ts";
-import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun, runCodeTask, worktreesOf } from "../../../../src/loops/coding/code.ts";
+import { cleanItems, cleanupCandidates } from "../../../../src/loops/coding/code-cleanup.ts";
+import { createRun, getRun, setRunOutput, trackAbort } from "../../../../src/kernel/agent/run/runs.ts";
+import { retryRun } from "../../../../src/kernel/agent/run/retry.ts";
+import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import { codeDesigns } from "../../../../src/loops/coding/extension-points.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { expireOverlays } from "../../../../src/context/sources/code/code-index.ts";
@@ -58,6 +62,74 @@ async function finishedRun(changes: Record<string, Record<string, string>>) {
 }
 
 describe("delegated coding across repositories", () => {
+  it.each(["sync", "design"])("retries an incomplete checkout as the original first round (%s)", async mode => {
+    const branch = "later-" + mode;
+    const options = mode === "sync" ? { syncOnly: true, sync: { onto: "HEAD", fetch: false } } : { taskMode: true, design: "always", preCheck: true };
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "准备分支", taken: true,
+      input: { task: "准备分支", repos: ["shop-web", "shop-api"], fromBranches: { "shop-api": branch }, ...options } });
+    const statuses: unknown[] = [];
+    const start = async () => runCodeTask({ app, run: await getRun(app, r.id), signal: new AbortController().signal,
+      event: (_type, data) => { statuses.push(data); }, output: (data) => setRunOutput(app, r.id, data) });
+    await expect(start()).rejects.toThrow(/没有分支 later/);
+    const [first] = await worktreesOf(app, r.id);
+    expect(first).toMatchObject({ space: "shop-web", branch: `omem/${r.id}` });
+    await sql(app.db, "update runs set status=?,error='checkout failed' where id=?", mode === "sync" ? "failed" : "cancelled", r.id);
+    await expect(retryRun(app, r.id, "other")).rejects.toMatchObject({ status: 403 });
+    const release = trackAbort(r.id, new AbortController());
+    try { await expect(retryRun(app, r.id)).rejects.toMatchObject({ status: 409 }); }
+    finally { release(); }
+    const attempts = await Promise.allSettled([retryRun(app, r.id), retryRun(app, r.id)]);
+    expect(attempts.filter(a => a.status === "fulfilled")).toMatchObject([{ value: { id: r.id, status: "queued", error: null, input: options } }]);
+    expect(attempts.filter(a => a.status === "rejected")).toMatchObject([{ reason: { status: 409 } }]);
+    await sql(app.db, "update runs set status='running' where id=?", r.id);
+    sh(api, "branch", branch);
+    const preCheck = app.config.agents.autoAdvance.preCheck;
+    app.config.agents.autoAdvance.preCheck = true;
+    const agent = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("预查没有额外意见"));
+    const design = vi.spyOn(codeDesigns(), "designStage").mockResolvedValue({ wait: true });
+    try {
+      const result = await start();
+      expect(agent.mock.calls.map(([, a]) => a.role)).toEqual(mode === "sync" ? [] : ["business-analyst"]);
+      expect(result.verdict).toBe(mode === "sync" ? "synced" : "awaiting-design");
+      expect(design).toHaveBeenCalledTimes(mode === "sync" ? 0 : 1);
+      if (mode === "design") expect(statuses).toContainEqual({ text: "编码 Agent 先拆分修改项" });
+      await setRunOutput(app, r.id, result);
+    } finally { app.config.agents.autoAdvance.preCheck = preCheck; design.mockRestore(); agent.mockRestore(); }
+    const trees = await worktreesOf(app, r.id);
+    expect(trees.map(t => t.space)).toEqual(["shop-web", "shop-api"]);
+    expect(trees[0].path).toBe(first.path);
+    await sql(app.db, "update runs set status='done' where id=?", r.id);
+    expect((await getRun(app, r.id)).output.checkoutPending).toBeFalsy();
+    if (mode === "design") await expect(retryRun(app, r.id)).rejects.toThrow(/方案/);
+    await discardCodeRun(app, r.id);
+    expect(trees.every(t => !existsSync(t.path))).toBe(true);
+    sh(api, "branch", "-D", branch);
+  });
+
+  it("does not discard the rest of a delegation when only one repository was listed", async () => {
+    const { id, worktrees } = await finishedRun({ "shop-web": { "new.ts": "new\n" }, "shop-api": { "extra.ts": "extra\n" } });
+    const preview = await cleanupCandidates(app, { spaces: null, userId: null, runIds: [id] });
+    const next = await createRun(app, { userId: "owner", kind: "code", title: "继续", input: { continueFrom: id } });
+    expect(await cleanItems(app, preview.items)).toMatchObject({ done: [], failed: [expect.stringContaining("进行中")] });
+    await sql(app.db, "update runs set status='cancelled' where id=?", next.id);
+    expect(await cleanItems(app, preview.items)).toMatchObject({ done: [], failed: [expect.stringContaining("最新一轮")] });
+    const partial = await cleanupCandidates(app, { spaces: new Set(["shop-web"]), userId: null, runIds: [id] });
+    expect(await cleanItems(app, partial.items)).toMatchObject({ done: [], failed: [expect.stringContaining("清单只列出了部分仓库")] });
+    expect(worktrees.every(t => existsSync(t.path))).toBe(true);
+    const full = await cleanupCandidates(app, { spaces: null, userId: null, runIds: [id] });
+    const review = await createRun(app, { userId: "owner", kind: "review", title: "核对", input: { codeRunId: id } });
+    expect(await cleanItems(app, full.items)).toMatchObject({ done: [], failed: [expect.stringContaining("进行中")] });
+    await sql(app.db, "update runs set status='cancelled' where id=?", review.id);
+    const events = vi.spyOn(app, "emit");
+    try {
+      expect((await cleanItems(app, full.items)).failed).toEqual([]);
+      expect(events.mock.calls.filter(([e]) => e.type === "omem" && e.event.type === "code.discarded")).toHaveLength(1);
+    } finally { events.mockRestore(); }
+    expect(worktrees.every(t => !existsSync(t.path))).toBe(true);
+    expect((await getRun(app, id)).output.discardedAt).toBeTruthy();
+    expect((await getRun(app, next.id)).output.discardedAt).toBeTruthy();
+  });
+
   it("checks that every repository is a Git repository", async () => {
     expect((await codeRepos(app, "shop", ["shop-web", "shop-api"])).map((s) => s.id)).toEqual(["shop-web", "shop-api"]);
     await expect(() => codeRepos(app, "shop")).rejects.toThrow(/没有关联 Git 仓库/);
@@ -106,6 +178,29 @@ describe("delegated coding across repositories", () => {
     expect(readFileSync(join(web, "app.ts"), "utf8")).toContain("return 1");
     sh(api, "reset", "-q", "--hard");
     await discardCodeRun(app, id);
+  });
+
+  it("keeps each round readable but applies only the latest patch in a shared legacy worktree", async () => {
+    const { id, worktrees } = await finishedRun({ "shop-web": { "app.ts": "export const v = 1;\n" } });
+    const next = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "继续", input: { continueFrom: id } });
+    const path = worktrees[0].path;
+    writeFileSync(join(path, "app.ts"), "export const v = 2;\n");
+    sh(path, "add", "app.ts");
+    const patches = join(app.runsDir, next.id, "patches");
+    await setRunOutput(app, next.id, { ...(await getRun(app, id)).output, patchesByRound: true });
+    await sql(app.db, "update runs set status='done' where id=?", next.id);
+    await expect(applyCodeRun(app, next.id)).rejects.toThrow(/缺少本轮补丁/);
+    mkdirSync(patches, { recursive: true });
+    writeFileSync(join(patches, "shop-web.patch"), sh(path, "diff", "--cached", "HEAD"));
+    expect((await codePatches(app, id))[0].patch).toContain("v = 1");
+    expect((await codePatches(app, next.id))[0].patch).toContain("v = 2");
+    await expect(codeApplyTargets(app, id)).rejects.toThrow(/最新一轮/);
+    await expect(applyCodeRun(app, id)).rejects.toThrow(/最新一轮/);
+    expect(existsSync(path)).toBe(true);
+    expect(sh(web, "status", "--porcelain")).toBe("");
+    await applyCodeRun(app, next.id);
+    expect(readFileSync(join(web, "app.ts"), "utf8")).toContain("v = 2");
+    sh(web, "reset", "-q", "--hard");
   });
 
   it("applies a legacy second round to the original remote-only branch without switching the main checkout", async () => {

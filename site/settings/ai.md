@@ -17,8 +17,8 @@
 
 ## 装好后通常要设的
 
-1. **确认有一个能用的后端**：在“通用 → 后端”点开一个，“这台机器的登录”显示“已登录”即可。没装的在“其他支持的 Agent”里有安装命令，装完第一次用前要登录。
-2. **只有 API key 时**：到“API key”添加，勾上要生成的后端，点“检查”。
+1. **用本机登录的账号**时，在“通用 → 后端”点开一个，确认“这台机器的登录”显示“已登录”。没装的在“其他支持的 Agent”里有安装命令。
+2. **用 API key 跑 Agent** 时，先在运行 omem 的机器上装好[对应的命令](#api-key)，再到“API key”添加密钥，勾上要生成的后端，点“检查”。
 3. **选默认 AI**：“默认 AI 与组”里的“默认 Agent”。默认是“自动（第一个已安装的）”，装了几个以后建议指定一个。
 4. **加至少一个兜底**：“排队与兜底 → 添加兜底”。一个都没有时，后端失败就直接报错。
 5. **把强 / 标准 / 省三个组填上**：“规则 → AI 组”。流程阶段、任务板和规则都会用到它们。
@@ -61,8 +61,8 @@
 
 | 类型 | 名称 |
 | --- | --- |
-| **ACP 与命令行都有** | Codex、Claude Code |
-| **ACP** | TraeX、Gemini CLI、Antigravity CLI、GitHub Copilot CLI、Qwen Code、Cursor Agent、OpenCode、goose、Kimi Code、Kilo、Auggie、Cline、CodeBuddy Code、Qoder CLI、iFlow CLI、Factory Droid、Grok Build、MiniMax Code、Amp、Mistral Vibe、Junie、Devin、pi、DeepAgents、Kiro CLI、IBM Bob、GLM |
+| **ACP 与命令行都有** | Codex、TraeX、Claude Code |
+| **ACP** | Gemini CLI、Antigravity CLI、GitHub Copilot CLI、Qwen Code、Cursor Agent、OpenCode、goose、Kimi Code、Kilo、Auggie、Cline、CodeBuddy Code、Qoder CLI、iFlow CLI、Factory Droid、Grok Build、MiniMax Code、Amp、Mistral Vibe、Junie、Devin、pi、DeepAgents、Kiro CLI、IBM Bob、GLM |
 | **豆包** | 豆包命令行（CLI）、豆包 OpenAPI（云端） |
 
 别的 Agent 只要支持 ACP，也能用下面的“添加 Agent”接进来。`omem agents --all` 列出全部后端和安装方法。
@@ -240,7 +240,17 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 | 火山方舟 | Codex、Claude Code、OpenCode 后端，决策（System One） |
 | 第三方（OpenAI 兼容） | Codex、Claude Code、OpenCode 后端 |
 
-添加时选提供方、填 key，勾“同时生成后端”。生成的后端叫 `codex@<编号>`，和本机登录的并存，额度分开算。之后能改的：
+添加时选提供方、填 key，勾“同时生成后端”。生成的后端名如 `codex@<编号>`，和本机登录的并存，额度分开算。
+
+用 key 跑 Agent 时，omem 仍会在本机启动程序。确认服务进程能找到所选的命令。只用 key 做决策、语音或图片生成时，omem 直接调用接口。
+
+| 生成的后端 | ACP 命令 | 命令行版 | 接口要求 |
+| --- | --- | --- | --- |
+| Codex | `codex-acp` | `codex` | OpenAI Responses |
+| Claude Code | `claude-agent-acp` | `claude` | Anthropic 格式 |
+| OpenCode | `opencode` | 无 | OpenAI 或 Anthropic 格式 |
+
+添加后可以改这些设置。
 
 - **后端可用的模型 / 接入点**（第三方和方舟）：第一个是默认。方舟的 key 只能用接入点时，填控制台里建的 `ep-…`。加完会马上检查，标出背后的模型。
 - **用在哪些角色**：在模型那一行直接选，等于把这些角色的默认 AI 改成它。
@@ -318,7 +328,7 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 
 | 场景 | 键 | 默认 | 到了门槛才 |
 | --- | --- | --- | --- |
-| AI 组选型 | `route` | 0.55 | 采用模型排的顺序 |
+| AI 组选型 | `route` | 0.55 | 采用模型排的顺序，第一名还要领先第二名至少 `routeMinGap`（默认 0.15） |
 | 要不要起一次巡检 | `heartbeat` | 0.6 | 跳过巡检 |
 | 要细读的这批主要说什么 | `ingest-kind` | 0.7 | 只是闲聊或已知的不细读 |
 | 盯着的群有新消息要不要看 | `watch` | 0.6 | 跳过这一批 |
@@ -329,7 +339,7 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 | 要不要替你建事项 | `item` | 0.6 | 直接建；不到就由助手先跟着 |
 | 下一步要不要来问你 | `step-ask` | 0.8 | 发卡问你 |
 | 会议结果要不要记到事项上 | `meeting-outcomes` | 0.7 | 记进去 |
-| 帮你回复的结论 | `firstlook` | 0.7 | 不再起深度运行 |
+| 帮你回复的结论 | `firstlook` | 0.7 | 复核时认可快模型已经答完，不再深查 |
 | 后台通知要不要推给你 | `notify-known` | 0.8 | 不推，只留在网页 |
 | 持续跟进归属 | `situation` | 0.5 | 另开一回 |
 | 需求定级 | `request-tier` | 0.6 | 按模型选的级别定 |
@@ -337,7 +347,12 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 | 流程卡点复核 | `flow-blocker` | 0.7 | 排一次专门的对账 |
 | 输出检查 | `output-check` | 0.7 | 算没过 |
 
-卡片下面有最近 30 天的漏看、多看和建议，看过数字再改。命令行是 `omem decision report --days 7`。
+实例主人的[四个入口默认共用处理阶梯](../features/lark-groups#四个入口共用处理阶梯)。快模型说“答完了”就采用，调 `firstlook` 不影响这一步。没走共用阶梯时，已配置的决策模型会复核“答完了”的结论。拿到复核结果后才用这项门槛。
+
+卡片下方显示近 30 天的记录。巡检、“有人找你”的分诊和精读分类会根据已知结果估算漏看和多看。其他场景没有这项统计。
+
+- **只看统计**可用 `omem decision report --days 7`，不调用模型。
+- **试换模型**可用 `omem decision replay --scene triage --model demo:small --days 7 --limit 20`，把 `demo:small` 换成已配置的提供方 ID 和模型名。回放会把近 7 天最多 20 条分诊记录中的问题和材料发给该模型，可能产生费用。原判断和门槛保持不变。
 
 ### 决策模型分级
 
@@ -349,7 +364,9 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 | `majority` | 答复中超过一半选了同一项，各半时继续往下 |
 | `any` | 有一个认为可以打住就取它，否则取顺序里第一个回答 |
 
-**影子模型**收到同样的题、单独记结果，不参与合议。想换模型时先放影子里比一阵，每次发送都占请求额度。
+下一级只看还没定下来的问题。这一级的正式模型都没答上，或判断超时，就不再问下一级。未判出的问题按[没判断出来时](#没判断出来时)的设置处理。
+
+**影子模型**会收到同样的材料和问题。它的回答单独记录，不参加合议。下一级可以先开始，整批判断要等影子模型答完或超时。每次发送都占请求额度，也可能产生费用。
 
 ### 语音
 

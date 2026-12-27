@@ -1,6 +1,6 @@
 import { seqMap } from "../../core/seq.ts";
 import { maybeSendCredentialOnboarding } from "../agent/credentials/credentials.ts";
-import { ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
+import { mayManageMember, ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
 import { capabilityAccess, capabilityCatalog, ASSIST_CAPABILITIES, assistKey, capabilityLabel, declaredCapability, isCapability, memberCapabilities, type Capability, type Override } from "./capabilities.ts";
 import { setAssist } from "./member-assist.ts";
 import { consumeProbeTicket } from "./login/cloud-probe-ticket.ts";
@@ -12,9 +12,9 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, dbTurn } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../../core/users.ts";
+import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, requireAssignableRole, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken, type User } from "../../core/users.ts";
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
-import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, PERM_HINTS, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
+import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, PERM_HINTS, requirePerm, ROLE_ID, saveRole, SPACE_PERMS } from "./permissions.ts";
 import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections/connections.ts";
 import { appView, setAppConfig } from "./login/apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../modules/plugins/catalog/platforms.ts";
@@ -98,10 +98,7 @@ function baseUrl(app: App, req: FastifyRequest) {
 }
 export const callbackUrl = (base: string, provider: string) => `${base}/api/auth/${provider}/callback`;
 
-const userView = async (app: App, id: string) => {
-  const u = await getUser(app, id);
-  return { id: u.id, name: u.name, role: u.role, status: u.status, email: u.email, avatar: u.avatar };
-};
+const userView = (u: User) => ({ id: u.id, name: u.name, role: u.role, status: u.status, email: u.email, avatar: u.avatar });
 const providerView = (app: App, id: string) => {
   const p = loginProvider(id);
   return p ? { id: p.id, label: p.label, unavailable: p.unavailable(app) } : null;
@@ -213,14 +210,14 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   // ------------------------------------------------------------ public routes
   server.get("/api/auth/session", async (req) => dbTurn(async () => {
     const a = await resolveAuth(app, req);
-    const u = a ? await findUser(app, a.userId) : null;
     // `lacking`: the login page asks which features the app cannot offer (a read of the app's scopes, so not on every page load).
     const { invite, lacking } = parse(z.object({ invite: z.string().max(80).optional(), lacking: z.string().max(4).optional() }), req.query);
     const inv = invite ? await validInvite(app, invite) : null;
     const ids = [...new Set([...(app.config.auth.primary ? [app.config.auth.primary] : []), ...enabledProviders(app)])];
     const lacks = lacking ? new Map(await Promise.all(ids.map(async (id) => [id, await appLacks(app, id)] as const))) : null;
+    const u = a ? await findUser(app, a.userId) : null;
     return {
-      user: u && !u.disabledAt ? await userView(app, u.id) : null,
+      user: u && !u.disabledAt ? userView(u) : null,
       via: u ? a!.via : null,
       restricted: !!a?.restricted,
       // A platform's own client (the Feishu web app, /lark/) asks it for a sign-in code with this app id: only those turned on.
@@ -369,8 +366,9 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     const id = who(req);
     const a = authOf(req);
     const primary = app.config.auth.primary;
+    const u = await getUser(app, id);
     return {
-      user: { ...await userView(app, id), loginAny: !!(await getUser(app, id)).settings.loginAny },
+      user: { ...userView(u), loginAny: !!u.settings.loginAny },
       via: a?.via ?? "local",
       restricted: !!a?.restricted,
       identities: (await identitiesOf(app, id)).map(identityView),
@@ -529,19 +527,36 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     if (id === OWNER) throw new HttpError(400, "本人的账号不用这样设置");
   };
   server.get("/api/users", async (req) => {
-    const visible = await accessibleSpaces(app, who(req));
+    const actor = who(req);
+    const visible = await accessibleSpaces(app, actor);
+    const allowed = visible && new Set(visible);
     const members = await all<{ space_id: string; user_id: string; role: string }>(app.db, "select space_id, user_id, role from space_members");
-    return (await seqMap((await listUsers(app))
-      .filter((u) => u.kind === "person"), async (u) => ({
-        ...await userView(app, u.id),
-        loginAny: !!u.settings.loginAny,
-        disabledAt: u.disabledAt,
-        createdAt: u.createdAt,
-        lastSeenAt: await lastSeen(app, u.id),
-        identities: (await identitiesOf(app, u.id)).map(identityView),
-        spaces: await seqMap(members.filter((m) => m.user_id === u.id && (!visible || visible.includes(m.space_id))), async (m) => ({ space: m.space_id, name: (await findSpace(app, m.space_id))?.name ?? m.space_id, role: m.role })),
-      })))
-      .sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending"));
+    type SpaceInfo = { space: string; name: string; kind?: string };
+    const users = await seqMap((await listUsers(app)).filter(u => u.kind === "person"), async u => ({
+      ...userView(u),
+      loginAny: !!u.settings.loginAny,
+      disabledAt: u.disabledAt,
+      createdAt: u.createdAt,
+      lastSeenAt: await lastSeen(app, u.id),
+      identities: (await identitiesOf(app, u.id)).map(identityView),
+      canEditMemberships: mayManageMember(actor, u),
+      spaces: [] as (SpaceInfo & { role: string })[],
+    }));
+    // A team shares the same projects. Resolve each visible space just once per request, keeping each person's own role.
+    const byUser = new Map(users.map(u => [u.id, u]));
+    const spaces = new Map<string, SpaceInfo>();
+    for (const m of members) {
+      const user = byUser.get(m.user_id);
+      if (!user || (allowed && !allowed.has(m.space_id))) continue;
+      let info = spaces.get(m.space_id);
+      if (!info) {
+        const space = await findSpace(app, m.space_id);
+        info = { space: m.space_id, name: space?.name ?? m.space_id, kind: space?.kind };
+        spaces.set(m.space_id, info);
+      }
+      user.spaces.push({ ...info, role: m.role });
+    }
+    return users.sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending"));
   });
   // An account made ahead of time by email (docs/v2/app/remote-clients.md §7.1): whoever later comes with
   // that email (Feishu, an authenticator plugin) gets it, with the spaces and role set here.
@@ -564,24 +579,22 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       await requireMemberSpaceGrant(app, who(req), s.space, s.role);
       if ((await findRole(app, s.role))?.scope !== "space") throw new HttpError(400, `不是空间角色：${s.role}`);
     }
-    const u = await createUser(app, { name: b.name, email: b.email, status: "active" });
-    if (b.role !== "member") await setUserRole(app, u.id, b.role);
+    const role = await requireAssignableRole(app, b.role);
+    const u = await createUser(app, { name: b.name, email: b.email, role, status: "active" });
     if (b.loginAny) await updateUser(app, u.id, { settings: { loginAny: true } });
     for (const s of b.spaces) await setMembership(req, s.space, u.id, s.role);
     await audit(app, who(req), "user.create", u.id, { email: u.email, role: b.role, spaces: b.spaces });
-    return userView(app, u.id);
+    return userView(u);
   });
   server.patch("/api/users/:id", async (req) => {
     const { id } = req.params as { id: string };
-    const b = parse(z.object({ approve: z.boolean().optional(), role: z.string().optional(), disabled: z.boolean().optional(), loginAny: z.boolean().optional(), name: z.string().min(1).max(60).optional(), email: z.string().trim().email().max(200).nullable().optional().or(z.literal("")) }), req.body);
+    const b = parse(z.object({ approve: z.boolean().optional(), role: z.string().min(1).optional(), disabled: z.boolean().optional(), loginAny: z.boolean().optional(), name: z.string().min(1).max(60).optional(), email: z.string().trim().email().max(200).nullable().optional().or(z.literal("")) }), req.body);
     if (b.email !== undefined || b.loginAny !== undefined) ownerOnly(req, "修改登录身份");
     if (b.role) ownerOnly(req, "分配全局角色");
     if (b.disabled !== undefined || b.loginAny !== undefined || b.role) notOwner(id);
     if (b.email !== undefined) {
       const holder = b.email ? await emailHolder(app, b.email, id) : null;
       if (holder) throw new HttpError(409, `邮箱 ${b.email!.toLowerCase()} 已经在账号 ${holder.name}（${holder.id}）上`);
-      await updateUser(app, id, { email: b.email || null });
-      await audit(app, who(req), "user.email", id, { email: b.email || null });
     }
     if (b.role) {
       await setUserRole(app, id, b.role);
@@ -592,13 +605,14 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       await approveUser(app, id);
       await audit(app, who(req), "user.approve", id);
     }
-    const u = await updateUser(app, id, { name: b.name, disabled: b.disabled, settings: b.loginAny === undefined ? undefined : { loginAny: b.loginAny } });
+    const u = await updateUser(app, id, { name: b.name, email: b.email === "" ? null : b.email, disabled: b.disabled, settings: b.loginAny === undefined ? undefined : { loginAny: b.loginAny } });
+    if (b.email !== undefined) await audit(app, who(req), "user.email", id, { email: u.email });
     if (b.disabled !== undefined) await audit(app, who(req), b.disabled ? "user.disable" : "user.enable", id);
     if (b.loginAny !== undefined) await audit(app, who(req), "user.login-any", id, { on: b.loginAny });
     if (b.disabled) await revokeUserSessions(app, id);
     // Their own AI accounts go too (agents/accounts.ts): enabled again, they log in again.
     if (b.disabled) await (await import("../agent/accounts/accounts.ts")).removeAllAccounts(app, id, who(req));
-    return userView(app, u.id);
+    return userView(u);
   });
   server.delete("/api/users/:id/sessions", async (req) => {
     const { id } = req.params as { id: string };
@@ -637,7 +651,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   server.get("/api/spaces/:id/members", async (req) => {
     const { id } = req.params as { id: string };
     const rows = await all<{ user_id: string; role: string }>(app.db, "select user_id, role from space_members where space_id = ?", id);
-    return seqMap(rows, async (r) => ({ ...await userView(app, r.user_id), spaceRole: r.role === "owner" ? "manager" : r.role }));
+    return seqMap(rows, async (r) => ({ ...userView(await getUser(app, r.user_id)), spaceRole: r.role === "owner" ? "manager" : r.role }));
   });
   server.put("/api/spaces/:id/members/:user", async (req) => {
     const { id, user } = req.params as { id: string; user: string };
@@ -654,8 +668,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   const permissions = z.array(z.string());
   server.post("/api/access/roles", roleRequest, async (req) => {
     ownerOnly(req, "建角色");
-    const b = parse(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(), name: z.string().min(1).max(40), scope: z.enum(["global", "space"]), description: z.string().max(200).optional(), permissions }), req.body);
-    const r = await saveRole(app, b);
+    const b = parse(z.object({ id: z.string().regex(ROLE_ID).optional(), name: z.string().min(1).max(40), scope: z.enum(["global", "space"]), description: z.string().max(200).optional(), permissions }), req.body);
+    const r = await saveRole(app, b, { createOnly: true });
     await audit(app, who(req), "role.save", r.id, { permissions: r.permissions });
     return r;
   });

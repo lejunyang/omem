@@ -562,14 +562,15 @@ export async function checkedOf(app: App, runId: string | null) {
 export async function noteQuiet(app: App, c: ListenContext, runId: string, messageIds: string[], reason: string) {
   if (!intakeEnabled()) return;
   if (!c.conversationId || !messageIds.length) return null;
-  const batch = (await all<{ text: string; meta: string }>(app.db, `select text, meta from messages where conversation_id = ? and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, c.conversationId, ...messageIds))
-    .map((m) => ({ text: m.text.replace(/\n（飞书消息[\s\S]*$/, "").trim(), meta: json<{ speaker?: string; chatId?: string; externalId?: string; backlog?: boolean }>(m.meta, {}) }));
+  const batch = (await messagesById(app, c.conversationId, messageIds))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map(m => ({ text: m.text.replace(/\n（飞书消息[\s\S]*$/, "").trim(), meta: m.meta }));
   await noteBatchVerdict(app, c, batch, "stay_quiet", "quiet", runId);
   // Only people's messages from a group: the host's own (a 持续跟进 wake, a rule's hand-over) are no case.
   const msgs = batch.filter((m) => typeof m.meta.speaker === "string" && !!m.meta.externalId && !m.meta.backlog);
   if (!msgs.length) return null;
   const first = msgs[0];
-  const chatId = first.meta.chatId ?? c.chats[0];
+  const chatId = typeof first.meta.chatId === "string" ? first.meta.chatId : c.chats[0];
   if (!chatId) return null;
   const id = newId("rs");
   const at = now();

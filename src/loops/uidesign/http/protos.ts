@@ -8,7 +8,7 @@ import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { findItem } from "../../../context/items/store.ts";
 // Loaded at startup: the confirm card's handler must be there when someone confirms after a restart.
-import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, withSceneLinks, type UiProto } from "../protos/index.ts";
+import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, readProtoHead, versionOf, withSceneLinks, type UiProto } from "../protos/index.ts";
 import { promoteProto, protoStages, recordStage, settleProtoPromotion } from "../protos/promote.ts";
 
 /**
@@ -58,7 +58,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
     const progress = protoStages(p);
     const named = await seqMap(progress.steps, async (s) => (s.record ? { ...s, record: { ...s.record, byName: s.record.by === "host" ? "宿主" : await nameForOthers(app, s.record.by) } } : s));
     // The delivery package of the confirmed version, as the host writes it (also kept as the run's artifact).
-    const confirmed = p.confirmedVersion ? p.versions.find((v) => v.seq === p.confirmedVersion) : undefined;
+    const confirmed = p.confirmedVersion ? p.versions.find((v) => v.seq === p.confirmedVersion) ?? await versionOf(app, p.id, p.confirmedVersion) : null;
     return { ...await forWeb(p, who(req)), progress: { ...progress, steps: named }, packageText: confirmed ? await deliveryPackage(app, p, confirmed) : null };
   };
   server.get("/api/uidesign/protos", async (req) => {
@@ -70,7 +70,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
     return seqMap(await listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit }), (p) => forWeb(p, who(req)));
   });
   server.get("/api/uidesign/protos/:id", async (req) => dbRead(async () => {
-    await readProto(app, who(req), id(req));
+    await readProtoHead(app, who(req), id(req));
     await settleProtoPromotion(app, id(req));
     return view(req);
   }));

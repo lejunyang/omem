@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { deleteSkillFile, listSkillFiles, readSkill, readSkillFile, saveSkill, saveSkillFile } from "../../../src/kernel/agent/prompt/specs.ts";
+import { deleteSkillFile, listSkillFiles, readAgentSpec, readSkill, readSkillFile, saveAgentSpec, saveSkill, saveSkillFile } from "../../../src/kernel/agent/prompt/specs.ts";
+import { callTool } from "../../../src/agents/tools.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -24,6 +26,46 @@ describe("skill directory editor", () => {
       expect(readSkill(app, "sample-skill").files).toEqual(["references/empty.md"]);
       expect(readSkill(app, "sample-skill").body).toBe("查看附属文件");
     } finally { await server.close(); }
+  });
+
+  it("先检查整批附件和挂载目标，出错时保留旧正文和已有附件", async () => {
+    const app = await testApp();
+    const name = "sample-skill";
+    const ctx = { app, userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: new Set(["save_skill"]), actor: "agent" as const };
+    const save = (extra: Record<string, unknown>) => callTool(ctx, "save_skill", { name, description: "修改", body: "新正文", ...extra });
+    try {
+      const original = await saveSkill(app, { name, description: "核对材料", body: "原文", files: { "references/one.md": "原附件" } }, "user");
+      syncModules({ modules: { disabled: ["learn"] } });
+      for (const invalid of [
+        { agent: "no-such-profile" }, { agent: "tutor" },
+        { files: { "references/one.md": "改动", "references/check..list.md": "说明" } },
+        { files: { "notes": "甲", "notes/check.md": "乙" } },
+        { files: { "notes/check.md": "乙", "notes": "甲" } },
+        { files: { "references": "覆盖目录" } },
+        { files: { "references/one.md/more.md": "把文件当目录" } },
+      ]) {
+        expect((await save(invalid)).isError, JSON.stringify(invalid)).toBe(true);
+        expect(readSkill(app, name)).toEqual(original);
+        expect(readSkillFile(app, name, "references/one.md")).toBe("原附件");
+      }
+      expect((await save({ name: "new-skill", files: { "SKILL.md/more.md": "附件" } })).isError).toBe(true);
+      expect(existsSync(join(app.libraryDir, "_skills", "new-skill"))).toBe(false);
+      expect((await save({ agent: "no-such-profile", attach: false, files: { "references/one.md": "改动" } })).isError).toBe(false);
+      expect(readSkillFile(app, name, "references/one.md")).toBe("改动");
+    } finally { syncModules({}); app.db.close(); }
+  });
+
+  it("给本人写的长档案挂技能时保留正文，助手仍不能改成长篇说明", async ({ onTestFinished }) => {
+    const app = await testApp();
+    onTestFinished(() => app.db.close());
+    const ctx = { app, userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: new Set(["save_skill"]), actor: "agent" as const };
+    const name = "sample-reader";
+    const original = saveAgentSpec(app, { name, description: "核对材料", prompt: "核对原文。".repeat(801), fullAccess: true, status: "draft" }, "user");
+    const result = await callTool(ctx, "save_skill", { name: "sample-skill", description: "列出出处", body: "写清材料名和行号", agent: name });
+    expect(result.isError, result.text).toBe(false);
+    expect(readSkill(app, "sample-skill").body).toBe("写清材料名和行号");
+    expect(() => saveAgentSpec(app, { name, prompt: original.prompt + "再核对一次。" }, "agent")).toThrow("档案正文");
+    expect(readAgentSpec(app, name)).toEqual({ ...original, skills: ["sample-skill"] });
   });
 
   it("rejects traversal, links, non-text and large files without changing external files", async () => {

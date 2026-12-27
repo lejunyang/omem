@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { codeWork, listCodeWorks, readCodeWorks } from "../../../src/loops/coding/tasks/code-works.ts";
+import { cleanItems, cleanupCandidates } from "../../../src/loops/coding/code-cleanup.ts";
+import { latestRound } from "../../../src/loops/coding/code-steer.ts";
 import { addTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { addRunEvent, createRun, runUser, listRuns, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { recordReview } from "../../../src/loops/coding/review/review.ts";
@@ -14,6 +16,35 @@ const done = async (app: Awaited<ReturnType<typeof testApp>>, ...ids: string[]) 
 const wt = (space: string, branch: string) => ({ space, path: "work", branch, targetBranch: branch, base: "abc", cutFrom: "main", newBranch: true, commits: true });
 
 describe("coding work for the run page", () => {
+  it("orders a same-millisecond delegation by round, with insertion order for unnumbered continuations", async () => {
+    const app = await testApp();
+    try {
+      const at = new Date().toISOString();
+      const add = async (id: string, input: Record<string, unknown>) => {
+        await run(app.db, "insert into runs(id,kind,space_id,user_id,status,title,input,created_at,finished_at) values (?,'code','personal','owner','done',?,?,?,?)",
+          id, id, JSON.stringify(input), at, at);
+      };
+      // ID suffixes run backwards. A restored numbered chain can also arrive out of order.
+      await add("round-z", { task: "修复入口" });
+      await add("round-a", { continueFrom: "round-z", round: 10 });
+      await add("round-b", { continueFrom: "round-z", round: 2 });
+      await add("old-z", { task: "核对旧入口" });
+      await add("old-b", { continueFrom: "old-z" });
+      await add("old-a", { continueFrom: "old-z" });
+      for (const [root, second, last, finalRound] of [["round-z", "round-b", "round-a", 10], ["old-z", "old-b", "old-a", 3]] as const) {
+        await setRunOutput(app, root, { worktrees: [wt("personal", "feat/refund")] });
+        await setRunOutput(app, last, { verdict: "approved" });
+        expect((await codeWork(app, second))!.roundList.map(r => [r.id, r.round])).toEqual([[root, 1], [second, 2], [last, finalRound]]);
+        expect(await listCodeWorks(app, { roots: [root] })).toMatchObject([{ latestId: last }]);
+        expect((await readCodeWorks(app)).find(w => w.rootId === root)?.latestId).toBe(last);
+        expect((await latestRound(app, root)).id).toBe(last);
+        const found = await cleanupCandidates(app, { userId: null, spaces: null, runIds: [root] });
+        expect(found.items).toMatchObject([{ run: last }]);
+        expect((await cleanItems(app, found.items)).failed).toEqual([]);
+      }
+    } finally { app.db.close(); }
+  });
+
   it("puts each delegation in one entry with who it waits on and what comes next", async () => {
     const app = await testApp();
     try {

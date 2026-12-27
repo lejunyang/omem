@@ -1590,15 +1590,7 @@
           "static": true
         },
         {
-          "file": "src/loops/chat/conversation-review.ts",
-          "static": true
-        },
-        {
           "file": "src/loops/chat/live-progress.ts",
-          "static": true
-        },
-        {
-          "file": "src/loops/chat/say.ts",
           "static": true
         },
         {
@@ -2062,8 +2054,8 @@
           "static": true
         },
         {
-          "file": "src/loops/coding/code-steer.ts",
-          "static": true
+          "file": "src/loops/coding/tasks/code-works.ts",
+          "static": false
         },
         {
           "file": "src/loops/improve/evals/turns.ts",

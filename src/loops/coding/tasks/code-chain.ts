@@ -8,7 +8,9 @@ import { HttpError, newId, now, truncate } from "../../../core/util.ts";
 import { createThread, getThread } from "../../../kernel/agent/session/threads.ts";
 import { turnSpaceFor } from "../../../core/users.ts";
 import type { Run } from "../../../kernel/agent/run/runs.ts";
-import { createRun, getRun, runUser, setRunOutput, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, requeueRun, runUser, setRunOutput, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
+import { requireCodeUser } from "../review-decisions.ts";
+import { reviewingRounds, rounds } from "../branch/worktrees.ts";
 import { refreshWork, workForChild } from "../../../context/work/agent-work.ts";
 import { homeOf, moveHome } from "../../../kernel/agent/host/home.ts";
 import { addCodeNote, markNotesDelivered, notesText, pendingNotes, roundStage, type RoundReview } from "../code-steer.ts";
@@ -110,6 +112,33 @@ export async function saveCodeChain(app: App, chain: CodeChain, ...runIds: strin
   }
 }
 
+/** No coding or sync has started. Keep the original run, including its checkout, scope and first-round decisions. */
+export async function retryCheckout(app: App, id: string, userId: string) {
+  return withinTx(app.db, async () => {
+    const r = await getRun(app, id);
+    await requireCodeUser(app, r, userId);
+    if ((r.status !== "failed" && r.status !== "cancelled") || !r.output.checkoutPending || r.input.continueFrom ||
+        r.output.appliedAt || r.output.discardedAt || r.output.supersededBy || r.output.activeBranchSync ||
+        (await rounds(app, id)).length !== 1 || (await reviewingRounds(app)).has(id))
+      throw new HttpError(409, "交办已结束或已有其他轮次，不能重试首轮检出");
+    const task = await longTaskForRun(app, id);
+    if (r.input.longTaskId && !task) throw new HttpError(403, "编码运行与长任务必须属于同一用户");
+    if (task && !r.input.branches) {
+      const stop = await workBudgetStop(app, task, id);
+      if (stop) throw new HttpError(409, stop);
+    }
+    if (r.output.codeChain) {
+      const chain = await codeChainFor(app, r);
+      if (!chain || chain.lastCodeRunId !== id || chain.rounds.length !== 1 || chain.rounds[0] !== id)
+        throw new HttpError(409, "交办已有其他轮次，请查看最新一轮");
+      await saveCodeChain(app, { ...chain, awaitingUser: false, waitReason: undefined }, id, chain.askRunId);
+    }
+    const reset = { stoppedByOwner: undefined, stoppedBySupervisor: undefined, codeResultMessageId: undefined, codeResultHandedOff: undefined };
+    if (!await requeueRun(app, id, reset, r.status)) throw new HttpError(409, "上一轮仍在收尾，请稍后再试");
+    return getRun(app, id);
+  });
+}
+
 /** Rounds a coding delegation runs before the reviewer's requests wait for the owner (config agents.autoAdvance.codeRounds). */
 export const maxCodeRounds = (app: App, chain?: CodeChain | null) => chain?.maxRounds ?? app.config.agents.autoAdvance.codeRounds;
 
@@ -189,6 +218,11 @@ export async function queueNextCodeRound(
         ...(input.taskMode ? { taskMode: true, ...(roundNotes ? { roundNotes } : {}) } : {}),
         // review-lead named the checks the fixes touch; the others are not re-run this round.
         ...(opts.reviewOnly?.length ? { reviewOnly: opts.reviewOnly } : {}),
+        // A retried review still checks out the same branches and stays read-only.
+        ...(opts.extraInput?.retryOf ? {
+          fromBranches: current.input.fromBranches, branchNames: current.input.branchNames, startCommits: current.input.startCommits,
+          branches: current.input.branches, fetch: current.input.fetch, othersWork: current.input.othersWork,
+        } : {}),
         // A round of Git work (finishing a stopped sync, moving onto the latest target) says so here.
         ...(opts.extraInput ?? {}),
         continueFrom: chain.rounds[0],

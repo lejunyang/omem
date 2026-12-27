@@ -3,8 +3,9 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../../src/a
 import { setAuthFetchForTests } from "../../../../src/kernel/identity/connections/providers.ts";
 import { storeConnection } from "../../../../src/kernel/identity/vault.ts";
 import { all, one } from "../../../../src/core/db.ts";
-import { createUser } from "../../../../src/core/users.ts";
-import { listWatches, savePlatformDoc, syncWatches } from "../../../../src/kernel/modules/plugins/catalog/platforms.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
+import { addWatch, listWatches, savePlatformDoc, syncWatches } from "../../../../src/kernel/modules/plugins/catalog/platforms.ts";
 import { loadPlugins } from "../../../../src/kernel/modules/plugins/registry.ts";
 import type { PluginConnection } from "../../../../src/kernel/modules/plugins/types.ts";
 import { readFile, readPage, renderPage, type FigmaComment, type FigmaNode } from "../../../../plugins/figma/pages.ts";
@@ -217,6 +218,24 @@ describe("Figma pages", async () => {
     const after = await sources();
     expect(after.find((s) => s.uri === "figma:page/K1:1:0")!.updated_at).toBe(before.find((s) => s.uri === "figma:page/K1:1:0")!.updated_at);
     expect(after.find((s) => s.uri === "figma:page/K1:1:2")!.text).toContain("新入口");
+  });
+
+  it("撤回写权限后，自动同步不读平台，也不删掉原空间的整份材料", async () => {
+    const spaceId = "designs", provider = "connect-figma", kind = "file", target = "K3";
+    files.set(target, { name: "旧稿", lastModified: "2026-12-03T00:00:00Z", pages: [] });
+    await createSpace(app, { id: spaceId, kind: "project", name: "设计稿" });
+    await addMember(app, spaceId, "ann", "editor");
+    const original = await savePlatformDoc(app, { userId: "ann", spaceId, provider, kind, id: target, doc: { title: "旧稿", text: "保留原稿" } });
+    const watch = await addWatch(app, "ann", { provider, kind, target, spaceId });
+    await addMember(app, spaceId, "ann", "reader");
+    calls.length = 0;
+    const result = await syncWatches(app, { id: watch.id });
+    expect(await one(app.db, "select text, deleted_at from sources where id = ?", original.id)).toEqual({ text: "保留原稿", deleted_at: null });
+    expect(result).toMatchObject({ failed: 1, saved: 0 });
+    expect(calls).toHaveLength(0);
+    expect((await listWatches(app, "ann")).find(w => w.id === watch.id)?.lastError).toContain("无权写空间");
+    await addMember(app, spaceId, "ann", "editor");
+    expect(await syncWatches(app, { id: watch.id })).toMatchObject({ failed: 0, saved: 1 });
   });
 
   it("keeps a file in a watched project by its pages", async () => {

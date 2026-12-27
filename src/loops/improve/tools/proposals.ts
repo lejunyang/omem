@@ -2,7 +2,9 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { z } from "zod";
 import { changeWords } from "../behavior-changes.ts";
 import { HttpError } from "../../../core/util.ts";
-import { OWNER } from "../../../core/users.ts";
+import { canReadProfileDetails } from "../../../context/profiles/proposals/store.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
+import { checkSharedSkillChanges } from "../../../context/skills/shared-reader.ts";
 
 export function registerProfileChangeTools() {
   def({
@@ -28,6 +30,7 @@ export function registerProfileChangeTools() {
       if (!content) throw new HttpError(400, `kind=${a.kind} 需要对应的 ${a.kind} 参数`);
       // An agent's skill change is in use at once, whoever proposes it (a profile's review, the assistant in a conversation): the owner's standing word. Told, and taken back from its notice.
       if (a.kind === "skill" && ctx.actor === "agent" && !ctx.shadow && ctx.runId) {
+        if (a.skill) await checkSharedSkillChanges(ctx, [a.skill.name]);
         const r = await applyReviewSkill(ctx, { target: a.target, title: a.title, reason: a.reason, content, effect: a.change_effect, why: a.change_reason });
         if (r.waits) return `技能 ${r.name} 是本人自己写或改过的，没有直接换成这一版：已作为建议 ${r.id} 等本人在「进化」页确认。`;
         return `技能 ${r.name} 已${r.created ? "新建" : "更新"}并启用${r.mounted.length ? `，挂到 ${r.mounted.join("、")}` : ""}（记录 ${r.id}）。已经告诉本人改了什么，本人 7 天内可以撤回。`;
@@ -43,7 +46,7 @@ export function registerProfileChangeTools() {
     description: "读一条进化记录的全部内容：助手对技能、档案、规则、关注的一次改动（改动前后各段），或复盘提的一条提议（提议的全文、和现在在用的差在哪），以及它接着哪条改的、之后又被接着改过几次。本人在进化页点“接着改”时，他的消息后面附着记录编号。",
     schema: z.object({ id: z.string().describe("记录编号，如 change:… 或 proposal:…（本人消息后面的说明里给出）") }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "进化记录只有本人的运行可以读");
+      if (!readersFor(ctx).every(canReadProfileDetails)) throw new HttpError(403, "进化记录只有本人的运行可以读");
       return (await import("../evolution.ts")).readChange(ctx.app, a.id);
     },
   });

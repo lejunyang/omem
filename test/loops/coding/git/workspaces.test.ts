@@ -4,7 +4,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { branchWorktree, settleRound } from "../../../../src/loops/coding/branch/code-branch.ts";
+import { branchWorktree, identity, roundCommitFiles, settleRound } from "../../../../src/loops/coding/branch/code-branch.ts";
+import { applyReverts, scheduleWorkRevert } from "../../../../src/loops/coding/tasks/code-tasks.ts";
 import { codeFolders, codeRunsAt, discardCodeRun, runCodeTask, worktreesOf } from "../../../../src/loops/coding/code.ts";
 import { queueStandaloneFix } from "../../../../src/loops/coding/review/review-fix.ts";
 import { ideUrl } from "../../../../web/src/modules/coding/lib/ide.ts";
@@ -46,6 +47,36 @@ const fillOtherSlots = () => seqMap(Array.from({ length: MAX_POOL - 1 }), async 
 });
 
 describe("reusable workspaces", () => {
+  it("commits only the selected paths, even with a staged deletion or a file name containing brackets", async () => {
+    const { id } = await codeRun();
+    const wt = await borrowFor(id);
+    try {
+      const file = join(wt.path, "[id].ts"), other = join(wt.path, "i.ts");
+      writeFileSync(file, "old\n");
+      writeFileSync(other, "old\n");
+      sh(wt.path, "add", "-A");
+      sh(wt.path, "commit", "-qm", "加路由");
+      const base = sh(wt.path, "rev-parse", "HEAD").trim();
+      writeFileSync(file, "updated\n");
+      const files = roundCommitFiles(wt);
+      writeFileSync(other, "from checks\n");
+      settleRound(root, wt, "改路由", { files });
+      expect(sh(wt.path, "show", "HEAD:[id].ts").trim()).toBe("updated");
+      expect(sh(wt.path, "show", "HEAD:i.ts").trim()).toBe("old");
+
+      sh(wt.path, "rm", "-q", "app.ts");
+      writeFileSync(other, "new\n");
+      settleRound(root, wt, "删旧入口");
+      expect(sh(wt.path, "show", "HEAD:i.ts").trim()).toBe("new");
+      expect(sh(wt.path, "status", "--porcelain")).toBe("");
+
+      await scheduleWorkRevert(app, id, [wt], { file: { space: wt.space, path: "[id].ts", rev: base } }, "owner");
+      await applyReverts(app, id, [wt], noLog, identity);
+      expect(sh(wt.path, "show", "HEAD:[id].ts").trim()).toBe("old");
+      expect(sh(wt.path, "show", "HEAD:i.ts").trim()).toBe("new");
+    } finally { releaseWorkspace(id, wt); }
+  });
+
   it("makes omem's own slots as needed, keeps ignored files and drops the run's changes when given back", async () => {
     const link = join(app.runsDir, "r1", "work", "shop-web");
     const slot = (await leaseWorkspace(app, await repo(), "r1", link, noLog))!.path;

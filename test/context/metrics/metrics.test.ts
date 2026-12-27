@@ -3,13 +3,14 @@ import { metricProviders } from "../../../src/kernel/modules/plugins/hooks/proce
 import type { MetricProvider } from "../../../packages/plugin-sdk/server.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { collectDue } from "../../../src/context/metrics/collect.ts";
+import { trialThreshold } from "../../../src/context/metrics/trial.ts";
 import { defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../../../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -139,7 +140,7 @@ describe("metrics", () => {
       const p = { metricId: m.id, at: day(0), value: 1 };
       collect.mockResolvedValueOnce([p, { ...p, metricId: "unrequested" }])
         .mockResolvedValueOnce([p, { ...p, at: "invalid" }])
-        .mockRejectedValueOnce(new Error("数据源离线")).mockResolvedValueOnce([p]);
+        .mockRejectedValueOnce(new Error("数据源离线")).mockResolvedValueOnce([p, { ...p, at: `${p.at}T00:00:00+08:00`, value: 2 }]);
       for (let i = 0; i < 3; i++) {
         const at = start + i * 86400_000;
         expect(await collectDue(app, at)).toEqual([]);
@@ -152,10 +153,44 @@ describe("metrics", () => {
       expect(await all(app.db, "select 1 from notifications where title like '指标采集失败%'")).toHaveLength(1);
       await collectDue(app, start + 3 * 86400_000);
       expect((await getMetric(app, m.id))?.lastError).toBeUndefined();
-      expect(await metricPoints(app, m.id)).toMatchObject([{ value: 1 }]);
+      expect(await metricPoints(app, m.id)).toMatchObject([{ at: p.at, value: 2 }]);
     } finally {
       metricProviders.delete(providerId);
     }
+  });
+
+  it("插件重采带时区的日值，沿用旧版同一时刻的记录，其他维度和小时值不动", async () => {
+    const app = await testApp(), providerId = "sample:day";
+    onTestFinished(() => app.db.close());
+    const date = day(1), midnight = `${date}T00:00:00+08:00`, utc = new Date(midnight).toISOString();
+    const pc = { 端: "电脑" }, mobile = { 端: "手机" };
+    metricProviders.set(providerId, {
+      plugin: "sample", spaces: [], def: { id: "day", label: "访问量", querySchema: z.string(),
+        collect: async (_ctx, req) => req.metrics.flatMap(m => [
+          { metricId: m.id, at: midnight, value: 12, dims: pc },
+          { metricId: m.id, at: `${date}T08:00:00+08:00`, value: 13, dims: pc },
+          { metricId: m.id, at: `${date}T09:00:00+08:00`, value: 14, dims: pc },
+        ]) },
+      context: (_app, userId, spaceId, signal) => ({ userId, spaceId, signal, connection: async () => null }),
+    });
+    try {
+      const daily = await defineMetric(app, { name: "访问日值", providerId, providerQuery: "visits", schedule: "daily" });
+      const hourly = await defineMetric(app, { name: "每小时访问量", providerId, providerQuery: "visits", schedule: "hourly" });
+      // The previous provider adapter always stored the UTC instant, including whole days.
+      const morning = `${date}T00:00:00.000Z`, later = `${date}T01:00:00.000Z`;
+      await recordPoints(app, daily.id, [{ at: utc, value: 11, dims: pc }, { at: utc, value: 21, dims: mobile }]);
+      await run(app.db, "insert into metric_points(metric_id,at,value,dims,created_at) values(?,?,?,?,?)", daily.id, morning, 10, JSON.stringify(pc), morning);
+      await collectDue(app, Date.now() + 86400_000);
+      expect(await metricPoints(app, hourly.id)).toMatchObject([{ at: utc, value: 12 }, { at: morning, value: 13 }, { at: later, value: 14 }]);
+      const expected = [
+        { at: utc, value: 21, dims: mobile }, { at: date, value: 12, dims: pc }, { at: morning, value: 13, dims: pc }, { at: later, value: 14, dims: pc },
+      ];
+      expect(await metricPoints(app, daily.id)).toMatchObject(expected);
+      expect(await metricPoints(app, daily.id, { dims: pc, limit: 1 })).toMatchObject([{ at: later, value: 14 }]);
+      expect((await trialThreshold(app, daily, { baseline: 12, threshold: 0.08 })).next).toContain(morning);
+      await collectDue(app, Date.now() + 2 * 86400_000);
+      expect(await metricPoints(app, daily.id)).toMatchObject(expected);
+    } finally { metricProviders.delete(providerId); }
   });
 
   it("keeps omem's own use day by day, once per day", async () => {

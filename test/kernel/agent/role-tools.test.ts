@@ -8,7 +8,7 @@ import { createProposal } from "../../../src/context/profiles/proposals/store.ts
 import { skillCandidates } from "../../../src/loops/improve/replay-skills.ts";
 import { roleState, roleTools, setRoleTools } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { handInTools, loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
-import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveSkill, setSkillStatus, skillHeld } from "../../../src/kernel/agent/prompt/specs.ts";
+import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveRaw, saveSkill, setSkillStatus, skillHeld } from "../../../src/kernel/agent/prompt/specs.ts";
 import { expandTools } from "../../../src/agents/tool-help.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
 import { testApp } from "../../helpers.ts";
@@ -101,6 +101,9 @@ describe("picking tools by group", () => {
     // A role's own hand-in tools never come with a group.
     expect(given).not.toContain("submit_plan");
     expect(() => saveAgentSpec(app, { name: "reader", tools: ["group:nope"] }, "user")).toThrow(/没有这些工具分组：group:nope/);
+    const raw = (field: string) => saveRaw(app, "agent", "reader", `---\ndescription: 只读查资料\n${field}\n---\n查资料。`);
+    expect(() => raw("tools: [group:nope]")).toThrow(/没有这些工具分组：group:nope/);
+    expect(() => raw("ai: {use: [nope]}")).toThrow(/不认识的 AI 组：nope/);
     expect(readAgentSpec(app, "reader").tools).toContain("group:wiki");
   });
 

@@ -14,6 +14,7 @@ import { addIgnoreRule } from "../../../src/kernel/asks/notify-lessons.ts";
 import { previewDecisionPlan } from "../../../src/kernel/asks/plans/manage.ts";
 import { noteVerdict, type Verdict, type VerdictEntry } from "../../../src/kernel/runs/handling.ts";
 import type { MentionChannel } from "../../../src/loops/mentions/channel.ts";
+import { noteAsk } from "../../../src/loops/mentions/reply-learn.ts";
 import { triage, triageMaterial } from "../../../src/loops/mentions/triage.ts";
 import { coachTask } from "../../../src/loops/intake/listen-coach.ts";
 import { defaultContext, getContext, saveContext } from "../../../src/loops/intake/listen.ts";
@@ -70,6 +71,33 @@ it("标“这条该提醒我”：进“不用提醒”的反例、判断方案�
   expect(JSON.stringify(await material())).not.toContain("发布单还差你点一下");
   expect((await label(ref))!.label).toBeNull();
   expect(await all(app.db, "select verdict from reply_samples where verdict is not null")).toEqual([]);
+});
+
+it("一次分诊合并两条消息，最后一条标记取消时才撤掉整批的标签和案例纠正", async () => {
+  const ref = await ignored("om_a", "请看一下发布单");
+  await said("om_b", "今天要确认");
+  await verdict("om_b", "mention", "quiet", ref);
+  await noteAsk(app, "owner", ref, channel, { chatId: chat, chatName: "项目 A", chatKind: "group", topicId: null },
+    ["om_a", "om_b"].map(id => ({ id, sender: "小王", senderId: null, atMs: Date.now(), text: id, topicId: null, quoted: null, sourceId: null, ref: null })));
+  const labels = () => one(app.db, "select label, verdict from decisions d join reply_samples s on d.ref = s.id where d.ref = ? and d.scene = 'triage'", ref);
+  await markRemind(app, "owner", "om_a", true);
+  await markRemind(app, "owner", "om_b", true);
+  await markRemind(app, "owner", "om_a", false);
+  expect((await quietMessages(app, "owner", "mention")).messages.filter(m => m.marked).map(m => m.id)).toEqual(["om_b"]);
+  expect(await labels()).toEqual({ label: "needed", verdict: "should-reply" });
+  await markRemind(app, "owner", "om_b", false);
+  expect(await labels()).toEqual({ label: null, verdict: null });
+});
+
+it("消息编号互为前缀，标记和取消只影响各自的案例", async () => {
+  await ignored("om_10", "周一发布");
+  await ignored("om_1", "周二开会");
+  await markRemind(app, "owner", "om_10", true);
+  await markRemind(app, "owner", "om_1", true);
+  const marked = () => all(app.db, "select ask from reply_samples where verdict = 'should-reply' order by message_ids");
+  expect(await marked()).toEqual([{ ask: "周二开会" }, { ask: "周一发布" }]);
+  await markRemind(app, "owner", "om_1", false);
+  expect(await marked()).toEqual([{ ask: "周一发布" }]);
 });
 
 it("只列真没提醒的：别的入口提醒过、答过的不列，超过 7 天的不列，成员关注里的不算本人的；关注看过的记在那个关注上", async () => {

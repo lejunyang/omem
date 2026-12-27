@@ -17,7 +17,7 @@ import { config } from "./module/data.ts";
 import { OWNER } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";
 import { onProtoStage } from "./protos/promote.ts";
-import type { ProtoScene, ProtoVersion, UiProto } from "./protos/index.ts";
+import type { ProtoScene, UiProto } from "./protos/index.ts";
 import type { Spec } from "./types.ts";
 
 /** Where the production pages are open: the address of a scene, and how to close what was opened for it. */
@@ -76,8 +76,8 @@ const openProduction: OpenProduction = async (app, p) => {
  * say it in the prototype's conversation. Returns what was said (also when it could not compare).
  */
 export async function compareMigrated(app: App, p: UiProto): Promise<string> {
-  const { protoVersions, say, sceneCapture } = await import("./protos/index.ts");
-  const v: ProtoVersion | undefined = p.confirmedVersion ? (await protoVersions(app, p.id)).find((x) => x.seq === p.confirmedVersion) : undefined;
+  const { versionOf, say, sceneCapture } = await import("./protos/index.ts");
+  const v = p.confirmedVersion ? await versionOf(app, p.id, p.confirmedVersion) : null;
   const tell = async (text: string) => {
     await say(app, p, text, { uidesignProto: p.id, stage: "migrated", compare: true }).catch(() => {});
     return text;

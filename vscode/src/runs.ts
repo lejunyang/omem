@@ -1,14 +1,15 @@
 import * as vscode from "vscode";
-import { STATUS, type Api, type Run } from "./api";
+import type { Api } from "./api";
 import type { Current } from "./current";
+import { belongs, type Work } from "./project";
 
-/** Recent delegations (first rounds), the current one marked; open its folder or follow it here. */
+/** Ask for this project's delegations, already grouped by work, including later rounds and multi-repo work. */
 export class Runs implements vscode.TreeDataProvider<RunItem> {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changed.event;
 
   constructor(private readonly api: Api, private readonly current: Current) {
-    current.onDidChange(() => this.changed.fire());
+    current.onDidChange(() => this.refresh());
   }
 
   refresh() {
@@ -20,19 +21,16 @@ export class Runs implements vscode.TreeDataProvider<RunItem> {
   }
 
   async getChildren(): Promise<RunItem[]> {
+    const project = this.current.project;
+    const space = project?.space?.id;
+    if (!space) return [];
     try {
-      const { runs } = await this.api.get<{ runs: Run[] }>("/api/runs?kind=code&limit=60");
-      const firsts = runs.filter((r) => !r.input.continueFrom).slice(0, 30);
-      const latest = new Map<string, Run>();
-      for (const r of runs) {
-        const root = String(r.input.continueFrom ?? r.id);
-        if (!latest.has(root)) latest.set(root, r);
-      }
-      const here = this.current.run;
-      return firsts.map((r) => new RunItem(latest.get(r.id) ?? r, !!here && here.rounds.includes(r.id)));
+      const works = await this.api.get<Work[]>(`/api/code-works?space=${encodeURIComponent(space)}&ended=true&limit=100`);
+      if (this.current.project !== project) return [];
+      // The web API includes child spaces too. Here the exact repository must participate.
+      return works.filter((w) => belongs(w, space)).map((w) => new RunItem(w, !!this.current.run?.rounds.includes(w.rootId)));
     } catch (e) {
-      // Not connected: the view's welcome text says how to connect.
-      if (!this.api.reachable) return [];
+      if (!this.api.reachable || this.current.project !== project) return [];
       const item = new RunItem(null, false);
       item.label = (e as Error).message;
       return [item];
@@ -41,26 +39,17 @@ export class Runs implements vscode.TreeDataProvider<RunItem> {
 }
 
 export class RunItem extends vscode.TreeItem {
-  constructor(readonly run: Run | null, here: boolean) {
-    super(run ? run.title : "", vscode.TreeItemCollapsibleState.None);
-    if (!run) {
+  constructor(readonly work: Work | null, here: boolean) {
+    super(work?.title ?? "", vscode.TreeItemCollapsibleState.None);
+    if (!work) {
       this.iconPath = new vscode.ThemeIcon("error");
       return;
     }
-    const out = run.output;
-    // A delegation on work branches is confirmed (pushed), not applied (docs/v2/adapters/ide.md).
-    const confirmed = ((out.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
-    const state = out.appliedAt ? (confirmed ? "已确认" : "已应用") : out.discardedAt ? "已丢弃" : STATUS[run.status] ?? run.status;
-    const round = (run.input as { round?: number }).round;
-    this.description = `${here ? "● 当前 · " : ""}${round ? `第 ${round} 轮 · ` : ""}${state}${out.verdict ? ` · ${verdict(String(out.verdict))}` : ""}`;
-    this.tooltip = `${run.title}\n${run.id} · ${new Date(run.createdAt).toLocaleString()}`;
-    this.iconPath = new vscode.ThemeIcon(run.status === "running" ? "sync~spin" : run.status === "queued" ? "clock" : run.status === "failed" ? "error" : out.appliedAt ? "check-all" : "git-pull-request");
-    const hasFolder = !out.discardedAt;
-    this.contextValue = hasFolder ? "run-folder" : "run";
+    const { stage, rounds } = work;
+    this.description = [here && "● 当前", rounds > 1 && `第 ${rounds} 轮`, stage.text].filter(Boolean).join(" · ");
+    this.tooltip = `${work.title}\n${stage.text} · ${new Date(work.updatedAt).toLocaleString()}`;
+    this.iconPath = new vscode.ThemeIcon(stage.group === "active" ? "sync~spin" : stage.cls === "danger" ? "error" : stage.group === "ended" ? "check-all" : "git-pull-request");
+    this.contextValue = "run-folder";
     this.command = { command: "omem.showRun", title: "看评审", arguments: [this] };
   }
-}
-
-function verdict(v: string) {
-  return ({ approved: "评审通过", "changes-requested": "要修改", "awaiting-plan": "等确认评审计划", "no-changes": "没有改动", "sync-conflict": "同步冲突" } as Record<string, string>)[v] ?? v;
 }

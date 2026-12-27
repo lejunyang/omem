@@ -49,7 +49,6 @@ export type SecretRule = z.infer<typeof secretRule>;
 export const judgeSetting = z.object({ use: z.enum(["follow", "one", "local"]).default("follow"), provider: z.string().default(""), model: z.string().default("") })
   .refine((j) => j.use !== "one" || j.provider, "选一个模型");
 export type JudgeSetting = z.infer<typeof judgeSetting>;
-export const FOLLOW: JudgeSetting = { use: "follow", provider: "", model: "" };
 
 export const materialsConfig = z.object({
   filters: z.record(z.string(), materialFilterSetting).default({}),
@@ -62,7 +61,7 @@ export const materialsConfig = z.object({
     except: z.object({ domains: z.array(word).default([]), words: z.array(word).default(["测试账号"]), sources: z.array(z.string().trim().min(1).max(1000)).default([]) })
       .default(() => ({ domains: [], words: ["测试账号"], sources: [] })),
   }).default(() => ({ rules: [], except: { domains: [], words: ["测试账号"], sources: [] } })),
-  judge: judgeSetting.default(() => FOLLOW),
+  judge: judgeSetting.prefault({}),
   /** How long the text a material had before it was changed is kept (src/context/sources/versions.ts), and the search records put aside: 0 not at all, null for good. */
   versions: z.object({ days: z.number().int().min(0).max(36500).nullable().default(365) }).default(() => ({ days: 365 })),
-}).default(() => ({ filters: {}, order: [], judge: FOLLOW, versions: { days: 365 }, secrets: { rules: [], except: { domains: [], words: ["测试账号"], sources: [] } } }));
+}).prefault({});

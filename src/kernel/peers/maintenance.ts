@@ -1,14 +1,38 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { App } from "../../core/app.ts";
 
-export function tail(file: string, lines: number) {
-  if (!existsSync(file)) return "";
-  const size = statSync(file).size;
-  const buf = readFileSync(file);
-  const text = buf.subarray(Math.max(0, size - 2_000_000)).toString("utf8");
-  return text.split("\n").slice(-lines).join("\n");
+/** Read backwards until the requested lines are complete. Only local callers can lift the peer byte limit. */
+export function tail(file: string, lines: number, maxBytes = 2_000_000) {
+  let fd: number;
+  try { fd = openSync(file, "r"); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw e;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const floor = Math.max(0, size - maxBytes);
+    const parts: Buffer[] = [];
+    for (let end = size; end > floor && lines > 0;) {
+      const start = Math.max(floor, end - 64 * 1024);
+      const block = Buffer.allocUnsafe(end - start);
+      const count = readSync(fd, block, 0, block.length, start);
+      // A final newline terminates the last line. Earlier adjacent newlines represent blank lines.
+      let i = count - 1;
+      for (; i >= 0; i--) {
+        if (block[i] === 10 && start + i !== size - 1 && --lines === 0) break;
+      }
+      parts.push(block.subarray(i + 1, count));
+      end = start;
+    }
+    const bytes = Buffer.concat(parts.reverse());
+    // The byte limit can fall inside a UTF-8 character. Decode once across all block boundaries.
+    let offset = 0;
+    while (offset < bytes.length && (bytes[offset] & 0xc0) === 0x80) offset++;
+    return bytes.toString("utf8", offset).replace(/\r\n/g, "\n").replace(/\n$/, "");
+  } finally { closeSync(fd); }
 }
 
 export function sh(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Promise<{ code: number | null; stdout: string; stderr: string }> {

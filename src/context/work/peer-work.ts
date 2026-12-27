@@ -163,15 +163,19 @@ async function status(app: App, args: z.infer<typeof lookup>, caller?: WorkCalle
 export type WorkResult = Awaited<ReturnType<typeof status>>;
 export type WorkInventory = Awaited<ReturnType<typeof inventory>>;
 
+async function cancel(app: App, args: z.infer<typeof lookup>, caller?: WorkCaller) {
+  const pair = await pairing(app, caller);
+  // A cancellation can overtake acceptance or arrive twice. Invalidate the key before releasing it.
+  return tx(app.db, async () => {
+    const id = await incoming(app, pair, args.key) ?? (await createRun(app, { kind: "peer-work", userId: (await hostAccount(app)).userId,
+      title: "已作废的设备尝试", input: { pair, request: { key: args.key } } })).id;
+    return { status: (await cancelRun(app, id)).status };
+  });
+}
+
 export const workCommands = {
   "work-info": { description: "派单协议、可用后端和仓库空间", schema: z.object({ target: scope.optional(), remote: z.boolean().optional() }).strict(), run: inventory },
   "work-accept": { description: "按配对授权接一块任务", schema: request, run: accept },
   "work-status": { description: "查询这台设备派来的尝试", schema: lookup, run: status },
-  "work-cancel": { description: "取消这台设备派来的尝试", schema: lookup, run: async (app: App, args: z.infer<typeof lookup>, caller?: WorkCaller) => {
-    const pair = await pairing(app,caller);
-    // A cancel may overtake a request whose response was lost. Keep its key invalidated.
-    const id = await incoming(app,pair,args.key) ?? (await createRun(app, { kind: "peer-work", userId: (await hostAccount(app)).userId,
-      title: "已作废的设备尝试", input: { pair, request: { key: args.key } } })).id;
-    return { status: (await cancelRun(app,id)).status };
-  } },
+  "work-cancel": { description: "取消这台设备派来的尝试", schema: lookup, run: cancel },
 };

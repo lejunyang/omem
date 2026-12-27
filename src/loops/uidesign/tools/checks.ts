@@ -71,7 +71,7 @@ def({
     for (const r of out.roots) {
       if (!r.result) continue;
       const target = `${workId ? `work:${workId}` : `run:${ctx.runId}`}${out.roots.length > 1 ? `@${r.space}` : ""}`;
-      const findings = await checks.carryStatus(ctx.app, target, "source", r.result.findings);
+      const findings = await checks.carryStatus(ctx.app, r.space, target, "source", r.result.findings);
       const open = findings.filter((f) => f.status === "open");
       const c = await checks.recordCheck(ctx.app, {
         spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: r.spec || null, by: ctx.userId, findings,
@@ -134,7 +134,7 @@ def({
       else {
         const { checkProbe } = await import("../check/page-rules.ts");
         const r = checkProbe(probe, spec);
-        const findings = await checks.carryStatus(ctx.app, target, "page", r.findings);
+        const findings = await checks.carryStatus(ctx.app, id, target, "page", r.findings);
         const open = findings.filter((f) => f.status === "open");
         const more = Object.values(r.more).reduce((n, x) => n + x, 0);
         const c = await checks.recordCheck(ctx.app, {
@@ -162,11 +162,11 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   const protoId = parts.shift()!;
   const version = parts.length && /^\d+$/.test(parts[0]) ? Number(parts.shift()) : undefined;
   const sceneName = parts.join(":").trim();
-  const { protoConventions, readProto } = await import("../protos/index.ts");
-  const p = await readProto(ctx.app, ctx.userId, protoId);
+  const { protoConventions, readProtoHead, versionOf } = await import("../protos/index.ts");
+  const p = await readProtoHead(ctx.app, ctx.userId, protoId);
   await space(ctx, await canRead(ctx, p.repoSpaceId) ? p.repoSpaceId : p.spaceId);
   const seq = version ?? p.version;
-  const v = p.versions.find((x) => x.seq === seq);
+  const v = await versionOf(ctx.app, p.id, seq);
   if (!v) throw new HttpError(404, p.version ? `原型 ${p.id} 没有第 ${seq} 版` : `原型 ${p.id} 还没有交过版本，没有场景可采`);
   const scene = sceneName ? v.scenes.find((s) => s.name === sceneName) : v.scenes[0];
   if (!scene) throw new HttpError(404, `原型 ${p.id} 第 ${seq} 版没有场景 ${sceneName}；有 ${v.scenes.map((s) => s.name).join("、") || "（没有）"}`);

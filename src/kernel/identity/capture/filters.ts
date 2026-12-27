@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { saveConfig } from "../../../core/config.ts";
+import { saveConfigSections } from "../../../core/config.ts";
 import { all, one } from "../../../core/db.ts";
 import { findUser, updateUser } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
@@ -101,8 +101,8 @@ export async function forgetFilters(app: App, plugin: string) {
   const own = (key: string) => key.startsWith(`${plugin}:`), without = <T>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([key]) => !own(key)));
   const { materials } = app.config;
   if (Object.keys(materials.filters).some(own)) {
-    app.config.materials = { ...materials, filters: without(materials.filters), order: materials.order.filter((key) => !own(key)) };
-    await saveConfig(app.config, app.home);
+    const order = materials.order.filter(key => !own(key));
+    await saveConfigSections(app, { materials: { ...materials, filters: without(materials.filters), order } });
   }
   for (const [userId, mine] of await choicesOf(app)) {
     if (!Object.keys(mine).some(own)) continue;

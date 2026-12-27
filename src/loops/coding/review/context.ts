@@ -35,7 +35,11 @@ export type Out = {
   codeChain?: CodeChain;
   reviewLeadDraft?: Omit<LeadResult, "by" | "stop">;
 };
-export type RoundContext = { runId: string; signal: AbortSignal; event(type: string, data: unknown): void };
+export type RoundContext = {
+  runId: string; signal: AbortSignal; event(type: string, data: unknown): void;
+  /** The owner requested another review of this round, even if the commits are unchanged. */
+  retryAll?: boolean; note?: string;
+};
 
 /** The coding run a tool call belongs to: the run itself, or the review run working on it. */
 export async function codeRunOf(app: App, runId: string | null): Promise<Run | null> {
@@ -133,8 +137,8 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   const brief = [
     `## ${branchReview ? "需求与评审要求" : "原始需求"}\n\n${originalTask}`,
     input.task && input.task !== originalTask ? `## 本轮任务\n\n${input.task}` : "",
-    input.itemId ? await materialsBrief(app, input.itemId, owner, { since: root !== run.id ? original.createdAt : undefined })
-      : input.contextItemId ? await materialsBrief(app, input.contextItemId, owner, { background: true }) : "",
+    input.itemId ? await materialsBrief(app, input.itemId, owner, { since: root !== run.id ? original.createdAt : undefined, spaces })
+      : input.contextItemId ? await materialsBrief(app, input.contextItemId, owner, { background: true, spaces }) : "",
     await decisionsBrief(app, [...await workRuns(app, run.id), ...(input.fromReview ? await workRuns(app, input.fromReview) : [])]),
     note ? `## 本人确认评审计划时补充\n\n${note}` : "",
     worktrees.length ? "评审时不改编码工作树里被 Git 跟踪的文件。被 Git 忽略的可以写（依赖、构建产物、测试缓存，比如 vitest 写的 `node_modules/.vite-temp`），所以跑测试、类型检查、构建可以直接在编码工作区里跑；报只读文件系统写不进去时，换到本轮快照或临时目录里跑。要改源码做实验时，在本轮快照里改，或者把所需源码复制到临时目录再测。" : "",
@@ -203,8 +207,7 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
     userId: await runUser(app, run.id),
     execution: opts.execution ?? namedReviewAI(run.input as CodeInput, "split"),
   });
-  const saved = ((await getRun(app, run.id)).output as { changePoints?: { round: number } }).changePoints;
-  if (saved?.round !== roundOf(run)) throw new Error("没有提交变更点");
+  if (!await splitSubmitted(app, run, "changePoints")) throw new Error("没有提交变更点");
 }
 
 type SplitContext = { workspace: ReturnType<typeof reviewWorkspace>; spaces: string[]; indexed: string[]; reviewTask: string; execution?: import("../../../kernel/agent/execution.ts").Execution };
@@ -228,8 +231,20 @@ async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitCon
     userId: await runUser(app, run.id),
     execution: c.execution,
   });
-  const saved = ((await getRun(app, run.id)).output as { designSplit?: { round: number } }).designSplit;
-  if (saved?.round !== roundOf(run)) throw new Error("没有把改动归到方案的决定上");
+  if (!await splitSubmitted(app, run, "designSplit")) throw new Error("没有把改动归到方案的决定上");
+}
+
+/** A retry or revision must submit again. A previous result of the same round stays visible on failure. */
+async function splitSubmitted(app: App, before: Run, key: "changePoints" | "designSplit") {
+  const prior = before.output[key] as { round: number; at?: string } | undefined;
+  const saved = (await getRun(app, before.id)).output[key] as typeof prior;
+  return saved?.round === roundOf(before) && (!prior || prior.round !== saved.round || prior.at !== saved.at);
+}
+
+/** Both the coding run itself and a separate review run can be writing this round's results. */
+export async function reviewBusy(app: App, run: Run) {
+  if (run.output.reviewStage && ["queued", "running"].includes(run.status)) return true;
+  return !!await one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", run.id);
 }
 
 /**
@@ -241,7 +256,7 @@ export async function requestSplit(app: App, runId: string, opts: { note?: strin
   const last = await getRun(app, (await workRuns(app, runId)).at(-1)!);
   if (last.kind !== "code" || !last.output.reviewPlan) throw new HttpError(400, "只有评审过的交办或分支评审能拆分需求");
   const revise = !!opts.revise && (await currentPoints(app, last)).length > 0;
-  if (await one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", last.id)) {
+  if (await reviewBusy(app, last)) {
     throw new HttpError(409, "这次评审还在进行，等它结束再拆分");
   }
   return createRun(app, {

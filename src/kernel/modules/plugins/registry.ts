@@ -16,29 +16,28 @@ import { registerProcessHooks, rememberGateScopes, stopDeviceProviders, subscrip
 import { registerFeatures } from "../../identity/features.ts";
 import { appConfig } from "../../identity/login/apps.ts";
 import { listConnections } from "../../identity/vault.ts";
-import { noteSharedUse, sharedConnectionOwner } from "../../identity/connections/connection-sharing.ts";
+import { sharedConnectionOwner } from "../../identity/connections/connection-sharing.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { saveConfig } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { asActing } from "../../../loops/rules/acting.ts";
 import { HttpError } from "../../../core/util.ts";
 import { setPluginSpecSource } from "../../agent/prompt/specs.ts";
 import { CORE_TOOLS, TOOL_GROUPS } from "../../../agents/tool-help.ts";
-import { registerTool, saveSourceFor, unregisterTools, watchesFor } from "../../../agents/tools.ts";
+import { type HostTool, registerTool, saveSourceFor, unregisterTools, watchesFor } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { platformList, registerPlatform } from "./catalog/platforms.ts";
+import { platformList, registerPlatform, toolConnections } from "./catalog/platforms.ts";
 import { pluginObjectKinds, registerObject, withObjectActions } from "./catalog/objects.ts";
 import { describeHooks, registerHook } from "./hooks/hooks.ts";
 import { htmlToMarkdown } from "../../../context/sources/html.ts";
 import { blockTool, materialSpaceScope, pluginContext, type PluginEnv } from "./catalog/blocks.ts";
 import { ensureService, stopPluginServices } from "./services/services.ts";
-import { ownerSettings, pluginSettings, savePluginSettings } from "./settings.ts";
-import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
+import { ownerSettings, pluginSettings, savePluginConfig, savePluginEnabled, savePluginSettings } from "./settings.ts";
+import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, manifestTrust, type RunMode } from "./trust.ts";
 import { startSandbox } from "./services/sandbox.ts";
 import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts"; import { materialWords } from "../../config/materials.ts"; import { pluginWrites } from "./tool-writes.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -50,13 +49,15 @@ import { registerPluginChannel } from "./catalog/channels.ts";
 import { checkSlot } from "./catalog/slots.ts";
 import { readLinks } from "./catalog/links.ts";
 import { needConnection, needOutsideAccess } from "../../identity/connections/connect-wait.ts";
-import type { AccessNeed, PluginApi, PluginBlock, PluginRegister, PluginSourceInput, PluginTool } from "./types.ts";
+import type { AccessNeed, PluginApi, PluginBlock, PluginPlatform, PluginRegister, PluginSourceInput, PluginTool } from "./types.ts";
 import { manifestSchema, type PluginManifest, type LoadedPlugin } from "./manifest.ts";
 import { readSpecs, seedSkills } from "./profiles.ts";
 
 export { manifestSchema, type PluginManifest, type LoadedPlugin, PLUGIN_TOOLS } from "./manifest.ts";
 
 const plugins = new Map<string, LoadedPlugin>();
+const toggling = new WeakSet<LoadedPlugin>();
+let host: App | null = null;
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Standalone builtins live in the package’s plugins/ for both source and compiled runs. */
@@ -102,7 +103,7 @@ async function asPlugin(env: PluginEnv, call: ToolContext) {
   return {
     ...await pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
     // A connection shared with them is noted on the call, so the audit of a write names its owner too (objects.ts).
-    connection: async (provider: string) => (await import("../../identity/connections/connection-sharing.ts")).callConnection(ctx.app, ctx, provider, (use) => noteSharedUse(call, use)),
+    connection: toolConnections(call, ctx),
     saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
 }
 
@@ -149,7 +150,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
     manifest,
     dir,
     source,
-    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? trustState(app, manifest.id, dir, linked, manifest.permissions.notify, manifest.permissions.embedder, manifest.backends, manifest.permissions.flow, manifest.permissions.credential, manifest.permissions.telemetry, manifest.permissions.material) : "none",
+    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? manifestTrust(app, { dir, linked, manifest }) : "none",
     linked,
     enabled: !app.config.plugins.disabled.includes(manifest.id),
     specs: [],
@@ -199,7 +200,6 @@ export async function loadCode(app: App, p: LoadedPlugin) {
 }
 async function loadPluginCode(app: App, p: LoadedPlugin) {
   const { manifest } = p;
-  const prefix = `${manifest.id}_`;
   if (p.source === "data" && trustMode(app, manifest.id) === "isolated") return loadIsolated(app, p);
   const credentials: Parameters<PluginApi["credential"]>[0][] = [];
   const api: PluginApi = {
@@ -218,23 +218,24 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       return { receive: channel.receive };
     },
     tool(t: PluginTool<any>) {
-      if (!t.name.startsWith(prefix)) throw new Error(`插件 ${manifest.id} 的工具名要以 ${prefix} 开头：${t.name}`);
-      if (p.source === "data" && t.write && !manifest.permissions.write) throw new Error(`插件 ${manifest.id} 的工具 ${t.name} 会写入，但清单没有声明 permissions.write`);
-      checkToolGroup(p, t.name, t.group);
-      if (t.rung !== undefined && t.rung !== "ask" && t.rung !== "report") throw new Error(`插件 ${manifest.id} 的工具 ${t.name}：rung 只能是 ask 或 report`);
       // A built-in plugin's write tools are audited by the host, once for all of them (objects.ts).
       const audited = p.source === "builtin" && !!t.write;
       // A credential plugin's tool may act with the caller's login of its own credential (an access request, say).
       const withLogin = async (ctx: ToolContext) => manifest.permissions.credential
         ? { ...await asPlugin(p.env, ctx), credential: await pluginLogins(ctx.app, asActing(ctx).userId, manifest.id) }
         : await asPlugin(p.env, ctx);
-      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, writes: pluginWrites(manifest.id, t, t.schema.shape), available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, async (ctx, args) => t.handler(await withLogin(ctx), args), audited) }, { approval: t.approval });
-      p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
+      addPluginTool(p, t, {
+        name: t.name, description: t.description, schema: t.schema, write: t.write,
+        writes: pluginWrites(manifest.id, t, t.schema.shape),
+        available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined,
+        handler: withObjectActions(manifest.id, t.name, async (ctx, args) => t.handler(await withLogin(ctx), args), audited),
+      });
     },
     block(b: PluginBlock<any>) {
       if (!/^[a-z][a-z0-9_]{0,23}$/.test(b.kind)) throw new Error(`内容块类型不合法：${b.kind}`);
       if (!b.display && !b.grade) throw new Error(`内容块 ${b.kind} 要么只展示（display），要么能提交（grade）`);
-      const name = `${prefix}${b.kind}`;
+      const name = `${manifest.id}_${b.kind}`;
+      checkToolGroup(p, name);
       registerTool(blockTool(name, b, () => p.env));
       // Handing in a block is what the plugin's agent is there for: offered directly, like a role's submit tool.
       CORE_TOOLS.add(name);
@@ -276,11 +277,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
     settings: await ownerSettings(app, manifest.id, manifest.settings),
     resolveCommand: name => hostProgram(name, { keepOut: [app.home] }),
     fetch: authFetch,
-    platform(def) {
-      if (p.source === "data" && !manifest.permissions.platforms.includes(def.provider)) throw new Error(`插件 ${manifest.id} 的平台包 ${def.provider} 没有在 permissions.platforms 里声明`);
-      p.connectors.push(registerPlatform(manifest.id, def));
-      p.platforms.push(def.provider);
-    },
+    platform: def => addPluginPlatform(p, def),
     platforms: () => platformList(),
     text: { html: htmlToMarkdown },
     appConfig(provider) {
@@ -314,12 +311,29 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
   groupTools(p);
 }
 
+/** 两种运行方式都先检查，再逐个登记。后面出错时，卸载只撤回已经登记成功的项。 */
+function addPluginTool(p: LoadedPlugin, t: Pick<PluginTool, "page" | "approval" | "members" | "group" | "rung">, tool: HostTool) {
+  const { id, permissions } = p.manifest, { name } = tool;
+  if (!name.startsWith(id + "_")) throw new Error(`插件 ${id} 的工具名要以 ${id}_ 开头：${name}`);
+  if (p.source === "data" && tool.write && !permissions.write) throw new Error(`插件 ${id} 的工具 ${name} 会写入，但清单没有声明 permissions.write`);
+  checkToolGroup(p, name, t.group);
+  if (t.rung !== undefined && t.rung !== "ask" && t.rung !== "report") throw new Error(`插件 ${id} 的工具 ${name}：rung 只能是 ask 或 report`);
+  registerTool(tool, { approval: t.approval });
+  p.tools.push({ name, page: !!t.page, write: !!tool.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
+}
+
+function addPluginPlatform(p: LoadedPlugin, def: PluginPlatform) {
+  const { id, permissions } = p.manifest;
+  if (p.source === "data" && !permissions.platforms.includes(def.provider)) throw new Error(`插件 ${id} 的平台包 ${def.provider} 没有在 permissions.platforms 里声明`);
+  p.connectors.push(registerPlatform(id, def));
+  p.platforms.push(def.provider);
+}
+
 /**
  * A tool's `group`: the plugin's own id or `<id>-<purpose>`, and not a group another part of omem
  * already fills (a plugin named like a host area cannot take over that area's group).
  */
-function checkToolGroup(p: LoadedPlugin, tool: string, group: string | undefined) {
-  if (group === undefined) return;
+function checkToolGroup(p: LoadedPlugin, tool: string, group = p.manifest.id) {
   const plugin = p.manifest.id;
   if (group !== plugin && !new RegExp(`^${plugin}-[a-z][a-z0-9-]{0,30}$`).test(group)) throw new Error(`插件 ${plugin} 的工具 ${tool}：group 要写 ${plugin} 或 ${plugin}-<用途>：${group}`);
   const own = new Set(p.tools.map((t) => t.name));
@@ -394,10 +408,12 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
   const { manifest } = p;
   const server = serverFile(p.dir, manifest);
   if (!server || !existsSync(server)) return;
-  const sb = await startSandbox(app, { id: manifest.id, dir: p.dir, server, services: manifest.services }, {
+  await startSandbox(app, { id: manifest.id, dir: p.dir, server, services: manifest.services }, {
     ...processApi(p),
     answerAsk: outletAnswerFor(app, p),
-    prefix: `${manifest.id}_`,
+    undo: p.connectors,
+    tool: (t, tool) => addPluginTool(p, t, tool),
+    platform: def => addPluginPlatform(p, def),
     packageRoot: packageRoot(),
     connected: connectedTo(manifest.id, () => p.platforms),
     settings: (userId) => pluginSettings(app, manifest.id, manifest.settings, userId),
@@ -408,23 +424,6 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
     },
     services: (name) => manifest.services.find((s) => s.name === name),
   });
-  p.connectors.push(() => sb.stop());
-  for (const t of sb.tools) {
-    try {
-      checkToolGroup(p, t.name, t.group);
-      if (t.rung !== undefined && t.rung !== "ask" && t.rung !== "report") throw new Error(`插件 ${manifest.id} 的工具 ${t.name}：rung 只能是 ask 或 report`);
-    } catch (e) {
-      unloadCode(p);
-      throw e;
-    }
-    p.tools.push({ name: t.name, page: t.page, write: t.write, approval: t.approval, members: t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
-  }
-  p.platforms.push(...sb.platforms);
-  const extra = [...sb.tools.filter((t) => t.write && !manifest.permissions.write).map((t) => `会写入的工具 ${t.name}（permissions.write）`), ...sb.platforms.filter((x) => !manifest.permissions.platforms.includes(x)).map((x) => `平台包 ${x}（permissions.platforms）`)];
-  if (extra.length) {
-    unloadCode(p);
-    throw new Error(`插件 ${manifest.id} 做了清单没有声明的事：${extra.join("、")}`);
-  }
   await actionRungs(app, p);
   groupTools(p);
 }
@@ -437,8 +436,7 @@ async function actionRungs(app: App, p: LoadedPlugin) {
   await (await import("../../../loops/flows/object-actions.ts")).seedActionRungs(app, p.manifest.id, p.tools.filter((t) => t.rung).map((t) => ({ name: t.name, rung: t.rung! })));
 }
 
-/** The owner confirms a data plugin's code (as it is now): it runs from here on, no restart. */
-/** `permanent`: trust it for good (later code changes load without asking); undefined keeps the earlier choice. */
+/** 确认后立即加载代码。permanent 留空时沿用原来的永久信任设置。 */
 export async function trustPlugin(app: App, id: string, mode: RunMode = "isolated", permanent?: boolean) {
   const p = getPlugin(id);
   if (p.source !== "data" || !hasCode(p.dir, p.manifest)) throw new HttpError(400, `插件 ${id} 不需要信任`);
@@ -492,17 +490,11 @@ export function unloadCode(p: LoadedPlugin) {
   p.providers.splice(0);
   p.platforms.splice(0);
   p.logins.splice(0);
+  for (const kind of p.blocks.keys()) CORE_TOOLS.delete(`${p.manifest.id}_${kind}`);
   p.blocks.clear();
   p.slots.splice(0);
   stopPluginServices(p.manifest.id);
   releaseGroups(p);
-  // The plugin's own group, also when an earlier load filled it before groups were recorded.
-  // A host group of the same name (the built-in plugin `uidesign` and the host's `uidesign` tools) is not the plugin's to empty.
-  const group = TOOL_GROUPS.findIndex((g) => g.id === p.manifest.id);
-  if (group >= 0 && TOOL_GROUPS[group].tools.every((t) => names.includes(t))) {
-    if (TOOL_GROUPS[group].doc) TOOL_GROUPS[group].tools = [];
-    else TOOL_GROUPS.splice(group, 1);
-  }
 }
 
 /** Its services and streams are usable only when its code may run. */
@@ -511,17 +503,25 @@ export const codeRuns = (p: LoadedPlugin) => p.enabled && (p.trust === "builtin"
 /** Turn a plugin on or off (config plugins.disabled): its code loads or unloads at once, no restart. */
 export async function setPluginEnabled(app: App, id: string, on: boolean) {
   const p = getPlugin(id);
-  const disabled = new Set(app.config.plugins.disabled);
-  if (on) disabled.delete(id);
-  else disabled.add(id);
-  app.config.plugins = { ...app.config.plugins, disabled: [...disabled] };
-  await saveConfig(app.config, app.home);
+  if (toggling.has(p)) throw new HttpError(409, `插件 ${id} 正在切换启用状态，请稍后再试`);
+  toggling.add(p);
+  try { return await changeEnabled(app, p, on); }
+  finally { toggling.delete(p); }
+}
+
+async function changeEnabled(app: App, p: LoadedPlugin, on: boolean) {
+  const id = p.manifest.id;
+  await savePluginEnabled(app, id, on);
   if (p.enabled !== on) {
-    if (!on) await stopDeviceProviders(app, id);
+    if (!on) {
+      try { await stopDeviceProviders(app, id); }
+      catch (error) { await savePluginEnabled(app, id, true); throw error; }
+    }
     unloadCode(p);
     p.enabled = on;
     try {
-      if (on && (p.trust === "builtin" || p.trust === "trusted")) await loadCode(app, p);
+      if (on && p.trust === "trusted") p.trust = manifestTrust(app, p);
+      if (codeRuns(p)) await loadCode(app, p);
       p.specs = readSpecs(p);
       if (on) {
         await seedSkills(app, p);
@@ -531,7 +531,9 @@ export async function setPluginEnabled(app: App, id: string, on: boolean) {
       }
     } catch (e) {
       unloadCode(p);
-      p.specs = readSpecs(p);
+      p.enabled = false;
+      p.specs = [];
+      await savePluginEnabled(app, id, false);
       throw e;
     }
   }
@@ -574,12 +576,6 @@ onModuleSync(() => {
 
 setPluginSpecSource(pluginSpecSource(plugins));
 
-/**
- * Load (once per process) and set up for this library: space, skills. Built-in plugins first; a
- * plugin in the data directory with the same id is skipped. A broken plugin is skipped with a warning.
- */
-let host: App | null = null;
-
 /** The icon the nav shows: the owner's choice (settings → 插件), else the manifest's; an .svg becomes its URL. */
 export function pluginIcon(p: LoadedPlugin) {
   const icon = host?.config.plugins.icons[p.manifest.id] || p.manifest.icon;
@@ -593,8 +589,7 @@ export async function setPluginIcon(app: App, id: string, icon: string) {
   const icons = { ...app.config.plugins.icons };
   if (icon) icons[p.manifest.id] = icon;
   else delete icons[p.manifest.id];
-  app.config.plugins = { ...app.config.plugins, icons };
-  await saveConfig(app.config, app.home);
+  await savePluginConfig(app, { icons });
   return describePlugin(p);
 }
 
@@ -718,8 +713,9 @@ async function retryContributions(app: App, except: LoadedPlugin) {
   }
 }
 
-/** The plugin brings a page of its own (web/index.html); without one the shell shows its default page. */
-export const hasOwnPage = (p: LoadedPlugin) => existsSync(join(p.dir, "web", "index.html"));
+/** 发布包只带构建好的页面。源码开发时还没构建的页面也要让外壳认出来。 */
+export const hasOwnPage = (p: LoadedPlugin, builtPage = !!pluginWebDir(p)) =>
+  builtPage || (p.source === "builtin" && existsSync(join(p.dir, "web", "index.html")));
 
 /**
  * The built page, looked up each time so a fresh build is picked up: built-in pages are built to
@@ -735,6 +731,7 @@ const devPages = (p: LoadedPlugin) => p.source === "builtin" && process.env.OMEM
 
 /** For the nav and the plugin list: what each one offers. */
 export async function describePlugin(p: LoadedPlugin) {
+  const builtPage = !!(p.enabled && p.manifest.page && pluginWebDir(p));
   return {
     id: p.manifest.id,
     name: p.manifest.name,
@@ -755,7 +752,7 @@ export async function describePlugin(p: LoadedPlugin) {
     ...(host ? await broughtBy(host, p) : { flows: [], rules: [], mcp: [], answers: [], outlines: [] }),
     channels: p.channels,
     // own: the plugin's page in a sandboxed frame (built or not yet); otherwise the shell's default page.
-    page: p.enabled && p.manifest.page ? { title: p.manifest.page.title, own: hasOwnPage(p), built: !!pluginWebDir(p) || devPages(p) } : null,
+    page: p.enabled && p.manifest.page ? { title: p.manifest.page.title, own: hasOwnPage(p, builtPage), built: builtPage || devPages(p) } : null,
     enabled: p.enabled,
     runMode: p.source === "data" && p.trust !== "none" ? (host ? trustMode(host, p.manifest.id) : "isolated") : null,
     // Trusted for good: later code changes load without asking again (trust.ts).

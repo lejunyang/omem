@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { git } from "../../../../src/core/git.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import { addLocalMaterials } from "../../../../src/context/items/work/materials.ts";
+import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { extend, extensions } from "../../../../src/kernel/modules/extension-points.ts";
@@ -13,6 +16,7 @@ import { modules, setKnownModules } from "../../../../src/kernel/modules/sync.ts
 import { codeDesigns } from "../../../../src/loops/coding/extension-points.ts";
 import { runCodeTask } from "../../../../src/loops/coding/code.ts";
 import { codeWork } from "../../../../src/loops/coding/tasks/code-works.ts";
+import { runReqSplit, startReqSplit } from "../../../../src/loops/coding/tasks/req-split.ts";
 import { designDigestOf, reviewContext, splitChangePoints, SPLIT_BRIEF } from "../../../../src/loops/coding/review/context.ts";
 import { createDesign, decideDesign, designCounts, designForWork, getDesign, submitRevision } from "../../../../src/loops/designs/store.ts";
 import { designCoderText, designDigest, designReviewText } from "../../../../src/loops/designs/work.ts";
@@ -27,7 +31,7 @@ afterEach(() => {
 afterEach(() => new Promise<void>(r => setImmediate(r)));
 
 const reply = { text: "检查完成", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
-async function setup(branchReview = false) {
+async function setup(branchReview = false, withItem = false) {
   const app = await testApp();
   app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: {}, idleTimeoutMs: 60_000 });
   app.config.agents.default = "fake";
@@ -38,8 +42,18 @@ async function setup(branchReview = false) {
   git(dir, ["add", "."]);
   git(dir, ["-c", "user.name=Example", "-c", "user.email=example@example.com", "commit", "-qm", "初始代码"]);
   await createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: dir });
+  const item = withItem ? await upsertItem(app, undefined, { spaceId: "project-a", title: "调整订单" }) : null;
+  if (item) {
+    const { keys } = await saveReqs(app, [
+      { op: "add", key: "order", title: "核对订单金额" },
+      { op: "add", key: "note", space: "personal", title: "个人对账清单" },
+      { op: "link", id: "$order", to: "$note", note: "单独记账" },
+    ], { by: "user" }, { defaultSpace: item.spaceId, canRead() {}, canWrite() {} });
+    await addLocalMaterials(app, item.id, [{ kind: "req", ref: keys.order }], "owner");
+  }
   const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title: "调整功能", input: {
     task: "调整功能", repos: ["project-a"], taskMode: false, preCheck: false, design: "always",
+    ...(item ? { itemId: item.id } : {}),
     ...(branchReview ? { branches: { "project-a": "main" } } : {}),
   } });
   const base = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
@@ -60,7 +74,7 @@ describe("编码方案扩展点", () => {
   }, 120_000);
 
   it("没有处理者：要求先写方案的交办直接进入编码，并可交变更说明", async () => {
-    const { app, r, context, events } = await setup();
+    const { app, r, context, events } = await setup(false, true);
     setDisabledModules(["designs", "test-code-designs"]);
     expect(extensions("codeDesigns")).toEqual([]);
     const coder = vi.spyOn(runner, "runRole").mockResolvedValue(reply);
@@ -71,6 +85,14 @@ describe("编码方案扩展点", () => {
       expect(coder.mock.calls[0][1].role).toBe("coder");
       expect(coder.mock.calls[0][1].addTools).toContain("submit_design");
       expect(coder.mock.calls[0][1].task).not.toContain("## 方案");
+      const split = await startReqSplit(app, { itemId: String(r.input.itemId), userId: "owner" });
+      await runReqSplit({ ...context, run: split, output: data => setRunOutput(app, split.id, data) });
+      expect(coder.mock.calls[1][1]).toMatchObject({ role: "req-splitter", alsoRead: ["project-a"] });
+      // The owner can read both spaces, but only the attached requirement belongs to this round.
+      for (const task of [coder.mock.calls[0][1].task, (await reviewContext(app, r.id)).brief, coder.mock.calls[1][1].task]) {
+        expect(task).toContain("核对订单金额");
+        expect(task).not.toMatch(/个人对账清单|单独记账/);
+      }
       expect(events).not.toContainEqual(expect.objectContaining({ phase: "design" }));
       expect((await codeWork(app, r.id))!.design).toBeNull();
       expect(await designForWork(app, r.id)).toBeNull();

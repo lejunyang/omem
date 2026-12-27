@@ -1,7 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { excerpt, highlightTerms, markRanges, plainText, shortLink } from "../../../src/context/search/present.ts";
+import { snippet } from "../../../src/context/search/search.ts";
 
 const slice = (t: string, r: [number, number][]) => r.map(([s, e]) => t.slice(s, e));
+
+describe("snippet", () => {
+  it("keeps short text whole and starts at the first line if all lines fit in one window", () => {
+    expect(snippet("  申请已通过  ", "申请")).toBe("申请已通过");
+    expect(snippet("  🎯退款申请\n\n   \n审批流程  ", "审批流程", 7)).toBe("🎯退款申…");
+  });
+  it("counts repeated bigrams, keeps blank lines and includes the line before the winning window", () => {
+    const text = "说明\n退款\n退款\n其他\n证据\n\n请核对\n退款退款退款";
+    expect(snippet(text, "退款", 18)).toBe("…其他\n证据\n\n请核对\n退款退款退款");
+  });
+  it("prefers the earliest equal window, including ties with a shorter tail", () => {
+    const text = "票据\r\n  记录\r\n\r\n修订\r\n清单\r\n链接\r\nparseVueFile\r\n";
+    expect(snippet(text, "vue", 28)).toBe("…修订\r\n清单\r\n链接\r\nparseVueFile");
+    expect(snippet(text, "归档", 8)).toBe("票据\r\n  记录…");
+  });
+});
 
 describe("plainText", () => {
   it("drops Markdown syntax and keeps the words", () => {

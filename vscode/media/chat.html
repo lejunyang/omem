@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src {{csp}}; script-src 'nonce-{{nonce}}';">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>omem 项目对话</title>
+  <link rel="stylesheet" href="{{css}}">
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="omem" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="12" cy="12" r="4"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 15V3m12 6a9 9 0 0 1-9 9"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24"><path d="M3 4v5h5M3.6 9a9 9 0 1 1 0 6M12 7v5l3 2"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="work" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M6 8v8M18 16V9a4 4 0 0 0-4-4h-2m3-3-3 3 3 3"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></symbol>
+    <symbol id="attach" viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 1 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L14 6"/></symbol>
+    <symbol id="skill" viewBox="0 0 24 24"><path d="M10 4c1.4 6 2 6.6 8 8-6 1.4-6.6 2-8 8-1.4-6-2-6.6-8-8 6-1.4 6.6-2 8-8ZM19 2v6m-3-3h6m-3 11v5m-2.5-2.5h5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3V6a2 2 0 0 1 1-2Z"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><path d="M9 5V3h11v13h-2"/><rect x="4" y="8" width="11" height="13" rx="1.5"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="backend" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.1M7 17h.1"/></symbol>
+    <symbol id="box" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-5 8.66"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M10 5H4v15h15v-6M13 3h8v8M21 3 10 14"/></symbol>
+    <symbol id="plug" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M4 8h16m-14 0v3a6 6 0 0 0 12 0V8m-6 9v4"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6m6-1a9 9 0 1 0 0 6"/></symbol>
+  </svg>
+  <header>
+    <button data-action="project" id="project" title="选择当前项目"><svg><use href="#folder"/></svg><strong>项目对话</strong><svg class="chev"><use href="#down"/></svg></button>
+    <button data-action="new" title="新建对话"><svg><use href="#plus"/></svg></button>
+    <button data-action="history" title="对话记录"><svg><use href="#history"/></svg></button>
+    <button data-action="work" title="查看项目交办"><svg><use href="#work"/></svg><span>交办</span></button>
+  </header>
+  <div id="scope" hidden></div>
+  <main>
+    <section id="welcome">
+      <div id="intro">
+        <svg class="logo"><use href="#omem"/></svg>
+        <h1>和 omem 聊项目</h1>
+        <div id="starters">
+          <button id="explain"><svg><use href="#code"/></svg><span>解释当前代码</span></button>
+          <button id="overview"><svg><use href="#folder"/></svg>梳理项目结构</button>
+          <button id="test"><svg><use href="#check"/></svg>为这段代码补测试</button>
+        </div>
+        <div id="offline" hidden>
+          <p>连接 omem 后，就能在这里聊当前项目。</p>
+          <button data-action="connect" class="primary">连接 omem</button>
+          <button data-action="refresh" title="重试连接"><svg><use href="#refresh"/></svg></button>
+        </div>
+      </div>
+      <div id="recent" hidden>
+        <button data-action="history">最近对话 <span>查看全部</span></button>
+        <div id="recents"></div>
+      </div>
+    </section>
+    <div id="loading" role="status" aria-label="正在读取对话"><i></i><i></i><i></i></div>
+    <button id="earlier" hidden data-action="earlier">查看更早消息</button>
+    <div id="messages" role="log" aria-label="对话"></div>
+    <div id="live" aria-live="off"></div>
+  </main>
+  <footer>
+    <button id="bottom" hidden title="回到最新回答"><svg><use href="#down"/></svg></button>
+    <button id="pending" hidden data-action="web" title="在网页中处理"><span></span><svg><use href="#external"/></svg></button>
+    <aside hidden role="status"><span></span><button id="retry" data-action="retry">刷新</button><button data-action="dismiss" title="关闭提示"><svg><use href="#close"/></svg></button></aside>
+    <div id="composer">
+      <div id="chips"></div>
+      <textarea rows="3" placeholder="问 omem，@ 引用文件，/ 选技能" aria-label="给 omem 发消息" disabled></textarea>
+      <div id="actions">
+        <button data-action="attachment" title="添加图片或附件，也可以粘贴或拖入"><svg><use href="#attach"/></svg></button>
+        <button data-action="file" title="引用项目文件 (@)"><svg><use href="#at"/></svg></button>
+        <button data-action="skill" title="使用技能 (/)"><svg><use href="#skill"/></svg><span>技能</span></button>
+        <button id="selection" data-action="selection" title="添加选中的代码"><svg><use href="#code"/></svg><span>选区</span></button>
+        <button id="submit" title="发送 (Enter)" disabled><svg><use href="#send"/></svg></button>
+      </div>
+    </div>
+    <div id="controls">
+      <button data-action="backend" title="切换后端"><svg><use href="#backend"/></svg><span>自动选择</span><svg class="chev"><use href="#down"/></svg></button>
+      <button data-action="model" title="切换模型"><svg><use href="#box"/></svg><span>默认模型</span><svg class="chev"><use href="#down"/></svg></button>
+      <button data-action="connect" title="连接 omem"><svg><use href="#plug"/></svg></button>
+    </div>
+  </footer>
+  <div id="drop" hidden>松开以添加图片或附件</div>
+  <dialog aria-label="资料预览">
+    <div><strong></strong><button title="关闭预览" aria-label="关闭预览"><svg><use href="#close"/></svg></button></div>
+    <section></section>
+  </dialog>
+  <script nonce="{{nonce}}" src="{{js}}"></script>
+</body>
+</html>

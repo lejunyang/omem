@@ -1,4 +1,4 @@
-import { seqFilter, seqMap } from "../../../core/seq.ts";
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, dbAfter } from "../../../core/db.ts";
 import { HttpError, json, now, truncate, zonedParts } from "../../../core/util.ts";
@@ -16,7 +16,7 @@ import { isTentative, releaseLine } from "../tentative.ts";
 import { mayRunRoutine, routineRunInput } from "../members/member-routine.ts";
 import { leadsLine } from "../members/people.ts";
 import { OWNER } from "../../../core/users.ts";
-import { descendantIds, lineLike, openUnder, rootOf } from "../tree.ts";
+import { descendantIds, itemsUnder, lineLike, openUnder, rootOf } from "../tree.ts";
 
 /**
  * A work line's life (docs/v2/status.md “工作线”): 进行中 → 观察中 → 已结束. Lines end by themselves and
@@ -102,7 +102,11 @@ export type Guards = {
 };
 
 export async function guardsOf(app: App, item: Item, at = Date.now()): Promise<Guards> {
-  const ids = [item.id, ...await descendantIds(app, item.id)];
+  return lineGuards(app, item, at, await itemsUnder(app, item.id));
+}
+
+async function lineGuards(app: App, item: Item, at: number, under: Awaited<ReturnType<typeof itemsUnder>>): Promise<Guards> {
+  const ids = [item.id, ...under.ids];
   const marks = ids.map(() => "?").join(",");
   const since = (days: number) => new Date(at - days * DAY).toISOString();
   const n = async (sql: string, ...p: (string | number)[]) => (await one<{ n: number }>(app.db, sql, ...p))?.n ?? 0;
@@ -111,7 +115,7 @@ export async function guardsOf(app: App, item: Item, at = Date.now()): Promise<G
     `select (select max(at) from item_changes where item_id in (${marks}) and origin != 'line' and noise = 0) a,
             (select max(at) from item_events where item_id in (${marks}) and kind not in ('line-end','reminded','reminder-failed') and (actor = 'user' or source_refs != '[]')) b`, ...ids, ...ids))!;
   return {
-    openItems: await openUnder(app, item.id),
+    openItems: under.open.length,
     openNext: await n("select count(*) n from item_next where item_id = ? and (status = 'doing' or (status = 'open' and created_at > ?))", item.id, since(STILL_DAYS)),
     flaggedMetrics: await n(`select count(*) n from item_changes where item_id in (${marks}) and origin = 'metric' and noise = 0 and at > ?`, ...ids, since(METRIC_DAYS)),
     fresh: await n(`select count(*) n from item_changes where item_id in (${marks}) and origin in ('follow','problem') and noise = 0 and at > ?`, ...ids, since(FRESH_DAYS)),
@@ -267,7 +271,7 @@ export async function endLine(app: App, id: string, o: { status: "done" | "cance
   if (!await leadsLine(app, item, o.by)) throw new HttpError(403, "只有这条线本人能结束它");
   if (item.parentId) throw new HttpError(400, "这件事挂在上层下面：在它的工作线上结束");
   if (isClosed(item.status)) throw new HttpError(409, "这条线已经结束了");
-  const open = await seqFilter(await descendantIds(app, id), async (c) => { const s = (await one<{ status: string }>(app.db, "select status from items where id = ?", c))?.status; return !!s && !isClosed(s) && s !== "candidate"; });
+  const { open } = await itemsUnder(app, id);
   if (open.length && !o.closeChildren) throw new HttpError(409, `下面还有 ${open.length} 件没结：一起结束，或先把它们移出这条线`);
   const reason = o.reason?.trim() || (o.status === "cancelled" ? "不做了" : "");
   ending.set(id, reason);
@@ -318,7 +322,7 @@ async function lineClosed(app: App, before: Item, after: Item, actor: "agent" | 
   paused.change = await addChange(app, { itemId: after.id, type: "resolved", origin: "line", summary: `结束：${reason || (actor === "user" ? (cancelled ? "本人放弃了这条线" : "本人结束了这条线") : cancelled ? "取消了" : "标了完成")}` });
   await setKv(app, PAUSED(after.id), JSON.stringify(paused));
   if (folded.has(after.id)) return;
-  if (after.kind === "line" || (await descendantIds(app, after.id)).length || await one(app.db, "select 1 from item_flows where item_id = ?", after.id)) await queueWrapUp(app, after);
+  if (after.kind === "line" || ids.length > 1 || await one(app.db, "select 1 from item_flows where item_id = ?", after.id)) await queueWrapUp(app, after);
 }
 
 /** Opened again: its 关注 and metrics as they were, back to 进行中, and (the owner's doing) kept from ending for a while. */
@@ -344,13 +348,7 @@ async function childClosed(app: App, child: Item) {
   if (root === child.id) return;
   const line = await getItem(app, root);
   if (line.kind !== "line" || line.phase || isClosed(line.status) || line.status === "candidate" || await keptAt(app, root)) return;
-  if (await allItemsDone(app, root)) await enterWatching(app, root, { reason: "下面的工作项都结了", by: "host" });
-}
-
-/** Everything under it closed, at least one done. */
-async function allItemsDone(app: App, id: string) {
-  const rows = (await seqMap(await descendantIds(app, id), async (c) => (await one<{ status: string }>(app.db, "select status from items where id = ?", c))?.status)).filter((s): s is string => !!s && s !== "candidate");
-  return rows.length > 0 && rows.every(isClosed) && rows.includes("done");
+  if ((await itemsUnder(app, root)).allDone) await enterWatching(app, root, { reason: "下面的工作项都结了", by: "host" });
 }
 
 onItemStatus(async (app, before, after, actor) => {
@@ -545,15 +543,16 @@ async function liveLines(app: App) {
 
 /** Why a line that is not watched yet should be (no question): its items all closed, its flow ran to its end, or nothing moved in a todo's period. */
 async function readyToWatch(app: App, item: Item, at: number): Promise<string | null> {
-  if (item.kind === "line" && await allItemsDone(app, item.id)) return "下面的工作项都结了";
-  const open = await openUnder(app, item.id);
+  const under = await itemsUnder(app, item.id);
+  if (item.kind === "line" && under.allDone) return "下面的工作项都结了";
+  const open = under.open.length;
   if (!open) {
     const f = await one<{ ended_at: string | null }>(app.db, "select ended_at from item_flows where item_id = ?", item.id);
     if (f?.ended_at && (await one<{ how: string }>(app.db, "select how from item_flow_reviews where item_id = ? order by ended_at desc limit 1", item.id))?.how === "completed") return "流程走完了";
   }
   const period = app.config.items.days.todo;
   if (!open && at - Date.parse(item.createdAt) > period * DAY) {
-    const g = await guardsOf(app, item, at);
+    const g = await lineGuards(app, item, at, under);
     if (!g.flowRunning && !g.pendingAsks && (!g.lastMoved || at - Date.parse(g.lastMoved) > period * DAY)) return `${period} 天没有新动静，下面也没有没结的事`;
   }
   return null;

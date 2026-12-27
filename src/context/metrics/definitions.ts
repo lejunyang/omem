@@ -31,9 +31,9 @@ export const isCatalogPath = (path: string) => clean(path) === CATALOG_PATH || c
  * do not count, nor the database or schema in front of a table (`db.orders` and `ORDERS` are one).
  */
 export function definitionKey(name: string) {
-  const s = name.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》]/g, "").replace(/\s+/g, "").trim();
-  const last = s.includes(".") && !/^\d/.test(s.split(".").pop() ?? "") ? s.split(".").pop()! : s;
-  return last.replace(/\.md$/, "");
+  const s = name.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》]/g, "").replace(/\s+/g, "").replace(/\.md$/, "");
+  const last = s.slice(s.lastIndexOf(".") + 1);
+  return /^\d/.test(last) ? s : last;
 }
 
 export type DefinitionHead = { system: string; object: string; kind: string; aliases: string[]; lastConfirmed: string | null; /** What its 待确认 section lists: sources disagree, and later evidence is to settle it. */ unsettled: string[] };
@@ -49,9 +49,10 @@ function unsettledPoints(text: string) {
 /** What an entry says about itself: its title, the 系统 / 种类 / 别名 / 最近确认 lines, else the path. */
 export function parseDefinition(path: string, text: string): DefinitionHead {
   const p = clean(path).slice(DEF_DIR.length + 1).replace(/\.md$/i, "").split("/");
-  const line = (label: string) => new RegExp(`^\\s*[-*]?\\s*\\**${label}\\**\\s*[:：]\\s*(.+)$`, "m").exec(text)?.[1]?.trim() ?? "";
-  const title = /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
-  const confirmed = /最近确认\**\s*[:：]\s*\**\s*(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? null;
+  // A blank field ends at the newline. In particular, the following date is never an alias.
+  const line = (label: string) => new RegExp(`^[ \\t]*[-*]?[ \\t]*\\**${label}\\**[ \\t]*[:：][ \\t]*\\**[ \\t]*(.*)$`, "m").exec(text)?.[1]?.trim() ?? "";
+  const title = /^#[ \t]+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+  const confirmed = /最近确认\**[ \t]*[:：][ \t]*\**[ \t]*(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? null;
   return {
     system: line("系统") || (p.length > 1 ? p[0] : ""),
     object: title || p[p.length - 1],

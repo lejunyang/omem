@@ -89,7 +89,7 @@
 - **经 `omem peer open`**：`/ide` 和 `/api/ide/open` 不走 fetch 式的转发（它跟随跳转、只转部分请求头、不转 WebSocket），而是原样转发（`src/kernel/peers/peer-tunnel.ts`）：本机的 `peer open` 把请求连同 WebSocket 升级发给路上第一台直连的设备，带配对令牌；中间设备在 `/api/peers/<id>/ide…` 上同样原样转给下一台（升级请求不经过钩子，单独核对本人令牌，最多 4 跳）。目标设备上本人令牌也能进 `/ide`。所以常驻服务器经中转也能用网页版。
 - **地址**：serve-web 按请求的 Host 告诉浏览器 WebSocket 连哪里，omem 转发时要把 Host 改成它的回环端口，所以另带 `X-Forwarded-Host`（浏览器实际用的地址，经 `peer open` 时由第一跳加上、之后各跳不改）。少了它，浏览器会去连 `127.0.0.1:<serve-web 端口>`：在 omem 那台机器上碰巧能连上，换一台就是 1006 断开。
 - **开发**：Vite 的 `/ide` 代理开了 `ws`。
-- **压缩与缓存**：serve-web 发的文件不压缩（workbench.js 一个就二十多 MB），经 `peer open` 和中间机器转发时很慢。`/ide/stable-<提交>/static/` 下的文件同一版不会变：浏览器收 gzip 时，第一次请求向 serve-web 要原文，压缩后存进 `ide/gzip/<提交>/`，以后直接从这里发，带 `immutable`；换了版本删掉旧目录。界面翻译（`/ide/_omem/nls/…`）带 ETag，每次打开问一次，没变就回 304，要发时也压缩。
+- 浏览器接受 gzip 时，omem 把 `/ide/stable-<提交>/static/` 下的脚本等静态文件**压缩并缓存**到 `ide/gzip/<提交>/`。同一版本直接用缓存并带 `immutable`，换版本后清掉旧目录。界面翻译（`/ide/_omem/nls/…`）带 ETag，未变时回 304。两处都遵循 `Accept-Encoding`，明确拒绝 gzip 或更偏好原文时不发压缩缓存。
 - **界面语言**（`src/adapters/remote/ide/ide-locale.ts`）：VS Code 的界面文字是一个按位置取的数组（服务端的 `out/nls.messages.json`，键在 `nls.keys.json`），每一版都不同。浏览器不是英文时，serve-web 的页面从微软的 CDN 取翻译好的数组（`www.vscode-unpkg.net/nls/<提交>/<版本>/<语言>/nls.messages.js`）。2026-10 的 1.143、1.144 两版，CDN 给的数组分别有 26299、27686 项，服务端是 24284、25233 项（市场上最新的中文语言包是 1.131），按位置一取，菜单、命令面板、对话框的文字全是别处的（“粘贴”显示成“剪切”，资源管理器的标题是一句提示语）。这和装没装语言包、语言包版本无关：没有和服务端同一版的语言包可取。现在 omem 改写 serve-web 的页面，不让它去 CDN 取，改成 `/ide/_omem/nls/<提交>/<语言>.js`：按 VS Code 自己生成服务端翻译的办法（`resolveNLSConfiguration`），对这一版的每个键取已装语言包（`ide/server/extensions` 里登记的、该语言最新的一个）里同一个键的翻译，没有就用英文。语言包比服务端旧，只是新加的文字是英文，不会错位；结果按服务端提交、语言、语言包版本缓存在 `ide/nls/`，服务端或语言包一换就重新生成。没装这个语言的语言包时页面是英文，VS Code 会提示装，装好刷新后生效。语言仍按 VS Code 自己的规则定（`vscode.nls.locale` cookie，否则浏览器的 Accept-Language）。
 - **omem 插件**（`src/adapters/remote/ide/ide-setup.ts`）：每次启动 serve-web 前，把仓库 `vscode/` 的插件装进 `ide/server/extensions/omem.omem-vscode-<版本>`：用仓库里的 TypeScript 逐个文件转成 CommonJS（不做类型检查；没有 TypeScript 时用已构建的 `vscode/out`），带上 package.json、README、图标，按 VS Code 的格式登记进 `extensions.json`，清掉它扫描用户扩展的缓存。目录里记着源码摘要，摘要没变就不动；omem 重启后接着用原来的 serve-web 时不动它，下次起新的 serve-web 时换成新的。serve-web 带着 `OMEM_URL`（这台 omem 的回环地址）、`OMEM_TOKEN`（配了令牌时）、`OMEM_HOME` 启动，扩展宿主继承这些环境变量；插件在有 `OMEM_URL` 时固定连它、用 `OMEM_TOKEN`，不看连接方式、端口设置和存过的令牌（网页版的用户设置和插件存的令牌都在浏览器里，按地址分开，经 `peer open` 打开别的设备时可能带着另一台的设置），“连接 omem…”只提示不用设置；状态栏显示“打开这个网页版 VS Code 的 omem”。插件声明支持受限模式（`untrustedWorkspaces`），没信任文件夹时也能用。`ide.web.omemExtension: false` 不装。
 - **沿用这台机器上的设置**：网页版的服务端设置文件 `ide/server/data/Machine/settings.json`（设置里的“远程”一栏，除了只能在应用级设的项，都对网页版生效）还不存在时，从这台机器上第一个有设置的地方拿一份：Remote-SSH 的 `~/.vscode-server/data/Machine/settings.json`（Insiders 同理），否则桌面 VS Code 的用户设置。去掉 `omem.*` 几项（那边怎么连 omem 和这里无关），来源记在旁边的 `.omem-seeded.json`。之后不再同步，网页版里改的是它自己的。`ide.web.reuseSettings: false` 不拿。
@@ -101,9 +101,9 @@
   - 快捷键、代码片段、主题这类用户数据，网页版存在浏览器里（按地址分开，`peer open` 换了端口就是另一份），服务端放不进去，omem 不复制。要和桌面一致，官方的办法是在网页版里登录同一个 GitHub 或微软账号打开“设置同步”（客户端里带着微软的同步服务配置；登录流程没有验证过）。
   - `omem peer call <它> ide '{}'` 列出这台机器上可沿用的来源：设置的键数、桌面版快捷键条数和片段文件名、各扩展的版本 / 平台 / 能不能用及原因（只有名字和数量，不含内容），以及界面翻译了多少条（`interfaceStrings`）、omem 插件是不是最新（`omemExtension`）。
 
-## 三、VS Code 插件（第一版已实现）
+## 三、VS Code 插件
 
-插件放在仓库的 `vscode/`（独立 package 和锁文件，和 `site/` 一样）。它只调 omem 的 HTTP API（运行事件用 `GET /api/runs/:id?after=` 轮询），缺的接口在宿主补，同样按 `scopeFor` 限定空间。
+插件在 `vscode/`，与根目录共用 pnpm 工作区。侧栏默认显示项目对话，点「交办」后切到交办、修改单、修改项、方案和文件树。返回时保留对话和输入框草稿。
 
 ### 连接
 
@@ -114,6 +114,15 @@
 - 状态栏显示连上没有，悬停看连的是哪台；没连上时“交办”视图只显示“连接 omem”按钮。
 - 路径：omem 给的是它那台机器上的路径。连本机时就是本地文件；Remote-SSH 窗口里换成该窗口的远程地址；连别的机器（`direct` / `peer`）时用 `omem.sshHost`（`~/.ssh/config` 的 Host）拼成 `vscode-remote://ssh-remote+<host>/…`，当前窗口已连在那台上时不用填。不在那台机器上的文件夹不会被认成交办的工作区。
 - 当前文件夹对应哪个运行：`GET /api/code-runs/at?folder=<路径>`（`code.ts` 的 `codeRunsAt`），按工作区的链接路径、复用工作区的真实路径和应用后的接收位置反查，返回各轮运行。
+
+### 项目对话
+
+`chat-view.ts` 连接侧栏和编辑器。网页资源打包在 `vscode/media/`，用 VS Code 主题色。消息按文本和有限的 Markdown 语法创建 DOM 节点，页面不直接联网。打开文件、使用令牌和调 omem 接口都由扩展宿主完成。
+
+- `chat-input.ts` 读项目文件、选区、技能和模型。选区带行号，文件取添加时的内容，附件发送时才传到 `POST /api/ask/attachments`。
+- `chat-session.ts` 用 `POST /api/ask` 提问。可选的 `editor.context` 走原有材料检查，与用户正文分开；`editor.ai` 的 `profile` 和 `model` 沿用命令的账号与后端检查，作为 `turnAi` 进入这一轮。选择按对话记在工作区，不改全局设置。
+- `GET /api/ask/options` 只给当前用户的个人空间编号和可用后端、模型名。插件只续当前账号、同一空间的网页会话，未关联仓库时只列这个文件夹发起的对话。连接旧服务时，项目资料随正文发，模型用命令切换。
+- `chat-stream.ts` 订阅 `GET /api/events?run=…`，同时按事件序号从 `GET /api/runs/:id?after=…` 补齐，结束后读取会话的最终消息。停止按钮调用本轮的取消接口。表单与审批仍在网页处理。
 
 ### 交互：网页的做法换成 VS Code 自己的
 
@@ -129,13 +138,17 @@
 | 改动文件树和 diff | 交办工作区本身就是 Git worktree，改动相对基线暂存着（分支评审也是），VS Code 的源代码管理面板直接显示，不另做 diff |
 | 活动、各评审项的过程 | 每个运行一个输出通道显示流式过程；状态栏显示“第 2 轮 · 评审中”，点开运行概览 |
 | 运行概览、结论 | Markdown 虚拟文档；长结论不放进树里 |
-| 发起交办 | 命令“omem：交办编码”：仓库按当前文件夹预选，任务写在一个临时 Markdown 文档里（可以从代码里拖引用进来），文档顶部 CodeLens“提交交办”；从哪个分支开始改用快速选择 |
+| 发起交办 | 命令“omem：交办编码”：用当前项目的仓库，任务写在一个临时 Markdown 文档里（可以从代码里拖引用进来），文档顶部 CodeLens“提交交办” |
 | 补充、改之后的评审、叫停 | 运行视图上的行内按钮，对应 `continue_code_run`（`when: now`、只改评审）、`stop_code_run` 的接口 |
 | 应用、提交、推送 | “应用到原分支”和“提交 / 推送”调现有接口；也可以在工作区里用 VS Code 的 Git 面板自己提交，推送完全自己控制 |
 
 诊断（Problems 面板）默认不用：评审问题混进 lint 结果里不好分，按需打开。
 
-### 第一版（已实现）
+### 当前项目与交办
+
+`project.ts` 先按交办工作区或接收目录匹配，再找包含当前目录的最深仓库。多根窗口一次选一个文件夹。路径对不上时，可以指定有权访问的仓库，选择按连接、账号和文件夹留在工作区。
+
+列表走 `GET /api/code-works?space=…`，只保留本空间或涉及本仓库的交办，每条显示最新一轮。没选仓库时不查列表。打开前用 `GET /api/code-works/:id` 复核，取到目录后才一起换掉当前交办和目录。修改点按项目与首次运行分开暂存。
 
 范围：运行列表（含打开工作区、在网页中查看）、评审问题评论线程与改 / 暂不改 / 不改、选中提问和修改点、开始修改、发起交办、状态栏与过程输出。上表里的引用 Peek、文档类材料、变更点树、补充 / 改评审 / 叫停、应用和推送还没做。
 
@@ -151,4 +164,4 @@
 - 评审问题的线程上也能“记为修改点”：写的是这个问题按什么改，问题随之标为“改”，修改点带上问题编号；删掉修改点时问题的线程留着。
 - 修改点只存在这个窗口里，“开始修改”时连同标了“改”的问题 `POST /api/runs/:id/fix`，之后跟随新一轮。
 - 交办只支持单个仓库空间；几个仓库一起改的仍在网页或问答里交办。
-- 测试：`vscode/test/run.mjs` 用 `test/seed.mts` 起一个带演示交办和评审的 omem（假 ACP Agent），在真实 VS Code 里跑 `test/suite.cjs`：认出交办、网页版里固定连打开它的 omem、问题挂在行上、标“改”、选中提问拿到回答（流式）、在问题线程上写修改点、记修改点并开始修改、修改项视图和各种看改动、方案视图按决定看改动、外部 Agent 没交结果的交办看全部改动（含没提交的）、写任务文档交办。线程标题按钮、右键菜单这些界面贡献没有自动化覆盖。
+- 测试：`vscode/test/run.mjs` 用 `test/seed.mts` 起一个带演示交办和评审的 omem（假 ACP Agent），在真实 VS Code 里跑 `test/suite.cjs`，覆盖附件、上下文、模型选择、续聊和停止，还会检查跨项目隔离、网页版里固定连打开它的 omem、问题挂在行上、标“改”、选中提问拿到回答（流式）、在问题线程上写修改点、记修改点并开始修改、修改项视图和各种看改动、方案视图按决定看改动、外部 Agent 没交结果的交办看全部改动（含没提交的）、写任务文档交办。线程标题按钮、右键菜单这些界面贡献没有自动化覆盖。

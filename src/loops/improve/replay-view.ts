@@ -102,7 +102,8 @@ export async function visibleMemories(app: App, view: RunView | undefined, ids: 
 }
 
 /** A memory retracted after as-of was still plain then: its retraction note would give the later correction away. */
-export const asOfContent = (view: RunView | undefined, content: string) => (view?.asOf ? content.replace(/\n（撤回原因：[\s\S]*$/, "") : content);
+export const RETRACTION_NOTE = "\n（撤回原因：";
+export const asOfContent = (view: RunView | undefined, content: string) => (view?.asOf ? content.split(RETRACTION_NOTE, 1)[0] : content);
 
 type SourceRow = { id: string; kind: string; captured_at: string; updated_at: string; deleted_at: string | null; level: string | null; text?: string };
 

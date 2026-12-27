@@ -176,7 +176,7 @@ it.each(["补提问", "改标签", "挪目录"])("pending 期间源和目标只%
       if (action === "补提问") expect((await addMemoryAsks(app, m.id, ["评审答复应该先写什么？"])).asks).toContain("评审答复应该先写什么？");
       else if (action === "改标签") expect((await updateMemoryText(app, m.id, { tags: ["答复规范"] })).tags).toEqual(["答复规范"]);
       else {
-        expect(await moveMemories(app, m.spaceId, [m.id], "答复规范", "user")).toBe(1);
+        expect(await moveMemories(app, m.spaceId, [m.id], "答复规范", { userId: "writer", actor: "user" })).toBe(1);
         expect((await getMemory(app, m.id)).folder).toBe("答复规范");
       }
       expect((await getMemory(app, m.id)).updatedAt).not.toBe(m.updatedAt);

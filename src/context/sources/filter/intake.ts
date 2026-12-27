@@ -103,7 +103,7 @@ async function store(app: App, input: UpsertInput, by: By, team: boolean): Promi
     ...(judged.open ? { labels: [...labelsOf(meta), UNJUDGED] } : {}),
     ...(found?.keep === "store" ? { storeOnly: true } : {}),
   };
-  const r = await upsertSource(app, { ...input, text: found?.text ?? input.text, meta: marked });
+  const r = await upsertSource(app, { ...input, text: found?.text ?? input.text, meta: marked }, { forgetOnTextChange: !!by.again && changed });
   if (again && r.status === "unchanged") await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(marked), r.id);
   if (changed && typeof original === "string") await dropFile(app, original);
   if (own && r.id && (scope === "private" || theirs?.captureScope === "private")) await keepPrivate(app, by.userId, r.id);

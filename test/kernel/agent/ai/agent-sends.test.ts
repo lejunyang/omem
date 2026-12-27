@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
@@ -33,7 +34,12 @@ afterEach(async () => {
 
 it("counts a general model call without creating a run", async () => {
   await setup();
-  expect(await askModel(app, "项目 A", { task: "triage", userId: "owner" })).toContain("项目 A");
+  const controller = new AbortController();
+  const ask = () => askModel(app, "项目 A", { task: "triage", userId: "owner", signal: controller.signal });
+  expect(await ask()).toContain("项目 A");
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+  controller.abort();
+  expect(await ask()).toBeNull();
   expect(await all(app.db, "select id from runs")).toEqual([]);
   expect(await all(app.db, "select site, task, provider, model, outcome, sends, tokens_in, tokens_out from model_sends")).toEqual([
     { site: "oneoff", task: "triage", provider: "fake", model: "m1", outcome: "ok", sends: 1, tokens_in: 18, tokens_out: 3 },

@@ -64,6 +64,7 @@ function registerLearningTools() {
 function registerLearningProgress() {
   def({
     name: "learning_progress",
+    readsOwnerData: true,
     description: "查看学习目标的进度：卡片数、已掌握、到期、近 30 天复习次数与记住率、连续天数、反复忘记的卡。",
     schema: z.object({ goal: z.string().optional() }),
     handler: async (ctx, a) => {

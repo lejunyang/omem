@@ -57,16 +57,28 @@ it("remote 起在对方，用对方的库、只读工具和目录；产物、用
     who: { local: false, device: "实验设备", mode: "remote" },
     attempts: [{ local: false, device: "实验设备", remoteRunId: id }],
   });
+  f.there.config.node.acceptWork = "write";
+  await run(f.here.db, "update spaces set settings=? where id=?", JSON.stringify({ mirror: { peer: "lab" } }), "personal");
+  const write = await callTool(f.ctx, "work_review", { work_id: f.id, decisions: [{ task: t.id, decision: "redo", access: "write" }] });
+  expect(write.isError, write.text).toBe(true);
+  expect(write.text).toContain("无权修改空间");
+  expect((await readBoard(f.here, f.id)).tasks[0].attempts).toHaveLength(1);
   const redo = await callTool(f.ctx,"work_review",{work_id:f.id,decisions:[{task:t.id,decision:"redo",note:"补证据"}]});
   expect(redo.isError,redo.text).toBe(false);
   expect((await readBoard(f.here,f.id)).tasks[0].attempts[1]).toMatchObject({ device: "lab", mode: "remote" });
 },60000);
 it("remote 要写时两边授权且对方开启，工具层允许范围内记忆写入",async () => {
   const f = await setup(); f.there.config.node.acceptWork = "write";
-  await f.dispatch("remote",{access:"write"}); await f.poll(); const id = (await f.remoteRuns())[0].id;
+  const t = await f.dispatch("remote",{access:"write"}); await f.poll(); const id = (await f.remoteRuns())[0].id;
   const out = await __testHandlers.get("peer-work")!({app:f.there,run:await getRun(f.there,id),signal:new AbortController().signal,event:(type,data)=>dbLater(() => addRunEvent(f.there,id,type,data)),output:d=>setRunOutput(f.there,id,d)});
   expect((out as {answer:string}).answer).toContain('"writeDenied":false');
   expect(await listMemories(f.there,{})).toHaveLength(1); expect(await listMemories(f.here,{})).toHaveLength(0);
+  await f.complete(id); await f.poll();
+  const retry = (access?: "read") => callTool({ ...f.ctx, writable: [] }, "work_review",
+    { work_id: f.id, decisions: [{ task: t.id, decision: "redo", access }] });
+  expect((await retry()).text).toContain("不能修改空间");
+  expect((await retry("read")).isError).toBe(false);
+  expect((await readBoard(f.here, f.id)).tasks[0].attempts.map(a => a.access)).toEqual(["write", "read"]);
 },60000);
 it.each(["read","write"])("remote %s 使用接活设备的技能和认证只读 MCP，拒绝外部写和越界写",async access => {
   const f = await setup();
@@ -261,6 +273,13 @@ it("未开启接活、空间缺失、非映射成员、未配对及旧协议均�
   await expect(selectDevice(f.here,{device:"lab",mode:"borrow"},"owner","personal")).resolves.toMatchObject({mode:"borrow"});
   f.there.config.node.acceptWork = "read";
   await expect(selectDevice(f.here,{device:"lab",mode:"remote",access:"write"},"owner","personal")).rejects.toThrow("只接只读");
+  f.there.config.node.acceptWork = "write";
+  const readOnly = await callTool({ ...f.ctx, writable: [] }, "dispatch_work", { title: "两份材料", tasks: ["收据", "发票"].map(title =>
+    ({ title, goal: "记录核对结果", accept: "列出证据", device: "lab", mode: "remote", access: "write" })) });
+  expect(readOnly.isError, readOnly.text).toBe(true);
+  expect(readOnly.text).toContain("不能修改空间");
+  await expect(readBoard(f.here, f.id)).rejects.toThrow("找不到任务板");
+  f.there.config.node.acceptWork = "read";
   await expect(selectDevice(f.here,{device:"lab",mode:"remote"},"owner","missing")).rejects.toThrow();
   await expect(selectDevice(f.here,{device:"lab",mode:"remote"},"reader","personal")).rejects.toThrow("未映射");
   await expect(selectDevice(f.here,{device:"unknown"},"owner","personal")).rejects.toThrow("未配对");
@@ -305,8 +324,13 @@ it("同一尝试重发不重复起运行；先取消的键永远作废",async ()
 });
 it("期限到了失败，可换设备重派；旧结果只记迟到，整组取消传到对方",async () => {
   const f = await setup(); const t = await f.dispatch(); await f.poll(); const old = (await f.remoteRuns())[0].id;
+  const states: string[] = [];
+  f.here.events.on("event", e => { if (e.type === "run" && e.runId === t.attempts[0].runId) states.push(e.status); });
   await run(f.here.db,"update agent_work_tasks set deadline_at=? where id=?",new Date(Date.now()-1000).toISOString(),t.id);
-  await maintainBoards(f.here,true); expect((await readBoard(f.here,f.id)).tasks[0].status).toBe("failed");
+  await maintainBoards(f.here);
+  expect((await readBoard(f.here,f.id)).tasks[0]).toMatchObject({status:"failed",report:"超时"});
+  expect(await getRun(f.here,t.attempts[0].runId)).toMatchObject({status:"failed",error:"超时"});
+  expect(states).toEqual(["failed"]);
   const result = await callTool(f.ctx,"work_review",{work_id:f.id,decisions:[{task:t.id,decision:"redo",note:"补证据",device:"lab",mode:"remote"}]});
   expect(result.isError,result.text).toBe(false);
   await f.complete(old,"过期报告"); await f.poll();
@@ -339,10 +363,16 @@ it("运行页停止当前远端尝试，断线重连后发出取消，迟到结�
   } finally { release(); }
 });
 it("短时失联保留尝试，恢复继续；失联超过一小时失败且不覆盖重派",async () => {
-  const f = await setup(); const t = await f.dispatch(); await f.poll(); const id = (await f.remoteRuns())[0].id;
+  const f = await setup();
+  f.ctx.writable = [];
+  const t = await f.dispatch(); await f.poll(); const id = (await f.remoteRuns())[0].id;
   const fetch = vi.spyOn(globalThis,"fetch").mockRejectedValue(new Error("offline")); await f.poll();
   expect((await readBoard(f.here,f.id)).tasks[0].status).not.toBe("failed"); fetch.mockRestore();
   await f.complete(id); await f.poll(); expect((await readBoard(f.here,f.id)).tasks[0].report).toContain("在 lab 上");
+  delete f.ctx.writable;
+  f.there.config.node.acceptWork = "write";
+  const write = await callTool(f.ctx, "work_review", { work_id: f.id, decisions: [{ task: t.id, decision: "redo", access: "write" }] });
+  expect(write.text).toContain("原任务没有这个空间的写权限");
   const redo = await callTool(f.ctx,"work_review",{work_id:f.id,decisions:[{task:t.id,decision:"redo",note:"重试"}]}); expect(redo.isError,redo.text).toBe(false);
   await f.poll();
   await run(f.here.db,"update board_peer_polls set seen_at=?",new Date(Date.now()-PEER_LOST_MS-1000).toISOString());
@@ -351,10 +381,23 @@ it("短时失联保留尝试，恢复继续；失联超过一小时失败且不�
 });
 it("设备尝试共享任务板并发上限，远端运行跨本机重启继续，卡片列明设备",async () => {
   const f = await setup(); f.here.config.agents.workBoard.concurrency = 1;
-  await f.dispatch(); const board = await readBoard(f.here,f.id);
-  await run(f.here.db,"update runs set status='running' where id=?",board.tasks[1].attempts[0].runId);
-  await f.poll(); expect(await f.remoteRuns()).toHaveLength(0);
-  await run(f.here.db,"update runs set status='done' where id=?",board.tasks[1].attempts[0].runId);
+  const dispatch = await callTool(f.ctx, "dispatch_work", { title: "分别核对", tasks: ["remote", "borrow"].map(mode =>
+    ({ title: mode, goal: "核对材料", accept: "列出证据", device: "lab", mode })) });
+  expect(dispatch.isError, dispatch.text).toBe(false);
+  const borrowed = (await readBoard(f.here, f.id)).tasks[1];
+  const runId = borrowed.attempts[0].runId;
+  const controller = new AbortController(), release = trackAbort(runId, controller);
+  try {
+    await run(f.here.db, "update runs set status='running' where id=?", runId);
+    await f.poll(); expect(await f.remoteRuns()).toHaveLength(0);
+    await run(f.here.db, "update agent_work_tasks set deadline_at=? where id=?", "2000-01-01", borrowed.id);
+    await maintainBoards(f.here);
+    expect(controller.signal.aborted).toBe(true);
+    expect((await readBoard(f.here, f.id)).tasks[1]).toMatchObject({ status: "failed", report: "超时" });
+    // The local worker still occupies the slot until it has finished cancelling its borrowed backend.
+    await f.poll(); expect(await f.remoteRuns()).toHaveLength(0);
+  } finally { release(); }
+  await run(f.here.db,"update runs set status='cancelled' where id=?",runId);
   await f.poll(); expect(await f.remoteRuns()).toHaveLength(1);
   await maintainBoards(f.here,true); expect((await readBoard(f.here,f.id)).tasks[0].status).not.toBe("failed");
   expect((await workProgressView(f.here,(await refreshWork(f.here,f.id))!)).lines.join("\n")).toContain("lab（在对方跑）");

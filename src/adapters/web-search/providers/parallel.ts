@@ -22,7 +22,7 @@ export const parallel: WebProvider = {
       if (r.is_active) return { status: "pending" };
       if (r.status !== "completed") return { status: "failed", error: "Parallel 调研失败或需要外部动作" };
       const result = await webJson<{ output: { content: string; basis?: { citations?: ResearchSource[] }[] } }>(`${url}/result`, { "x-api-key": key });
-      return { status: "completed", text: result.output.content, sources: (result.output.basis ?? []).flatMap(b => b.citations ?? []) };
+      return { status: "completed", text: result.output.content, sources: (result.output.basis ?? []).flatMap(b => b?.citations ?? []) };
     },
   },
 };

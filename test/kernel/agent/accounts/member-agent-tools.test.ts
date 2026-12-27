@@ -14,6 +14,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { run, one } from "../../../../src/core/db.ts";
+import { assignRun, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
 
 const app = await testApp();
 const log = join(app.home, "calls.jsonl");
@@ -49,6 +50,19 @@ it("offers skill and agent discovery to a contributor without management rights"
     expect(await callTool(ctx, "read_skill", { name: skill })).toMatchObject({ isError: false, text: expect.stringContaining("逐条核对材料") });
     await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'agents.view','global','','deny','0','owner')", userId);
     expect(await callTool(ctx, "read_skill", { name: skill })).toMatchObject({ isError: true, deniedCapability: "agents.view" });
+
+    // The same live restriction applies to the skill index when a rule already works for this member.
+    const runId = (await createRun(app, { kind: "agent", title: "核对材料", userId: "owner", spaceId })).id;
+    await assignRun(app, runId, userId, true);
+    try {
+      const assigned = await prepareRun(app, { actor: { role: "assistant" }, spaceId, runId, profile });
+      try {
+        expect(assigned.system).not.toContain(skill);
+        expect(assigned.skillSuggest).toBeNull();
+        const toolCtx = (await toolContextForToken(app, assigned.token))!;
+        expect(await callTool(toolCtx, "read_skill", { name: skill })).toMatchObject({ isError: true, deniedCapability: "agents.view" });
+      } finally { await revokeToolToken(assigned.token); }
+    } finally { releaseAssignment(runId); }
   } finally { await revokeToolToken(prepared.token); }
 });
 

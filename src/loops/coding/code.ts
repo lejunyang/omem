@@ -32,7 +32,7 @@ import { materialSpaces, materialsBrief } from "../../context/items/work/materia
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import { type Check, prepareTree, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
 import { type CodeInput, authoredByOthers, reviewerEmail } from "./run/request.ts";
-import { type RepoResult, worktreesOf, codeRepos, patchFile, checkoutBranch, branchSummary, changeRange, ignoredAdded, reviewMetrics } from "./run/worktrees.ts";
+import { type RepoResult, worktreesOf, codeRepos, patchDir, checkoutBranch, branchSummary, changeRange, ignoredAdded, reviewMetrics } from "./run/worktrees.ts";
 import { conflictTask, askSyncConflict } from "./run/sync.ts";
 
 export { shell, type Check, prepareTree, repositoryCommand, latestCheck } from "./run/checks.ts";
@@ -66,18 +66,20 @@ export async function runCodeTask(ctx: RunContext) {
   const chain = await codeChainFor(app, run);
   const continueFrom = (input as { continueFrom?: string }).continueFrom;
   const rootRunId = continueFrom ?? run.id;
+  const first = continueFrom ? await getRun(app, rootRunId) : run;
+  if (first.output.discardedAt) throw new HttpError(409, "这次交办已经丢弃，不能继续使用原工作区");
   const repos = await codeRepos(app, run.spaceId!, input.repos);
   const multi = repos.length > 1;
-  const dir = join(app.runsDir, rootRunId);
-  const workDir = join(dir, "work");
+  const workDir = join(app.runsDir, rootRunId, "work");
+  const patches = patchDir(app, run.id);
   // The notification title names the delegation. Its body identifies the round.
-  const workName = (await one<{ title: string }>(app.db, "select title from runs where id = ?", rootRunId))?.title ?? run.title;
+  const workName = first.title;
   const roundNo = Number((input as { round?: number }).round ?? 1);
   const inRound = roundNo > 1 ? `第 ${roundNo} 轮：` : "";
   const canNameBranch = await toolAllowed(app, owner, "name_work_branch");
-  const explicitNames = (continueFrom ? (await getRun(app, rootRunId)).input : input).branchNames as Record<string, string> | undefined;
+  const explicitNames = first.input.branchNames as Record<string, string> | undefined;
   const nameable = new Set<string>();
-  mkdirSync(join(dir, "patches"), { recursive: true });
+  mkdirSync(patches, { recursive: true });
   const known = await worktreesOf(app, rootRunId);
   const worktrees: WorktreeRef[] = [];
   const branchNotes: Record<string, string> = {};
@@ -89,9 +91,10 @@ export async function runCodeTask(ctx: RunContext) {
     // Recreated review trees can have a new tip even at the same path.
     const recordTree = async (wt: WorktreeRef) => {
       worktrees.push(wt);
-      if (was && (!wt.commits || was.slot !== wt.slot || was.path !== wt.path)) {
-        known[known.indexOf(was)] = wt;
-        await setRunOutput(app, rootRunId, { worktrees: known });
+      if (was ? !wt.commits || was.slot !== wt.slot || was.path !== wt.path : multi) {
+        if (was) known[known.indexOf(was)] = wt;
+        else known.push(wt);
+        await setRunOutput(app, rootRunId, { worktrees: known, ...(!continueFrom && multi ? { checkoutPending: true } : {}) });
       }
     };
     // A work branch: every round places a workspace (kept, or lent again) on the branch's latest commit.
@@ -128,7 +131,7 @@ export async function runCodeTask(ctx: RunContext) {
     if (rootRunId !== run.id) await saveCodeChain(app, chain, run.id);
     await app.events.emit("event", { type: "run", runId: run.id, status: run.status });
   }
-  await ctx.output({ worktrees });
+  await ctx.output({ worktrees, ...(!continueFrom && multi ? { checkoutPending: undefined } : {}) });
 
   const commandFor = (repo: Space) => input.checks?.[repo.id] ?? input.checkCommand ?? (repo.settings.checkCommand as string | undefined);
   const branchText = async (i: number) => {
@@ -145,8 +148,8 @@ export async function runCodeTask(ctx: RunContext) {
   const spaces = [...new Set([run.spaceId!, ...repos.map((r) => r.id), ...(input.readSpaces ?? []), ...(input.itemId ?? input.contextItemId ? await materialSpaces(app, (input.itemId ?? input.contextItemId)!, owner) : [])])];
   // Later rounds also see the business changes to the requirement points since the delegation began.
   const began = continueFrom ? (await getRun(app, continueFrom)).createdAt : undefined;
-  const itemBrief = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, owner, { since: began })}`
-    : input.contextItemId ? `\n\n${await materialsBrief(app, input.contextItemId, owner, { background: true })}` : "";
+  const itemBrief = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, owner, { since: began, spaces })}`
+    : input.contextItemId ? `\n\n${await materialsBrief(app, input.contextItemId, owner, { background: true, spaces })}` : "";
   // Retried after a failure: the worktree keeps what the failed attempt changed.
   const retryOf = (input as { retryOf?: string }).retryOf;
   const retried = retryOf ? await getRun(app, retryOf) : null;
@@ -679,13 +682,13 @@ ${input.task}
     const range = changeRange(wt);
     const diff = git(wt.path, ["diff", "--no-color", ...range]).stdout;
     const stat = git(wt.path, ["diff", "--stat", ...range]).stdout.trim();
-    writeFileSync(await patchFile(app, run.id, repo.id), diff);
+    writeFileSync(join(patches, `${repo.id}.patch`), diff);
     const ignored = ignoredAdded(wt);
     results.push({ space: repo.id, diffStat: stat, diffBytes: diff.length, check, ...(ignored.length ? { ignored } : {}), ...(wt.commits ? { base: range[0] } : {}) });
     if (diff.trim()) diffs.push(multi ? `### ${repo.id}\n\n${fence("diff", diff)}` : fence("diff", diff));
   }
   const statText = results.filter((r) => r.diffStat).map((r) => (multi ? `[${r.space}]\n${r.diffStat}` : r.diffStat)).join("\n\n");
-  await ctx.output({ repos: results, diffStat: statText, diffBytes: results.reduce((n, r) => n + r.diffBytes, 0), check: multi ? undefined : results[0].check });
+  await ctx.output({ repos: results, patchesByRound: true, diffStat: statText, diffBytes: results.reduce((n, r) => n + r.diffBytes, 0), check: multi ? undefined : results[0].check });
   if (taskMode) {
     const tasks = await import("./tasks/code-tasks.ts");
     // The coder did not split: the whole task is one.
@@ -750,7 +753,7 @@ ${input.task}
     return taskReview(app, run.id, { runId: run.id, signal: ctx.signal, event: ctx.event });
   }
   const { fixedReviewPlan } = await import("./review/review.ts");
-  const previousPlan = (await maybe(chain?.rounds.filter((id) => id !== run.id), (xs) => seqMap(xs, async (id) => (await getRun(app, id)).output.reviewPlan as ReviewPlan | undefined)))?.filter(Boolean).at(-1);
+  const previousChecks = continueFrom ? await (await import("./review/review-fix.ts")).previousReviewChecks(app, run.id, chain?.rounds) : undefined;
   // The owner's choice for this round on (read now: it may have been set while the round coded).
   const owned = ((await getRun(app, run.id)).input as { roundReview?: RoundReview }).roundReview;
   const metrics = await reviewMetrics(worktrees, results, input.task, app);
@@ -764,9 +767,9 @@ ${input.task}
   } else if (input.peerReviewer) {
     // The outside Agent reviews and nobody here rules: the functional check and the owner's.
     plan = fixedReviewPlan(app, metrics, ["reviewer", ...named], { maxRounds, reasons: [`由设备 ${input.peerReviewer.caller} 的外部 Agent 评审`] });
-  } else if (previousPlan) {
+  } else if (previousChecks) {
     // Later rounds keep the checks the first one chose, with what the owner named since.
-    plan = fixedReviewPlan(app, metrics, [...previousPlan.checks, ...named], { maxRounds, reasons: ["沿用上一轮的评审项"] });
+    plan = fixedReviewPlan(app, metrics, [...previousChecks, ...named], { maxRounds, reasons: ["沿用最近一次完整评审的评审项"] });
     if (input.reviewOnly?.length) {
       // Named by review-lead, or the checks whose findings the owner chose to fix (review-fix.ts).
       const only = plan.checks.filter((c) => input.reviewOnly!.includes(c));

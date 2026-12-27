@@ -108,6 +108,22 @@ describe("personal space visibility", async () => {
     expect((await get(`/api/sources/${shared.id}`)).statusCode).toBe(200);
   });
 
+  it("编辑器对话只续当前账号在同一空间的网页会话", async () => {
+    const options = await get("/api/ask/options", member);
+    expect(options.statusCode).toBe(200);
+    expect(options.json().personalSpace).toBe(personal);
+    const shared = await createThread(app, { userId: member, channel: "web", spaceId: team });
+    const cli = await createThread(app, { userId: member, channel: "cli", spaceId: team });
+    const send = (user: string, conversationId: string, space: string) => server.inject({
+      method: "POST", url: "/api/ask", headers: headers(user),
+      payload: { text: "/help", conversationId, space, editor: { context: "项目 A" } },
+    });
+    expect((await send(admin, shared.id, team)).statusCode).toBe(409);
+    expect((await send(member, cli.id, team)).statusCode).toBe(409);
+    expect((await send(member, shared.id, personal)).statusCode).toBe(409);
+    expect((await send(member, shared.id, team)).statusCode).toBe(200);
+  });
+
   it("filters catalogs before limits and hides personal sources from search and home", async () => {
     expect(await sourceVisible(app, "owner", src.id)).toBe(false);
     const hit = { sourceId: src.id, snippet: secret };

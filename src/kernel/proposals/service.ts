@@ -368,8 +368,15 @@ function settledState(action: ProposalAction, caller: ProposalCaller, done: (Pro
 }
 
 /** Compare-and-swap the record to its state after the action. */
-const settle = async (app: App, p: Proposal, update: StateUpdate): Promise<Proposal> =>
-  ({ ...p, ...update, nativeState: update.state, version: await updateProposalState(app.db, p.ref, p.version, update) });
+async function settle(app: App, p: Proposal, update: StateUpdate): Promise<Proposal> {
+  const result = { ...p, ...update, nativeState: update.state };
+  // Only a draft can have no target. Return the outcome but keep no record of a discarded candidate.
+  if (p.state === "draft" && !p.to && (update.state === "withdrawn" || update.state === "expired")) {
+    await dropDraft(app.db, p.ref, p.version);
+    return result;
+  }
+  return { ...result, version: await updateProposalState(app.db, p.ref, p.version, update) };
+}
 
 /** After a kernel-table record is settled: drop its reminder and tell the proposer (unless they did it). */
 async function settled(app: App, kind: ProposalKind, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string) {
@@ -624,8 +631,7 @@ export async function sweepProposals(app: App, at = Date.now()) {
     }
     for (const p of await nextBatch(app, kind.id, "draft")) {
       if (!p.expiresAt || Date.parse(p.expiresAt) > at) continue;
-      if (p.to) await updateProposalState(app.db, p.ref, p.version, { state: "expired" });
-      else await dropDraft(app.db, p.ref, p.version);
+      await settle(app, p, { state: "expired" });
       counts.folded++;
     }
   }

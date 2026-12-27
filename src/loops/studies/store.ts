@@ -140,16 +140,18 @@ export async function markFixedByChange(app: App, f: Pick<Finding, "id" | "item_
  * wording is kept once, so what the summary wrote can still be compared.
  */
 export async function reviseFinding(app: App, input: ReviseStudyFinding) {
-  const f = (await findings(app, input.item)).find((f) => f.id === input.finding);
-  if (!f) throw new HttpError(404, "没有这条发现");
-  if (!input.title && !input.repro && !input.kind && !input.state) throw new HttpError(400, "要改标题、正文、类型或状态中的至少一项");
-  if (input.title || input.repro || input.kind) {
-    const first = f.revised ?? JSON.stringify({ kind: f.kind, title: f.title, repro: f.repro });
-    await run(app.db, "update study_findings set kind=?,title=?,repro=?,revised=?,updated_at=? where id=?", input.kind ?? f.kind, input.title ?? f.title, input.repro ?? f.repro, first, now(), f.id);
-  }
-  if (input.state) await setFindingState(app, input.item, f.id, input.state, input.reason ?? "");
-  const after = (await findings(app, input.item)).find((x) => x.id === f.id)!;
-  return `${after.id}（${after.fixed_at ? "已改好" : after.state}）${after.title}`;
+  return withinTx(app.db, async () => {
+    const f = (await findings(app, input.item)).find((f) => f.id === input.finding);
+    if (!f) throw new HttpError(404, "没有这条发现");
+    if (!input.title && !input.repro && !input.kind && !input.state) throw new HttpError(400, "要改标题、正文、类型或状态中的至少一项");
+    if (input.title || input.repro || input.kind) {
+      const first = f.revised ?? JSON.stringify({ kind: f.kind, title: f.title, repro: f.repro });
+      await run(app.db, "update study_findings set kind=?,title=?,repro=?,revised=?,updated_at=? where id=?", input.kind ?? f.kind, input.title ?? f.title, input.repro ?? f.repro, first, now(), f.id);
+    }
+    if (input.state) await setFindingState(app, input.item, f.id, input.state, input.reason ?? "");
+    const after = (await findings(app, input.item)).find((x) => x.id === f.id)!;
+    return `${after.id}（${after.fixed_at ? "已改好" : after.state}）${after.title}`;
+  });
 }
 
 /** A flow that proposes directions or runs trials keeps a ledger. */

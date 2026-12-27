@@ -5,7 +5,8 @@ import { lapseItemAsks } from "../../kernel/asks/ask-expiry.ts";
 import { all, one, run, withinTx, dbAfter } from "../../core/db.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";
-import { privateFilter, requireOwnSpace, seesPrivateIn, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
+import { requireOwnSpace, seesPrivateIn, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
+import { privateFilterFor } from "../../kernel/identity/visibility/readers.ts";
 import { emitOmem } from "../../loops/rules/omem-events.ts";
 import { anchorItemEvent } from "../sources/links/cite-anchors.ts";
 import { noteAutoOutcome } from "./work/auto-cases.ts";
@@ -306,24 +307,35 @@ function fmt(v: unknown) {
   return String(v);
 }
 
-/** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
-export async function listItems(app: App, opts: { viewer?: string; sharedSpaces?: string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; userId?: string; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
-  const where: string[] = [];
-  const params: (string | number)[] = [];
-  if (opts.userId) {
-    if (opts.sharedSpaces?.length) {
+type ItemAudience = { viewer?: string; userId?: string; sharedSpaces?: string[]; also?: { viewer: string; userId?: string; sharedSpaces?: string[] } };
+
+/** Use the same per-person conditions for the list, its counts and the item's relatives. */
+export async function itemAudienceFilter(app: App, opts: ItemAudience) {
+  const where: string[] = [], params: string[] = [];
+  for (const reader of [opts, opts.also]) {
+    if (!reader?.userId) continue;
+    if (reader.sharedSpaces?.length) {
       where.push("(user_id = ? or (status != 'candidate' and space_id in (select value from json_each(?))))");
-      params.push(opts.userId, JSON.stringify(opts.sharedSpaces));
+      params.push(reader.userId, JSON.stringify(reader.sharedSpaces));
     } else {
       where.push("user_id = ?");
-      params.push(opts.userId);
+      params.push(reader.userId);
     }
   }
   if (opts.viewer) {
-    const own = await privateFilter(app, opts.viewer, "items");
+    const readers = opts.also ? [opts.viewer, opts.also.viewer] : [opts.viewer];
+    const own = await privateFilterFor(app, readers, "items");
     where.push(own.sql);
     params.push(...own.params);
   }
+  return { sql: where.join(" and ") || "1=1", params };
+}
+
+/** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
+export async function listItems(app: App, opts: ItemAudience & { spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
+  const filter = await itemAudienceFilter(app, opts);
+  const where: string[] = [filter.sql];
+  const params: (string | number)[] = [...filter.params];
   if (opts.parentId) where.push("parent_id = ?"), params.push(opts.parentId);
   if (opts.topLevel) where.push("parent_id is null");
   if (opts.spaceIds) { where.push(`space_id in (${opts.spaceIds.map(() => "?").join(",") || "NULL"})`); params.push(...opts.spaceIds); }
@@ -337,7 +349,7 @@ export async function listItems(app: App, opts: { viewer?: string; sharedSpaces?
   if (off) where.push(off.sql), params.push(...off.params);
   return (await all<Row>(
     app.db,
-    `select * from items ${where.length ? "where " + where.join(" and ") : ""}
+    `select * from items where ${where.join(" and ")}
      order by case status when 'open' then 0 when 'waiting' then 1 when 'snoozed' then 2 else 3 end, priority, coalesce(${UTC("due_at")}, ${UTC("remind_at")}, updated_at) limit ?`,
     ...params,
     opts.limit ?? 300,
@@ -357,6 +369,16 @@ export async function dueReminders(app: App, at = now()) {
 }
 
 /** Reminder evidence belongs to the scheduling event, not the item's later progress. */
+export async function reminderSchedule(app: App, item: Item) {
+  // A device merge can append an older schedule after the current one.
+  const events = (await itemEvents(app, item.id)).sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
+  // Before reminder-scheduled, only the field change on the final line identified a reschedule.
+  const event = events.findLast(e => e.kind === "reminder-scheduled" && e.text === `提醒：${item.remindAt}`) ?? events.findLast(e =>
+    e.kind === "created" || (e.kind === "updated" && e.text.split("\n").at(-1)?.split("；")
+      .some(field => field.startsWith("提醒：") && field.endsWith(` → ${item.remindAt}`))));
+  return { at: event?.at, sourceRefs: event?.sourceRefs.filter(r => item.sourceRefs.includes(r)) ?? [] };
+}
+
 export async function reminderSourceRefs(app: App, item: Item) {
-  return [...await itemEvents(app, item.id)].reverse().find((e) => e.kind === "reminder-scheduled" || (e.kind === "updated" && e.text.includes("提醒：")) || e.kind === "created")?.sourceRefs.filter((r) => item.sourceRefs.includes(r)) ?? [];
+  return (await reminderSchedule(app, item)).sourceRefs;
 }

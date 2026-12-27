@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler, settleAsks, showSuggestions, isAwaited } from "../../../src/kernel/asks/asks.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { ANSWER_WAIT_MS, handleAskAction, askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
-import { testApp, until } from "../../helpers.ts";
+import { rested, testApp, until } from "../../helpers.ts";
 import { addTask, ownerQuestionText } from "../../../src/loops/coding/tasks/code-tasks.ts";
 
 /** A conversation with an agent run working in it (no real agent: the row is enough for asks). */
@@ -69,6 +69,37 @@ describe("asking the owner", () => {
     expect((await turns(app, thread.id)).map((r) => JSON.parse(r.input).messageIds?.length ?? 1)).toHaveLength(1);
     expect((await threadMessages(app, thread.id)).some((m) => m.text.startsWith("[回答]") && m.text.includes("不要"))).toBe(true);
     await settleAsks(app, runId);
+  });
+
+  it("回答送到一半运行也在收尾，普通提问只续一轮对话", async () => {
+    const { app, thread, runId } = await working("done");
+    try {
+      const ask = await createAsk(app, { userId: "owner", runId, conversationId: thread.id, question: "哪个方案？" });
+      app.events.once("outlet-close", () => settleAsks(app, runId));
+      await answerAsk(app, ask.id, { text: "方案 A", by: "owner" });
+      expect(await threadMessages(app, thread.id)).toHaveLength(1);
+      expect(await turns(app, thread.id)).toHaveLength(1);
+    } finally { app.db.close(); }
+  });
+
+  it("卡片回答已保存，宿主稍后处理时，运行收尾不会把回答再发进对话", async () => {
+    const { app, thread, runId } = await working("done");
+    const handled: string[] = [];
+    registerAskHandler("test-deferred", async (_app, a) => void handled.push(a.id));
+    const ask = await createAsk(app, { userId: "owner", runId, conversationId: thread.id, question: "要继续吗？", options: [{ label: "继续" }], context: { handler: "test-deferred" } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await answerAsk(app, ask.id, { choice: 0, by: "owner", deferEffects: true });
+      await settleAsks(app, runId);
+      await vi.advanceTimersByTimeAsync(50);
+      await rested();
+      expect(handled).toEqual([ask.id]);
+      expect(await turns(app, thread.id)).toEqual([]);
+      expect(await threadMessages(app, thread.id)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      app.db.close();
+    }
   });
 
   it("a question the host acts on is not answered by whatever the owner says next in the chat", async () => {

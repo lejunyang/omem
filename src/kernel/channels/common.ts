@@ -87,6 +87,8 @@ export function chunkMessage(text: string, max: number) {
   while (rest.length > max) {
     let cut = rest.lastIndexOf("\n", max);
     if (cut < max / 2) cut = max;
+    // Each part is encoded separately. Keep both UTF-16 code units of a character in the same part.
+    if (cut > 1 && rest.codePointAt(cut - 1)! > 0xffff) cut--;
     out.push(rest.slice(0, cut));
     rest = rest.slice(cut).replace(/^\n/, "");
   }

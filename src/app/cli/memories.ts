@@ -1,5 +1,4 @@
 import { seqMap } from "../../core/seq.ts";
-import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { localStamp } from "../../core/util.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -9,7 +8,7 @@ import { listMemories, retract } from "../../context/memory/store.ts";
 import { checkMemory, memoryQualityStats, recentRejections } from "../../context/memory/quality.ts";
 import { omemHome } from "../../core/config.ts";
 import { aiLine, modelLabel } from "../../kernel/agent/ai/model-names.ts";
-import { openCliApp } from "./open.ts";
+import { openCliApp, requireCliContext } from "./open.ts";
 
 /**
  * Memory maintenance. The same write-time checks the tools apply (src/context/memory/quality.ts)
@@ -81,11 +80,5 @@ memoriesCommand
 async function openApp() {
   const dir = (memoriesCommand.opts().home as string | undefined) ?? omemHome();
   if (!existsSync(resolve(dir))) throw new Error(`数据目录不存在：${dir}`);
-  const app = await openCliApp(dir);
-  if (!moduleEnabled("memory")) {
-    console.error("模块 memory 已关闭");
-    app.db.close();
-    process.exit(1);
-  }
-  return app;
+  return requireCliContext(await openCliApp(dir), "memory");
 }

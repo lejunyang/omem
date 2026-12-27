@@ -1,4 +1,4 @@
-import { seqFind, seqFlatMap, seqMap } from "../../core/seq.ts";
+import { seqFind, seqMap } from "../../core/seq.ts";
 import { intakeEnabled } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -103,9 +103,16 @@ export async function queueTriage(app: App, chat: { id: string; name: string }, 
 
 /** The rows still waiting on this triage (a first look may have taken some: listen-first-look.ts). */
 async function rowsOf(app: App, runId: string, ids: string[]): Promise<Row[]> {
-  if (!ids.length) return [];
-  return (await seqFlatMap(ids, (id) => all<{ id: string; conversation_id: string; text: string; meta: string; created_at: string }>(app.db,
-    "select id, conversation_id, text, meta, created_at from messages where run_id = ? and id = ?", runId, id)))
+  type Stored = Omit<Row, "meta"> & { meta: string; created_at: string };
+  const byId = new Map<string, Stored>();
+  for (let start = 0; start < ids.length; start += 500) {
+    const page = ids.slice(start, start + 500);
+    const rows = await all<Stored>(app.db,
+      `select id, conversation_id, text, meta, created_at from messages where run_id = ? and id in (${page.map(() => "?").join(",")})`, runId, ...page);
+    for (const row of rows) byId.set(row.id, row);
+  }
+  // 同一毫秒写入的消息保留排队顺序，已经由快看接走的消息不在结果里。
+  return ids.flatMap(id => byId.get(id) ?? [])
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .map(({ created_at: _at, ...r }) => ({ ...r, meta: json<Record<string, unknown>>(r.meta, {}) }));
 }
@@ -161,15 +168,15 @@ export async function markTriaged(app: App, rows: Pick<Row, "id" | "meta">[], ru
   for (const r of rows) await run(app.db, "update messages set meta = ? where id = ?", JSON.stringify({ ...r.meta, triaged: runId }), r.id);
 }
 
-/** Batches a 关注's handler already looked at today (screened-out ones not counted). */
-async function handledToday(app: App, conversationId: string) {
+/** 预筛时这一批已经在运行。它只占其他批次的名额，预筛跳过后就不再占用。 */
+async function handledToday(app: App, conversationId: string, currentRunId?: string) {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
-  return (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and status in ('done','running') and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString()))?.n ?? 0;
+  return (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and (status = 'done' or (status = 'running' and id <> ?)) and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString(), currentRunId ?? ""))?.n ?? 0;
 }
 
-export async function watchBatchLimit(app: App, context: ListenContext, conversationId: string, kind: "batch" | "quick" = "batch") {
-  const done = await handledToday(app, conversationId);
+export async function watchBatchLimit(app: App, context: ListenContext, conversationId: string, kind: "batch" | "quick" = "batch", currentRunId?: string) {
+  const done = await handledToday(app, conversationId, currentRunId);
   if (done < context.knobs.perDay) return null;
   await noteLadderHeld(app, await replyUser(app, context), kind);
   return `今天已经处理了 ${done} 批，到了这个关注每天的上限（${context.knobs.perDay}）`;
@@ -179,8 +186,11 @@ export async function runListenTriage(ctx: RunContext) {
   const { app, run: r } = ctx;
   const input = r.input as TriageInput;
   const groups = new Map<string, Group>();
+  const contexts = new Map<string, ListenContext | null>();
   for (const row of await rowsOf(app, r.id, input.messageIds ?? [])) {
-    const c = await contextOfConversation(app, row.conversation_id);
+    const id = row.conversation_id;
+    if (!contexts.has(id)) contexts.set(id, await contextOfConversation(app, id));
+    const c = contexts.get(id);
     if (!c || !live(c) || !c.conversationId) continue;
     const g = groups.get(c.id) ?? { c, rows: [] };
     g.rows.push(row);

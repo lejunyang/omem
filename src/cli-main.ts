@@ -34,7 +34,7 @@ const runtime = cliRuntime(program);
 const { open, runJob } = runtime;
 
 decisionCommands(program, open);
-modulesCommands(program, open);
+modulesCommands(program, runtime.home);
 contextCommands(program, runtime.home);
 presetsCommands(program, open);
 for (const m of modules()) {

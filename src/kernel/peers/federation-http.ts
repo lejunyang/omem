@@ -7,7 +7,7 @@ import { HttpError } from "../../core/util.ts";
 import { nodeId, peerJson } from "./peers.ts";
 import { upsertSchedule } from "../runs/scheduler.ts";
 import { fedAnswer, fedAsk, grantsFor, knownCards, nodeCard, refreshCards, setGrants } from "./mesh.ts";
-import { fedChanges, fedSearch, fedSource, listShareAccounts, listSubscriptions, revokeShareAccount, setShares, shareInvite, sharesFor, subscribe, syncSubscription, unsubscribe } from "./federation.ts";
+import { FED_SEARCH_SPACES, fedChanges, fedSearch, fedSource, listShareAccounts, listSubscriptions, revokeShareAccount, setShares, shareInvite, sharesFor, subscribe, syncSubscription, unsubscribe } from "./federation.ts";
 
 /**
  * Routes for sharing between servers (src/kernel/peers/federation.ts). /api/fed/* is what another server calls
@@ -25,7 +25,7 @@ export function registerFederationRoutes(server: FastifyInstance, app: App, who:
   // ------------------------------------------------ another server reading
   server.get("/api/fed/info", async (req) => ({ node: nodeId(app), shares: await sharesFor(app, who(req)) }));
   server.post("/api/fed/search", async (req) => {
-    const b = parse(z.object({ query: z.string().min(1).max(500), spaces: z.array(z.string()).max(50).optional(), limit: z.number().int().min(1).max(30).optional() }), req.body);
+    const b = parse(z.object({ query: z.string().min(1).max(500), spaces: z.array(z.string()).max(FED_SEARCH_SPACES).optional(), limit: z.number().int().min(1).max(30).optional() }), req.body);
     return fedSearch(app, who(req), b);
   });
   server.get("/api/fed/source/:id", async (req) => fedSource(app, who(req), (req.params as { id: string }).id));

@@ -72,7 +72,7 @@
 ## 检查记录和问题清单：`uidesign_check`、`uidesign_findings`
 <!-- groups: uidesign -->
 
-每次检查（交付时的源码检查、`uidesign_lint(save: true)`、页面检查）都存一条记录，问题逐条带状态：`open`（待处理）、`fixed`（改好了）、`ignored`（不用改）。同一个对象再查时，忽略过的问题仍是忽略（按问题 id，行号挪了按规则、文件和值认），不用重复处理。
+每次检查（交付时的源码检查、`uidesign_lint(save: true)`、页面检查）都存一条记录，问题逐条带状态：`open`（待处理）、`fixed`（改好了）、`ignored`（不用改）。在同一空间重查同一个对象时，沿用上次忽略的问题和备注。先按问题 id 匹配，行号挪了就看规则、文件和值。
 
 - `uidesign_check(probe, target?, baseline?, pairs?, rules?, spec?)`：对一个页面快照跑页面检查，存成一次检查，返回问题清单和检查 id。`probe` 是页面快照的句柄。`target` 给这次检查的对象起名（哪个页面、哪个场景），再查同一个对象时按它沿用忽略过的问题；不给时用页面地址和场景。给了 `baseline` 时再做一次对照检查，见下一节；`rules: false` 只做对照。空间有几份规范时按快照的页面地址和视口宽度选，第一行写“用的是…规范 X”；`spec` 指定其中一份（不是这个空间能用的会报错并列出可选的）。
 - `uidesign_findings`：
@@ -193,8 +193,8 @@ uidesign:
 
 - `uidesign_proto_start(repo_space, title, brief?, item_id?, from_branch?, carrier?, options?)`：`options` 给两到四种做法（`label`、`note`）时，处理者把它们并排做在一个原型里，用地址参数切；`brief` 是一份还在等设计同学选的 `choice` 简报时不用写，用简报的选项。这样的一版按做法列出场景，不发确认卡也不能确认，选定后用 `uidesign_proto_continue` 让处理者只留那一种。`brief` 写要做的内容，或设计助理交的简报 id（`udb…`），背景、状态和设计同学的决定从简报取，简报里的设计同学也能确认版本。约定缺项时会列出缺什么。成员要有“发起原型”的权限（按仓库），且运行要能进沙箱。`carrier: "page"` 时 `repo_space` 写设了 `uidesign.playground` 的空间。
 - `uidesign_proto_continue(proto, request?, comments?)`：后面的修改要求交给同一个处理者的同一个会话，工作区和开发服务不关。处理者还在做上一个要求时会被拒。`comments=true` 是“按批注改”：把现在待改的批注作为一批交过去（`request` 可补一句），这批标成“在改”；处理者交新一版时，它标了改好的记在那一版上，没改的退回待改，版本消息里列出改了哪些、没改哪些和原因。
-- `uidesign_proto_status(proto, key_link?)`：状态、每一版的说明、场景链接、检查摘要和截图，能看空间的人都能读。`key_link=true`（只有发起人）另给一个没有账号的人也能开的钥匙链接。
-- `uidesign_proto_comments(proto, version?, status?)`：读批注，每条有编号、状态（待改、在改、改好了、关掉了）、谁提的、场景、选择器和元素的文字、正文、图片、处理者的回话。`version` 只列那一版（最新一版还带着之前没改完的）。
+- `uidesign_proto_status(proto, key_link?)`：状态、最近十版的说明、场景链接、检查摘要和截图，能看空间的人都能读。`key_link=true`（只有发起人）另给一个没有账号的人也能开的钥匙链接。
+- `uidesign_proto_comments(proto, version?, status?)`：读批注，每条有编号、状态（待改、在改、改好了、关掉了）、谁提的、场景、选择器和元素的文字、正文、图片、处理者的回话。`version` 只列那一版（最新一版还带着之前没改完的）。按条件筛选后，最多列出最近 300 条。
 
 批注有四个入口，落在同一张表里：预览页右下角的“批注”（点元素提，带定位；登录 omem 的人记账号，钥匙链接的访客第一次提时填名字）、浏览器扩展「选择」的“提给原型”（另带计算样式和元素截图）、飞书里回复版本消息（文字和图片，不带定位；@ 了机器人的回复照常交给你）、omem 网页（不带定位）。能看原型所在空间的人和持钥匙链接的访客能看和提；改状态、关掉要是提的人、原型的发起人或本人，访客只能改自己写的字。有人说“按批注改”时用 `comments=true`，不要自己把批注抄进 `request`。
 
@@ -210,7 +210,7 @@ uidesign:
   5. 源码检查（同 `uidesign_lint`）；
   6. 这台机器有页面快照时截图、做页面检查。
 - 检查没过的版本照样存下，标“有没过的检查”，结果原样回给你，改不改你定（技能里约定自己最多改三轮）。
-- `uidesign_proto_handoff(done, not_done?, apis?, deviations?, note?)`：确认前交一次交付说明。`apis` 写原型假设的接口（`method`、`path`、`request`、`response` 的样子），`deviations` 写和原始需求不一致的决定和原因。之后又改了再交。
+- `uidesign_proto_handoff(done, not_done?, apis?, deviations?, note?)`：等 `uidesign_proto_snapshot` 存下最后一版，在人确认前交这版的说明。`apis` 写原型假设的接口（`method`、`path`、`request`、`response` 的样子），`deviations` 写和原始需求不一致的决定和原因。确认后不能再改这一版的交付说明。后续改动先交新版，再交说明。
 - `uidesign_proto_comments(proto, update=[{comment, status, note}])`：只在自己那一轮里用，逐条交代这一批批注。`status` 是 `done`（改好了，`note` 写一句怎么改的）、`ask`（拿不准或不打算改，`note` 写问题或理由，留给提的人看，批注状态不变）或 `cannot`（只用于样式补丁：写不回源码，`note` 写为什么）。交下一版时标了 `done` 的记在那一版上，没标的退回待改；标了 `cannot` 的立刻退成普通批注（补丁留着，等提的人再说）。
 
 #### 样式补丁

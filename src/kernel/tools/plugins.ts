@@ -15,6 +15,7 @@ function pluginOf(ctx: ToolContext) {
 export function registerPluginTools() {
   def({
     name: "plugin_query",
+    readsOwnerData: true,
     description: "读本插件存的记录（docs/v2/plugins.md）：给 key 取一条，不给则按创建时间从新到旧列出集合里的记录。只能读本次运行所属插件、本人的数据。",
     schema: z.object({
       collection: z.string().describe("集合名，如 attempts"),

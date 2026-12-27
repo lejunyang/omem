@@ -1,6 +1,7 @@
-import { seqFilter } from "../../../core/seq.ts";
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def, moduleDef } from "../../../kernel/tools/registry.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../../core/users.ts";
 import { flowItem, flowActor } from "../../../context/items/tools/flow.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -29,12 +30,16 @@ export function registerFlowTools() {
   moduleDef("flows")({
     name: "list_flows", write: false, description: "列出流程定义的 id、名称、说明和阶段；item 给出事项 id 时同时列出适用的流程。",
     schema: z.object({ item: z.string().optional() }), handler: async (ctx, a) => {
+      const readers = readersFor(ctx);
+      // flowItem only accepts the caller's own item. Definitions may still be listed without it.
+      if (a.item && readers.length > 1) throw new HttpError(403, "只能为自己的事项查看适用的流程");
       const item = a.item ? await flowItem(ctx, a.item, "read") : null;
       const { listFlows, flowsFor, flowVisibleIn } = await import("../definitions.ts");
-      const { flowEditor } = await import("../team/access.ts"), mayEdit = await flowEditor(ctx.app, ctx.userId);
+      const { flowEditor } = await import("../team/access.ts");
+      const editors = await seqMap(readers, user => flowEditor(ctx.app, user));
       const allowed = ctx.spaces && new Set(ctx.spaces);
       const flows = await seqFilter(listFlows(ctx.app), f => flowVisibleIn(ctx.app, f.definition, allowed));
-      return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), ...(f.definition?.space ? { space: f.definition.space } : {}), ...(mayEdit(f.definition) ? {} : { editable: false }), problem: f.problem })), ...(item ? { suits: (await flowsFor(ctx.app, item, flows)).map((f) => f.id) } : {}) });
+      return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), ...(f.definition?.space ? { space: f.definition.space } : {}), ...(editors.every(mayEdit => mayEdit(f.definition)) ? {} : { editable: false }), problem: f.problem })), ...(item ? { suits: (await flowsFor(ctx.app, item, flows)).map((f) => f.id) } : {}) });
     },
   });
 
@@ -119,7 +124,8 @@ export function registerReadFlowReviewsTool() {
     name: "read_flow_reviews", write: false, description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
     schema: z.object({ flow: z.string().optional(), item: z.string().optional(), limit: z.number().int().min(1).max(20).optional() }), handler: async (ctx, a) => {
       const { listReviews } = await import("../review.ts");
-      const reviews = await listReviews(ctx.app, { userId: ctx.userId, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
+      // listReviews returns only the caller's own reviews, so two distinct readers share none.
+      const reviews = readersFor(ctx).length > 1 ? [] : await listReviews(ctx.app, { userId: ctx.userId, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
       return JSON.stringify({ reviews, ...(reviews.length ? {} : { note: "没有可读的流程回顾：流程结束时才会有" }) });
     },
   });

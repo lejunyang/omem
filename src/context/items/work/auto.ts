@@ -1,4 +1,5 @@
 import { seqMap } from "../../../core/seq.ts";
+import { lastActivity, latestSchedule } from "../changes/expiry.ts";
 import { itemScope, requireItem } from "../access.ts";
 import type { App } from "../../../core/app.ts";
 import { describeScene, sceneThreshold } from "../../../kernel/asks/decision-log.ts";
@@ -249,9 +250,8 @@ export async function sweepCandidates(app: App, at = Date.now()) {
   const out: string[] = [];
   if (!moduleEnabled("items")) return out;
   for (const r of await all<{ id: string; created_at: string; due_at: string | null; remind_at: string | null }>(app.db, "select id, created_at, due_at, remind_at from items where status = 'candidate' and created_at < ? limit 500", new Date(at - QUIET_DAYS * DAY).toISOString())) {
-    const last = (await one<{ at: string | null }>(app.db, "select max(at) at from item_events where item_id = ? and kind not in ('reminded','reminder-failed') and (actor = 'user' or source_refs != '[]')", r.id))?.at;
-    const anchor = r.due_at ?? r.remind_at;
-    if (Math.max(Date.parse(last ?? r.created_at), Date.parse(r.created_at), anchor ? Date.parse(anchor) + DAY - QUIET_DAYS * DAY : 0) > at - QUIET_DAYS * DAY) continue;
+    if (latestSchedule(r.due_at, r.remind_at).at + DAY > at) continue;
+    if (Date.parse(await lastActivity(app, { id: r.id, createdAt: r.created_at })) > at - QUIET_DAYS * DAY) continue;
     if (await one(app.db, "select 1 from item_next where item_id = ? and status in ('open','doing') and created_at > ?", r.id, new Date(at - QUIET_DAYS * DAY).toISOString())) continue;
     await upsertItem(app, r.id, { status: "cancelled", note: `我自己跟了 ${QUIET_DAYS} 天没有新动静，放下了。要的话在事项页恢复。` }, "agent");
     out.push(r.id);

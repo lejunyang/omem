@@ -23,14 +23,14 @@ const fixture = { id: "proposal-fixture", label: "提议样例" } as ModuleManif
 const blocked = new Set<string>();
 const failUndo = new Set<string>(); // 撤销删掉成果后领域校验失败
 const changeOnUndo = new Set<string>(); // 撤销删掉成果后记录被别人改了，状态更新对不上版本
-const schema = z.object({ text: z.string(), to: z.string() });
+const schema = z.object({ text: z.string(), to: z.string().nullable() });
 const note: ProposalKind = {
   id: KIND, label: "笔记", store: "proposals", schema,
   create: async (_app, input, caller) => {
     const { text, to } = schema.parse(input);
     // 提供方写错了来源也没关系：服务按调用者覆盖。
     return { ref: { kind: KIND, id: randomUUID() }, from: { level: "personal", userId: caller.userId, spaceId: personalSpaceId(caller.userId) },
-      to: { level: "space", spaceId: to }, title: `把笔记提到 ${to}`, change: { text },
+      to: to === null ? null : { level: "space", spaceId: to }, title: to === null ? "笔记草稿" : `把笔记提到 ${to}`, change: { text },
       origin: { type: "host", userId: "intruder", runId: null }, evidence: { refs: [] }, state: "pending", nativeState: "pending",
       version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: "" };
   },
@@ -236,12 +236,29 @@ it("领域校验没过：网页和卡片同样被拒，原提问、版本和名�
   } finally { off(); }
 });
 
+it("放弃草稿仅限主人和当前版本，未选目标的收掉，已有目标的保留撤回记录", async () => {
+  const app = await setup();
+  const draft = await recordDiscovery(app, { kind: KIND, input: { text: "还没选目标", to: null }, ownerId: "alice" });
+  const kept = await recordDiscovery(app, { kind: KIND, input: { text: "有目标的草稿", to: "proj-a" }, ownerId: "alice" });
+  const withdraw = (p: Proposal, userId = "alice", version = p.version) =>
+    decideProposal(app, human(userId), p.ref, { action: "withdraw", version });
+  expect((await readProposalDetail(app, human("alice"), draft.ref)).actions).toEqual(["withdraw"]);
+  await expect(withdraw(draft, "bob")).rejects.toMatchObject({ status: 404 });
+  await expect(withdraw(draft, "alice", "old")).rejects.toBeInstanceOf(ProposalConflictError);
+  expect(await readProposal(app.db, draft.ref)).toEqual(draft);
+  expect(await withdraw(draft)).toMatchObject({ ref: draft.ref, state: "withdrawn", to: null, expiresAt: null });
+  expect(await readProposal(app.db, draft.ref)).toBeUndefined();
+  await expect(withdraw(draft)).rejects.toMatchObject({ status: 404 });
+  const withdrawn = await withdraw(kept);
+  expect(withdrawn).toMatchObject({ state: "withdrawn", to: kept.to });
+  expect(await readProposal(app.db, kept.ref)).toEqual(withdrawn);
+  expect(await notices(app, "bob")).toEqual([]);
+});
+
 it("没选目标的草稿到期：记录收掉，不报错；主人的列表里不再有它，别的记录不受影响", async () => {
   const app = await setup();
   const kept = await recordDiscovery(app, { kind: KIND, input: { text: "有目标的草稿", to: "proj-a" }, ownerId: "alice" });
-  const bare = await recordDiscovery(app, { kind: KIND, input: { text: "还没选目标", to: "proj-a" }, ownerId: "alice" });
-  // 宿主发现的候选可以先不带目标：主人提交时再选。
-  await run(app.db, "update proposals set to_scope=null where kind=? and id=?", bare.ref.kind, bare.ref.id);
+  const bare = await recordDiscovery(app, { kind: KIND, input: { text: "还没选目标", to: null }, ownerId: "alice" });
   expect(await readProposal(app.db, bare.ref)).toMatchObject({ state: "draft", to: null });
   expect(await sweepProposals(app, Date.now() + 30 * 86400_000)).toMatchObject({ folded: 2 });
   expect(await readProposal(app.db, bare.ref)).toBeUndefined();

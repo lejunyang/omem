@@ -1,28 +1,68 @@
 import { z } from "zod";
 import { HttpError } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
-import { listAgentSpecs, saveAgentSpec, findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
+import { listAgentSpecs, saveAgentSpec, type AgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { guestSchema } from "../../../kernel/agent/prompt/guest-policy.ts";
-import { listRoleStates } from "../../../kernel/agent/prompt/builtin-roles.ts";
+import { listRoleSummaries } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { meshAgents } from "../../../kernel/peers/mesh.ts";
-import { isOwner } from "../../../kernel/identity/permissions.ts";
+import { can, isOwner } from "../../../kernel/identity/permissions.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
+import { trimTools } from "../../../kernel/identity/tools.ts";
+import { contextToolNames } from "../../../kernel/tools/catalog.ts";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { canReadProfileDetails } from "../../../context/profiles/proposals/store.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../behavior-changes.ts";
 import { classSchema, specAiSchema } from "../../../kernel/agent/ai/ai-policy-schema.ts";
+
+function profileLine(spec: AgentSpec, details: boolean) {
+  const title = `- ${spec.name}${spec.status === "draft" ? "（草稿）" : ""}：${spec.description}`;
+  const fields = [`后端 ${spec.agent ?? "默认"}${spec.model ? `/${spec.model}` : ""}`];
+  if (details) {
+    fields.push(`工具 ${spec.tools.length ? spec.tools.join(",") : "默认只读"}`);
+    if (spec.writes) fields.push("可改文件");
+    if (spec.skills.length) fields.push(`技能 ${spec.skills.join(",")}`);
+    if (Object.keys(spec.mcp).length) fields.push(`MCP ${Object.keys(spec.mcp).join(",")}`);
+    if (spec.cwd) fields.push(`目录 ${spec.cwd}`);
+  }
+  return `${title}\n  ${fields.join(" · ")}`;
+}
+
+/** Limit advice to tools available to both the caller and the beneficiary of this run. */
+async function directoryTools(ctx: ToolContext, beneficiary: string) {
+  const hints = ["run_agent", "ask_agent", "generate_wiki", "remember", "save_skill"];
+  const tools = new Set(hints.filter(name => !ctx.tools || ctx.tools.has(name)));
+  if (!tools.size) return tools;
+  const available = await contextToolNames({ ...ctx, tools });
+  if (beneficiary !== ctx.userId) await trimTools(ctx.app, beneficiary, available, ctx);
+  // A personal skill cannot be attached to a role.
+  if (available.has("save_skill") && !await can(ctx.app, beneficiary, "agents.manage")) available.delete("save_skill");
+  return available;
+}
 
 export function registerAgentProfileTools() {
   def({
     name: "list_agents",
     write: false,
-    description: "列出 Agent 档案（可交办的专门 Agent：用途、后端、工具、技能），以及可以教的内置角色（如独立评审 reviewer、编码 coder）。",
+    description: "列出 Agent 档案的用途和后端，以及本次可交办的内置角色。为本人办事时还会列出档案的工具和技能。",
     schema: z.object({ include_drafts: z.boolean().optional() }),
     handler: async (ctx, a) => {
+      const readers = readersFor(ctx);
+      const available = await directoryTools(ctx, readers[1] ?? readers[0]);
+      const details = readers.every(canReadProfileDetails) && await isOwner(ctx.app, ctx.userId);
       const list = listAgentSpecs(ctx.app, { includeDrafts: a.include_drafts });
-      const roles = listRoleStates(ctx.app).map((r) => `- ${r.name}：${r.description}${r.customized ? "（本人自定义过）" : ""}`).join("\n");
-      const specs = list.length
-        ? list.map((x) => `- ${x.name}${x.status === "draft" ? "（草稿）" : ""}：${x.description}\n  后端 ${x.agent ?? "默认"}${x.model ? `/${x.model}` : ""} · 工具 ${x.tools.length ? x.tools.join(",") : "默认只读"}${x.writes ? " · 可改文件" : ""}${x.skills.length ? ` · 技能 ${x.skills.join(",")}` : ""}${Object.keys(x.mcp).length ? ` · MCP ${Object.keys(x.mcp).join(",")}` : ""}${x.cwd ? ` · 目录 ${x.cwd}` : ""}`).join("\n")
-        : "还没有 Agent 档案。";
-      const others = await isOwner(ctx.app, ctx.userId) ? await meshAgents(ctx.app) : "";
-      return `${specs}\n\n内置角色（assistant 可用 run_agent 临时交办，Wiki 生成用 generate_wiki，其他由 omem 调用；可以教：remember(agent="角色名")、save_skill(agent="角色名")）：\n${roles}${others ? `\n\n别的 omem 的 Agent（用 ask_agent 请教，name 写「档案@节点」）：\n${others}` : ""}`;
+      const specs = list.map(spec => profileLine(spec, details)).join("\n") || "还没有 Agent 档案。";
+      const roles = listRoleSummaries(ctx.app);
+      const workers = roles.filter(r => r.delegate).map(r => r.name);
+      const hints = [
+        available.has("run_agent") && workers.length && `run_agent 可指定 ${workers.join("、")}`,
+        available.has("generate_wiki") && "生成 Wiki 用 generate_wiki",
+        available.has("remember") && '记经验用 remember(agent="角色名")',
+        available.has("save_skill") && '挂技能用 save_skill(agent="角色名")',
+      ].filter(Boolean).join("，");
+      const lines = roles.map(r => `- ${r.name}：${r.description}${details && r.customized ? "（本人自定义过）" : ""}`).join("\n");
+      const others = details ? await meshAgents(ctx.app) : "";
+      const ask = available.has("ask_agent") ? "（用 ask_agent 请教，name 写「档案@节点」）" : "";
+      return `${specs}\n\n内置角色${hints ? `（${hints}）` : ""}：\n${lines}${others ? `\n\n别的 omem 的 Agent${ask}：\n${others}` : ""}`;
     },
   });
 
@@ -63,7 +103,7 @@ export function registerAgentProfileTools() {
         throw new HttpError(403, "只有本人能设置访客命令名单和审批人");
       const target = { kind: "agent", id: a.name } as const;
       const before = await beforeBehavior(ctx, target);
-      const spec = saveAgentSpec(ctx.app, { ...rest, status: draft ? "draft" : (findAgentSpec(ctx.app, a.name)?.status ?? "active") } as never, ctx.actor);
+      const spec = saveAgentSpec(ctx.app, { ...rest, ...(draft ? { status: "draft" } : {}) } as never, ctx.actor);
       await noteBehavior(ctx, target, spec.name, before, { change_effect, change_reason, owner_request });
       return `已保存 Agent 档案 ${spec.name}${spec.status === "draft" ? "（草稿，本人 /approve agent " + spec.name + " 后启用）" : ""}。`;
     },

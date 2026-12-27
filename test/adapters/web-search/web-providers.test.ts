@@ -43,6 +43,20 @@ describe("web provider contracts", () => {
       await expect(call()).rejects.toMatchObject({ message: `提供方返回 HTTP ${code}`, fallback: code !== 401 });
     }
   });
+  it("keeps HTTP status and fallback decisions when the response stream also fails", async () => {
+    for (const id of ["exa", "jina"]) {
+      const p = providers.find(p => p.id === id)!;
+      for (const status of [200, 401, 429]) {
+        setWebFetchForTests(async () => new Response(new ReadableStream({
+          start(controller) { controller.error(new Error("private transport details")); },
+        }), { status }));
+        await expect(p.read!("test-key", "https://example.com")).rejects.toMatchObject({
+          message: status === 200 ? "网络连接失败或请求超时" : `提供方返回 HTTP ${status}`,
+          fallback: status !== 401,
+        });
+      }
+    }
+  });
   it("reads through Contents, Extract and Jina Markdown", async () => {
     for (const id of ["exa", "tavily", "jina"]) {
       const fetcher = vi.fn(async () => id === "jina" ? new Response("# Body") : Response.json({ results: [{ title: "Guide", url: "https://example.com", text: "# Body", raw_content: "# Body" }] }));

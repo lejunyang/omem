@@ -8,7 +8,7 @@ import { capabilityAccess, ownerSeesAllSpaces, assistKey, declaredCapability, is
 import { sandboxSupport } from "../agent/sandbox/sandbox.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { HttpError, json, now, slugify } from "../../core/util.ts";
+import { HttpError, json, newId, now, slugify } from "../../core/util.ts";
 
 /**
  * Roles and permissions (docs/v2/kernel/multi-user.md, “角色与权限”). A permission is an action; global
@@ -74,6 +74,7 @@ export const PERM_HINTS: { global: Record<GlobalPerm, string>; space: Record<Spa
 const SPACE_LIST = Object.keys(SPACE_PERMS) as SpacePerm[];
 const everySpace = (perms: SpacePerm[]) => perms.map((p) => `${p}@*`);
 
+export const ROLE_ID = /^[a-z][a-z0-9-]{1,31}$/;
 export type RoleScope = "global" | "space";
 export type Role = { id: string; name: string; scope: RoleScope; description: string; permissions: string[]; builtin: boolean };
 
@@ -85,11 +86,11 @@ export const BUILTIN_ROLES: Role[] = [
     name: "管理员",
     scope: "global",
     builtin: true,
-    description: "所有空间（别人的个人空间除外）的管理者；能改 Agent、规则；不能改系统设置、设备、交办编码",
+    description: "管理共享空间和普通成员，能改 Agent 和规则。默认不能改系统设置、管理设备或交办编码。",
     permissions: ["agents.manage", "spaces.create", "runs.read.all", "share.external", "connector.use", "tools.external", ...everySpace(SPACE_LIST.filter((p) => p !== "code.delegate"))],
   },
   { id: "member", name: "成员", scope: "global", builtin: true, description: "能新建空间、连接飞书、生成分享链接；只能用被加入的空间", permissions: ["spaces.create", "connector.use", "share.external", "tools.external"] },
-  { id: "viewer", name: "访客", scope: "global", builtin: true, description: "只读被加入的空间，可以提问", permissions: ["tools.external"] },
+  { id: "viewer", name: "访客", scope: "global", builtin: true, description: "可以提问，能否写入取决于空间角色。只想让他看时，空间角色选“只读”。", permissions: ["tools.external"] },
   { id: "observer", name: "网页只读观察者", scope: "global", builtin: true, description: "阅读获准空间的工作并提问", permissions: ["tools.external"] },
   { id: "reader", name: "只读", scope: "space", builtin: true, description: "检索和阅读", permissions: ["space.read"] },
   { id: "contributor", name: "贡献者", scope: "space", builtin: true, description: "只读 + 导入材料、写记忆和事项", permissions: ["space.read", "source.write", "memory.write"] },
@@ -131,11 +132,18 @@ function validPermissions(scope: RoleScope, perms: string[], saved: string[]) {
   return [...unique];
 }
 
-export async function saveRole(app: App, input: { id?: string; name: string; scope: RoleScope; description?: string; permissions: string[] }) {
-  const id = input.id ?? (slugify(input.name).replace(/[^a-z0-9-]/g, "") || `role-${Date.now().toString(36)}`);
-  if (BUILTIN.has(id)) throw new HttpError(400, "内置角色不能改，复制一份再改");
-  const old = await one<RoleRow>(app.db, "select * from roles where id = ?", id);
-  const perms = validPermissions(input.scope, input.permissions, old ? toRole(old).permissions : []);
+export async function saveRole(app: App, input: { id?: string; name: string; scope: RoleScope; description?: string; permissions: string[] }, options: { createOnly?: boolean } = {}) {
+  // The UI sends only a name when creating a role. Distinct names can have the same slug.
+  const slug = slugify(input.name);
+  let id = input.id ?? (ROLE_ID.test(slug) ? slug : newId("role-"));
+  let old = await findRole(app, id);
+  while (old && !input.id) {
+    id = newId("role-");
+    old = await findRole(app, id);
+  }
+  if (old?.builtin) throw new HttpError(400, "内置角色不能改，复制一份再改");
+  if (old && options.createOnly) throw new HttpError(409, `角色已存在：${id}，请换一个角色 ID`);
+  const perms = validPermissions(input.scope, input.permissions, old?.permissions ?? []);
   if (old && old.scope !== input.scope) throw new HttpError(400, "角色的类型不能改");
   await run(
     app.db,
@@ -363,6 +371,19 @@ export async function runAudience(app: App, userId: string, cap: Capability = "r
   // Before the switch, a null scope allowed the owner to quote any personal space.
   // An explicit empty list is different: no space content was granted.
   return { userId, spaces: range(false), ownSpaces: range(true), empty, ownUnscoped: ownUnscoped && access.preset !== "owner", ownEmpty: ownUnscoped };
+}
+
+/** As in runAudience, an unrestricted reader contributes no extra condition. */
+export async function runAudienceFor(app: App, readers: readonly string[], cap: Capability, spaces?: string[] | null) {
+  if (!readers.length) throw new HttpError(403, "缺少运行记录的读取人");
+  // A joint read must also cover every space the target run could quote, including on child runs.
+  let visible: RunAudience | undefined = readers.length > 1 && spaces
+    ? { userId: readers[0], spaces, ownUnscoped: false, empty: true } : undefined;
+  for (const user of readers) {
+    const reader = await runAudience(app, user, cap);
+    if (reader) visible = visible ? { ...reader, also: visible } : reader;
+  }
+  return visible;
 }
 
 export async function canAccessRun(app: App, userId: string, id: string, cap: Capability, viewerGiven?: Awaited<ReturnType<typeof runAudience>>) {

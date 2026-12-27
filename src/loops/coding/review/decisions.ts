@@ -4,17 +4,18 @@ import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import type { App } from "../../../core/app.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { one } from "../../../core/db.ts";
-import { truncate } from "../../../core/util.ts";
-import { createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
+import { cancelHostAsks, createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { type CodeChain, reportConversation } from "../tasks/code-chain.ts";
-import { isBranchReview } from "../code.ts";
-import { reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
-import { roundText, workTitle } from "../tasks/code-tasks.ts";
+import { isBranchReview, worktreesOf } from "../code.ts";
+import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
+import { requireReplaceableReviews, reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
+import { isTaskWork, roundText, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewCardLinks } from "./review-card.ts";
 import { confirmDestination } from "../branch/code-branch.ts";
 import { ownGit, pushHint, requirePushLogins } from "../branch/delegation-remote.ts";
-import { type Out, roundOf, currentPoints, designDigestOf } from "./context.ts";
+import { type Out, roundOf, currentPoints, designDigestOf, reviewBusy } from "./context.ts";
 
 export const guardReviewAnswer = reviewAnswerGuard(longTaskForRun);
 
@@ -55,15 +56,41 @@ export async function askRetry(app: App, run: Run, chain: CodeChain | null, fail
   });
 }
 
-export async function onRetryAnswer(app: App, ask: Ask, ctx: { codeRunId: string; failed?: string[]; labels?: string[] }) {
-  const typed = ask.choice === null && !!ask.answer;
+type RetryContext = { codeRunId: string; failed?: string[]; labels?: string[] };
+function retryRequest(ask: Ask, ctx: RetryContext) {
   // Cards from before the per-check choice: 0 = retry the round.
   const picked = ask.choice === null ? null : ctx.labels ? ctx.labels[ask.choice] : ask.choice === 0 ? RETRY_ALL : RETRY_NO;
-  if (!typed && (!picked || picked === RETRY_NO)) return;
+  if (picked === RETRY_NO || (!picked && !ask.answer)) return null;
   const only = ctx.failed?.length && picked !== RETRY_ALL ? ctx.failed : undefined;
+  const note = (ask.choice === null ? ask.answer : ask.answer?.slice(ask.options[ask.choice].label.length + 1))?.trim() || undefined;
+  return { only, note };
+}
+
+export async function guardRetryAnswer(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
+  await guardReviewAnswer(app, ask, context, by);
+  const ctx = context as RetryContext;
+  const request = retryRequest(answer, ctx);
+  if (!request) return;
   const run = await getRun(app, ctx.codeRunId);
-  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : {}) }, parentId: run.id, userId: await runUser(app, run.id) });
+  if (await reviewBusy(app, run)) throw new HttpError(409, "这次评审还在进行，等它结束再重试");
+  // Completed task stages retry in another round. An ordinary retry rewrites this round in place.
+  const plan = (run.output as Out).reviewPlan;
+  if (!plan || await isTaskWork(app, run.id)) return;
+  const { only } = request;
+  const changed = run.output.reviewHeads && !sameReviewHeads(run.output.reviewHeads,
+    reviewHeadsOf(await worktreesOf(app, String(run.input.continueFrom ?? run.id))));
+  await requireReplaceableReviews(app, run.id, roundOf(run), only && !changed ? only : plan.checks,
+    changed ? "代码已经变化，请另开一轮评审。" : undefined);
+}
+
+export async function onRetryAnswer(app: App, ask: Ask, ctx: RetryContext) {
+  const request = retryRequest(ask, ctx);
+  if (!request) return;
+  const { only, note } = request;
+  const run = await getRun(app, ctx.codeRunId);
+  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued", reviewConclusion: null, reviewStop: null });
+  await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note, ...(only ? { only } : { retryAll: true }) }, parentId: run.id, userId: await runUser(app, run.id) });
+  await cancelHostAsks(app, run.id, ["review-done", "review-escalation"]);
 }
 
 /** How many problems a card names; the rest are on the web page. */

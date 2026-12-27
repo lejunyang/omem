@@ -37,9 +37,11 @@ vi.mock("../../../src/kernel/agent/accounts/quota.ts", async (load) => ({
  */
 describe("成员的助手：例行推进的账号来源、每天上限、事项卡和流程回顾", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-member-assist-"));
-  // `codex` has a per-person login (the catalog's account entry), `alternate` none: a shared backend.
+  // The catalog gives codex and claude per-person logins. Only alternate is shared.
   const profile = (id: string) => ({ id, transport: "acp", command: process.execPath, args: ["-e", ""], model: "m1" });
-  writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "codex", queueTimeoutMinutes: 1, profiles: [profile("codex"), profile("alternate")], fallback: [{ profile: "alternate" }] } }));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ agents: {
+    default: "codex", queueTimeoutMinutes: 1, profiles: ["codex", "alternate", "claude"].map(profile), fallback: [{ profile: "alternate" }],
+  } }));
   setSandboxSupportForTests({ ok: true } as never);
   const app = await testApp(home);
   app.baseUrl = "http://127.0.0.1:1";
@@ -48,16 +50,19 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
   await linkIdentity(app, "ann", "lark", "ou_ann");
   const codex = () => allProfiles(app.config).find((p) => p.id === "codex")!;
   const alternate = () => allProfiles(app.config).find((p) => p.id === "alternate")!;
-  const used = (percent: number) => noteRateLimit(app, codex(), { type: "rate-limit", window: "five_hour", usedPercent: percent, resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
+  const used = (percent: number, backend = codex()) => noteRateLimit(app, backend, { type: "rate-limit", window: "five_hour", usedPercent: percent, resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
   const login = async () => {
     mkdirSync(accountHome(app, "ann"), { recursive: true });
     await run(app.db, "insert into kv(key,value) values('agent_account:ann:codex','{\"state\":\"logged-in\"}') on conflict(key) do update set value = excluded.value");
   };
-  const choose = (uses: ("own" | "shared" | "owner")[]) => selectMemberRunAccount(app, codex(), { userId: "ann", runId: null, uses, alternatives: [alternate()] });
+  const choose = (uses: ("own" | "shared" | "owner")[], alternatives = [alternate()]) => selectMemberRunAccount(app, codex(), { userId: "ann", runId: null, uses, alternatives });
 
   beforeEach(async () => {
     app.config.agents.members = { backgroundShared: true, spaceWork: { own: true, ownerBelow: 70 }, order: [], login: "meanwhile" };
     app.config.agents.accountIsolation = "prefer";
+    // lineRoutine checks every installed backend. Lend only accounts with fixture quotas.
+    app.config.agents.accountsDefault = "own";
+    app.config.agents.accounts = { codex: "owner" };
     app.config.credentials.lending = "auto";
     app.config.members.assist = { defaults: memberAssistValues.parse({}), people: {} };
     await updateUser(app, "ann", { settings: { assist: undefined } });
@@ -82,6 +87,21 @@ describe("成员的助手：例行推进的账号来源、每天上限、事项�
     const off = await lineRoutine(app, "ann");
     expect(off.ready).toBe(false);
     expect(off.reason).toMatch(/成员自己的账号（.*登录.*）；本人的账号（本人额度紧张/);
+  });
+
+  it("首选账号额度紧张时，允许借用备用账号后才改用它", async () => {
+    await setAssist(app, { people: { ann: { routine: true, uses: ["own", "owner"] } } });
+    const spare = allProfiles(app.config).find(p => p.id === "claude")!;
+    await used(99);
+    await used(10, spare);
+    expect((await lineRoutine(app, "ann")).ready).toBe(false);
+    await expect(choose(["own", "owner"], [spare])).rejects.toThrow(/本人额度紧张/);
+
+    app.config.agents.accounts.claude = "owner";
+    expect(await lineRoutine(app, "ann")).toMatchObject({ ready: true, sources: [{ use: "own", ok: false }, { use: "owner", ok: true }] });
+    const selected = await choose(["own", "owner"], [spare]);
+    expect(selected.id).toBe(spare.id);
+    expect(selectedMemberAccount(selected)).toMatchObject({ holder: "owner", use: "owner" });
   });
 
   it("按本人给的顺序选：前面的能用就用前面的", async () => {

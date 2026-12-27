@@ -1,5 +1,5 @@
 import { seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
-import { canAccessRun, runAudience } from "../../../kernel/identity/permissions.ts";
+import { canAccessRun, runAudienceFor } from "../../../kernel/identity/permissions.ts";
 import { runPredicate } from "../../../kernel/identity/run-scope.ts";
 import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
@@ -262,10 +262,14 @@ export async function itemRunSummary(app: App, userId: string, id: string, kind:
 }
 
 /** Runs under way on the item: those that touched it, and those working in one of its places. */
-export async function itemRuns(app: App, itemId: string, userId: string, shared = false): Promise<ItemRun[]> {
-  const audience = await runAudience(app,userId);
-  const visible = audience && runPredicate(audience,"r");
-  const places = await all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ? and kind in ('conversation','source')", itemId);
+export async function itemRuns(app: App, itemId: string, userId: string, shared = false, also?: { member: string; ownerId: string; spaces: string[] | null }): Promise<ItemRun[]> {
+  const readers = also ? [userId, also.member] : [userId];
+  const audience = await runAudienceFor(app, readers, "runs.view", also?.spaces);
+  // The item's owner sees only their own runs. Other readers see only runs explicitly tied to the item.
+  const ownRuns = !shared ? userId : also && also.ownerId === also.member ? also.member : undefined;
+  const itemOnly = shared || !!also;
+  const visible = audience && runPredicate(audience, "r");
+  const places = itemOnly ? [] : await all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ? and kind in ('conversation','source')", itemId);
   // A conversation's runs carry its chat too (run-scope.ts), so the conversation key covers them.
   const chatIds = await seqFlatMap(places, async (p) => {
     if (p.kind === "conversation") return [];
@@ -277,10 +281,11 @@ export async function itemRuns(app: App, itemId: string, userId: string, shared 
   const rows = await all<{ id: string; kind: string; title: string; status: string; started_at: string | null; output: string; via: string }>(app.db,
     `select r.id, r.kind, r.title, r.status, r.started_at, r.output, min(case when s.kind = 'item' then 'item' else 'place' end) via
        from run_scope s join runs r on r.id = s.run_id
-      where r.status in ('queued','running') and ${shared ? "s.kind='item'" : "coalesce(r.user_id, 'owner')=?"}
+      where r.status in ('queued','running') ${itemOnly ? "and s.kind='item'" : ""}
+        ${ownRuns ? "and coalesce(r.user_id, 'owner')=?" : ""}
         ${visible ? "and "+visible.sql : ""}
         and ((s.kind = 'item' and s.key = ?) or (s.kind = 'conversation' and s.key in (${convs.map(() => "?").join(",") || "''"})) or (s.kind = 'chat' and s.key in (${chatIds.map(() => "?").join(",") || "''"})))
       group by r.id order by r.created_at desc limit 10`,
-    ...(shared ? [] : [userId]),...(visible?.params ?? []),itemId, ...convs, ...chatIds);
-  return seqMap(rows, async (r) => ({ id: r.id, kind: r.kind, title: r.title, status: r.status, startedAt: r.started_at, conclusion: (await itemRunSummary(app, userId, r.id, r.kind, json(r.output, {}))).conclusion, via: r.via as ItemRun["via"] }));
+    ...(ownRuns ? [ownRuns] : []), ...(visible?.params ?? []), itemId, ...convs, ...chatIds);
+  return seqMap(rows, async (r) => ({ id: r.id, kind: r.kind, title: r.title, status: r.status, startedAt: r.started_at, conclusion: (await itemRunSummary(app, also?.member ?? userId, r.id, r.kind, json(r.output, {}))).conclusion, via: r.via as ItemRun["via"] }));
 }

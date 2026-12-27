@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Cron } from "croner";
 import { one, run } from "../../../src/core/db.ts";
-import { ensureDefaultSchedules, listSchedules } from "../../../src/kernel/runs/scheduler.ts";
+import { catchUpSchedules, deleteSchedule, ensureDefaultSchedules, listSchedules, refreshScheduler, registerScheduleKind, restartScheduler, stopScheduler, triggerSchedule, upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { cronText } from "../../../web/src/modules/runs/lib/cron-text.ts";
-import { testApp } from "../../helpers.ts";
+import { rested, testApp } from "../../helpers.ts";
 
 describe("built-in schedules start off the hour", () => {
   it("a new library gets the staggered crons", async () => {
@@ -75,4 +75,58 @@ describe("built-in schedules start off the hour", () => {
     // An offset as large as the step skips part of the hour: shown as written.
     expect(cronText("30-59/10 * * * *")).toBe("30-59/10 * * * *");
   });
+});
+
+it("空的调度器能接手新任务，删除后不再跑，手动停止后修改也不重启", async () => {
+  const app = await testApp();
+  const fire = vi.fn();
+  const task = { id: "sample", kind: "test-switch", cron: "* * * * * *", enabled: true };
+  registerScheduleKind(task.kind, fire);
+  vi.useFakeTimers();
+  try {
+    await restartScheduler(app);
+    await upsertSchedule(app, task);
+    const tick = async () => { await vi.advanceTimersByTimeAsync(1000); await rested(); };
+    await tick();
+    expect(fire).toHaveBeenCalledTimes(1);
+    await deleteSchedule(app, task.id);
+    await tick();
+    expect(fire).toHaveBeenCalledTimes(1);
+    await upsertSchedule(app, task);
+    const refreshing = refreshScheduler(app);
+    stopScheduler(app);
+    await refreshing;
+    await tick();
+    expect(fire).toHaveBeenCalledTimes(1);
+    await upsertSchedule(app, task);
+    await tick();
+    expect(fire).toHaveBeenCalledTimes(1);
+  } finally { app.db.close(); vi.useRealTimers(); }
+});
+
+it("手动重新启用后不补停用期间的任务，新错过的时刻只补一次", async () => {
+  const app = await testApp();
+  app.config.timezone = "UTC";
+  const fire = vi.fn();
+  const task = { id: "sample", kind: "test-restart", cron: "0 9 * * *", enabled: true };
+  registerScheduleKind(task.kind, fire);
+  vi.useFakeTimers({ now: new Date("2026-05-01T09:00:00Z") });
+  try {
+    await upsertSchedule(app, { ...task, enabled: false });
+    expect((await upsertSchedule(app, task)).lastRunAt).toBeNull();
+    expect(await triggerSchedule(app, task.id)).toBe(true);
+    const last = (await upsertSchedule(app, { ...task, enabled: false })).lastRunAt;
+    expect(last).toBe(new Date().toISOString());
+
+    vi.setSystemTime(new Date("2026-05-04T10:00:00Z"));
+    await upsertSchedule(app, task);
+    expect(await catchUpSchedules(app)).toEqual([]);
+    expect(fire).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date("2026-05-05T10:00:00Z"));
+    await upsertSchedule(app, { ...task, config: { sample: true } });
+    expect(await catchUpSchedules(app)).toEqual([task.id]);
+    expect(await catchUpSchedules(app)).toEqual([]);
+    expect(fire).toHaveBeenCalledTimes(2);
+  } finally { app.db.close(); vi.useRealTimers(); }
 });

@@ -144,12 +144,14 @@ export const sceneValue = (s: { name: string; value?: string }) => s.value ?? s.
 /** Where a scene opens: the page's path under the preview's base, with the scene put in by `sceneParam`. */
 export function sceneAddress(base: string, path: string, scene: string, sceneParam: string | undefined): string {
   const root = base.endsWith("/") ? base : base + "/";
-  const [rawPath, rawQuery = ""] = path.replace(/^\/+/, "").split("?");
-  const value = encodeURIComponent(scene);
-  if (!sceneParam) return `${root}${rawPath}${rawQuery ? `?${rawQuery}` : ""}`;
-  const filled = sceneParam.replaceAll("{scene}", value);
-  // A path part (`/scene/{scene}`) goes in front of the page's path; anything else is a query.
-  if (filled.startsWith("/")) return `${root}${filled.replace(/^\/+|\/+$/g, "")}/${rawPath}${rawQuery ? `?${rawQuery}` : ""}`;
-  const query = [rawQuery, filled.replace(/^[?&]/, "")].filter(Boolean).join("&");
-  return `${root}${rawPath}?${query}`;
+  const relative = path.replace(/^\/+/, "");
+  if (!sceneParam) return root + relative;
+  const filled = sceneParam.replaceAll("{scene}", encodeURIComponent(scene));
+  if (filled.startsWith("/")) return `${root}${filled.replace(/^\/+|\/+$/g, "")}/${relative}`;
+  // The page can have its own query (including another '?' in a value) and a fragment.
+  const hash = relative.indexOf("#");
+  const address = hash < 0 ? relative : relative.slice(0, hash);
+  const fragment = hash < 0 ? "" : relative.slice(hash);
+  const separator = !address.includes("?") ? "?" : /[?&]$/.test(address) ? "" : "&";
+  return `${root}${address}${separator}${filled.replace(/^[?&]/, "")}${fragment}`;
 }

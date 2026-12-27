@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { watchedNote } from "../../../src/kernel/agent/session/sessions.ts";
 import { findThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
@@ -213,6 +213,13 @@ describe("「关注」", () => {
       const list = (await server.inject({ method: "GET", url: "/api/listen" })).json();
       expect(list.map((c: { kind: string }) => c.kind)).toContain("default");
       expect((await server.inject({ method: "POST", url: "/api/listen", payload: { chats: ["oc_w"], knobs: { reply: "draft" } } })).statusCode).toBe(400);
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values('om_paused','oc_paused','user','过去的消息',?)", Date.now() - 3600_000);
+      const paused = (await server.inject({ method: "POST", url: "/api/listen", payload: { name: "先不开始", chats: ["oc_paused"], status: "paused", knobs: { reply: "none", backlog: "off" } } })).json();
+      expect(paused.status).toBe("paused");
+      expect(await chatListened(app, "oc_paused")).toBe(false);
+      expect(await threadMessages(app, paused.conversationId)).toEqual([]);
+      await server.inject({ method: "PUT", url: `/api/listen/${paused.id}`, payload: { status: "active" } });
+      expect(await chatListened(app, "oc_paused")).toBe(true);
       const made = await server.inject({ method: "POST", url: "/api/listen", payload: { name: "网页建的", chats: ["oc_w", "oc_w2"], brief: { handle: ["报错"], skip: [], valid: "有依据" }, knobs: { ownerAsks: "draft" } } });
       expect(made.statusCode).toBe(200);
       const id = made.json().id;
@@ -243,6 +250,48 @@ describe("「关注」", () => {
 
 
 describe("learning a 关注 from history", () => {
+  it("一条关注积压两百多条回复，另一条已有更新的回复，下次巡检仍能接着收齐同一毫秒和后面的消息", async () => {
+    const app = await testApp();
+    onTestFinished(() => app.db.close());
+    const { collectOwnerReplies } = await import("../../../src/loops/intake/listen-coach.ts");
+    for (const chat of ["oc_a", "oc_b"]) await saveContext(app, { userId: "owner", kind: "place", name: chat, chats: [chat], knobs: { reply: "none" } });
+    const at = Date.now() - 1000;
+    const prior = Array.from({ length: 199 }, (_, i) => `before_${i}`);
+    await run(app.db, `insert into lark_messages(message_id,chat_id,sender_kind,parent_id,create_ms) values
+      ${prior.map(() => "(?,'oc_a','owner','old',?)").join(",")}`, ...prior.flatMap(id => [id, at]));
+    for (const [i, offset] of [1, 1, 2, 3].entries()) {
+      const chat = i === 3 ? "oc_b" : "oc_a";
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values(?,?,'user',?,?)", `om_q${i}`, chat, `问题 ${i}`, at);
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms,parent_id) values(?,?,'owner',?,?,?)", `om_a${i}`, chat, `答复 ${i}`, at + offset, `om_q${i}`);
+    }
+    const added = await collectOwnerReplies(app);
+    expect(added + await collectOwnerReplies(app)).toBe(4);
+    expect(await collectOwnerReplies(app)).toBe(0);
+    expect(await all(app.db, "select ask from reply_samples order by ask")).toEqual([0, 1, 2, 3].map(i => ({ ask: `问题 ${i}` })));
+  });
+
+  it("编号互为前缀的问题各记一条案例，巡检也不会把后来的回复记到另一条上", async () => {
+    const app = await testApp();
+    onTestFinished(() => app.db.close());
+    const { collectOwnerReplies, learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");
+    const c = await saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: ["oc_ops"], knobs: { reply: "none" } });
+    const at = Date.now() - 1000;
+    const pair = async (id: string) => {
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values(?,'oc_ops','user',?,?)", id, id, at);
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms,parent_id) values(?,'oc_ops','owner',?,?,?)", `reply_${id}`, `答 ${id}`, at + id.length, id);
+    };
+    const learn = () => learnFromHistory(app, c.id, { chats: c.chats, days: 1 });
+    await pair("om_123");
+    expect((await learn()).added).toBe(1);
+    await pair("om_12");
+    expect((await learn()).added).toBe(1);
+    await pair("om_1");
+    expect(await collectOwnerReplies(app)).toBe(1);
+    expect((await learn()).added).toBe(0);
+    expect(await all(app.db, "select ask, owner_reply from reply_samples where context_id = ? order by ask", c.id))
+      .toEqual(["om_1", "om_12", "om_123"].map(ask => ({ ask, owner_reply: `答 ${ask}` })));
+  });
+
   it("turns the owner's past answers in closed groups into cases, quoted or not, once, and queues the coach", async () => {
     const app = await testApp();
     const { learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");

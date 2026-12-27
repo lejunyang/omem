@@ -231,10 +231,20 @@ describe("问题清单：状态、权限、例外和接口", async () => {
     const c = await recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:carry", outcome: "errors", findings: [finding(), finding({ id: "x2", line: 9, actual: "margin: 9px" })], by: OWNER });
     const [a, b] = await checkFindings(app, c.id);
     await updateFindings(app, owner, null, [{ id: a.id, status: "ignored", note: "保留" }, { id: b.id, status: "fixed" }]);
-    const next = await carryStatus(app, "run:carry", "source", [finding({ line: 4, id: "src:a.css:4:spacing-scale:0" }), finding({ id: "x2", line: 9, actual: "margin: 9px" })]);
+    const next = await carryStatus(app, "shop", "run:carry", "source", [finding({ line: 4, id: "src:a.css:4:spacing-scale:0" }), finding({ id: "x2", line: 9, actual: "margin: 9px" })]);
     expect(next.map((f) => [f.status, f.note])).toEqual([["ignored", "保留"], ["open", undefined]]);
     // Another target does not inherit.
-    expect((await carryStatus(app, "run:other", "source", [finding()]))[0].status).toBe("open");
+    expect((await carryStatus(app, "shop", "run:other", "source", [finding()]))[0].status).toBe("open");
+  });
+
+  it("先按空间、交办、运行和对象筛选，再限制条数", async () => {
+    const base = { spaceId: "shop", runId: "run-a", workId: "work-a", kind: "source" as const, target: "run:a", outcome: "clean" as const, findings: [], by: OWNER };
+    const match = await recordCheck(app, base);
+    for (let i = 0; i < 5; i++) await recordCheck(app, { ...base, runId: "run-b" });
+    const q = { space: "shop", work: base.workId, run: base.runId, target: base.target, limit: 1 };
+    expect((await listChecks(app, ["shop"], q)).map((c) => c.id)).toEqual([match.id]);
+    expect(await listChecks(app, ["shop"], { ...q, target: "run:b" })).toEqual([]);
+    expect(await listChecks(app, [], { work: base.workId })).toEqual([]);
   });
 
   it("接口：列表、读一次检查、批量改状态，都只到能看的空间", async () => {

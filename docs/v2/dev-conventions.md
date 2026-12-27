@@ -60,7 +60,9 @@
   - **体量和写死的东西**（`test/structure/inventory.test.ts`）：一个目录直接放的源文件不超过 25 个，一个源文件不超过 800 行，`OWNER` 的引用数不增加（新代码写明为谁做、用谁的账号、谁能决定），渠道之外不直接引入某一家渠道的实现。
   - 确实要涨时用 `node scripts/structure-layers.ts --update-baseline` 或 `node scripts/structure-inventory.ts --update-baseline`，在提交说明里写原因；降了也顺手更新。
   - **提示词对照**（`test/kernel/agent/context-prompt-equivalence.test.ts`）：二十个分支的 system 和每轮 message 按字节和 `context-prompt-fixtures/` 里的回执比，给之后“按 context 种类声明生成提示词”做基准。有意改了提示词的拼接、角色正文或共同说明后它会失败：用 `UPDATE_PROMPT_FIXTURES=1 npx vitest run test/kernel/agent/context-prompt-equivalence.test.ts` 重新生成，把回执的差异一起提交并在提交说明里写改了哪一段。
-- `pnpm run check`（类型、测试、构建）必须通过。test/fake-acp-agent.ts 走真实的 ACP + MCP 桥接路径（`FAKE_MODE=thread` 测会话，`FAKE_LEGACY=1` 测旧式模型接口），改 Agent 运行时后要保持它通过。飞书相关测试用假客户端和 `setLarkCliForTests`，不连真实账号。
+- `pnpm run check`（类型、测试、构建）必须通过。单跑类型检查用 `pnpm run typecheck`。根目录的 `tsc` 要一起检查源码和测试，可能用完 Node 默认的堆，脚本已按 CI 的设置把老生代上限调到 8 GiB。
+  - `test/fake-acp-agent.ts` 走真实的 ACP + MCP 桥接路径（`FAKE_MODE=thread` 测会话，`FAKE_LEGACY=1` 测旧式模型接口），改 Agent 运行时后要保持它通过。飞书相关测试用假客户端和 `setLarkCliForTests`，不连真实账号。
+  - **浏览器测试**需要 Chromium。默认的 `pnpm run check` 会跳过标有 `OMEM_TEST_BUILT_WEB` 的测试。要在本次构建的网页上验证，先运行 `pnpm run build`，再设环境变量 `OMEM_TEST_BUILT_WEB=1`，运行 `pnpm exec vitest run test/web/browser`。
 - 测试的耗时：CI 把 `test/` 分成八片，每台机器 4 个并发，总时长由最慢的一片决定。
   - **建库**：`testApp()`、`sqliteTestApp()`、`openHome()`、`testHome()`、`readyHome()` 都从一份模板拷贝，模板每次运行建一次。空目录上直接 `App.open` 会重建约 350 张表，慢好几倍，只在测试建库本身时用。
   - **子进程的启动**：测试的公共准备打开了 Node 的编译缓存，子进程继承 `NODE_COMPILE_CACHE` 就行；自己拼环境变量时带上它。检索进程冷启动慢过 5 秒会少一路结果。
@@ -70,4 +72,5 @@
 - 改检索后用 `scripts/eval-retrieval.ts` 在公开数据（如 T2Retrieval 子集）上对比 nDCG@10，报告实际数字和对照组，不要用少量自选问题代替；规模相关改动用 `scripts/bench-scale.ts`。
 - 改角色说明或工具后，用真实 Agent（Codex gpt-6.1-sol/luna 低 effort，或 Claude Code）跑一两个真实问题检查行为；不要为了验证批量生成知识。
 - 每个完整功能切片通过检查后提交；不 push，除非用户要求。
-- npm 上的包是 `@omem-ai/app`（根目录）、`@omem-ai/plugin-sdk` 和 `@omem-ai/cli`（`packages/cli`，只连远程的轻量命令行）；提交信息带 `[publish]` 推到 main 时由 `.github/workflows/publish.yml` 发布版本号没发过的包。不要自己加 `[publish]` 或改版本号，除非用户要求；改了 `package.json` 的 `files` 后用 `npm pack --dry-run` 看一遍包里的文件。
+- npm 上的包是 `@omem-ai/app`（根目录）、`@omem-ai/plugin-sdk` 和 `@omem-ai/cli`（`packages/cli`，只连远程的轻量命令行）。提交信息带 `[publish]` 推到 main 时由 `.github/workflows/publish.yml` 发布版本号没发过的包。不要自己加 `[publish]` 或改版本号，除非用户要求。
+  - 改了 `package.json` 的 `files` 后，在对应包里构建，再用 `npm pack --dry-run` 核对文件。主应用可用 `npm pack --dry-run --json | node scripts/restructure/check-package.ts` 查缺项，包括网页入口、插件资源、角色说明和数据库基线。

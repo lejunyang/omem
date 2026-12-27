@@ -2,7 +2,7 @@ import { seqFilter, seqMap, seqSome } from "../../core/seq.ts";
 import { latestUsage } from "./evals/pairing.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
-import { exampleRun, replayEvidence, ownsExample, privateStudyUser, studyRunUser, type HistoryRow } from "./study-user.ts";
+import { exampleRun, replayEvidence, exampleReader, privateStudyUser, studyRunUser, type HistoryRow } from "./study-user.ts";
 import { recordRunAI } from "../../kernel/agent/accounts/run-account.ts";
 import { runAccess } from "../../kernel/agent/sandbox/own-sandbox.ts";
 import { ownRun } from "../../kernel/agent/run/own-run.ts";
@@ -24,7 +24,7 @@ import { search } from "../../context/search/search.ts";
 import { LEVELS, setAttention, type Level } from "../../context/sources/intake/attention.ts";
 import { levelSql } from "../../context/sources/intake/level-sql.ts";
 import { upsertItem } from "../../context/items/store.ts";
-import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
+import { aliasTargets } from "../../context/sources/links/duplicates.ts";
 import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
 import { runBackend } from "../../kernel/agent/run/dispatch.ts";
 import { jsonIn } from "../../kernel/agent/backends/oneshot.ts";
@@ -92,6 +92,13 @@ export async function signalOf(app: App, q: Question, slowAfter: number | null):
 
 // ------------------------------------------------------------------ what the original run touched
 
+async function canonicalSources(app: App, ids: Iterable<string>) {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return [];
+  const aliases = await aliasTargets(app, unique);
+  return [...new Set(unique.map(id => aliases.get(id) ?? id))];
+}
+
 export type Touched = { memories: string[]; sources: string[]; pages: string[] };
 const toolName = (title: string) => title.replace(/^mcp__\w+?__/, "").replace(/^omem[._ ·:]+/i, "").split(/[\s(:：]/)[0];
 
@@ -118,8 +125,9 @@ export async function touchedBy(app: App, runId: string, answer: string): Promis
   }
   for (const m of answer.matchAll(/mem:(m[0-9a-z]{8,})/g)) memories.add(m[1]);
   for (const m of answer.matchAll(/src:([\w-]+)/g)) sources.add(m[1]);
-  const known = new Set((await all<{ id: string }>(app.db, "select id from sources where id in (select value from json_each(?))", JSON.stringify(await seqMap([...sources], (s) => canonicalSourceId(app, s))))).map((r) => r.id));
-  return { memories: [...memories], sources: (await seqMap([...sources], (s) => canonicalSourceId(app, s))).filter((s) => known.has(s)), pages: [...pages] };
+  const canonical = await canonicalSources(app, sources);
+  const known = new Set(canonical.length ? (await all<{ id: string }>(app.db, "select id from sources where id in (select value from json_each(?))", JSON.stringify(canonical))).map((r) => r.id) : []);
+  return { memories: [...memories], sources: canonical.filter((s) => known.has(s)), pages: [...pages] };
 }
 
 // ------------------------------------------------------------------ precheck and axis
@@ -258,8 +266,9 @@ export async function selectQuestions(app: App, opts: { max?: number; now?: Date
   const candidates = await skillCandidates(app);
   const slow = new Map<string, number | null>();
   const ranked: (AxisContext & { rank: number })[] = [];
+  const readable = await exampleReader(app, userId);
   for (const r of rows) {
-    if (!await ownsExample(app, r, userId)) continue;
+    if (!await readable(r)) continue;
     const q = await questionOf(app, r, userId);
     if (!q || (q.spec && !findAgentSpec(app, q.spec))) continue;
     if (!slow.has(r.kind)) slow.set(r.kind, await p75(app, r.kind));
@@ -410,7 +419,10 @@ export async function applyEffects(app: App, replayId: string) {
   const touched = json<Touched>(r.touched, { memories: [], sources: [], pages: [] });
   const win = r.verdict === "win";
   const out: string[] = [];
-  const cited = async (c?: ArmCheck) => [...new Set(await seqMap((c?.cites ?? []).filter((x) => x.ok && x.ref.startsWith("src:")), (x) => canonicalSourceId(app, /src:([\w-]+)/.exec(x.ref)![1])))];
+  const cited = (c?: ArmCheck) => canonicalSources(app, (c?.cites ?? []).flatMap(x => {
+    const id = x.ok && /^src:([\w-]+)/.exec(x.ref);
+    return id ? [id[1]] : [];
+  }));
   if (r.axis === "I1") {
     out.push(await addEffect(app, r.id, { targetKind: "injection", targetId: variant.injection!, effect: win ? "hurt" : "helped", note: win ? "关掉后答得更好" : "关掉后答得更差", status: "applied" }));
   } else if (r.axis === "K1" && variant.candidateId) {
@@ -431,7 +443,8 @@ export async function applyEffects(app: App, replayId: string) {
     }
   } else if (r.axis === "M3" && win) out.push(await addEffect(app, r.id, { targetKind: "dream", targetId: null, effect: "digest-noise", note: "去掉存量整理写的经验后答得更好", status: "info" }));
   else if (r.axis === "S1" && win) {
-    for (const id of await seqFilter(await cited(checks.baseline), async (s) => ["normal", "ignore"].includes(await levelOf(app, s)) && !(await cited(checks.variant)).includes(s)))
+    const kept = new Set(await cited(checks.variant));
+    for (const id of await seqFilter(await cited(checks.baseline), async (s) => !kept.has(s) && ["normal", "ignore"].includes(await levelOf(app, s))))
       out.push(await addEffect(app, r.id, { targetKind: "source", targetId: id, effect: "level", note: "只看重点和仅检索的材料时答得更好：建议把它降为“仅检索”", status: "pending" }));
   } else if (r.axis === "S2" && win) {
     for (const id of await seqFilter(await cited(checks.variant), async (s) => await levelOf(app, s) === "ignore")) {

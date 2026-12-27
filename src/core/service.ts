@@ -23,6 +23,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 export type ServiceAction = "start" | "stop" | "restart" | "status";
 const NAME = "omem";
 
+export function serviceLogs(home: string) {
+  const dir = join(home, "service", "logs");
+  return { dir, out: join(dir, "omem.out.log"), err: join(dir, "omem.err.log") };
+}
+
 /** The entry PM2 runs: the built CLI when present, else the TypeScript source (Node strips types). */
 export function entry() {
   for (const c of [resolve(here, "../cli.js"), resolve(here, "../../dist/src/cli.js"), resolve(here, "../cli.ts")]) if (existsSync(c)) return c;
@@ -31,7 +36,7 @@ export function entry() {
 
 export async function manageService(home: string, action: ServiceAction) {
   const pm2Home = join(home, "service", "pm2");
-  const logs = join(home, "service", "logs");
+  const logs = serviceLogs(home);
   const pm2 = require.resolve("pm2/bin/pm2");
   const env = { ...process.env, PM2_HOME: pm2Home, PM2_SILENT: "true" };
   const command = async (args: string[], cwd?: string) => (await exec(process.execPath, [pm2, ...args], { cwd, env, timeout: 60_000, maxBuffer: 5_000_000 })).stdout;
@@ -86,7 +91,7 @@ export async function manageService(home: string, action: ServiceAction) {
       // Already running: keep it.
     } else {
       if (!app && (await health()).reachable) throw new Error(`${url} 上已经有一个 omem 在运行（不是这个后台服务启动的）。先停掉它，或在配置里换端口。`);
-      await mkdir(logs, { recursive: true, mode: 0o700 });
+      await mkdir(logs.dir, { recursive: true, mode: 0o700 });
       await mkdir(pm2Home, { recursive: true, mode: 0o700 });
       const file = join(home, "service", "ecosystem.json");
       await writeFile(
@@ -108,8 +113,8 @@ export async function manageService(home: string, action: ServiceAction) {
                 max_restarts: 10,
                 exp_backoff_restart_delay: 1000,
                 kill_timeout: 30_000,
-                out_file: join(logs, "omem.out.log"),
-                error_file: join(logs, "omem.err.log"),
+                out_file: logs.out,
+                error_file: logs.err,
                 merge_logs: true,
                 time: true,
                 // Agents, uv, llama-server… are found through the PATH of whoever started the service.
@@ -152,7 +157,7 @@ export async function manageService(home: string, action: ServiceAction) {
     healthy: h.healthy,
     relay,
     starting,
-    logs: [join(logs, "omem.out.log"), join(logs, "omem.err.log")],
+    logs: [logs.out, logs.err],
     autostart: await import("../kernel/base/autostart.ts").then((m) => m.autostartStatus(home)).catch(() => null),
   };
 }

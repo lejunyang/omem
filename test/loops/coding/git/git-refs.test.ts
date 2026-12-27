@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { repoRefsAsync, resolveRef, resolveRefAsync } from "../../../../src/core/git.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
-import { all } from "../../../../src/core/db.ts";
+import { createSpace, findSpace } from "../../../../src/core/spaces.ts";
+import { all, run } from "../../../../src/core/db.ts";
 import { dropWorktreeSpace, indexBranch, refreshBranchIndexes, sweepWorktreeSpaces } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { cleanItems } from "../../../../src/loops/coding/code-cleanup.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 import { setSpawnerDirectForTests } from "../../../../src/kernel/runs/spawner.ts";
 // The execFile mock below lives in this process; git commands must start here, not in the spawner helper.
 setSpawnerDirectForTests(true);
@@ -91,7 +91,7 @@ describe("批量 Git ref", () => {
       ]));
       expect(calls.filter((args) => args.includes("--batch-check"))).toHaveLength(1);
       expect(calls.filter((args) => args.includes("--batch"))).toHaveLength(1);
-      await indexBranch(app, "sub", "second", { base: "main" });
+      const sub = await indexBranch(app, "sub", "second", { base: "main" });
       calls.length = 0;
       await refreshBranchIndexes(app);
       expect(calls.filter((args) => args[0] === "for-each-ref")).toHaveLength(1);
@@ -102,6 +102,7 @@ describe("批量 Git ref", () => {
       git(root, "checkout", "-q", "main");
       git(root, "branch", "-D", "feature", "second");
       expect(await sweepWorktreeSpaces(app)).toBe(2);
+      expect(await until(async () => !await findSpace(app, index.space) && !await findSpace(app, sub.space))).toBe(true);
     } finally { app.db.close(); }
   });
 
@@ -114,6 +115,7 @@ describe("批量 Git ref", () => {
       const path = join(root, "worktree");
       git(root, "worktree", "add", "-q", "-b", "work", path);
       await setRunOutput(app, r.id, { worktrees: [{ space: "repo", path, branch: "work", base }] });
+      await run(app.db, "update runs set status='done' where id=?", r.id);
       let ticked = false;
       const timer = setTimeout(() => { ticked = true; }, 0);
       const result = await cleanItems(app, [{ kind: "discard", run: r.id, title: r.title, space: "repo", path, changed: 0 }]);
@@ -140,7 +142,6 @@ describe("批量 Git ref", () => {
       const { upsertSource, getSource } = await import("../../../../src/context/sources/store.ts");
       const source = await upsertSource(app, { spaceId: "repo", uri: "note.ts", title: "note.ts", kind: "code", text: "export const note = true;\n" });
       const copy = (await all<{ id: string }>(app.db, "select id from sources where space_id = ?", index.space))[0].id;
-      const { run } = await import("../../../../src/core/db.ts");
       await run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: "repo", base: index.base, dropping: new Date().toISOString(), mergeCheck: { branch: "feature", commit: index.commit, baseRef: "main" } }), index.space);
       await dropWorktreeSpace(app, index.space);
       expect((await getSource(app, copy)).id).toBe(source.id);

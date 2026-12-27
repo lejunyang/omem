@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { App } from "../../../core/app.ts";
+import type { LoadedPlugin } from "./manifest.ts";
 import { now } from "../../../core/util.ts";
 
 /**
@@ -84,6 +85,12 @@ export function trustState(app: App, id: string, dir: string, linked = false, no
   if (linked && Object.entries(flow ?? {}).some(([key, granted]) => granted && !r.flow?.[key])) return "changed";
   if (linked || r.dir) return linked && r.dir === dir ? "trusted" : "changed";
   return r.hash === codeHash(dir) ? "trusted" : "changed";
+}
+
+/** 启动、重新启用和进程退出后重启都按同一份声明核对信任。 */
+export function manifestTrust(app: App, { dir, linked, manifest }: Pick<LoadedPlugin, "dir" | "linked" | "manifest">) {
+  const { id, backends, permissions: p } = manifest;
+  return trustState(app, id, dir, linked, p.notify, p.embedder, backends, p.flow, p.credential, p.telemetry, p.material);
 }
 
 /** Bind the actual grants too: a plugin can derive its declarations from settings at load time. */

@@ -6,7 +6,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     scopes: ["personal", "space"],
     storage: { tables: ["sources", "chunks", "symbols", "code_refs", "source_findings", "source_notes", "source_reading_pace"] },
     read: {
-      tools: ["search", "scan", "find_symbol", "read_source", "source_outline", "list_sources", "read_findings", "find_to_delete"],
+      tools: ["search", "scan", "find_symbol", "read_source", "source_outline", "list_sources", "list_runs", "read_findings", "find_to_delete"],
       search: true,
       // 材料片段和整理发现由原入口构造 task；保持行号、引用和顺序，不再复制正文。
       injections: [],
@@ -34,7 +34,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     },
     read: {
       tools: [
-        "search", "scan", "read_source", "list_conversations", "read_conversation", "lark_chat_history", "collect_eval_case",
+        "search", "scan", "read_source", "list_runs", "list_conversations", "read_conversation", "lark_chat_history", "collect_eval_case",
         "lark_message_file", "lark_read", "read_situation_review", "set_lark_backfill", "trial_report", "update_situation",
       ],
       search: true, injections: [],

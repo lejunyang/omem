@@ -98,10 +98,10 @@
       "description": "页面有没有被读、记忆有没有被用上。页面的阅读没有记下是回答时读的还是整理时读的，这里放在一起。",
       "metrics": [
         {"key":"knowledge:idleMemories","label":"因为带了没用上而不再自动带的记忆","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3AidleMemories","unit":"条","note":"明细列出每条记忆最近 90 天自动带上的次数。"},
-        {"key":"knowledge:funnel:memory:total","label":"记忆 · 现有","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Atotal","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
-        {"key":"knowledge:funnel:memory:found","label":"记忆 · 被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Afound","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
-        {"key":"knowledge:funnel:memory:opened","label":"记忆 · 被打开","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Aopened","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
-        {"key":"knowledge:funnel:memory:cited","label":"记忆 · 被引用","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Acited","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+        {"key":"knowledge:funnel:memory:total","label":"记忆 · 现有","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Atotal","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"},
+        {"key":"knowledge:funnel:memory:found","label":"记忆 · 被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Afound","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"},
+        {"key":"knowledge:funnel:memory:opened","label":"记忆 · 被打开","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Aopened","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"},
+        {"key":"knowledge:funnel:memory:cited","label":"记忆 · 被引用","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Acited","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"},
         {"key":"knowledge:funnel:memory:never","label":"记忆 · 写成超过14天从没被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Anever","note":"自启用记录后从没出现在前十；清理检索明细保留首次命中。清单三类合计最多50条。"}
       ],
       "charts": [
@@ -118,10 +118,10 @@
             {"name":"记忆","values":[1,0,0,0]}
           ],
           "points": [
-            {"key":"knowledge:funnel:memory:total","label":"记忆 · 现有","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Atotal","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
-            {"key":"knowledge:funnel:memory:found","label":"记忆 · 被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Afound","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
-            {"key":"knowledge:funnel:memory:opened","label":"记忆 · 被打开","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Aopened","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
-            {"key":"knowledge:funnel:memory:cited","label":"记忆 · 被引用","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Acited","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"}
+            {"key":"knowledge:funnel:memory:total","label":"记忆 · 现有","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Atotal","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"},
+            {"key":"knowledge:funnel:memory:found","label":"记忆 · 被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Afound","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"},
+            {"key":"knowledge:funnel:memory:opened","label":"记忆 · 被打开","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Aopened","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"},
+            {"key":"knowledge:funnel:memory:cited","label":"记忆 · 被引用","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Acited","note":"按现有知识去重。活动来自回答类检索前十条结果，明细保留 90 天。"}
           ]
         }
       ],

@@ -8,7 +8,7 @@ import * as oneshot from "../../../../src/kernel/agent/backends/oneshot.ts";
 import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import * as notify from "../../../../src/kernel/asks/notify.ts";
 import { ruleContext, type RuleContextChannel } from "../../../../src/loops/rules/channel-points.ts";
-import { eventFromRow, judge, replayRule } from "../../../../src/loops/rules/engine.ts";
+import { eventFromRow, judge, replayRule, testRule } from "../../../../src/loops/rules/engine.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
 import type { RuleInput } from "../../../../src/loops/rules/types.ts";
 import { testApp } from "../../../helpers.ts";
@@ -57,6 +57,11 @@ it("分组各取最近十条，命中数和差异数统计整批", async () => {
   expect(r.newOnly.samples).toEqual([{ messageId: "om_65", chat: "项目 A", sender: "小王", text: "上线" + "了".repeat(198),
     at: new Date(at + 65).toISOString(), oldReason: null, newReason: "消息内容包含 上线" }]);
   expect(r.changed.samples).toMatchObject([{ messageId: "om_66", oldReason: "消息内容包含 发布", newReason: "消息内容包含 上线" }]);
+
+  // 单版试跑到第 50 条命中就停，期间还看了两条未命中的消息。
+  const capped = await testRule(app, "owner", rule("发布"));
+  expect(capped.matches).toHaveLength(50);
+  expect(capped.checked).toBe(52);
 });
 
 it("两版动作同名但参数不同也算变化，没改动的共同命中只计数", async () => {
@@ -83,6 +88,24 @@ it("按已采集的回复、话题和等待截止时间判断 unless，跳过的
   expect(live).not.toHaveBeenCalled();
   expect(oneshot.askModel).toHaveBeenCalledTimes(1);
   expect(vi.mocked(oneshot.askModel).mock.calls[0][1]).not.toContain("稍后发");
+});
+
+it("试运行先筛条件再问模型，没抽到的消息不算命中", async () => {
+  for (let n = 0; n < 7; n++) await message(n, "发布");
+  await message(7, "收到");
+  const input = model("发布");
+  const preview = await testRule(app, "owner", input);
+  expect(preview.checked).toBe(8);
+  expect(preview.matches).toHaveLength(7);
+  expect(preview.matches[0]).toMatchObject({ by: "code", reason: "消息内容包含 发布" });
+  expect((await testRule(app, "owner", { ...input, judge: "ai", conditions: null })).checked).toBe(0);
+  expect(oneshot.askModel).not.toHaveBeenCalled();
+
+  vi.mocked(oneshot.askModel).mockResolvedValue(JSON.stringify({ match: false, reason: "已经处理" })).mockResolvedValueOnce(yes);
+  const trial = await testRule(app, "owner", input, { ai: true });
+  expect(oneshot.askModel).toHaveBeenCalledTimes(5);
+  expect(trial.matches.map(m => m.messageId)).toEqual(["om_6"]);
+  expect(trial.checked).toBe(6);
 });
 
 it("两版从需判断的消息中共抽五条，各自只问条件命中的，没答和没抽到的单列", async () => {

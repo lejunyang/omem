@@ -197,13 +197,16 @@ export type Recorded = { id: string; created: boolean; updated: boolean; origin:
 const SETTLED = new Set(["dismissed", "merged", "split", "elsewhere"]);
 const clean = (s: string, n: number) => truncate(s.replace(/\s+/g, " ").trim(), n);
 
-/** The changes already in the ledger for one of these keys, on this item and of this type, oldest first. */
+/** Match the primary key or an exact alias. A message id may include underscores or differ only in case. */
+const sourceMatch = (marks: string) =>
+  `(source_key in (${marks}) or exists (select 1 from json_each(coalesce(sources,'[]')) j where j.value in (${marks})))`;
+
+/** All matches are needed to find a replay and to reserve the next numbered key. */
 async function keyedChanges(app: App, itemId: string, type: string, keys: string[]): Promise<LedgerRow[]> {
   if (!keys.length) return [];
   const marks = keys.map(() => "?").join(",");
   return all<LedgerRow>(app.db, `select * from item_changes where item_id = ? and type = ? and source_key is not null
-      and (source_key in (${marks}) or exists (select 1 from json_each(coalesce(sources,'[]')) j where j.value in (${marks})))
-    order by at limit 10`, itemId, type, ...keys, ...keys);
+      and ${sourceMatch(marks)} order by at`, itemId, type, ...keys, ...keys);
 }
 /** 这几处出处是不是全都已经记在这件事的变化里了（跟进记的、本人让记的、会议记的）。聊天逐行看，有一行没记过就不算。 */
 export async function allNoted(app: App, itemId: string, refs: readonly string[]) {
@@ -212,8 +215,8 @@ export async function allNoted(app: App, itemId: string, refs: readonly string[]
     if (!m?.[2] || !m[3] || (await one<{ kind: string }>(app.db, "select kind from sources where id = ?", m[1]))?.kind !== "chat") return [ref];
     return Array.from({ length: Number(m[3]) - Number(m[2]) + 1 }, (_, i) => `src:${m[1]}#L${Number(m[2]) + i}`);
   });
-  return lines.length > 0 && await seqEvery(lines, async (ref) => seqSome(await sourceKeys(app, [ref]), (key) => one(app.db,
-    "select 1 from item_changes where item_id = ? and origin in ('follow','owner','meeting') and (source_key = ? or sources like ?) limit 1", itemId, key, `%"${key}"%`)));
+  const sql = `select 1 from item_changes where item_id = ? and origin in ('follow','owner','meeting') and ${sourceMatch("?")} limit 1`;
+  return lines.length > 0 && await seqEvery(lines, async (ref) => seqSome(await sourceKeys(app, [ref]), key => one(app.db, sql, itemId, key, key)));
 }
 /**
  * Which of those this change is. Not one the same run handed in with other words (one writer naming two
@@ -266,7 +269,14 @@ export async function recordChange(app: App, c: ChangeInput): Promise<Recorded |
   if (found) return merge(found);
   const id = newId("ic");
   // A second change of its own from the same source keeps the source among its keys and a numbered key of its own.
-  const own = keys[0] && near.length ? `${keys[0]}~${near.length + 1}` : keys[0] ?? null;
+  let own = keys[0] ?? null;
+  if (own && near.length) {
+    // Overlapping sets of citations can leave a gap in the suffixes.
+    const used = new Set(near.map(r => r.source_key));
+    let n = near.length + 1;
+    while (used.has(`${own}~${n}`)) n++;
+    own = `${own}~${n}`;
+  }
   try {
     await run(app.db, `insert into item_changes(id,item_id,at,type,summary,detail,req,stages,refs,run_id,status,updated_at,due,risk,next,origin,source_key,sources)
       values(?,?,?,?,?,?,?,?,?,?,'noted',?,?,?,?,?,?,?)`,

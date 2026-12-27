@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import { useRouter } from "vue-router";
 import { authUrl, get, type Memory } from "../../api";
-import { fmtTime, memoryKindLabel, openCitation, state, statusLabel, type CitationTarget } from "../../store";
+import { fmtTime, memoryKindLabel, openCitation, state, statusLabel, toast, type CitationTarget } from "../../store";
 import ChatView from "../../modules/sources/components/ChatView.vue";
 import CodeView from "../../modules/sources/components/CodeView.vue";
 import Icon from "../Icon.vue";
@@ -19,6 +19,7 @@ import { proposalQuery } from "../../modules/improve/lib/proposals";
 const router = useRouter();
 const top = computed<CitationTarget | undefined>(() => state.trail[state.trail.length - 1]);
 const loading = ref(false);
+const expanding = ref(false);
 const error = ref("");
 const source = ref<any>(null);
 const memory = ref<{ memory: Memory; history: Memory[] } | null>(null);
@@ -84,27 +85,38 @@ const citedEl = ref<HTMLElement>();
 watch(citedEl, (el) => el?.scrollIntoView({ block: "center" }));
 let opener: Element | null = null;
 
+// 返回上一层时会再次读同一个对象，连第一次读取和展开中的请求也要作废。
+let request = 0;
+function beginRead() {
+  const seq = ++request, target = top.value;
+  return () => seq === request && target === top.value;
+}
 async function load() {
-  const t = top.value;
+  const t = top.value, current = beginRead();
   error.value = "";
   source.value = memory.value = message.value = page.value = file.value = cite.value = entry.value = null;
-  raw.value = purged.value = false;
+  expanding.value = raw.value = purged.value = false;
   citeShown.value = "cited";
+  loading.value = !!t;
   if (!t) return;
-  loading.value = true;
+  async function readInto<T>(target: Ref<T>, path: string) {
+    const result = await get<T>(path);
+    if (current()) target.value = result;
+  }
   try {
     if (t.kind === "source" && t.id && ENTRY_ID.test(t.id)) {
       const r = await readEntry(t.id, t.from ? Math.max(1, t.from - 30) : 1, t.to ? t.to + 30 : 200).catch((e: { status?: number }) => (e.status === 404 ? null : Promise.reject(e)));
-      if (top.value !== t) return;
+      if (!current()) return;
       // Not an entry after all: read it as a material.
       if (r) return void (entry.value = r);
     }
     if (t.kind === "source") {
       const id = t.id ?? (await get<{ id: string }>(`/api/sources/resolve?uri=${encodeURIComponent(t.uri!)}${t.space ? `&space=${t.space}` : ""}`)).id;
+      if (!current()) return;
       // From a material: ask where the cited passage is now first (exact lines pick the citation), then read around it.
       if (t.holder && t.from) {
         const r = await get<{ gone?: boolean; cite?: CiteView }>(`/api/sources/${encodeURIComponent(id)}?from=${t.from}&to=${t.to ?? t.from}&holder=${encodeURIComponent(t.holder)}`);
-        if (top.value !== t) return;
+        if (!current()) return;
         cite.value = r.cite ?? null;
         if (r.gone) {
           purged.value = true;
@@ -115,16 +127,16 @@ async function load() {
       const from = at.from ? Math.max(1, at.from - 30) : 1;
       const to = at.to ? at.to + 30 : 200;
       const read = await get(`/api/sources/${encodeURIComponent(id)}?from=${from}&to=${to}`);
-      if (top.value !== t) return;
+      if (!current()) return;
       source.value = { ...read, id };
-    } else if (t.kind === "memory") memory.value = await get(`/api/memories/${t.id}`);
-    else if (t.kind === "message") message.value = await get(`/api/messages/${t.id}`);
-    else if (t.kind === "page") page.value = await get(`/api/wiki/${t.space}/page/${t.slug}`);
-    else if (t.kind === "file") file.value = await get(`/api/runs/${t.runId}/file?path=${encodeURIComponent(t.path)}${t.space ? `&space=${encodeURIComponent(t.space)}` : ""}`);
+    } else if (t.kind === "memory") await readInto(memory, `/api/memories/${t.id}`);
+    else if (t.kind === "message") await readInto(message, `/api/messages/${t.id}`);
+    else if (t.kind === "page") await readInto(page, `/api/wiki/${t.space}/page/${t.slug}`);
+    else if (t.kind === "file") await readInto(file, `/api/runs/${t.runId}/file?path=${encodeURIComponent(t.path)}${t.space ? `&space=${encodeURIComponent(t.space)}` : ""}`);
   } catch (e) {
-    error.value = (e as Error).message;
+    if (current()) error.value = (e as Error).message;
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 watch(top, load, { immediate: true });
@@ -151,22 +163,31 @@ function onKey(e: KeyboardEvent) {
   }
 }
 onMounted(() => window.addEventListener("keydown", onKey));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+onBeforeUnmount(() => {
+  ++request;
+  window.removeEventListener("keydown", onKey);
+});
 
 async function more(dir: "up" | "down") {
-  const s = source.value;
-  if (!s) return;
-  const from = dir === "up" ? Math.max(1, s.lineStart - 120) : s.lineStart;
-  const to = dir === "down" ? s.lineEnd + 120 : s.lineEnd;
-  const next = await get(`/api/sources/${s.id}?from=${from}&to=${to}`);
-  source.value = { ...next, id: s.id };
-}
-async function moreEntry(dir: "up" | "down") {
-  const e = entry.value;
-  if (!e || e.lineStart === undefined || e.lineEnd === undefined) return;
-  const from = dir === "up" ? Math.max(1, e.lineStart - 120) : e.lineStart;
-  const to = dir === "down" ? e.lineEnd + 120 : e.lineEnd;
-  entry.value = await readEntry(e.entry.id, from, to);
+  const shared = entry.value, shown = shared ?? source.value;
+  if (expanding.value || shown?.lineStart === undefined || shown.lineEnd === undefined) return;
+  const from = dir === "up" ? Math.max(1, shown.lineStart - 120) : shown.lineStart;
+  const to = dir === "down" ? shown.lineEnd + 120 : shown.lineEnd;
+  const current = beginRead();
+  expanding.value = true;
+  try {
+    if (shared) {
+      const next = await readEntry(shared.entry.id, from, to);
+      if (current()) entry.value = next;
+    } else {
+      const next = await get(`/api/sources/${encodeURIComponent(shown.id)}?from=${from}&to=${to}`);
+      if (current()) source.value = { ...next, id: shown.id };
+    }
+  } catch (e) {
+    if (current()) toast(`展开失败：${(e as Error).message}`, "error");
+  } finally {
+    if (current()) expanding.value = false;
+  }
 }
 function openFull() {
   const t = top.value as Extract<CitationTarget, { kind: "source" }>;
@@ -236,7 +257,7 @@ const title = computed(() => {
           </div>
           <div v-if="source.source.deletedAt && !cite" class="err">这份材料已在 {{ fmtTime(source.source.deletedAt) }} 移除，引用的内容不再可用。</div>
           <template v-else>
-            <button v-if="source.lineStart > 1" class="btn ghost sm more" @click="more('up')">向上展开</button>
+            <button v-if="source.lineStart > 1" class="btn ghost sm more" :disabled="expanding" @click="more('up')">向上展开</button>
             <ChatView v-if="asChat" :source-id="source.id" :text="source.text" :start="source.lineStart" :space="source.source.spaceId" :from="hl.from" :to="hl.to" />
             <div v-else-if="asDocument && docParts" class="doc">
               <Markdown v-if="docParts.before.trim()" :source="docParts.before" :space="source.source.spaceId" />
@@ -244,7 +265,7 @@ const title = computed(() => {
               <Markdown v-if="docParts.after.trim()" :source="docParts.after" :space="source.source.spaceId" />
             </div>
             <CodeView v-else :text="source.text" :start="source.lineStart" :path="source.source.uri" :from="hl.from" :to="hl.to" wrap />
-            <button v-if="source.lineEnd < source.source.lines" class="btn ghost sm more" @click="more('down')">向下展开</button>
+            <button v-if="source.lineEnd < source.source.lines" class="btn ghost sm more" :disabled="expanding" @click="more('down')">向下展开</button>
             <div class="row actions">
               <button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整材料</button>
             </div>
@@ -269,9 +290,9 @@ const title = computed(() => {
           <div v-if="entry.state === 'revoked'" class="err">分享条目已撤销，引用的内容不再可用。<template v-if="entry.entry.revoked?.reason">原因：{{ entry.entry.revoked.reason }}</template></div>
           <div v-else-if="entry.state === 'gone'" class="err">原材料已删除，引用的内容不再可用。</div>
           <template v-else-if="entry.text !== null">
-            <button v-if="(entry.lineStart ?? 1) > 1" class="btn ghost sm more" @click="moreEntry('up')">向上展开</button>
+            <button v-if="(entry.lineStart ?? 1) > 1" class="btn ghost sm more" :disabled="expanding" @click="more('up')">向上展开</button>
             <CodeView :text="entry.text" :start="entry.lineStart ?? 1" :path="entry.entry.title ?? ''" :from="hl.from" :to="hl.to" wrap />
-            <button v-if="(entry.lineEnd ?? 0) < (entry.lines ?? 0)" class="btn ghost sm more" @click="moreEntry('down')">向下展开</button>
+            <button v-if="(entry.lineEnd ?? 0) < (entry.lines ?? 0)" class="btn ghost sm more" :disabled="expanding" @click="more('down')">向下展开</button>
           </template>
           <div v-if="entry.entry.proposalId" class="row actions">
             <router-link :to="{ path: '/evolution', query: proposalQuery({ kind: 'source.share', id: entry.entry.proposalId }) }" class="btn sm" @click="close">看分享它的提议</router-link>

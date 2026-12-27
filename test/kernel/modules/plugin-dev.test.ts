@@ -6,6 +6,9 @@ import { pipeline } from "node:stream/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { App } from "../../../src/core/app.ts";
+import * as config from "../../../src/core/config.ts";
+import { HttpError } from "../../../src/core/util.ts";
+import { materialFilterSetting } from "../../../src/kernel/config/materials.ts";
 import { overwriteLocal, snapshotStream } from "../../../src/kernel/peers/pull.ts";
 import { callTool, toolList } from "../../../src/agents/tools.ts";
 import { BuildNeeded, buildPlan, installPlugin } from "../../../src/kernel/modules/plugins/install.ts";
@@ -55,6 +58,27 @@ afterEach(async () => {
   delete process.env.OMEM_TEST_BUILD_MARK;
   delete process.env.PLUGIN_BUILD_MARK;
 });
+
+/** 设置被同时编辑，处理材料的规则没有保存下来。插件要能继续用，也得能再删一次。 */
+async function retryRemoval(server: FastifyInstance, id: string) {
+  const key = id + ":check";
+  const setting = materialFilterSetting.parse({ label: "遮盖", on: "all", kinds: ["doc"], moments: ["collect"], can: ["redact"], onError: "hold" });
+  app.config.materials.filters[key] = setting;
+  await config.saveConfig(app.config, app.home);
+  const request = () => server.inject({ method: "DELETE", url: "/api/plugins/" + id });
+  const { dir, linked, trust } = getPlugin(id);
+  const saving = vi.spyOn(config, "saveConfigSections").mockRejectedValueOnce(new HttpError(409, "设置文件已改动"));
+  try { expect((await request()).statusCode).toBe(409); }
+  finally { saving.mockRestore(); }
+  expect(findPlugin(id)).toMatchObject({ dir, linked, trust });
+  expect(app.config.materials.filters[key]).toEqual(setting);
+  if (linked) expect(readLinks(app)[id]?.dir).toBe(dir);
+  expect(existsSync(join(dir, "plugin.yaml"))).toBe(true);
+  expect((await request()).json()).toEqual(linked ? { ok: true, unlinked: true } : { ok: true });
+  expect(findPlugin(id)).toBeNull();
+  expect(existsSync(join(dir, "plugin.yaml"))).toBe(linked);
+  expect(config.loadConfig(app.home).materials.filters[key]).toBeUndefined();
+}
 
 describe("omem plugin link", () => {
   it("只链接这台机器上的插件目录，和内置、数据目录里的同名插件冲突时拒绝", async () => {
@@ -157,7 +181,8 @@ describe("omem plugin link", () => {
     await reloadLinked(app, "devnotes");
     const s = await startServer(app, { port: 0, quiet: true });
     servers.push(s);
-    expect((await s.inject({ method: "DELETE", url: "/api/plugins/devnotes" })).json()).toEqual({ ok: true, unlinked: true });
+    await trustPlugin(app, "devnotes", "inprocess");
+    await retryRemoval(s, "devnotes");
     expect(readLinks(app)).toEqual({});
     expect(findPlugin("devnotes")).toBeNull();
     expect(existsSync(join(dir, "plugin.yaml"))).toBe(true);
@@ -356,5 +381,6 @@ writeFileSync("dist/server.mjs", ${JSON.stringify(server("srcnotes", "构建出�
     expect(second.statusCode).toBe(200);
     expect(second.json()).toMatchObject({ id: "srcnotes", plugin: { id: "srcnotes", trust: "required" } });
     expect(readFileSync(mark, "utf8")).toBe("built\n");
+    await retryRemoval(s, "srcnotes");
   });
 });

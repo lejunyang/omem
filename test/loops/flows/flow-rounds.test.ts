@@ -7,7 +7,8 @@ import { run } from "../../../src/core/db.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { getAsk } from "../../../src/kernel/asks/asks.ts";
 import { describeFlow, describeStage, parseFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";
-import { advance, flowReminders, flowView, ownerAction, proposeFlow, reportStage, startFlow, startRound, stopFlow, updateStageBudget } from "../../../src/loops/flows/engine.ts";
+import { advance, flowReminders, flowView, ownerAction, proposeFlow, recordStage, reportStage, startFlow, startRound, stopFlow, updateStageBudget } from "../../../src/loops/flows/engine.ts";
+import { changeStep } from "../../../src/loops/flows/team/steps.ts";
 import { getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts";
 import { __testHandlers, getRun, trackAbort } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -67,6 +68,57 @@ describe("流程轮次", () => {
     expect((await itemFlow(app, id))!.round).toBe(2); expect(await s()).toMatchObject({ state: "gated", attempt: 0 });
     expect((await s()).askId).toBeTruthy();
     await flowReminders(app); expect((await itemFlow(app, id))!.round).toBe(2);
+  });
+  it("新一轮等本人点头时，并行的阶段也不能先跑", async () => {
+    const { app, id, s } = await setup([stage("start"), work({ needs: [] })], { repeat: { from: "start", every: "done", auto: 0 } });
+    await finish(app, id, "start");
+    await finish(app, id);
+    expect(await s("start")).toMatchObject({ state: "gated", round: 2, control: { gateLimit: true } });
+    expect(await s()).toMatchObject({ state: "pending", round: 2, attempt: 0 });
+    await ownerAction(app, id, "start", "hold", "", "owner");
+    await flowReminders(app);
+    expect(await s()).toMatchObject({ state: "pending", attempt: 0 });
+    await ownerAction(app, id, "start", "confirm", "", "owner");
+    expect(await s()).toMatchObject({ state: "doing", attempt: 1 });
+  });
+  it.each(["跳过", "重开"])("助手不能靠%s第一段代替本人确认开新一轮", async op => {
+    const { app, id, s } = await setup([stage("first"), work()], { repeat: { from: "first", every: "done", auto: 0 } });
+    await finish(app, id, "first");
+    await finish(app, id);
+    const first = await s("first");
+    expect(first).toMatchObject({ state: "gated", round: 2, control: { gateLimit: true } });
+    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", userId: "owner" };
+    const target = { item: id, stage: "first" };
+    const result = op === "跳过" ? await callTool(ctx, "stage_report", { ...target, state: "skip", note: "无需再查" })
+      : await callTool(ctx, "stage_reopen", { ...target, reason: "再查一遍" });
+    expect(result.isError).toBe(true);
+    expect(await s("first")).toMatchObject({ state: "gated", askId: first.askId });
+    expect((await getAsk(app, first.askId!)).status).toBe("pending");
+  });
+  it("自动认领提交不能替代本人同意新一轮，主人仍可手动补录", async () => {
+    const { app, id, s } = await setup([work({ by: { object: "code-work" } }), stage("verify")], { repeat: { from: "work", every: "done", auto: 0 } });
+    await finish(app, id);
+    await finish(app, id, "verify");
+    const card = (await s()).askId!;
+    await recordStage(app, id, "work", "提交已归到这件事", [], "owner", { startedAt: (await itemFlow(app, id))!.startedAt });
+    expect((await getAsk(app, card)).status).toBe("pending");
+    expect((await s("verify")).state).toBe("pending");
+    await recordStage(app, id, "work", "本人已完成修改", [], "owner");
+    expect((await s("verify")).state).toBe("doing");
+  });
+  it("等本人同意新一轮时换承担人，仍须等原来的决定", async () => {
+    const { app, id, s } = await setup([stage("work")], { repeat: { from: "work", every: "done", auto: 0 } });
+    await finish(app, id);
+    const previous = (await s()).askId!;
+    await changeStep(app, id, { op: "by", stage: "work", by: { run: {} } }, "owner");
+    expect(await s()).toMatchObject({ state: "gated", control: { gateLimit: true } });
+    expect((await getAsk(app, previous)).status).toBe("cancelled");
+    expect((await getAsk(app, (await s()).askId!)).status).toBe("pending");
+    await ownerAction(app, id, "work", "hold", "", "owner");
+    await changeStep(app, id, { op: "gate", stage: "work", gate: "confirm" }, "owner");
+    expect(await s()).toMatchObject({ state: "gated", askId: null, control: { gateLimit: true } });
+    await ownerAction(app, id, "work", "confirm", "", "owner");
+    expect(await s()).toMatchObject({ state: "doing", control: { runId: expect.any(String) } });
   });
   it("写了 auto 就按轮数算：接连自己开这么多轮才问，有人做过以后重新数", async () => {
     // Three stages a round: counted by stages, the second round would already ask.

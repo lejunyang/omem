@@ -1,3 +1,6 @@
+import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { canRead } from "../../../kernel/tools/scope.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { getMemory, type MemoryKind } from "../store.ts";
 import { logRejection, formatProblems, type MemoryProblem, checkMemory } from "../quality.ts";
@@ -43,5 +46,12 @@ export const provenance = (ctx: ToolContext) => ({ runId: ctx.runId, agentProfil
 
 export async function memoryProblems(ctx: ToolContext, m: { spaceId: string; kind: MemoryKind; content: string; subject?: string; sourceRefs?: string[]; replacing?: string }): Promise<MemoryProblem[]> {
   if (ctx.actor === "user") return [];
-  return checkMemory(ctx.app, { ...m, requireSource: !!ctx.role && SOURCED_ROLES.has(ctx.role), ignoreRunId: ctx.shadow?.parentRunId });
+  const problems = await checkMemory(ctx.app, { ...m, requireSource: !!ctx.role && SOURCED_ROLES.has(ctx.role), ignoreRunId: ctx.shadow?.parentRunId });
+  // A duplicate warning can itself quote a private memory into a group conversation.
+  for (const p of problems) if (p.memoryId && (!await canRead(ctx, m.spaceId) || !await can(ctx.app, ctx.userId, "memories.view", m.spaceId)
+      || await isHiddenPrivate(ctx.app, ctx.userId, "memory", p.memoryId))) {
+    delete p.memoryId;
+    p.message = "这条内容不能在当前对话里保存。";
+  }
+  return problems;
 }

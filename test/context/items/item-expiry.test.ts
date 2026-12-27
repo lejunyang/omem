@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { sendItemDigests, sweepItems } from "../../../src/kernel/agent/jobs.ts";
@@ -7,6 +7,9 @@ import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../../../src/context/items/changes/expiry.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../../../src/context/items/store.ts";
+import { deliverDueReminders } from "../../../src/context/items/reminders.ts";
+import { sweepCandidates } from "../../../src/context/items/work/auto.ts";
+import { writeParent } from "../../../src/context/items/tree.ts";
 import { chatOpenItems } from "../../../src/context/sources/profiles.ts";
 import { recordFinding, retractFindingAs, reviseFinding } from "../../../src/context/sources/findings.ts";
 import { markIngestRead, upsertSource } from "../../../src/context/sources/store.ts";
@@ -41,6 +44,61 @@ describe("items close themselves", () => {
     expect((await dueItems(app)).map((d) => d.item.id)).not.toContain(todo.id);
   });
 
+  it("截止和提醒取较晚的时间，保留或恢复的提醒不在下一轮立即过期", async () => {
+    const app = await testApp();
+    onTestFinished(() => app.db.close());
+    const future = ago(-3);
+    const todo = await upsertItem(app, undefined, { title: "交完材料再确认", dueAt: ago(5), remindAt: future });
+    await age(app, todo.id, 25);
+    const candidate = await upsertItem(app, undefined, { title: "继续留意", status: "candidate", dueAt: ago(5), remindAt: future });
+    await age(app, candidate.id, 25);
+    expect(await sweepCandidates(app)).toEqual([]);
+    const early = await upsertItem(app, undefined, { title: "提前准备", kind: "reminder", remindAt: ago(5), dueAt: future });
+    const kept = await upsertItem(app, undefined, { title: "保留旧提醒", kind: "reminder", remindAt: ago(4) });
+    const closed = await upsertItem(app, undefined, { title: "之后恢复", kind: "reminder", dueAt: ago(4) });
+    const parent = await upsertItem(app, undefined, { title: "整组核对", kind: "reminder", remindAt: ago(5) });
+    const child = await upsertItem(app, undefined, { title: "核对清单" });
+    await writeParent(app, child.id, parent.id);
+    const after = new Date(Date.parse(future) + DAY).toISOString();
+    expect((await itemExpiry(app, await getItem(app, todo.id)))?.at).toBe(after);
+    expect((await itemExpiry(app, early))?.at).toBe(after);
+    expect(await itemExpiry(app, parent)).toBeNull();
+    expect(await applyBacklog(app, "owner", [kept.id])).toEqual([closed.id]);
+    await keepItem(app, closed.id);
+    expect(await expireDue(app)).toEqual([]);
+    for (const id of [kept.id, closed.id]) {
+      const touched = (await itemEvents(app, id)).findLast(e => e.actor === "user")!;
+      expect((await itemExpiry(app, await getItem(app, id)))?.at).toBe(new Date(Date.parse(touched.at) + DAY).toISOString());
+    }
+  });
+
+  it("旧待办的提醒送达后，仍保留到次日", async () => {
+    const app = await testApp();
+    onTestFinished(() => app.db.close());
+    await applyBacklog(app, "owner");
+    const todo = await upsertItem(app, undefined, { title: "核对入账", dueAt: ago(5), remindAt: ago(0) });
+    await age(app, todo.id, 25);
+    expect(await expireDue(app)).toEqual([]);
+    expect((await deliverDueReminders(app)).map(i => i.id)).toEqual([todo.id]);
+    const after = await getItem(app, todo.id);
+    expect(after.remindAt).toBeNull();
+    const sent = (await itemEvents(app, todo.id)).find(e => e.kind === "reminded")!;
+    const tomorrow = new Date(Date.parse(sent.at) + DAY);
+    expect(await itemExpiry(app, after)).toEqual({ at: tomorrow.toISOString(), text: "提醒时间过后 1 天" });
+    expect(await expireDue(app)).toEqual([]);
+    expect(await expireDue(app, tomorrow)).toEqual([todo.id]);
+  });
+
+  it("旧提醒里无法识别的日期不阻断整批收尾", async () => {
+    const app = await testApp();
+    onTestFinished(() => app.db.close());
+    const reminder = await upsertItem(app, undefined, { title: "等确认日期", kind: "reminder", remindAt: "待定", dueAt: ago(-4) });
+    const other = await upsertItem(app, undefined, { title: "清理旧清单" });
+    await age(app, other.id, 20);
+    expect((await dueItems(app)).map(d => d.item.id)).toEqual([other.id]);
+    expect((await itemExpiry(app, reminder))?.at).toBe(new Date(Date.parse(reminder.dueAt!) + DAY).toISOString());
+  });
+
   it("leaves the backlog for the owner, expires the rest, and reopens on keep or new evidence", async () => {
     const app = await testApp();
     const old = await upsertItem(app, undefined, { title: "旧事项", kind: "decision" });
@@ -50,7 +108,7 @@ describe("items close themselves", () => {
     // Expiry started now: these were overdue before it, so the hourly sweep leaves them.
     expect(await expireDue(app)).toEqual([]);
     expect((await dueItems(app)).every((d) => d.backlog)).toBe(true);
-    expect(await applyBacklog(app, [kept.id])).toEqual([old.id]);
+    expect(await applyBacklog(app, "owner", [kept.id])).toEqual([old.id]);
     expect((await getItem(app, old.id)).status).toBe("expired");
     expect((await getItem(app, kept.id)).status).toBe("open");
     expect((await itemEvents(app, old.id)).at(-1)!.text).toMatch(/^本人收尾积压：7 天没有新进展/);
@@ -88,7 +146,7 @@ describe("items close themselves", () => {
     // A work line from the same chat is not closed by a reply there: its lifecycle ends it.
     const lineItem = await upsertItem(app, undefined, { kind: "line", title: "项目 A 上线", sourceRefs: [`src:${chat.id}#L1`] });
     await run(app.db, "update items set created_at = ? where id = ?", ago(0.1), lineItem.id);
-    await applyBacklog(app);
+    await applyBacklog(app, "owner");
 
     let cs = await handledCandidates(app);
     expect(cs.map((c) => c.item.id)).toEqual([item.id]);
@@ -190,7 +248,7 @@ describe("items close themselves", () => {
     expect(mine.id).not.toBe(hers.id);
     const item = await upsertItem(app, undefined, { title: "看退款单", userId: "ann", spaceId: personalSpaceId("ann"), sourceRefs: [`src:${hers.id}#L1`] });
     await run(app.db, "update items set created_at = ? where id = ?", ago(0.1), item.id);
-    await applyBacklog(app);
+    await applyBacklog(app, "owner");
     // Someone else's ingest neither marks these lines read nor makes this member wait.
     await markIngestRead(app, hers.id, 1, 2, "owner");
     const cs = await handledCandidates(app, { userId: "ann" });
@@ -224,7 +282,7 @@ describe("事项收尾 goes by what 整理 found", () => {
     const chat = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", text: text.join("\n") });
     const item = await upsertItem(app, undefined, { title: "给员工号加白", sourceRefs: [`src:${chat.id}#L1`] });
     await run(app.db, "update items set created_at = ? where id = ?", ago(0.1), item.id);
-    await applyBacklog(app);
+    await applyBacklog(app, "owner");
     return { app, chat, item, text };
   }
 

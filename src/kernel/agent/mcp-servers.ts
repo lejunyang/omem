@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import type { App } from "../../core/app.ts";
 import { keyOf, setKey } from "./ai/ai-keys.ts";
-import { saveConfig } from "../../core/config.ts";
+import { prepareConfigSave } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
 import type { McpServerSpec } from "./prompt/specs.ts";
 
@@ -66,6 +67,27 @@ export function listMcpServers(app: App): McpServerView[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Never attach a key to a different server picked up during the three-way merge. */
+async function persistServer(app: App, name: string, server: Stored | undefined, key: string | null) {
+  const servers = { ...app.config.mcp.servers };
+  if (server) servers[name] = server;
+  else delete servers[name];
+  const next = { ...app.config, mcp: { ...app.config.mcp, servers } };
+  const save = prepareConfigSave(next, app.home);
+  if (!isDeepStrictEqual(save.candidate.mcp.servers[name], server))
+    throw new HttpError(409, "MCP 服务已在别处修改，请重新读取后再保存");
+
+  // Keep the old definition if writing the key fails. Undo only this key if the config write fails.
+  const id = secretId(name), previous = keyOf(id, app.home) || null;
+  if (key !== previous) setKey(app.home, id, key);
+  try { await save.write(); }
+  catch (error) {
+    if (key !== previous && (keyOf(id, app.home) || null) === key) setKey(app.home, id, previous);
+    throw error;
+  }
+  Object.assign(app.config, next);
+}
+
 export async function saveMcpServer(app: App, name: string, input: McpServerInput): Promise<McpServerView> {
   if (!NAME.test(name)) throw new HttpError(400, "名称只能用小写字母、数字和连字符，字母开头，最多 40 个字符");
   const command = input.command?.trim();
@@ -85,7 +107,7 @@ export async function saveMcpServer(app: App, name: string, input: McpServerInpu
     const value = v === null ? before[key] : v;
     if (value) values[key] = value;
   }
-  app.config.mcp.servers[name] = {
+  const server: Stored = {
     description: input.description?.trim() ?? "",
     ...(url ? { url } : { command }),
     args: url ? [] : (input.args ?? []).map((a) => a.trim()).filter(Boolean),
@@ -93,17 +115,14 @@ export async function saveMcpServer(app: App, name: string, input: McpServerInpu
     headers: url ? names : [],
     readOnly: !!input.readOnly,
   };
-  setKey(app.home, secretId(name), Object.keys(values).length ? JSON.stringify(values) : null);
-  await saveConfig(app.config, app.home);
-  return view(app, name, app.config.mcp.servers[name]);
+  await persistServer(app, name, server, Object.keys(values).length ? JSON.stringify(values) : null);
+  return view(app, name, server);
 }
 
 /** Removes the server and its keys. Profiles and roles that still name it simply stop getting it. */
 export async function deleteMcpServer(app: App, name: string) {
   if (!app.config.mcp.servers[name]) throw new HttpError(404, `没有名为 ${name} 的 MCP 服务`);
-  delete app.config.mcp.servers[name];
-  setKey(app.home, secretId(name), null);
-  await saveConfig(app.config, app.home);
+  await persistServer(app, name, undefined, null);
 }
 
 /** The named servers as a backend is given them (names that no longer exist are passed over). */

@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import "../../../../src/kernel/agent/jobs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
-import { codeChainFor, trySettleCodeChain, type CodeChain } from "../../../../src/loops/coding/tasks/code-chain.ts";
-import { recordReview, roundFindings, stopReason, applyRulings, type LeadResult } from "../../../../src/loops/coding/review/review.ts";
+import { codeChainFor, queueNextCodeRound, trySettleCodeChain, type CodeChain } from "../../../../src/loops/coding/tasks/code-chain.ts";
+import { recordReview, roundFindings, stopReason, applyRulings, blockingAccepted, type LeadResult } from "../../../../src/loops/coding/review/review.ts";
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, listRuns, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { run, dbLater } from "../../../../src/core/db.ts";
@@ -32,6 +32,31 @@ async function work(app: Awaited<ReturnType<typeof testApp>>, id: string, texts:
 }
 
 describe("review-lead", () => {
+  it("拒绝评审问题互相合并，保留已经交过的有效裁决", async () => {
+    const app = await testApp();
+    try {
+      const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "调整退款" });
+      await recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "核对退款金额",
+        findings: ["金额不对", "折扣没扣", "折后金额算错"].map(title => ({ title, severity: "major", detail: "", suggestion: "", evidence: [], confidence: "high" })) });
+      const findings = () => roundFindings(app, r.id, 1);
+      const [a, b, c] = (await findings()).map(f => f.id);
+      const merge = (id: number, into: number) => ({ id, decision: "merge" as const, into });
+      const accept = (id: number) => ({ id, decision: "accept" as const });
+      const rule = (...rulings: Parameters<typeof applyRulings>[3]) => applyRulings(app, r.id, 1, rulings);
+      await expect(rule(merge(a, a))).rejects.toThrow("另一条问题");
+      await expect(rule(accept(a), merge(b, c), merge(c, b))).rejects.toThrow("循环合并");
+      expect((await findings()).map(f => f.state)).toEqual(["open", "open", "open"]);
+      await rule(merge(a, b), merge(b, c), accept(c));
+      const saved = await findings();
+      expect((await blockingAccepted(app, r.id, 1)).map(f => f.id)).toEqual([c]);
+      await expect(rule(merge(c, a))).rejects.toThrow("循环合并");
+      expect(await findings()).toEqual(saved);
+      // Check the final graph: this batch changes the remaining finding from C to A.
+      await rule(merge(c, a), accept(a));
+      expect((await blockingAccepted(app, r.id, 1)).map(f => f.id)).toEqual([a]);
+    } finally { app.db.close(); }
+  });
+
   it("stops on a stalemate: the same blocking problem reported in three rounds in a row", async () => {
     const app = await testApp();
     const ids = await seqMap([1, 2, 3], async (round) => {
@@ -110,7 +135,13 @@ describe("review-lead", () => {
       // The owner accepts the change as it is.
       await answerAsk(app, decide.id, { choice: decide.options.findIndex((o) => o.label === "接受现在的改动"), by: "owner" });
       expect((await getRun(app, r2.id)).output).toMatchObject({ verdict: "approved", acceptedByOwner: true });
-      expect(((await getRun(app, ask.id)).output.codeChain as CodeChain).awaitingUser).toBe(false);
+      const chain = (await getRun(app, ask.id)).output.codeChain as CodeChain;
+      expect(chain.awaitingUser).toBe(false);
+      // The previous round reviewed a subset. The third must recover the full original plan.
+      const next = await queueNextCodeRound(app, chain, "再核对整笔退款", { manual: true });
+      expect(next!.run.input.reviewOnly).toBeUndefined();
+      await work(app, next!.run.id);
+      expect((await getRun(app, next!.run.id)).output.reviewPlan).toMatchObject({ checks: ["reviewer", "review-business", "review-style"] });
     } finally {
       await server.close();
       app.db.close();

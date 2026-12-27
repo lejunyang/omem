@@ -60,7 +60,7 @@ export default function register(api) {
 | `api.settings` | `() => 设置` | 仅进程内。主人填的设置。要用时再读，改了设置就能立即生效 |
 | `api.appConfig` | `(provider) => Record<string, string>` | 仅进程内。使用者给本插件某个连接器填的应用信息（`appFields`） |
 | `api.service` | `(name) => { ensure() }` | 启动清单里的一个服务，见[常驻服务](#常驻服务) |
-| `api.platforms` | `() => 平台包[]` | 现在登记着的平台包，包括别的插件的 |
+| `api.platforms` | `() => 平台包[]` | 进程内返回当前登记的平台包。隔离运行时只返回进程启动时已有的平台包信息，不含读取函数 |
 
 ### 工具、对象和界面
 
@@ -87,7 +87,7 @@ export default function register(api) {
 | 方法 | 做什么 | 仅进程内 | 写法 |
 | --- | --- | --- | --- |
 | `api.connector` | 加一个能连接的平台 | 是 | [连接器](./extensions#连接器-connector) |
-| `api.platform` | 把平台内容读成材料、定时同步 | 是 | [平台包](./extensions#平台包-platform) |
+| `api.platform` | 把平台内容读成材料、定时同步 | | [平台包](./extensions#平台包-platform) |
 | `api.credential` | 一次登录供给多个命令行和 AI 后端 | 是 | [统一凭据](./extensions#统一凭据-credential) |
 | `api.agentLogin` | 给 AI 后端加一种登录方式 | 是 | [AI 后端登录](./extensions#ai-后端登录-agentlogin) |
 | `api.authenticator` | 认出别处签发的登录令牌 | 是 | [令牌识别](./extensions#令牌识别-authenticator) |
@@ -119,7 +119,15 @@ export default function register(api) {
 
 ### 能力标记
 
-`api.supportsMemberCommandEnv`、`supportsOwnerCommandEnv`、`supportsMemberModelSources`、`supportsMemberInstallView`、`supportsDynamicCommandDescription`、`supportsDynamicGroup`、`supportsCommandInputs`、`supportsCommandDescribe`、`supportsCommandQueries`、`supportsDownloads`、`supportsOutcomeCredential`、`supportsGitHosts` 都是 `true` 或没有。凭据插件要兼容旧版 omem 时先判断再用对应字段，旧版会拒绝不认识的字段。`api.acceptsCommandLoginEnv(key)` 问某个环境变量名能不能作为命令的登录变量。`api.resolveCommand` 和 `show` 的 `expiresInSec` 是一起加的：有前者就能写后者。
+凭据插件要兼容旧版 omem 时，先检查对应的 `api.supports…`。支持时值为 `true`，缺少标记时不要传新字段，旧版会拒绝不认识的字段。
+
+| 想声明的内容 | 在 `api` 上检查的标记 |
+| --- | --- |
+| 命令环境、模型来源和安装信息 | `supportsMemberCommandEnv`、`supportsOwnerCommandEnv`、`supportsMemberModelSources`、`supportsMemberInstallView` |
+| 命令描述、分组、参数和查询 | `supportsDynamicCommandDescription`、`supportsDynamicGroup`、`supportsCommandInputs`、`supportsCommandDescribe`、`supportsCommandQueries`、`supportsCommandLead` |
+| 下载、执行结果、浏览器登录和 Git 主机 | `supportsDownloads`、`supportsOutcomeCredential`、`supportsBrowserLogin`、`supportsGitHosts` |
+
+`api.acceptsCommandLoginEnv(key)` 检查某个环境变量能否用于命令登录。宿主提供 `api.resolveCommand` 时，`show` 可以写 `expiresInSec`。
 
 ## 工具 api.tool
 
@@ -201,13 +209,13 @@ api.tool({
 
 | 方法 | 说明 |
 | --- | --- |
-| `get(collection, key)` | 读一条，没有时是 `null` |
+| `get(collection, key)` | 直接返回写入的 `data`，没有时是 `null` |
 | `put(collection, key, data)` | 写一条，返回键。`key` 传 `null` 时自动生成 |
 | `delete(collection, key)` | 删一条 |
-| `list(collection, { limit, since })` | 新的在前。`limit` 默认 100，最多 5000；`since` 是时间 |
+| `list(collection, { limit, since })` | 按创建时间倒序。`limit` 默认 100，最多 5000。`since` 是起始时间，包含该时刻 |
 
-- 读到的记录是 `{ key, data, spaceId, createdAt, updatedAt }`，业务数据在 `data` 里。
-- 集合名用小写字母开头，后接小写字母、数字、`_`、`-`，最多 40 个字符；键最多 200 个字符；一条最多 200 KB。
+- `list` 返回的数组里，每条记录是 `{ key, data, spaceId, createdAt, updatedAt }`。
+- 集合名用小写字母开头，后接小写字母、数字、`_`、`-`，最多 40 个字符。键最多 200 个字符。单条记录要求 `JSON.stringify(data ?? {}).length <= 200_000`。
 - **一律写 `await`**：这几个方法都返回 Promise，进程内也是。漏写时拿到的是还没好的结果，写入也可能排到后面去。
 - 进程内另有 `count(collection)` 和 `transaction(fn)`。`fn` 可以是异步函数，里面只读写存储，不要等网络。
 
@@ -243,12 +251,13 @@ await ctx.saveSettings({ goal: 7, tone: null });
 
 ### 外部平台的连接
 
-`ctx.connection(provider)` 取这个人对某个平台的连接，没连时是 `null`。
+`await ctx.connection(provider)` 取这个人能用的平台连接，没连时是 `null`。
 
 | 成员 | 说明 |
 | --- | --- |
 | `account` | 平台上的账号 |
-| `scopes`、`features` | 授权了哪些权限、打开了哪些能力 |
+| `scopes` | 授权了哪些权限 |
+| `features` | 进程内可选，列出打开的能力。隔离运行时没有这个字段 |
 | `base` | 接口的基址，还没配置时是 `null` |
 | `fetch(path, init)` | 带上他的令牌发请求，只能发到 `base` 下面。插件拿不到令牌本身 |
 | `shared` | 这是别人共享给他的连接时才有：`{ owner, ownerName, for, forName }`。替他写东西时应写明是谁要求的 |
@@ -318,9 +327,9 @@ await ctx.watches.remove(mine[0].id);
 
 | 成员 | 说明 |
 | --- | --- |
-| `ctx.emit({ kind, keys, payload? })` | 在记录里留一条 `plugin.<插件 id>.<kind>`。`kind` 用小写字母、数字、`.`、`-`；`keys` 和 `payload` 各不超过 4000 字符 |
+| `await ctx.emit({ kind, keys, payload? })` | 记录 `plugin.<插件 id>.<kind>`，并发出可触发规则的 `plugin.signal` 事件。`kind` 用小写字母开头，后接小写字母、数字、`.`、`-`。`keys` 和 `payload` 序列化后各不超过 4000 字符 |
 | `ctx.credential(id)` | 仅进程内的凭据插件。取调用者自己对本插件某份凭据的登录，只读；没有可用登录时是 `null` |
-| `ctx.runAs()` | 规则可以[以成员身份运行](../features/rules)时，返回能代表哪些人、现在是谁；其他情况是 `null` |
+| `await ctx.runAs()` | 规则可以[以成员身份运行](../features/rules)时，返回能代表哪些人、当前代表谁。其他情况是 `null` |
 | `ctx.app` | 仅进程内。omem 的内部对象，没有稳定承诺，升级可能变 |
 
 ## 扩展点回调里的 ctx

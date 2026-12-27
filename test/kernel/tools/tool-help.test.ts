@@ -106,6 +106,27 @@ describe("omem tools offered to agents", () => {
     expect(helpText(all.filter((t) => t.name === "search"), "flow_start")).toBe("flow_start：本次不能用或没有这个工具。");
   });
 
+  it("shows each allowed tool's parameters even when a group has the same name", () => {
+    const all = toolSchemas(null);
+    for (const tool of all) {
+      const help = helpText(all, tool.name);
+      expect(help.split("\n")[0]).toBe(`## ${tool.name}`);
+      expect(help, tool.name).toContain("\n参数：\n");
+    }
+    const wake = helpText(all, "wake");
+    expect(wake).toContain("  - preview（boolean）");
+    expect(wake).toContain('omem_help(topic="唤醒")');
+    expect(wake).not.toContain("## 规则");
+    const group = helpText(all, "group:wake");
+    expect(group).toContain("## 规则");
+    expect(group).toContain("- wake：");
+    expect(helpText(all, "group:delegate")).toBe(helpText(all, "delegate"));
+    const limited = all.filter(t => t.name === "list_rules");
+    expect(helpText(limited, "wake")).toBe(helpText(limited, "group:wake"));
+    expect(helpText(limited, "group:wake")).not.toContain("- wake：");
+    expect(helpText(limited, "group:wake")).not.toContain("  - preview（boolean）");
+  });
+
   it("lists large parameters briefly where their help can be read, and in full where it cannot", async () => {
     const names = toolList().map((t) => t.name), size = (list: { name: string; inputSchema: unknown }[], n: string) => JSON.stringify(list.find((t) => t.name === n)!.inputSchema).length;
     const many = mcpTools(new Set(names)), few = mcpTools(new Set(["ask_user", "wake", "upsert_item", "search"]));

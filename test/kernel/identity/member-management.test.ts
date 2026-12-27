@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance, HTTPMethods } from "fastify";
 import { saveRole } from "../../../src/kernel/identity/permissions.ts";
-import { addMember, createApiToken, createUser, getUser, linkIdentity } from "../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, emailHolder, getUser, linkIdentity } from "../../../src/core/users.ts";
 import { run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, findSpace } from "../../../src/core/spaces.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -64,6 +64,52 @@ describe.each(actors)("成员管理 · %s", actor => {
     await linkIdentity(app, id, "example", id);
     expect((await request(actor, "DELETE", path + "/identities", { channel: "example", externalId: id })).statusCode).toBe(owner ? 200 : 403);
   });
+});
+
+it("成员列表按可见范围查空间，同一项目只读一次但各自的角色不混用", async ({ onTestFinished }) => {
+  const project = await createSpace(app, { id: "personal-project", name: "项目 A", kind: "project" });
+  await addMember(app, project.id, "other", "reader");
+  await addMember(app, project.id, "member", "editor");
+  const roster = async (actor: string) => (await request(actor, "GET", "/api/users")).json<{ id: string; canEditMemberships: boolean; spaces: object[] }[]>();
+  const lookup = vi.spyOn(await import("../../../src/core/spaces.ts"), "findSpace");
+  onTestFinished(() => { lookup.mockRestore(); });
+  const owner = await roster("owner");
+  expect(lookup.mock.calls.filter(([, id]) => id === project.id)).toHaveLength(1);
+  const other = owner.find(u => u.id === "other")!;
+  expect(owner.find(u => u.id === "member")!.spaces).toContainEqual(expect.objectContaining({ space: project.id, kind: "project", role: "editor" }));
+  expect(other.spaces).toContainEqual(expect.objectContaining({ space: project.id, kind: "project", role: "reader" }));
+  expect(other.spaces).toContainEqual(expect.objectContaining({ space: "personal-other", kind: "personal" }));
+  expect(owner.find(u => u.id === "admin")!.canEditMemberships).toBe(true);
+  const admin = await roster("admin");
+  expect(admin.find(u => u.id === "admin")!.canEditMemberships).toBe(false);
+  expect(admin.find(u => u.id === "other")!.canEditMemberships).toBe(true);
+  lookup.mockClear();
+  expect(JSON.stringify((await roster("delegate")).find(u => u.id === "other")!.spaces)).not.toContain(project.id);
+  expect(lookup.mock.calls.some(([, id]) => id === project.id)).toBe(false);
+});
+
+it("无效的全局角色不会留下预建账号或个人空间，修正后可以重试", async () => {
+  const account = { name: "小林", email: "lin@example.test" };
+  for (const role of ["owner", "reader", "missing"]) {
+    expect((await request("owner", "POST", "/api/users", { ...account, role })).statusCode).toBe(400);
+    expect(await emailHolder(app, account.email)).toBeNull();
+    expect(await findSpace(app, "personal-lin")).toBeNull();
+  }
+  const created = await request("owner", "POST", "/api/users", { ...account, role: "viewer" });
+  expect(created.json()).toMatchObject({ id: "lin", role: "viewer", ...account });
+});
+
+it("邮箱和全局角色一起改，任一项无效都不改另一项", async () => {
+  await createUser(app, { name: "小王", email: "taken@example.test" });
+  const before = await createUser(app, { name: "小周", email: "zhou@example.test" });
+  const path = `/api/users/${before.id}`;
+  for (const [role, email, status] of [["reader", "new@example.test", 400], ["", "new@example.test", 400], ["viewer", "taken@example.test", 409]] as const) {
+    expect((await request("owner", "PATCH", path, { role, email })).statusCode).toBe(status);
+    expect(await getUser(app, before.id)).toEqual(before);
+  }
+  const changed = await request("owner", "PATCH", path, { role: "viewer", email: "New@example.test" });
+  expect(changed.json()).toMatchObject({ role: "viewer", email: "new@example.test" });
+  expect((await request("owner", "PATCH", path, { email: "" })).json().email).toBeNull();
 });
 
 it("转授权检查名称、作用域、显式拒绝与整份替换", async () => {

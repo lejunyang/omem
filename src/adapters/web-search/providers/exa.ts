@@ -32,7 +32,7 @@ export const exa: WebProvider = {
       const r = await webJson<{ status: string; output?: { text: string; grounding: { citations: ResearchSource[] }[] } }>(`https://api.exa.ai/agent/runs/${encodeURIComponent(id)}`, { "x-api-key": key });
       if (["failed", "cancelled"].includes(r.status)) return { status: "failed", error: "Exa 调研失败或取消" };
       if (r.status !== "completed") return { status: "pending" };
-      return { status: "completed", text: r.output?.text ?? "", sources: (r.output?.grounding ?? []).flatMap(g => g.citations) };
+      return { status: "completed", text: r.output?.text ?? "", sources: (r.output?.grounding ?? []).flatMap(g => g?.citations ?? []) };
     },
   },
 };

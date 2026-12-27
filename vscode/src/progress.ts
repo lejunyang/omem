@@ -42,6 +42,7 @@ export class Progress {
     try {
       const after = this.seq.get(run.id) ?? 0;
       const r = await this.api.get<{ run: Run; events: RunEvent[] }>(`/api/runs/${run.id}?after=${after}`);
+      if (run !== this.current.run) return;
       for (const e of r.events) this.print(e);
       if (r.events.length) this.seq.set(run.id, r.events.at(-1)!.seq);
       const round = (r.run.input as { round?: number }).round ?? run.rounds.indexOf(run.id) + 1;
@@ -54,6 +55,7 @@ export class Progress {
       if (active) this.timer = setTimeout(() => void this.tick(), 3000);
       else if (["queued", "running"].includes(was)) this.finished();
     } catch (e) {
+      if (run !== this.current.run) return;
       this.bar.text = "$(warning) omem";
       this.bar.tooltip = (e as Error).message;
       this.bar.show();

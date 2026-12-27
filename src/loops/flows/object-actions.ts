@@ -37,8 +37,11 @@ export async function seedActionRungs(app: App, plugin: string, declared: { name
   for (const t of declared) rungs.set(t.name, t.rung);
   for (const [tool, rung] of rungs) {
     if (await one(app.db, "select 1 from kv where key=?", seededKey(tool))) continue;
+    // A failed save can leave the stricter rung in memory. Persist it on a retry as well,
+    // without replacing a rung the owner had already picked.
+    const current = rungOf(app, tool);
+    await setRung(app, tool, current === "free" ? rung : current);
     await run(app.db, "insert or ignore into kv(key,value) values(?,?)", seededKey(tool), now());
-    if (rungOf(app, tool) === "free") await setRung(app, tool, rung);
   }
 }
 

@@ -1,4 +1,3 @@
-import { seqFilter } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
@@ -33,42 +32,38 @@ export const rootOf = async (app: App, id: string) => (await ancestorIds(app, id
 
 export const childIds = async (app: App, id: string) => (await all<{ id: string }>(app.db, "select id from items where parent_id = ? order by created_at, id", id)).map((r) => r.id);
 
-/** Everything under an item, level by level (not the item itself); given to `viewer` ("" for whoever reads it), without what is kept 仅私下 from them (visibility/private.ts). */
-export async function descendantIds(app: App, id: string, spaces?: string[], viewer?: string): Promise<string[]> {
-  const out: string[] = [];
-  let level = [id];
+/** Read each level once, including the statuses needed to watch or close a line. The root itself is excluded. */
+export async function itemsUnder(app: App, id: string, spaces?: string[], viewer?: string) {
+  const ids: string[] = [], open: string[] = [];
+  const seen = new Set([id]);
+  let level = [id], height = 1, done = false;
   const own = viewer !== undefined ? await privateFilter(app, viewer, "items") : { sql: "1=1", params: [] };
-  for (let depth = 0; depth < MAX_DEPTH + 2 && level.length; depth++) {
-    const next = (await all<{ id: string }>(app.db, `select id from items where parent_id in (${level.map(() => "?").join(",")}) ${spaces ? "and space_id in (select value from json_each(?))" : ""} and ${own.sql} order by created_at, id`, ...level, ...(spaces ? [JSON.stringify(spaces)] : []), ...own.params)).map((r) => r.id).filter((x) => x !== id && !out.includes(x));
-    out.push(...next);
-    level = next;
+  while (level.length && height <= MAX_DEPTH + 2) {
+    const rows = await all<{ id: string; status: string }>(app.db,
+      `select id, status from items where parent_id in (${level.map(() => "?").join(",")})
+        ${spaces ? "and space_id in (select value from json_each(?))" : ""} and ${own.sql} order by created_at, id`,
+      ...level, ...(spaces ? [JSON.stringify(spaces)] : []), ...own.params);
+    level = [];
+    for (const row of rows) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      ids.push(row.id);
+      level.push(row.id);
+      if (row.status === "done") done = true;
+      if (row.status !== "candidate" && !isClosed(row.status)) open.push(row.id);
+    }
+    if (level.length) height++;
   }
-  return out;
+  return { ids, open, height, allDone: done && !open.length };
 }
 
-/** Levels from the item down to its deepest descendant (1 for an item with nothing under it). */
-async function height(app: App, id: string): Promise<number> {
-  let h = 1, level = [id];
-  const seen = new Set(level);
-  while (h <= MAX_DEPTH + 1) {
-    const next = (await all<{ id: string }>(app.db, `select id from items where parent_id in (${level.map(() => "?").join(",")})`, ...level)).map((r) => r.id).filter((x) => !seen.has(x));
-    if (!next.length) break;
-    for (const x of next) seen.add(x);
-    level = next;
-    h++;
-  }
-  return h;
+/** Everything under an item, level by level. A viewer ("" for a public view) never sees another person's private items. */
+export async function descendantIds(app: App, id: string, spaces?: string[], viewer?: string): Promise<string[]> {
+  return (await itemsUnder(app, id, spaces, viewer)).ids;
 }
 
 export const hasOpenChildren = async (app: App, id: string) => await openUnder(app, id) > 0;
-
-/** How many items under one are still open (candidates do not count). */
-export async function openUnder(app: App, id: string) {
-  return (await seqFilter(await descendantIds(app, id), async (c) => {
-    const s = (await one<{ status: string }>(app.db, "select status from items where id = ?", c))?.status;
-    return !!s && !isClosed(s) && s !== "candidate";
-  })).length;
-}
+export const openUnder = async (app: App, id: string) => (await itemsUnder(app, id)).open.length;
 
 /**
  * A top-level item the work page shows as a line (items/lifecycle.ts owns its end, not expiry): kind
@@ -95,8 +90,8 @@ export async function checkParent(app: App, id: string, parent: string) {
   const allowed = await accessibleSpaces(app, item.userId);
   if (allowed && !allowed.includes(p.spaceId)) throw new HttpError(403, `不能访问空间 ${p.spaceId}`);
   const above = await ancestorIds(app, parent);
-  if (above.includes(id) || (await descendantIds(app, id)).includes(parent)) throw new HttpError(400, "不能挂到它自己下面的事项上（会成环）");
-  const h = await height(app, id);
+  const { ids, height: h } = await itemsUnder(app, id);
+  if (above.includes(id) || ids.includes(parent)) throw new HttpError(400, "不能挂到它自己下面的事项上（会成环）");
   if (above.length + 1 + h > MAX_DEPTH) throw new HttpError(400, `最多三层：「${p.title}」上面已有 ${above.length} 层，这件事下面还有 ${h - 1} 层`);
   return p;
 }

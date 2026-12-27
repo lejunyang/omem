@@ -9,7 +9,7 @@ import { all, dbAfter } from "../../core/db.ts";
 import { git, resolveRef } from "../../core/git.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { materialsBrief } from "../../context/items/work/materials.ts";
+import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";
 import type { CodeInput } from "./code.ts";
 import { getRun, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "./branch/workspaces.ts";
@@ -132,12 +132,17 @@ export async function peerWorkspace(app: App, runId: string, caller: string, a: 
         const cmds = await peerCommands(app, w.space);
         return `- ${w.space}：分支 ${w.branch}（从 ${w.base.slice(0, 8)} 起）${Object.keys(cmds).length ? `\n  可以运行的命令（action=run，command 写名字，args 追加参数）：\n${Object.entries(cmds).map(([k, v]) => `  - ${k}：${v}`).join("\n")}` : "\n  本人没有给这个仓库设可以运行的命令（仓库设置里的检查命令、准备命令、设备 Agent 可运行的命令）"}`;
       })).join("\n");
-      const item = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, await runUser(app, root.id))}` : "";
       // What the business and its repositories say about how they work: their SPACE.md and the skills mounted on them.
       const { spaceGuide } = await import("../../context/wiki/store.ts");
       const { spaceSkillsText } = await import("../../kernel/agent/prompt/specs.ts");
       const home = root.spaceId ? await getSpace(app, root.spaceId) : null;
       const spaces = [...(home ? [home] : []), ...await seqMap(worktrees.filter((w) => w.space !== home?.id), (w) => getSpace(app, w.space))];
+      let item = "";
+      if (input.itemId) {
+        const user = await runUser(app, root.id);
+        const readSpaces = [...spaces.map(s => s.id), ...(input.readSpaces ?? []), ...await materialSpaces(app, input.itemId, user)];
+        item = `\n\n${await materialsBrief(app, input.itemId, user, { spaces: readSpaces })}`;
+      }
       const guides = spaces.map((sp) => ({ sp, text: spaceGuide(app, sp.id).trim() })).filter((g) => g.text).map((g) => `## ${g.sp.name}（${g.sp.id}）的说明（SPACE.md）\n\n${g.text}`).join("\n\n");
       const mounted = (await spaceSkillsText(app, spaces)).text;
       const notes = `${guides ? `\n\n${guides}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前用 read_skill 读全文并照做）\n\n${mounted}` : ""}`;

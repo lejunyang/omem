@@ -44,6 +44,21 @@ describe("read-only peer commands: agents, search, prompt, ide", () => {
     await expect(adapter.upgradeAdapter(app, "doubao")).rejects.toThrow(/不是目录里带 npm 包的后端/);
   });
 
+  it("run returns only the requested last events in order, including zero", async () => {
+    const { addRunEvent, createRun, runEvents } = await import("../../../src/kernel/agent/run/runs.ts");
+    const { id } = await createRun(app, { userId: "owner", kind: "heartbeat", title: "检查任务" });
+    for (let i = 0; i < 62; i++) await addRunEvent(app, id, "status", { step: i });
+    await addRunEvent(app, id, "text", { text: "完成" });
+    const last = await call("run", { id, events: 2 });
+    const events = await runEvents(app, id);
+    expect(last.events).toEqual(events.slice(-2));
+    expect(last.events.at(-1).data.text).toBe("完成");
+    expect((await call("run", { id })).events).toEqual(events.slice(-60));
+    expect(await runEvents(app, id, events.at(-2)!.seq, 2)).toEqual(events.slice(-1));
+    expect(await call("run", { id, events: 0 })).toMatchObject({ run: { id }, events: [] });
+    await expect(call("run", { id, events: 501 })).rejects.toThrow(/events/);
+  });
+
   it("search returns the hits the agents' tool would see, with where they come from", async () => {
     await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "lark:refund", title: "退款方案", text: "# 退款规则\n退款金额按已发货行计算，不含运费。\n".repeat(60) });
     const hits = await call("search", { query: "退款金额", limit: 5 });

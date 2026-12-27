@@ -23,7 +23,8 @@ for (const width of widths) {
   // Charts draw themselves in when first seen; a screenshot wants them drawn (MOTION=1 keeps the motion).
   const page = await browser.newPage({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: (process.env.SCHEME as "light" | "dark") ?? "light", reducedMotion: process.env.MOTION ? "no-preference" : "reduce" });
   for (const r of routes) {
-    await page.goto(`${base}/#${r}`);
+    if (r === "/vscode-chat" || r === "/vscode-empty") await (await import("./doc-screens-vscode.ts")).vscodeChat(page, r === "/vscode-empty");
+    else await page.goto(`${base}/#${r}`);
     await page.waitForTimeout(Number(process.env.WAIT ?? 1200));
     const name = `${out}/${width}-${r.replace(/[^\w-]/g, "_") || "home"}.png`;
     await page.screenshot({ path: name, fullPage: false });

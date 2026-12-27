@@ -50,10 +50,14 @@ export function registerLarkAdministrationTools() {
       const out: string[] = [];
       if (pace) {
         const { saveConfig } = await import("../../../../core/config.ts");
+        const lark = larkConfig(ctx.app);
+        const backfill = { ...lark.capture.backfill };
+        if (a.pages_per_minute !== undefined) backfill.pagesPerMinute = a.pages_per_minute;
+        if (a.concurrency !== undefined) backfill.concurrency = a.concurrency;
+        const next = { ...ctx.app.config, lark: { ...lark, capture: { ...lark.capture, backfill } } };
+        await saveConfig(next, ctx.app.home);
+        Object.assign(ctx.app.config, next);
         const b = larkConfig(ctx.app).capture.backfill;
-        if (a.pages_per_minute !== undefined) b.pagesPerMinute = a.pages_per_minute;
-        if (a.concurrency !== undefined) b.concurrency = a.concurrency;
-        await saveConfig(ctx.app.config, ctx.app.home);
         out.push(`回溯速度改为每分钟 ${b.pagesPerMinute} 页、同时 ${b.concurrency} 个会话（已保存，立即生效）。`);
       }
       if (a.days !== undefined) {

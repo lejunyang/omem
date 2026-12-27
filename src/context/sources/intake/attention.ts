@@ -40,6 +40,12 @@ export const NOTE_WEIGHT = { outdated: 0.5, wrong: 0.35, key: 1.3, note: 1, excl
 
 const RANK: Record<SetBy, number> = { rule: 0, agent: 1, member: 2, owner: 3 };
 
+/** A deliberate “normal” has a setter even though its level is stored as null. */
+export function ownLevelRank(r: { attention?: string | null; attention_by?: string | null }) {
+  if (!r.attention && !r.attention_by) return -1;
+  return RANK[(r.attention_by as SetBy | null) ?? "agent"] ?? 0;
+}
+
 type TierBy = "owner" | "member" | "proposal";
 const TIER_RANK = { ...RANK, proposal: 1 };
 export async function fixedReadingTier(app: App, id: string) {
@@ -66,7 +72,7 @@ export function effectiveLevel(r: { attention?: string | null; attention_by?: st
   const own = { level: (r.attention as Level | null) ?? "normal", by: (r.attention_by as SetBy | null) ?? null, inherited: false };
   if (!r.node_level) return own;
   const nodeBy = (r.node_level_by as SetBy | null) ?? "agent";
-  if ((r.attention || r.attention_by) && RANK[nodeBy] <= RANK[(r.attention_by as SetBy | null) ?? "agent"]) return own;
+  if (RANK[nodeBy] <= ownLevelRank(r)) return own;
   return { level: r.node_level as Level, by: nodeBy, inherited: true };
 }
 
@@ -359,7 +365,10 @@ export async function filterSql(f: SourceFilter, spaces?: string[] | null, app?:
     params.push(...spaces);
   }
   if (f.space) (where.push("s.space_id = ?"), params.push(f.space));
-  if (f.ids?.length) (where.push(`s.id in (${f.ids.map(() => "?").join(",")})`), params.push(...f.ids));
+  if (f.ids) {
+    where.push(f.ids.length ? `s.id in (${f.ids.map(() => "?").join(",")})` : "1 = 0");
+    params.push(...f.ids);
+  }
   if (f.kind) (where.push("s.kind = ?"), params.push(f.kind));
   if (f.chat_id) (where.push("json_extract(s.meta, '$.chatId') = ?"), params.push(f.chat_id));
   if (f.title_contains) (where.push("instr(s.title, ?) > 0"), params.push(f.title_contains));

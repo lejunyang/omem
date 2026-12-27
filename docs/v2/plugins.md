@@ -52,14 +52,19 @@ plugins/<id>/
 - **进程与权限**：插件代码在单独的 Node 进程里运行，启用 Node 的权限模型。它只能读自己的目录和 omem 的包、读写 `<数据目录>/plugin-data/<id>/`，读不到 `secrets/`、配置、数据库和本人的其他文件，也不能启动子进程。网络不受限制，进程的环境变量里也没有 omem 的令牌和密钥。
 - **工具与平台包**：它的工具和平台包的读取器在 omem 里注册成代理，调用时转给它的进程。参数由插件自己的 zod 定义检查，宿主列工具时用它给出的 JSON Schema。
 - **宿主代办的事**：要读平台（`ctx.connection(...).fetch`）、读写插件记录（`ctx.store`）、存材料（`ctx.saveSource`）、设盯着（`ctx.watches`）、启动服务时，进程向 omem 发请求。omem 按**正在进行的那次调用**的人和空间回答，不认插件自己报的身份。令牌由 omem 加在请求上，插件拿不到。
-- **写法要求**：`ctx.store`、`ctx.saveSource`、`ctx.watches`、`ctx.materialSources`、`ctx.block`、`ctx.setBlockResult`、`ctx.present`、`ctx.needAccess` 都返回 Promise，要写 `await`，在 omem 进程里运行时也一样。`ctx.settings()` 和 `ctx.credential(id)` 仍是当场返回。2026-12-26 以前，进程内的这几个直接返回值；没写 `await` 的旧插件升级前要补上。打开了处理材料的插件以后，`ctx.saveSource` 被别的插件拦下时会抛错。
+- 调用 `ctx.store`、`ctx.watches` 的方法以及 `ctx.saveSource` 时要写 `await`，在 omem 进程里运行时也一样。`ctx.settings()` 仍当场返回。打开了处理材料的插件以后，`ctx.saveSource` 被别的插件拦下时会抛错。
+- `ctx.materialSources`、`ctx.block`、`ctx.setBlockResult`、`ctx.present`、`ctx.needAccess` 只在 omem 进程里可用。2026-12-26 以前直接取返回值的插件升级前要补上 `await`。`ctx.credential(id)` 也只在进程内可用，仍当场返回。
 - **不能做的**：内容块（`api.block`）和放块的插槽（`api.slot`）、新的连接器（`api.connector`、`api.appConfig`）、鉴权方式（`api.authenticator`）、AI 账号的登录方式（`api.agentLogin`）、凭据（`api.credential`，需要读写成员账号目录）、聊天渠道（`api.channel`）都需要代码在 omem 里运行。用到它们的插件在设置页选“在 omem 里运行…”，确认框会说明后果。
 
 **在 omem 里运行**：代码以 omem 的全部权限运行，只适合你自己写的或逐行看过的插件。运行方式记在 `secrets/plugin-trust.json` 的 `mode` 里；以前信任过的插件按原来的方式在 omem 里运行。代码注册了清单没声明的东西，或者没能启动，信任会被撤回。
 
 ### 启用与停用
 
-设置 → 插件里每个插件都有“启用”开关（内置的也有），配置记在 `plugins.disabled`。停用后它的代码不加载，工具、内容块、连接器、平台包都注销，档案、页面和侧栏入口也不出现；再启用马上加载，不用重启。命令行 `omem plugin enable|disable <id>` 改的是配置，运行中的 omem 要重启才生效。
+在 设置 → 插件 里切换“启用”立即生效，内置插件也能关。命令行 `omem plugin enable|disable <id>` 只改配置 `plugins.disabled`，运行中的 omem 要重启才生效。
+
+- 停用后注销工具、内容块、连接器和平台包，停止运行中和正在启动的服务，收起档案、页面和侧栏入口。停用前若保存设置或归还设备失败，插件保持启用，可以重试。
+- 重新启用或隔离进程退出后自动重启时，按原有信任方式重新检查代码。需要重新确认的插件只加载静态内容。
+- 从设置页启用失败，插件仍保持停用。宿主撤回这次登记的扩展，停掉隔离进程。修好问题后可以再次启用。
 
 ### 第三方插件
 
@@ -1083,7 +1088,8 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 - 外壳把服务端事件里和本插件有关的（`plugin`、`run`）转给页面，页面据此刷新；初始化时还带上路由的查询参数（`params.session` 指定打开哪个会话）。
 - 页面调 `openSettings()` 让外壳打开设置弹窗；保存后页面收到 `settings: true` 的事件。
 - 插件页面的静态文件带 `access-control-allow-origin: *`（沙箱里的 module script 要求跨源许可），只是公开的构建产物。`omem peer open` 的本机代理对 `Origin: null` 的请求只放行这些文件（`/plugins/<id>/…`、`/plugins/_sdk/…`，不含 `..` 和 `%`），并自己补上这个头，所以经过的中间设备是旧版本（2026-11-07 之前转发时会丢掉它）也能加载；页面的流在本机代理上走原始隧道。
-- 构建和开发：内置插件的页面就是一个 Vite 页面。`pnpm run build` 最后一步（`scripts/build-plugins.ts`）把每个 `plugins/<id>/web/index.html` 构建到 `web/dist/plugins/<id>/`，再打包 SDK（`/plugins/_sdk/omem.js`、`omem.css`）。开发时（`pnpm run dev`）不构建：网页的 Vite 开发服务器在同一个 `/plugins/<id>/` 直接从源码提供页面（`web/vite-plugin-pages.ts`），改页面、SDK 或 omem 的样式和组件都热更新，不用刷新；只给插件页面会加载的路径（页面源码、SDK、`web/src`、依赖、Vite 客户端）加跨源许可。数据目录插件的页面不经过 Vite，仍由 API 提供。
+- `pnpm run build` 最后运行 `scripts/build-plugins.ts`，用 Vite 把每个 `plugins/<id>/web/index.html` 构建到 `web/dist/plugins/<id>/`，再打包 SDK（`/plugins/_sdk/omem.js`、`omem.css`）。npm 发布包只带构建结果。宿主按构建目录里的 `index.html` 识别自带页面。
+- `pnpm run dev` 由 Vite 在 `/plugins/<id>/` 直接提供源码（`web/vite-plugin-pages.ts`）。页面、SDK 和宿主的样式、组件都支持热更新。仅页面源码、SDK、`web/src`、依赖和 Vite 客户端允许跨源加载。数据目录里的插件页面仍由 API 提供。
 
 ### 插件接口
 
@@ -1238,6 +1244,8 @@ api.materialFilter({
 - `pass` 先收下，恢复后补处理。只贴标签的默认这样。
 
 装好、信任以后它还什么都看不到，要本人在插件卡的“处理材料”里打开。打开时把当时的声明一起记下：代码没加载成功、改动后还没重新信任时，宿主照这份声明停住等，不会当成没有这个插件。停用或卸载插件才算不再经过它。
+
+从设置页移除插件时先停止代码，清理采集规则后才删除安装目录或链接。采集规则保存失败时恢复原插件，修好配置后可再次移除。
 
 ## 加一种 Wiki 页面类型
 

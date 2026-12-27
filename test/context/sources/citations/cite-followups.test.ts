@@ -5,6 +5,7 @@ import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { now } from "../../../../src/core/util.ts";
+import { offer } from "../../../../src/context/shared/batch-results.ts";
 import { markReviewed } from "../../../../src/context/memory/quality.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
 import { anchorHolder, citedForReview, holderAnchors } from "../../../../src/context/sources/links/cite-anchors.ts";
@@ -85,7 +86,7 @@ describe("memories citing a changed passage go back to review", () => {
     expect(await citedForReview(app, 100, "ops")).toHaveLength(30);
 
     await run(app.db, "delete from runs where kind = 'memory-review'");
-    await scheduleMemoryReview(app);
+    const [review] = await scheduleMemoryReview(app);
     const first = await memReview();
     expect(first).toHaveLength(1);
     expect(first[0].cited).toHaveLength(20);
@@ -96,7 +97,10 @@ describe("memories citing a changed passage go back to review", () => {
 
     // Kept on review: anchored again at its lines, not queued again until the passage changes again.
     const kept = first[0].cited![0];
-    await callTool({ ...ctx, spaceId: "ops" }, "review_memories", { verdicts: [{ memory_id: kept, verdict: "keep", reason: "照新材料仍成立" }] });
+    await run(app.db, "update runs set status = 'running' where id = ?", review.id);
+    await offer(app, { kind: "memory-review", runId: review.id, spaceId: "ops" }, [{ id: kept, version: "changed" }]);
+    await callTool({ ...ctx, runId: review.id, role: "memory-reviewer", spaceId: "ops" }, "review_memories", { verdicts: [{ memory_id: kept, verdict: "keep", reason: "照新材料仍成立" }] });
+    await run(app.db, "update runs set status = 'done' where id = ?", review.id);
     expect((await holderAnchors(app, `mem:${kept}`))[0]).toMatchObject({ state: "same" });
     expect((await citedForReview(app, 100, "ops")).map((c) => c.id)).not.toContain(kept);
     // Reviewed without changing anything (left without a verdict and marked unclear): not queued again either.
@@ -110,6 +114,12 @@ describe("memories citing a changed passage go back to review", () => {
     const second = (await memReview()).at(-1)!;
     expect(second.cited).toHaveLength(20);
     expect(second.cited).not.toContain(kept);
+
+    // The daily allowance spans batches. A single review still respects the configured per-run limit.
+    app.config.memory.review.batch = 2;
+    await run(app.db, "update runs set status='done', created_at=? where kind='memory-review'", new Date(Date.now() - 2 * 86_400_000).toISOString());
+    const [small] = await scheduleMemoryReview(app);
+    expect(small.input.cited).toHaveLength(2);
   });
 });
 

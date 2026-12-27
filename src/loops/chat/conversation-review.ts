@@ -13,7 +13,7 @@ import { callList, callPreview } from "../../kernel/agent/run/run-calls.ts";
 import { caseQuestions } from "../improve/evals/turns.ts";
 import { loadSkillGroups, skillEnabled } from "../../context/skills/skill-groups.ts";
 import { listSkills, skillUsable } from "../../kernel/agent/prompt/specs.ts";
-import { createThread, findThread } from "../../kernel/agent/session/threads.ts";
+import { createThread, findThread, messagesById } from "../../kernel/agent/session/threads.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 
@@ -36,14 +36,11 @@ async function reviewTurns(app: App, conversationId: string, ids?: string[]): Pr
     const out = json<{ answer?: string; steered?: string[] }>(r.output, {});
     const ids = [...(a.messageIds ?? (a.messageId ? [a.messageId] : [])), ...(out.steered ?? [])];
     if (!ids.length) return [];
-    const msgs = (await all<{ id: string; text: string; created_at: string; meta: string }>(app.db,
-      `select id, text, created_at, meta from messages where conversation_id = ? and role = 'user'
-       and id in (select value from json_each(?)) order by created_at, rowid`, conversationId, JSON.stringify(ids)))
-      .map(m => ({ ...m, meta: json<Record<string, unknown>>(m.meta, {}) }));
+    const msgs = (await messagesById(app, conversationId, ids)).filter(m => m.role === "user");
     if (!msgs.length || msgs.some(m => typeof m.meta.speaker === "string" || m.meta.wake || m.meta.command || m.meta.agentReport || m.meta.codeResult)) return [];
     const answer = (typeof out.answer === "string" ? out.answer : undefined) ?? (await one<{ text: string }>(app.db,
       "select text from messages where conversation_id = ? and run_id = ? and role = 'assistant' order by created_at desc, rowid desc limit 1", conversationId, r.id))?.text ?? "";
-    return [{ id: r.id, spaceId: r.space_id ?? "personal", asOf: msgs[0].created_at, finishedAt: r.finished_at ?? msgs.at(-1)!.created_at,
+    return [{ id: r.id, spaceId: r.space_id ?? "personal", asOf: msgs[0].createdAt, finishedAt: r.finished_at ?? msgs.at(-1)!.createdAt,
       duration: r.started_at && r.finished_at ? Math.max(0, Date.parse(r.finished_at) - Date.parse(r.started_at)) : null,
       messages: await seqMap(msgs, async m => ({ id: m.id, text: m.text, asker: typeof m.meta.asker === "string" ? m.meta.asker :
         await userName(app, typeof m.meta.userId === "string" ? m.meta.userId : r.user_id ?? OWNER) })), answer, error: r.error }];

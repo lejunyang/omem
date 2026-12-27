@@ -50,14 +50,17 @@ it("只接受后台通道的每日上限，默认各处照常发送", async () =
   ]);
 });
 
-it("同一通道的请求共用最后一个名额，决策暂停到实例零点，一次性调用返回 429", async () => {
+it("同一通道的请求共用最后一个名额，决策暂停到当地次日开始，一次性调用返回 429", async () => {
+  app.config.timezone = "Africa/Cairo";
+  const resume = Date.parse("2026-04-23T22:00Z"); // 当地从 23:59 跳到次日 01:00。
+  vi.setSystemTime(resume - 3 * AI_MINUTE);
   app.config.agents.capacity.lanes = { P1: { perDay: 0 }, P2: { perDay: 1 }, P3: { perDay: 0 } };
   const send = vi.fn(async () => answer());
   setDecisionFetchForTests(send);
   const first = request("notify-learn", async () => new Response("失败", { status: 500 }));
   const held = judge();
   await expect(held).rejects.toBeInstanceOf(DecisionCooling);
-  await expect(held).rejects.toMatchObject({ until: midnight });
+  await expect(held).rejects.toMatchObject({ until: resume });
   expect((await first).response.status).toBe(500);
   const result = await request("notify-learn", send);
   expect(result.response.status).toBe(429);

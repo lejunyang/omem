@@ -32,10 +32,8 @@ type MessageEvent = {
   time?: number;
 };
 
-function plain(e: MessageEvent) {
-  if (typeof e.message === "string") return e.message;
-  if (!Array.isArray(e.message)) return e.raw_message ?? "";
-  return e.message
+function plain(segments: Segment[]) {
+  return segments
     .map((s) => (s.type === "text" ? s.data.text : s.type === "at" ? `@${s.data.qq}` : s.type === "image" ? "[图片]" : s.type === "face" ? "" : `[${s.type}]`))
     .join("")
     .trim();
@@ -78,7 +76,7 @@ export async function startOneBot(app: App) {
 
   const handle = async (e: MessageEvent) => {
     if (e.post_type !== "message") return;
-    const text = plain(e);
+    const text = Array.isArray(e.message) ? plain(e.message) : e.message ?? e.raw_message ?? "";
     if (!text) return;
     if (e.message_type === "group" && e.group_id) {
       const spaceId = cfg.groupSpaces[String(e.group_id)] ?? cfg.defaultSpace;
@@ -88,14 +86,15 @@ export async function startOneBot(app: App) {
       const r = await materialIntake().bringLine(app, { spaceId, uri, title: `${cfg.name} 群 ${e.group_id}` }, { id: String(e.message_id ?? e.time ?? Date.now()), sender: String(e.sender?.card || e.sender?.nickname || e.user_id), at, text })
         .catch((x) => { if (x instanceof LeftOut || x instanceof MaterialHeld) return null; throw x; });
       if (r) await scheduleIngest(app, spaceId, [r.id], "", { origin: `${cfg.name} 群新消息` });
-      const mentionsBot = Array.isArray(e.message) && e.message.some((s) => s.type === "at" && String(s.data.qq) === String(e.self_id));
-      if (mentionsBot) {
+      if (!Array.isArray(e.message) || e.self_id == null) return;
+      const question = e.message.filter((s) => s.type !== "at" || String(s.data.qq) !== String(e.self_id));
+      if (question.length < e.message.length) {
         const lines = (await sourceText(app, r?.id ?? (await findSourceByUri(app, spaceId, uri))?.id ?? "")).split("\n").filter(Boolean);
         if (r) lines.pop();
         await receiveMessage(app, inst, {
           address: { channel: "onebot", chatId: `group:${e.group_id}`, kind: "group" },
           senderId: String(e.user_id), addressed: true, allowEmptyText: true,
-          text: text.replace(/@\d+/g, "").trim(),
+          text: plain(question),
           spaceId,
           context: lines.slice(-15).join("\n"),
         });

@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { ofBasis } from "./basis.ts";
+import { isWholeDay, ofBasis } from "./basis.ts";
 import { crossing, dimsKey, metricPoints, RECENT_POINTS, type Metric, type MetricPoint } from "./metrics.ts";
 
 const DAYS = 30;
@@ -23,7 +23,7 @@ export async function trialThreshold(app: App, m: Metric, next: Pick<Metric, "th
   const told = (by: Metric) => {
     const out = new Set<string>();
     for (const ps of series.values()) ps.forEach((p, i) => {
-      if (p.at >= since && crossing(by, ps.slice(Math.max(0, i - RECENT_POINTS), i), ps.slice(Math.max(0, i + 1 - RECENT_POINTS), i + 1)).fresh) out.add(p.at);
+      if (p.at >= since && crossing(by, ps.slice(Math.max(0, i - RECENT_POINTS), i), ps.slice(Math.max(0, i + 1 - RECENT_POINTS), i + 1)).fresh) out.add(isWholeDay(m, p.at) ? p.at.slice(0, 10) : p.at);
     });
     return [...out].sort();
   };

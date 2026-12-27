@@ -9,6 +9,7 @@ import { channelErasures, erasureOf, type ChannelErasure } from "../../kernel/ch
 import { chatAddress } from "../../kernel/identity/capture/blocks.ts";
 import { sourceFamily } from "../shared/range.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
+import { sourceLineCount } from "../sources/store.ts";
 import { eraseRight } from "./access.ts";
 
 const id = z.string().min(1).max(200);
@@ -47,7 +48,7 @@ async function linesOf(app: App, sources: string[], what: Parameters<ChannelEras
   const known = new Map<ChannelErasure, string[]>(), out: Line[] = [];
   for (const s of sources) {
     const c = erasureOf(await uriOf(app, s));
-    if (c) known.set(c, [...(known.get(c) ?? []), s]);
+    if (c) (known.get(c) ?? known.set(c, []).get(c)!).push(s);
     if (!byText) continue;
     const kept = new Set((await c?.lines(app, s))?.map((l) => l.line));
     for (const l of await linesByText(app, s, byText)) if (!kept.has(l.line)) out.push(l);
@@ -91,15 +92,27 @@ export async function resolveScope(app: App, userId: string, scope: Scope): Prom
   };
 
   if (scope.kind === "sources") {
+    const counts = new Map<string, number>();
     for (const t of scope.sources) {
       const s = await find(t.id);
-      if (t.chat && s.kind === "chat") await conversation(s);
-      else if (s.kind === "chat" && t.from) {
+      if (t.from !== undefined || t.to !== undefined) {
+        if (s.kind !== "chat" || t.chat || !t.from) throw new HttpError(400, "按行删除只能指定聊天的起止行，不能同时选整个会话");
         const to = t.to ?? t.from;
-        lines(Array.from({ length: Math.min(to - t.from, 20_000) + 1 }, (_, i) => ({ sourceId: s.id, line: t.from! + i })));
+        const count = counts.get(s.id) ?? await sourceLineCount(app, s.id);
+        counts.set(s.id, count);
+        if (t.from > to || to > count) throw new HttpError(400, `行号范围不对，这份聊天共 ${count} 行`);
+        // Bound the selection by the actual chat, including lines without channel message records.
+        const selected = out.targets.get(s.id);
+        if (selected === null) continue;
+        const at = selected ?? new Set<number>();
+        for (let n = t.from; n <= to; n++) at.add(n);
+        out.targets.set(s.id, at);
         lines((await erasureOf(await uriOf(app, s.id))?.lines(app, s.id, t.from, to) ?? []).map((l) => ({ sourceId: s.id, ...l })));
-      } else whole([s.id]);
+      } else if (t.chat && s.kind === "chat") await conversation(s);
+      else whole([s.id]);
     }
+    // A whole conversation can also cover a range selected separately, even in another month.
+    for (const source of counts.keys()) if (out.targets.get(source) === null) throw new HttpError(400, "不能同时按行删除和删除整份聊天");
   } else if (scope.kind === "chat") {
     const s = await find(scope.source);
     if (s.kind !== "chat") throw new HttpError(400, "这份材料不是会话");

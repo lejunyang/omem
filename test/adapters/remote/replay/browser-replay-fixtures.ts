@@ -2,9 +2,10 @@ import { importRecording, importSchema } from "../../../../src/adapters/remote/i
 import type { BrowserSteps } from "../../../../src/adapters/remote/browser/browser-steps.ts";
 import { testApp } from "../../../helpers.ts";
 
+const site = "shop.example.test";
+
 export async function replayFixture() {
   const app = await testApp();
-  const site = "shop.example.test";
   const recording = await importRecording(app, "owner", importSchema.parse({
     startUrl: `https://${site}/orders`, startedAt: 100,
     steps: [
@@ -19,13 +20,17 @@ export async function replayFixture() {
     ],
     organize: false,
   }));
-  const data: BrowserSteps = {
-    site, recording: recording.id, inputs: [{ name: "order", label: "订单号", example: "8812", required: true }],
+  return { app, recording, data: replaySteps(recording.id), site };
+}
+
+// 只检查步骤格式的用例各自拿一份新对象，不用建库和导入录制。
+export function replaySteps(recording = "recExample"): BrowserSteps {
+  return {
+    site, recording, inputs: [{ name: "order", label: "订单号", example: "8812", required: true }],
     steps: [
       { id: "edit", sourceStep: 1, action: "fill", locator: { role: "textbox", name: "订单号", css: "#order" }, value: "{{order}}" },
       { id: "save", sourceStep: 2, action: "click", locator: { role: "button", name: "保存", css: "#save" }, expect: { request: { method: "POST", urlPattern: "^https://shop\\.example\\.test/orders/[^/]+/save$", status: 201 } } },
     ],
     writes: [{ method: "POST", host: site, pathRegex: "^/orders/[^/]+/save$" }],
   };
-  return { app, recording, data, site };
 }

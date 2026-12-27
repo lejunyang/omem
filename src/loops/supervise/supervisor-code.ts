@@ -110,11 +110,12 @@ export async function checkSupervisorBasis(app: App, caller: string | null, targ
 }
 
 export async function createWorkerAsk(app: App, input: Parameters<typeof createAsk>[1]) {
-  const supervisor = longTasksActive() ? await longTaskForRun(app, input.runId) : null;
-  if (!supervisor) return await routeCodeQuestion(app, input) ?? await createAsk(app, input);
-  if ((input.kind && input.kind !== "question") || (input.context?.handler && input.context.handler !== "review-escalation"))
-    throw new HttpError(400, "只有工作者的问题和评审分歧可以交给助手跟进");
   return withinTx(app.db, async () => {
+    const supervisor = longTasksActive() ? await longTaskForRun(app, input.runId) : null;
+    if (!supervisor || supervisor.status === "ended" || supervisor.status === "done")
+      return await routeCodeQuestion(app, input) ?? await createAsk(app, input);
+    if ((input.kind && input.kind !== "question") || (input.context?.handler && input.context.handler !== "review-escalation"))
+      throw new HttpError(400, "只有工作者的问题和评审分歧可以交给助手跟进");
     const ask = await createAsk(app, { ...input, context: { ...input.context, supervisorTaskId: supervisor.id, notificationOnly: true } });
     const choices = ask.options.map(option => option.label).join(" / ");
     const fields = ask.ui?.fields?.length ? fieldsText(ask.ui.fields) : "";

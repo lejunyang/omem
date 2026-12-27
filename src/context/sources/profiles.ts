@@ -13,7 +13,7 @@ import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../work/w
 import { findItem, isClosed } from "../items/store.ts";
 import { itemAccess } from "../items/access.ts";
 import { chatFollowChoices } from "../items/work/chat-follow-state.ts";
-import { checkLineRefs, listFindings, refsVisible, type Finding, type LineRef, type Writer } from "./findings.ts";
+import { checkLineRefs, listFindings, refsVisible, readerIds, visibleFindingItem, type Finding, type LineRef, type SourceReaders, type Writer } from "./findings.ts";
 import { sourceText } from "./store.ts";
 
 /**
@@ -194,12 +194,23 @@ export async function canonicalSubject(app: App, raw: string, opts: { known?: bo
 }
 
 /** A chat's name or a person's, when known (a chat's only to one who may see some of it). */
-export async function subjectName(app: App, subject: string, userId: string): Promise<string | null> {
+export async function subjectName(app: App, subject: string, readers: SourceReaders, scope?: string[] | null): Promise<string | null> {
   const [kind, key] = [subject.slice(0, subject.indexOf(":")), subject.slice(subject.indexOf(":") + 1)];
   if (kind === "chat") {
-    if (!await isOwner(app, userId)) {
+    const users = readerIds(readers);
+    if (users.length > 1) {
+      // The newest copy can have a private title in another space. Take the name from a readable copy.
+      const uri = `lark:${key}`;
+      const copies = await all<{ id: string; title: string }>(app.db,
+        "select id, title from sources where kind='chat' and deleted_at is null and (uri=? or (uri>=? and uri<?)) order by updated_at desc",
+        uri, `${uri}@`, `${uri}A`);
+      for (const copy of copies) if (copy.title && copy.title !== key && await refsVisible(app, users, [`src:${copy.id}`], scope)) return copy.title;
+      return null;
+    }
+    if (!users.length) return null;
+    if (!await isOwner(app, users[0])) {
       const ids = (await all<{ id: string }>(app.db, "select id from sources where kind = 'chat' and deleted_at is null and (uri = ?1 or uri like ?2)", `lark:${key}`, `lark:${key}@%`)).map((r) => r.id);
-      if (!await seqSome(ids, (id) => refsVisible(app, userId, [`src:${id}`]))) return null;
+      if (!await seqSome(ids, (id) => refsVisible(app, users, [`src:${id}`]))) return null;
     }
     const n = await chatName(app, key);
     return n && n !== key ? n : null;
@@ -407,11 +418,11 @@ async function isStale(app: App, r: Row, at = Date.now()) {
   return !item || isClosed(item.status);
 }
 
-async function toFact(app: App, r: Row, userId: string): Promise<ProfileFact> {
-  const item = r.item_id ? await findItem(app, r.item_id) : undefined;
+async function toFact(app: App, r: Row, readers: SourceReaders, scope?: string[] | null): Promise<ProfileFact> {
+  const item = await visibleFindingItem(app, r.item_id, readers, scope);
   return {
     id: r.id, aspect: r.aspect as ProfileAspect, ...(r.kind_code && { kindCode: r.kind_code }), topic: r.topic, text: r.text, refs: json<string[]>(r.refs, []),
-    itemId: item && await itemAccess(app, userId, item, "read") ? item.id : null, updatedAt: r.updated_at, stale: await isStale(app, r), by: r.by,
+    itemId: item?.id ?? null, updatedAt: r.updated_at, stale: await isStale(app, r), by: r.by,
   };
 }
 
@@ -419,9 +430,11 @@ async function toFact(app: App, r: Row, userId: string): Promise<ProfileFact> {
  * A subject's current facts as a reader may see them (a person's under any id of theirs). Stale ones
  * are left out unless asked for (the web page shows them marked; a run is not given them).
  */
-export async function profileFacts(app: App, userId: string, subject: string, opts: { includeStale?: boolean; scope?: string[] | null } = {}): Promise<ProfileFact[]> {
+export async function profileFacts(app: App, readers: SourceReaders, subject: string, opts: { includeStale?: boolean; scope?: string[] | null } = {}): Promise<ProfileFact[]> {
   const cache = new Map<string, boolean>();
-  return (await seqMap(await seqFilter(await all<Row>(app.db, "select * from profile_facts where subject in (select value from json_each(?)) and superseded_at is null and retracted = 0 order by aspect, updated_at desc", JSON.stringify(await subjectsOf(app, subject))), (r) => refsVisible(app, userId, json<string[]>(r.refs, []), opts.scope ?? null, cache)), (r) => toFact(app, r, userId)))
+  const rows = await all<Row>(app.db, "select * from profile_facts where subject in (select value from json_each(?)) and superseded_at is null and retracted = 0 order by aspect, updated_at desc", JSON.stringify(await subjectsOf(app, subject)));
+  const visible = await seqFilter(rows, r => refsVisible(app, readers, json<string[]>(r.refs, []), opts.scope ?? null, cache));
+  return (await seqMap(visible, r => toFact(app, r, readers, opts.scope)))
     .filter((f) => opts.includeStale || !f.stale);
 }
 
@@ -454,9 +467,9 @@ export const mistakeLine = (m: ProfileMistake, name?: string | null) =>
   `${name ? `${name} ` : ""}${m.subject} [${m.aspect}${m.topic ? `：${truncate(m.topic, 30)}` : ""}] 曾记成「${truncate(m.was, 80)}」→ ${m.now ? `改成「${truncate(m.now, 80)}」` : "标为有误"}：${truncate(m.reason, 80)}`;
 
 /** A chat's or person's profile (the subject in any form canonicalSubject takes). */
-export async function readProfile(app: App, userId: string, rawSubject: string, opts: { includeStale?: boolean; scope?: string[] | null } = {}): Promise<Profile> {
+export async function readProfile(app: App, readers: SourceReaders, rawSubject: string, opts: { includeStale?: boolean; scope?: string[] | null } = {}): Promise<Profile> {
   const { subject } = await canonicalSubject(app, rawSubject);
-  return { subject, name: await subjectName(app, subject, userId), facts: await profileFacts(app, userId, subject, opts) };
+  return { subject, name: await subjectName(app, subject, readers, opts.scope), facts: await profileFacts(app, readers, subject, opts) };
 }
 
 // ------------------------------------------------------------------ for 整理's task (and other runs)

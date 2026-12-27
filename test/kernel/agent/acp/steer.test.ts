@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { receive, registerThreadSender } from "../../../../src/kernel/agent/session/inbox.ts";
 import { getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { mayStayQuiet } from "../../../../src/loops/chat/quiet.ts";
 import { injectSteering, takeSteering } from "../../../../src/loops/chat/steer.ts";
 import { fireWake } from "../../../../src/loops/supervise/wakes.ts";
 import { listRuns } from "../../../../src/kernel/agent/run/runs.ts";
@@ -79,6 +80,46 @@ describe("messages sent while a turn runs", () => {
       await callTool(ctx, "say", { text: "已核对退款规则" });
       expect(sent).toEqual([expect.objectContaining({ replyTo: [first.messageId, extra.messageId], larkReplyTo: "om_extra", larkInThread: true })]);
     } finally { unregister(); app.db.close(); }
+  });
+
+  it("工作轮停止以后才收到插话回执，保留下一轮及原来的消息归属", async () => {
+    const app = await testApp();
+    try {
+      const send = (text: string) => receive(app, { userId: "owner", channel: "web", conversationId: "c_late_ack", text });
+      const first = await send("核对退款");
+      await run(app.db, "update runs set status = 'running' where id = ?", first.runId);
+      const extra = await send("也核对账期");
+      const got = await injectSteering(app, first.runId!, async () => {
+        await run(app.db, "update runs set status = 'cancelled' where id = ?", first.runId);
+        return "injected";
+      });
+      expect((await getRun(app, extra.runId!)).status).toBe("queued");
+      expect((await getRun(app, first.runId!)).output.steered).toBeUndefined();
+      expect((await one<{ run_id: string }>(app.db, "select run_id from messages where id = ?", extra.messageId))?.run_id).toBe(extra.runId);
+      expect(got).toBe(false);
+    } finally { app.db.close(); }
+  });
+
+  it.each([false, true])("本人在关注处理期间插话，工作轮或下一轮要回答（已静默 %s）", async quiet => {
+    const app = await testApp();
+    try {
+      const send = (text: string, speaker?: string) => receive(app, { userId: "owner", channel: "listen", conversationId: "c_watch_steer", text, speaker });
+      const first = await send("项目 A 有新进展", "小林");
+      await run(app.db, "update runs set status = 'running' where id = ?", first.runId);
+      const working = () => getRun(app, first.runId!);
+      expect(await mayStayQuiet(app, await working())).toBe(true);
+      if (quiet) await setRunOutput(app, first.runId!, { stayQuiet: "已处理" });
+      const extra = await send("进度如何？");
+      const taken = await takeSteering(app, first.runId!);
+      if (quiet) {
+        expect(taken).toBeNull();
+        expect((await getRun(app, extra.runId!)).status).toBe("queued");
+      } else {
+        expect(taken).toContain("进度如何");
+        expect((await getRun(app, extra.runId!)).output.steeredInto).toBe(first.runId);
+        expect(await mayStayQuiet(app, await working())).toBe(false);
+      }
+    } finally { app.db.close(); }
   });
 
   it("leave the turn that takes over when a turn switches its own AI", async () => {

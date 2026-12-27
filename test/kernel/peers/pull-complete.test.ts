@@ -17,7 +17,7 @@ import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { createAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { App } from "../../../src/core/app.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, sqliteOne } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
@@ -26,6 +26,7 @@ import { modules } from "../../../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { appendToSource, upsertSource } from "../../../src/context/sources/store.ts";
+import { versionAt, versionUsage } from "../../../src/context/sources/versions.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 
@@ -138,8 +139,19 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
   });
 
-  it.each([true, false])("keeps model sends, injection renders and decision plans local in snapshots and on overwrite (strip=%s)", async strip => {
+  it.each([true, false])("keeps source versions, model sends, injection renders and decision plans local in snapshots and on overwrite (strip=%s)", async strip => {
     const local = await testApp(), remote = await testApp();
+    const addVersion = async (app: App, text: string) => {
+      const doc = { spaceId: "personal", kind: "doc", uri: `travel-${text}.md`, title: "报销制度" } as const;
+      const { id } = await upsertSource(app, { ...doc, text });
+      const at = "2026-01-01T00:00:00.000Z";
+      await run(app.db, "update sources set updated_at = ? where id = ?", at, id);
+      await upsertSource(app, { ...doc, text: "新版" });
+      expect(await versionAt(app, id, at)).toMatchObject({ text });
+      return { id, at };
+    };
+    const original = await addVersion(local, "本机旧版");
+    await addVersion(remote, "对方旧版");
     for (const [app, n] of [[local, 1], [remote, 2]] as const) {
       await run(app.db, "insert into model_sends(day,site,task,provider,model,outcome,sends,tokens_in,tokens_out) values('2026-12-19','oneoff','embed','demo','small','ok',?,0,0)", n);
       await run(app.db, "insert into injection_renders values('2026-12-19','work.summary','turn',?,20,0,1)", n);
@@ -147,6 +159,14 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
         values(?,'ingest-precheck','global','','{"locked":["mine"]}','reverted','user','owner','锁题','2026-12-19',null),
               (?,'ingest-precheck','global','','{"locked":["facts"]}','active','user','owner','改锁题','2026-12-20',?)`,
         `old-${n}`, `current-${n}`, `old-${n}`);
+    }
+    if (!strip) {
+      const own = await snapshot(remote, { parts: ["files"], own: true });
+      const opened = await App.open(own.dbDir);
+      try {
+        expect(await all(opened.db, "select sends from model_sends")).toEqual([]);
+        expect(await all(opened.db, "select id from decision_plan_layers order by id")).toEqual([{ id: "current-2" }, { id: "old-2" }]);
+      } finally { opened.db.close(); cleanupFetched(own); }
     }
     const copy = await snapshot(remote, { parts: ["files"], strip });
     local.db.close();
@@ -157,11 +177,19 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
         expect(await all(opened.db, "select sends from model_sends")).toEqual([]);
         expect(await all(opened.db, "select blocks from injection_renders")).toEqual([]);
         expect(await all(opened.db, "select id from decision_plan_layers")).toEqual([]);
+        expect((await versionUsage(opened)).count).toBe(0);
+        if (!strip) await addVersion(opened, "旧设备带来的记录");
       }
       finally { opened.db.close(); }
-      await overwriteLocal(local.home, copy);
+      const backup = await overwriteLocal(local.home, copy);
+      if (!strip) {
+        const before = await App.open(backup);
+        try { expect(await versionAt(before, original.id, original.at)).toMatchObject({ text: "本机旧版" }); }
+        finally { before.db.close(); }
+      }
       const restored = await App.open(local.home);
       try {
+        expect((await versionUsage(restored)).count).toBe(0);
         expect(await all(restored.db, "select sends from model_sends")).toEqual([{ sends: 1 }]);
         expect(await all(restored.db, "select blocks from injection_renders")).toEqual([{ blocks: 1 }]);
         expect(await all(restored.db, "select id,replaces from decision_plan_layers order by id")).toEqual([
@@ -252,6 +280,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
         expect(await one(restored.db, `select count(*) n from ${table}`)).toEqual({ n: 0 });
       }
       expect(await one(restored.db, "select title from items where id=?", item.id)).toEqual({ title: "外部条目" });
+      expect(await sqliteOne(restored.db, "pragma integrity_check")).toEqual({ integrity_check: "ok" });
     } finally {
       restored.db.close();
       cleanupFetched(copy);

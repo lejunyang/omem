@@ -1,9 +1,12 @@
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS, expandTools } from "../../src/agents/tool-help.ts";
 import { callTool, contextToolNames, toolList, type ToolContext } from "../../src/agents/tools.ts";
 import { modulesText, setModule } from "../../src/app/cli-modules.ts";
 import { moduleList } from "../../src/app/module-list.ts";
-import { loadConfig } from "../../src/core/config.ts";
+import { loadConfig, readConfigDocument } from "../../src/core/config.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { OWNER } from "../../src/core/users.ts";
 import { disabledModuleIds, enabledModules, modules, orderModules, resolveDisabled, syncModules } from "../../src/kernel/modules/host.ts";
@@ -64,6 +67,32 @@ describe("内置模块的清单和依赖", () => {
 });
 
 describe("omem modules 命令", () => {
+  it("只读写设置文件，保留其他模块和未知字段，不创建本机的库", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-module-settings-"));
+    const current = { modules: { disabled: ["old"], extra: true }, example: 1 };
+    writeFileSync(join(home, "config.json"), JSON.stringify(current));
+    expect(modulesText({ home })).toContain("old");
+    await setModule({ home }, "uidesign", false);
+    expect(readConfigDocument(home)).toEqual({ ...current, modules: { disabled: ["old", "uidesign"], extra: true } });
+    expect(readdirSync(home)).toEqual(["config.json"]);
+  });
+
+  it("只列出这次被连带关闭的模块，打开时指出仍未开启的依赖", async () => {
+    const app = { home: mkdtempSync(join(tmpdir(), "omem-module-settings-")) };
+    expect(await setModule(app, "coding", false)).toContain("uidesign");
+    expect(await setModule(app, "mocks", false)).not.toContain("uidesign");
+    const same = await setModule(app, "uidesign", true);
+    expect(same).toContain("coding");
+    expect(same).toContain("没有改动");
+    await setModule(app, "uidesign", false);
+    const changed = await setModule(app, "uidesign", true);
+    expect(changed).toContain("coding");
+    expect(changed).not.toContain("已打开");
+    expect(loadConfig(app.home).modules.disabled).toEqual(["coding", "mocks"]);
+    await setModule(app, "coding", true);
+    expect(modulesText(app)).toContain("uidesign\t界面设计\t开着");
+  });
+
   it("列出模块和状态；关掉、打开写进设置文件，重复操作不改，不认识的 id 报错", async () => {
     const app = await testApp();
     expect(modulesText(app)).toContain("uidesign\t界面设计\t开着");

@@ -162,7 +162,7 @@ export async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: Sn
 async function scenePageCheck(app: App, p: UiProto, scene: string, probe: Probe, probeId: string, spec: Spec, runId: string): Promise<NonNullable<ProtoScene["page"]>> {
   const r = checkProbe(probe, spec);
   const target = `proto:${p.id}#scene=${scene}`;
-  const findings = await carryStatus(app, target, "page", r.findings);
+  const findings = await carryStatus(app, p.repoSpaceId, target, "page", r.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(r.more).reduce((n, x) => n + x, 0);
   const c = await recordCheck(app, {

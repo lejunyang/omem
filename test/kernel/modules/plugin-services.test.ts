@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { findAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken, toolList } from "../../../src/agents/tools.ts";
 import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
-import { serviceStatus, stopPluginServices } from "../../../src/kernel/modules/plugins/services/services.ts";
+import { ensureService, serviceStatus, stopPluginServices } from "../../../src/kernel/modules/plugins/services/services.ts";
 import { trustState } from "../../../src/kernel/modules/plugins/trust.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
@@ -80,7 +80,14 @@ describe("plugins with code: trust, services, streams", () => {
       const agent = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", plugin: "probe" })))!;
       expect((await callTool(agent, "probe_click", { x: 3 })).text).toMatch(/需要本人批准/);
 
-      // The tool reaches its service, which omem starts on first use.
+      // 停用发生在端口分配完成之前，两位调用者都不能拿到旧服务。下一次请求可以正常启动。
+      const request = () => ensureService(app, { id: "probe", dir }, p.manifest.services[0]);
+      const pending = [request(), request()];
+      stopPluginServices("probe");
+      const starts = await Promise.allSettled([...pending, request()]);
+      expect(starts.map(r => r.status)).toEqual(["rejected", "rejected", "fulfilled"]);
+
+      // The tool reaches the newly started service.
       expect((await callTool(agent, "probe_ping", {})).text).toBe("200 pong");
       expect(serviceStatus("probe", p.manifest.services)[0]).toMatchObject({ running: true });
 

@@ -58,7 +58,12 @@ const others = computed(() => (users.value ?? []).filter((u) => u.status !== "pe
 const label = (id: string) => providers.value.find((p) => p.id === id)?.label ?? id;
 // Login choices: platforms that say who someone is, once set up (or already chosen); the rest are under 平台应用.
 const logins = computed(() => providers.value.filter((p) => p.identity && (p.id === "lark" || !p.unavailable || auth.value?.providers.includes(p.id) || auth.value?.primary === p.id)));
-const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "personal").map((s) => ({ value: s.id, label: s.name })));
+const managesSpace = (id: string) => state.me?.manages === null || !!state.me?.manages?.includes(id);
+const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "personal" && managesSpace(s.id)).map((s) => ({ value: s.id, label: s.name })));
+function editableMembership(u: User, s: User["spaces"][number]) {
+  const kind = s.kind ?? state.spaces.find(space => space.id === s.space)?.kind;
+  return (u.canEditMemberships ?? isOwner.value) && !!kind && kind !== "personal" && managesSpace(s.space);
+}
 const globalRoles = computed(() => (roles.value?.roles ?? []).filter((r) => r.scope === "global" && r.id !== "owner"));
 const spaceRoles = computed(() => (roles.value?.roles ?? []).filter((r) => r.scope === "space"));
 const roleName = (id: string) => (id === "owner" && "主人") || roles.value?.roles.find((r) => r.id === (id === "owner" ? "manager" : id))?.name || id;
@@ -369,7 +374,7 @@ onMounted(() => load().catch(fail));
             </div>
             <div class="p-line small">
               <span class="p-k">邮箱</span>
-              <button v-if="u.role !== 'owner'" class="link-btn" :title="`改 ${u.name} 的邮箱`" @click="editEmail(u)">{{ u.email || "没有邮箱，点这里填" }}</button>
+              <button v-if="isOwner && u.role !== 'owner'" class="link-btn" :title="`改 ${u.name} 的邮箱`" @click="editEmail(u)">{{ u.email || "没有邮箱，点这里填" }}</button>
               <span v-else>{{ u.email || "—" }}</span>
             </div>
             <div v-if="u.role !== 'owner' && catalog && !u.disabledAt" class="p-line small">
@@ -395,11 +400,13 @@ onMounted(() => load().catch(fail));
               <span class="chips">
                 <span v-for="s in u.spaces" :key="s.space" class="space-chip">
                   <span class="ellipsis">{{ s.name }}</span>
-                  <span v-if="s.space.startsWith('personal')" class="muted">{{ roleName(s.role) }}</span>
-                  <UiSelect v-else variant="inline" :model-value="s.role === 'owner' ? 'manager' : s.role" :aria-label="`${s.name}里的角色`" :options="spaceRoles.map((r) => ({ value: r.id, label: r.name }))" @change="(v) => setSpace(u, s.space, v)" />
-                  <button v-if="!s.space.startsWith('personal')" class="x" :aria-label="`移出 ${s.name}`" title="移出这个空间" @click="setSpace(u, s.space, null)">×</button>
+                  <template v-if="editableMembership(u, s)">
+                    <UiSelect variant="inline" :model-value="s.role === 'owner' ? 'manager' : s.role" :aria-label="`${s.name}里的角色`" :options="spaceRoles.map((r) => ({ value: r.id, label: r.name }))" @change="(v) => setSpace(u, s.space, v)" />
+                    <button class="x" :aria-label="`移出 ${s.name}`" title="移出这个空间" @click="setSpace(u, s.space, null)">×</button>
+                  </template>
+                  <span v-else class="muted">{{ roleName(s.role) }}</span>
                 </span>
-                <span class="space-chip add">
+                <span v-if="(u.canEditMemberships ?? isOwner) && spaceOptions.length" class="space-chip add">
                   <UiSelect variant="inline" :model-value="adding[u.id] ?? ''" placeholder="＋ 加入空间" aria-label="加入空间" :options="spaceOptions.filter((o) => !u.spaces.some((s) => s.space === o.value))" @change="(v) => (adding[u.id] = v)" />
                   <UiSelect v-if="adding[u.id]" variant="inline" :model-value="''" placeholder="选角色" aria-label="空间角色" :options="spaceRoles.map((r) => ({ value: r.id, label: r.name }))" @change="(v) => setSpace(u, adding[u.id], v)" />
                 </span>

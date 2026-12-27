@@ -12,12 +12,13 @@ import { MaterialHeld } from "../../../kernel/identity/capture/screen.ts";
 import { hear } from "./personal/screen.ts";
 import { one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
-import { persistChatMessages, timeMs, type LarkMessage } from "./messages/lark-messages.ts";
+import { persistChatMessages, type LarkMessage } from "./messages/lark-messages.ts";
 import { dispatchLarkMessages } from "./messages/dispatch.ts";
 import { larkPrivateChat } from "./messages/lark-send.ts";
 import { chatListened, contextsOfChat } from "../../../loops/intake/listen.ts";
 import { docCaptureOf } from "./docs/lark-doc-filter.ts";
-import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } from "./lark-personal.ts";
+import { captureCalendar, captureMinutes, captureRecentDocs } from "./lark-personal.ts";
+import { advanceCursor, fetchMessages, newer, type MessageCursor } from "./personal/messages.ts";
 import { larkConfig } from "./module/config.ts";
 import { chatCapture, involves, kindSeen, listLarkChats, wantsIngest, type LarkChat } from "./personal/chats.ts";
 import { tellPolicyChange } from "./personal/policy-notice.ts";
@@ -38,18 +39,16 @@ const CHATS = 30;
 const LOOKBACK_MS = 3 * 86400_000;
 
 /** `topics`: the topics they took part in; new replies there count as theirs. */
-type Cursor = { lastTime: number; lastIds: string[]; topics?: string[] };
+type Cursor = MessageCursor & { topics?: string[] };
 const TOPICS = 200;
 const cursorKey = (userId: string, chatId: string) => `lark_member_cursor:${userId}:${chatId}`;
 async function cursor(app: App, userId: string, chatId: string): Promise<Cursor | null> {
   return json<Cursor | null>((await one<{ value: string }>(app.db, "select value from kv where key = ?", cursorKey(userId, chatId)))?.value, null);
 }
 async function saveCursor(app: App, userId: string, chatId: string, messages: LarkMessage[], prev: Cursor | null, topics: Set<string>) {
-  const last = messages.length ? Math.max(...messages.map((m) => timeMs(m.create_time))) : (prev?.lastTime ?? Date.now());
-  const value: Cursor = { lastTime: last, lastIds: messages.filter((m) => timeMs(m.create_time) === last).map((m) => m.message_id), topics: [...topics].slice(-TOPICS) };
+  const value: Cursor = { ...advanceCursor(messages, prev), topics: [...topics].slice(-TOPICS) };
   await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", cursorKey(userId, chatId), JSON.stringify(value));
 }
-const newer = (messages: LarkMessage[], c: Cursor | null) => (c ? messages.filter((m) => timeMs(m.create_time) > c.lastTime || (timeMs(m.create_time) === c.lastTime && !c.lastIds.includes(m.message_id))) : messages);
 
 /** One person's pass; returns how many messages were kept. */
 export async function captureForMember(app: App, userId: string) {

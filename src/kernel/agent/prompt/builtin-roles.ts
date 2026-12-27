@@ -11,6 +11,7 @@ import { roleNames, type RoleName } from "../../../core/config.ts";
 import { commitLibrary, fileHistory, git } from "../../../core/git.ts";
 import { expandTools, ROLE_TOOLS, TOOL_GROUPS, unknownGroups } from "../../../agents/tool-help.ts";
 import { HttpError } from "../../../core/util.ts";
+import { checkEditedInstructions } from "./instruction-sections.ts";
 
 /**
  * Built-in roles from module directories as profiles the owner can tune.
@@ -61,9 +62,11 @@ export function roleSourceText(name: string) {
   return readFileSync(roleFile(check(name)), "utf8").replace(/\r\n/g, "\n");
 }
 
+const sourceMeta = (name: string) => parseRoleText(roleSourceText(name)).meta;
+
 /** Only roles explicitly declared as standalone workers may be dispatched through run_agent. */
 export function delegatableRole(name: string): name is RoleName {
-  return isBuiltinRole(name) && parseRoleText(roleSourceText(name)).meta.delegate === true;
+  return isBuiltinRole(name) && sourceMeta(name).delegate === true;
 }
 export function roleOverrideText(app: App, name: string): string | null {
   const f = join(dir(app), `${check(name)}.md`);
@@ -144,8 +147,18 @@ export function roleState(app: App, name: string): RoleState {
   return { name, description: describe(own ?? source), customized: own !== null, overlay: roleOverlay(app, name), sourceChanged: own !== null && base !== null && hash(base) !== hash(source) };
 }
 
+const activeRoles = () => roleNames.filter((n) => moduleRoleFile(n) || existsSync(roleFile(n)));
+
 export function listRoleStates(app: App) {
-  return roleNames.filter((n) => moduleRoleFile(n) || existsSync(roleFile(n))).map((n) => roleState(app, n));
+  return activeRoles().map((n) => roleState(app, n));
+}
+
+/** Discovery needs no private overlays or merge bases. A local copy only supplies the description. */
+export function listRoleSummaries(app: App) {
+  return activeRoles().map(name => {
+    const source = sourceMeta(name), own = roleOverrideText(app, name);
+    return { name, description: own === null ? source.description : describe(own), customized: own !== null, delegate: source.delegate === true };
+  });
 }
 
 /** Parse and check a role file; the tools must exist and the body must not be empty. */
@@ -172,7 +185,7 @@ export function customizeRole(app: App, name: string, actor: "user" | "agent" = 
 
 export function saveRoleOverride(app: App, name: string, text: string, actor: "user" | "agent" = "user") {
   check(name);
-  parseRoleText(text);
+  checkEditedInstructions(parseRoleText(text).body);
   if (roleOverrideText(app, name) === null) customizeRole(app, name, actor);
   writeFileSync(join(dir(app), `${name}.md`), text.endsWith("\n") ? text : `${text}\n`);
   commitLibrary(app.libraryDir, `${actor}: edit built-in role ${name}`);
@@ -294,7 +307,7 @@ export function mergeRole(app: App, name: string): MergeResult {
     if (!r.stdout.trim()) throw new HttpError(500, `合并失败：${r.stderr.trim()}`);
     const text = `${head}${r.stdout}`;
     if (conflicts) return { state: roleState(app, name), conflicts, text };
-    parseRoleText(text);
+    checkEditedInstructions(parseRoleText(text).body);
     writeFileSync(join(dir(app), `${name}.md`), text);
     writeFileSync(join(baseDir(app), `${name}.md`), source);
     commitLibrary(app.libraryDir, `omem: merge source changes into built-in role ${name}`);
@@ -362,7 +375,7 @@ export function followRoleSource(app: App, name: string, actor: "user" | "agent"
 /** Save an agent's resolution of a conflicted merge: the new source becomes the base. */
 export function resolveRoleMerge(app: App, name: string, text: string, actor: "user" | "agent" = "agent") {
   if (/^<{7} |^>{7} /m.test(text)) throw new HttpError(400, "合并结果里还有冲突标记");
-  parseRoleText(text);
+  checkEditedInstructions(parseRoleText(text).body);
   writeFileSync(join(dir(app), `${check(name)}.md`), text.endsWith("\n") ? text : `${text}\n`);
   writeFileSync(join(baseDir(app), `${name}.md`), roleSourceText(name));
   commitLibrary(app.libraryDir, `${actor}: merge source changes into built-in role ${name}`);

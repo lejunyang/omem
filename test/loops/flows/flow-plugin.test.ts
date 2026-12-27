@@ -250,7 +250,8 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", async mode 
     expect((await flowView(app,item)).stages[1]).toMatchObject({state:"done",by:id});
   });
   it("期限到后取消，插件失败也停在当前阶段", async () => {
-    const item = await begin([job()]);
+    // Accepted fractional minutes may be a fractional number of milliseconds.
+    const item = await begin([{ ...job(), budget: { minutes: 0.07501 } }]);
     await expect(tick(item)).rejects.toThrow("下一次检查");
     await run(app.db,"update item_stages set entered_at='2000-01-01' where item_id=?",item);
     await expect(tick(item)).rejects.toThrow("时限");

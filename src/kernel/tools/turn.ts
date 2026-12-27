@@ -8,6 +8,7 @@ import { writeSpace, space, runThread } from "./scope.ts";
 import { relatedIds, findSpace, spaceFamily } from "../../core/spaces.ts";
 import { one } from "../../core/db.ts";
 import { can } from "../identity/permissions.ts";
+import { readersFor } from "../identity/run-subjects.ts";
 import { getRun } from "../agent/runs/read.ts";
 import { conversationUserMessages } from "../identity/context-ownership.ts";
 import { checkOwnersChats } from "./channel-points.ts";
@@ -38,7 +39,7 @@ export function checkProfile(ctx: ToolContext, name: string) {
  */
 export function readerOf(ctx: ToolContext) {
   const user = ctx.userId;
-  if (!user || user === OWNER || ctx.view || ctx.role === "guest") return null;
+  if (!user || user === OWNER || ctx.view || ctx.role === "guest" || readersFor(ctx).length > 1) return null;
   return !ctx.spaces || ctx.spaces.includes(personalSpaceId(user)) ? user : null;
 }
 

@@ -1,3 +1,4 @@
+import { CORE_TOOLS } from "../../../src/agents/tool-help.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -185,7 +186,9 @@ describe("界面插槽的显示与取数", () => {
   });
   it("插件停用、撤销信任时插槽消失，重新启用并信任后回来", async () => {
     const i = await item();
+    expect(CORE_TOOLS.has("slotprobe_today")).toBe(true);
     await setPluginEnabled(app, "slotprobe", false);
+    expect(CORE_TOOLS.has("slotprobe_today")).toBe(false);
     expect(await slotsAt(app, "owner", { at: "item.panel", item: i.id })).toEqual([]);
     expect(await slotsAt(app, "owner", { at: "today" })).toEqual([]);
     await expect(loadSlot(app, "owner", { at: "today", plugin: "slotprobe", block: "today" })).rejects.toMatchObject({ status: 404 });

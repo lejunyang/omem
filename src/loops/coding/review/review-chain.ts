@@ -13,7 +13,7 @@ import { queueNextCodeRound, maxCodeRounds, saveCodeChain, setChainAwaitingUser 
 import { isOthersReview, worktreesOf, type CodeInput } from "../code.ts";
 import type { RoundReview } from "../code-steer.ts";
 import {
-  blocksAt, namedReviewAI, recordReview, reviewChecks, reviewFor, roundFindings, stopReason, suggestionOf, SEVERITY_LABEL, STOP_LABEL,
+  blocksAt, namedReviewAI, recordReview, requireReplaceableReviews, reviewChecks, reviewFor, roundFindings, stopReason, suggestionOf, SEVERITY_LABEL, STOP_LABEL,
   type LeadResult, type ReviewPlan, type Severity, type StopReason, checkLabel, lookBase, independenceWarnings,
 } from "./review.ts";
 import { runRole, type Actor } from "../../../kernel/agent/run/runner.ts";
@@ -25,7 +25,7 @@ import { replyOf } from "../../../kernel/agent/types.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 import { reviewSessions, sessionBrief, sessionExecution, sessionName, sessionTools, type ReviewSession } from "./sessions.ts";
 import { type Out, type RoundContext, chainOf, roundOf, reviewContext, splitChangePoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
-import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate, guardDoneAnswer, guardReviewAnswer } from "./decisions.ts";
+import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, guardRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate, guardDoneAnswer, guardReviewAnswer } from "./decisions.ts";
 
 export { type RoundContext, codeRunOf, reviewContext, splitChangePoints, requestSplit, currentPoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
 export { REVIEW_RETRY_DELAY_MS, setReviewRetryDelayForTests, conclusionText, reviewDigest, type ReviewConclusion, askDone, askConfirm } from "./decisions.ts";
@@ -42,20 +42,30 @@ export { peerReviewTask, acceptPeerSubmission, peerSubmitted } from "./external.
 
 /** `only`: run just these checks again (the owner's retry of the ones that failed); the others keep this round's results. */
 export async function reviewRound(app: App, codeRunId: string, rc: RoundContext, opts: { note?: string; task?: TaskReviewOptions; only?: string[] } = {}): Promise<{ verdict: string; continuedRunId?: string; lead?: LeadResult }> {
-  const { run, input, out, plan, round, branchReview, root, worktrees, results, multi, workspace, spaces, indexed, infos, label, reviewTask } = await reviewContext(app, codeRunId, opts.note, { since: opts.task?.since });
+  const { run, input, out, plan, round, branchReview, root, worktrees, results, multi, workspace, spaces, indexed, infos, label, reviewTask } = await reviewContext(app, codeRunId, opts.note ?? rc.note, { since: opts.task?.since });
   if (!plan) throw new HttpError(409, "这次交办还没有评审计划");
   // An outside Agent on a paired device already submitted every check (and the split, if it made one).
   const peer = input.peerReviewer;
   const reviewHeads = reviewHeadsOf(worktrees);
   const resume = sameReviewHeads(run.output.reviewHeads, reviewHeads);
-  await setRunOutput(app, run.id, { reviewStage: "checks", reviewHeads });
-  if (!resume) await setRunOutput(app, run.id, { reviewLeadDraft: null, reviewLead: null });
-  // A retry of some checks keeps what the others concluded this round (a check without a usable result runs anyway).
-  const kept = new Map(!peer && (resume || opts.only && !opts.task && !run.output.reviewHeads) ? await seqFlatMap(plan.checks, async (name) => {
+  const previous = run.output.reviewRetry as { runId: string; ids: string[]; splitAt?: string | null } | undefined;
+  const newRetry = previous?.runId !== rc.runId && !!(rc.retryAll || opts.only?.length);
+  const redoAll = (!resume && !!run.output.reviewHeads) || (newRetry && !!rc.retryAll);
+  const splitResult = (run.output.changePoints ?? run.output.designSplit) as { round: number; at?: string } | undefined;
+  // Keep the old ids until replaced. If this retry itself is interrupted, only its new results count.
+  const rows = !peer && (resume || redoAll || newRetry) ? await seqFlatMap(plan.checks, async (name) => {
     const row = await reviewFor(app, run.id, round, name);
-    return !opts.only?.includes(name) && row && row.verdict !== "failed" ? [[name, row] as const] : [];
-  }) : []);
+    return row && row.verdict !== "failed" ? [row] : [];
+  }) : [];
+  const replaced = !peer && (redoAll || newRetry) ? {
+    runId: rc.runId, ids: rows.filter(r => redoAll || opts.only?.includes(r.check_name)).map(r => r.id),
+    ...(redoAll && splitResult && { splitAt: splitResult.at ?? null }),
+  } : previous;
+  const kept = new Map(rows.filter(r => !replaced?.ids.includes(r.id)).map(r => [r.check_name, r]));
   const toRun = plan.checks.filter((n) => !kept.has(n));
+  if (!peer && (redoAll || newRetry || replaced)) await requireReplaceableReviews(app, run.id, round, toRun);
+  await setRunOutput(app, run.id, { reviewStage: "checks", reviewHeads, ...(replaced && { reviewRetry: replaced }),
+    ...(!resume || toRun.length ? { reviewLeadDraft: null, reviewLead: null } : {}) });
   const sessions = reviewSessions(app, plan, run.input as CodeInput);
   const apart = !peer && sessions.length < plan.checks.length ? `，分 ${sessions.length} 个会话` : "";
   rc.event("status", { text: kept.size
@@ -68,7 +78,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     return false;
   });
   // The owner can leave the split out (“只做最简评审”): the change points stay as the last round had them.
-  const splitKept = resume && (run.output.changePoints as { round?: number } | undefined)?.round === round;
+  const splitKept = resume && splitResult?.round === round && replaced?.splitAt !== (splitResult.at ?? null);
   if (splitKept) rc.event("status", { text: "沿用这一轮已完成的需求拆分" });
   const noSplit = !!peer || splitKept || (run.input as { roundReview?: RoundReview }).roundReview?.split === false || (!!opts.task && !opts.task.split);
   const split = noSplit ? Promise.resolve(true) : splitOnce();
@@ -393,7 +403,7 @@ async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; 
 }
 
 registerAskHandler("review-plan", (app, ask, ctx) => onPlanAnswer(app, ask, ctx as { codeRunId: string }), guardReviewAnswer);
-registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }), guardReviewAnswer);
+registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }), guardRetryAnswer);
 registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), async (app, ask, ctx, by, answer) => {
   await guardReviewAnswer(app, ask, ctx, by);
   await guardDoneAnswer(app, ctx, answer);
@@ -402,7 +412,7 @@ registerAskHandler("review-escalation",(app, ask, ctx) => onEscalationAnswer(app
 
 // A confirmed plan reviews in a run of its own; the coding run it reviews keeps the results.
 export async function runCodeReview(ctx: RunContext) {
-  const { codeRunId, note, splitOnly, revise, only, execution } = ctx.run.input as { codeRunId: string; note?: string; splitOnly?: boolean; revise?: boolean; only?: string[]; execution?: Execution };
+  const { codeRunId, note, splitOnly, revise, only, retryAll, execution } = ctx.run.input as { codeRunId: string; note?: string; splitOnly?: boolean; revise?: boolean; only?: string[]; retryAll?: boolean; execution?: Execution };
   await requireCodeUser(ctx.app, await getRun(ctx.app, codeRunId), await runUser(ctx.app, ctx.run.id));
   if (splitOnly) {
     await splitChangePoints(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, revise, execution });
@@ -412,9 +422,10 @@ export async function runCodeReview(ctx: RunContext) {
   // The round failed only because its first review could not run: this review came through, so it is done again
   // (its result card can be confirmed: code-branch.ts confirms only finished rounds).
   const revived = async <T,>(out: T) => { await reviveReviewedRun(ctx.app, codeRunId); return out; };
+  const rc = { runId: ctx.run.id, signal: ctx.signal, event: ctx.event, retryAll, note };
   if (await isTaskWork(ctx.app, codeRunId)) {
     const { taskReview } = await import("../code-loop.ts");
-    return revived(await taskReview(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }));
+    return revived(await taskReview(ctx.app, codeRunId, rc));
   }
-  return revived(await reviewRound(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, only }));
+  return revived(await reviewRound(ctx.app, codeRunId, rc, { only }));
 }

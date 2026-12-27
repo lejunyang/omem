@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,6 +30,7 @@ const gitIn = (dir: string, ...args: string[]) => execFileSync("git", args, { cw
 const script = (steps: unknown[]) => `PROTO_SCRIPT:${Buffer.from(JSON.stringify(steps)).toString("base64")}`;
 
 const app = await testApp();
+const promptLog = join(app.home, "prototype-prompts.jsonl");
 let server: Awaited<ReturnType<typeof startServer>>;
 let wsDir = "";
 const node = process.execPath;
@@ -37,7 +38,7 @@ const node = process.execPath;
 beforeAll(async () => {
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
-    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign-proto" } })];
+    args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign-proto", FAKE_PROMPT_LOG: promptLog } })];
   app.config.notify.quietStart = 0;
   app.config.notify.quietEnd = 0;
   app.config.preview = { ...app.config.preview, port: await freePort() };
@@ -97,6 +98,7 @@ describe("独立页面", () => {
       { remove: "protos/other/index.html" },
       { write: "protos/{proto}/index.html", text: page },
       { call: "uidesign_proto_snapshot", args: { note: "会员成长分列表：有数据和空两个状态，数据写死", scenes } },
+      { call: "uidesign_proto_handoff", args: { done: "会员成长分列表和空态" } },
     ]);
     // No repoProto on the workspace: a standalone page does not need one.
     const { proto, runId } = await startProto(app, { userId: "owner", repoSpace: "shop", title: "会员成长分列表", brief: `一个新页面，列出会员的成长分记录。${steps}`, conversationId: conv.id, carrier: "page" });
@@ -109,7 +111,9 @@ describe("独立页面", () => {
     expect(said.results[0].text).toContain(`protos/${proto.id}/**`);
     expect(said.results[1].isError, said.results[1].text).toBe(false);
     const p = await getProto(app, proto.id);
-    expect(p).toMatchObject({ status: "review", version: 1 });
+    expect(said.results[2]).toMatchObject({ isError: false });
+    expect(p).toMatchObject({ status: "review", version: 1, handoff: { version: 1, done: "会员成长分列表和空态" } });
+    expect(readFileSync(promptLog, "utf8")).toContain("最后一版存下后、确认前");
     const [v1] = await protoVersions(app, proto.id);
     expect(v1.files).toEqual([`protos/${proto.id}/index.html`]);
     expect(v1.checks.scenes).toMatchObject({ total: 2, opened: 2, failed: 0 });

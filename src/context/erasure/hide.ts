@@ -152,12 +152,15 @@ async function hideSource(app: App, hold: Hold, s: Source): Promise<string[]> {
   await hold.remove("kv", "key >= 'ingest_read:' and key < 'ingest_read;' and key like ?", `%:${s.id}`);
   return texts;
 }
-/** What it said before it was changed (sources/versions.ts), and the files of those texts nothing else has. */
+/** Earlier texts (sources/versions.ts). Each deletion can be undone independently of other copies. */
 async function hideVersions(app: App, hold: Hold, id: string) {
   const hashes = await all<{ hash: string }>(app.db, "select distinct hash from source_versions where source_id = ?", id);
   if (!hashes.length) return;
   await hold.remove("source_versions", "source_id = ?", id);
-  for (const { hash } of hashes) if (!await one(app.db, "select 1 from source_versions where hash = ? limit 1", hash)) await hold.file(versionFile(hash));
+  for (const { hash } of hashes) {
+    const shared = !!await one(app.db, "select 1 from source_versions where hash = ? limit 1", hash);
+    await hold.file(versionFile(hash), shared);
+  }
 }
 const keys = async (app: App, table: string, key: string, where: string, ...params: string[]): Promise<Key[]> => (await all<{ k: string | number }>(app.db, `select ${key} k from ${table} where ${where}`, ...params)).map((r) => ({ [key]: r.k }));
 

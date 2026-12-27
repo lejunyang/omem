@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { saveConfig } from "../../core/config.ts";
+import { saveConfigSections } from "../../core/config.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "./notify.ts";
 import { OWNER } from "../../core/users.ts";
@@ -27,12 +27,15 @@ export function rungOf(app: App, tool: string): Rung {
 }
 
 export async function setRung(app: App, tool: string, rung: Rung) {
-  const a = app.config.approvals;
+  const current = rungOf(app, tool);
+  const a = { ...app.config.approvals };
   a.tools = a.tools.filter((t) => t !== tool);
   a.report = (a.report ?? []).filter((t) => t !== tool);
   if (rung === "ask") a.tools.push(tool);
   if (rung === "report") a.report.push(tool);
-  await saveConfig(app.config, app.home);
+  // Negative feedback and plugin defaults must still tighten policy immediately, even on a failed save.
+  if (rung === "ask" || (rung === "report" && current === "free")) app.config.approvals = a;
+  await saveConfigSections(app, { approvals: a });
 }
 
 /** How long a streak may reach back, and how long after asking the owner is left alone about a tool. */

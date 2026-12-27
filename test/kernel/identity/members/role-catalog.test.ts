@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { HTTPMethods } from "fastify";
 import { modules, setModulesForTests, syncModules } from "../../../../src/kernel/modules/host.ts";
 import { capabilityAccess, capabilityCatalog, declaredCapability, type Capability } from "../../../../src/kernel/identity/capabilities.ts";
-import { GLOBAL_PERMS, SPACE_PERMS, saveRole } from "../../../../src/kernel/identity/permissions.ts";
+import { can, GLOBAL_PERMS, SPACE_PERMS, saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { createApiToken, addMember, createUser } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { run } from "../../../../src/core/db.ts";
@@ -48,6 +48,34 @@ it("角色页所有可选项可以创建、修改和去重，未知项、错误�
   // A pre-existing role with an old no-op assist checkbox still round trips.
   await run(app.db, "update roles set permissions=? where id=?", JSON.stringify(["listen.own", "sample.all.view"]), "all-keys");
   expect((await request("PUT", url + "/all-keys", { name: "保留旧配置" })).json().permissions).toEqual(["listen.own", "sample.all.view"]);
+});
+
+it("新角色的名称简写重合时分开保存，原角色的成员保留原权限", async () => {
+  const url = "/api/access/roles";
+  const first = { name: "项目 A 查阅", scope: "space", permissions: ["space.read"] };
+  const second = { ...first, name: "项目 A 维护", permissions: ["space.read", "space.manage"] };
+  const original = (await request("POST", url, first)).json();
+  const space = "role-project";
+  const user = (await createUser(app, { id: "role-reader", name: "小林" })).id;
+  await createSpace(app, { id: space, name: "项目 A" });
+  await addMember(app, space, user, original.id);
+  const created = (await request("POST", url, second)).json();
+  expect(created).toMatchObject(second);
+  expect(created.id).not.toBe(original.id);
+  const roles = (await request("GET", url)).json().roles;
+  expect(roles).toContainEqual(original);
+  expect(roles).toContainEqual(created);
+  expect(await can(app, user, "space.manage", space)).toBe(false);
+});
+
+it("显式指定重复角色 ID 时拒绝新建，仍能按 ID 编辑", async () => {
+  const url = "/api/access/roles";
+  const role = { id: "project-role", name: "项目组", scope: "global", permissions: ["spaces.create"] };
+  expect((await request("POST", url, role)).statusCode).toBe(200);
+  expect((await request("POST", url, { ...role, permissions: [] })).statusCode).toBe(409);
+  const copy = await request("POST", url, { name: "Project Role", scope: "global", permissions: [] });
+  expect(copy.json().id).not.toBe(role.id);
+  expect((await request("PUT", url + "/" + role.id, { name: "技术组" })).json()).toMatchObject({ ...role, name: "技术组" });
 });
 
 it("权限清单与预设、空间旧权限、显式授予、只读空间和模块开关一致", async () => {

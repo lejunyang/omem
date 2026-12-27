@@ -1,6 +1,7 @@
 import { seqMap } from "../../../src/core/seq.ts";
 import { afterEach, expect, it } from "vitest";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { configPath } from "../../../src/core/config.ts";
 import { approvalStreak, reportDone, resetApprovalStreak, rungOf, setRung, suggestPromotion } from "../../../src/kernel/asks/approval-ladder.ts";
 import { answerAsk, createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { one, run } from "../../../src/core/db.ts";
@@ -40,6 +41,19 @@ it("keeps a tool on one rung at a time", async () => {
   expect([app.config.approvals.tools, app.config.approvals.report]).toEqual([["lark_write"], []]);
   await setRung(app, "lark_write", "free");
   expect(rungOf(app, "lark_write")).toBe("free");
+});
+
+it("保存失败不能放宽审批，要求先问仍立即生效", async () => {
+  const app = await setup();
+  const path = configPath(app.home);
+  writeFileSync(path, "{");
+  await expect(setRung(app, "lark_write", "report")).rejects.toMatchObject({ status: 409 });
+  expect(rungOf(app, "lark_write")).toBe("ask");
+  await expect(setRung(app, "lark_write", "free")).rejects.toMatchObject({ status: 409 });
+  expect(rungOf(app, "lark_write")).toBe("ask");
+  await expect(setRung(app, "example", "ask")).rejects.toMatchObject({ status: 409 });
+  expect(rungOf(app, "example")).toBe("ask");
+  expect(readFileSync(path, "utf8")).toBe("{");
 });
 
 it("counts approvals in a row back to the last refusal", async () => {

@@ -68,7 +68,9 @@ export class Tasks implements vscode.TreeDataProvider<TaskItem>, vscode.TextDocu
 
   async load() {
     const run = this.current.run;
-    this.data = run ? await this.api.get<TaskData>(`/api/runs/${run.id}/tasks`).catch(() => null) : null;
+    const data = run ? await this.api.get<TaskData>(`/api/runs/${run.id}/tasks`).catch(() => null) : null;
+    if (run !== this.current.run) return null;
+    this.data = data;
     await vscode.commands.executeCommand("setContext", "omem.taskMode", !!this.data?.taskMode);
     await vscode.commands.executeCommand("setContext", "omem.paused", !!this.data?.work?.paused);
     this.changed.fire();
@@ -184,6 +186,7 @@ export class Tasks implements vscode.TreeDataProvider<TaskItem>, vscode.TextDocu
 
   /** Patches omem gave (a task's, a design decision's, the whole work's) as a change to read: `run` is the work they are of. */
   async showPatches(title: string, runId: string, patches: Patch[], local = false) {
+    if (!this.current.run?.rounds.includes(runId)) return;
     const run = { id: runId };
     const files: ChangedFile[] = [];
     for (const p of patches) {

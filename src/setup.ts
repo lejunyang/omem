@@ -174,15 +174,22 @@ export function osdkReranker() {
   return path;
 }
 
+/** Keep the API settings and plugin threshold in case the previous provider is selected again. */
+export function localRerank(current: Config["rerank"], model: string, options: Partial<Pick<Config["rerank"], "threads" | "processes" | "keepLoaded">>) {
+  return { ...current, ...options, enabled: true, provider: "local", model };
+}
+
 async function setupRerankSection(config: Config) {
   const cur = config.rerank;
-  out(`\n当前：${cur.enabled ? `开启 · ${cur.model} · 前 ${cur.top} 条 · ${cur.threads || "全部"}线程` : "未开启"}`);
-  out("重排：检索先按全文和向量取候选，再用 bge-reranker-v2-m3 把问题和前几条逐条对读、重新排序；对话前带上的记忆也改由它判断相关不相关。");
-  out("T2Retrieval 上 nDCG@10 提高 3～5 点（docs/v2/evaluation.md）；代价是每次检索多花 CPU：前 20 条、每条 512 token 在 24 核笔记本上约 5 秒（截到 256 token 约 2.4 秒）。用在记忆上要先开启向量检索。");
+  const source = cur.provider === "local" ? `本机 · ${cur.model} · ${cur.threads ? `${cur.threads} 线程` : "自动分配线程"}`
+    : cur.provider === "api" ? `云端接口 · ${cur.api?.model ?? "未指定模型"}` : cur.provider;
+  out(`\n当前重排：${cur.enabled ? `${source} · 前 ${cur.top} 条` : "未开启"}`);
+  out("开启本机重排后，bge-reranker-v2-m3 会按问题重新排列检索结果。对话前带上的记忆是否重排，在网页的“检索与记忆”里单独设置。");
+  out("重排会多用 CPU。前 20 条、每条 512 token 在 24 核笔记本上约 5 秒，截到 256 token 约 2.4 秒。");
   const choice = await select({
     message: "重排",
     choices: [
-      { value: "on", name: `开启（bge-reranker-v2-m3 · ${RERANKER.size}）`, description: "本地运行，材料不出本机" },
+      { value: "on", name: `开启本机重排（bge-reranker-v2-m3 · ${RERANKER.size}）`, description: "改用本机模型给检索结果排序" },
       { value: "off", name: "关闭", description: "保持全文 + 向量融合的顺序" },
       { value: "keep", name: "保持不变" },
     ],
@@ -211,8 +218,8 @@ async function setupRerankSection(config: Config) {
   const threads = await number({ message: `重排用几个线程（本机 ${cores} 核；0 = 按进程数平分，每个最多 16。和别的任务抢 CPU 时调小）`, default: cur.threads, min: 0, max: 256 });
   const processes = await number({ message: "开几个重排进程（同时来几次检索就用得上几个；每个约占 1.8 GB 内存）", default: cur.processes, min: 1, max: 8 });
   const keepLoaded = await confirm({ message: "服务启动时就装好模型并一直留在内存里？（不留的话闲置 5 分钟释放，下次用要重新装，约 3 秒）", default: cur.keepLoaded });
-  config.rerank = { ...cur, enabled: true, model, threads: threads ?? cur.threads, processes: processes ?? cur.processes, keepLoaded };
-  out(`  已开启：${model}。改动在下一次检索时生效，不用重启服务；其余参数在网页 设置 → 检索与记忆。`);
+  config.rerank = localRerank(cur, model, { threads: threads ?? cur.threads, processes: processes ?? cur.processes, keepLoaded });
+  out(`  已选择本机重排（${model}）。正在运行的服务请在向导结束时重启。`);
   return true;
 }
 
@@ -447,7 +454,7 @@ export async function setupInteractive(app: App) {
   const sections = await checkbox({
     message: "要设置哪些部分（空格选择，回车确认）",
     choices: [
-      { value: "database", name: "数据库：SQLite / PostgreSQL" },
+      { value: "database", name: "数据库：SQLite / PostgreSQL / MySQL" },
       { value: "agents", name: "Agent 后端与模型", checked: !config.agents.default },
       { value: "embeddings", name: "向量检索模型", checked: config.embeddings.provider === "none" },
       { value: "rerank", name: "重排模型（可选）" },

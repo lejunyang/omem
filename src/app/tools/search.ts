@@ -6,12 +6,17 @@ import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.t
 import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
-import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../kernel/identity/visibility.ts";
-import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
+import { matchLines, needsLower, type ScanLinesResult } from "../../context/search/scan-lines.ts";
+import { readersFor } from "../../kernel/identity/run-subjects.ts";
+import { hitFilter } from "../../kernel/identity/visibility.ts";
+import {
+  hiddenPrivateFor, hiddenSourceIdsFor, privateFilterFor, readableSourceIdsFor, requireReadableFor,
+  sourceReadableFor, spacesWithCapabilityFor, visibleHitsFor,
+} from "../../kernel/identity/visibility/readers.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import {
   cached, filterHits, visibleMemories, sourceRows, sourceHidden, TIME_CUT_KINDS, visibleLines, memoryWhere,
-  asOfContent,
+  asOfContent, RETRACTION_NOTE,
 } from "../../loops/improve/replay-view.ts";
 import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
@@ -22,6 +27,7 @@ import { terms } from "../../context/search/tokenize.ts";
 import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
 import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
+import { inlinePrefix } from "../../context/sources/links/inline.ts";
 import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, LEVELS } from "../../context/sources/intake/attention.ts";
 import { levelSql } from "../../context/sources/intake/level-sql.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
@@ -31,7 +37,7 @@ import { conversationOfRun } from "../../kernel/asks/asks.ts";
 import { one, all } from "../../core/db.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
 import {
-  asCitedText, studyIdLabel, larkMessageSource, resolveSource, evidencePath, renderMessageSource,
+  asCitedText, studyIdLabel, larkMessageSource, resolveSource, evidencePath, renderMessageSource, visibleRefs, visibleRefText, visibleRefBatch,
   renderMemorySource, noteRead, fmtLines, resolveEntryRef, renderEntrySource, requireOpenSource,
 } from "../../context/sources/tools/resolve.ts";
 import { andNot, sourceColumns } from "../../context/search/context-off.ts";
@@ -39,10 +45,15 @@ import { closedClassRules } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { entryResolver } from "../../context/sources/shared/access.ts";
 import { runVisibleFile } from "../../kernel/tools/files.ts";
-import { type Capability, spacesWithCapability } from "../../kernel/identity/capabilities.ts";
+import type { Capability } from "../../kernel/identity/capabilities.ts";
 import { catalogListing } from "../../context/sources/tools/catalog.ts";
 import { normalizeFolder } from "../../context/memory/folders.ts";
 import { getMemory, listMemories, memoryHistory } from "../../context/memory/store.ts";
+
+/** Check references before clipping. A permitted link that would be cut in two is left out too. */
+function clipped(text: string, limit: number, joint: boolean) {
+  return joint && text.length > limit ? inlinePrefix(text, limit - 1, true) + "…" : truncate(text, limit);
+}
 
 /** Which ref and commit the code hits come from, one line per code space (the baseline included). */
 async function codeVersionHead(ctx: ToolContext, hits: { type: string; sourceKind?: string; spaceId: string }[]) {
@@ -77,13 +88,17 @@ async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOpti
   // hits as the entry, checked through its space (sources/shared/access.ts). Not for a replay arm: its view knows sources by id.
   const entryOf = entries && !view ? entryResolver(ctx.app) : undefined;
   // Sources the person this run works for may not see (restricted, Feishu access) are left out (src/kernel/identity/visibility.ts).
-  const visible = await hitFilter(ctx.app, ctx.userId, entryOf);
-  if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible, conversationId: await conversationOfRun(ctx.app, ctx.runId), ...(entryOf ? { entries: true } : {}) }), entryOf);
+  const readers = readersFor(ctx);
+  // Joint reads check every type of hit together in search(), before the result limit.
+  const access = readers.length > 1 ? { readers } : { visible: await hitFilter(ctx.app, ctx.userId, entryOf) };
+  if (!view) return visibleHitsFor(ctx.app, readers, await search(ctx.app, query, { ...opts, ...access, userId: ctx.userId, conversationId: await conversationOfRun(ctx.app, ctx.runId), ...(entryOf ? { entries: true } : {}) }), entryOf);
   const limit = opts.limit ?? 20;
   // What later turns used (search/uses/uses.ts), and what was noted of a material since, is not known at the time replayed.
-  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, routes: { uses: false, findings: false }, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
-  const hits = await cached(view, ["search", query, wide, view.asOf ?? null], () => search(ctx.app, query, wide));
-  return (await visibleHits(ctx.app, ctx.userId, await filterHits(ctx.app, view, hits))).slice(0, limit);
+  const wide: SearchOptions = { ...opts, ...access, userId: ctx.userId, routes: { uses: false, findings: false }, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
+  // Permissions may change between delegated calls. Cached hits also carry copies and corrections.
+  const hits = readers.length > 1 ? await search(ctx.app, query, wide)
+    : await cached(view, ["search", query, wide, view.asOf ?? null], () => search(ctx.app, query, wide));
+  return (await visibleHitsFor(ctx.app, readers, await filterHits(ctx.app, view, hits))).slice(0, limit);
 }
 
 export function registerSourceSearchTools() {
@@ -154,10 +169,13 @@ export function registerSourceSearchTools() {
           await recordRecalls(ctx.app, found, { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
         } catch { /* accounting only */ }
       // A memory's citations as they read now (sources/cite-anchors.ts), as recall gives them; a replay arm reads them as they stood.
+      const checked = readersFor(ctx).length > 1 ? await visibleRefBatch(ctx, hits.map(h => h.snippet), []) : null;
       let marked = false;
       const snippetOf = async (h: (typeof hits)[number]) => {
-        if (h.type !== "memory" || ctx.view) return h.snippet;
-        const t = await citeTranslate(ctx.app, `mem:${h.id}`, h.snippet);
+        const snippet = checked?.text(h.snippet) ?? h.snippet;
+        if (h.type !== "memory" || ctx.view) return snippet;
+        // An inaccessible citation must not disclose that its target changed or was deleted.
+        const t = await citeTranslate(ctx.app, `mem:${h.id}`, snippet);
         marked ||= t.flagged && t.kept;
         return t.text;
       };
@@ -165,7 +183,7 @@ export function registerSourceSearchTools() {
       // Feishu access is not known yet, its title and the hint only.
       const entryOf = ctx.view ? null : entryResolver(ctx.app);
       const entryHit = async (h: (typeof hits)[number]) => !!entryOf && h.type === "chunk" && !!h.sourceId && !!await entryOf(h.sourceId);
-      return head + await codeVersionHead(ctx, hits) + (await seqMap(hits, async (h, i) => {
+      const text = head + await codeVersionHead(ctx, hits) + (await seqMap(hits, async (h, i) => {
           const where =
             h.type === "page"
               ? `页面 ${h.spaceId}/${h.path}「${h.title}」${h.section ? ` · ${h.section}` : ""}`
@@ -182,9 +200,10 @@ export function registerSourceSearchTools() {
           const twins = h.sameAs?.length ? `\n   （另有 ${h.sameAs.length} 份相同内容：${h.sameAs.slice(0, 5).map((s) => s.sourceId).join("、")}${h.sameAs.length > 5 ? "…" : ""}）` : "";
           const copies = h.elsewhere?.length ? `\n   （同一个聊天或文档另有 ${h.elsewhere.length} 处：${h.elsewhere.slice(0, 5).map((s) => `${s.sourceId}〔${s.spaceId}〕`).join("、")}）` : "";
           const later = h.later ? "（提问之后改过，只有最新版，可能泄题）" : "";
-          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${truncate(await snippetOf(h), 500).replace(/^/gm, "   ")}`;
+          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${clipped(await snippetOf(h), 500, !!checked).replace(/^/gm, "   ")}`;
         }))
         .join("\n\n") + (marked ? citedFooter("mem:<记忆 id>") : "");
+      return visibleRefText(ctx, text);
     },
   });
 
@@ -202,22 +221,34 @@ export function registerSourceSearchTools() {
     handler: async (ctx, a) => {
       // An id says itself where it is.
       if (a.space === "*") a = { ...a, space: undefined };
-      if (a.as_cited) return asCitedText(ctx, a.as_cited, a.source, a.from, a.to);
+      if (a.as_cited) return visibleRefText(ctx, await asCitedText(ctx, a.as_cited, a.source, a.from, a.to));
       const messageId = /^msg:(om_[\w-]+)$/.exec(a.source)?.[1];
       if (/^om_[\w-]+$/.test(a.source)) throw new HttpError(400, "这是飞书消息 id；source 填 msg:<消息 id> 读取采集到的原文。");
       if (/^(?:run:)?r[a-z0-9]{9}[0-9a-f]{10}$/.test(a.source)) throw new HttpError(400, "这是运行 id；用 read_run 的 run_id 参数读取。");
       const study = studyIdLabel(a.source);
       if (study) throw new HttpError(400, `这是研究的${study} id；用 read_ledger，item 填所属研究的事项 id。`);
       // An evaluation arm: a source that is gone or was rewritten since the question is read from the case's frozen copy.
-      const given = await ctx.view?.frozen?.read(ctx.app, a.source, a.from, a.to, (spaceId) => canRead(ctx, spaceId), ctx.view.cutFrozen ? ctx.view.asOf : undefined);
-      if (given) return given;
+      const readers = readersFor(ctx);
+      const given = await ctx.view?.frozen?.read(ctx.app, a.source, a.from, a.to, async spaceId => {
+        if (!await canRead(ctx, spaceId)) return false;
+        if (readers.length === 1) return true;
+        // A frozen copy cannot establish permission after the original has disappeared.
+        const id = a.source.replace(/^src:/, "").replace(/#.*$/, "");
+        if (id.startsWith("mem:")) return false;
+        const current = await getSource(ctx.app, id);
+        if (current.id !== id || !await canRead(ctx, current.spaceId)) return false;
+        if (sourceHidden(ctx.view, { captured_at: current.capturedAt, level: current.level?.level ?? null })) return false;
+        await requireOpenSource(ctx.app, id);
+        return sourceReadableFor(ctx.app, readers, id);
+      }, ctx.view.cutFrozen ? ctx.view.asOf : undefined);
+      if (given) return visibleRefText(ctx, given);
       // A share entry (sources/shared/): read through it, never through the original's space. Not in a replay arm, whose search leaves entries out.
       const entry = !ctx.view && !messageId ? await resolveEntryRef(ctx, a.source) : null;
       if (entry) {
         const start = a.from ?? 1;
         const text = await renderEntrySource(ctx, entry, start, Math.min(a.to ?? start + 399, start + 399));
         if (entry.state === "active" && !ctx.shadow) await recordSearchOpen(ctx.app, ctx.runId, `src:${entry.id}`);
-        return text;
+        return visibleRefText(ctx, text);
       }
       const location = messageId ? await larkMessageSource(ctx, messageId, a.space) : null;
       // A Feishu message's chat material, like any id resolveSource gives: not when its subclass is off.
@@ -232,7 +263,7 @@ export function registerSourceSearchTools() {
       // Read as one of their groups (auth/chat-readers.ts) when their spaces do not reach it: a chat from their first message on.
       const reader = readerOf(ctx);
       const asReader = reader && !id.startsWith("__") && !await canRead(ctx, (await getSource(ctx.app, id)).spaceId) ? await readerAccessNow(ctx.app, reader, id) : null;
-      if (!location && !id.startsWith("__") && !asReader) await requireReadable(ctx.app, ctx.userId, id);
+      if (!location && !id.startsWith("__") && !asReader) await requireReadableFor(ctx.app, readers, id);
       const from = a.from ?? location?.line ?? 1;
       const to = Math.min(a.to ?? (location && a.from === undefined ? location.line : from + 399), from + 399);
       const view = ctx.view;
@@ -257,7 +288,7 @@ export function registerSourceSearchTools() {
       }
       const r = await readSource(ctx.app, id, from, to);
       const s = r.source;
-      if (s.deletedAt) return `材料 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`;
+      if (s.deletedAt) return visibleRefText(ctx, `材料 ${s.id}（${s.uri}）已在 ${s.deletedAt} 移除，内容不可用。`);
       const range = { sourceId: s.id, from: r.lineStart, to: r.lineEnd };
       let chatText: string | undefined;
       if (asReader?.kind === "chat" && asReader.lines) {
@@ -282,7 +313,7 @@ export function registerSourceSearchTools() {
         if (!kept.length) return `材料 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行都晚于提问时间，这次不提供；更早的内容在前面的行。`;
         if (hidden) {
           const body = kept.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
-          return `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind}\n这一段有 ${hidden} 行晚于提问时间，没有显示。\n引用格式：[${s.uri}:${kept[0].n}-${kept[kept.length - 1].n}](src:${s.id}#L${kept[0].n}-L${kept[kept.length - 1].n})\n\n${body}`;
+          return visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind}\n这一段有 ${hidden} 行晚于提问时间，没有显示。\n引用格式：[${s.uri}:${kept[0].n}-${kept[kept.length - 1].n}](src:${s.id}#L${kept[0].n}-L${kept[kept.length - 1].n})\n\n${body}`);
         }
       } else if (view?.asOf && s.updatedAt > view.asOf) replayNote = `\n注意：这份材料在提问之后更新过（${localStamp(s.updatedAt, ctx.app.config.timezone)}），这里只有最新版，内容可能包含提问之后的信息。`;
       const more = r.lineEnd < (s.lines ?? 0) ? `\n……还有 ${(s.lines ?? 0) - r.lineEnd} 行，继续用 from=${r.lineEnd + 1}` : "";
@@ -292,13 +323,17 @@ export function registerSourceSearchTools() {
       const flagged = flagNote(await sourceFlags(ctx.app, s.id, r.lineStart, r.lineEnd)), warn = flagged && `\n${flagged}`;
       const lv = s.level ?? { level: s.attention ?? "normal", by: s.attentionBy, inherited: false };
       const level = lv.level !== "normal" ? ` · ${LEVEL_LABELS[lv.level as Level] ?? lv.level}${lv.by === "owner" ? "（本人设的）" : ""}${lv.inherited ? "（随所在目录）" : ""}` : "";
-      const notes = notesOn((await sourceNotes(ctx.app, s.id)).filter((n) => n.status !== "rejected"), r.lineStart, r.lineEnd);
+      let notes = notesOn((await sourceNotes(ctx.app, s.id)).filter((n) => n.status !== "rejected"), r.lineStart, r.lineEnd);
+      if (readers.length > 1 && notes.length) {
+        const refs = new Set(await visibleRefs(ctx, notes.flatMap(n => n.ref ?? [])));
+        notes = notes.map(n => n.ref && !refs.has(n.ref) ? { ...n, ref: null } : n);
+      }
       const noteText_ = notes.length ? `\n标注（以标注为准，不要引用已过时、有误或不检索的段落作为现状）：\n${notes.map((n) => `- #${n.id} ${noteText(n)}${n.by === "owner" ? "（本人）" : n.status === "confirmed" ? "（本人确认）" : ""}`).join("\n")}` : "";
       const version = s.kind === "code" || s.kind === "doc" ? await codeOrigin(ctx, s.spaceId) : null;
       // A chat: which of these messages some path already handled, and what each became (core/handling.ts). Not for a guest.
       const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? await (await import("../../kernel/runs/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
       const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
-      return `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`;
+      return visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`);
     },
   });
 }
@@ -320,87 +355,107 @@ export function registerSourceScanTools() {
     }),
     handler: async (ctx, a) => {
       const sp = await spacesFor(ctx, a.space);
-      const member = ctx.userId;
+      const readers = readersFor(ctx);
       const within = async (cap: Capability) => {
-        const range = await spacesWithCapability(ctx.app, member, cap);
+        const range = await spacesWithCapabilityFor(ctx.app, readers, cap);
         return range ? range.filter(id => !sp || sp.includes(id)) : sp;
       };
       const sourceSpaces = await within("sources.view");
       const memorySpaces = await within("memories.view");
       const terms = a.terms.map((t) => t.toLowerCase());
       // Nothing is kept from them (nearly always): the query stays as it was.
-      const own = async (kind: "source" | "memory", alias: string) => (await hiddenPrivate(ctx.app, member, kind)).size ? await privateFilter(ctx.app, member, alias) : { sql: "1=1", params: [] };
+      const own = async (kind: "source" | "memory", alias: string) => (await hiddenPrivateFor(ctx.app, readers, kind)).size ? await privateFilterFor(ctx.app, readers, alias) : { sql: "1=1", params: [] };
       const ownSources = await own("source", "sources"), ownMemories = await own("memory", "m");
       // Subclasses that are off (search/context-off.ts) are not scanned, nor memories while they are off.
       const closed = andNot(closedClassRules("sources"), sourceColumns("sources"));
+      const contains = (field: (term: string) => string) => terms.map(t => `instr(${field(t)}, ?) > 0`).join(" or ");
       const where = [
         "deleted_at is null",
         // Everything readable: the repositories' baselines, not every branch or delegation index.
-        sourceSpaces ? `space_id in (${sourceSpaces.map(() => "?").join(",")})` : "space_id not in (select id from spaces where kind = 'worktree')",
+        sourceSpaces ? `space_id in (${sourceSpaces.map(() => "?").join(",") || "null"})` : "space_id not in (select id from spaces where kind = 'worktree')",
         a.source_kind ? "kind = ?" : "1=1",
         a.since ? "coalesce(json_extract(meta,'$.date'), captured_at) >= ?" : "1=1",
         a.until ? "coalesce(json_extract(meta,'$.date'), captured_at) <= ?" : "1=1",
-        `(${terms.map(() => "instr(lower(text), ?) > 0").join(" or ")})`,
+        `(${contains(t => needsLower(t) ? "lower(text)" : "text")})`,
         ownSources.sql,
       ].join(" and ") + closed.sql;
       const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms, ...ownSources.params, ...closed.params];
       const view = ctx.view;
-      type ScanRow = { id: string; uri: string; title: string; date: string; kind: string; captured_at: string; level: string | null; updated_at: string; text?: string; matched?: number[]; lineCount?: number; snippets?: Record<number, string> };
+      const checkReadability = readers.length > 1 || ctx.userId !== OWNER;
       const limit = a.limit ?? 150;
       const ctxLines = a.context ?? 0;
-      let scanned: ScanRow[];
+      let scanned: ScanLinesResult;
       try {
         // Matching runs in the read process (search/scan-lines.ts): only the matching lines come back,
         // except for the kinds a replay cuts by time, which need their whole text here.
-        scanned = await readProcess(ctx.app).request<ScanRow[]>({
+        scanned = await readProcess(ctx.app).request<ScanLinesResult>({
           op: "scan-lines", stage: "scan",
-          sql: `select id, uri, title, text, kind, captured_at, updated_at, ${levelSql("sources")} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${where} order by date`,
-          params, terms, context: ctxLines, perRow: limit, lineMax: 400, textKinds: view?.asOf ? [...TIME_CUT_KINDS] : [],
+          sql: `select id, uri, text, kind, captured_at, updated_at, ${levelSql("sources")} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${where} order by date`,
+          params, terms, context: ctxLines, limit, lineMax: 400, textKinds: view?.asOf ? [...TIME_CUT_KINDS] : [],
+          sharedLimit: !checkReadability && !view, ...(readers.length > 1 ? { keepWholeRefs: true } : {}),
         }, 60_000);
       } catch (e) {
         if ((e as Error).name === "SearchTimeout") return "扫描材料超时；请缩小空间或时间范围，或换更具体的关键词后再扫。";
         throw e;
       }
-      const rows = scanned.filter((r) => !view || (!(view.asOf && r.captured_at > view.asOf) && (!view.sourceLevels || view.sourceLevels.includes((r.level ?? "normal") as Level))));
-      const readable = member === OWNER ? null : await readableSourceIds(ctx.app, member, rows.map(r => r.id));
+      const rows = scanned.rows.filter(r => !sourceHidden(view, r));
+      const readable = checkReadability ? await readableSourceIdsFor(ctx.app, readers, rows.map(r => r.id)) : null;
       const matches = readable ? rows.filter(row => readable.has(row.id)) : rows;
-      const out: string[] = [];
-      let hits = 0;
+      const out: (string | { line: number; text: string })[] = [];
+      let sourceCount = scanned.omittedSources;
+      let hits = scanned.omittedHits;
       let shown = 0;
       for (const r of matches) {
         const lines = r.text?.split("\n");
+        const vis = lines && view?.asOf && TIME_CUT_KINDS.has(r.kind) ? await visibleLines(ctx.app, view, r.id, r.text!) : null;
+        const { matched = [], matchCount = 0 } = lines ? matchLines(lines, terms, limit - shown, vis) : r;
+        if (!matchCount) continue;
+        sourceCount++;
+        hits += matchCount;
+        if (shown >= limit) continue;
         const count = lines?.length ?? r.lineCount ?? 0;
         const lineAt = (k: number) => lines ? lines[k] : (r.snippets?.[k] ?? "");
-        const vis = lines && view?.asOf && TIME_CUT_KINDS.has(r.kind) ? await visibleLines(ctx.app, view, r.id, r.text!) : null;
-        const matched = lines ? lines.map((l, i) => (terms.some((t) => l.toLowerCase().includes(t)) && (!vis || vis[i]) ? i : -1)).filter((i) => i >= 0) : (r.matched ?? []);
-        if (!matched.length) continue;
-        hits += matched.length;
-        if (shown >= limit) continue;
         const later = view?.asOf && !vis && r.updated_at > view.asOf ? "，提问之后改过、可能泄题" : "";
-        out.push(`\n## ${r.id} ${r.uri}（${String(r.date).slice(0, 10)}，${matched.length} 处${later}）`);
+        out.push(`\n## ${r.id} ${r.uri}（${String(r.date).slice(0, 10)}，${matchCount} 处${later}）`);
         for (const i of matched) {
           if (shown >= limit) break;
           const from = Math.max(0, i - ctxLines);
           const to = Math.min(count - 1, i + ctxLines);
           const window: string[] = [];
           for (let k = from; k <= to; k++) if (!vis || vis[k]) window.push(lineAt(k));
-          out.push(`L${i + 1}: ${truncate(window.join(" ⏎ "), 400)}`);
+          const text = window.join(" ⏎ ");
+          out.push(readers.length > 1 ? { line: i + 1, text } : `L${i + 1}: ${truncate(text, 400)}`);
           shown++;
         }
       }
       // A replay arm: memories as they stood at the question's time, minus what its variant leaves out.
       const mw = memoryWhere(view, "m");
-      const mems = !contextActive("memory") ? [] : (await all<{ id: string; kind: string; subject: string; content: string; valid_from: string | null }>(
+      const range = `from memories m where ${view ? mw.sql : "m.status = 'active'"} ${memorySpaces ? `and m.space_id in (${memorySpaces.map(() => "?").join(",") || "null"})` : ""}`;
+      const rangeArgs = [...mw.params, ...(memorySpaces ?? [])];
+      const match = contains(() => "lower(m.subject || ' ' || m.content)");
+      // Drop the later note before matching and LIMIT. An active memory can quote the same marker.
+      const query = view?.asOf
+        ? `select m.id, m.kind, m.subject, m.content, m.valid_from from (
+            select m.id, m.kind, m.subject, case when m.status = 'retracted' and m.content like '%）' and instr(m.content, ?) > 0
+              then substr(m.content, 1, instr(m.content, ?) - 1) else m.content end as content, m.valid_from
+            ${range} and ${ownMemories.sql}
+          ) m where (${match}) limit 60`
+        : `select m.id, m.kind, m.subject, m.content, m.valid_from ${range} and (${match}) and ${ownMemories.sql} limit 60`;
+      const mems = !contextActive("memory") ? [] : await all<{ id: string; kind: string; subject: string; content: string }>(
         ctx.app.db,
-        `select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${view ? mw.sql : "m.status = 'active'"} ${memorySpaces ? `and m.space_id in (${memorySpaces.map(() => "?").join(",")})` : ""} and (${terms.map(() => "instr(lower(m.subject || ' ' || m.content), ?) > 0").join(" or ")}) and ${ownMemories.sql} limit 60`,
-        ...(view ? mw.params : []),
-        ...(memorySpaces ?? []),
-        ...terms,
-        ...ownMemories.params,
-      )).map((m) => ({ ...m, content: asOfContent(view, m.content) }));
-      const head = `${matches.length} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
-      const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 200)}`).join("\n")}` : "";
-      return head + out.join("\n") + memText;
+        query,
+        ...(view?.asOf ? [RETRACTION_NOTE, RETRACTION_NOTE, ...rangeArgs, ...ownMemories.params, ...terms] : [...rangeArgs, ...terms, ...ownMemories.params]),
+      );
+      const head = `${sourceCount} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
+      // Check each target only once across overlapping windows and matching memories.
+      const checked = readers.length > 1 ? await visibleRefBatch(ctx, [
+        ...out.map(r => typeof r === "string" ? r : r.text),
+        ...mems.flatMap(m => [m.subject, m.content]),
+      ], []) : null;
+      const lines = checked ? out.map(r => typeof r === "string" ? checked.text(r)
+        : `L${r.line}: ${clipped(checked.text(r.text), 400, true)}`) : out;
+      const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? (checked?.text(m.subject) ?? m.subject) + "：" : ""}${clipped(checked?.text(m.content) ?? m.content, 200, !!checked)}`).join("\n")}` : "";
+      return head + lines.join("\n") + memText;
     },
   });
 
@@ -425,11 +480,14 @@ export function registerSourceScanTools() {
       if (everywhere && (a.under !== undefined || !listed)) throw new HttpError(400, "目录按空间看：space 填一个空间（用 list_spaces 查看），或带上 query 在能读的所有空间里找");
       const sp = everywhere ? undefined : await space(ctx, a.space);
       if (a.recent_days && a.under !== undefined) throw new HttpError(400, "recent_days 按整个空间列出，请去掉 under");
-      if (sp && (a.under !== undefined || !listed)) return catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: await hiddenSourceIds(ctx.app, ctx.userId, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200);
-      const r = await listSources(ctx.app, { userId: ctx.userId, spaceId: sp, spaceIds: sp ? undefined : await scopeFor(ctx.app, ctx.userId, ctx.spaces), q: a.query, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
+      const readers = readersFor(ctx);
+      const allowed = readers.length > 1 ? await spacesWithCapabilityFor(ctx.app, readers, "sources.view") : null;
+      if (sp && allowed && !allowed.includes(sp)) throw new HttpError(403, "本次任务不能读取这个空间的材料");
+      if (sp && (a.under !== undefined || !listed)) return visibleRefText(ctx, await catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: await hiddenSourceIdsFor(ctx.app, readers, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200));
+      const r = await listSources(ctx.app, { userId: ctx.userId, readers, spaceId: sp, spaceIds: sp ? undefined : await scopeFor(ctx.app, ctx.userId, ctx.spaces), q: a.query, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
       // A replay arm does not see what was captured after the question or levels it was told to leave out.
       if (ctx.view) r.sources = r.sources.filter((s) => !sourceHidden(ctx.view, { captured_at: s.capturedAt, level: s.level?.level ?? null }));
-      return `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${sp ? "" : `${s.spaceId}：`}${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n");
+      return visibleRefText(ctx, `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${sp ? "" : `${s.spaceId}：`}${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n"));
     },
   });
 }
@@ -452,7 +510,10 @@ export function registerRecallTool() {
       space: z.string().optional(),
     }),
     handler: async (ctx, a) => {
-      const sp = await spacesFor(ctx, a.space ?? "*");
+      const readers = readersFor(ctx);
+      const scope = await spacesFor(ctx, a.space ?? "*");
+      const allowed = readers.length > 1 ? await spacesWithCapabilityFor(ctx.app, readers, "memories.view") : null;
+      const sp = allowed ? allowed.filter(id => !scope || scope.includes(id)) : scope;
       // A running spec or role only sees shared memories and its own; the main assistant may name one to inspect.
       const own = a.agent ? [a.agent] : ownProfiles(ctx);
       const query = a.query?.replace(/[*?%\s]+/g, " ").trim();
@@ -465,7 +526,7 @@ export function registerRecallTool() {
         : [];
       let mems = query
         ? await seqMap(hits, (h) => getMemory(ctx.app, h.id))
-        : await listMemories(ctx.app, { viewer: ctx.userId, spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: own.length ? own : undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
+        : await listMemories(ctx.app, { viewer: readers, spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: own.length ? own : undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
       if (view) {
         const ok = await visibleMemories(ctx.app, view, mems.map((m) => m.id));
         mems = mems.filter((m) => ok.has(m.id)).map((m) => ({ ...m, status: "active" as const, content: asOfContent(view, m.content), validTo: null, supersededBy: null, supersedes: view.asOf ? null : m.supersedes }));
@@ -495,10 +556,13 @@ export function registerRecallTool() {
           if (!ctx.shadow) for (const m of query ? mems.slice(0, 10) : mems) await recordSearchOpen(ctx.app, ctx.runId, `mem:${m.id}`);
         } catch {}
       return (await seqMap(mems, async (m) => {
-          const chain = a.include_history && (m.supersedes || m.supersededBy) ? await memoryHistory(ctx.app, m.id, ctx.userId) : [];
-          return citeText(ctx.app, `mem:${m.id}`, `- ${m.id} [${m.kind}${m.status !== "active" ? "，" + m.status : ""}${m.folder ? `，目录 ${m.folder}` : ""}${m.agent ? `，${m.agent} 专用` : ""}${m.tags?.length ? `，#${m.tags.join(" #")}` : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}\n  有效：${m.validFrom?.slice(0, 10) ?? "?"} → ${m.validTo?.slice(0, 10) ?? "至今"}；来源：${m.sourceRefs.join(", ") || "无"}${
-          chain.length > 1 ? "\n  版本链：" + chain.map((c) => `${c.id}(${c.status}) ${truncate(c.content, 60)}`).join(" → ") : ""
-        }`);
+          const chain = a.include_history && (m.supersedes || m.supersededBy) ? await memoryHistory(ctx.app, m.id, readers) : [];
+          const checked = readers.length > 1 && chain.length > 1 ? await visibleRefBatch(ctx, chain.map(c => c.content), []) : null;
+          const refs = readers.length > 1 ? await visibleRefs(ctx, m.sourceRefs) : m.sourceRefs;
+          const text = `- ${m.id} [${m.kind}${m.status !== "active" ? "，" + m.status : ""}${m.folder ? `，目录 ${m.folder}` : ""}${m.agent ? `，${m.agent} 专用` : ""}${m.tags?.length ? `，#${m.tags.join(" #")}` : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}\n  有效：${m.validFrom?.slice(0, 10) ?? "?"} → ${m.validTo?.slice(0, 10) ?? "至今"}；来源：${refs.join(", ") || "无"}${
+          chain.length > 1 ? "\n  版本链：" + chain.map((c) => `${c.id}(${c.status}) ${clipped(checked?.text(c.content) ?? c.content, 60, !!checked)}`).join(" → ") : ""
+        }`;
+          return citeText(ctx.app, `mem:${m.id}`, await visibleRefText(ctx, text));
         }))
         .join("\n") + (more ? `\n还有记忆，用相同条件和 offset=${(a.offset ?? 0) + limit} 继续读。` : "");
     },

@@ -206,13 +206,19 @@ async function act(a: ProposalAction) {
   });
 }
 async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
+  const proposal = p.value;
   busy.value = what;
   conflict.value = "";
   try {
     await step();
+    emit("changed");
+    // 未选目标的草稿放弃后就删掉了，不再请求它的详情。
+    if (what === "withdraw" && proposal?.state === "draft" && !proposal.to) {
+      if (p.value === proposal) emit("close");
+      return;
+    }
     // Done with the link's own question and version: from here on the record as it is.
     emit("settled");
-    emit("changed");
     await load();
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {

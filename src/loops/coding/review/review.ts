@@ -354,10 +354,21 @@ export async function independenceWarnings(app: App, codeRunId: string, round: n
     .map((r) => `${checkLabel(infos, r.check_name)} 和编码是同一家模型，没有别家的可换：这一项不算独立评审`).join("\n");
 }
 
+/** Replacing a review also deletes its findings. Preserve decisions, edits and links made after submission. */
+export async function requireReplaceableReviews(app: App, codeRunId: string, round: number, checks: string[], hint = "请只重试失败项，或另开一轮评审。") {
+  if (!checks.length) return;
+  const kept = await all<{ id: number; check_name: string }>(app.db, `select f.id, r.check_name from reviews r join review_findings f on f.review_id = r.id
+    where r.code_run_id = ? and r.round = ? and (f.decision is not null or f.owner_suggestion is not null or f.revised is not null
+      or f.external is not null or f.fixed_by is not null or f.checked_run is not null or f.task_id is not null)`, codeRunId, round);
+  const conflict = kept.find(f => checks.includes(f.check_name));
+  if (conflict) throw new HttpError(409, `重新评审会覆盖问题 #${conflict.id} 上的决定、改写或关联记录。${hint}`);
+}
+
 /** One check's result for one round; a resubmission in the same round replaces the earlier one. */
 export async function recordReview(app: App, r: { codeRunId: string; round: number; check: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; findings: Finding[]; changePoints?: ChangePoint[]; ai?: { profile?: string; model?: string; effort?: string } }) {
   const id = newId("rv");
   await tx(app.db, async () => {
+    await requireReplaceableReviews(app, r.codeRunId, r.round, [r.check]);
     await dropReviewAnchors(app, r.codeRunId, r.round, r.check);
     await run(app.db, "delete from reviews where code_run_id = ? and round = ? and check_name = ?", r.codeRunId, r.round, r.check);
     const relation = r.ai && !r.ai.profile?.startsWith("peer:") ? independence(await coderAI(app, r.codeRunId), r.ai) : null;
@@ -427,17 +438,36 @@ export async function roundFindings(app: App, codeRunId: string, round: number) 
 
 /** review-lead's decisions, checked against this round's findings; unknown ids are refused. */
 export async function applyRulings(app: App, codeRunId: string, round: number, rulings: Ruling[]) {
-  const mine = new Set((await roundFindings(app, codeRunId, round)).map((f) => f.id));
+  const findings = await roundFindings(app, codeRunId, round);
+  const targets = new Map(findings.map(f => [f.id, f.merged_into]));
   for (const r of rulings) {
-    if (!mine.has(r.id)) throw new HttpError(400, `问题 ${r.id} 不是这一轮的`);
-    if (r.decision === "merge" && !r.task && (!r.into || !mine.has(r.into) || r.into === r.id)) throw new HttpError(400, `问题 ${r.id} 合并到的 ${r.into ?? "（空）"} 不是这一轮的另一条问题`);
+    if (!targets.has(r.id)) throw new HttpError(400, `问题 ${r.id} 不是这一轮的`);
+    if (r.decision === "merge" && !r.task) {
+      if (!r.into || !targets.has(r.into) || r.into === r.id) throw new HttpError(400, `问题 ${r.id} 合并到的 ${r.into ?? "（空）"} 不是这一轮的另一条问题`);
+      targets.set(r.id, r.into);
+    } else targets.set(r.id, null);
   }
+  // A later submission can complete a cycle via an earlier merge, or replace its target in this batch.
+  // Check the resulting chains before hiding any finding as a duplicate.
+  const checked = new Set<number>();
+  for (const r of rulings) {
+    const path = new Set<number>();
+    for (let id: number | null | undefined = r.id; id != null && !checked.has(id); id = targets.get(id)) {
+      if (path.has(id)) throw new HttpError(400, `问题 #${id} 出现循环合并，请保留一条问题，把重复的合到它。`);
+      path.add(id);
+    }
+    for (const id of path) checked.add(id);
+  }
+  // Only a task-driven review can defer an issue itself. On a partial retry of an ordinary review,
+  // “later” on a retained finding is the user's decision, even if the lead rules on it again.
+  const userLater = new Set(findings.filter(f => f.decision === "later").map(f => f.id));
+  if (userLater.size && await (await import("../tasks/code-tasks.ts")).isTaskWork(app, codeRunId)) userLater.clear();
   await tx(app.db, async () => {
     for (const r of rulings) {
       // Deferred: the problem stands, but is not worth doing in this change (a task set aside for later).
       // The lead may rule again in the same turn: a deferral it takes back does not stay.
       const state = r.decision === "accept" || r.decision === "defer" ? "accepted" : r.decision === "reject" ? "rejected" : "merged";
-      await run(app.db, "update review_findings set state = ?, merged_into = ?, triage_note = ?, decision = case when ? then 'later' when decision = 'later' then null else decision end where id = ?", state, r.decision === "merge" && !r.task ? r.into! : null, (r.note ?? "").slice(0, 1000), r.decision === "defer" ? 1 : 0, r.id);
+      await run(app.db, "update review_findings set state = ?, merged_into = ?, triage_note = ?, decision = case when ? then 'later' when decision = 'later' then null else decision end where id = ?", state, r.decision === "merge" && !r.task ? r.into! : null, (r.note ?? "").slice(0, 1000), r.decision === "defer" || userLater.has(r.id) ? 1 : 0, r.id);
     }
   });
 }

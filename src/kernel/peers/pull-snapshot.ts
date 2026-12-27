@@ -19,7 +19,8 @@ const parts = Array.isArray(opt.parts) ? opt.parts : ['library', 'files', 'repos
 const DEVICE = ["incidents", 'holiday_days', 'holiday_fetches', 'cloud_tool_usage', 'model_sends', 'injection_renders', 'injection_uses', 'script_checks', 'api_tokens', 'cli_logins', 'kv', 'lark_cursors', 'pull_aliases', 'pulled_repositories', 'lark_meetings', 'lark_meeting_lines', 'shares', 'session_cleanup', 'remote_recordings', 'lark_doc_subscriptions', 'platform_watches', 'flow_signals', 'item_follow_cursors', 'git_commit_cursors', 'plugin_deliveries', 'plugin_events', 'plugin_subscriptions', 'credential_kinds', 'credential_holds', 'credential_onboarding', 'credential_access', 'credential_run_grants', 'outlet_deliveries'];
 const DERIVED = ['chunks', 'symbols', 'code_refs'];
 const VECTOR_TRIGGERS = ['vector_log_insert', 'vector_log_update', 'vector_log_delete'];
-DEVICE.push('command_trouble_reports', 'learned_command_troubles', 'command_trouble_proposals', 'operation_facts', 'sandbox_grants', 'situation_guest_asks', 'situation_escalations', 'situation_marks', 'plugin_hook_deliveries', 'decision_plan_layers', 'erasure_held', 'erasure_prints', ...${JSON.stringify(snapshotProviderTables)});
+// Previous texts live under source-versions/ on this device only.
+DEVICE.push('source_versions', 'command_trouble_reports', 'learned_command_troubles', 'command_trouble_proposals', 'operation_facts', 'sandbox_grants', 'situation_guest_asks', 'situation_escalations', 'situation_marks', 'plugin_hook_deliveries', 'decision_plan_layers', 'erasure_held', 'erasure_prints', ...${JSON.stringify(snapshotProviderTables)});
 // A copy kept as a backup has them too (pull-own.ts OWN_TABLES; the evaluation tables are never left out here).
 if (opt.own) for (const table of ['credential_kinds', 'decision_plan_layers']) DEVICE.splice(DEVICE.indexOf(table), 1);
 // The other side's clock when the snapshot was taken: what the next pull asks changes since.
@@ -78,7 +79,9 @@ if (opt.strip) {
   // The vector change log belongs to this device's search process: drop it and its triggers.
   for (const t of VECTOR_TRIGGERS) snap.exec('drop trigger if exists ' + t);
   if (has('vector_log')) snap.exec('delete from vector_log');
-  for (const table of DEVICE) if (has(table)) snap.exec('delete from ' + table);
+  // A full copy can have dozens of device tables. Commit their removal together before packing.
+  const clear = DEVICE.filter(has).map(table => 'delete from ' + table);
+  snap.exec(['begin', ...clear, 'commit'].join(';'));
 }
 const manifest = { version: 1, home, parts, repositories: [], takenAt, since, own: !!opt.own };
 const seen = new Map();

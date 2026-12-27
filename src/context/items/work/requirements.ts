@@ -239,6 +239,7 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
   const ref = (id: string) => (id.startsWith("$") ? (keys.get(id.slice(1)) ?? id) : id.replace(/^req:/, ""));
   const done: { id: string; what: string }[] = [];
   const touched = new Set<string>();
+  const retyped = new Set<string>();
   const confirmed = w.by === "user";
   await tx(app.db, async () => {
     for (const op of ops) {
@@ -280,7 +281,10 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
         if (op.acceptance !== undefined) next.acceptance = clean(op.acceptance, 4000);
         if (op.refs !== undefined) next.refs = cleanRefs(op.refs);
         if (op.tests !== undefined) next.tests = cleanTests(op.tests);
-        if (op.kind !== undefined) next.kind = op.kind;
+        if (op.kind !== undefined && op.kind !== node.kind) {
+          next.kind = op.kind;
+          retyped.add(node.id);
+        }
         if (op.parent !== undefined) {
           const parent = op.parent ? await getReq(app, ref(op.parent)) : null;
           if (parent && parent.spaceId !== node.spaceId) throw new HttpError(400, "不能挪到别的空间下面；跨业务的关系用 link");
@@ -314,6 +318,7 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
         if (node.status === "active") continue;
         const parent = node.parentId ? await getReq(app, node.parentId) : null;
         if (parent && parent.status !== "active") throw new HttpError(400, `先恢复上级「${parent.title}」`);
+        checkParent(node.kind, parent);
         const next = { ...node, status: "active" as const, version: node.version + 1, confirmed, updatedAt: now() };
         await writeNode(app, next);
         await snapshot(app, next, "restore", w, { reason: op.reason });
@@ -341,6 +346,13 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
           done.push({ id: node.id, what: `取消关联「${node.title}」和「${to.title}」` });
         }
       }
+    }
+    // The same batch can move a child away or remove it after changing the parent's kind.
+    for (const id of retyped) {
+      const parent = await getReq(app, id);
+      if (parent.status !== "active") continue;
+      const children = await all<{ kind: ReqKind }>(app.db, "select kind from req_nodes where space_id = ? and parent_id = ? and status = 'active'", parent.spaceId, id);
+      for (const child of children) checkParent(child.kind, parent);
     }
     for (const id of touched) await reindexReq(app, id);
   });
@@ -373,7 +385,7 @@ const STATUS_LABEL: Record<string, string> = { done: "已实现", partial: "部�
  * business changes since a time, and the other side of cross-business links.
  */
 const COMPACT_REQ_LINES = 60;
-export async function reqBrief(app: App, ids: string[], opts: { since?: string; compact?: boolean } = {}) {
+export async function reqBrief(app: App, ids: string[], opts: { since?: string; compact?: boolean; linkSpaces?: string[] | null } = {}) {
   const roots = (await seqMap(ids, (id) => findReq(app, id))).filter((n): n is ReqNode => !!n && n.status === "active");
   if (!roots.length) return "";
   const seen = new Set<string>();
@@ -402,7 +414,9 @@ export async function reqBrief(app: App, ids: string[], opts: { since?: string; 
       }
       for (const l of await reqLinks(app, n.id)) {
         const other = await findReq(app, l.fromId === n.id ? l.toId : l.fromId);
-        if (other && other.spaceId !== n.spaceId && other.status === "active") crossLinks.push(`- ${n.id}「${n.title}」${l.fromId === n.id ? "→" : "←"} 空间 ${other.spaceId} 的 ${other.id}「${pathText(await reqPath(app, other))}」${l.note ? `：${l.note}` : ""}`);
+        if (!other || other.spaceId === n.spaceId || other.status !== "active") continue;
+        if (opts.linkSpaces !== null && !opts.linkSpaces?.includes(other.spaceId)) continue;
+        crossLinks.push(`- ${n.id}「${n.title}」${l.fromId === n.id ? "→" : "←"} 空间 ${other.spaceId} 的 ${other.id}「${pathText(await reqPath(app, other))}」${l.note ? `：${l.note}` : ""}`);
       }
     }
   }

@@ -1,7 +1,7 @@
 import { dbEvent } from "../../../core/db.ts";
 import { seqMap } from "../../../core/seq.ts";
 import { telemetryGrant } from "./telemetry/telemetry-schema.ts";
-import { loadConfig, saveConfig } from "../../../core/config.ts";
+import { loadConfig } from "../../../core/config.ts";
 import { forgetFilters } from "../../identity/capture/filters.ts";
 import { audit } from "../../identity/permissions.ts";
 import { describeTelemetry } from "./telemetry/telemetry.ts";
@@ -19,15 +19,15 @@ import { sameOrigin, trustedLocal } from "../../http/origin.ts";
 import { cookies, SESSION_COOKIE, sessionFor } from "../../identity/login/sessions.ts";
 import { callTool } from "../../../agents/tools.ts";
 import { createSession, listSessions, sendMessage, sessionView, submitBlock } from "./catalog/blocks.ts";
-import { codeRuns, describePlugin, findPlugin, getPlugin, listPlugins, pluginWebDir, reloadPlugin, retirePlugin, setPluginEnabled, setPluginIcon, trustPlugin, untrustPlugin } from "./registry.ts";
-import { BuildNeeded, installInfo, installPlugin, removeInstalled } from "./install.ts";
+import { codeRuns, describePlugin, findPlugin, getPlugin, listPlugins, pluginWebDir, reloadLinked, reloadPlugin, retirePlugin, setPluginEnabled, setPluginIcon, trustPlugin, untrustPlugin } from "./registry.ts";
+import { BuildNeeded, installedDirectory, installInfo, installPlugin, removeInstalled } from "./install.ts";
 import { unlinkPlugin } from "./catalog/links.ts";
 import { loadSlot, slotsAt } from "./catalog/slots.ts";
 import { packChoices, packPlugin, packSchema } from "./pack.ts";
 import type { PresetLookup } from "./scenario-metadata.ts";
 import { setTrust } from "./trust.ts";
 import { ensureService, serviceStatus, stopService, streamUse } from "./services/services.ts";
-import { publicSettings, savePluginSettings, settingsFields } from "./settings.ts";
+import { publicSettings, savePluginConfig, savePluginSettings, settingsFields } from "./settings.ts";
 import { pluginStore } from "./store.ts";
 import { createHookSecret, describeHooks, pluginHook, revokeHookSecret } from "./hooks/hooks.ts";
 import { recentHookDeliveries } from "./hooks/hook-inbox.ts";
@@ -97,8 +97,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     const before = app.config.plugins.telemetry[id];
     if (grant.level === "content" && (before?.level !== "content" || (!before.enabled && grant.enabled) || grant.content.some(c => !before.content.includes(c))) && confirmContent !== true)
       throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${(await describeTelemetry(app, p.manifest))!.declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
-    app.config.plugins.telemetry[id] = grant;
-    await saveConfig(app.config, app.home);
+    await savePluginConfig(app, { telemetry: { ...app.config.plugins.telemetry, [id]: grant } });
     await audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
     return describeTelemetry(app, p.manifest);
   });
@@ -243,17 +242,23 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.delete("/api/plugins/:id", async (req) => {
     const p = plugin(req), id = p.manifest.id;
-    // A linked one: only the link goes (its directory is the developer's own).
+    if (p.source === "data" && !p.linked) installedDirectory(app, id);
+    await retirePlugin(app, id);
+    // 先停代码，再清理采集规则。设置未能保存时，原文件和信任记录还在，可以恢复插件并重试。
+    const before = app.config.materials;
+    try { await forgetFilters(app, id); }
+    catch (error) {
+      app.config.materials = before;
+      if (p.linked) await reloadLinked(app, id);
+      else await reloadPlugin(app, id);
+      throw error;
+    }
     if (p.linked) {
-      await retirePlugin(app, id);
       await unlinkPlugin(app, id);
-      await forgetFilters(app, id);
       return { ok: true, unlinked: true };
     }
-    await retirePlugin(app, id);
     await removeInstalled(app, id);
     setTrust(app, id, null);
-    await forgetFilters(app, id);
     return { ok: true };
   });
   server.delete("/api/plugins/:id/trust", async (req) => untrustPlugin(app, plugin(req).manifest.id));

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { roleFile } from "../../../src/kernel/agent/role-catalog.ts";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -6,6 +6,7 @@ import YAML from "yaml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../src/core/app.ts";
+import { configPath, loadConfig } from "../../../src/core/config.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -22,6 +23,7 @@ import { describeStage, listFlows, readFlow, removeFlow, saveFlow } from "../../
 import { startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
 import { attachObject, itemObjects } from "../../../src/loops/flows/plugins/objects.ts";
+import { seedActionRungs } from "../../../src/loops/flows/object-actions.ts";
 import { pluginObjectKind, registerObject } from "../../../src/kernel/modules/plugins/catalog/objects.ts";
 import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin, untrustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 import { installPlugin } from "../../../src/kernel/modules/plugins/install.ts";
@@ -102,6 +104,9 @@ describe("对象动作的声明", () => {
     try { expect(pluginObjectKind("probe:demo")?.actions).toEqual([{ id: "finish", label: "完成", tool: "probe_finish", statuses: ["open"] }]); } finally { undo(); }
   });
   it("动作工具进 object-actions 分组，主助手有它；第一次见到时落在“每次问”", async () => {
+    await setRung(app, "actprobe_publish", "report");
+    await seedActionRungs(app, "actprobe", [{ name: "actprobe_publish", rung: "ask" }]);
+    expect(rungOf(app, "actprobe_publish")).toBe("report");
     expect(TOOL_GROUPS.find((g) => g.id === "object-actions")?.tools).toContain("actprobe_merge");
     expect(TOOL_GROUPS.find((g) => g.id === "actprobe")).toBeUndefined();
     expect(expandTools(["group:object-actions"])).toContain("actprobe_merge");
@@ -112,6 +117,25 @@ describe("对象动作的声明", () => {
     await untrustPlugin(app, "actprobe");
     expect(TOOL_GROUPS.find((g) => g.id === "object-actions")?.tools).not.toContain("actprobe_merge");
     return trustPlugin(app, "actprobe", "inprocess").then(() => expect(rungOf(app, "actprobe_merge")).toBe("free"));
+  });
+  it.each([false, true])("初次保存审批档失败，重启仍要先问（重启前重载插件 %s）", async reload => {
+    const file = configPath(app.home), backup = file + ".bak", name = "actprobe_archive";
+    const seed = () => seedActionRungs(app, "actprobe", [{ name, rung: "ask" }]);
+    renameSync(file, backup);
+    mkdirSync(file);
+    try {
+      await expect(seed()).rejects.toThrow();
+      expect(rungOf(app, name)).toBe("ask");
+    } finally {
+      rmSync(file, { recursive: true });
+      renameSync(backup, file);
+    }
+    if (reload) await seed();
+    Object.assign(app.config, loadConfig(app.home));
+    await seed();
+    expect(rungOf(app, name)).toBe("ask");
+    Object.assign(app.config, loadConfig(app.home));
+    expect(rungOf(app, name)).toBe("ask");
   });
   it("视图按当前状态给按钮，只给事项本人；材料摘要写出可做的动作和依据引用", async () => {
     await createSpace(app, { id: "shared", name: "项目 A" });

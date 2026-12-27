@@ -1,15 +1,17 @@
 import { seqMap } from "../../../src/core/seq.ts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { resetLarkAuthForTests } from "../../../src/adapters/channels/lark/identity/lark-auth.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { importLarkDocument } from "../../../src/adapters/channels/lark/docs/lark-docs.ts";
 import { clearWikiLocationCache } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import * as db from "../../../src/core/db.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { prepareShare } from "../../../src/kernel/identity/shares.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { search } from "../../../src/context/search/search.ts";
-import { addSourceNote, setAttention, sourceNotes } from "../../../src/context/sources/intake/attention.ts";
+import { addSourceNote, levelOf, setAttention, sourceNotes } from "../../../src/context/sources/intake/attention.ts";
 import { aliasTarget, findDuplicateDocs, mergeDuplicateDocs } from "../../../src/context/sources/links/duplicates.ts";
 import { getSource, readSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { remember } from "../../../src/context/memory/store.ts";
@@ -65,6 +67,29 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     expect(await mergeDuplicateDocs(app, { dryRun: false })).toMatchObject({ pairs: 0, merged: 0 });
     expect(await one(app.db, "select deleted_at is not null gone, length(text) > 0 kept from sources where id = ?", docx)).toEqual({ gone: 1, kept: 1 });
     expect(JSON.parse((await one<{ detail: string }>(app.db, "select detail from source_aliases where alias_id = ?", docx))!.detail)).toMatchObject({ notes: [expect.objectContaining({ from: [3, 3], to: [3, 3] })] });
+  });
+
+  it("批量合并沿用定级人的优先级，明确设为一般也算，只查一次引用表", async () => {
+    const app = await testApp();
+    try {
+      await createSpace(app, { id: "proj", name: "项目 A" });
+      await createSpace(app, { id: "proj-b", name: "项目 B" });
+      const member = await pair(app, "proj"), owner = await pair(app), keep = await pair(app, "proj-b");
+      await setAttention(app, [member.docx], "focus", "member");
+      await setAttention(app, [member.wiki], "reference", "agent");
+      await setAttention(app, [owner.docx, keep.wiki], "normal", "owner");
+      await setAttention(app, [owner.wiki, keep.docx], "ignore", "agent");
+      const read = vi.spyOn(db, "all");
+      try {
+        expect(await mergeDuplicateDocs(app, { dryRun: false })).toMatchObject({ merged: 3 });
+        expect(read.mock.calls.filter(([, sql]) => sql.includes("pragma_table_info"))).toHaveLength(1);
+      } finally { read.mockRestore(); }
+      expect(await levelOf(app, member.wiki)).toEqual({ level: "focus", by: "member" });
+      for (const { wiki } of [owner, keep]) {
+        expect(await levelOf(app, wiki)).toEqual({ level: "normal", by: "owner" });
+        expect(await setAttention(app, [wiki], "ignore", "agent")).toEqual({ changed: 0, kept: 1 });
+      }
+    } finally { app.db.close(); }
   });
 
   it("resolves a docx link to the knowledge-base copy at capture, so no new pair appears", async () => {

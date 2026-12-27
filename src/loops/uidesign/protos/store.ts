@@ -156,8 +156,10 @@ export async function getProto(app: App, id: string): Promise<UiProto> {
   if (!r) throw new HttpError(404, `没有这个原型：${id}`);
   return toProto(r);
 }
-export async function protoVersions(app: App, id: string): Promise<ProtoVersion[]> {
-  return (await all<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? order by seq limit 500", id)).map(toVersion);
+/** The latest versions in chronological order. A long history must still include the current one. */
+export async function protoVersions(app: App, id: string, limit = 500): Promise<ProtoVersion[]> {
+  const rows = await all<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? order by seq desc limit ?", id, limit);
+  return rows.reverse().map(toVersion);
 }
 export async function versionOf(app: App, id: string, seq: number): Promise<ProtoVersion | null> {
   const r = await one<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? and seq = ?", id, seq);
@@ -176,9 +178,14 @@ export const readable = async (app: App, userId: string, p: Pick<UiProto, "space
   return !spaces || spaces.includes(p.spaceId) || spaces.includes(p.repoSpaceId);
 };
 /** A prototype the person may read; one they may not is not there for them. */
-export async function readProto(app: App, userId: string, id: string): Promise<UiProto & { versions: ProtoVersion[] }> {
+export async function readProtoHead(app: App, userId: string, id: string): Promise<UiProto> {
   const p = await getProto(app, id);
   if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
+  return p;
+}
+
+export async function readProto(app: App, userId: string, id: string): Promise<UiProto & { versions: ProtoVersion[] }> {
+  const p = await readProtoHead(app, userId, id);
   return { ...p, versions: await protoVersions(app, id) };
 }
 

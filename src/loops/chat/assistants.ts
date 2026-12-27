@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
-import { one, dbAfter } from "../../core/db.ts";
+import { all, one, dbAfter } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
-import { HttpError } from "../../core/util.ts";
+import { HttpError, zoneMidnight, zonedParts } from "../../core/util.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { assistantChannel, type AssistantBinding, type AssistantChannel } from "./channel-points.ts";
@@ -39,11 +39,14 @@ const ownerOf = (b: AssistantBinding) => b.userId ?? OWNER;
 /** The conversation channel of an assistant's bot. */
 const channelOf = (id: string) => (id === "main" ? "lark" : `lark:${id}`);
 
-/** Turns today in the conversations of one bot. */
-async function todayRuns(app: App, id: string) {
-  const day = new Date().toLocaleDateString("sv-SE", { timeZone: app.config.timezone });
-  const since = new Date(`${day}T00:00:00`).toISOString();
-  return (await one<{ n: number }>(app.db, "select count(*) n from runs r join conversations c on c.id = case when r.kind='front' then json_extract(r.input,'$.conversationId') else r.lane end where r.kind in ('ask','front') and c.channel = ? and r.created_at > ?", channelOf(id), since))?.n ?? 0;
+/** 按配置时区的午夜算起。发消息只查当前助手，列表一次取齐。 */
+async function todayRuns(app: App, channel = "") {
+  const zone = app.config.timezone;
+  const since = zoneMidnight(zonedParts(new Date(), zone).date, zone).toISOString();
+  const counts = await all<{ channel: string; n: number }>(app.db, `select c.channel, count(*) n from runs r
+    join conversations c on c.id = case when r.kind='front' then json_extract(r.input,'$.conversationId') else r.lane end
+    where r.kind in ('ask','front') and r.created_at >= ? and (? = '' or c.channel = ?) group by c.channel`, since, channel, channel);
+  return new Map(counts.map(r => [r.channel, r.n]));
 }
 
 async function botNames() {
@@ -60,14 +63,16 @@ function describe(app: App, b: AssistantBinding) {
 export async function listAssistants(app: App): Promise<Assistant[]> {
   const channel = assistantChannel("lark");
   if (!channel) return [];
+  const primary = channel.main(app), bindings = channel.bindings(app);
+  if (!primary && !bindings.length) return [];
+  const counts = await todayRuns(app);
   const nameOf = await botNames();
   const out: Assistant[] = [];
   const main = (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'"))?.value ?? nameOf("main");
-  const primary = channel.main(app);
   if (primary)
-    out.push({ id: "main", name: main ?? "主助手", description: "本人的主助手：提问、交代事项、交办任务，通知也从这里发", userId: OWNER, userName: await userName(app, OWNER), agent: "assistant", enabled: primary.enabled, appId: primary.appId, connected: !!nameOf("main"), dailyRuns: null, todayRuns: await todayRuns(app, "main"), ownerOpenId: null });
-  for (const b of channel.bindings(app))
-    out.push({ id: b.id, name: b.name ?? nameOf(b.id) ?? b.id, description: describe(app, b), userId: ownerOf(b), userName: await userName(app, ownerOf(b)), agent: b.agent, enabled: b.enabled, appId: b.appId, connected: !!nameOf(b.id), dailyRuns: b.dailyRuns ?? null, todayRuns: await todayRuns(app, b.id), ownerOpenId: b.ownerOpenId ?? null });
+    out.push({ id: "main", name: main ?? "主助手", description: "本人的主助手：提问、交代事项、交办任务，通知也从这里发", userId: OWNER, userName: await userName(app, OWNER), agent: "assistant", enabled: primary.enabled, appId: primary.appId, connected: !!nameOf("main"), dailyRuns: null, todayRuns: counts.get(channelOf("main")) ?? 0, ownerOpenId: null });
+  for (const b of bindings)
+    out.push({ id: b.id, name: b.name ?? nameOf(b.id) ?? b.id, description: describe(app, b), userId: ownerOf(b), userName: await userName(app, ownerOf(b)), agent: b.agent, enabled: b.enabled, appId: b.appId, connected: !!nameOf(b.id), dailyRuns: b.dailyRuns ?? null, todayRuns: counts.get(channelOf(b.id)) ?? 0, ownerOpenId: b.ownerOpenId ?? null });
   return out;
 }
 
@@ -83,7 +88,7 @@ export async function overDailyLimit(app: App, channel: string): Promise<string 
   if (!channel.startsWith("lark:")) return null;
   const b = assistantChannel("lark")?.bindings(app).find((x) => x.id === channel.slice(5));
   if (!b?.dailyRuns) return null;
-  return await todayRuns(app, b.id) >= b.dailyRuns ? `这个助手今天的次数用完了（每天 ${b.dailyRuns} 次），明天再来，或找${ownerOf(b) === OWNER ? "它的主人" : await userName(app, ownerOf(b))}调整。` : null;
+  return ((await todayRuns(app, channel)).get(channel) ?? 0) >= b.dailyRuns ? `这个助手今天的次数用完了（每天 ${b.dailyRuns} 次），明天再来，或找${ownerOf(b) === OWNER ? "它的主人" : await userName(app, ownerOf(b))}调整。` : null;
 }
 
 async function save(app: App, channel: AssistantChannel, bots: AssistantBinding[]) {

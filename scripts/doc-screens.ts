@@ -102,6 +102,18 @@ const scenarioB = serveOnly && process.argv.includes("--scenario=b");
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",");
 const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "site/public/screens");
 mkdirSync(out, { recursive: true });
+// The extension needs no omem service or web build. For a single shot skip seeding the whole site.
+if (!serveOnly && (!only || only.includes("vscode-chat"))) {
+  const { vscodeChat } = await import("./doc-screens-vscode.ts");
+  const preview = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: process.platform === "win32" ? "msedge" : "chrome" });
+  try {
+    const page = await preview.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light", deviceScaleFactor: 2, reducedMotion: "reduce" });
+    await vscodeChat(page);
+    await page.screenshot({ path: join(out, "vscode-chat.png") });
+    console.log(overflowReport("vscode-chat", await overflowIssues(page)));
+  } finally { await preview.close(); }
+  if (only?.length === 1) process.exit(0);
+}
 // Rebuilding only the web app empties web/dist: plugin pages would be captured as a "not built" notice.
 const unbuilt = readdirSync("plugins").filter((id) => existsSync(join("plugins", id, "web", "index.html")) && !existsSync(join("web", "dist", "plugins", id, "index.html")));
 if (unbuilt.length) throw new Error(`插件页面还没有构建（${unbuilt.join("、")}），先运行 pnpm run build`);
@@ -3499,6 +3511,25 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator("#set-member-assist .ma-person").first().waitFor();
     await p.locator("#set-member-assist").scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
+  } },
+  // 账号页的个人分享列表。示例链接只用作展示，不生成能访问的分享。
+  { name: "account-shares", path: "/account", init: { "omem-token": xiaolinToken }, before: async (p) => {
+    const titles = [
+      "部分发货的订单怎样退款", "退款记录页的分摊明细评审", "退款金额核对表", "线上退款失败的三笔订单",
+      "订单优惠的分摊规则", "退款申请页评审", "退款失败重试方案", "本周验收记录",
+      "运费怎么退", "售后入口评审", "对账导出字段", "订单取消和退款的区别",
+    ];
+    const shares = titles.map((title, i) => ({
+      id: `demo-${i}`, title, origin: title.endsWith("评审") ? "代码评审" : "飞书 · 退款改造群",
+      labels: ["退款改造需求", "技术方案"], views: (i * 5 + 3) % 11, createdAt: ago(i * 4),
+      expiresAt: i % 3 === 0 ? ago(-7) : null, expired: false, revokedAt: null,
+    }));
+    await p.route("**/api/shares", route => route.fulfill({ json: { shares, hasMore: false, nextCursor: null, webUrl: true, expiryDays: 0 } }));
+  }, prepare: async p => {
+    await p.getByRole("button", { name: "查看和撤销" }).click();
+    await p.locator(".share").first().waitFor();
+    await p.locator("button[data-nav='我的分享链接']").click();
+    await p.mouse.move(4, 4);
   } },
   // 账号 → 助手替我做的事 as 小林 sees it: what the owner turned on for him, which account the routine work
   // takes now, and the two items he may turn off himself.

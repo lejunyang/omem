@@ -24,8 +24,8 @@
 写这份方案时核对过的代码，各期都从这里接：
 
 - **连接和令牌**：`shared/connections.ts`、`shared/omem-client.ts`。凭据是 `omem login` 换来的 Bearer `om_`，请求带 `x-omem-client: chrome-extension`、`credentials: "omit"`。这个令牌等于用户本人的身份，没有更窄的范围。
-- **页面钩子**：`inject/page-hook.ts` 在页面 MAIN world 里改写 `fetch` 和 `XMLHttpRequest`（给 Mock 和调用栈用），`inject/page-bridge.ts` 在 ISOLATED world 里和它传 JSON 字符串。两者由 `background/page-hook-registration.ts` 只对已授权站点注册，CDP 开启时撤掉钩子。
-- **录制**：`background/recording-service.ts` 用 `chrome.webRequest` 只观察请求，事件直接写 IndexedDB `omem-record`；遮盖在 `shared/recording.ts`（`redactUrl`、`redactHeaders`、`redactBody`），omem 收到后用 `src/adapters/remote/recording/redact.ts` 再遮一次。上传走 `POST /api/remote/recordings/import`，`network[]` 里已有 `responseBody` 字段。
+- **页面钩子**：`inject/page-hook.ts` 在页面 MAIN world 里改写 `fetch` 和 `XMLHttpRequest`（给 Mock 和调用栈用），`inject/page-bridge.ts` 在 ISOLATED world 里和它传 JSON 字符串。`background/page-hook-registration.ts` 只在已授权站点注册两者。开启 CDP 后，页面钩子仍在。
+- **录制**：`background/recording/recording-service.ts` 用 `chrome.webRequest` 只观察请求，事件直接写 IndexedDB `omem-record`；遮盖在 `shared/recording/recording.ts`（`redactUrl`、`redactHeaders`、`redactBody`），omem 收到后用 `src/adapters/remote/recording/redact.ts` 再遮一次。上传走 `POST /api/remote/recordings/import`，`network[]` 里已有 `responseBody` 字段。
 - **发给 omem**：`POST /api/clips`（`src/context/sources/intake/clips.ts`）。`mode` 是 `ask` 或 `source`，`turn: false` 时只记进对话不起一轮；没有区分内容种类的字段。
 - **同一个标签页的操作排队**：`background/tab-operation-queue.ts`。
 - **CDP**：默认不连，`attachDebugger` 是唯一入口（`chrome/AGENTS.md`）。这一批的默认路径都不用 CDP。
@@ -110,11 +110,11 @@ DevTools 的「网络」页仍按需读响应。Response 能解析为 JSON 就�
 - **开关**：桥在 `document_start` 和钩子 ready 时用 `omem-record:hook-state` 向后台查询，后台只按发送标签页返回 `tapBodies`、录制 ID 和当前连续录制区间的起点 `since`。开始时给已打开页面补注入；开始、停止、接着录、新标签页和 worker 醒来都通知桥重查。晚回的旧查询不覆盖新状态。接着录时更新区间起点并存入本地录制，worker 重醒后沿用它。停止时释放录制持有的材料，诊断共用的读取可继续。
 - **fetch**：沿用 `wantsBody` 筛 JSON、文本、XML 和 GraphQL。原响应立即返回，克隆在返回链之外用 reader 读，累计 512 KiB 即取消；正文最多 `BODY_LIMIT`（32K 字符），超限标 `truncated`。SSE、opaque 和二进制响应不克隆。五秒仍未结束的流取消并丢弃。
 - **XHR 与 Mock**：新文档尚未确认录制状态时，XHR 在 send 处先保留元信息、引用和 loadend 监听，不读正文也不延迟原请求。确认开启后按请求开始时间筛选当前区间，完成时取正文；已经完成的请求在确认时读取。确认关闭时释放录制的引用。诊断仍可独立读取已授权页面的响应。待确认时每页最多跟踪 128 个 XHR，超过五秒会清理。`responseType` 是空、`text`、`json` 才取正文。Mock 命中时采集页面实际看到的改写结果，记 `responseMocked`；这个标记留在扩展本地。
-- **合并与遮盖**：`omem:hook-body` 带方法、地址、开始时间、状态、资源类型、MIME、正文、截断和 Mock 标记。桥与后台各校验一次固定形状和长度。后台遮盖后按标签页、方法、地址和三秒时间窗合并，三种来源任意先后到达均可，每种来源只匹配一次；Mock 后的正文、截断标记和来源取页面实际结果；普通请求优先取 DevTools 正文。截断 JSON 无法解析时沿用现有规则，正文整体遮盖，截断标记保留。
+- **合并与遮盖**：`omem:hook-body` 带方法、地址、开始时间、状态、资源类型、MIME、正文、截断和 Mock 标记。桥与后台各校验一次固定形状和长度。后台按请求发起时间筛选本段录制的 webRequest、HAR 和页面钩子记录。只合并同一段内标签页、方法、地址相同且相差不超过三秒的记录，每种来源只匹配一次。Mock 后的正文、截断标记和来源取页面实际结果。普通请求优先取 DevTools 正文。截断 JSON 无法解析时沿用现有规则，正文整体遮盖，截断标记保留。
 - **存储与计数**：请求和 `RecordingSession.bodies` 在一个 IndexedDB 事务内保存。worker 醒来按时间索引恢复最近 400 条用于合并；上传不带本地的来源匹配信息。
 - **页面材料的边界**：页面能伪造事件。有效形状只会成为录制材料，不会据此执行脚本、发请求或改扩展设置；后台另外核对发送标签页、录制 ID 与时间范围。
 
-CDP 开启时仍注册已授权站点的页面钩子，录制与诊断共用响应读取。停止录制会取消这一段录制的采集。若诊断仍需要这一份响应，读取继续，结果只进诊断。DevTools 的 HAR 仍可为录制提供正文。
+CDP 关闭时，录制与诊断可以共用页面钩子读取的响应。停录后，诊断仍需的响应只进诊断。CDP 开启时，后台关闭录制用的页面正文采集，DevTools 的 HAR 仍可为录制提供正文。
 
 ### 对应关系
 
@@ -143,11 +143,11 @@ omem 从已遮盖的录制文件计算对应关系，扩展和 aad 共用同一�
 
 下表的短路径以 `/api/browser/bridge` 开头。接口都用请求头 `Authorization: Bearer om_…`，令牌必须属于本人。
 
-当前连接只按生效的归属、地址、令牌、浏览器身份、站点集合和 CDP 能力判变化。增改删无关连接、修改连接显示名或默认空间不会中止任务。开启 CDP 的拒绝先于任务代次检查，同时切换连接也给出 CDP 原因。
+扩展按当前连接的归属、地址、令牌、浏览器身份、站点名单、标签页清单权限和 CDP 开关判断是否要重新登记。只增加站点时，进行中的任务继续。缩小名单、切换连接或开关 CDP 时，进行中的任务停止。修改无关连接、连接显示名或默认空间不影响当前任务。
 
 | 接口 | 请求 | 返回与客户端行为 |
 | --- | --- | --- |
-| POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 为字符串数组，按实现声明 `bridge-v1:tabs/read/act/fetch/replay`（每项各写一个完整名字；实现回放后才声明 bridge-v1:replay）。更新名单时重报。 |
+| POST hello | `{browserId,name,version,sites,capabilities}` | `{ok:true}`。browserId 是扩展保存的稳定 ID，version 是扩展版本字符串。sites 为精确主机或 `*.example.test`，初始为空。capabilities 逐项声明 `bridge-v1:tabs`、`bridge-v1:read`、`bridge-v1:act`、`bridge-v1:fetch`、`bridge-v1:replay`、`bridge-v1:login-state` 和 `uidesign-probe-v1`。更新名单时重报。 |
 | GET poll | `?browser=<id>&presence=0或1` | `{tasks:[]}` 或多条任务。一次最多等 25 秒，只保留一个在途轮询，返回即续。超过 90 秒没心跳视为离线，409 时重新 hello。 |
 | POST ack | `{browser:<id>,taskId}` | 扩展持久保存领取后确认。确认或结果前同一浏览器再 poll 会按原 id 重发；运行中只确认，已完成直接重交原结果。 |
 | POST presence | `{browser:<id>,presence:boolean}` | 独立更新在场；焦点、活动和侧边栏变化不取消正在挂着的 poll。 |
@@ -239,35 +239,20 @@ pending 时保存请求和 askId，继续 poll；工具向助手返回 askId、t
 | `browser_login_propose` | 提议这个站点由哪些键构成登录、用哪个接口的哪个字段认账号名；总要本人确认后才保存 |
 | `browser_login_switch` | 存下现在的登录、切到某份档案或停用当前档案；算写操作，按在场和操作规则判定 |
 
-步骤是工具和扩展之间的约定：
+步骤字段见扩展的 [`ActuatorStep`](../../../chrome/src/shared/bridge/bridge-protocol.ts)，宿主用 [`actuatorStep`](../../../src/adapters/remote/browser/browser-steps.ts) 校验。除了导航、开关标签页、点击、填写、按键、选择、等待和提取，还可以悬停、双击、右键、滚动、拖拽和上传。定位可用元素或坐标，具体取决于动作。回放可以核对地址、元素和请求结果。
 
-```ts
-type ActuatorAction = "navigate" | "open_tab" | "close_tab" | "click" | "fill" | "press_key" | "select_option" | "wait_for" | "extract";
-
-interface ActuatorStep {
-  id: string;
-  description?: string;
-  action: ActuatorAction;
-  tab?: "current" | "new_active" | "new_background" | { tabId: number };
-  locator?: { role?: string; name?: string; text?: string; css?: string };
-  value?: string;
-  extract?: Record<string, string>;
-  /** 回放时用：这一步做完应该看到什么，没看到就停下交给助手 */
-  expect?: { urlPattern?: string; appears?: ActuatorStep["locator"]; request?: { method: string; urlPattern: string; status?: number } };
-  timeoutMs?: number;
-}
-```
-
-- **定位**：先按角色和名字，再按文字，最后按 CSS 路径，和录制记元素用的是同一套取法（`shared/element-context.ts`）。对上多个或对不上就停在这一步，把候选交回助手。
+- **定位**：先按角色和名字，再按文字，最后按 CSS 路径，和录制记元素用的是同一套取法（`shared/pick/element-context.ts`）。对上多个或对不上就停在这一步，把候选交回助手。
 - **执行**：`inject/dom-actuator.ts` 作为内容脚本执行，填写时发完整的 `input`、`change` 事件。同一个标签页的步骤经 `tab-operation-queue` 排队。
-- **CDP**：跨域 iframe、文件选择框、拖拽这些内容脚本做不了的，CDP 关着时回答“需要开启 CDP 增强”，不自动打开。
+- **CDP**：扩展不会自动开启 CDP。关闭时用页面合成事件，支持名单内的 iframe、拖拽和文件上传。开启后，主框架内的点击、填写等可以用浏览器输入事件。
 - **读到的内容是材料**：页面文字交回时照 `src/context/sources/guard.ts` 加提醒。
 
 ### 扩展实现与接线
 
-扩展通道、内容脚本执行器和写请求判定已接入后台。`bridge-service.ts` 同步注册监听，30 秒 alarm 续接，侧边栏页面用 `shared/bridge-side.ts` 保持长连接。领取先存 session，worker 重启只交中断结果，不重复执行。名单为空不登记，连接和名单改变重新 hello。
+连接 omem 并登录后，站点名单有内容或本人允许助手查看全部标签页时，扩展会登记并领取任务。仅开启标签页清单权限时，助手可以查看清单、提出整理方案，不能读取或操作网页。
 
-执行器支持上述全部步骤与三类 expect，结果先遮盖再限长。`actuator-service.ts` 的 runSteps 由 act 与 replay 共用；扩展已声明 bridge-v1:replay，支持 from、逐步 actionDone 和停止现场。回放地址及请求预期按宿主技能文件的正则核对，普通 act 保留星号通配。侧边栏提问已带 browser 上下文，「操作」页已接入，读取 `shared/bridge-messages.ts`，消息清单见 [扩展设计](../../../chrome/docs/changes/bridge/design.md)。
+`background/bridge/bridge-service.ts` 同步注册监听，每 30 秒用 alarm 续接，侧边栏用 `shared/bridge/bridge-side.ts` 保持长连接。领取任务先存 session，worker 重启后只交中断结果，不重复执行。
+
+`act` 与 `replay` 共用 `background/actuator/actuator-service.ts` 的 `runSteps`，结果先遮盖再限长。回放支持 `from`、逐步记录 `actionDone` 和返回停止现场。回放时按技能文件中的正则核对地址和请求，普通 `act` 仍用星号通配。侧边栏提问带 `browser` 上下文，「操作」页读取 `shared/bridge/bridge-messages.ts` 中定义的消息，清单见[扩展设计](../../../chrome/docs/changes/bridge/design.md)。
 
 ### 固定步骤直接回放，对不上时助手接手
 
@@ -341,11 +326,13 @@ writes 改动时撤销移除接口的授权，保留仍在清单里的授权，�
 
 ### 站点名单
 
-这是让助手用本人的身份在别的网站上做事，默认关闭。扩展设置里的“允许助手使用的站点”默认空（管理页编辑，存 `omem.assistant.sites`，通道、执行器与请求判定共同把关），按主机模式加（如 `*.example.com`）。不在名单里的站点，任何请求和操作都直接拒绝，omem 说什么都不执行。把一个站点加进名单就是同意助手读它，名单里的站点上读请求一律放行，不再按站点另问一次。
+「允许助手使用的站点」默认空。在管理页按主机模式添加，例如 `*.example.test`。名单存在 `omem.assistant.sites`，通道、执行器与请求判定共用。添加一个站点后，助手可以用本人在该站点的登录读取页面。
+
+任务需要前往名单外的站点时，先停下来请本人决定。选择「只这一次」仅对当前任务有效，任务结束就清除。选择「加进名单」才会保存到长期设置。页面向名单外发起的写请求会被拦下。
 
 ### 审的是写请求
 
-点击和填写本身没有后果，有后果的是它引起的写请求。逐次审批点击和填写等于没有自动化，所以闸门放在请求上。
+审批针对助手操作引起的写请求。
 
 - **从不审批的**：读页面、点击、填写、翻页、GET 和 HEAD 请求。
 - **要判定的**：写请求（POST、PUT、PATCH、DELETE）。助手操作的标签页里，页面钩子把写请求先挂住，问过再放；表单提交由内容脚本拦下。`browser_fetch` 发的写请求同样判定。
@@ -355,7 +342,9 @@ writes 改动时撤销移除接口的授权，保留仍在清单里的授权，�
 
 助手任务准备页面起，到最后一步结束后 2.5 秒，fetch / XHR / 原生和程序表单都先判定、后 Mock、最后采集。已登记请求跟踪到 Mock 和发送完成，再交任务结果；pending 等到任务 expiresAt，待审批项消失后以原 askId 复判；失联和超时不发。登录接管时解除拦截，继续后重新检查名单。没有任务的页面不判定本人请求。
 
-任务页的临时 DNR 规则阻止名单外网络，导航初期在钩子握手前阻止写方法。CDP 开启时拒绝助手任务；同步 XHR、beacon、文件或跨标签页表单明确失败。页面钩子不构成恶意网页的安全沙箱，保留原生入口或 Worker 的网络不是这一版支持的请求路径。
+任务页的临时 DNR 规则拦截名单外的主页面跳转和写请求。页面读取的脚本、图片等子资源照常加载。新文档在钩子握手完成前还会拦截写方法。
+
+CDP 开启时仍可接任务。`background/bridge/bridge-gate.ts` 的 `networkAllows` 在网络层检查写请求，页面钩子已经批准的同一笔只放行一次。中途开关 CDP 或调试连接断开，当前任务停止。页面钩子不能代替安全沙箱。
 
 ### 本人在不在场
 

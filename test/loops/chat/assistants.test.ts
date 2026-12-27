@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { listAssistants, overDailyLimit, removeAssistant, updateAssistant } from "../../../src/loops/chat/assistants.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { botSender } from "../../../src/adapters/channels/lark/bot/lark-bots.ts";
@@ -56,5 +56,20 @@ describe("assistants: each bot is someone's", () => {
     // The main bot and bots without a limit are not counted.
     expect(await overDailyLimit(app, "lark")).toBeNull();
     expect(await overDailyLimit(app, "lark:oncall")).toBeNull();
+
+    // 按配置时区的午夜计数，含零点整。两地的午夜不同，运行机器在哪个时区都应一样。
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-03-08T08:30:00Z"));
+      for (const [zone, start] of [["Asia/Shanghai", "2026-03-07T16:00:00Z"], ["America/New_York", "2026-03-08T05:00:00Z"]]) {
+        app.config.timezone = zone;
+        const at = (offset: number) => run(app.db, "update runs set created_at = ? where id = ?", new Date(Date.parse(start) + offset).toISOString(), first.runId!);
+        await at(-1);
+        expect(await overDailyLimit(app, to.channel)).toBeNull();
+        await at(0);
+        expect((await listAssistants(app)).map(bot => bot.todayRuns)).toEqual([0, 1]);
+        expect(await overDailyLimit(app, to.channel)).toMatch(/每天 1 次/);
+      }
+    } finally { vi.useRealTimers(); app.db.close(); }
   });
 });

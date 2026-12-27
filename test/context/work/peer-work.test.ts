@@ -24,6 +24,11 @@ it("配对令牌决定来源、作用域和接活策略，重发只建一条运�
     await expect(runPeerCommand(app,"work-status",{key:req.key},{user:"owner",token:await createApiToken(app,"owner","peer:other")})).rejects.toThrow("没有这次派单");
     await runPeerCommand(app,"work-cancel",{key:req.key},caller);
     expect((await getRun(app,first.runId)).status).toBe("cancelled");
+    const key = "cancel-before-send";
+    const cancel = () => runPeerCommand(app, "work-cancel", { key }, caller);
+    expect(await Promise.all([cancel(), cancel()])).toEqual([{ status: "cancelled" }, { status: "cancelled" }]);
+    const late = await send({ ...req, key }) as { runId: string };
+    expect((await getRun(app, late.runId)).status).toBe("cancelled");
   } finally { app.db.close(); }
 });
 

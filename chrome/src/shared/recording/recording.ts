@@ -172,9 +172,11 @@ export function wantsBody(type: string, mimeType: string): boolean {
 // ---------- webRequest 和 DevTools 记录的合并 ----------
 
 /** 方法、地址、标签页与开始时间对齐；每种来源只匹配一次，避免连续同地址请求互相吞掉。 */
-export function findPartner(recent: RecordedRequest[], incoming: RecordedRequest): RecordedRequest | undefined {
+export function findPartner(recent: RecordedRequest[], incoming: RecordedRequest, since = 0): RecordedRequest | undefined {
   let best: RecordedRequest | undefined;
   for (const candidate of recent) {
+    // 短暂停录后同址请求可能相隔不到三秒。旧记录仍在最近列表里，不能拿来补这段的正文。
+    if (candidate.at < since) continue;
     if ((candidate.partners?.[incoming.source] ?? (candidate.source === incoming.source ? candidate.id : undefined)) !== undefined) continue;
     if (candidate.method !== incoming.method || candidate.url !== incoming.url || candidate.tabId !== incoming.tabId) continue;
     const gap = Math.abs(candidate.at - incoming.at);

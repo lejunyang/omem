@@ -8,7 +8,7 @@ import type { MemberCapsData } from "../components/MemberCaps.vue";
 import type { Ref, ComputedRef } from "vue";
 
 type Identity = { channel: string; externalId: string; kind: "login" | "alias"; display: string; provider: string };
-export type User = { id: string; name: string; role: string; status: "active" | "pending"; email: string | null; avatar: string | null; loginAny: boolean; disabledAt: string | null; createdAt: string; lastSeenAt: string | null; identities: Identity[]; spaces: { space: string; name: string; role: string }[] };
+export type User = { id: string; name: string; role: string; status: "active" | "pending"; email: string | null; avatar: string | null; loginAny: boolean; disabledAt: string | null; createdAt: string; lastSeenAt: string | null; identities: Identity[]; canEditMemberships?: boolean; spaces: { space: string; name: string; kind?: string; role: string }[] };
 export type Invite = { id: string; role: string; spaces: { space: string; role: string }[]; allowAny: boolean; note: string; createdAt: string; expiresAt: string; usedBy: string | null; usedAt: string | null; revokedAt: string | null };
 /**
  * One account on a platform, as one chip: the id it logs in with and the ids the bots know it by

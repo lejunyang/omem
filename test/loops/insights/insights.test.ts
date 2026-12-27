@@ -1,4 +1,6 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import * as users from "../../../src/core/users.ts";
+import * as permissions from "../../../src/kernel/identity/permissions.ts";
 import { rmSync } from "node:fs";
 import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
 import { moduleList } from "../../../src/app/module-list.ts";
@@ -6,7 +8,7 @@ import { all, run, exec } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
 import { sceneOf, scenes, sceneTable } from "../../../src/loops/insights/scenes.ts";
-import { clearInsightsCache, DAILY_SQL, exportInsights, insightRecords, insights, normalizeFilters, type Filters } from "../../../src/loops/insights/insights.ts";
+import { clearInsightsCache, readAhead, DAILY_SQL, exportInsights, insightRecords, insights, normalizeFilters, type Filters } from "../../../src/loops/insights/insights.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -337,4 +339,18 @@ it("短时缓存复用同筛选结果，权限变更立即失效，单一板块�
   expect((await report(a, {}, "member-b")).sections[0].empty).toBeTruthy();
   await exec(a.db, "drop table review_findings"); clearInsightsCache(a);
   const r = await report(a); expect(r.sections.find(s => s.id === "quality")!.error).toBeTruthy(); expect(r.sections[0].metrics[0].value).toBe(2);
+});
+
+it("数据页每次读缓存都核对权限，首次取数沿用同一次查询的结果", async () => {
+  const a = await setup();
+  const user = await createUser(a, { name: "示例成员" });
+  const spaces = vi.spyOn(users, "accessibleSpaces");
+  const runs = vi.spyOn(permissions, "runAudience");
+  try {
+    for (const n of [1, 2]) {
+      await readAhead(a, user.id, filters);
+      expect(spaces).toHaveBeenCalledTimes(n);
+      expect(runs).toHaveBeenCalledTimes(n);
+    }
+  } finally { spaces.mockRestore(); runs.mockRestore(); }
 });

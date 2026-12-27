@@ -114,9 +114,9 @@
 - `name_work_branch(space, name)` 供本轮主编码给宿主分配的临时分支命名。新名字必须空闲，宿主同步更新私有 Git 和接收登记。
 - `code_branch(run_id, action, …)`：本人要求时用，进行中的交办等这一轮结束。`status` 看每个仓库的分支、切出点、提交、推送状态和检出位置；`rename(name)` 改名；`checkout_main` 把仓库目录切到这条分支（目录要干净），之后每轮的提交自动快进到那里，本人可以直接在仓库目录运行验证；`squash(message)` 压缩成一个提交。把另一个分支合并（或变基）进来用 `continue_code_run` 的 `sync`（不写 `task` 就只做同步，冲突交给编码 Agent）。
 - `apply_code_run(run_id, squash_message?, force?, keep_going?, spaces?)`：本人明确说确认 / 推送 / 合入时用。本人要先推上去验证、之后还要接着改时传 `keep_going`：只把工作分支推到 origin（有一轮在编码时推最近一次阶段评审看过的检查点），交办和工作区留着，之后的提交接着在同一分支，试过以后的问题用 `continue_code_run`；不能和 `squash_message` 一起用。交办已经确认、又要接着改时，`delegate_code` 传同一条 `from_branch`：之前交办没做完的项接成待做，记成以后再做的照样列着（返回里会说接上了哪些），任务里只写这次要做的。工作分支上的交办：可先压缩，推到 origin 的同名分支并设为上游，归还工作区，分支保留；远端有本地没有的提交时报错，本人同意覆盖才传 `force`（带 lease）。没有 origin 时只在本地确认。交办改了几个仓库、本人只要推其中一部分时传 `spaces`（要推的仓库空间 id）：其余仓库不压缩、不推送，分支原样保留，工作区一样归还；不能和 `keep_going` 一起用。返回推送了哪些分支，失败就照实说。成员只凭空间角色交办的，推送用他自己的 Git 登录，只有他自己能在卡片或网页上确认，这里会被拒绝。
-- 以前的交办（工作区里是未提交的改动）：`apply_code_run` 把改动应用到目标分支的工作区（未提交），之后 `code_git_status(run_id, space)` 看接收工作区的状态和暂存 diff，`code_git_action(run_id, space, action, expected_state, …)` 提交或推送（`expected_state` 传刚读到的 `state`；只提交暂存区；`force` 只在本人同意时用）。
+- 以前的交办（工作区里是未提交的改动）用最新一轮的 `run_id` 调 `apply_code_run`。改动应用到目标分支的工作区，仍未提交。用 `code_git_status(run_id, space)` 看接收工作区的状态和暂存 diff，`code_git_action(run_id, space, action, expected_state, …)` 提交或推送。`expected_state` 传刚读到的 `state`，只提交暂存区，`force` 只在本人同意时用。
 - 推送后的 CI：omem 推送工作分支后（确认推送、先推送验证、研究的推送、本人在接收目录手动推送）宿主自己盯这个提交的 CI（仓库远端要有插件的 CI 提供者认，如 GitHub），状态写进交办的运行事件和 `read_run`。没过时宿主自己处理：交办开着就加一个修改项接着修，已确认推送就在同一分支发起“修 CI：…”的交办；不像代码问题、同一处修过还失败、到了 `agents.codeCi.maxFixRounds` 时问本人。不要自己轮询 CI。`code_ci(action, run_id? | space + branch, watch_id?)`：`status` 看状态、各项检查和失败摘要；`recheck` 马上再查（没盯上的推送开始盯，比如连接 GitHub 之后）；`stop` 不再盯；`fix` 失败后再交回去修一轮（不受轮数上限）。`fix`、`stop` 只在本人要求或你跟进这次交办时用。手动推送的失败只通知，不修。
-- `clean_code_runs`：本人要清理交办留下的东西时用。先不带 `confirm` 列出清单：没确认的交办（丢弃后工作区归还，这次新建、没推送、没在别处检出的分支一起删）、`receivers: true` 时以前交办的接收工作区、没有对应交办的遗留工作区，每项写着改了几个文件。本人同意后带 `confirm: true` 和 `run_ids` 再调，只处理这些。进行中的交办不在清单里。
+- `clean_code_runs`：本人要清理交办留下的东西时用。先不带 `confirm` 列出清单：没确认的交办（丢弃后工作区归还，这次新建、没推送、没在别处检出的分支一起删）、`receivers: true` 时以前交办的接收工作区、没有对应交办的遗留工作区，每项写着改了几个文件。本人同意后带 `confirm: true` 和 `run_ids` 再调，只处理这些。编码或评审还在排队、运行时会跳过。丢弃会归还整次交办的工作区，只列出部分仓库时不能丢弃，需列齐全部仓库再请本人确认。
 
 ## 工作区与依赖
 <!-- groups: git -->
@@ -145,11 +145,13 @@
 - `plan_review.repository_checks` 可按仓库空间填写 `{space, mode: "full" | "focused" | "skip", commands?, covers?, reason, reruns_failure?}`。`focused` 点名已有检查命令的子命令或同一测试工具带过滤条件的命令；`covers` 写上次全量通过后覆盖的变更文件，若有未验过的失败项一并补验。`skip` 只用于上次全量通过后仅文档改动或文件树未变。省略按全量；同一提交不重跑已通过的全量。
 - `finish_task(task, validation)` 记逐项真实验证，不必每项跑全量。`finish_task(checkpoint: [{task, validation}])` 可交工作分支上连续、已完成的几项。中途检查点只列这些验证，推送仍走本人确认。本人已明确要求推这一批时可用 `apply_code_run(keep_going: true, checkpoint: 序号)`；不带序号不表示选最新的中途检查点。
 
-`submit_review` 的问题用 `file` 和 `line` 定位。多行问题可加 `startLine`，`line` 表示末行。删除侧用 `side: "LEFT"`，省略时按改动后的行号处理。这些位置用于本人确认后发布行内评论。
+`submit_review` 的问题用 `file` 和 `line` 定位。多行问题可加 `startLine`，`line` 表示末行。删除侧用 `side: "LEFT"`，省略时按改动后的行号处理。这些位置用于本人确认后发布行内评论。同一轮重交同一评审项会替换原结论。原问题已有决定、改写或关联记录时，宿主拒绝覆盖。只补未完成的项，整条分支可另发起复审。
 
 一个会话同时负责几个评审项时，`submit_review` 每项交一次，用 `check` 写明是哪一项，不写会被退回。`plan_review` 的评审项可带 `session`（1–3），同号的由一个会话一起看；不写都在一个会话里。在另一台设备的 AI 上跑的评审项没有检出的代码，用 `code_workspace`（`list / read / grep / git`，只读，不用写 `run_id`）读发起评审那台机器上的。
 
-`submit_review`、`submit_change_points`（评审项）和 `rule_review`（评审负责人）只在对应的评审运行里可用。按修改项推进的交办里还有：编码 Agent 的 `plan_tasks`（拆分、估轮数）、`finish_task`（说明一项做完了；没提交的改动由宿主作为这一项提交）、`report_task`（owner 认为要本人定，必须带 question 和两三个 options，有发起交办的助手时先交给它，它定不了才问本人；disputed 有异议；blocked 被挡住或缺外部字段，交给发起交办的助手）、`ask_reviewer`（问提出这一项的评审项，它在自己这次交办的会话里回答）、`dispatch_tasks`（编码负责人把几组互不相干的项分给编码助手，同时做，这一轮结束时合并）；评审项的 `verify_tasks`（逐项验证）；评审负责人的 `plan_review`（这次评审谁看、看什么，`second_look` 请另一个模型复看）、`rule_dispute`（评审项坚持、编码 Agent 仍有异议时裁决），`rule_review` 的裁决可带 `owner`（要本人决定的问题和选项；和 `escalate`、`rule_dispute` 的 owner 一样，有发起交办的助手时先交给它），和已有修改项重复的用 `merge` + `task`（如 T5）合到那一项；问题成立但现在的用法碰不到（假想的并发、协议被乱用、极少见的时序、需求没要求的加固）用 `defer` 记成以后再做（要写 note），不挡交付；已完成的项没改好或改出新问题时 accept / defer 带 `follows`（如 T5），同一处修到第三层以后宿主交给助手判断。
+`submit_review`、`submit_change_points`（评审项）和 `rule_review`（评审负责人）只在对应的评审运行里可用。用 `rule_review` 合并重复问题时，保留一条，其他问题用 `merge` 和 `into` 指向它的编号。合并关系不能成环。
+
+按修改项推进的交办里还有：编码 Agent 的 `plan_tasks`（拆分、估轮数）、`finish_task`（说明一项做完了；没提交的改动由宿主作为这一项提交）、`report_task`（owner 认为要本人定，必须带 question 和两三个 options，有发起交办的助手时先交给它，它定不了才问本人；disputed 有异议；blocked 被挡住或缺外部字段，交给发起交办的助手）、`ask_reviewer`（问提出这一项的评审项，它在自己这次交办的会话里回答）、`dispatch_tasks`（编码负责人把几组互不相干的项分给编码助手，同时做，这一轮结束时合并）；评审项的 `verify_tasks`（逐项验证）；评审负责人的 `plan_review`（这次评审谁看、看什么，`second_look` 请另一个模型复看）、`rule_dispute`（评审项坚持、编码 Agent 仍有异议时裁决），`rule_review` 的裁决可带 `owner`（要本人决定的问题和选项；和 `escalate`、`rule_dispute` 的 owner 一样，有发起交办的助手时先交给它），和已有修改项重复的用 `merge` + `task`（如 T5）合到那一项；问题成立但现在的用法碰不到（假想的并发、协议被乱用、极少见的时序、需求没要求的加固）用 `defer` 记成以后再做（要写 note），不挡交付；已完成的项没改好或改出新问题时 accept / defer 带 `follows`（如 T5），同一处修到第三层以后宿主交给助手判断。
 
 交办停下时宿主已经发给本人的卡片和通知（交办完成、要不要先推送、暂停的原因）会列在交给助手的那一轮里：助手的汇报只写卡片上没有的（判断、建议、偏离、这一轮处理了什么），卡片已经说全就 `stay_quiet`。助手设的唤醒正好在这一轮结束前后醒来、已经汇报过这次交办（唤醒的说明里写着这一轮或这次交办的运行 id）时，宿主不再起交给助手的那一轮。
 

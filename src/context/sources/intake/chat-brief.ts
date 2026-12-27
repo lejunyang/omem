@@ -1,5 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { truncate } from "../../../core/util.ts";
 import { LEVEL_LABELS, type Level } from "./attention.ts";
 import { listFindings, parseLineRef, refsVisible, type Finding, type FindingKind } from "../findings.ts";
@@ -147,17 +148,23 @@ export async function chatFacts(app: App, s: { id: string; kind: string; uri: st
   const chat = chatIdOf(s);
   if (!chat) return { chat: null, facts: [] as ProfileFact[], ingestLevel: null as null | { level: Level; reason: string; sourceId: string } };
   const facts = (await chatProfile(app, chat, reader.userId, reader.scope)).facts.filter((f) => f.aspect === "purpose" || f.aspect === "kind" || f.aspect === "topic").slice(0, 6);
-  return { chat, facts, ingestLevel: await ingestLevelOf(app, chat, s.id) };
+  return { chat, facts, ingestLevel: await ingestLevelOf(app, chat, s.id, reader) };
 }
 
 /**
  * The level an 整理 run set on this source, or else on another source of the same chat (its other
  * months): 整理 read the lines, so this is a level set from the text, with its reason.
  */
-export async function ingestLevelOf(app: App, chat: string, sourceId: string): Promise<{ level: Level; reason: string; sourceId: string } | null> {
-  const r = await one<{ id: string; attention: string | null; attention_reason: string }>(app.db,
-    `select s.id, s.attention, s.attention_reason from sources s join runs r on r.id = s.attention_run
+export async function ingestLevelOf(app: App, chat: string, sourceId: string, reader: Reader): Promise<{ level: Level; reason: string; sourceId: string } | null> {
+  const rows = await all<{ id: string; space_id: string; attention: string | null; attention_reason: string }>(app.db,
+    `select s.id, s.space_id, s.attention, s.attention_reason from sources s join runs r on r.id = s.attention_run
       where (s.id = ?1 or json_extract(s.meta, '$.chatId') = ?2) and s.kind = 'chat' and s.deleted_at is null and s.attention_by = 'agent' and r.kind = 'ingest'
-      order by s.id = ?1 desc, s.attention_at desc limit 1`, sourceId, chat);
-  return r ? { level: (r.attention as Level | null) ?? "normal", reason: r.attention_reason, sourceId: r.id } : null;
+      order by s.id = ?1 desc, s.attention_at desc`, sourceId, chat);
+  // One chat can have copies in different personal spaces, each with its own reading limits.
+  for (const r of rows) {
+    if (reader.scope && !reader.scope.includes(r.space_id)) continue;
+    if (await sourceVisible(app, reader.userId, r.id) !== true) continue;
+    return { level: (r.attention as Level | null) ?? "normal", reason: r.attention_reason, sourceId: r.id };
+  }
+  return null;
 }

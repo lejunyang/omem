@@ -44,19 +44,26 @@ it("沙箱里的运行发文件：/tmp 指本轮自己的临时目录，工作�
 it("沙箱里的运行和成员的运行只发它看得到的文件：范围外的路径、主人 HOME 下的文件、指向外面的链接都被拒", async () => {
   const { app, secret, member, ctx } = await fixture();
   const ownerKey = join(homedir(), ".ssh", "id_ed25519");
+  const hostKey = join(secret, "key");
+  // A host path under /tmp names a missing file in the run's private /tmp. Other host paths fail the scope check.
+  const denied = hostKey.startsWith("/tmp/")
+    ? { status: 400, message: `找不到文件 ${hostKey}` }
+    : { status: 403, message: expect.stringContaining("不在这次运行能发的位置") };
   for (const user of ["owner", member]) {
-    // The fixture lies under the host's /tmp: in a sandbox that name is the run's own /tmp, not the host file.
-    await expect(runSendFile(await ctx(user, true), join(secret, "key"))).rejects.toThrow("找不到文件");
-    await expect(runSendFile(await ctx(user, true), "/etc/hostname")).rejects.toThrow("只能发本轮 /tmp、工作区、$OMEM_ARTIFACTS");
-    await expect(runSendFile(await ctx(user, true), "/tmp/link")).rejects.toThrow("指向这次运行能发的位置以外的链接");
+    const run = await ctx(user, true);
+    await expect(runSendFile(run, "/tmp/secret/key")).rejects.toMatchObject({ status: 400, message: "找不到文件 /tmp/secret/key" });
+    await expect(runSendFile(run, hostKey)).rejects.toMatchObject(denied);
+    await expect(runSendFile(run, "/etc/hostname")).rejects.toThrow("只能发本轮 /tmp、工作区、$OMEM_ARTIFACTS");
+    await expect(runSendFile(run, "/tmp/link")).rejects.toThrow("指向这次运行能发的位置以外的链接");
   }
   // A member's run outside a sandbox still cannot have the host send the owner's files.
   await expect(runSendFile(await ctx(member, true), ownerKey)).rejects.toThrow("不在这次运行能发的位置");
   await expect(runSendFile(await ctx(member, false), ownerKey)).rejects.toThrow("不在这次运行能发的位置");
+  await expect(runSendFile(await ctx(member, false), hostKey)).rejects.toMatchObject({ status: 403, message: expect.stringContaining("不在这次运行能发的位置") });
   await expect(runSendFile(await ctx(member, false), join(app.home, "config.json"))).rejects.toThrow("不在这次运行能发的位置");
   await expect(runSendFile(await ctx(member, false), "/tmp/report.xlsx")).rejects.toThrow("不在这次运行能发的位置");
   // The owner's own run outside a sandbox reads this machine as before.
-  expect(await runSendFile(await ctx("owner", false), join(secret, "key"))).toBe(join(secret, "key"));
+  expect(await runSendFile(await ctx("owner", false), hostKey)).toBe(hostKey);
 });
 
 it("成员的运行能发自己这次放进 $OMEM_ARTIFACTS 的文件和自己能读的 /api/files 文件", async () => {

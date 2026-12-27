@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { mkdirSync, renameSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
+import * as spaces from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
@@ -26,7 +28,7 @@ const redone = async () => { while (!(await redoState(app))?.finishedAt) await n
 beforeEach(async () => {
   app = await testApp();
   for (const [id, name] of [["wang", "小王"], ["lin", "小林"], ["zhou", "小周"]]) await createUser(app, { id, name });
-  await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  await spaces.createSpace(app, { id: "team", name: "项目 A", kind: "project" });
   await addMember(app, "team", "wang", "editor");
   await addMember(app, "team", "lin", "manager");
   await addMember(app, "team", "zhou", "reader");
@@ -48,6 +50,31 @@ it("插件给谁看由本人定；成员只管自己的，看得到谁打开的"
   expect((await ask("wang", "PUT", `/api/my/material-filters/${encodeURIComponent(filter.key)}`, { on: false })).status).toBe(200);
   expect((await ask("wang", "GET", "/api/my/material-filters")).body.filters).toMatchObject([{ on: false, mine: { on: false } }]);
   expect((await ask("lin", "GET", "/api/my/material-filters")).body.filters).toMatchObject([{ on: true, mine: null }]);
+
+  // 核对空间时另一次请求改了强制开关，改范围的请求不能把开关改回去。
+  const actual = spaces.findSpace;
+  const check = vi.spyOn(spaces, "findSpace").mockImplementationOnce(async (...args) => {
+    expect((await ask("owner", "PUT", url, { force: true })).status).toBe(200);
+    return actual(...args);
+  });
+  try {
+    expect((await ask("owner", "PUT", url, { spaces: [personalSpaceId("lin")] })).status).toBe(200);
+    expect(app.config.materials.filters[filter.key]).toMatchObject({ spaces: [personalSpaceId("lin")], force: true });
+  } finally { check.mockRestore(); }
+
+  // 保存失败不能让服务在内存里关掉处理插件，或使用未保存的顺序。
+  const config = join(app.home, "config.json"), backup = join(app.home, "before.json");
+  const before = structuredClone(app.config.materials);
+  renameSync(config, backup);
+  mkdirSync(config);
+  try {
+    expect((await ask("owner", "PUT", url, { on: "off" })).status).toBeGreaterThanOrEqual(400);
+    expect((await ask("owner", "PUT", "/api/materials/order", { keys: [filter.key] })).status).toBeGreaterThanOrEqual(400);
+    expect(app.config.materials).toEqual(before);
+  } finally {
+    rmdirSync(config);
+    renameSync(backup, config);
+  }
 });
 
 it("账号密码的处理在设置里改，不动插件那部分；插件那部分走不了设置接口", async () => {
@@ -88,6 +115,9 @@ it("重新处理：自己的个人空间和自己管的空间才行", async () =
 it("按标签找得到，助手的 list_sources 也一样", async () => {
   await bringText(app, "team", { text: "登录密码：Zx9!kkQ2", title: "环境说明" }, { userId: "lin" });
   await bringText(app, "team", { text: "周会纪要", title: "周会" }, { userId: "lin" });
+  for (const invalid of ["limit=-1", "offset=-1", "limit=0.5", "offset=0.5"])
+    expect((await ask("lin", "GET", `/api/sources?space=team&${invalid}`)).status).toBe(400);
+  expect((await ask("lin", "GET", "/api/sources?space=team&limit=0")).body).toMatchObject({ total: 2, sources: [] });
   const label = encodeURIComponent("含账号或密钥");
   expect((await ask("lin", "GET", `/api/sources?space=team&label=${label}`)).body.sources.map((s: { title: string }) => s.title)).toEqual(["环境说明"]);
   const listed = await callTool({ app, userId: "lin", spaceId: "team", runId: null, spaces: null, tools: null, actor: "agent" }, "list_sources", { space: "team", label: "含账号或密钥" });

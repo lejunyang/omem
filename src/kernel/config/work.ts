@@ -171,7 +171,7 @@ export const workFields = {
         .default({ todo: 14, decision: 7, watch: 7, waiting: 14, reminder: 1 }),
       infer: z.boolean().default(true),
     })
-    .default({ expiry: true, days: { todo: 14, decision: 7, watch: 7, waiting: 14, reminder: 1 }, infer: true }),
+    .prefault({}),
   longTasks: z.object({
     auto: z.object({
       studies: z.boolean().default(true), code: z.boolean().default(true), agentWork: z.boolean().default(true),

@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAsk } from "../../../src/kernel/asks/asks.ts";
 import { hostToldOwner, reportedSince } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { mayStayQuiet } from "../../../src/loops/chat/quiet.ts";
-import { getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import * as sessions from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { WAKE_NOTE } from "../../../src/loops/supervise/wakes.ts";
 import { one, run } from "../../../src/core/db.ts";
@@ -73,6 +75,21 @@ describe("a coding round's result handed to the assistant", () => {
       const note = await addMessage(app, t.id, "assistant", "唤醒：看一下交办 r_work 第 7 轮 r_round7 的结果", null, { wake: { note: "r_round7" }, record: true });
       await addRun(app, "r_wake", "ask", { conversationId: t.id, messageIds: [note], wake: true }, { created: at(-12), finished: at(-8), output: { answer: "第 7 轮做完了" } });
       expect(await reportedSince(app, t.id, handoff, "r_handoff")).toBe("r_wake");
+      // 只有报告可去重。排队期间合并了本人的消息，仍要回答。
+      const report = await addMessage(app, t.id, "assistant", "第 7 轮完成", null, { codeResult: handoff.runId });
+      const question = await addMessage(app, t.id, "user", "第 7 轮改了什么？");
+      const ask = async (messageIds: string[]) => {
+        const job = await createRun(app, { kind: "ask", userId: "owner", title: "编码结果", lane: t.id, spaceId: "personal",
+          input: { conversationId: t.id, messageIds, handoff }, taken: true });
+        return __testHandlers.get("ask")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+      };
+      const turn = vi.spyOn(sessions, "threadTurn").mockResolvedValue({ text: "第 7 轮补齐了退款记录。", mode: "fresh", agent: "fake", profileId: "fake" });
+      try {
+        expect(await ask([report])).toMatchObject({ skipped: "已由 r_wake 汇报" });
+        expect(await ask([report, question])).toMatchObject({ answer: "第 7 轮补齐了退款记录。", channelDelivered: true });
+        expect(turn).toHaveBeenCalledTimes(1);
+        expect(turn.mock.calls[0][2].map(m => m.id)).toEqual([report, question]);
+      } finally { turn.mockRestore(); }
       // One that stayed quiet, or was about something else, does not count.
       await run(app.db, "update runs set output = ? where id = 'r_wake'", JSON.stringify({ quiet: true }));
       expect(await reportedSince(app, t.id, handoff, "r_handoff")).toBeNull();
@@ -102,6 +119,15 @@ describe("a coding round's result handed to the assistant", () => {
       expect(told[0]).toContain("先推送验证 / 剩下的以后再做");
       expect(told[1]).toContain("交办暂停");
       expect(await mayStayQuiet(app, await getRun(app, "r_handoff"))).toBe(true);
+      const r = await getRun(app, "r_handoff");
+      const report = await addMessage(app, t.id, "assistant", "交回报告");
+      const question = await addMessage(app, t.id, "user", "退款问题修好了吗？");
+      for (const kind of ["code", "code-tasks", "design"]) {
+        const input = { ...r.input, handoff: { ...handoff, kind }, messageIds: [report] };
+        expect(await mayStayQuiet(app, { ...r, input })).toBe(true);
+        expect(await mayStayQuiet(app, { ...r, input: { ...input, messageIds: [report, question] } })).toBe(false);
+        expect(await mayStayQuiet(app, { ...r, input, output: { steered: [question] } })).toBe(false);
+      }
     } finally { await settle(); app.db.close(); }
   });
 });

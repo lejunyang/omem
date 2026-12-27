@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { createRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
-import { startFix, workRuns } from "../../../../src/loops/coding/review/review-fix.ts";
+import { previousReviewChecks, startFix, workRuns } from "../../../../src/loops/coding/review/review-fix.ts";
 import { run } from "../../../../src/core/db.ts";
 
 it("continues a standalone branch-review fix in the same workspace, preserving execution and rejecting duplicate clicks", async () => {
@@ -32,6 +32,23 @@ it("continues a standalone branch-review fix in the same workspace, preserving e
     await run(app.db, "update runs set status='done' where id=?", third.id);
     await setRunOutput(app, first.id, { appliedAt: new Date().toISOString() });
     await expect(startFix(app, third.id, { findingIds: [], text: "不能修改已释放工作区" }, "owner")).rejects.toThrow(/已应用或丢弃|已经应用到目标目录/);
+  } finally { app.db.close(); }
+});
+
+it("独立交办连续两轮只审一部分后，能找回最近的完整评审项", async () => {
+  const app = await testApp();
+  try {
+    const make = async (round: number, checks: string[], continueFrom?: string, targeted = false) => {
+      const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "核对退款", input: { round, continueFrom, ...(targeted && { reviewOnly: checks }) } });
+      await setRunOutput(app, r.id, { reviewPlan: { checks } });
+      return r.id;
+    };
+    const first = await make(1, ["reviewer", "review-arch", "review-business"]);
+    await make(2, ["review-business"], first, true);
+    await make(3, ["review-arch"], first, true);
+    const last = await make(4, ["reviewer", "review-style"], first);
+    expect(await previousReviewChecks(app, last)).toEqual(["reviewer", "review-arch", "review-business"]);
+    expect(await previousReviewChecks(app, await make(5, ["review-style"], first, true))).toEqual(["reviewer", "review-style"]);
   } finally { app.db.close(); }
 });
 

@@ -1,12 +1,13 @@
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, run, tx } from "../../core/db.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { DECISION_SCENES } from "../../kernel/asks/decision-scenes.ts";
 import { addRemindExample, dropRemindExample, listRemindExamples } from "../../kernel/asks/notify-lessons.ts";
 import { quietRows, type QuietRow, type VerdictEntry } from "../../kernel/runs/handling.ts";
 import { requireIntake } from "./enabled.ts";
 import { defaultContext, getContext, listContexts } from "./listen.ts";
+import { casesForMessage } from "./listen-cases.ts";
 import { recordCase } from "./watch-trial.ts";
 
 /**
@@ -50,17 +51,29 @@ export async function markRemind(app: App, userId: string, messageId: string, re
   await tx(app.db, async () => {
     if (remind) await addRemindExample(app, userId, { id: messageId, text: `${m.chat_name ? `群「${m.chat_name}」里` : ""}${m.sender_name}：${truncate(m.content.replace(/\s+/g, " "), 200)}` });
     else await dropRemindExample(app, userId, messageId);
-    // 只改“不用提醒”“不用看”的那次判断：同一次运行里别的判断和这句话无关。
-    for (const d of runs.length ? await all<{ id: string; scene: string; taken: string; stop_choice: string | null }>(app.db, `select id, scene, taken, stop_choice from decisions where ref in (${runs.map(() => "?").join(",")}) and scene in ('triage','watch') and adopted = 1`, ...runs) : []) {
+    // 一次判断或一个案例可以涵盖多条消息，最后一条取消时才撤掉共用的标注。
+    const remaining = new Set(remind ? [] : (await listRemindExamples(app, userId)).map(x => x.id));
+    const excludeMarked = remaining.size ? `and not exists (
+      select 1 from handled_messages h where h.message_id in (${[...remaining].map(() => "?").join(",")})
+        and h.verdict = 'quiet' and h.run_id = d.ref)` : "";
+    // 只改“不用提醒”“不用看”的那次判断，同一次运行里别的判断和这句话无关。
+    const decisions = runs.length ? await all<{ id: string; scene: string; taken: string; stop_choice: string | null }>(app.db,
+      `select id, scene, taken, stop_choice from decisions d where ref in (${runs.map(() => "?").join(",")})
+        and scene in ('triage','watch') and adopted = 1 ${excludeMarked}`, ...runs, ...remaining) : [];
+    for (const d of decisions) {
       if (d.taken !== (d.stop_choice ?? DECISION_SCENES[d.scene as "triage" | "watch"].risky)) continue;
       if (remind) await run(app.db, "update decisions set label = 'needed', label_why = ?, labelled_at = ? where id = ?", MARKED, at, d.id);
       else await run(app.db, "update decisions set label = null, label_why = null, labelled_at = null where id = ? and label_why = ?", d.id, MARKED);
     }
     for (const id of new Set(await seqMap(rows, async (r) => (r.actor === "watch" || r.actor === "situation") && (await getContext(app, r.rule))?.id || (await defaultContext(app)).id))) {
-      const mine = (await one<{ id: string }>(app.db, "select id from reply_samples where context_id = ? and instr(message_ids, ?) > 0 order by created_at desc limit 1", id, messageId))?.id;
-      if (!remind) await run(app.db, "update reply_samples set verdict = null, note = null where context_id = ? and instr(message_ids, ?) > 0 and note = ?", id, messageId, MARKED);
-      else {
-        const sample = mine ?? await recordCase(app, (await getContext(app, id))!, { chatId: m.chat_id, chatName: m.chat_name ?? "", runId: null, asker: m.sender_name, ask: truncate(m.content, 800), replyTo: messageId });
+      const samples = await casesForMessage(app, id, messageId);
+      if (!remind) {
+        for (const sample of samples) {
+          if (sample.messageIds.some(mid => remaining.has(mid))) continue;
+          await run(app.db, "update reply_samples set verdict = null, note = null where id = ? and note = ?", sample.id, MARKED);
+        }
+      } else {
+        const sample = samples[0]?.id ?? await recordCase(app, (await getContext(app, id))!, { chatId: m.chat_id, chatName: m.chat_name ?? "", runId: null, asker: m.sender_name, ask: truncate(m.content, 800), replyTo: messageId });
         await run(app.db, "update reply_samples set verdict = 'should-reply', note = ?, decided_at = coalesce(decided_at, ?) where id = ?", MARKED, at, sample);
       }
     }

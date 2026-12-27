@@ -18,7 +18,7 @@
     "build:plugins": "node scripts/build-plugins.ts",
     "start": "node dist/src/cli.js serve",
     "cli": "node src/cli.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json && npm run check:db-async && vue-tsc --noEmit -p web/tsconfig.json --allowImportingTsExtensions",
+    "typecheck": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && npm run check:db-async && vue-tsc --noEmit -p web/tsconfig.json --allowImportingTsExtensions",
     "test": "vitest run",
     "check:db-async": "node --no-warnings --max-old-space-size=8192 scripts/db-async.ts",
     "check:sql-plans": "vitest run --config vitest.sql-plans.config.ts",
