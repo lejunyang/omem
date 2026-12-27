@@ -198,13 +198,8 @@ export async function visiblePromotionIds(app: App, userId: string, roots: strin
   if (!roots.length) return undefined;
   const visibleTo = await runAudience(app, userId, "code.work.view");
   if (!visibleTo) return undefined;
-  const { listCodeWorks } = await import("../../coding/tasks/code-works.ts");
-  const visible = new Set<string>();
-  for (let i = 0; i < roots.length; i += 200) {
-    const works = await listCodeWorks(app, { roots: roots.slice(i, i + 200), ended: true, limit: 200, visibleTo });
-    for (const w of works) visible.add(w.rootId);
-  }
-  return visible;
+  const { visibleCodeWorkIds } = await import("../../coding/tasks/code-works.ts");
+  return visibleCodeWorkIds(app, roots, visibleTo);
 }
 
 // The host's notes include run ids and commands. Filtering just the link would still reveal a private job.

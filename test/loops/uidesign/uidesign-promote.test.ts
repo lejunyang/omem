@@ -16,7 +16,7 @@ import { addMember, createUser } from "../../../src/core/users.ts";
 import { now } from "../../../src/core/util.ts";
 import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
-import { onProtoStage, promoteProto, recordStage, settleProtoPromotion, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
+import { onProtoStage, promoteProto, recordStage, settleProtoPromotion, visiblePromotionIds, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
 import { confirmProto, deliveryPackage, getProto, handoffProto, protoStatusText, protoVersions } from "../../../src/loops/uidesign/protos/index.ts";
 import { registerUiDesignProtoRoutes } from "../../../src/loops/uidesign/http/protos.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -311,6 +311,34 @@ describe("原型转正", () => {
     await setRunOutput(app, next.runId, { discardedAt: now() });
     await run(app.db, "update runs set status = 'cancelled' where id = ?", next.runId);
     expect((await as("owner", "POST", url + "/promote", { version: 1, promoteRunId: first.runId })).statusCode).toBe(409);
+  });
+
+  it("转正历史分批核对交办，任何一轮超出权限或收回查看权后都不可见", async () => {
+    const user = "history-reader", at = now();
+    await createUser(app, { id: user, name: "小王" });
+    await addMember(app, "shop", user, "editor");
+    const add = async (id: string, scope: string[], root?: string) => {
+      await run(app.db, "insert into runs(id,kind,space_id,user_id,status,title,input,scope,created_at,finished_at) values (?,'code','shop','owner','done',?,?,?,?,?)",
+        id, id, JSON.stringify({ continueFrom: root }), JSON.stringify(scope), at, at);
+    };
+    await add("first", ["shop"]);
+    await add("first-2", ["shop"], "first");
+    await add("restricted", ["shop"]);
+    await add("restricted-2", ["shop", "personal"], "restricted");
+    await add("hidden", ["personal"]);
+    await add("last", ["shop"]);
+    const roots = ["first", "first-2", "restricted", "hidden", ...Array.from({ length: 196 }, (_, i) => "missing-" + i), "last"];
+    expect(await visiblePromotionIds(app, user, [])).toBeUndefined();
+    const reads = vi.spyOn(await import("../../../src/core/db.ts"), "all");
+    try {
+      expect(await visiblePromotionIds(app, user, roots)).toEqual(new Set(["first", "last"]));
+      const batches = reads.mock.calls.filter(([, , ...args]) => args.includes("first") || args.includes("last"));
+      expect(batches).toHaveLength(2);
+      for (const [, sql] of batches) expect(sql).toMatch(/^select id from runs /);
+    } finally { reads.mockRestore(); }
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)",
+      user, "code.work.view", "space", "shop", "deny", at, "owner", at);
+    expect(await visiblePromotionIds(app, user, roots)).toEqual(new Set());
   });
 
   it("设计同学能确认完成度，看不到交办时不返回运行、分支和检查命令，旧页面也不能确认新交办", async () => {

@@ -120,16 +120,18 @@ export type WorkFilter = {
 function workPredicate(viewer: RunAudience) {
   const root = runPredicate(viewer);
   const round = runPredicate(viewer, "x");
-  return { sql: `${root.sql} and not exists(select 1 from runs x where json_extract(x.input,'$.continueFrom')=runs.id and not ${round.sql})`, params: [...root.params, ...round.params] };
+  // Run IDs are strings. Drop the column's TEXT affinity so SQLite can seek runs_continue_from for each root.
+  return { sql: `${root.sql} and not exists(select 1 from runs x where json_extract(x.input,'$.continueFrom')=+runs.id and not ${round.sql})`, params: [...root.params, ...round.params] };
 }
 
 type Query = { sql: string; params: (string | number)[] };
+type RootSelection = { work: RootRow; id: Pick<RootRow, "id"> };
 
 /**
  * The first runs of the works asked for. What it reads of each is in the run's whole output (54 MB for 530 works,
  * seconds from a cold disk): on the main thread only with `roots` or `changedSince`, which leave a few.
  */
-async function rootsQuery(app: App, f: WorkFilter): Promise<Query | null> {
+async function rootsQuery(app: App, f: WorkFilter, select: keyof RootSelection = "work"): Promise<Query | null> {
   const where = ["kind = 'code'", "json_extract(input, '$.continueFrom') is null"];
   const params: (string | number)[] = [];
   if (f.forUserId) {
@@ -161,12 +163,22 @@ async function rootsQuery(app: App, f: WorkFilter): Promise<Query | null> {
       or exists (select 1 from runs x where x.kind = 'code' and json_extract(x.input, '$.continueFrom') = runs.id and (x.id = ? or x.title like ? escape '!')))`);
     params.push(q, like, like, like, q, like);
   }
-  return { sql: `select ${ROOT_COLS} from runs where ${where.join(" and ")}`, params };
+  return { sql: `select ${select === "id" ? "id" : ROOT_COLS} from runs where ${where.join(" and ")}`, params };
 }
 
-async function rootsOf(app: App, f: WorkFilter) {
-  const query = await rootsQuery(app, f);
-  return query ? all<RootRow>(app.db, query.sql, ...query.params) : [];
+async function rootsOf<K extends keyof RootSelection = "work">(app: App, f: WorkFilter, select?: K) {
+  const query = await rootsQuery(app, f, select);
+  return query ? all<RootSelection[K]>(app.db, query.sql, ...query.params) : [];
+}
+
+/** Check links against the same all-round visibility rule without reading outputs or building work details. */
+export async function visibleCodeWorkIds(app: App, roots: string[], visibleTo: RunAudience) {
+  const visible = new Set<string>();
+  for (let i = 0; i < roots.length; i += 200) {
+    const rows = await rootsOf(app, { roots: roots.slice(i, i + 200), visibleTo }, "id");
+    for (const row of rows) visible.add(row.id);
+  }
+  return visible;
 }
 
 /** On the main thread: for a few works (`roots`, `changedSince`). For the whole list see `readCodeWorks`. */
