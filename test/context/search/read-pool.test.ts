@@ -100,6 +100,22 @@ it("uses the shortest queue at capacity and counts waiting against the deadline"
   await expect(next).resolves.toBe(11);
 });
 
+it("没写明期限的查询线上等 5 秒，测试里放宽到 15 秒", async () => {
+  const waited = async (setting: string | undefined) => {
+    vi.stubEnv("OMEM_READ_WAIT_MS", setting); vi.resetModules();
+    const { ReadProcess } = await import("../../../src/context/search/read-process.ts");
+    const reader = new ReadProcess("/tmp/示例.db"), at = Date.now();
+    let ms = 0;
+    const done = reader.request(sql(1)).catch(() => { ms = Date.now() - at; });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await done; reader.stop();
+    return ms;
+  };
+  const inTests = process.env.OMEM_READ_WAIT_MS;
+  try { expect([await waited(undefined), await waited(inTests)]).toEqual([5000, 15_000]); }
+  finally { vi.unstubAllEnvs(); }
+});
+
 it("keeps a different worker's queued read after an active read times out", async () => {
   const pool = readProcess(app);
   const timedOut = expect(pool.request(sql(0), 20)).rejects.toBeInstanceOf(SearchTimeout);

@@ -40,6 +40,9 @@ export class SearchTimeout extends Error {
   constructor() { super("检索通道超时"); this.name = "SearchTimeout"; }
 }
 
+/** 没写明期限的查询最多等多久，排队和启动进程都算在内。OMEM_READ_WAIT_MS 给测试用：机器忙时光启动进程就要四五秒。 */
+const READ_WAIT_MS = Number(process.env.OMEM_READ_WAIT_MS) || 5000;
+
 /** A reusable read-only process; queue time counts towards the deadline. No shell or HTTP. */
 export class ReadProcess {
   private child: ChildProcess | null = null;
@@ -121,7 +124,7 @@ export class ReadProcess {
 
   get pending() { return this.queue.waiting + (this.active ? 1 : 0); }
 
-  async request<T>(job: ReadJob, budgetMs = 5000): Promise<T> {
+  async request<T>(job: ReadJob, budgetMs = READ_WAIT_MS): Promise<T> {
     const id = ++this.seq;
     const queue = this.queue;
     queue.waiting++;
