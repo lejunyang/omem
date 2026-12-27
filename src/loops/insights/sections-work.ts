@@ -423,8 +423,9 @@ export async function distillSection(c: Ctx): Promise<Section> {
     }
     for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["pending", "待写"], ["insufficient", "材料不足"]] as const) {
       const xs = st.rows.filter((n) => n.status === status);
-      const held = xs.filter((n) => st.waits.has(n.id)).length;
-      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条要写成页面的，在等这个空间的收录提纲或样张定下来，明细里写了在等什么。` : undefined));
+      const why = xs.flatMap((n) => st.waits.get(n.id) ?? []), held = why.length;
+      const reasons = [...new Set(why)].map((w) => [w, why.filter((x) => x === w).length] as const).sort((x, y) => y[1] - x[1]);
+      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条要写成页面的先等着：${reasons.map(([w, n]) => `${w} ${n} 条`).join("；")}。明细里写了每条在等什么。` : undefined));
     }
     const records = await seqMap(st.used, async u => {
       const item = ref(u.n);
