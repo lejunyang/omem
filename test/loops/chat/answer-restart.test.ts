@@ -9,6 +9,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { summaryOrigins } from "../../../src/kernel/base/message-origins.ts";
+import { keepVersion } from "../../../src/loops/chat/pair/pair-rewrite.ts";
 import { mayStayQuiet } from "../../../src/loops/chat/quiet.ts";
 import { recheckAnswer } from "../../../src/loops/chat/awareness.ts";
 
@@ -244,6 +245,47 @@ it("模型处理期间补入更早的消息，旧结果不能让进度越过漏�
     await finish(app, job.id);
     await summarize(app, (await sessions.maybeSummarize(app, id, 1))!);
     expect(inTask(model.mock.calls[1][1].task)).toEqual([1, 2, 3]);
+  } finally { model.mockRestore(); app.db.close(); }
+});
+
+it.each(["改选回答", "更正发言人"])("整理期间%s，保留进度并在重试时按新内容整理", async change => {
+  const app = await testApp();
+  const model = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("意外的摘要调用"));
+  try {
+    const { id } = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+    const check = { checkId: "demo-check", at: new Date(0).toISOString() };
+    const question = await addMessage(app, id, "user", "核对账期", null, { speaker: "小林" });
+    const original = await addMessage(app, id, "assistant", "初稿的结论", null, { pairing: { rewrite: check } });
+    await addMessage(app, id, "assistant", "改稿的结论", null, { pairRewrite: { checkId: check.checkId, of: original } });
+    await keepVersion(app, id, check, "revised");
+    const keep = change === "改选回答" ? "original" : "revised";
+    model.mockImplementationOnce(async () => {
+      if (change === "改选回答") await keepVersion(app, id, check, keep);
+      else await run(app.db, "update messages set meta = ? where id = ?", JSON.stringify({ speaker: "小王" }), question);
+      return generated("迟到的摘要");
+    }).mockImplementationOnce(async () => {
+      // 确认仍用同一版只会更新偏好，不改变模型读到的内容。
+      await keepVersion(app, id, check, keep, keep);
+      return generated("当前摘要");
+    });
+    const job = (await sessions.maybeSummarize(app, id, 1))!;
+    await summarize(app, job);
+    expect(model).toHaveBeenCalledTimes(1);
+    const first = model.mock.calls[0][1];
+    expect(first.task).toMatch(/小林（[\s\S]*改稿的结论/);
+    expect(first.task).not.toContain("初稿的结论");
+    const before = await getThread(app, id);
+    expect(before).toMatchObject({ summary: "", summaryAt: null });
+    expect(before.settings.summaryCursor).toBeUndefined();
+    const retry = await getRun(app, job.id);
+    expect(retry.output.summaryBatches).toBeUndefined();
+    await summarize(app, retry);
+    expect(model).toHaveBeenCalledTimes(2);
+    const second = model.mock.calls[1][1];
+    expect(second.stageKey).not.toBe(first.stageKey);
+    expect(second.task).toContain(change === "改选回答" ? "初稿的结论" : "小王（");
+    expect(second.task).not.toContain(change === "改选回答" ? "改稿的结论" : "小林（");
+    expect((await getThread(app, id)).summary).toBe("当前摘要");
   } finally { model.mockRestore(); app.db.close(); }
 });
 

@@ -589,22 +589,23 @@ async function summarySpace(ctx: RunContext, t: Thread, user: string) {
   return await can(ctx.app, user, "space.read", spaceId) ? spaceId : null;
 }
 
-async function summarizeBatch(ctx: RunContext, t: Thread, user: string, spaceId: string, fresh: ThreadMessage[]) {
+function summarySpeaker(t: Thread, m: ThreadMessage) {
+  if (m.role !== "user") {
+    const agent = handedReportAgent(m.meta);
+    return agent ? `${agent} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理";
+  }
+  const { speaker, asker, userId } = m.meta;
+  if (typeof speaker === "string" && speaker.trim()) return speaker;
+  if (typeof asker === "string" && asker.trim()) return asker;
+  if (typeof userId === "string" && userId.trim()) return instanceOwner(userId) ? "本人" : "成员";
   // 普通私聊里本人的消息省略用户 ID。群消息、关注和旧成员会话缺少署名时不能这样推断。
   const personal = t.channel !== "listen" && !t.settings.group && instanceOwner(t.userId)
     && (t.channel === "web" || t.channel === "cli" || t.settings.group === false);
-  const who = (m: ThreadMessage) => {
-    if (m.role !== "user") {
-      const agent = handedReportAgent(m.meta);
-      return agent ? `${agent} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理";
-    }
-    const { speaker, asker, userId } = m.meta;
-    if (typeof speaker === "string" && speaker.trim()) return speaker;
-    if (typeof asker === "string" && asker.trim()) return asker;
-    if (typeof userId === "string" && userId.trim()) return instanceOwner(userId) ? "本人" : "成员";
-    return personal ? "本人" : "未署名";
-  };
-  const transcript = fresh.map((m) => `${who(m)}（${localStamp(m.createdAt, ctx.app.config.timezone)}）：${truncate(countedText(m), 1200)}`).join("\n\n");
+  return personal ? "本人" : "未署名";
+}
+
+async function summarizeBatch(ctx: RunContext, t: Thread, user: string, spaceId: string, fresh: ThreadMessage[]) {
+  const transcript = fresh.map((m) => `${summarySpeaker(t, m)}（${localStamp(m.createdAt, ctx.app.config.timezone)}）：${truncate(countedText(m), 1200)}`).join("\n\n");
   const listening = t.channel === "listen"
     ? "\n\n这是助手替本人关注的群（一个或几个）的会话：写成三段，“在聊的话题”（谁在推进什么）、“没结的问题”（谁问了什么、还在等什么）、“已有结论”（定了什么、查清了什么，带人名）。只写群里的事，不写助手的处理过程。"
     : "";
@@ -656,9 +657,10 @@ registerHandler("thread-summary", async (ctx) => {
         || !sameJson(current.settings.summaryCursor, t.settings.summaryCursor)
         || !sameJson(current.settings.summaryOrigins, t.settings.summaryOrigins)
         || await summarySpace(ctx, current, user) !== spaceId) return false;
-      // 新消息追加到末尾不影响本批。补入旧消息或关注材料来源改变时，保留原进度，防止漏读。
+      // 末尾追加消息不影响本批。改选回答或更正发言人只会改元数据，原文没变也要核对模型读到的内容。
       const head = await summaryMessages(ctx.app, current, fresh.length);
       if (fresh.some((m, i) => head[i]?.id !== m.id || head[i].createdAt !== m.createdAt || head[i].text !== m.text
+        || summarySpeaker(current, head[i]) !== summarySpeaker(t, m) || countedText(head[i]) !== countedText(m)
         || (t.channel === "listen" && !sameJson(head[i].meta, m.meta)))) return false;
       // 等待模型时可能新增或撤下归档副本，消息本身没有变化。两个时点的来源都要保留。
       const origins = result.origins ? mergeOrigins(result.origins,
