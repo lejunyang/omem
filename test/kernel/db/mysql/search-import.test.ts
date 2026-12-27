@@ -144,7 +144,9 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
       expect(await sql("select embedding from chunks where embedding is not null")).toEqual([{ embedding: bytes }]);
       await expect(sql("delete from memories")).rejects.toThrow();
       const pid = worker.pid;
-      await expect(sql("select sleep(2),1", 100)).rejects.toBeInstanceOf(SearchTimeout);
+      // 不用 sleep()：它被服务器打断时可能照常返回 1，不报错。
+      const all = "information_schema.collations";
+      await expect(sql(`select count(*) from ${all} a, ${all} b, ${all} c, ${all} d`, 100)).rejects.toBeInstanceOf(SearchTimeout);
       const options = { spaces: ["personal"], limit: 2 };
       expect(await worker.request({ op: "page-vectors", vector, options }, 30000)).toMatchObject([{ id: page }]);
       expect(worker.pid).toBe(pid);
