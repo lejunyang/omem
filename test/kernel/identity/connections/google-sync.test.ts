@@ -481,17 +481,32 @@ it("升级前没有分页标记的授权能用，普通刷新继续读取，重�
   expect(positions()).toEqual([null, "1", "2", "3", "4", "5", null, "1", "2"]);
 });
 
-it("列表和正文损坏都保留原范围，也不回显响应中的隐私信息", async () => {
-  await account(calendar);
-  const { id } = await watch(calendar);
-  route = () => new Response("private-marker");
-  expect(await sync(id)).toMatchObject({ failed: 1 });
-  const start = await cursor(id);
-  expect((await listWatches(app, "ann"))[0].lastError).not.toContain("private-marker");
-  route = (_, item) => item ? new Response("private-marker") : Response.json({ items: [{ id: "missing", updated }] });
+it.each([mail, calendar])("%s 列表和正文损坏都保留原范围，也不回显响应中的隐私信息", async provider => {
+  await account(provider);
+  const { id } = await watch(provider);
+  const key = provider === mail ? "threads" : "items", wrong = provider === mail ? "items" : "threads";
+  let start: string | null = null;
+  for (const bad of [
+    () => { throw new Error("private-marker"); },
+    () => new Response("private-marker"),
+    () => Response.json({ error: { message: "private-marker" } }),
+    () => Response.json({ [wrong]: [] }),
+    () => Response.json({ [key]: [], [wrong]: [{ id: "unexpected", updated }] }),
+  ]) {
+    route = bad;
+    expect(await sync(id)).toMatchObject({ failed: 1 });
+    start ??= await cursor(id);
+    expect(await cursor(id)).toBe(start);
+    expect.soft((await listWatches(app, "ann"))[0].lastError).not.toContain("private-marker");
+  }
+  route = (_, item) => item ? new Response("private-marker") : Response.json({ [key]: [{ id: "missing", updated }] });
   expect(await sync(id)).toMatchObject({ failed: 1 });
   expect(await cursor(id)).toBe(start);
   expect((await listWatches(app, "ann"))[0].lastError).not.toContain("private-marker");
+  // 合法空页可省略数组，也能带平台自己的元数据。
+  route = () => Response.json(provider === mail ? { resultSizeEstimate: 0 } : { kind: "calendar#events", nextSyncToken: "end" });
+  expect(await sync(id)).toMatchObject({ failed: 0, saved: 0 });
+  expect(await cursor(id)).not.toBe(start);
 });
 
 it.each([mail, calendar])("%s 详情返回 null、编号不符或结构不全时不能推进进度", async provider => {

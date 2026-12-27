@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { PER_PASS, watchScope } from "../../src/kernel/modules/plugins/catalog/watch-scope.ts";
+import { HttpError } from "../../src/core/util.ts";
+import { PER_PASS, WatchChanged, watchScope } from "../../src/kernel/modules/plugins/catalog/watch-scope.ts";
 import type { PlatformReader, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 
 // 平台可能返回空页或不足一页。按请求次数设限，不能靠已收条数判断还要不要翻页。
@@ -56,18 +57,39 @@ function request(kind: Kind, target: string, from: number | null, until: number)
   return `/calendar/v3/calendars/${encodeURIComponent(target)}/events?singleEvents=true&showDeleted=false&maxResults=${CALENDAR.size}&${range}`;
 }
 
-async function page(c: PluginConnection, path: string, token: string) {
-  const response = await c.fetch(path + (token ? `&pageToken=${encodeURIComponent(token)}` : ""));
-  if (!response.ok) {
-    // 仅失效的页令牌可以回到原范围重读。其余错误交给宿主重试，不把平台回显的查询和令牌写进错误记录。
-    const message = await response.text().catch(() => "");
-    if (token && (response.status === 400 || response.status === 410)) {
-      if (/page[ _-]?token/i.test(message) || (response.status === 410 && !/updatedMin|syncToken/i.test(message))) return null;
-    }
-    throw new Error(`Google 读取列表失败（HTTP ${response.status}）`);
+// 订阅错误会显示在账号页。只保留操作、状态码和重新授权提示，不回显请求地址或响应内容。
+export async function batchJson(c: PluginConnection, path: string, part: "列表" | "详情", token = "") {
+  let response: Response;
+  try {
+    response = await c.fetch(path + (token ? `&pageToken=${encodeURIComponent(token)}` : ""));
+  } catch (error) {
+    if (error instanceof WatchChanged) throw error;
+    if (error instanceof HttpError && error.status === 403) throw new HttpError(403, "Google 连接已失效，请在账号页重新授权");
+    throw new Error(`Google 读取${part}失败`);
   }
-  const result = list.safeParse(await response.json().catch(() => null));
-  if (!result.success) throw new Error("Google 返回的列表格式不正确");
+  if (!response.ok) {
+    if (token && (response.status === 400 || response.status === 410)) {
+      const message = await response.text().catch(() => "");
+      if (/page[ _-]?token/i.test(message) || (response.status === 410 && !/updatedMin|syncToken/i.test(message))) return null;
+    } else {
+      await response.body?.cancel().catch(() => {});
+      if (part === "详情" && (response.status === 404 || response.status === 410)) return null;
+    }
+    throw new Error(`Google 读取${part}失败（HTTP ${response.status}）`);
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body) || "error" in body)
+    throw new Error(`Google 返回的${part}格式不正确`);
+  return body;
+}
+
+async function page(c: PluginConnection, path: string, token: string, gmail: boolean) {
+  const body = await batchJson(c, path, "列表", token);
+  if (body === null) return null;
+  // 空页可以省略数组，但另一种列表不能当成空页推进进度。
+  const result = list.safeParse(body);
+  if (!result.success || (gmail ? result.data.items : result.data.threads) !== undefined)
+    throw new Error("Google 返回的列表格式不正确");
   return result.data;
 }
 
@@ -91,7 +113,7 @@ export function changes(kind: Kind): Reader {
       const path = request(kind, target, state.from, scan.until);
       const seen = new Set(scan.seen), previous = new Set(state.previous), visited = new Set(scan.visited);
       for (let n = 0; n < budget.pages && scan.token !== null; n++) {
-        const result = await page(c, path, scan.token);
+        const result = await page(c, path, scan.token, gmail);
         if (result === null) {
           if (scan.pages <= scan.retriedAt) throw new Error("Google 分页令牌反复失效");
           scan.retriedAt = scan.pages;

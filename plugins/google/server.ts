@@ -1,4 +1,4 @@
-import { changes, inBatch } from "./watch.ts";
+import { batchJson, changes, inBatch } from "./watch.ts";
 import type { PlatformDoc, PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
@@ -16,15 +16,8 @@ const json = async <T>(c: PluginConnection, path: string) => (await (await call(
 // 列表和正文可能分两轮读取。条目已被删除时跳过该项，权限和临时故障仍保留进度等待重试。
 async function detail<T extends { id: string }>(c: PluginConnection, path: string, id: string, valid: (item: T) => boolean) {
   if (!inBatch(c)) return json<T>(c, path);
-  const response = await c.fetch(path).catch(() => { throw new Error("Google 读取详情失败"); });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    if (response.status === 404 || response.status === 410) return null;
-    throw new Error(`Google 读取详情失败（HTTP ${response.status}）`);
-  }
-  // 即使返回 200，空响应或另一条记录也不能算作本次采集成功。
-  const item = await response.json().catch(() => null) as T | null;
-  if (item?.id !== id || !valid(item)) throw new Error("Google 返回的详情格式不正确");
+  const item = await batchJson(c, path, "详情") as T | null;
+  if (item && (item.id !== id || !valid(item))) throw new Error("Google 返回的详情格式不正确");
   return item;
 }
 
