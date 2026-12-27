@@ -348,9 +348,10 @@ it("holds a permission the agent asks for while omem is away and gives it to the
 });
 
 it("keeps the result of a turn that finished while omem was away for the next one", async () => {
-  const first = await startTurn({ FAKE_MODE: "thread", FAKE_DELAY: "1200" });
+  // Long enough that the service is gone before the turn is done, however slow the machine.
+  const first = await startTurn({ FAKE_MODE: "thread", FAKE_DELAY: "4000" });
   await first.stop();
-  await new Promise((r) => setTimeout(r, 2500));
+  await new Promise((r) => setTimeout(r, 5500));
   expect(alive(first.row.host_pid)).toBe(true);
   const app = await comeBack(first.home, first.port, { FAKE_MODE: "thread" });
   const seen: AgentEvent[] = [];

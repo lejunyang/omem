@@ -137,7 +137,7 @@ describe("omem plugin link", () => {
       writeFileSync(join(dir, "web", "index.html"), "<p>页面</p>");
       writeFileSync(join(dir, "server.mjs"), server("devnotes", "改过了"));
       await vi.waitFor(async () => expect(await call("devnotes_hello")).toBe("改过了"), { timeout: 8000, interval: 100 });
-      expect(events).toContainEqual({ type: "plugin", plugin: "devnotes", conversationId: "" });
+      await vi.waitFor(() => expect(events).toContainEqual({ type: "plugin", plugin: "devnotes", conversationId: "" }), { timeout: 8000 });
       expect(await unlinkPlugin(app, "devnotes")).toBe(true);
       await vi.waitFor(() => expect(findPlugin("devnotes")).toBeNull(), { timeout: 8000, interval: 100 });
       expect(tools().has("devnotes_hello")).toBe(false);

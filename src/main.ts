@@ -214,7 +214,7 @@ async function start(app: App, opts: BootOptions) {
   void import("./loops/improve/probe.ts").then((m) => dbAfter(async () => {
     await m.loadProbedModelNames(app, false);
     if (opts.background !== false) setTimeout(() => dbEvent(async () => { try { await m.loadProbedModelNames(app); } catch (e) { console.warn("[omem] 补写运行的模型名失败：", (e as Error).message); } }), 60_000).unref();
-  }));
+  })).catch((e) => console.warn("[omem] 读取模型的显示名失败：", (e as Error).message));
   if (opts.background !== false) {
     startMemoryWatch();
     // The sandbox conformance matrix (agents/sandbox-conformance.ts): once a few minutes after startup when no run is going, again when its fingerprint moves.
@@ -231,9 +231,9 @@ async function start(app: App, opts: BootOptions) {
     void import("./kernel/base/diagnostics/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
     await restartScheduler(app);
     // Processed copies in team spaces follow their originals (sources/filter/share.ts).
-    void import("./context/sources/filter/share.ts").then((m) => dbAfter(() => m.followOriginals(app)));
+    void import("./context/sources/filter/share.ts").then((m) => dbAfter(() => m.followOriginals(app))).catch((e) => console.warn("[omem] 团队空间里的加工稿没有跟上原文：", (e as Error).message));
     // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends here and on paired devices.
-    void import("./kernel/agent/accounts/quota.ts").then((m) => dbAfter(() => m.startQuotaWatch(app)));
+    void import("./kernel/agent/accounts/quota.ts").then((m) => dbAfter(() => m.startQuotaWatch(app))).catch((e) => console.warn("[omem] 启动账号额度检查失败：", (e as Error).message));
     // The cards of paired nodes (core/mesh.ts): looked at every ten minutes.
     (await import("./kernel/peers/mesh.ts")).startMesh(app);
     // Devices this one keeps a connection open to so they can call it back (core/peer-back.ts).
@@ -243,9 +243,9 @@ async function start(app: App, opts: BootOptions) {
       return { app, server };
     }
     // Runs that gave up waiting for an AI: one card per AI, counted up and closed when it is over.
-    void import("./kernel/agent/prompt/ai-wait-notice.ts").then((m) => dbAfter(() => m.startAiWaitNotices(app)));
+    void import("./kernel/agent/prompt/ai-wait-notice.ts").then((m) => dbAfter(() => m.startAiWaitNotices(app))).catch((e) => console.warn("[omem] 启动等 AI 的通知失败：", (e as Error).message));
     // Plugins linked for development (omem plugin link): loaded again when their files or links change.
-    void import("./kernel/modules/plugins/catalog/links.ts").then((m) => dbAfter(() => m.watchLinkedPlugins(app)));
+    void import("./kernel/modules/plugins/catalog/links.ts").then((m) => dbAfter(() => m.watchLinkedPlugins(app))).catch((e) => console.warn("[omem] 盯开发中的插件失败：", (e as Error).message));
     // Members' logins through a plugin's method (agents/accounts.ts): refreshed before they run out, from what kv keeps.
     {
       let checking = false;
