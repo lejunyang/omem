@@ -1,3 +1,4 @@
+import { missingReview, pendingReview, requireReviewed } from "../review/required.ts";
 import { seqFilter, seqSome } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { checkTaskDuration } from "../../improve/drift.ts";
@@ -106,6 +107,7 @@ export async function nextStep(app: App, run: Run, rc: RoundContext): Promise<{ 
 
 async function canConfirmWork(app: App, rootId: string, run: Run) {
   try {
+    requireReviewed(await getRun(app, rootId));
     await assertStageCoverage(app, run);
     return true;
   } catch (error) {
@@ -128,6 +130,7 @@ async function completed(app: App, rootId: string, run: Run, opts: { asked?: boo
   const digest = [
     design,
     await checkEvidenceText(app, run),
+    missingReview(run)?.message,
     await independenceWarnings(app, run.id, roundOf(run)),
     `**修改项**：完成 ${count("done")} 项${fixes ? `（其中评审问题 ${fixes} 个）` : ""}${count("wontdo") ? `，不做 ${count("wontdo")} 项` : ""}${count("reverted") ? `，回退 ${count("reverted")} 项` : ""}`,
     tasks.filter((t) => t.state === "done").slice(0, 8).map((t) => `- ${taskLabel(t.seq)} ${t.title}`).join("\n"),
@@ -162,6 +165,7 @@ export async function confirmAfterSync(app: App, codeRunId: string, conflicts: n
   const rootId = await workRootOf(app, run.id);
   const tasks = await listTasks(app, rootId);
   const w = await workState(app, rootId);
+  if (pendingReview(await getRun(app, rootId))) return { verdict: "awaiting-review", title: "点名的评审项还没完成", text: "请先补审，再确认交付。" };
   const settled = tasks.some((t) => t.state === "done") && tasks.every((t) => ["done", "wontdo", "reverted"].includes(t.state));
   if (!settled || w.paused || (w.reverts ?? []).length || (await pendingNotes(app, run.id)).length || await hasBranchSyncRequests(app, rootId)) return null;
   const finish = async (verdict: string, title: string, text: string, extra: Record<string, unknown> = {}) => {

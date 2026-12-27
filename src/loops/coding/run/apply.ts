@@ -1,3 +1,4 @@
+import { requireReviewed } from "../review/required.ts";
 import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
@@ -35,6 +36,7 @@ async function applyTargets(app: App, runId: string): Promise<ApplyTarget[]> {
   const first = await getRun(app, String(r.input.continueFrom ?? r.id));
   if (r.kind !== "code" || r.status !== "done") throw new HttpError(400, "只能应用已完成的编码运行");
   if (isBranchReview(r)) throw new HttpError(400, "分支评审只给评审意见，没有可应用的改动；要改，基于该分支交办编码（from_branch）");
+  requireReviewed(first);
   if (r.output.appliedAt || first.output.appliedAt) throw new HttpError(409, "这次交办已经应用过");
   if (r.output.discardedAt || first.output.discardedAt) throw new HttpError(409, "这次交办已经丢弃");
   // Applying a historical patch would also release the workspace holding the newer changes.

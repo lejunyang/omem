@@ -279,4 +279,60 @@ it("summarizes with the conversation owner's actual workspace without moving the
     expect(model.mock.calls.at(-1)?.[1]).toMatchObject({ runId: job.id, spaceId: execution, spaces: [execution] });
     expect(await getThread(app, thread.id)).toMatchObject({ summary: "摘要", spaceId: original });
   }
+  // 排队时可读，模型返回前被移出项目，旧权限下的摘要不能写回。
+  await addMember(app, spaceId, userId, "reader");
+  const t = await createThread(app, { userId, channel: "web", spaceId });
+  await addMessage(app, t.id, "user", "核对项目材料");
+  const job = (await maybeSummarize(app, t.id, 1))!;
+  const before = model.mock.calls.length;
+  model.mockImplementationOnce(async () => {
+    await removeMember(app, spaceId, userId);
+    return { text: "过期的摘要", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" } };
+  });
+  await summarize({ app, signal: new AbortController().signal, event() {}, output() {}, run: job });
+  expect(model).toHaveBeenCalledTimes(before + 1);
+  expect(await getThread(app, t.id)).toMatchObject({ summary: "", summaryAt: null });
+});
+
+it("会话摘要保留发言署名，成员和未署名的群消息不记成本人", async () => {
+  const app = await memberApp();
+  const model = vi.spyOn(runner, "runRole").mockResolvedValue({
+    text: "整理完成", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" },
+  });
+  const summaryInput = async (id: string) => {
+    const job = (await maybeSummarize(app, id, 1))!;
+    const before = model.mock.calls.length;
+    await __testHandlers.get("thread-summary")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+    expect(model).toHaveBeenCalledTimes(before + 1);
+    return model.mock.calls.at(-1)![1].task;
+  };
+
+  const chat = await createThread(app, { userId: "owner", channel: "web", spaceId });
+  await receive(app, { userId, conversationId: chat.id, text: "成员的问题", hold: true });
+  await receive(app, { userId: "owner", conversationId: chat.id, text: "本人的问题", hold: true });
+  const prompt = await summaryInput(chat.id);
+  expect(prompt).toMatch(/成员（[^）]*）：成员的问题/);
+  expect(prompt).toMatch(/本人（[^）]*）：本人的问题/);
+  expect(prompt).not.toContain(userId);
+  expect(prompt).not.toContain("编辑成员");
+
+  const watch = await createThread(app, { userId: "owner", channel: "listen", spaceId });
+  await addMessage(app, watch.id, "user", "只有材料来源", null, { sourceSpaces: [spaceId] });
+  await addMessage(app, watch.id, "user", "群里发言", null, { userId, speaker: "小林", asker: "小王" });
+  await addMessage(app, watch.id, "user", "同事提问", null, { speaker: "  ", asker: "小王" });
+  await addMessage(app, watch.id, "user", "明确署名", null, { userId: "owner" });
+  const watched = await summaryInput(watch.id);
+  expect(watched).toMatch(/未署名（[^）]*）：只有材料来源/);
+  expect(watched).toMatch(/小林（[^）]*）：群里发言/);
+  expect(watched).toMatch(/小王（[^）]*）：同事提问/);
+  expect(watched).toMatch(/本人（[^）]*）：明确署名/);
+
+  for (const t of [
+    await createThread(app, { userId, channel: "web", spaceId }),
+    await createThread(app, { userId: "owner", channel: "lark", spaceId, settings: { group: true } }),
+    await createThread(app, { userId: "owner", channel: "lark", spaceId }),
+  ]) {
+    await addMessage(app, t.id, "user", "无发言人记录");
+    expect(await summaryInput(t.id)).toMatch(/未署名（[^）]*）：无发言人记录/);
+  }
 });

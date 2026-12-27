@@ -82,8 +82,7 @@ flowchart TD
 
 | 写作结果 | 提名 |
 | --- | --- |
-| 运行完成，`published=true`，有页面路径且 `check=passed` | 新页记 `written`，改旧页记 `merged`，记录路径和时间 |
-| 已发布，核对还有意见、未完成或已关闭 | 记 `owner`，在 `note` 写明原因 |
+| 运行完成，`published=true` 且有页面路径 | 新页记 `written`，改旧页记 `merged`，记录路径和时间。核对还有意见也按发布结果结算，未解决的意见留在页面上 |
 | 判了不该单独成页（`drop`） | 记 `rejected`，`note` 写理由；点了“还是发布”就跟着那次写作重新结算 |
 | 判了并进已有页（`merge`） | 改由那一页的修改结算，发布后记 `merged` |
 | 初写或修订时发现材料不足，写作者用 `stay_quiet(reason)` 说明缺什么 | 暂停发布，记 `insufficient`，原因存入 `note`。生成报告列出原因，跳过催交和重试 |

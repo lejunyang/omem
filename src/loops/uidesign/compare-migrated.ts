@@ -84,6 +84,7 @@ export async function compareMigrated(app: App, p: UiProto): Promise<string> {
   };
   const head = `原型「${p.title}」转成正式代码后的自动对照`;
   if (!v) return tell(`${head}：找不到确认的版本，没有对照。`);
+  if (p.promote && p.promote.version !== v.seq) return tell(`${head}：转正交办不属于第 ${v.seq} 版，没有对照。`);
   const scenes = v.scenes.filter((s) => s.probe);
   if (!scenes.length) return tell(`${head}：确认的第 ${v.seq} 版没有存页面快照（出这一版时这台机器没采到页面），没法自动对照；可以在正式代码的预览上用 uidesign_probe 采页面，再对着 Figma 节点或之后的版本对照。`);
   const capture = sceneCapture();

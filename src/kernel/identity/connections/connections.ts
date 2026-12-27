@@ -8,7 +8,7 @@ import { HttpError } from "../../../core/util.ts";
 import { featuresOf, grantedFeatures } from "../features.ts";
 import { isShareable } from "./shareable-providers.ts";
 import { apiBaseOf, authFetch, grantRejected, loginProvider, type ProviderIdentity, type ProviderTokens } from "./providers.ts";
-import { connectionSecrets, deleteConnection, expireAccessToken, findConnection, listConnections, markConnection, replaceTokens, storeConnection, type Connection } from "../vault.ts";
+import { connectionSecrets, deleteConnection, expireAccessToken, findConnection, listConnections, refreshAuthorization, storeConnection, type Connection } from "../vault.ts";
 
 /**
  * Using a person's connection (docs/v2/kernel/multi-user.md, “连接器”): a current access token, refreshed
@@ -121,24 +121,24 @@ export const connectionsOf = async (app: App, userId: string) => seqMap((await l
 
 async function refresh(app: App, c: Connection): Promise<string> {
   const p = loginProvider(c.provider);
-  const secrets = await connectionSecrets(app, c.id);
-  if (!p?.refresh || !secrets?.refreshToken) throw await expired(app, c, "没有刷新令牌（授权时没有打开“后台访问”）");
+  const grant = await refreshAuthorization(app, c.id);
+  if (!grant) throw new HttpError(409, "连接已变更");
+  if (!p?.refresh || !grant.refreshToken) throw await expired(app, c, grant, "没有刷新令牌（授权时没有打开“后台访问”）");
+  let t: ProviderTokens;
   try {
-    const t = await p.refresh(app, secrets.refreshToken);
-    await replaceTokens(app, c.id, t);
-    return t.accessToken;
+    t = await p.refresh(app, grant.refreshToken);
   } catch (e) {
     // Only a refused refresh token needs the person; a network or provider failure is tried again on the next use.
-    if (grantRejected(e)) throw await expired(app, c, (e as Error).message);
+    if (grantRejected(e)) throw await expired(app, c, grant, (e as Error).message);
     throw new HttpError(503, `${loginProvider(c.provider)?.label ?? c.provider}授权暂时刷新不了，稍后再试：${(e as Error).message}`);
   }
+  if (!await grant.replace(t)) throw new HttpError(409, "连接已变更");
+  return t.accessToken;
 }
 
 /** The connection cannot be used until its person authorizes again; they hear about it once. */
-async function expired(app: App, c: Connection, why: string) {
-  const fresh = await findConnection(app, c.userId, c.provider);
-  if (fresh?.status !== "expired") {
-    await markConnection(app, c.id, "expired", why);
+async function expired(app: App, c: Connection, grant: NonNullable<Awaited<ReturnType<typeof refreshAuthorization>>>, why: string) {
+  if (await grant.expire(why)) {
     const label = loginProvider(c.provider)?.label ?? c.provider;
     // Someone who is not a user (holders.ts, e.g. a colleague's Feishu grant): nobody here to tell; their next request gets a new link.
     if (!isExternalHolder(c.userId)) await notify(app, { userId: c.userId, title: `${label}连接需要重新授权`, body: `omem 用不了你的${label}授权了（${why.slice(0, 120)}）。在 omem 的账号页重新连接${label}。`, link: "#/account", urgency: "normal" });
@@ -197,7 +197,7 @@ export async function disconnect(app: App, userId: string, provider: string) {
  * A plugin's view of this person's connection (src/kernel/modules/plugins/types.ts PluginContext.connection): calls go
  * to the provider's `apiBase` only, with a current token added; the token itself never leaves here.
  */
-export async function pluginConnection(app: App, userId: string, provider: string) {
+export async function pluginConnection(app: App, userId: string, provider: string, checkWatch?: () => Promise<void>) {
   const c = await findConnection(app, userId, provider);
   if (!c || c.status !== "active") return null;
   const p = loginProvider(provider);
@@ -212,6 +212,8 @@ export async function pluginConnection(app: App, userId: string, provider: strin
       const url = /^https?:\/\//.test(path) ? path : `${base}/${path.replace(/^\/+/, "")}`;
       if (url !== base && !url.startsWith(`${base}/`) && !url.startsWith(`${base}?`)) throw new HttpError(400, `只能请求 ${base} 下的地址`);
       const token = (await accessToken(app, userId, provider))!;
+      // 令牌在每次请求前重新取得，不能拿换号后的令牌去读上个账号的续页或详情。
+      if (checkWatch) await checkWatch();
       const headers = new Headers(init.headers);
       const target = new URL(url);
       if (p?.sign) p.sign(app, { url: target, headers }, token);

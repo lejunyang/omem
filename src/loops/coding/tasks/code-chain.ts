@@ -10,6 +10,7 @@ import { turnSpaceFor } from "../../../core/users.ts";
 import type { Run } from "../../../kernel/agent/run/runs.ts";
 import { createRun, getRun, requeueRun, runUser, setRunOutput, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { requireCodeUser } from "../review-decisions.ts";
+import { missingReview, reviewBusy } from "../review/required.ts";
 import { reviewingRounds, rounds } from "../branch/worktrees.ts";
 import { refreshWork, workForChild } from "../../../context/work/agent-work.ts";
 import { homeOf, moveHome } from "../../../kernel/agent/host/home.ts";
@@ -270,6 +271,23 @@ export async function codeChainRounds(app: App, askRunId: string): Promise<Run[]
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+// Retries run separately. The old terminal event can arrive while the owner answers, so recheck
+// under the same lock as the handoff and again before waking the assistant.
+const retryInProgress = (app: App, r: Run) => ["done", "failed"].includes(r.status) && !r.output.verdict && !!r.output.reviewStage && reviewBusy(app, r);
+
+/** A phase recorded on the coding round, also available without reading its full output. */
+export const activeReviewStage = (stage: unknown) => ["queued", "checks", "lead", "verify", "plan"].includes(String(stage ?? ""));
+
+/** A confirmed plan or a retry can outlive its coding round. Older plans recorded only a phase.
+ * For a retry, check the child run: a stale queued phase must not hide an unfinished review. */
+export async function chainReviewProgress(app: App, r: Run): Promise<"reviewing" | "incomplete" | null> {
+  if (!["done", "failed"].includes(r.status)) return null;
+  if (r.output.verdict) return r.output.verdict === "awaiting-review" ? "incomplete" : null;
+  const missing = missingReview(r);
+  if (activeReviewStage(r.output.reviewStage) && ((r.status === "done" && !missing) || await retryInProgress(app, r))) return "reviewing";
+  return missing?.required.length ? "incomplete" : null;
+}
+
 /** Persist user intervention even with no connected bot; no automatic restart of the chain. */
 export async function settleCodeChain(app: App, runId: string) {
   const before = await getRun(app, runId);
@@ -277,14 +295,14 @@ export async function settleCodeChain(app: App, runId: string) {
   await tx(app.db, async () => {
     const r = await getRun(app, runId);
     const chain = await codeChainFor(app, r);
-    if (!chain || chain.lastCodeRunId !== r.id || !["done", "failed", "cancelled"].includes(r.status)) return;
+    if (!chain || chain.lastCodeRunId !== r.id || !["done", "failed", "cancelled"].includes(r.status) || await retryInProgress(app, r)) return;
     // The design waits to be confirmed (designs/work.ts): the confirmation is the next step, asked already; nothing to hand off.
     if (r.status === "done" && r.output.verdict === "awaiting-design") return;
     const approved = r.status === "done" && r.output.verdict === "approved";
-    // Coding is done and the review plan waits for the owner: no handoff yet, the plan ask is it.
-    if (r.status === "done" && r.output.verdict === "awaiting-plan") {
+    // No handoff while the initiator decides whether to retry or waive missing checks.
+    if ((r.status === "done" && r.output.verdict === "awaiting-plan") || (r.status !== "cancelled" && r.output.verdict === "awaiting-review")) {
       const next = await setChainAwaitingUser(app, chain, true);
-      next.waitReason = "plan";
+      next.waitReason = r.output.verdict === "awaiting-review" ? "review" : "plan";
       await saveCodeChain(app, next, next.askRunId, ...next.rounds);
       return;
     }
@@ -547,6 +565,7 @@ async function wakeAssistantForCodeResult(app: App, runId: string) {
   if (!moduleEnabled("coding")) return;
   const r = await getRun(app, runId);
   const chain = r.output.codeChain ? await codeChainFor(app, r) : null;
+  if ((r.status !== "cancelled" && r.output.verdict === "awaiting-review") || await retryInProgress(app, r)) return;
   const messageId = r.output.codeResultMessageId as string | undefined;
   if (!chain && !r.output.codeResultHandedOff && ["done", "failed", "cancelled"].includes(r.status)) {
     if (await signalCodeWork(app, runId, `编码轮结束：${r.status}，${r.output.verdict ?? r.error ?? ""}`))

@@ -6,6 +6,10 @@ export const RECORD_OVERLAY_CSS = `
 
 .rec-bar { right: 16px; bottom: 16px; gap: 8px; padding-left: 10px; }
 .rec-time { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.rec-bar .rec-limit {
+  position: absolute; right: 0; bottom: calc(100% + 6px); width: 100%; padding: 6px 10px;
+  font-size: 12px; line-height: 1.5; white-space: normal; pointer-events: none;
+}
 
 /* 指元素时：上方居中一条提示（底部右边是控制条） */
 .point-hint { top: 12px; bottom: auto; }

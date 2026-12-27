@@ -4,18 +4,20 @@ import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import type { App } from "../../../core/app.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { one } from "../../../core/db.ts";
-import { HttpError, truncate } from "../../../core/util.ts";
+import { HttpError, now, truncate } from "../../../core/util.ts";
 import { cancelHostAsks, createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
-import { type CodeChain, reportConversation } from "../tasks/code-chain.ts";
+import { type CodeChain, reportConversation, setChainAwaitingUser } from "../tasks/code-chain.ts";
+import { latestRound } from "../code-steer.ts";
+import { pendingReview, reviewBusy, requireCurrentReview, requireReviewed, type ReviewWaiver } from "./required.ts";
 import { isBranchReview, worktreesOf } from "../code.ts";
-import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
+import { reviewInput } from "./review-resume.ts";
 import { requireReplaceableReviews, reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
 import { isTaskWork, roundText, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewCardLinks } from "./review-card.ts";
 import { confirmDestination } from "../branch/code-branch.ts";
 import { ownGit, pushHint, requirePushLogins } from "../branch/delegation-remote.ts";
-import { type Out, roundOf, currentPoints, designDigestOf, reviewBusy } from "./context.ts";
+import { type Out, chainOf, roundOf, currentPoints, designDigestOf } from "./context.ts";
 
 export const guardReviewAnswer = reviewAnswerGuard(longTaskForRun);
 
@@ -30,40 +32,48 @@ export function setReviewRetryDelayForTests(ms: number) {
 const RETRY_FAILED = "只重试没完成的";
 const RETRY_ALL = "全部重新评审";
 const RETRY_NO = "不用了";
+const WAIVE = "本轮放行未完成项";
 
 /**
  * Checks that failed twice: the owner decides whether to run them again. When the others came
- * through, retrying just the failed ones is the first choice; a task-driven delegation has already
- * turned the others' findings into tasks, so it only offers the whole round.
+ * through, retrying just the failed ones is the first choice. A task stage already ruled on
+ * has turned findings into tasks and offers only another round. A stage held here has not.
  */
-export async function askRetry(app: App, run: Run, chain: CodeChain | null, failed: { name: string; check: string; error: string }[], o: { all: boolean; partial: boolean }) {
+export async function askRetry(app: App, run: Run, chain: CodeChain | null, failed: { name: string; check: string; error: string }[], o: { all: boolean; partial: boolean; required?: string[] }) {
   const { all } = o;
-  const partial = o.partial && !all;
-  const labels = partial ? [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL, RETRY_NO] : ["重试评审", RETRY_NO];
+  const must = failed.filter(f => o.required?.includes(f.name));
+  const partial = (o.partial || !!must.length) && !all;
+  const peer = !!run.input.peerReviewer;
+  const retry = peer ? "请原设备补交" : "重试评审";
+  // A required review with no result needs its retry card until the work is discarded.
+  const labels = partial
+    ? [...(peer ? [retry] : [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL]), must.length ? WAIVE : RETRY_NO]
+    : must.length ? [retry] : [retry, RETRY_NO];
   return createAsk(app, {
     ...await reviewAddress(app, run),
     conversationId: chain ? await reportConversation(app, chain) : null,
     question: [
-      `「${truncate(run.title, 40)}」的评审${all ? "没有完成" : `有 ${failed.length} 项没有完成，其余已出结论`}，自动重试一次后仍然失败。要重试吗？`,
+      peer ? `「${truncate(run.title, 40)}」的外部评审还有缺项。` : `「${truncate(run.title, 40)}」的评审${all ? "没有完成" : `有 ${failed.length} 项没有完成，其余已出结论`}，自动重试一次后仍然失败。要重试吗？`,
       await reviewCardLinks(app, run),
+      ...(must.length ? [`你点名的${must.map(f => f.check).join("、")}还没查完。${all ? "还没有评审结论，需先重试。" : "先补审，或明确放行后按已有结果汇总。放行不会取消已有问题，也不会确认推送。"}`] : []),
       failed.map((f) => `- ${f.check}：${truncate(f.error, 160)}`).join("\n"),
-      partial
+      peer ? "请先恢复缺少的评审档案，再让原设备用 review_task 查看待补交的项目。" : partial
         ? "只重试没完成的项时，已出结论的项沿用这一轮的结果；也可以整轮重新评审。直接回一句补充要求的话，只重试没完成的项。"
         : "重试会重新跑这一轮的全部评审项。",
     ].join("\n\n"),
-    options: labels.map((label) => ({ label })),
-    context: { handler: "review-retry", codeRunId: run.id, ...(partial ? { failed: failed.map((f) => f.name), labels } : {}) },
+    options: labels.map((label) => ({ label })), allowText: !peer,
+    context: { handler: "review-retry", codeRunId: run.id, ...(partial ? { failed: failed.map((f) => f.name), labels } : {}), ...(must.length ? { required: o.required } : {}) },
   });
 }
 
-type RetryContext = { codeRunId: string; failed?: string[]; labels?: string[] };
+type RetryContext = { codeRunId: string; failed?: string[]; labels?: string[]; required?: string[] };
 function retryRequest(ask: Ask, ctx: RetryContext) {
   // Cards from before the per-check choice: 0 = retry the round.
   const picked = ask.choice === null ? null : ctx.labels ? ctx.labels[ask.choice] : ask.choice === 0 ? RETRY_ALL : RETRY_NO;
   if (picked === RETRY_NO || (!picked && !ask.answer)) return null;
   const only = ctx.failed?.length && picked !== RETRY_ALL ? ctx.failed : undefined;
   const note = (ask.choice === null ? ask.answer : ask.answer?.slice(ask.options[ask.choice].label.length + 1))?.trim() || undefined;
-  return { only, note };
+  return { only, note, waive: picked === WAIVE && !!ctx.required?.length };
 }
 
 export async function guardRetryAnswer(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
@@ -73,24 +83,57 @@ export async function guardRetryAnswer(app: App, ask: Ask, context: Record<strin
   if (!request) return;
   const run = await getRun(app, ctx.codeRunId);
   if (await reviewBusy(app, run)) throw new HttpError(409, "这次评审还在进行，等它结束再重试");
-  // Completed task stages retry in another round. An ordinary retry rewrites this round in place.
+  const root = await getRun(app, String(run.input.continueFrom ?? run.id));
+  if (root.output.appliedAt || root.output.discardedAt || (await latestRound(app, run.id)).id !== run.id ||
+      (run.output.reviewRetryAskId !== undefined && run.output.reviewRetryAskId !== ask.id))
+    throw new HttpError(409, "这张评审卡已失效，请查看最新一轮评审");
+  if (ctx.required?.length && (run.output.reviewStage !== "incomplete" || run.output.reviewAskId !== ask.id ||
+      pendingReview(root)?.codeRunId !== run.id)) throw new HttpError(409, "这次评审的未完成项已经变化");
+  const { versions, same, moved } = reviewInput(run, await worktreesOf(app, root.id));
+  if (moved) throw new HttpError(409, "工作分支的提交已经变化，请在最新提交上重新评审。");
+  if (request.waive) {
+    await requireCurrentReview(app, run, versions);
+    return;
+  }
+  if (run.input.peerReviewer && ctx.required?.length) {
+    if (request.note) throw new HttpError(400, "请用按钮让原设备补交。补充要求请直接告诉原设备。");
+    const available = new Set(reviewChecks(app).filter(c => !c.missing).map(c => c.name));
+    if (ctx.required.some(c => !available.has(c))) throw new HttpError(409, "请先恢复并启用缺少的评审档案，再请原设备补交");
+    if (!same) throw new HttpError(409, "代码已经变化，请发起复审");
+    return;
+  }
+  // A task stage already settled keeps its findings and retries in a new round.
   const plan = (run.output as Out).reviewPlan;
-  if (!plan || await isTaskWork(app, run.id)) return;
-  const { only } = request;
-  const changed = run.output.reviewHeads && !sameReviewHeads(run.output.reviewHeads,
-    reviewHeadsOf(await worktreesOf(app, String(run.input.continueFrom ?? run.id))));
-  await requireReplaceableReviews(app, run.id, roundOf(run), only && !changed ? only : plan.checks,
+  if (!plan || (!ctx.required?.length && await isTaskWork(app, run.id))) return;
+  const changed = run.output.reviewHeads && !same;
+  await requireReplaceableReviews(app, run.id, roundOf(run), request.only && !changed ? request.only : plan.checks,
     changed ? "代码已经变化，请另开一轮评审。" : undefined);
 }
 
-export async function onRetryAnswer(app: App, ask: Ask, ctx: RetryContext) {
+/** Queue the continuation and save any explicit waiver in the answer transaction, including for deferred channel clicks. */
+export async function commitRetryAnswer(app: App, ask: Ask, context: Record<string, unknown>): Promise<string | undefined> {
+  const ctx = context as RetryContext;
   const request = retryRequest(ask, ctx);
   if (!request) return;
-  const { only, note } = request;
+  const { only, note, waive } = request;
   const run = await getRun(app, ctx.codeRunId);
-  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued", reviewConclusion: null, reviewStop: null });
-  await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note, ...(only ? { only } : { retryAll: true }) }, parentId: run.id, userId: await runUser(app, run.id) });
+  const title = waive ? "汇总已完成的评审项" : only ? "重试评审项" : "重新评审";
+  if (ctx.required?.length) {
+    const chain = await chainOf(app, run);
+    if (chain?.awaitingUser && chain.waitReason === "review") await setChainAwaitingUser(app, chain, false);
+  }
+  if (run.input.peerReviewer && ctx.required?.length && !waive) {
+    await setRunOutput(app, run.id, { verdict: "awaiting-peer", reviewStage: "peer", reviewRetryAskId: null });
+    return;
+  }
+  const child = await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${title}：${truncate(run.title, 60)}`,
+    input: { codeRunId: run.id, note, ...(waive ? { waivedAskId: ask.id } : only ? { only } : { retryAll: true }) },
+    parentId: run.id, userId: await runUser(app, run.id) });
+  const waiver: ReviewWaiver | null = waive ? { runId: child.id, askId: ask.id, by: ask.answeredBy!, at: ask.answeredAt ?? now(), round: roundOf(run), checks: ctx.required! } : null;
+  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued", reviewConclusion: null, reviewStop: null,
+    reviewRetryAskId: null, ...(waiver && { reviewWaiver: waiver }) });
   await cancelHostAsks(app, run.id, ["review-done", "review-escalation"]);
+  return waive ? "已记录本轮放行的缺项，正在汇总其余评审结果。" : undefined;
 }
 
 /** How many problems a card names; the rest are on the web page. */
@@ -268,7 +311,11 @@ export async function askConfirm(app: App, run: Run, chain: CodeChain | null, ti
 /** A confirmation that cannot push yet (the initiator's Git login is missing) is refused with what to do, and the card stays to be clicked again. */
 export async function guardDoneAnswer(app: App, ctx: Record<string, unknown>, answer: Ask) {
   const { codeRunId, labels } = ctx as { codeRunId: string; labels: string[] };
-  if (answer.choice !== null && labels[answer.choice] === CONFIRM) await requirePushLogins(app, codeRunId);
+  if (answer.choice !== null && [APPLY, CONFIRM].includes(labels[answer.choice])) {
+    const run = await getRun(app, codeRunId);
+    requireReviewed(await getRun(app, String(run.input.continueFrom ?? run.id)));
+    if (labels[answer.choice] === CONFIRM) await requirePushLogins(app, codeRunId);
+  }
 }
 
 export async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels: string[] }) {

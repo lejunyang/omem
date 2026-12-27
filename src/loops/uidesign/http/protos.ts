@@ -8,8 +8,8 @@ import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { findItem } from "../../../context/items/store.ts";
 // Loaded at startup: the confirm card's handler must be there when someone confirms after a restart.
-import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, readProtoHead, versionOf, withSceneLinks, type UiProto } from "../protos/index.ts";
-import { promoteProto, protoStages, recordStage, settleProtoPromotion } from "../protos/promote.ts";
+import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, readProtoHead, versionOf, withSceneLinks, type ProtoStageRecord, type UiProto } from "../protos/index.ts";
+import { mayStage, promoteProto, promotionHistory, promotionSummary, protoStages, recordStage, settleProtoPromotion, visiblePromotionIds } from "../protos/promote.ts";
 
 /**
  * Prototypes for the web (docs/v2/loops/ui-design.md §6): the list and one prototype with its versions, only
@@ -36,8 +36,9 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
     const st = p.runId ? (await one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId))?.status : null;
     const owner = userId === OWNER;
     const mayProto = owner || await can(app, userId, "uidesign.proto", p.repoSpaceId);
+    const { pastStages: _past, stages: _stages, promote: _job, ...summary } = p;
     return {
-      ...p,
+      ...summary,
       createdByName: await nameForOthers(app, p.createdBy),
       designerName: p.designer ? await nameForOthers(app, p.designer) : null,
       itemTitle: item && (!spaces || spaces.includes(item.spaceId)) ? item.title : null,
@@ -46,7 +47,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
         confirm: owner || userId === p.createdBy || (!!p.designer && userId === p.designer),
         drop: owner || userId === p.createdBy,
         promote: (owner || await can(app, userId, "code.delegate", p.repoSpaceId)) && await canWrite(app, userId, p.repoSpaceId),
-        stage: owner || userId === p.createdBy || userId === p.designer || userId === p.promote?.by || (await can(app, userId, "code.delegate", p.repoSpaceId) && await canWrite(app, userId, p.repoSpaceId)),
+        stage: await mayStage(app, p, userId),
         continue: userId === p.createdBy || userId === p.designer || mayProto,
       },
     };
@@ -55,11 +56,22 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
   const view = async (req: FastifyRequest) => {
     // Scene links as they are now, by the address the viewer came in on (protos.ts withSceneLinks).
     const p = await withSceneLinks(app, await readProto(app, who(req), id(req)), String(req.headers["x-forwarded-host"] ?? req.headers.host ?? ""));
-    const progress = protoStages(p);
-    const named = await seqMap(progress.steps, async (s) => (s.record ? { ...s, record: { ...s.record, byName: s.record.by === "host" ? "宿主" : await nameForOthers(app, s.record.by) } } : s));
+    const summary = await forWeb(p, who(req));
+    const { history, canStart, promote, stages, attempt } = await promotionHistory(app, p, who(req));
+    const names = new Map<string, string>([["host", "宿主"]]);
+    const nameSteps = (entries: ProtoStageRecord[]) => seqMap(entries, async r => {
+      if (!names.has(r.by)) names.set(r.by, await nameForOthers(app, r.by));
+      return { ...r, byName: names.get(r.by) };
+    });
+    for (const h of history) {
+      h.stages = await nameSteps(h.stages);
+      for (const j of h.jobs) if (j.stages) j.stages = await nameSteps(j.stages);
+    }
+    const progress = protoStages({ ...p, promote, stages: await nameSteps(stages) });
     // The delivery package of the confirmed version, as the host writes it (also kept as the run's artifact).
     const confirmed = p.confirmedVersion ? p.versions.find((v) => v.seq === p.confirmedVersion) ?? await versionOf(app, p.id, p.confirmedVersion) : null;
-    return { ...await forWeb(p, who(req)), progress: { ...progress, steps: named }, packageText: confirmed ? await deliveryPackage(app, p, confirmed) : null };
+    return { ...summary, promote, stages, progress: { ...progress, history, attempt, canStart: !!confirmed?.confirmedAt && summary.can.promote && canStart },
+      packageText: confirmed ? await deliveryPackage(app, p, confirmed) : null };
   };
   server.get("/api/uidesign/protos", async (req) => {
     const q = parse(z.object({
@@ -67,7 +79,9 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
       status: z.enum(["drafting", "review", "confirmed", "dropped"]).optional(),
       limit: z.coerce.number().int().min(1).max(200).optional(),
     }), req.query);
-    return seqMap(await listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit }), (p) => forWeb(p, who(req)));
+    const protos = await listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit });
+    const visible = await visiblePromotionIds(app, who(req), protos.flatMap(p => p.promote ? [p.promote.runId] : []));
+    return seqMap(protos, async p => ({ ...await forWeb(p, who(req)), ...promotionSummary(p, visible) }));
   });
   server.get("/api/uidesign/protos/:id", async (req) => dbRead(async () => {
     await readProtoHead(app, who(req), id(req));
@@ -84,14 +98,19 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
     await dropProto(app, who(req), id(req), b.reason);
     return view(req);
   });
+  const expected = {
+    version: z.number().int().min(1).optional(),
+    attempt: z.number().int().nonnegative().optional(),
+    promoteRunId: z.string().min(1).max(80).nullable().optional(),
+  };
   server.post("/api/uidesign/protos/:id/promote", async (req) => {
-    const b = parse(z.object({ branch: z.string().trim().max(200).optional(), note: z.string().trim().max(4000).optional() }), req.body);
-    const r = await promoteProto(app, { userId: who(req), id: id(req), branch: b.branch, note: b.note });
+    const b = parse(z.object({ ...expected, branch: z.string().trim().max(200).optional(), note: z.string().trim().max(4000).optional() }), req.body);
+    const r = await promoteProto(app, { userId: who(req), id: id(req), ...b });
     return { ...(await view(req)), runId: r.runId };
   });
   server.post("/api/uidesign/protos/:id/stage", async (req) => {
-    const b = parse(z.object({ stage: z.enum(["confirmed", "migrated", "integrated", "gated"]), note: z.string().trim().min(1).max(2000) }), req.body);
-    await recordStage(app, id(req), b.stage, { kind: "person", userId: who(req) }, { note: b.note });
+    const b = parse(z.object({ ...expected, stage: z.enum(["confirmed", "migrated", "integrated", "gated"]), note: z.string().trim().min(1).max(2000) }), req.body);
+    await recordStage(app, id(req), b.stage, { kind: "person", userId: who(req) }, { version: b.version, note: b.note }, b);
     return view(req);
   });
 }

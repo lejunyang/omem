@@ -486,6 +486,8 @@ type SavedConfirmation = Confirmation & { md?: string };
 
 /** Persist a version and its package in the caller’s transaction (the answer itself for a card). */
 async function saveConfirmation(app: App, userId: string, id: string, version?: number): Promise<SavedConfirmation> {
+  // Keep the previous version's last stage even if its review finishes during confirmation.
+  await run(app.db, "update uidesign_protos set updated_at = updated_at where id = ?", id);
   const p = await readProtoHead(app, userId, id);
   if (!mayConfirm(p, userId)) throw new HttpError(403, "只有发起人或简报里的设计同学能确认原型的版本");
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
@@ -507,7 +509,11 @@ async function saveConfirmation(app: App, userId: string, id: string, version?: 
     pkg = { id: art.id, url: art.url };
   }
   await run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ?, updated_at = ? where id = ?", userId, at, at, v.id);
-  await touch(app, id, { status: "confirmed", confirmedVersion: seq });
+  // Start this version's four steps in the same transaction as the confirmation and delivery package.
+  const stages = [...p.pastStages, ...p.stages, { stage: "confirmed", by: userId, via: "person", at, version: seq, commit: v.commit }];
+  const changed = await run(app.db, `update uidesign_protos set status = 'confirmed', confirmed_version = ?, stage = 'confirmed', stages = ?, updated_at = ?
+    where id = ? and version = ? and status <> 'dropped' and (confirmed_version is null or confirmed_version < ?)`, seq, JSON.stringify(stages), at, id, seq, seq);
+  if (!changed.changes) throw new HttpError(409, "原型已变化，请刷新后再确认");
   return { proto: await getProto(app, id), version: confirmed, package: pkg, md };
 }
 
@@ -517,8 +523,8 @@ async function deliverConfirmation(app: App, saved: SavedConfirmation) {
   if (!md || !confirmed.confirmedBy) return;
   const { seq, confirmedBy: userId } = confirmed;
   const holder = confirmed.runId ?? fresh.runId;
-  const { noteConfirmed } = await import("./promote.ts");
-  await noteConfirmed(app, fresh, confirmed, userId);
+  const { announceStage } = await import("./promote.ts");
+  await announceStage(app, fresh, fresh.stages[0]);
   const who = userId === OWNER ? "本人" : await userName(app, userId);
   for (const ask of confirmed.askIds) await cancelAsk(app, ask, `${who}已经确认了这一版`);
   if (fresh.itemId) {
@@ -651,7 +657,7 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
     p.previewId ? (origin ? `预览：${origin}（登录 omem 后打开）` : `预览 ${p.previewId}：${share?.reason ?? "这台 omem 没有开预览端口"}，只能本人经 omem peer open 打开`) : "预览：还没有",
   ];
   const { stagesText } = await import("./promote.ts");
-  const stages = await stagesText(app, p);
+  const stages = await stagesText(app, p, userId);
   if (stages) lines.push(stages);
   if (opts.keyLink) {
     if (userId !== p.createdBy && userId !== OWNER) lines.push("钥匙链接只有发起人能要。");

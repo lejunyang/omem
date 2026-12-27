@@ -68,7 +68,7 @@ export async function backfillCodeFollow(app: App) {
       union
       select coalesce(json_extract(c.input,'$.continueFrom'),c.id) from runs c indexed by runs_done_code_verdict
       where c.kind='code' and c.status='done' and json_extract(c.output,'$.verdict') in
-        ('awaiting-plan','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',
+        ('awaiting-plan','awaiting-review','awaiting-design','awaiting-owner','awaiting-assistant','awaiting-peer','awaiting-peer-code',
          'paused','changes-requested','sync-conflict')
       -- A previous round can still carry its waiting verdict after the work advanced or was discarded.
       and not exists (select 1 from runs n where n.kind='code'

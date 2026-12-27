@@ -125,6 +125,22 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(fourth.session).not.toBe(first.session);
   }, 60000);
 
+  it("通过真实的角色缓存把两批消息分别交给假 ACP 摘要助手", async () => {
+    const t = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+    const rows = Array.from({ length: 81 }, (_, i) => [`s-${i}`, t.id, `摘要样例${i + 1}`]);
+    await run(app.db, `insert into messages(id, conversation_id, text, created_at, role, meta) values ${rows.map(() => "(?,?,?,'2026-01-01T00:00:00.000Z','user','{}')").join(",")}`, ...rows.flat());
+    await receive(app, { userId: "owner", conversationId: t.id, text: "/summary refresh" });
+    const job = await one<{ id: string }>(app.db, "select id from runs where lane = ?", `summary:${t.id}`);
+    const done = await waitForRun(app, job!.id);
+    expect(done.status, done.error ?? "").toBe("done");
+    expect(done.output).toMatchObject({ summaryBatches: 2, summaryPending: false });
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line): string => JSON.parse(line))
+      .filter(prompt => prompt.includes("摘要样例")).map(prompt => prompt.split("## 之后的新对话").at(-1)!);
+    expect(sent.map(prompt => [...prompt.matchAll(/摘要样例(\d+)/g)].map(m => Number(m[1]))))
+      .toEqual([Array.from({ length: 80 }, (_, i) => i + 1), [81]]);
+    expect((await getThread(app, t.id)).summary).toBe(done.output.summary);
+  }, 30_000);
+
   it("续聊时已排队的空闲回收不打断新一轮", async () => {
     const send = (text: string) => receive(app, { userId: "owner", conversationId: "c_idle", text });
     const a = await send("核对退款");

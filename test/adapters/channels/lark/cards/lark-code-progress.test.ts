@@ -7,7 +7,8 @@ import { run, one } from "../../../../../src/core/db.ts";
 import { createThread, getThread, updateThread } from "../../../../../src/kernel/agent/session/threads.ts";
 import { createRun, runUser, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
 import { codeChainFor, queueNextCodeRound } from "../../../../../src/loops/coding/tasks/code-chain.ts";
-import { flushCodeProgress, retryCodeProgress, registerCodeProgress, settleCodeChain, startCodeProgress } from "../../../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
+import { recordReview } from "../../../../../src/loops/coding/review/review.ts";
+import { flushCodeProgress, retryCodeProgress, registerCodeProgress, settleCodeChain, snapshot, startCodeProgress } from "../../../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 let app: Awaited<ReturnType<typeof testApp>>;
 let dispose: (() => void) | undefined;
@@ -23,11 +24,11 @@ beforeEach(async () => {
   setLarkClient({ im: { message: { reply, patch, list } } });
 });
 afterEach(() => { dispose?.(); dispose = undefined; vi.clearAllTimers(); vi.useRealTimers(); setLarkClient(null); app.db.close(); });
-async function fixture() {
+async function fixture(input: Record<string, unknown> = {}) {
   const t = await createThread(app, { spaceId: "personal", channel: "lark", key: "oc_example#omt_example", userId: "owner" });
   await updateThread(app, t.id, { settings: { ...t.settings, lastMessageId: "om_original" } });
   const ask = await createRun(app, { userId: "owner", kind: "ask", title: "实现", input: { conversationId: t.id } });
-  const code = await createRun(app, { userId: await runUser(app, ask.id), kind: "code", title: "实现", parentId: ask.id, input: { task: "修复", round: 1 } });
+  const code = await createRun(app, { userId: await runUser(app, ask.id), kind: "code", title: "实现", parentId: ask.id, input: { task: "修复", round: 1, ...input } });
   await run(app.db, "update runs set status='running' where id=?", code.id);
   return { t, ask, code, chain: (await codeChainFor(app, await getRun(app, code.id)))! };
 }
@@ -306,6 +307,41 @@ it("a pushed delegation's card says so, and the check is one short line", async 
   await flushCodeProgress(app, ask.id);
   const after = patch.mock.calls.at(-1)![0].data.content;
   expect(after).toContain("已推送到 `feat/refund`（98fdaaec）");
+});
+
+it.each(["普通交办", "修改项", "本人分支", "他人分支"])("%s点名项未交时保留各项结论，等发起人处理", async mode => {
+  const branches = mode.endsWith("分支") ? { personal: { branch: "feat/refund" } } : undefined;
+  const { ask, code, chain } = await fixture({ branches, othersWork: mode === "他人分支", taskMode: mode === "修改项", reviewChecks: ["review-business"] });
+  const result = { codeRunId: code.id, round: 1, findings: [] };
+  await recordReview(app, { ...result, check: "reviewer", verdict: "approved", summary: "功能通过" });
+  await recordReview(app, { ...result, check: "review-business", verdict: "failed", summary: "未交卷" });
+  const plan = { checks: ["reviewer", "review-business"], required: ["review-business"] };
+  await setRunOutput(app, code.id, { verdict: "awaiting-review", review: "业务未完成", reviewStage: "incomplete", reviewPlan: plan });
+  await run(app.db, "update runs set status='done' where id=?", code.id);
+  await flushCodeProgress(app, ask.id);
+  const card = reply.mock.calls.at(-1)![0].data.content;
+  expect(card).toContain("点名评审未完成，等你处理");
+  expect(card).toContain("功能：通过");
+  expect(card).toContain("业务：没有完成");
+  expect(card).not.toMatch(/要求修改|评审完成|意见给作者|已停下|awaiting-review/);
+  await setRunOutput(app, code.id, { verdict: null, reviewStage: "queued", reviewMissing: { required: plan.required } });
+  const child = await createRun(app, { kind: "review", title: "补审", userId: "owner", parentId: code.id, input: { codeRunId: code.id } });
+  await vi.advanceTimersByTimeAsync(3000);
+  await flushCodeProgress(app, ask.id);
+  const active = patch.mock.calls.at(-1)![0].data.content;
+  expect(active).toContain("评审中");
+  expect(active).not.toMatch(/已停下|等你处理|本轮已放行/);
+  await run(app.db, "update runs set status='done' where id=?", child.id);
+  // A finished retry without a verdict must not keep the stale queued phase on screen.
+  expect(JSON.stringify(await snapshot(app, chain))).toContain("点名评审未完成，等你处理");
+  const retry = mode === "修改项";
+  if (retry) await recordReview(app, { ...result, check: "review-business", verdict: "approved", summary: "补审通过" });
+  await setRunOutput(app, code.id, { verdict: "approved", reviewStage: "done", review: retry ? "补审通过" : "已放行本轮缺项", reviewWaiver: retry ? null : { checks: ["review-business"] } });
+  await flushCodeProgress(app, ask.id);
+  const after = patch.mock.calls.at(-1)![0].data.content;
+  expect(after).toContain(branches ? "评审完成：可以合" : mode === "修改项" ? "完成，等你确认推送" : "完成，评审通过");
+  expect(after).toContain(retry ? "业务：通过" : "业务：没有完成（本轮已放行）");
+  expect(after).not.toContain("等你处理");
 });
 
 it("a review of someone else's branch is titled as a review and leaves no decision to the owner", async () => {

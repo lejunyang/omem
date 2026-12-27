@@ -63,23 +63,28 @@ const TITLES: Record<Reads, string> = { wiki: "只看 Wiki", materials: "只看�
 const rememberedLater = async (app: App, at: string | undefined) => at ? (await all<{ id: string }>(app.db, "select id from memories where created_at > ?", at)).map(m => m.id) : [];
 
 /** One question of the exam, a run of its own with a fresh session. */
-export async function readerAnswer(app: App, q: Question, o: { spaceId: string; reads: Reads; ai: EvalAI; signal: AbortSignal }): Promise<Omit<Answered, "marked">> {
-  const parts = READS[o.reads], { userId } = await hostAccount(app), started = Date.now();
+export async function readerAnswer(app: App, q: Question, o: { spaceId: string; reads: Reads; ai: EvalAI; signal: AbortSignal; observe?: { userId: string; readsSeen: string[] } }): Promise<Omit<Answered, "marked">> {
+  const parts = READS[o.reads], { userId } = o.observe ?? await hostAccount(app), started = Date.now();
   const id = await childRun(app, { userId }, "eval-arm", `Wiki 考试（${TITLES[o.reads]}）：${q.question}`, o.spaceId, { question: q.id, reads: o.reads, model: o.ai });
   const cwd = mkdtempSync(join(tmpdir(), "omem-exam-"));
   let answer: string | null = null, error: string | undefined;
   try {
+    const view = viewOf(parts, await rememberedLater(app, q.at));
+    const seen = o.observe?.readsSeen;
+    if (seen) view.evalTools = { result(name, _args, out) {
+      if (!out.isError && name === (o.reads === "wiki" ? "read_page" : "read_source")) seen.push(out.text);
+    } };
     const result = await runRole(app, {
       role: "assistant", spaceId: o.spaceId, spaces: [o.spaceId], task: `# 考题\n\n${q.question}`, runId: id, cwd, signal: o.signal, userId,
       profileId: o.ai.profile, model: o.ai.model, effort: o.ai.effort, lark: { chats: [] }, shadow: { parentRunId: id }, noExtraMcp: true, fullAccess: false,
-      replay: { view: viewOf(parts, await rememberedLater(app, q.at)), tools: toolsOf(parts), roleText: instructions(parts) }, onEvent: e => dbLater(() => addRunEvent(app, id, e.type, e)),
+      replay: { view, tools: toolsOf(parts), roleText: instructions(parts) }, onEvent: e => dbLater(() => addRunEvent(app, id, e.type, e)),
     });
     answer = replyOf(result).trim() || null;
     if (!answer) error = "没有给出回答";
   } catch (e) { error = o.signal.aborted ? "没轮到，时间到了" : (e as Error).message; }
   finally { removeLater(cwd); }
   await finishChild(app, id, error ?? null, { answer });
-  const opened = (await callList(app, id)).filter(c => OPENS[c.name] && !c.isError).map(c => String((c.args as Record<string, unknown> | null)?.[OPENS[c.name]] ?? "").replace(/^src:/, "").replace(/#.*$/, ""));
+  const opened = o.observe ? [] : (await callList(app, id)).filter(c => OPENS[c.name] && !c.isError).map(c => String((c.args as Record<string, unknown> | null)?.[OPENS[c.name]] ?? "").replace(/^src:/, "").replace(/#.*$/, ""));
   const { usage } = await latestUsage(app, id);
   return { id: q.id, from: q.from, answer, ...(error && { error }), opened: [...new Set(opened)], ms: Date.now() - started, tokens: usage.reported ? { input: usage.input, output: usage.output, cached: usage.cached } : null, runId: id };
 }

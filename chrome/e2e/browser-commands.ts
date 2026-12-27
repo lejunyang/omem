@@ -29,6 +29,7 @@ import { omemBrowserCommands } from "./omem-browser-commands";
 import { pickBrowserCommands } from "./pick-browser-commands";
 import { recordBodyBrowserCommands } from "./record-body-browser-commands.ts";
 import { recordBrowserCommands } from "./record-browser-commands";
+import { runLongRecording } from "./record-segments-browser-command.ts";
 import { recordOverlayBrowserCommands } from "./record-overlay-browser-commands";
 import { simulatorBrowserCommands } from "./simulator-browser-commands";
 import { userStateBrowserCommands } from "./user-state-browser-commands.ts";
@@ -179,6 +180,7 @@ export const browserCommands = {
   ...simulatorBrowserCommands,
   ...pickBrowserCommands,
   ...recordBrowserCommands,
+  runLongRecording,
   ...recordOverlayBrowserCommands,
   ...recordBodyBrowserCommands,
   ...omemBrowserCommands,

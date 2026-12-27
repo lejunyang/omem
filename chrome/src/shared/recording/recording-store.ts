@@ -1,4 +1,4 @@
-import type { RecordedRequest, RecordedStep, RecordingSession } from "./recording";
+import { stepOrder, type RecordedRequest, type RecordedStep, type RecordingSession, type RecordingVersion } from "./recording";
 
 // 录制存扩展自己的 IndexedDB（同「选择」记下的内容）：一次录制可能有上千个请求和几十张截图，chrome.storage 放不下。
 // 后台写，侧栏读（同一个扩展源）。service worker 随时可能被回收，所以每个事件都直接写进库，
@@ -57,8 +57,39 @@ export async function getSession(): Promise<RecordingSession | null> {
   return ((await done((await store(SESSION)).get(SESSION_KEY))) as RecordingSession | undefined) ?? null;
 }
 
+/** 以同一个事务看录制和步骤，避免在后台延迟推送变更的 300 毫秒内发出已删除的步骤。 */
+export async function matchesRecording(expected: RecordingVersion): Promise<boolean> {
+  const tx = (await openDb()).transaction([SESSION, STEPS]);
+  const [current, ids] = await Promise.all([
+    done<RecordingSession | undefined>(tx.objectStore(SESSION).get(SESSION_KEY)),
+    done(tx.objectStore(STEPS).getAllKeys())
+  ]);
+  return current?.id === expected.id && current.status === "stopped" && current.stoppedAt === expected.stoppedAt &&
+    current.goal === expected.goal && ids.length === expected.stepIds.length && ids.every((id, i) => id === expected.stepIds[i]);
+}
+
+/** 只取 Blob 的长度，预览分段时不把所有截图读成 base64。 */
+export async function recordingImageSizes(): Promise<Map<string, number>> {
+  const rows = await done<Array<{ key: string; blob: Blob }>>((await store(IMAGES)).getAll());
+  return new Map(rows.map(row => [row.key, row.blob.size]));
+}
+
 export async function putSession(session: RecordingSession): Promise<void> {
   await done((await store(SESSION, "readwrite")).put(session, SESSION_KEY));
+}
+
+/** 回执和录制一起清空。单独存键，接着录时后台更新 current 不会抹掉上传进度。 */
+export async function segmentReceipt(key: string): Promise<string | null> {
+  const value = await done((await store(SESSION)).get(`saved:${key}`));
+  return typeof value === "string" && value ? value : null;
+}
+
+/** 等待上传时可能已经放弃或开始另一段录制，不把旧回执留到下一次。 */
+export async function rememberSegment(sessionId: string, key: string, recordingId: string): Promise<void> {
+  const sessions = await store(SESSION, "readwrite");
+  const current = await done<RecordingSession | undefined>(sessions.get(SESSION_KEY));
+  if (current?.id !== sessionId) return;
+  await done(sessions.put(recordingId, `saved:${key}`));
 }
 
 export async function putStep(step: RecordedStep): Promise<void> {
@@ -79,7 +110,7 @@ export async function deleteStep(id: string): Promise<void> {
 
 export async function listSteps(): Promise<RecordedStep[]> {
   const steps = (await done((await store(STEPS)).getAll())) as RecordedStep[];
-  return steps.sort((a, b) => a.at - b.at);
+  return steps.sort(stepOrder);
 }
 
 /** 请求和计数在同一事务提交，worker 被回收后侧边栏计数仍与正文一致。 */

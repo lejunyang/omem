@@ -255,12 +255,14 @@ export async function planReviewTurn({ p, prompt, say, sessions }: Scenario): Pr
 export async function syncRound({ p, prompt, say, sessions, cwds }: Scenario): Promise<PromptResponse> {
   const cwd = cwds.get(p.sessionId)!;
   const gate = process.env.FAKE_SYNC_GATE!;
-  if (prompt.includes("只输出一个 JSON") || checksAsked(prompt).length || prompt.includes("你在裁决第")) {
+  if (prompt.includes("只输出一个 JSON") || prompt.includes("你在裁决第")) {
     await say("{}");
     return { stopReason: "end_turn" as const };
   }
+  const checks = checksAsked(prompt);
+  const split = prompt.includes("你这次只做需求拆分");
   const initialSync = prompt.includes("核对轮前同步");
-  if (!initialSync) {
+  if (!checks.length && !split && !initialSync) {
     writeFileSync(gate + ".ready", "ready");
     while (!existsSync(gate)) await new Promise(done => setTimeout(done, 20));
   }
@@ -268,6 +270,22 @@ export async function syncRound({ p, prompt, say, sessions, cwds }: Scenario): P
   const client = new Client({ name: "fake-sync", version: "1" });
   await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map(e => [e.name, e.value])) } as Record<string, string> }));
   try {
+    if (checks.length || split) {
+      if (readFileSync(join(cwd, "integration.txt"), "utf8").trim() !== "confirmed") throw new Error("没有读到本轮同步的文件");
+      if (split) {
+        const point = { id: "C1", title: "合入分支上的文件", status: "done", locations: [{ file: "integration.txt", start: 1, end: 1 }] };
+        const result = await client.callTool({ name: "submit_change_points", arguments: { change_points: [point] } });
+        if (result.isError) throw new Error(JSON.stringify(result.content));
+        await say("已将同步带入的文件列为变更点。");
+      } else {
+        for (const { name } of checks) {
+          const result = await client.callTool({ name: "submit_review", arguments: { ...(name && { check: name }), verdict: "approved", summary: "已核对 integration.txt 的内容", findings: [] } });
+          if (result.isError) throw new Error(JSON.stringify(result.content));
+        }
+        await say("结论：通过");
+      }
+      return { stopReason: "end_turn" as const };
+    }
     const tools = (await client.listTools()).tools.map(tool => tool.name);
     const steering = initialSync ? null : await client.callTool({ name: "list_pages", arguments: {} });
     const text = initialSync ? prompt : (steering!.content as { text?: string }[]).map(item => item.text ?? "").join("\n");

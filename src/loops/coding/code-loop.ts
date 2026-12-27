@@ -8,6 +8,7 @@ import { reviewMetrics, worktreesOf } from "./code.ts";
 import { changeBase } from "./branch/code-branch.ts";
 import { addTask, headsAt, lastRound, listCheckpoints, listTasks, setWorkState, tasksFromRuling, isLater, deliverableStage, toDecide, taskList, workRootOf, workState } from "./tasks/code-tasks.ts";
 import { joinRound, keepSession, lookRunning, planLook, sessionFor, startLook } from "./branch/code-overlap.ts";
+import { requiredChecks } from "./review/required.ts";
 import { reviewRound, type RoundContext } from "./review/review-chain.ts";
 import { fixedReviewPlan, matchesReview, namedReviewAI, reviewChecks, roundFindings, type ReviewMetrics, type ReviewPlan } from "./review/review.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
@@ -81,7 +82,10 @@ export async function taskReview(app: App, codeRunId: string, rc: RoundContext):
   const latest = (await listCheckpoints(app, rootId)).at(-1)?.seq ?? 0;
   if (!open.length && !(w.reverts ?? []).length && !(await pendingNotes(app, run.id)).length && !await hasBranchSyncRequests(app, rootId) && latest > (w.stageAt ?? 0)) {
     if (brokenChecks(run).length) await hostFindings(app, rootId, run);
-    else await stageReview(app, run, rc);
+    else {
+      const waiting = await stageReview(app, run, rc);
+      if (waiting) return waiting;
+    }
   }
   // A second look the stage asked for goes on beside the next round; with nothing to code it is waited for here.
   const after = await workState(app, rootId);
@@ -193,6 +197,7 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
   if (!samePlan) await setRunOutput(app, run.id, { reviewPlan: null, reviewPlanDraft: null, reviewStage: null });
   await setRunOutput(app, run.id, { reviewFrom: w.stageAt ?? 0, reviewCheckpoint: latest, reviewPlanHeads: heads });
   const plan = reuse ? saved.reviewPlan as ReviewPlan : await planStage(app, run, rc, since);
+  plan.required = requiredChecks(plan, await getRun(app, run.id), await getRun(app, rootId), true);
   if (reuse) rc.event("status", { text: "沿用这一检查点的评审计划" });
   await setRunOutput(app, run.id, { reviewPlan: plan, reviewCheckpoint: latest, reviewPlanHeads: heads });
   const workArrived = async () => (await pendingNotes(app, run.id)).length || await hasBranchSyncRequests(app, rootId) || (await listTasks(app, rootId)).some(task => ["todo", "coding", "verify", "disputed"].includes(task.state));
@@ -220,7 +225,8 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
       onSession: (checks, id, used, ai) => keepSession(app, rootId, checks, id, used, ai),
     },
   });
-  const lead = res.lead!;
+  if (!res.lead) return res;
+  const lead = res.lead;
   const round = roundOf(run);
   // A lead's ruling decides; without one (it failed), every finding is worth a task. Set aside ones do not count as left to do.
   const made = (await tasksFromRuling(app, rootId, await roundFindings(app, run.id, round), lead)).filter((t) => !isLater(t)).length;

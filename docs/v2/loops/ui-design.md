@@ -431,14 +431,22 @@ uidesign:
 
 | 档 | 谁记 | 依据 |
 | --- | --- | --- |
-| `confirmed` 原型确认 | 确认版本时宿主记，人是点确认的那位 | 版本、提交。确认了新一版时替换这一条（还在这一档时） |
+| `confirmed` 原型确认 | 确认版本时宿主记，人是点确认的那位 | 版本、提交。确认新版后另记一条，之前的版本保留各自的记录 |
 | `migrated` 前端迁移完成 | 当前确认版本的转正交办评审通过或已推送时，宿主记下这一档 | 交办最后一轮的运行。配了转正检查时带上它的结果 |
 | `integrated` 真实接口接入完成 | 人确认，带一句说明；宿主只能凭一条通过的检查命令记（现在还没有这样的检查） | 说明 |
 | `gated` 上线检查通过 | 只能人确认，带一句说明 | 说明；转正检查的结果作为依据显示 |
 
-规则：只能记下一档（不跳档）；不能往回写（已经在后面的档时，再确认版本也不动完成度）；Agent 一档都不能记；人要能读这个原型，并且是本人、发起人、设计同学、发起转正的人，或在这个仓库有交办权的人。原型交了新版本、还没确认时，后面几档照样能记（基准仍是确认过的那一版）。
+同一版只能记下一档。Agent 一档都不能记。人要能读这个原型，并且是本人、发起人、设计同学、本版转正交办的发起人，或在这个仓库有交办权和写权限的人。
 
-**发起转正**：工具 `uidesign_proto_promote(proto, branch?, note?)`（分组 `uidesign-proto`，也算进编码交办的发起工具 `CODE_STARTERS`，各处禁止发起交办的地方一并禁止）和接口 `POST /api/uidesign/protos/:id/promote {branch?, note?}`（路由要在某个空间有 `code.delegate`）。条件：原型最新一版已确认、载体是 `repo`、发起的人在仓库空间有 `code.delegate`（本人除外）并能写它；同一个原型已有在做的转正交办时拒绝。交办是普通的 `queueCodeWork`：
+新版未确认时，仍按上次确认的版本记录。确认新版时，在同一个事务里保存交付包和新版首档。旧版交办后来通过评审，只补旧版的迁移记录，不推进新版，也不触发新版走查。旧档缺版本时沿用同组里明确记录的版号。旧交办缺版号时核对原运行里的 `uidesignPromote`，或同一运行的迁移记录。仍无依据就保留未标版本的入口。
+
+**发起转正**用 `uidesign_proto_promote(proto, version?, branch?, note?)` 或 `POST /api/uidesign/protos/:id/promote`。工具在 `uidesign-proto` 组，受 `CODE_STARTERS` 限制。只收载体为 `repo`、最新版已确认的原型。发起人需要仓库的写权限和 `code.delegate`（本人免查后者）。
+
+- 按 `codeWork.stage.group` 判断原交办是否结束。评审通过后等人确认、失败后等重试都在原交办处理。
+- 原交办结束后可转正新版。同版只有原交办明确丢弃，且没有应用、推送、被接替时可以重做。原单和各档依据随 `promote.previous` 保存，新尝试从确认档开始。
+- 在同一事务中核对版本和上一张交办，调用 `queueCodeWork`，写入 `promote` 和 `promote_run_id`。失败时一起回滚。
+
+交办沿用通常的编码流程。
 
 - 从仓库的主干（`defaultBaseRef`，本地看到的最新提交）新开分支（`startCommits`），`branch` 给了就用它的名字。
 - 检查命令：仓库空间的 `checkCommand` 和 `repoProto.promote.check` 用 `&&` 连成一条，作为这次交办这个仓库的检查。
@@ -447,7 +455,11 @@ uidesign:
 
 **进到 `migrated`**：宿主听运行结束的事件（编码轮和评审），按交办的根找到原型；读原型的接口和 `uidesign_proto_status` 也会补查一次。最后一轮评审通过（或被推送）就记 `migrated`，从检查依据（按修改项推进的交办）或各轮的 `repos[].check`（按轮推进的）里取转正检查的结果存进 `promote.gateCheck`，在原型的会话里说一声。
 
-**接口**：`GET /api/uidesign/protos/:id` 多返回 `progress`（`current`、`next`、`steps` 四档各自的 `done` 和记录、`promote`）；`POST /api/uidesign/protos/:id/stage {stage, note}` 由人确认一档（路由 `self`，处理函数里按上面的规则）。
+**接口和旧客户端**
+
+- `GET /api/uidesign/protos/:id` 的 `progress` 带 `current`、`next`、`steps`、`promote`、`history`、`canStart` 和 `attempt`。历史按版本分组。交办链接和检查命令按该交办的可读范围返回。
+- `POST …/promote` 可带 `branch` 和 `note`。`POST …/stage` 由人提交 `stage` 和 `note`。网页两处都带弹窗打开时的 `version` 和累计交办次数 `attempt`，能读交办时还带 `promoteRunId`。版本或交办变化返回 409。
+- 旧请求可省略这些核对字段，仍按当前权限和交办状态校验。旧客户端无法识别过期弹窗，升级后刷新网页再操作。
 
 **给走查（C2）留的接入点**：`onProtoStage(fn)`，每记一档调一次（`migrated` 时可以开始对着确认的版本走查）。C2b 接在这里：进到 `migrated` 后自动对照一次，见 8.4 的“转正后自动对照”。
 
@@ -961,7 +973,7 @@ REST 改不了图层，画图靠 omem 自己的 Figma 插件（包 `packages/fig
 | 检查 · 对应关系 | 默认收起，展开时才取 `?pairs=1`：人给的配对（两边的名字和选择器，这次的快照里找不到的划掉），每对能删；“加一对”两边各填 id 或选择器（`pairsWith`：一对一，重复的基准或页面节点换成新的）；“这次用上的 N 对”按人给的、按相同选择器、按组件文字和位置（带把握和分数）列出，最多 300 对。“没找到”的问题上“指给它”：展开、滚到这一块，基准一边填那个节点的选择器。存下后提示在对话里让助手再对照一次 | `GET /api/uidesign/checks/:id?pairs=1`、`PUT /api/uidesign/pairs` |
 | 检查 · 交给修复 | 多选后批量栏多“交给修复…”，和“忽略…”一样在下面展开：仓库空间（默认这次检查所在的）、要修的分支（默认检查对象所在交办在这个仓库的工作分支）、补一句。只交有文件位置的问题，其余写明不交。不能交时（服务端说的原因：没有 `uidesign.fix`、没配 `fixPaths`、成员这台机器进不了沙箱、没有关联 Git 目录；或选中的都没有文件位置）按钮不可点，批量栏下面写原因。发起后显示新分支和“看交办” | `GET /api/uidesign/checks/:id`（`fix`）、`POST /api/uidesign/fix` |
 | 原型 · 批注 | 样式补丁的那条带“样式补丁”标记，正文下面一块：只改这一个元素或改这一类（几个）、源码位置、每个属性“原值 → 新值”和 token（档位外的写“不在档位里”）；改好的状态写“已写回”；写不回的多一个“写不回”标记，原因写在补丁下面 | `GET /api/uidesign/protos/:id/comments`（`patch`） |
-| 原型 · 场景和转正后 | 场景的“页面检查”链到那次检查（`page.check`）；有快照时写“有页面快照”和它会作对照基准。完成度到 `migrated` 后，完成度下面一块“转正后的对照”：确认那一版的每个场景按对象 `proto:<id>#scene=<场景>@code` 取最新一次对照检查，写结果、错误和提醒数并链过去 | `GET /api/uidesign/checks?target=…&kind=compare&limit=1` |
+| 原型 · 场景和转正后 | 场景的“页面检查”链到那次检查（`page.check`）；有快照时写“有页面快照”和它会作对照基准。完成度到 `migrated` 后，完成度下面一块“转正后的对照”：按本次交办和对象 `proto:<id>#scene=<场景>@code` 取最新一次对照检查，基准版本与确认版本一致时显示结果、错误和提醒数并链接过去 | `GET /api/uidesign/checks?work=…&target=…&kind=compare&limit=1` |
 | 数据页 | 数据 → omem 自己 → 编码与流程 下面一块“界面设计”（`modules/uidesign/components/UiDesignInsights.vue`）：简报、原型、检查三排数，三份以上的简报画三种判断的占比；哪一部分这段时间没有就写一句，什么都没有时写“还没有界面设计的数据”。跟页面的时间段和空间筛选走 | `GET /api/uidesign/stats` |
 | 空间设置 | 仓库空间的“界面设计”一组加“只改样式的交办可以改的路径”（`uidesign.fixPaths`） | 随空间保存 |
 

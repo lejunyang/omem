@@ -164,6 +164,8 @@ export function defaultReviewSettings() {
 
 /** `focus`: what review-lead asked each check to look at this time (a delegation driven by tasks, code-loop.ts). */
 export type ReviewPlan = {
+  /** Checks explicitly requested for this round, including unavailable profiles. */
+  required?: string[];
   checks: string[]; maxRounds: number; reasons: string[]; metrics: ReviewMetrics; focus?: Record<string, string>;
   /** Which session each check goes to, where review-lead divided them (sessions.ts reviewSessions); a check left out is in the first. */
   sessions?: Record<string, number>;

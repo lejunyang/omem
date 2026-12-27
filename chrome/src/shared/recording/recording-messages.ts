@@ -1,5 +1,5 @@
 import type { HookRecordingState } from "../network/page-hook-protocol.ts";
-import type { RecordedRequest, RecordingSession, StepAction } from "./recording";
+import type { RecordedRequest, RecordingSession, RecordingVersion, StepAction } from "./recording";
 import type { RecordOverlaySettings } from "./record-overlay";
 
 // 录制的消息：侧栏 ↔ 后台、页面里的记录脚本 → 后台、DevTools 页面 → 后台。
@@ -31,8 +31,8 @@ export type RecordMessage =
   | { type: "omem-record:add-tab"; tabId: number }
   | { type: "omem-record:stop" }
   | { type: "omem-record:resume" }
-  | { type: "omem-record:discard" }
-  | { type: "omem-record:set-goal"; goal: string }
+  | { type: "omem-record:discard"; expected?: RecordingVersion }
+  | { type: "omem-record:set-goal"; goal: string; sessionId?: string }
   | { type: "omem-record:point"; tabId?: number }
   | { type: "omem-record:mark"; note: string; element: StepAction | null; tabId?: number }
   | { type: "omem-record:delete-step"; id: string }

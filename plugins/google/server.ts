@@ -1,3 +1,4 @@
+import { batchJson, changes, inBatch } from "./watch.ts";
 import type { PlatformDoc, PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
@@ -11,6 +12,14 @@ async function call(c: PluginConnection, path: string): Promise<Response> {
   return r;
 }
 const json = async <T>(c: PluginConnection, path: string) => (await (await call(c, path)).json()) as T;
+
+// 列表和正文可能分两轮读取。条目已被删除时跳过该项，权限和临时故障仍保留进度等待重试。
+async function detail<T extends { id: string }>(c: PluginConnection, path: string, id: string, valid: (item: T) => boolean) {
+  if (!inBatch(c)) return json<T>(c, path);
+  const item = await batchJson(c, path, "详情") as T | null;
+  if (item && (item.id !== id || !valid(item))) throw new Error("Google 返回的详情格式不正确");
+  return item;
+}
 
 type DriveFile = { id: string; name: string; mimeType: string; modifiedTime: string; webViewLink?: string };
 const FOLDER = "application/vnd.google-apps.folder";
@@ -117,8 +126,10 @@ export default function register(api: PluginApi) {
         label: "邮件会话",
         id: "Gmail 会话 id",
         async read(c, id): Promise<PlatformDoc | null> {
-          const t = await json<{ id: string; messages: Message[] }>(c, `/gmail/v1/users/me/threads/${encodeURIComponent(id.trim())}?format=full`);
-          if (!t.messages?.length) return null;
+          const t = await detail<{ id: string; messages: Message[] }>(c, `/gmail/v1/users/me/threads/${encodeURIComponent(id.trim())}?format=full`, id.trim(),
+            t => Array.isArray(t.messages) && t.messages.length > 0 && t.messages.every(m =>
+              !!m?.payload && typeof m.payload === "object" && Number.isFinite(new Date(Number(m.internalDate)).getTime())));
+          if (!t?.messages?.length) return null;
           const parts = t.messages.map((m) => {
             const p = m.payload;
             const head = [`### ${header(p, "from")} · ${new Date(Number(m.internalDate)).toISOString().slice(0, 16).replace("T", " ")}`, header(p, "to") && `收件人：${header(p, "to")}`, header(p, "cc") && `抄送：${header(p, "cc")}`].filter(Boolean).join("\n");
@@ -132,18 +143,7 @@ export default function register(api: PluginApi) {
         kind: "query",
         label: "搜索条件",
         id: "Gmail 搜索语法",
-        async changes(c, id, cursor) {
-          const started = Math.floor(Date.now() / 1000);
-          const q = `${id} ${cursor ? `after:${cursor}` : "newer_than:30d"}`;
-          const threads: string[] = [];
-          let token: string | undefined;
-          do {
-            const r = await json<{ threads?: { id: string }[]; nextPageToken?: string }>(c, `/gmail/v1/users/me/threads?q=${encodeURIComponent(q)}&maxResults=100${token ? `&pageToken=${token}` : ""}`);
-            threads.push(...(r.threads ?? []).map((t) => t.id));
-            token = threads.length < 300 ? r.nextPageToken : undefined;
-          } while (token);
-          return { items: threads.reverse().map((t) => ({ kind: "thread", id: t })), cursor: String(started) };
-        },
+        changes: changes("query"),
       },
     ],
   });
@@ -161,8 +161,9 @@ export default function register(api: PluginApi) {
         async read(c, id): Promise<PlatformDoc | null> {
           const i = id.lastIndexOf("/");
           const [cal, ev] = i > 0 ? [id.slice(0, i), id.slice(i + 1)] : ["primary", id];
-          const e = await json<Event>(c, `/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(ev)}`);
-          if (e.status === "cancelled") return null;
+          const e = await detail<Event>(c, `/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(ev)}`, ev,
+            e => e.status === "cancelled" || [e.start, e.end].every(t => Number.isFinite(Date.parse(t?.dateTime ?? t?.date ?? ""))));
+          if (!e || e.status === "cancelled") return null;
           const lines = [
             `- 时间：${when(e.start)} – ${when(e.end)}`,
             e.location ? `- 地点：${e.location}` : "",
@@ -177,19 +178,7 @@ export default function register(api: PluginApi) {
         kind: "calendar",
         label: "日历",
         id: "primary 或日历 ID",
-        async changes(c, id, cursor) {
-          const cal = encodeURIComponent(id.trim() || "primary");
-          const range = cursor ? `updatedMin=${encodeURIComponent(cursor)}` : `timeMin=${encodeURIComponent(new Date(Date.now() - 30 * 86400_000).toISOString())}&timeMax=${encodeURIComponent(new Date(Date.now() + 30 * 86400_000).toISOString())}`;
-          const events: Event[] = [];
-          let token: string | undefined;
-          do {
-            const r = await json<{ items: Event[]; nextPageToken?: string }>(c, `/calendar/v3/calendars/${cal}/events?singleEvents=true&showDeleted=false&maxResults=250&${range}${token ? `&pageToken=${token}` : ""}`);
-            events.push(...r.items);
-            token = events.length < 1000 ? r.nextPageToken : undefined;
-          } while (token);
-          const list = events.filter((e) => !cursor || e.updated > cursor).sort((a, b) => a.updated.localeCompare(b.updated));
-          return { items: list.map((e) => ({ kind: "event", id: `${id.trim() || "primary"}/${e.id}`, cursor: e.updated })), cursor: list.at(-1)?.updated ?? cursor };
-        },
+        changes: changes("calendar"),
       },
     ],
   });

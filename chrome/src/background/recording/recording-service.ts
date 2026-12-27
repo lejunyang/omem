@@ -51,6 +51,7 @@ export function createRecordingService() {
   let recordingPeriod = new AbortController();
   let lastShot = 0;
   let shots = 0;
+  let stepOrder = 0;
   let changedTimer: ReturnType<typeof setTimeout> | undefined;
 
   const whenReady = (run: () => void) => (loaded ? run() : void waiting.push(run));
@@ -148,7 +149,7 @@ export function createRecordingService() {
   async function addStep(tabId: number, kind: RecordedStep["kind"], action: StepAction, at: number): Promise<RecordedStep> {
     const previous = lastStepByTab.get(tabId);
     const next = { at, tabId, kind, action };
-    const step: RecordedStep = mergesWith(previous, next) ? { ...previous!, at, action: { ...previous!.action, ...action } } : { id: crypto.randomUUID(), ...next };
+    const step: RecordedStep = mergesWith(previous, next) ? { ...previous!, at, action: { ...previous!.action, ...action } } : { id: crypto.randomUUID(), order: ++stepOrder, ...next };
     await store.putStep(step);
     lastStepByTab.set(tabId, step);
     changed();
@@ -362,8 +363,13 @@ export function createRecordingService() {
       case "omem-record:resume":
         return resume();
       case "omem-record:discard":
+        // 上传回执可能属于另一窗口早已放弃的录制，不清掉新录制或刚续录的内容。
+        if (message.expected && (!await store.matchesRecording(message.expected) || session?.id !== message.expected.id || session.status !== "stopped")) {
+          return { ok: false, error: "录制已变化，保留当前内容。" };
+        }
         return discard();
       case "omem-record:set-goal":
+        if (message.sessionId && message.sessionId !== session?.id) return { ok: false, error: "录制已变化。" };
         if (session) {
           session.goal = message.goal.slice(0, 2000);
           await store.putSession(session);

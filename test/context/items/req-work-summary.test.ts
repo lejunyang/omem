@@ -9,6 +9,21 @@ import { OWNER } from "../../../src/core/users.ts";
 import { testApp } from "../../helpers.ts";
 
 describe("coding summaries for requirements", () => {
+  it("点名项未交的分支评审即使没有待处理问题也要等发起人，补审通过后才完成", async () => {
+    const app = await testApp();
+    try {
+      const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款验收", userId: "owner" }, "user");
+      const code = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "分支评审",
+        input: { branches: { personal: { branch: "feat/refund" } }, reviewChecks: ["review-business"] } });
+      await addLocalMaterials(app, item.id, [{ kind: "run", ref: code.id }], "owner", "user");
+      await run(app.db, "update runs set status='done' where id=?", code.id);
+      await setRunOutput(app, code.id, { verdict: "awaiting-review" });
+      expect((await itemWork(app, item))[0]).toMatchObject({ stage: "owner", branchReview: true, open: 0 });
+      await setRunOutput(app, code.id, { verdict: "approved" });
+      expect((await itemWork(app, item))[0].stage).toBe("done");
+    } finally { app.db.close(); }
+  });
+
   it("loads many rounds with large patches in bounded queries and without returning their bodies to JavaScript", async () => {
     const app = await testApp();
     try {

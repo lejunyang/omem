@@ -3,6 +3,8 @@
 // 一样的文件，助手按内置技能 skill-from-recording 整理成技能。
 // 这里只放纯数据和规则（可单元测试）：步骤和请求的形状、哪些输入框不记值、请求的遮盖、DevTools 记录的合并、上传内容。
 
+import { MAX_UPLOAD_IMAGES, MAX_UPLOAD_REQUESTS } from "../../../../src/adapters/remote/recording/import-limits.ts";
+export { MAX_UPLOAD_IMAGES, MAX_UPLOAD_REQUESTS, MAX_UPLOAD_STEPS } from "../../../../src/adapters/remote/recording/import-limits.ts";
 import { REDACTED, redactBody, sensitiveKey } from "../../../../src/kernel/base/network-redaction.ts";
 export { OPAQUE, REDACTED, redactBody, redactJson, redactUrl, sensitiveKey } from "../../../../src/kernel/base/network-redaction.ts";
 
@@ -33,6 +35,8 @@ export interface StepAction {
 export interface RecordedStep {
   /** 本地 id：删除用，也是截图在 IndexedDB 里的键 */
   id: string;
+  /** 先点击再触发表单提交时可能在同一毫秒。随机 id 无法表达顺序。 */
+  order?: number;
   at: number;
   tabId: number;
   kind: "action" | "mark";
@@ -84,12 +88,13 @@ export interface RecordingSession {
   bodies?: number;
 }
 
+/** 停止后的步骤只能删除，继续录制会换 stoppedAt。用实际步骤编号检测尚未送达侧栏的删除。 */
+export type RecordingVersion = Pick<RecordingSession, "id" | "goal" | "stoppedAt"> & { stepIds: string[] };
+
 /** 请求体、响应体各留多少字（omem 那边每个上限 64K） */
 export const BODY_LIMIT = 32 * 1024;
 /** 输入框的值最多记多少字（同 aad） */
 export const VALUE_LIMIT = 500;
-export const MAX_UPLOAD_IMAGES = 80;
-export const MAX_UPLOAD_REQUESTS = 5000;
 export const BODY_BUDGET = 16 * 1024 * 1024;
 
 // ---------- 哪些输入框不记值 ----------
@@ -268,11 +273,21 @@ export interface ImportRequest {
   network: Array<Omit<RecordedRequest, "id" | "tabId"> & { tab: number }>;
   images: Array<{ key: string; data: string }>;
   organize: boolean;
+  /** 仅分段保存时提供。key 不含可读的账号、录制内容或连接凭据。 */
+  segment?: { index: number; first: number; key: string };
   contextId?: string;
   itemId?: string;
   /** 演示中录的：记进那次演示，演示结束时一起整理（shared/demo.ts） */
   demoId?: string;
 }
+
+export function stepOrder(a: RecordedStep, b: RecordedStep) {
+  return a.at - b.at || (a.order ?? 0) - (b.order ?? 0);
+}
+
+export const uploadStep = (s: RecordedStep) => ({ at: Math.round(s.at), tab: s.tabId, kind: s.kind, action: s.action, ...(s.screenshot ? { screenshot: s.screenshot } : {}) });
+
+export const uploadRequest = ({ id: _id, partners: _partners, tabId, ...rest }: RecordedRequest) => ({ ...rest, at: Math.round(rest.at), tab: tabId });
 
 const STATIC = new Set(["Image", "Stylesheet", "Script", "Font", "Media"]);
 
@@ -281,7 +296,7 @@ const STATIC = new Set(["Image", "Stylesheet", "Script", "Font", "Media"]);
  * 其余按时间均匀挑。images 只是“要哪些截图”（键），图片数据由调用方按键读出来再填。
  */
 export function planUpload(session: RecordingSession, steps: RecordedStep[], requests: RecordedRequest[]): { body: Omit<ImportRequest, "images" | "organize">; imageKeys: string[] } {
-  const ordered = [...steps].sort((a, b) => a.at - b.at);
+  const ordered = [...steps].sort(stepOrder);
   let kept = [...requests].sort((a, b) => a.at - b.at);
   if (kept.length > MAX_UPLOAD_REQUESTS) {
     const dynamic = kept.filter((r) => !STATIC.has(r.type));
@@ -310,8 +325,8 @@ export function planUpload(session: RecordingSession, steps: RecordedStep[], req
       startUrl: session.startUrl,
       startTitle: session.startTitle,
       startedAt: session.startedAt,
-      steps: ordered.map((s) => ({ at: Math.round(s.at), tab: s.tabId, kind: s.kind, action: s.action, ...(s.screenshot && picked.has(s.screenshot) ? { screenshot: s.screenshot } : {}) })),
-      network: kept.map(({ id: _id, partners: _partners, tabId, ...rest }) => ({ ...rest, at: Math.round(rest.at), tab: tabId }))
+      steps: ordered.map(s => uploadStep(s.screenshot && !picked.has(s.screenshot) ? { ...s, screenshot: undefined } : s)),
+      network: kept.map(uploadRequest)
     },
     imageKeys: [...picked]
   };

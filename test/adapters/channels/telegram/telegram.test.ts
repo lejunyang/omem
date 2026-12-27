@@ -1,21 +1,23 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { one } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { createUser, linkIdentity } from "../../../../src/core/users.ts";
+import { createUser, linkIdentity, unlinkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { deliverToThread } from "../../../../src/kernel/agent/session/inbox.ts";
+import { stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
-import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
-import { cancelAsk, createAsk, getAsk, reviseAsk } from "../../../../src/kernel/asks/asks.ts";
+import { conversationMessages, createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { cancelAsk, createAsk, describeAnswer, getAsk, reviseAsk } from "../../../../src/kernel/asks/asks.ts";
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { channelOf } from "../../../../src/kernel/channels/registry.ts";
-import { setTelegramFetch, type TgMessage, type TgUpdate } from "../../../../src/adapters/channels/telegram/api.ts";
+import { setTelegramFetch, TG_MAX, type TgMessage, type TgUpdate } from "../../../../src/adapters/channels/telegram/api.ts";
 import { inbound } from "../../../../src/adapters/channels/telegram/bot.ts";
+import { keepNoticeRefs } from "../../../../src/adapters/channels/telegram/refs.ts";
 import { startTelegram } from "../../../../src/adapters/channels/telegram/telegram.ts";
-import { readyHome } from "../../../helpers.ts";
+import { readyHome, rested } from "../../../helpers.ts";
 
 // A fake Bot API in front of telegram/api.ts: updates are queued by the test, every request is recorded.
 type Call = { method: string; body: Record<string, any> };
@@ -27,6 +29,16 @@ let nextMessage = 500;
 let failDelete = false;
 /** Marking a message out of date fails too (say the network drops). */
 let failMark = false;
+let editError: { id: string; description: string } | undefined;
+/** Pause one request after it has left the bot, before Telegram applies its edit. */
+let pause: { method: string; started: boolean; resume: Promise<void>; release: () => void } | undefined;
+const applied: string[] = [];
+function delayOne(method: string) {
+  let release!: () => void;
+  const resume = new Promise<void>((resolve) => { release = resolve; });
+  pause = { method, started: false, resume, release };
+  return pause;
+}
 const STALE = "（这条通知已有新状态，这里是旧内容）";
 setTelegramFetch((async (url: string | URL, init?: RequestInit) => {
   const method = String(url).split("/").at(-1)!;
@@ -38,9 +50,15 @@ setTelegramFetch((async (url: string | URL, init?: RequestInit) => {
     if (!queue.length) await new Promise((r) => setTimeout(r, 15));
     return reply(queue.splice(0));
   }
+  if (pause?.method === method && !pause.started) {
+    pause.started = true;
+    await pause.resume;
+  }
   if (method === "sendMessage") return reply({ message_id: nextMessage++, chat: { id: Number(body.chat_id) } });
   if (method === "deleteMessage" && failDelete) return new Response(JSON.stringify({ ok: false, description: "Bad Request: message can't be deleted" }));
+  if (method === "editMessageText" && editError && String(body.message_id) === editError.id) return new Response(JSON.stringify({ ok: false, description: editError.description }));
   if (method === "editMessageText" && failMark && body.text === STALE) return new Response(JSON.stringify({ ok: false, description: "Bad Request: message can't be edited" }));
+  if (method === "editMessageText") applied.push(body.text);
   return reply(true);
 }) as typeof fetch);
 
@@ -66,12 +84,21 @@ describe("Telegram 渠道", async () => {
     sessions: { mergeMs: 0 },
     telegram: { ownerChatId: "1001" },
   }));
-  process.env.OMEM_TELEGRAM_TOKEN = "123:TEST";
+  vi.stubEnv("OMEM_TELEGRAM_TOKEN", "123:TEST");
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   await startTelegram(app);
   const inst = channelOf(app, "telegram")!;
-  afterAll(async () => { await inst.stop?.(); setTelegramFetch(null); await releaseAll(); await server.close(); });
-  beforeEach(() => { calls.length = 0; });
+  afterAll(async () => {
+    await inst.stop?.();
+    stopWorker();
+    await releaseAll();
+    await server.close();
+    await rested();
+    app.db.close();
+    setTelegramFetch(null);
+    vi.unstubAllEnvs();
+  });
+  beforeEach(() => { calls.length = applied.length = 0; });
 
   it("本人私聊：回答发回私聊，先发“正在输入”；新会话建在 telegram.defaultSpace 指定的项目空间", async () => {
     const space = await createSpace(app, { name: "项目 A" });
@@ -193,6 +220,242 @@ describe("Telegram 渠道", async () => {
       expect(method("deleteMessage")).toEqual([]);
     });
 
+    const webUrl = app.config.webUrl;
+    afterEach(() => {
+      pause?.release();
+      pause = undefined;
+      app.config.webUrl = webUrl;
+      editError = undefined;
+    });
+
+    const hint = "到 omem 网页的「通知」查看全文";
+    const update = async (replaces: string, body: string) => {
+      const next = await notify(app, { userId: "owner", title: "新", body, urgency: "silent", replaces, link: "https://example.org/source" });
+      await until(() => kept(next.id));
+      return next;
+    };
+
+    it("静默更新刚好一条时显示全文，多一个字只改原消息，网页保留完整正文", async () => {
+      app.config.webUrl = "https://omem.example.com/app/";
+      const first = await notify(app, { userId: "owner", title: "待处理", urgency: "urgent" });
+      const id = await until(() => kept(first.id));
+      const text = "字".repeat(TG_MAX - "新\n".length);
+      const exact = await update(first.id, text);
+      expect(method("editMessageText")[0].body).toEqual({ chat_id: "1001", message_id: Number(id), text: `新\n${text}`, disable_web_page_preview: true });
+      const prefix = "✅🚀<b>进展</b> **正文** &amp; ";
+      const end = prefix.padEnd(TG_MAX - `新\n…\n\n${hint}`.length - 2, "字");
+      const body = `${end}👩‍💻`.padEnd(text.length + 1, "文");
+      const overflow = await update(exact.id, body);
+      expect(method("sendMessage")).toHaveLength(1);
+      expect(await kept(overflow.id)).toBe(id);
+      const edit = method("editMessageText")[1].body;
+      expect(edit.text).toBe(`新\n${end}…\n\n${hint}`);
+      expect(edit.text.length).toBeLessThanOrEqual(TG_MAX);
+      expect(edit.entities).toEqual([{ type: "text_link", offset: edit.text.indexOf(hint), length: hint.length, url: "https://omem.example.com/app/#/notifications" }]);
+      expect(edit.parse_mode).toBeUndefined();
+      expect(edit.reply_markup).toBeUndefined();
+      const page = await server.inject({ method: "GET", url: "/api/notifications" });
+      expect(page.statusCode).toBe(200);
+      expect(page.json<{ notifications: { id: string; body: string }[] }>().notifications.find((n) => n.id === overflow.id)?.body).toBe(body);
+    });
+
+    it("原来两条消息，静默更新只在最后一条提示，缩短后再变长也不补发", async () => {
+      app.config.webUrl = "https://omem.example.com";
+      const first = await notify(app, { userId: "owner", title: "旧", body: long("旧"), urgency: "urgent" });
+      const ids = (await until(() => kept(first.id))).split(",");
+      expect(ids).toHaveLength(2);
+      const full = "行".repeat(2600) + "\n" + "文".repeat(TG_MAX * 2 - 2603);
+      const fit = await update(first.id, full);
+      const edits = method("editMessageText");
+      expect(edits.map((e) => e.body.text).join("")).toBe(`新\n${full}`);
+      const more = await update(fit.id, "字".repeat(TG_MAX * 2));
+      expect(await kept(more.id)).toBe(ids.join(","));
+      const latest = method("editMessageText").slice(2);
+      expect(latest[0].body.text).not.toContain(hint);
+      expect(latest[1].body.text).toContain(hint);
+      expect(latest[0].body.entities).toBeUndefined();
+      expect(latest[1].body.entities[0].url).toBe("https://omem.example.com/#/notifications");
+      const short = await update(more.id, "好了");
+      expect(await kept(short.id)).toBe(ids[0]);
+      expect(method("editMessageText").at(-1)!.body.entities).toBeUndefined();
+      expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([ids[1]]);
+      const longer = await update(short.id, long("再").repeat(2));
+      expect(await kept(longer.id)).toBe(ids[0]);
+      expect(method("editMessageText").map((e) => String(e.body.message_id))).toEqual([...ids, ...ids, ids[0], ids[0]]);
+      expect(method("sendMessage")).toHaveLength(2);
+    });
+
+    it("没有可用网页地址时只提示去通知页，不拼来源链接，不留下半个转义字符", async () => {
+      let current = await notify(app, { userId: "owner", title: "待处理", urgency: "urgent" });
+      await until(() => kept(current.id));
+      const prefix = "文".repeat(TG_MAX - `新\n…\n\n${hint}`.length - 2);
+      for (const url of [undefined, "http://localhost:4317", "javascript:void(0)", "https://u:p@example.org", "https://example.org/?token=fake", "https://example.org/#/share"]) {
+        app.config.webUrl = url;
+        current = await update(current.id, prefix + "&amp;" + "字".repeat(100));
+        const edit = method("editMessageText").at(-1)!.body;
+        expect(edit.text).toBe(`新\n${prefix}…\n\n${hint}`);
+        expect(edit.entities).toBeUndefined();
+        expect(edit.reply_markup).toBeUndefined();
+      }
+      expect(method("sendMessage")).toHaveLength(1);
+    });
+
+    it("原文未变和第二条编辑失败都不补发，下一次静默更新仍能找到两条原消息", async () => {
+      const body = long("原");
+      const first = await notify(app, { userId: "owner", title: "新", body, urgency: "urgent" });
+      const ids = (await until(() => kept(first.id))).split(",");
+      editError = { id: ids[0], description: "Bad Request: message is not modified" };
+      const same = await update(first.id, body);
+      expect(method("editMessageText").map((c) => c.body.text)).toEqual(sent(1001).map((c) => c.body.text));
+      editError = { id: ids[1], description: "Bad Request: message can't be edited" };
+      const failed = await update(same.id, long("改"));
+      expect(await kept(failed.id)).toBe(ids.join(","));
+      editError = undefined;
+      const retry = await update(failed.id, long("重试"));
+      expect(await kept(retry.id)).toBe(ids.join(","));
+      expect(method("editMessageText").map((c) => String(c.body.message_id))).toEqual([...ids, ...ids, ...ids]);
+      expect(method("sendMessage")).toHaveLength(2);
+      expect(method("deleteMessage")).toHaveLength(0);
+    });
+
+    it("收件人换绑或原通知没有消息 ID 时不动旧私聊，也不往新私聊补发", async () => {
+      if (!inst.notice) throw new Error("Telegram 没有通知入口");
+      const member = await createUser(app, { name: "小林" });
+      await linkIdentity(app, member.id, "telegram", "5002");
+      const old = await notify(app, { userId: member.id, title: "之前的状态" }, { push: false });
+      await keepNoticeRefs(app, old.id, "5001", ["51"], [{ channel: "telegram", chatId: "5001", messageId: "50" }]);
+      await expect(notify(app, { userId: "owner", title: "误用别人的通知", urgency: "silent", replaces: old.id })).rejects.toMatchObject({ status: 404 });
+      const changed = await notify(app, { userId: member.id, title: "已换绑", body: long("换绑"), urgency: "silent", replaces: old.id }, { push: false });
+      await inst.notice(changed, "silent");
+      expect(await kept(changed.id)).toBeUndefined();
+      const next = await notify(app, { userId: member.id, title: "无旧消息", body: long("无"), replaces: changed.id }, { push: false });
+      await inst.notice(next, "silent");
+      expect(calls).toEqual([]);
+    });
+
+    it("首条消息还没拿到编号，连续两次静默更新都等原编号写回，无关通知照发", async () => {
+      const gate = delayOne("sendMessage");
+      try {
+        const first = await notify(app, { userId: "owner", title: "甲", urgency: "urgent" });
+        await until(() => gate.started);
+        const next = await notify(app, { userId: "owner", title: "乙", urgency: "silent", replaces: first.id });
+        const last = await notify(app, { userId: "owner", title: "丙", urgency: "silent", replaces: next.id });
+        const other = await notify(app, { userId: "owner", title: "独立通知", urgency: "urgent" });
+        await until(() => kept(other.id));
+        gate.release();
+        const id = await until(() => kept(first.id));
+        expect(await until(() => kept(last.id))).toBe(id);
+        expect(await kept(next.id)).toBe(id);
+        expect(applied).toEqual(["乙\n", "丙\n"]);
+        expect(method("sendMessage")).toHaveLength(2);
+      } finally { gate.release(); }
+    });
+
+    it.each([false, true])("编辑回调延迟时按通知顺序改原消息，先缩短再增长（共同替换第一条 %s）", async (same) => {
+      const first = await notify(app, { userId: "owner", title: "甲", body: long("旧"), urgency: "urgent" });
+      const [id, extra] = (await until(() => kept(first.id))).split(",");
+      const gate = delayOne("editMessageText");
+      try {
+        const next = await notify(app, { userId: "owner", title: "乙", body: "变短", urgency: "silent", replaces: first.id });
+        await until(() => gate.started);
+        const last = await notify(app, { userId: "owner", title: "丙", body: long("新"), urgency: "silent", replaces: same ? first.id : next.id });
+        expect(method("editMessageText")).toHaveLength(1);
+        gate.release();
+        expect(await until(() => kept(last.id))).toBe(id);
+        expect(applied.map((text) => text[0])).toEqual(["乙", "丙"]);
+        expect(applied[1]).toContain(hint);
+        expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([extra]);
+        expect(method("sendMessage")).toHaveLength(2);
+      } finally { gate.release(); }
+    });
+
+    it.each([
+      ["sendMessage", "首次分条发送"],
+      ["editMessageText", "静默改下一条"],
+      ["deleteMessage", "收起多余消息"],
+    ])("请求 %s 还没返回时收件人换绑，停止%s", async (methodName) => {
+      if (!inst.notice) throw new Error("Telegram 没有通知入口");
+      const { id: userId } = await createUser(app, { name: "小禾" });
+      await linkIdentity(app, userId, "telegram", "6101");
+      const old = await notify(app, { userId, title: "之前", body: "字".repeat(TG_MAX * 2), urgency: "urgent" });
+      await until(() => kept(old.id));
+      calls.length = 0;
+      const replaces = methodName === "sendMessage" ? undefined : old.id;
+      const body = methodName === "deleteMessage" ? "缩短" : long("改");
+      const next = await notify(app, { userId, title: "之后", body, urgency: replaces ? "silent" : "urgent", replaces }, { push: false });
+      const gate = delayOne(methodName);
+      const pending = inst.notice(next, next.urgency!);
+      let sentBefore;
+      try {
+        await until(() => gate.started);
+        sentBefore = calls.length;
+        await unlinkIdentity(app, "telegram", "6101");
+        await linkIdentity(app, userId, "telegram", "6102");
+      } finally { gate.release(); }
+      await pending;
+      expect(calls).toHaveLength(sentBefore);
+      expect(await kept(next.id)).toBeUndefined();
+    });
+
+    it("编辑途中替换整个 Telegram 配置时也要核对本人私聊", async () => {
+      if (!inst.notice) throw new Error("Telegram 没有通知入口");
+      const first = await notify(app, { userId: "owner", title: "之前", body: long("旧"), urgency: "urgent" });
+      await until(() => kept(first.id));
+      const next = await notify(app, { userId: "owner", title: "之后", body: long("新"), urgency: "silent", replaces: first.id }, { push: false });
+      const original = app.config.telegram;
+      const gate = delayOne("editMessageText");
+      try {
+        const pending = inst.notice(next, "silent");
+        await until(() => gate.started);
+        app.config.telegram = { ...original, ownerChatId: "1002" };
+        gate.release();
+        await pending;
+        expect(method("editMessageText")).toHaveLength(1);
+        expect(await kept(next.id)).toBeUndefined();
+      } finally { app.config.telegram = original; }
+    });
+
+    it("再次替换同一条旧通知，已删除的尾条不再占位置，剩下的一条给出全文提示", async () => {
+      const first = await notify(app, { userId: "owner", title: "甲", body: long("旧"), urgency: "urgent" });
+      const [id, extra] = (await until(() => kept(first.id))).split(",");
+      await update(first.id, "先缩短");
+      editError = { id: extra, description: "Bad Request: message to edit not found" };
+      const last = await update(first.id, long("再"));
+      expect(await kept(last.id)).toBe(id);
+      expect(applied.at(-1)).toContain(hint);
+      expect(method("sendMessage")).toHaveLength(2);
+    });
+
+    it("普通分片保留组合表情，末条编辑前若网页正文已被替换就不再加全文链接", async () => {
+      app.config.webUrl = "https://omem.example.com";
+      const first = await notify(app, { userId: "owner", title: "甲", body: long("旧"), urgency: "urgent" });
+      await until(() => kept(first.id));
+      const joined = await update(first.id, "字".repeat(TG_MAX - "新\n👩".length) + "👩‍💻备注");
+      expect(applied[1]).toBe("👩‍💻备注");
+      const gate = delayOne("editMessageText");
+      try {
+        const next = await notify(app, { userId: "owner", title: "乙", body: long("乙").repeat(2), urgency: "silent", replaces: joined.id });
+        await until(() => gate.started);
+        await notify(app, { userId: "owner", title: "丙", replaces: next.id }, { push: false });
+        gate.release();
+        await until(() => kept(next.id));
+        expect(applied.at(-1)).toContain("只显示了前一部分");
+        expect(method("editMessageText").at(-1)!.body.entities).toBeUndefined();
+      } finally { gate.release(); }
+    });
+
+    it("网页汇总只列条目时，不提示查看全文", async () => {
+      app.config.webUrl = "https://omem.example.com";
+      const first = await notify(app, { userId: "owner", title: "之前的状态", urgency: "urgent" });
+      await until(() => kept(first.id));
+      const next = await notify(app, { userId: "owner", title: "汇总", body: long("明细"), urgency: "silent", replaces: first.id, bundle: [first.id] });
+      await until(() => kept(next.id));
+      const edit = method("editMessageText")[0].body;
+      expect(edit.text).toContain("只显示了前一部分");
+      expect(edit.entities).toBeUndefined();
+      expect(method("sendMessage")).toHaveLength(1);
+    });
+
     it("多余的旧分片删不掉（太久了）时改成“已过时”", async () => {
       failDelete = true;
       try {
@@ -233,6 +496,14 @@ describe("Telegram 渠道", async () => {
     const press = (from: number, data: string) => push({ callback_query: { id: `cb-${nextUpdate}`, from: { id: from }, data } });
     const acks = () => calls.filter((c) => c.method === "answerCallbackQuery");
     const edits = () => calls.filter((c) => c.method === "editMessageText");
+    // Closing a card comes before its answer reaches the conversation and starts the next turn.
+    const waitForReply = async (askId: string) => {
+      const ask = await getAsk(app, askId);
+      const answer = describeAnswer(ask);
+      const runId = await until(async () => (await conversationMessages(app, ask.conversationId!))
+        .findLast((m) => m.role === "user" && m.text.endsWith(answer))?.runId ?? undefined);
+      expect((await waitForRun(app, runId)).status).toBe("done");
+    };
     /** The card's sendMessage, once the message it became is kept on the ask (so later edits find it). */
     const card = async (askId: string) => {
       const msg = await until(() => sent(1001).find((c) => JSON.stringify(c.body.reply_markup ?? {}).includes(askId)));
@@ -257,6 +528,7 @@ describe("Telegram 渠道", async () => {
       await until(() => acks().length === 2);
       expect(acks()[1].body.text).toBe("已经处理过了");
       expect((await getAsk(app, ask.id)).choice).toBe(1);
+      await waitForReply(ask.id);
     }, 60_000);
 
     it("回编号作答的旧办法仍然有效，回答后卡同样改掉", async () => {
@@ -266,6 +538,7 @@ describe("Telegram 渠道", async () => {
       await until(async () => (await getAsk(app, ask.id)).status === "answered");
       expect(await getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "下周" });
       expect((await until(() => edits().find((c) => String(c.body.text).includes("什么时候上线")))).body.text).toContain("已回答：下周");
+      await waitForReply(ask.id);
     }, 60_000);
 
     it("失效后卡改成“已失效”；改了问题的提问改卡并保留按钮", async () => {
@@ -297,6 +570,7 @@ describe("Telegram 渠道", async () => {
       expect((await getAsk(app, ask.id)).approved).toBe(false);
       expect((await until(() => edits()[0])).body.text).toBe("需要你批准：允许删除临时分支？\n\n已拒绝");
       expect(acks()).toHaveLength(4);
+      await waitForReply(ask.id);
     });
 
     it("带 handler 的宿主提问、带表单的提问不画按钮卡，退成文本（表单带网页链接）", async () => {

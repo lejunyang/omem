@@ -172,6 +172,8 @@ function replayLine(s: any, i: number): string {
 export async function readRecording(app: App, id: string, userId: string, o: { part?: "summary" | "steps" | "requests" | "replay"; from?: number; limit?: number; filter?: string; bodies?: boolean; noise?: boolean }) {
   const r = await getRecording(app, id, userId);
   const part = o.part ?? "summary";
+  const segment = r.summary.segment as { index: number; first: number; last: number } | undefined;
+  const range = segment ? `第 ${segment.index} 段，原录制第 ${segment.first}–${segment.last} 步。步骤和请求在本段内重新编号，需另行核对起始页面、前段输入和响应。` : "";
   const limit = Math.min(Math.max(o.limit ?? 30, 1), 100);
   const from = Math.max(o.from ?? 1, 1);
   const evidence = r.kind === "browser" && part !== "replay" ? await readRecordingEvidence(r.dir, r.status !== "recording") : null;
@@ -184,6 +186,7 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
     const ext = fromExtension(r);
     return [
       `录制 ${r.id}（${kindLabel(r)}，${r.status}）`,
+      range,
       `要做的事：${r.goal || "（没写）"}`,
       `对象：${r.target || "（未知）"}`,
       ext
@@ -209,6 +212,7 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
       const draft = draftBrowserSteps(r.id, URL.parse(r.target)?.hostname ?? "", evidence);
       const steps = draft.browser_steps.steps;
       return JSON.stringify({ ...draft, browser_steps: { ...draft.browser_steps, steps: steps.slice(from - 1, from - 1 + limit) },
+        ...(segment ? { segment, note: range + draft.note } : {}),
         totalSteps: steps.length, ...(steps.length > from - 1 + limit ? { nextFrom: from + limit } : {}) }, null, 2);
     }
     const replay = readJson(join(r.dir, "record.json"));

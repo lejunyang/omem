@@ -2,7 +2,7 @@ import { seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
-import { HttpError, now } from "../../../core/util.ts";
+import { HttpError, json, now } from "../../../core/util.ts";
 
 export const PROTOTYPER = "uidesign-prototyper";
 export type ProtoStatus = "drafting" | "review" | "confirmed" | "dropped";
@@ -36,11 +36,12 @@ export type ProtoStageRecord = {
   note?: string;
 };
 /** The delegation that turns the prototype into production code. */
-export type ProtoPromote = {
+export type Promotion = {
   runId: string;
-  by: string;
-  at: string;
-  version: number;
+  by?: string;
+  at?: string;
+  /** Older records may only identify the delegation. Never assign it to the latest version by default. */
+  version?: number;
   branch?: string;
   /** The repository's check commands for it, the promote check (`repoProto.promote.check`) among them. */
   checkCommand?: string;
@@ -49,6 +50,9 @@ export type ProtoPromote = {
   /** The promote check's result once the delegation passed review: grounds for `gated`, which a person still confirms. */
   gateCheck?: { command: string; ok: boolean; commit?: string; runId?: string; at: string };
 };
+
+/** The latest delegation keeps its indexed run id. Previous entries are flat, oldest first. */
+export type ProtoPromote = Promotion & { previous?: (Promotion & { outcome: string; stages?: ProtoStageRecord[] })[] };
 
 export type UiProto = {
   id: string;
@@ -77,6 +81,7 @@ export type UiProto = {
   /** Completion: the furthest stage recorded, every step, and the delegation to production code. */
   stage: ProtoStage | null;
   stages: ProtoStageRecord[];
+  pastStages: ProtoStageRecord[];
   promote: ProtoPromote | null;
 };
 
@@ -131,19 +136,36 @@ export type Row = {
   id: string; space_id: string; repo_space_id: string; title: string; request: string; created_by: string; conversation_id: string | null; item_id: string | null;
   brief_id: string | null; designer: string | null; carrier: ProtoCarrier; branch: string; base: string | null; status: ProtoStatus; version: number;
   confirmed_version: number | null; preview_id: string | null; holder_run_id: string | null; run_id: string | null; session_id: string | null; handoff: string | null;
-  created_at: string; updated_at: string; stage?: ProtoStage | null; stages?: string | null; promote?: string | null;
+  created_at: string; updated_at: string; stage?: ProtoStage | null; stages?: string | null; promote?: string | null; promote_run_id?: string | null;
 };
 type VersionRow = {
   id: string; proto_id: string; seq: number; commit_sha: string; run_id: string | null; note: string; scenes: string; checks: string; files: string; failing: number;
   ask_ids: string | null; confirmed_by: string | null; confirmed_at: string | null; created_at: string;
 };
 
+/** Older hand-entered steps lack a version. They belong with the preceding explicit confirmation. */
+function completion(r: Row): Pick<UiProto, "stage" | "stages" | "pastStages" | "promote"> {
+  const records = r.stages ? JSON.parse(r.stages) as ProtoStageRecord[] : [];
+  let version: number | undefined;
+  const stages: ProtoStageRecord[] = [], pastStages: ProtoStageRecord[] = [];
+  for (const step of records) {
+    if (step.stage === "confirmed" || step.version) version = step.version;
+    if (!step.version && version) step.version = version;
+    (step.version === r.confirmed_version ? stages : pastStages).push(step);
+  }
+  const stage = stages.at(-1)?.stage ?? (r.confirmed_version ? "confirmed" : null);
+  const saved = json<ProtoPromote | null>(r.promote, null);
+  const runId = saved?.runId || r.promote_run_id;
+  const promote = runId ? { ...saved, runId } : null;
+  return { stage, stages, pastStages, promote };
+}
+
 const toProto = (r: Row): UiProto => ({
   id: r.id, spaceId: r.space_id, repoSpaceId: r.repo_space_id, title: r.title, request: r.request, createdBy: r.created_by, conversationId: r.conversation_id,
   itemId: r.item_id, briefId: r.brief_id, designer: r.designer, carrier: r.carrier, branch: r.branch, base: r.base, status: r.status, version: r.version,
   confirmedVersion: r.confirmed_version, previewId: r.preview_id, holderRunId: r.holder_run_id, runId: r.run_id, sessionId: r.session_id,
   handoff: r.handoff ? (JSON.parse(r.handoff) as ProtoHandoff) : null, createdAt: r.created_at, updatedAt: r.updated_at,
-  stage: r.stage ?? null, stages: r.stages ? (JSON.parse(r.stages) as ProtoStageRecord[]) : [], promote: r.promote ? (JSON.parse(r.promote) as ProtoPromote) : null,
+  ...completion(r),
 });
 const toVersion = (r: VersionRow): ProtoVersion => ({
   id: r.id, protoId: r.proto_id, seq: r.seq, commit: r.commit_sha, runId: r.run_id, note: r.note, scenes: JSON.parse(r.scenes) as ProtoScene[],

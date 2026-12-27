@@ -4,12 +4,15 @@ import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { git } from "../../../../src/core/git.ts";
+import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { addTask, recordCheckpoint, setWorkState, taskForFinding, updateTask, workState } from "../../../../src/loops/coding/tasks/code-tasks.ts";
-import { taskReview } from "../../../../src/loops/coding/code-loop.ts";
+import { taskReview, deliverWork, advanceWork, confirmAfterSync } from "../../../../src/loops/coding/code-loop.ts";
+import { setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
 import { reviewFor, recordReview, roundFindings } from "../../../../src/loops/coding/review/review.ts";
+import { setRoundReview } from "../../../../src/loops/coding/code-steer.ts";
 import { reviewHeadsOf } from "../../../../src/loops/coding/review/review-resume.ts";
 import { roundCommitFiles, settleRound } from "../../../../src/loops/coding/branch/code-branch.ts";
 import { indexWorktree } from "../../../../src/loops/coding/branch/worktree-index.ts";
@@ -17,7 +20,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 
 afterEach(() => vi.restoreAllMocks());
 const identity = ["-c", "user.name=Example", "-c", "user.email=example@example.com"];
-async function setup() {
+async function setup(input: Record<string, unknown> = {}) {
   const home = mkdtempSync(join(tmpdir(), "omem-review-restart-"));
   const app = await testApp(home);
   const dir = join(home, "repo");
@@ -28,7 +31,7 @@ async function setup() {
   git(dir, [...identity, "commit", "-qm", "初始代码"]);
   const base = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
   await createSpace(app, { id: "project-a", kind: "repo", name: "项目 A", rootPath: dir });
-  const r = await createRun(app, { userId: "owner", kind: "code", title: "改功能", spaceId: "project-a", input: { task: "调整功能", taskMode: true, round: 1, repos: ["project-a"] } });
+  const r = await createRun(app, { userId: "owner", kind: "code", title: "改功能", spaceId: "project-a", input: { task: "调整功能", taskMode: true, round: 1, repos: ["project-a"], ...input } });
   const wt = { space: "project-a", path: dir, branch: "main", base, start: base, commits: true };
   await setRunOutput(app, r.id, { worktrees: [wt], repos: [{ space: wt.space, diffBytes: 0, check: null }] });
   const task = await addTask(app, r.id, { title: "调整功能", kind: "build" }, "coder");
@@ -174,4 +177,54 @@ it("commits the coder's unstaged new test and leaves files introduced by checks 
     expect(file?.text).toContain("value = 2");
     expect(git(dir, ["diff", "--", "app.ts"]).stdout).toContain("+export const value = 3;");
   } finally { app.db.close(); }
+});
+
+it("阶段评审等点名项完成再推进检查点，重启后只补没交的项", async () => {
+  const { app, r, home } = await setup({ reviewChecks: ["review-business"], roundReview: { split: false } });
+  setReviewRetryDelayForTests(0);
+  const calls: string[] = [];
+  let offline = true;
+  const rc = { runId: r.id, signal: new AbortController().signal, event() {} };
+  let current = app;
+  try {
+    current.config.review.sessions = "separate";
+    current.config.review.crossFamily = "off";
+    await run(current.db, "update runs set status='running' where id=?", r.id);
+    await updateTask(current, r.id, 2, { state: "done" });
+    vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
+      calls.push(input.hostSlot ?? input.role);
+      if (input.hostSlot === "review-plan") {
+        expect((await setRoundReview(a, r.id, { checks: ["review-style"] })).current).toBe(true);
+        await setRunOutput(a, r.id, { reviewPlanDraft: { checks: [{ name: "reviewer", focus: "退款" }], summary: "核对退款" } });
+      }
+      if (input.role === "review-business" && offline) throw new Error("连接失败");
+      if (input.role !== "review-lead") await recordReview(a, { codeRunId: r.id, round: 1, check: input.role, verdict: "approved", summary: "核对完毕", findings: [] });
+      return { text: "结论：通过", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
+    });
+    expect((await taskReview(current, r.id, rc)).verdict).toBe("awaiting-review");
+    await run(current.db, "update runs set status='done' where id=?", r.id);
+    expect(calls.sort()).toEqual(["review-business", "review-business", "review-plan", "review-style", "reviewer"]);
+    expect((await getRun(current, r.id)).output.reviewPlan).toMatchObject({ required: ["review-business", "review-style"] });
+    expect((await workState(current, r.id)).stageAt ?? 0).toBe(0);
+    expect((await listAsks(current, { status: "pending" })).map(a => a.handler)).toEqual(["review-retry"]);
+    await advanceWork(current, r.id, { owner: true });
+    expect((await getRun(current, r.id)).output.verdict).toBe("awaiting-review");
+    await expect(deliverWork(current, r.id)).rejects.toThrow(/点名/);
+    expect((await confirmAfterSync(current, r.id, 0, rc))?.verdict).toBe("awaiting-review");
+    const [card] = (await listAsks(current, { status: "pending" })).filter(a => a.handler === "review-retry");
+    await answerAsk(current, card.id, { by: "owner", choice: 0 });
+    const child = await one<{ id: string }>(current.db, "select id from runs where parent_id=? and kind='review'", r.id);
+    const kept = (await reviewFor(current, r.id, 1, "reviewer"))!.id;
+    app.db.close();
+    current = await testApp(home);
+    current.config.review.sessions = "separate";
+    current.config.review.crossFamily = "off";
+    calls.length = 0;
+    offline = false;
+    await __testHandlers.get("review")!({ app: current, run: await getRun(current, child!.id), signal: rc.signal, event() {}, output: data => setRunOutput(current, child!.id, data) });
+    expect(calls).toEqual(["review-business", "review-summary"]);
+    expect((await workState(current, r.id)).stageAt).toBe(1);
+    expect((await reviewFor(current, r.id, 1, "reviewer"))?.id).toBe(kept);
+    expect((await getRun(current, r.id)).output.verdict).toBe("approved");
+  } finally { setReviewRetryDelayForTests(30_000); current.db.close(); }
 });

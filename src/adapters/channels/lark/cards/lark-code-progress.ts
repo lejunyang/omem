@@ -5,7 +5,7 @@ import { botOfChannel, withBot } from "../bot-context.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, dbTurn, dbTurnAtFirstQuery, oneAtATime, dbStart, dbAfter } from "../../../../core/db.ts";
-import { type CodeChain, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../../../../loops/coding/tasks/code-chain.ts";
+import { type CodeChain, activeReviewStage, chainReviewProgress, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../../../../loops/coding/tasks/code-chain.ts";
 import { getThread } from "../../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { type CodeTask, isLater, isTaskWork, recordedTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../../../../loops/coding/tasks/code-tasks.ts";
@@ -62,11 +62,12 @@ async function reviewLines(app: App, runId: string): Promise<string> {
   const round = (r.input.round as number | undefined) ?? 1;
   const labels = new Map(reviewChecks(app).map((c) => [c.name, c.label]));
   const rows = (await reviewsOf(app, [r.id])).filter((x) => x.round === round);
+  const waived = r.output.reviewStage === "done" ? (r.output.reviewWaiver as { checks?: string[] } | undefined)?.checks : null;
   const lines = plan.checks.map((name) => {
     const row = rows.find((x) => x.check_name === name);
     if (!row) return `- ${labels.get(name) ?? name}：${r.output.reviewStage === "checks" ? "评审中" : "未开始"}`;
     const counts = (["blocker", "major", "minor", "nit"] as const).map((s) => [s, row.findings.filter((f) => f.severity === s && f.state !== "rejected" && f.state !== "merged").length] as const).filter(([, n]) => n);
-    const verdict = row.verdict === "approved" ? "通过" : row.verdict === "failed" ? "没有完成" : "要求修改";
+    const verdict = row.verdict === "approved" ? "通过" : row.verdict === "failed" ? (waived?.includes(name) ? "没有完成（本轮已放行）" : "没有完成") : "要求修改";
     return `- ${labels.get(name) ?? name}：${verdict}${counts.length ? `（${counts.map(([s, n]) => `${SEVERITY_LABEL[s]} ${n}`).join("、")}）` : ""}`;
   });
   const lead = r.output.reviewLead as LeadResult | undefined;
@@ -101,7 +102,7 @@ async function checkLines(app: App, repos: RepoCheck[] | undefined): Promise<str
   })).join("\n");
 }
 
-const VERDICT_WORD: Record<string, string> = { approved: "通过", "changes-requested": "要求修改", "no-changes": "没有改动", failed: "没有完成" };
+const VERDICT_WORD: Record<string, string> = { approved: "通过", "changes-requested": "要求修改", "no-changes": "没有改动", "awaiting-review": "点名评审未完成", failed: "没有完成" };
 const RUN_WORD: Record<string, string> = { failed: "失败了", cancelled: "已取消", done: "已结束", queued: "排队中", running: "进行中" };
 
 /** What became of the change after the rounds: pushed, applied, given up. Null while it is still open. */
@@ -170,17 +171,20 @@ export async function snapshot(app: App, chain: CodeChain) {
   const othersReview = branchReview && !!(root.input.othersWork ?? root.output.othersWork);
   const title = titleOf(root, branchReview);
   const landed = await landedText(app, root.id, branchReview);
+  const progress = await chainReviewProgress(app, latest);
+  const reviewing = progress === "reviewing";
+  const terminalStatus = landed ?? (progress === "incomplete" ? `${VERDICT_WORD["awaiting-review"]}，等你处理` : null);
   const round = branchReview ? "" : ` · 第 ${chain.round} 轮`;
   if (await isTaskWork(app, latest.id)) {
     const rootId = await workRootOf(app, latest.id);
-    const live = ["queued", "running"].includes(latest.status);
+    const live = reviewing || ["queued", "running"].includes(latest.status);
     const approved = latest.status === "done" && latest.output.verdict === "approved";
     // The card shows states and titles only, never commits: the stored tasks, read once, without
     // the Git lookups `listTasks` makes to filter commits (that ran a dozen `spawnSync` per card).
     const tasks = await recordedTasks(app, rootId);
     const lines = await linked(taskLines(tasks));
     const review = await linked(await reviewLines(app, latest.id));
-    const status = !live && landed ? landed : await taskStatus(app, rootId, latest, tasks);
+    const status = reviewing ? "阶段评审中" : !live && terminalStatus ? terminalStatus : await taskStatus(app, rootId, latest, tasks);
     const repos = latest.output.repos as RepoCheck[] | undefined;
     const checks = live ? "" : await checkLines(app, repos);
     const blocks: CardBlock[] = [
@@ -192,12 +196,10 @@ export async function snapshot(app: App, chain: CodeChain) {
     ];
     return buildCard({ title, color: live ? "wathet" : approved || landed ? "green" : "orange", blocks });
   }
-  // A confirmed plan reviews after the coding run ended: the review is still going on.
-  const reviewing = latest.status === "done" && ["queued", "checks", "lead"].includes(String(latest.output.reviewStage ?? ""));
   const terminal = ["done", "failed", "cancelled"].includes(latest.status) && !reviewing;
   const approved = latest.status === "done" && latest.output.verdict === "approved";
   const stop = latest.output.reviewStop as StopReason | null | undefined;
-  const status = terminal && landed ? landed
+  const status = terminal && terminalStatus ? terminalStatus
     : reviewing ? "评审中"
     : latest.output.verdict === "awaiting-design" ? "方案写好了，等确认后编码"
     : latest.output.verdict === "awaiting-plan" ? "编码完成，评审计划等你确认"
@@ -244,9 +246,8 @@ async function resolveAnchor(app: App, chain: CodeChain): Promise<string> {
 }
 
 /** A review after the coding run (confirmed plan) keeps the card live until it has a verdict. */
-const REVIEWING = ["queued", "checks", "lead", "verify", "plan"];
 function checkpointOf(id: string, status: string, verdict: unknown, stage: unknown, landed = "") {
-  const reviewing = REVIEWING.includes(String(stage ?? ""));
+  const reviewing = activeReviewStage(stage);
   // `landed`: pushed, applied or given up after the last round; the card says so (it kept “等你确认推送” after a push).
   return `${id}:${["done", "failed", "cancelled"].includes(status) && !reviewing ? `${status}:${verdict ?? ""}${landed ? `:${landed}` : ""}` : "active"}`;
 }
@@ -443,6 +444,7 @@ function settlePending(row: ChainRow, chain: CodeChain) {
   if (!row.status || !TERMINAL.includes(row.status)) return false;
   if (row.status === "done" && row.verdict === "awaiting-design") return false;
   if (row.status === "done" && row.verdict === "awaiting-plan") return chain.waitReason !== "plan" || !chain.awaitingUser;
+  if (row.status !== "cancelled" && row.verdict === "awaiting-review") return chain.waitReason !== "review" || !chain.awaitingUser;
   if (!row.result) return true;
   return !row.handed && !row.stopped;
 }

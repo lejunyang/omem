@@ -2,9 +2,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
+import { withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, sha256 } from "../../core/util.ts";
 import { imageExt } from "../../context/sources/intake/clips.ts";
-import { createRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recording/recordings.ts";
+import { createRecording, getRecording, recordingDir, recordingSummary, updateRecording, type Recording } from "./recording/recordings.ts";
+import { MAX_UPLOAD_STEPS, MAX_UPLOAD_IMAGES, MAX_UPLOAD_REQUESTS, MAX_IMAGE_BYTES } from "./recording/import-limits.ts";
 import { OPAQUE, redactBody, redactHeaders, redactUrl } from "./recording/redact.ts";
 
 /**
@@ -14,10 +16,6 @@ import { OPAQUE, redactBody, redactHeaders, redactUrl } from "./recording/redact
  * extension has no replay steps and no page-change diff; it has the owner's marks ("这里看的是……").
  */
 
-const MAX_STEPS = 1000;
-const MAX_REQUESTS = 5000;
-const MAX_IMAGES = 80;
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_BODY = 64 * 1024;
 const VALUE_MAX = 500;
 
@@ -45,7 +43,7 @@ export const importSchema = z.object({
   startedAt: z.number().optional(),
   steps: z
     .array(z.object({ at: z.number(), tab: z.number().int().optional(), kind: z.enum(["action", "mark"]), action, screenshot: z.string().regex(/^[\w-]{1,60}$/).optional() }))
-    .max(MAX_STEPS)
+    .max(MAX_UPLOAD_STEPS)
     .default([]),
   network: z
     .array(
@@ -68,9 +66,9 @@ export const importSchema = z.object({
         source: z.enum(["webRequest", "devtools", "hook"]).optional(),
       }),
     )
-    .max(MAX_REQUESTS)
+    .max(MAX_UPLOAD_REQUESTS)
     .default([]),
-  images: z.array(z.object({ key: z.string().regex(/^[\w-]{1,60}$/), data: z.string().min(1) })).max(MAX_IMAGES).default([]),
+  images: z.array(z.object({ key: z.string().regex(/^[\w-]{1,60}$/), data: z.string().min(1) })).max(MAX_UPLOAD_IMAGES).default([]),
   /** Hand it to the assistant to organize into a skill (the default), or only keep it. */
   organize: z.boolean().default(true),
   conversationId: z.string().max(100).optional(),
@@ -80,7 +78,13 @@ export const importSchema = z.object({
   itemId: z.string().max(100).optional(),
   /** A demonstration it was made in (remote/demos.ts): it goes on that timeline, organized when the demonstration stops. */
   demoId: z.string().max(100).optional(),
-});
+  /** 仅分段保存。key 来自扩展的连接、本地录制及本段内容，不能指定宿主的录制编号。 */
+  segment: z.object({
+    key: z.string().regex(/^[a-f0-9]{64}$/),
+    index: z.number().int().positive().max(1_000_000),
+    first: z.number().int().positive(),
+  }).strict().refine(s => s.first >= s.index && s.first <= (s.index - 1) * MAX_UPLOAD_STEPS + 1, "分段的起始步骤不对").optional(),
+}).refine(b => !b.segment || (b.steps.length > 0 && !b.organize && !b.conversationId && !b.contextId && !b.itemId), "分段录制只能保存或记进演示，每段至少一步");
 export type RecordingImport = z.infer<typeof importSchema>;
 type Step = RecordingImport["steps"][number];
 
@@ -123,7 +127,29 @@ function stepRecord(s: Step, id: number, shots: Map<string, string>) {
 }
 
 /** Write the recording's files and its row; the organizing message is the caller's. */
-export async function importRecording(app: App, userId: string, input: RecordingImport): Promise<Recording> {
+export async function importRecording(app: App, userId: string, input: RecordingImport, attach?: (r: Recording) => Promise<unknown>): Promise<Recording> {
+  const save = async (id: string) => {
+    const recording = await writeRecording(app, userId, input, id);
+    await attach?.(recording);
+    return recording;
+  };
+  if (!input.segment) return save(newId("rec"));
+
+  // 回执丢了，重试也只追加一次演示记录。由宿主把账号和实际内容（含截图）一起算进编号，
+  // 即使提交同一个 key，也不能覆盖另一段录制或拿到别人的结果。
+  const id = "rec" + sha256(JSON.stringify([userId, input])).slice(0, 32);
+  return withinTx(app.db, async () => {
+    const saved = await getRecording(app, id).catch((error) => {
+      if (error instanceof HttpError && error.status === 404) return null;
+      throw error;
+    });
+    if (!saved) return save(id);
+    if (saved.userId !== userId || saved.status !== "done" || !saved.summary.segment) throw new HttpError(409, "分段录制编号已被占用");
+    return saved;
+  });
+}
+
+async function writeRecording(app: App, userId: string, input: RecordingImport, id: string): Promise<Recording> {
   // Screenshots: only images, checked before anything is written; each kept once under images/ like aad's.
   const wanted = new Set(input.steps.map((s) => s.screenshot).filter(Boolean));
   const images = input.images.filter((img) => wanted.has(img.key)).map((img) => {
@@ -133,7 +159,6 @@ export async function importRecording(app: App, userId: string, input: Recording
     return { key: img.key, buf, path: `images/${sha256(buf).slice(0, 24)}${ext}` };
   });
 
-  const id = newId("rec");
   const dir = recordingDir(app, id);
   mkdirSync(join(dir, "evidence"), { recursive: true });
   const shots = new Map<string, string>();
@@ -192,6 +217,7 @@ export async function importRecording(app: App, userId: string, input: Recording
   const target = input.startUrl ? redactUrl(input.startUrl) : "";
   await createRecording(app, { id, kind: "browser", goal: input.goal, target, dir, conversationId: input.conversationId ?? null, userId });
   const marks = ordered.filter((s) => s.kind === "mark").length;
-  const summary = { ...recordingSummary(dir), source: "chrome-extension", marks, responseBodies, firstPage: target || null };
+  const summary = { ...recordingSummary(dir), source: "chrome-extension", marks, responseBodies, firstPage: target || null,
+    ...(input.segment ? { segment: { index: input.segment.index, first: input.segment.first, last: input.segment.first + ordered.length - 1 } } : {}) };
   return updateRecording(app, id, { status: "done", summary, finishedAt: now() });
 }

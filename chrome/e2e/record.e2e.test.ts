@@ -5,6 +5,7 @@ import type { RecordScenarioResult } from "./record-browser-commands";
 declare module "vitest/browser" {
   interface BrowserCommands {
     runRecordScenario: (origin: string) => Promise<RecordScenarioResult>;
+    runLongRecording: (origin: string) => Promise<void>;
   }
 }
 
@@ -31,6 +32,10 @@ test("录制：记下填写、点击、标记和换页，密码和验证码不�
   expect(result.sideSteps).toBe(7);
   expect(result.sideStepsAfterDelete).toBe(6);
   expect(result.removedStepAndImage).toBe(true);
+});
+
+test("长录制提醒、分段预览、失败后接着录、换账号、重试和记进演示", { timeout: 90_000 }, async () => {
+  await commands.runLongRecording(window.location.origin);
 });
 
 declare module "vitest/browser" {

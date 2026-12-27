@@ -60,6 +60,8 @@ export const reviewAi = (r: Review) => aiLine({ profile: r.profile_id, backendLa
 /** Each check of one round's stage review (review-checks.ts), its AI by name. */
 export const checkRows = (round: Round, reviews: Review[]): CheckRow<Review>[] => checkRowsOf(round, reviews, reviewAi);
 export const severityCounts = (r: Review) => (["blocker", "major", "minor", "nit"] as const).map((s) => ({ s, n: r.findings.filter((f) => f.severity === s && !settled(f)).length })).filter((x) => x.n);
+/** 已提交的单项结论仍然可看。点名的项没审完时，整轮还没有汇总结论。 */
+export const waitingReview = (r: Round | null) => r?.verdict === "awaiting-review" ? { text: "等待补审", cls: "warn" } : null;
 
 export function useReviews(runId: Ref<string>, refreshKey: Ref<string | undefined>) {
   const data = ref<Data | null>(null);
@@ -113,6 +115,8 @@ export function useReviews(runId: Ref<string>, refreshKey: Ref<string | undefine
   const verdict = computed(() => {
     const c = current.value;
     if (!c) return null;
+    const waiting = waitingReview(c);
+    if (waiting) return waiting;
     if (["queued", "checks", "lead"].includes(c.stage ?? "")) return { text: c.stage === "lead" ? "负责人汇总中" : "评审中", cls: "accent" };
     if (c.verdict === "awaiting-plan") return { text: "计划等你确认", cls: "accent" };
     if (c.stage === "peer") return { text: "等外部 Agent 评审", cls: "accent" };

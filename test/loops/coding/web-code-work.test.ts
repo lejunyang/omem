@@ -1,7 +1,14 @@
-import { describe, expect, it } from "vitest";
+/// <reference path="../../../web/src/env.d.ts" />
+import { describe, expect, it, vi } from "vitest";
+import type { Ref } from "vue";
 import { artifactClass, classCounts, splitArtifacts } from "../../../web/src/modules/runs/lib/artifacts.ts";
 import { fileGroups, reqPoints } from "../../../web/src/modules/designs/lib/designs.ts";
 import { roundSegments, spanText, taskList } from "../../../web/src/modules/coding/lib/round-phases.ts";
+
+vi.mock("../../../web/src/store.ts", () => ({ state: {}, relTime: () => "", fmtTime: () => "", toast: vi.fn() }));
+vi.mock("../../../web/src/api.ts", () => ({ get: async () => null }));
+vi.mock("../../../web/src/modules/coding/components/ReviewSync.vue", () => ({ default: { render: () => null } }));
+vi.mock("../../../web/src/ui/Markdown.vue", () => ({ default: { render: () => null } }));
 
 describe("the coding work page (web/src/lib)", () => {
   it("tells artifacts worth opening from logs, scripts and data by kind and extension", () => {
@@ -95,5 +102,47 @@ describe("a stage review's checks (web/src/lib/reviews.ts)", async () => {
     ]);
     expect(checkRows({ plan, stage: "plan" }, []).every((r) => r.state === "queued")).toBe(true);
     expect(checkRows({ plan, stage: "done" }, [review("reviewer", "changes_requested", 1)]).map((r) => r.state)).toEqual(["missing", "missing", "changes_requested"]);
+  });
+
+  it("等待补审时概览和评审都不把单项结论当成整轮结论", async () => {
+    const { createSSRApp, h, ref } = await import("vue");
+    const { renderToString } = await import("vue/server-renderer");
+    const { createRouter, createMemoryHistory } = await import("vue-router");
+    const { useReviews } = await import("../../../web/src/modules/coding/lib/" + "reviews.ts") as {
+      useReviews: (runId: Ref<string>, refresh: Ref<string | undefined>) => { data: Ref<unknown> };
+    };
+    const { default: Summary } = await import("../../../web/src/modules/coding/components/ReviewSummary.vue");
+    const { default: Rounds } = await import("../../../web/src/modules/coding/components/ReviewRounds.vue");
+    const render = (verdict: string, partial: boolean, peerReviewer = false) => {
+      const app = createSSRApp({ setup() {
+        const rv = useReviews(ref(""), ref(undefined));
+        const checks = ["reviewer", "review-business"];
+        const pending = verdict === "awaiting-review";
+        const labels = [peerReviewer ? "请原设备补交" : "重试评审", ...(pending && partial ? ["本轮放行未完成项"] : [])];
+        const ask = { id: "ask", status: "pending", handler: "review-retry", question: "还有一项未完成", answer: null, options: labels.map(label => ({ label })) };
+        rv.data.value = {
+          labels: {}, rounds: [{ runId: "code", round: 1, status: "done", plan: { checks, reasons: [] }, verdict, stage: pending ? "incomplete" : "done", lead: null, stop: null, ask, acceptedByOwner: false, changePoints: null }],
+          reviews: checks.map((name, i) => ({ id: name, round: 1, check_name: name, verdict: partial && i === 0 ? "changes_requested" : "failed",
+            summary: "待核对", profile_id: null, model: null, effort: null, created_at: "", findings: [], change_points: [] })),
+        };
+        return () => [h(Summary, { rv, runId: "code", peerReviewer }), h(Rounds, { rv, runId: "code", rounds: [] })];
+      } });
+      return renderToString(app.use(createRouter({ history: createMemoryHistory(), routes: [] })));
+    };
+    for (const partial of [true, false]) {
+      const html = await render("awaiting-review", partial);
+      expect(html.match(/>等待补审</g) ?? []).toHaveLength(2);
+      expect(html).toContain("补充本轮评审要求");
+      expect(html).not.toMatch(/没有结论|作为下一轮的任务|分享结论/);
+      if (!partial) expect(html).not.toContain("没有问题");
+      expect(html.includes("本轮放行未完成项")).toBe(partial);
+    }
+    const remote = await render("awaiting-review", true, true);
+    expect(remote).toContain("请原设备补交");
+    expect(remote).not.toContain('aria-label="回复"');
+    const ordinary = await render("changes-requested", true);
+    expect(ordinary).toContain("需要修改");
+    expect(ordinary).toContain("分享结论");
+    expect(ordinary).not.toContain("等待补审");
   });
 });

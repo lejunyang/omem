@@ -18,6 +18,15 @@ const numbered = (text: string) => text.split("\n").map(l => l.replace(/^\d+\. /
 
 /** The evaluation's judge, by rule: 7 天 is the right answer, a point is in a page that has its number or its 主管. */
 function judge(prompt: string) {
+  // 留出题演示用固定判卷。第二行同样有“7 天”，却只说例外，不能证明自助期限。
+  if (prompt.includes("核对留出题依据。")) {
+    const numbers = (label: string, matches: (text: string) => boolean) => [...prompt.matchAll(new RegExp("〔\\w+ " + label + " (\\d+)〕", "g"))]
+      .flatMap(([, i]) => matches(between(prompt, label + " " + i)) ? [Number(i)] : []);
+    const blocks = numbers("正文", text => text.includes("签收后 7 天内"));
+    const lines = JSON.parse(between(prompt, "引文")) as { id: number; text: string }[];
+    const evidence = lines.filter(e => e.text === "退款申请签收后 7 天内可以自己提。").map(e => e.id);
+    return { blocks, evidence, why: evidence.length ? "第一行写了自助期限" : "引用只说超过期限怎么办" };
+  }
   if (prompt.includes("判一道考题的回答")) {
     const answer = between(prompt, "要判的回答");
     return { mark: answer.includes("没有写到") ? "unknown" : answer.includes(/\d+ 天/.exec(between(prompt, "标准答案"))?.[0] ?? "7 天") ? "right" : "wrong", why: "照规则判的" };
@@ -87,6 +96,10 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
     const page = /^页面：(\S+?)「/m.exec(prompt)?.[1];
     if (page && names.includes("write_page")) {
       const [title, body] = PAGES[page.replace("规则/", "rules/")];
+      if (process.env.FAKE_MISQUOTE && page === "cases/first") {
+        await say(await call("write_page", { page, title, kind: "guide", summary: title, body: "签收后 7 天内，买家可以自己申请退款。[退款说明](src:README.md#L2-L2)" }));
+        return end;
+      }
       await say(await call("write_page", { page, title, kind: "guide", summary: `${title}看这里`, body: `${body}${page.endsWith("third") ? "[例外](src:例外.md#L1-L1)" : `[退款说明](src:README.md#${page.endsWith("first") ? "L1-L1" : "L2-L2"})`}` }));
       return end;
     }

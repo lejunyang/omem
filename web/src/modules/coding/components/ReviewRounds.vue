@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { get } from "../../../api";
 import { plainLine } from "../../../lib/plain";
-import { CHECK_STATE, checkRows, findingWhere, settled, SEV, type CheckRow, type Finding, type Review, type Reviews, type Round } from "../lib/reviews";
+import { CHECK_STATE, checkRows, findingWhere, settled, SEV, waitingReview, type CheckRow, type Finding, type Review, type Reviews, type Round } from "../lib/reviews";
 import { refAction } from "../../../lib/refs";
 import { fmtTime, relTime } from "../../../store";
 import Markdown from "../../../ui/Markdown.vue";
@@ -35,6 +35,8 @@ const shownRounds = computed<Shown[]>(() => {
 const RANK = { blocker: 0, major: 1, minor: 2, nit: 3 } as const;
 const rank = (f: Finding) => RANK[f.severity];
 function verdictOf(r: Round, rows: CheckRow<Review>[], live: boolean) {
+  const waiting = waitingReview(r);
+  if (waiting) return waiting;
   if (live) return { text: r.stage === "plan" ? "在定看什么" : r.stage === "lead" ? "负责人汇总中" : `进行中 · ${rows.filter((x) => ["approved", "changes_requested", "failed"].includes(x.state)).length}/${rows.length}`, cls: "accent" };
   if (r.verdict === "awaiting-plan") return { text: "计划等你确认", cls: "warn" };
   if (r.acceptedByOwner) return { text: "你已接受", cls: "ok" };
@@ -99,7 +101,7 @@ const toggleVerify = (k: string) => { const s = new Set(verifyOpen.value); s.has
               <span class="cdot" :class="c.state" />
               <strong class="cname">{{ rv.label(c.name) }}</strong>
               <span class="badge" :class="CHECK_STATE[c.state].cls">{{ CHECK_STATE[c.state].text }}</span>
-              <span v-if="c.review" class="muted">{{ c.findings ? `${c.findings} 个问题` : c.review.findings.length ? "没有要改的" : "没有问题" }}</span>
+              <span v-if="c.review && c.state !== 'failed'" class="muted">{{ c.findings ? `${c.findings} 个问题` : c.review.findings.length ? "没有要改的" : "没有问题" }}</span>
               <span v-else-if="c.startedAt" class="muted">{{ relTime(c.startedAt) }}开始</span>
               <span class="spacer" />
               <span v-if="c.ai" class="muted mono ai" :title="c.ai">{{ c.ai }}</span>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { harToRequest } from "../../panel/recording-bridge";
+import { MAX_SEGMENT_BYTES, planSegments, recordingLimitHint, segmentKey } from "./recording-segments";
 import {
   BODY_LIMIT,
   clipBody,
@@ -185,6 +186,114 @@ describe("步骤", () => {
     expect(stepTitle(step({ action: { kind: "input", label: "密码", protected: true, value: null } }))).toBe("填写「密码」（受保护，不记内容）");
     expect(stepTitle(step({ action: { kind: "navigate", url: "https://a.test/x", title: "商户详情" } }))).toBe("打开页面「商户详情」");
     expect(stepTitle(step({ kind: "mark", action: { kind: "mark", label: "可退金额", note: "这里看的是还能退多少" } }))).toBe("标记「可退金额」：这里看的是还能退多少");
+  });
+});
+
+describe("长录制分段", () => {
+  const steps = (count: number) => Array.from({ length: count }, (_, i) => step({ id: `s${i}`, at: i, action: { kind: "click", label: `步骤 ${i}` } }));
+
+  it("从 900 步提醒，1000 步仍可存一份，超过后原始步骤逐条保留", () => {
+    expect(recordingLimitHint(899)).toBe("");
+    expect(recordingLimitHint(900)).toContain("还能记 100 步");
+    expect(recordingLimitHint(1000)).toContain("现在可存一份");
+    expect(recordingLimitHint(1001)).toContain("分段保存");
+    for (const n of [899, 900, 999, 1000]) expect(planSegments(session, steps(n), [])).toEqual([]);
+    for (const n of [1001, 2000, 2001, 3005]) {
+      const original = steps(n);
+      const plans = planSegments(session, [...original].reverse(), []);
+      expect(plans).toHaveLength(Math.ceil(n / 1000));
+      expect(plans.every(p => p.body.steps.length <= 1000 && p.last - p.first + 1 === p.body.steps.length)).toBe(true);
+      expect(plans.flatMap(p => p.body.steps.map(s => s.action.label))).toEqual(original.map(s => s.action.label));
+      expect(plans[1]).toMatchObject({ first: 1001, body: { startedAt: 1000, goal: "第 2 段 · 开通退款" } });
+    }
+  });
+
+  it.each(["click", "enter"] as const)("把同一表单的 %s 和提交放在一起，同毫秒和跨标签页请求只归一次", kind => {
+    const original = steps(1003);
+    original[999] = step({ id: "go", at: 1000, action: { kind, selector: "form#edit > button", tag: "button", url: "https://a.test/save", title: "保存" } });
+    original[1000] = step({ id: "other", tabId: 2, at: 1000 });
+    original[1001] = step({ id: "submit", at: 1000, action: { kind: "submit", selector: "form#edit" } });
+    original[1002] = step({ id: "note", kind: "mark", at: 1001, action: { kind: "mark", note: "完成" }, screenshot: "note" });
+    for (let i = 999; i < 1002; i++) original[i].order = i + 1;
+    const [one, two] = planSegments(session, [...original].reverse(), [
+      request({ at: -1 }), request({ at: 998, responseBody: "上一步的内容" }),
+      request({ at: 1000, method: "POST" }), request({ at: 1000, tabId: 2 })
+    ]);
+    expect(one.last).toBe(999);
+    expect(one.body.network).toHaveLength(2);
+    expect(two.body).toMatchObject({ startUrl: "https://a.test/save", startTitle: "保存", startedAt: 1000 });
+    expect(two.body.steps.map(s => s.action.kind)).toEqual([kind, "click", "submit", "mark"]);
+    expect(two.body.network.map(r => [r.method, r.tab])).toEqual([["POST", 1], ["GET", 2]]);
+    expect(JSON.stringify(two)).not.toContain("上一步的内容");
+    expect(two.imageKeys).toEqual(["note"]);
+  });
+
+  it("分别挑选图片和请求，迟来的请求仍归前一段同一标签页", () => {
+    const original = steps(1002);
+    for (const s of [...original.slice(0, 80), ...original.slice(1000)]) s.screenshot = s.id;
+    original[1000].tabId = original[1001].tabId = 2;
+    const many = Array.from({ length: 4999 }, () => request({ at: 1 }));
+    const [first, second] = planSegments(session, original, [...many, request({ at: 1010 }), request({ tabId: 2, at: 1011 })]);
+    expect(first.imageKeys).toHaveLength(80);
+    expect(second.imageKeys).toEqual(["s1000", "s1001"]);
+    expect(first.body.network).toHaveLength(5000);
+    expect(first.body.network.at(-1)?.at).toBe(1010);
+    expect(second.body.network.map(r => r.at)).toEqual([1011]);
+  });
+
+  it("中文响应和图片按实际 UTF-8 字节分段，保留每条请求、正文和图片", () => {
+    const original = steps(1001);
+    const imageSizes = new Map<string, number>();
+    for (const s of original.slice(0, 80)) {
+      s.screenshot = s.id;
+      imageSizes.set(s.id, 32 * 1024);
+    }
+    const responseBody = JSON.stringify({ value: "查".repeat(32750) });
+    const requests = Array.from({ length: 512 }, (_, at) => request({ at, responseBody }));
+    const plans = planSegments(session, original, requests, { imageSizes });
+    expect(plans[0].last).toBeLessThan(512);
+    expect(plans.flatMap(p => p.imageKeys)).toHaveLength(80);
+    expect(plans.flatMap(p => p.body.steps)).toHaveLength(1001);
+    expect(plans.flatMap(p => p.body.network).filter(r => r.responseBody === responseBody)).toHaveLength(512);
+    for (const p of plans) {
+      expect(p.warning).toBe("");
+      const images = p.imageKeys.map(key => ({ key, data: "A".repeat(4 * Math.ceil(imageSizes.get(key)! / 3)) }));
+      expect(new Blob([JSON.stringify({ ...p.body, images })]).size).toBeLessThanOrEqual(MAX_SEGMENT_BYTES);
+    }
+  });
+
+  it("优先切小保留请求和图片，单步已超限才列出不能上传的数量", () => {
+    const original = steps(1001);
+    for (const s of original.slice(0, 82)) s.screenshot = s.id;
+    const images = new Map(original.slice(0, 82).map(s => [s.id, 10]));
+    images.set("s3", 3 * 1024 * 1024 + 1);
+    const many = Array.from({ length: 5002 }, () => request({ at: 240 }));
+    const plans = planSegments(session, original, many, { imageSizes: images });
+    expect(plans.flatMap(p => p.imageKeys)).toHaveLength(81);
+    expect(plans[0].warning).toContain("1 张截图");
+    const full = plans.find(p => p.first === 241)!;
+    expect(full.last).toBe(241);
+    expect(full.body.network).toHaveLength(5000);
+    expect(full.warning).toContain("2 个请求");
+    const [oversized] = planSegments(session, original, [request({ at: 0, responseBody: "查".repeat(500) })], { maxBytes: 1200 });
+    expect(oversized.warning).toContain("1 份请求或响应正文");
+    expect(oversized.body.network[0]).toMatchObject({ responseBodyTruncated: true });
+    expect(oversized.body.steps).toHaveLength(1);
+  });
+
+  it("回执按连接、账号、演示、录制和内容隔离。续录保留未变化的段", async () => {
+    const plans = planSegments(session, steps(1001), []);
+    const added = planSegments(session, steps(2001), []);
+    const target = JSON.stringify(["连接 A", "本人", "演示 A"]);
+    const key = await segmentKey(session.id, target, plans[0]);
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    expect(await segmentKey(session.id, target, added[0])).toBe(key);
+    expect(await segmentKey(session.id, target, added[1])).not.toBe(await segmentKey(session.id, target, plans[1]));
+    expect(await segmentKey("另一份", target, plans[0])).not.toBe(key);
+    for (const field of ["连接 A", "本人", "演示 A"]) expect(await segmentKey(session.id, target.replace(field, "其他"), plans[0])).not.toBe(key);
+    const changed = steps(1001);
+    changed[0].action.label = "已改";
+    expect(await segmentKey(session.id, target, planSegments(session, changed, [])[0])).not.toBe(key);
   });
 });
 

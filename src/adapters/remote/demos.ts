@@ -260,8 +260,15 @@ async function collectLark(app: App, t: Thread, s: DemoSettings, toMs: number) {
 async function collectRemote(app: App, t: Thread, s: DemoSettings, stoppedAt: string) {
   const known = new Set((await all<{ r: string }>(app.db, "select json_extract(meta, '$.demo.recordingId') r from messages where conversation_id = ? and json_extract(meta, '$.demo.recordingId') is not null", t.id)).map((x) => x.r));
   const rows = (await all<{ id: string }>(app.db, "select id from remote_recordings where user_id = ? and finished_at >= ? and finished_at <= ? order by created_at", t.userId, s.startedAt, stoppedAt)).filter((r) => !known.has(r.id));
-  for (const r of rows) await attachRecording(app, t.id, await getRecording(app, r.id), null, t.userId);
-  return rows.length;
+  let attached = 0;
+  for (const row of rows) {
+    const recording = await getRecording(app, row.id, t.userId);
+    // 分段只在本人点「分段记进演示」时挂接，不能把另存或重试前的版本再收一次。
+    if (recording.summary.segment) continue;
+    await attachRecording(app, t.id, recording, null, t.userId);
+    attached++;
+  }
+  return attached;
 }
 
 /** The timeline as the organizing message lists it: one line per entry. */
