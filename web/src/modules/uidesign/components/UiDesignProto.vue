@@ -5,7 +5,7 @@ import { authUrl, get, onServerEvent, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { fmt } from "../../../lib/time";
 import {
-  CARRIER, CHECK_KIND, migratedTarget, OUTCOME, paramOf, PROTO_STATUS, protoActions, stageCount, STAGES, udPath, versionOptions, withParam,
+  CARRIER, CHECK_KIND, migratedTarget, migrationCheck, OUTCOME, paramOf, PROTO_STATUS, protoActions, stageCount, STAGES, udPath, versionOptions, withParam,
   type ProtoDetail, type ProtoScene, type ProtoVersion, type UiCheck,
 } from "../lib/uidesign";
 import { relTime, state, toast } from "../../../store";
@@ -15,6 +15,7 @@ import MonoLine from "../../../ui/MonoLine.vue";
 import RichText from "../../../ui/RichText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignComments from "./UiDesignComments.vue";
+import UiDesignPromotions from "./UiDesignPromotions.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
@@ -28,7 +29,10 @@ const route = useRoute();
 const router = useRouter();
 const p = ref<ProtoDetail | null>(null);
 const failed = ref("");
+const submitting = ref(false);
+const comparisons = ref(0);
 let seq = 0;
+let mounted = true;
 async function load() {
   const my = ++seq;
   try {
@@ -41,12 +45,13 @@ async function load() {
 void load();
 let timer: ReturnType<typeof setTimeout> | undefined;
 const off = onServerEvent((e) => {
+  if (e.type === "changed" && e.entity === "uidesign-check") comparisons.value++;
   if (e.type === "run" || e.type === "ask" || (e.type === "changed" && e.entity.startsWith("uidesign"))) {
     clearTimeout(timer);
     timer = setTimeout(() => void load(), 900);
   }
 });
-onBeforeUnmount(() => { ++seq; off(); clearTimeout(timer); });
+onBeforeUnmount(() => { mounted = false; ++seq; off(); clearTimeout(timer); });
 
 const versions = computed(() => [...(p.value?.versions ?? [])].sort((a, b) => b.seq - a.seq));
 /** The version and scene picked (`?v=2&scene=empty`); the latest and its first scene otherwise. */
@@ -75,54 +80,52 @@ const who = (id: string | null | undefined, name?: string | null) => {
   return name ?? (id === p.value?.createdBy ? p.value.createdByName : id === p.value?.designer ? p.value.designerName : null) ?? id;
 };
 
+/** A POST may return after a newer server event. Fetch the current state, including the prototype's own run id. */
+async function submit(action: "confirm" | "drop" | "promote" | "stage", body: object, message: string) {
+  if (!mounted || submitting.value) return;
+  submitting.value = true;
+  try {
+    const result = await post<{ runId?: string }>(`/api/uidesign/protos/${encodeURIComponent(props.id)}/${action}`, body);
+    if (mounted) toast(message, "ok", action === "promote" && result.runId ? `#/code/${result.runId}` : undefined);
+  } catch (e) {
+    if (mounted) toast((e as Error).message, "error");
+  } finally {
+    if (mounted) await load();
+    if (mounted) submitting.value = false;
+  }
+}
+
 async function confirmVersion() {
   const v = p.value!;
-  const ok = await confirmDialog(`确认第 ${v.version} 版？`, { message: "确认后它就是开发和走查的基准；之后再改是新的一版，要重新确认。", okText: "确认这一版" });
-  if (!ok) return;
-  try {
-    p.value = await post<ProtoDetail>(`/api/uidesign/protos/${encodeURIComponent(v.id)}/confirm`, { version: v.version });
-    toast(`第 ${v.version} 版已确认`, "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
+  const ok = await confirmDialog(`确认第 ${v.version} 版？`, { message: "确认后它就是开发和走查的基准。之前的交办和依据都会保留，这一版单独记录完成度。", okText: "确认这一版" });
+  if (ok) await submit("confirm", { version: v.version }, `第 ${v.version} 版已确认`);
 }
 async function drop() {
   const reason = await promptDialog("放弃这个原型？", { message: "处理者停下，预览关掉，工作区还回去；批注和版本都留着。可以写一句为什么。", placeholder: "原因（可不写）", okText: "放弃", danger: true });
-  if (reason === null) return;
-  try {
-    p.value = await post<ProtoDetail>(`/api/uidesign/protos/${encodeURIComponent(props.id)}/drop`, reason.trim() ? { reason: reason.trim() } : {});
-    toast("原型已放弃", "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
+  if (reason !== null) await submit("drop", reason.trim() ? { reason: reason.trim() } : {}, "原型已放弃");
 }
+/** Keep the version and previous work that were visible when the dialog opened. */
+const expected = (v: ProtoDetail) => ({ version: v.confirmedVersion, attempt: v.progress.attempt, promoteRunId: v.progress.promote?.runId });
 async function promote() {
-  const r = await promptDialog("转成正式代码", {
-    message: "按交付包新开一次交办：从主干新开分支，只迁这件需求的业务代码，拆掉演示依赖、接真实接口，走完整的检查和评审。评审通过后完成度记到“前端迁移完成”。",
+  const current = p.value;
+  if (!current || !acts.value?.promote) return;
+  const r = await promptDialog(`把第 ${current.version} 版转成正式代码`, {
+    message: "按这一版的交付包从主干新开分支，拆掉演示依赖、接真实接口，再检查和评审。之前的交办和完成度保留在转正记录里。",
     fields: [{ id: "note", label: "补充要求（可不写）", value: "" }, { id: "branch", label: "分支名（可不写，默认按交办起名）", value: "", line: true }],
     okText: "开始交办",
   });
-  if (!r) return;
-  try {
-    const d = await post<ProtoDetail & { runId: string }>(`/api/uidesign/protos/${encodeURIComponent(props.id)}/promote`, { ...(r.note?.trim() ? { note: r.note.trim() } : {}), ...(r.branch?.trim() ? { branch: r.branch.trim() } : {}) });
-    p.value = d;
-    toast("转正交办已开始", "ok", `#/code/${d.runId}`);
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
+  if (r) await submit("promote", {
+    ...expected(current), ...(r.note?.trim() ? { note: r.note.trim() } : {}), ...(r.branch?.trim() ? { branch: r.branch.trim() } : {}),
+  }, `第 ${current.version} 版的转正交办已开始`);
 }
 async function confirmStage() {
+  const current = p.value;
   const next = acts.value?.stage;
-  if (!next) return;
-  const note = await promptDialog(`确认“${stageLabel(next)}”`, { message: "写一句凭什么：联调结果、检查记录、上线单……会记在原型上，有事项时也记进事项。", placeholder: "比如：预发联调过了退款、部分退款两种单", okText: "确认这一档" });
+  if (!next || !current) return;
+  const note = await promptDialog(`确认第 ${current.confirmedVersion} 版“${stageLabel(next)}”`, { message: "写一句确认依据，比如联调结果或上线检查记录。关联了事项时，也会记进时间线。", placeholder: "比如预发联调过了退款、部分退款两种单", okText: "确认这一档" });
   if (note === null) return;
   if (!note.trim()) return toast("要写一句说明", "error");
-  try {
-    p.value = await post<ProtoDetail>(`/api/uidesign/protos/${encodeURIComponent(props.id)}/stage`, { stage: next, note: note.trim() });
-    toast(`已记下“${stageLabel(next)}”`, "ok");
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
+  await submit("stage", { ...expected(current), stage: next, note: note.trim() }, `已记下“${stageLabel(next)}”`);
 }
 
 /** Open the picked scene as oneself: a one-time ticket (60 s) in its address. */
@@ -172,14 +175,21 @@ watch(() => version.value?.runId, async (run) => {
  */
 const migratedChecks = ref<{ scene: ProtoScene; check: UiCheck | null }[] | null>(null);
 const confirmedScenes = computed(() => (p.value?.confirmedVersion ? p.value.versions.find((v) => v.seq === p.value!.confirmedVersion)?.scenes ?? [] : []));
-watch(() => (p.value && stageCount(p.value.stage) >= 2 ? `${p.value.id}:${confirmedScenes.value.map((s) => s.name).join(",")}:${p.value.updatedAt}` : null), async (key) => {
-  if (!key || !p.value) return void (migratedChecks.value = null);
-  const id = p.value.id;
+const currentWork = computed(() => p.value?.progress.history?.find(h => h.version === p.value?.confirmedVersion)?.jobs[0]);
+watch(() => (p.value && stageCount(p.value.stage) >= 2 && currentWork.value?.runId
+  ? `${p.value.id}:${p.value.confirmedVersion}:${currentWork.value.runId}:${comparisons.value}` : null), async (key, _, invalidate) => {
+  migratedChecks.value = null;
+  const work = currentWork.value?.runId;
+  if (!key || !work || !p.value?.confirmedVersion) return;
+  const { id, confirmedVersion } = p.value;
+  let stale = false;
+  invalidate(() => { stale = true; });
   const list = await Promise.all(confirmedScenes.value.map(async (scene) => {
-    const r = await get<{ checks: UiCheck[] }>(`/api/uidesign/checks?target=${encodeURIComponent(migratedTarget(id, scene.name))}&kind=compare&limit=1`).catch(() => ({ checks: [] as UiCheck[] }));
-    return { scene, check: r.checks[0] ?? null };
+    const query = new URLSearchParams({ work, target: migratedTarget(id, scene.name), kind: "compare", limit: "1" });
+    const r = await get<{ checks: UiCheck[] }>(`/api/uidesign/checks?${query}`).catch(() => ({ checks: [] as UiCheck[] }));
+    return { scene, check: migrationCheck(r.checks[0], id, confirmedVersion, scene.name, work) };
   }));
-  if (p.value?.id === id) migratedChecks.value = list;
+  if (!stale) migratedChecks.value = list;
 }, { immediate: true });
 
 const quickLine = (v: ProtoVersion) => (v.checks.quick ? `${v.checks.quick.ok ? "通过" : "没过"}（${v.checks.quick.command}，${Math.round(v.checks.quick.ms / 1000)} 秒）` : "没配快速检查");
@@ -205,7 +215,7 @@ const showPackage = ref(false);
         <p class="row wrap small ud-p-facts">
           <span class="badge" :class="PROTO_STATUS[p.status].tone">{{ PROTO_STATUS[p.status].label }}</span>
           <span class="badge">{{ CARRIER[p.carrier] }}</span>
-          <span v-if="p.version" class="muted">第 {{ p.version }} 版{{ p.confirmedVersion ? ` · 确认的是第 ${p.confirmedVersion} 版` : "" }}</span>
+          <span v-if="p.version" class="muted">第 {{ p.version }} 版{{ p.confirmedVersion && p.confirmedVersion !== p.version ? ` · 已确认第 ${p.confirmedVersion} 版` : "" }}</span>
           <span class="muted">{{ who(p.createdBy, p.createdByName) }}发起{{ p.designer ? ` · 设计 ${who(p.designer, p.designerName)}` : "" }} · {{ relTime(p.updatedAt) }}更新</span>
           <span v-if="p.busy" class="badge accent">处理者在改</span>
         </p>
@@ -217,10 +227,10 @@ const showPackage = ref(false);
         </p>
       </div>
       <div v-if="acts" class="row wrap ud-p-acts">
-        <button v-if="acts.confirm && !sideOptions.length" class="btn primary sm" @click="confirmVersion">确认第 {{ p.version }} 版</button>
-        <button v-if="acts.promote" class="btn sm" @click="promote">转成正式代码</button>
-        <button v-if="acts.stage" class="btn sm" @click="confirmStage">确认“{{ stageLabel(acts.stage) }}”</button>
-        <button v-if="acts.drop" class="btn ghost sm danger" @click="drop">放弃</button>
+        <button v-if="acts.confirm && !sideOptions.length" class="btn primary sm" :disabled="submitting" @click="confirmVersion">确认第 {{ p.version }} 版</button>
+        <button v-if="acts.promote" class="btn primary sm" :disabled="submitting" @click="promote">把第 {{ p.version }} 版转成正式代码</button>
+        <button v-if="acts.stage" class="btn sm" :disabled="submitting" @click="confirmStage">确认“{{ stageLabel(acts.stage) }}”</button>
+        <button v-if="acts.drop" class="btn ghost sm danger" :disabled="submitting" @click="drop">放弃</button>
       </div>
     </header>
 
@@ -228,12 +238,14 @@ const showPackage = ref(false);
     <section v-if="p.confirmedVersion || p.stage" class="ud-stages" aria-label="完成度">
       <div v-for="s in p.progress.steps" :key="s.stage" class="ud-stage" :class="{ done: s.done, next: p.progress.next === s.stage }">
         <i />
-        <span class="small">{{ s.label }}</span>
+        <span class="small">{{ s.stage === "confirmed" && p.confirmedVersion ? `第 ${p.confirmedVersion} 版确认` : s.label }}</span>
         <span v-if="s.record" class="small muted ellipsis" :title="s.record.note ?? ''">{{ s.record.byName ?? s.record.by }} · {{ fmt(s.record.at, { month: "numeric", day: "numeric" }) }}{{ s.record.note ? ` · ${s.record.note}` : "" }}</span>
-        <span v-else-if="s.stage === 'migrated' && p.progress.promote" class="small muted">转正交办在做 · <a :href="`#/code/${p.progress.promote.runId}`">看交办</a></span>
+        <span v-else-if="s.stage === 'migrated' && currentWork" class="small muted">{{ currentWork.status }}</span>
         <span v-else class="small muted">{{ p.progress.next === s.stage ? (s.stage === "migrated" ? "转正交办评审通过后记" : "下一档，由人确认") : "还没到" }}</span>
       </div>
     </section>
+
+    <UiDesignPromotions v-if="p.progress.history?.length" :history="p.progress.history" :confirmed="p.confirmedVersion" />
 
     <!-- 转正后的自动对照: each scene of the confirmed version against the production page. -->
     <section v-if="migratedChecks" class="ud-migrated" aria-labelledby="ud-migrated-h">
@@ -353,6 +365,7 @@ const showPackage = ref(false);
 }
 .ud-proto {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   max-width: 1100px;
   min-width: 0;

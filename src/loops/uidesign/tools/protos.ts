@@ -141,6 +141,7 @@ def({
   write: true,
   schema: z.object({
     proto: z.string().min(1).max(80).describe("原型 id（udp…），要已确认最新一版"),
+    version: z.number().int().positive().optional().describe("本次要转正的版本号，和当前确认的最新版不同会拒绝"),
     branch: z.string().trim().max(200).optional().describe("新工作分支的名字（本人指定了才传）；不传用临时名"),
     note: z.string().trim().max(4000).optional().describe("本人的补充：先迁哪部分、真实接口的情况、哪些接口还没定"),
   }),
@@ -150,7 +151,7 @@ def({
     const { readProtoHead } = await import("../protos/index.ts");
     await codeSpace(ctx, (await readProtoHead(ctx.app, user, a.proto)).repoSpaceId);
     const { promoteProto } = await import("../protos/promote.ts");
-    const { proto, runId } = await promoteProto(ctx.app, { userId: user, id: a.proto, branch: a.branch, note: a.note, parentRunId: ctx.runId });
+    const { proto, runId } = await promoteProto(ctx.app, { userId: user, id: a.proto, version: a.version, branch: a.branch, note: a.note, parentRunId: ctx.runId });
     return `已交办原型「${proto.title}」第 ${proto.promote!.version} 版的转正，运行 ${runId}${proto.promote!.checkCommand ? `，检查命令：${proto.promote!.checkCommand}` : ""}。评审通过后原型进“前端迁移完成”；后两档由人确认。进度用 read_run 或 uidesign_proto_status(proto="${proto.id}")。`;
   },
 });

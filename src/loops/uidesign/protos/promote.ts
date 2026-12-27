@@ -16,14 +16,14 @@
  * C2 (the walkthrough against the confirmed version) hooks in with `onProtoStage`.
  */
 import { existsSync, readFileSync } from "node:fs";
-import type { App } from "../../../core/app.ts";
-import { all, one, run, dbBegun, dbTurn, dbTurnAtFirstQuery, dbStart } from "../../../core/db.ts";
+import type { App, AppEvent } from "../../../core/app.ts";
+import { all, one, run, tx, dbBegun, dbTurn, dbTurnAtFirstQuery, dbStart } from "../../../core/db.ts";
 import { defaultBaseRef, resolveRef } from "../../../core/git.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER, userName } from "../../../core/users.ts";
-import { HttpError, now, truncate } from "../../../core/util.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
-import type { AppEvent } from "../../../core/app.ts";
+import { HttpError, json, now, truncate } from "../../../core/util.ts";
+import { can, runAudience } from "../../../kernel/identity/permissions.ts";
+import type { Promotion } from "./store.ts";
 import { deliveryPackage, getProto, versionOf, say, type ProtoPromote, type ProtoStage, type ProtoStageRecord, type ProtoVersion, type UiProto } from "./index.ts";
 import { repoProtoOf } from "./repo-proto.ts";
 
@@ -34,6 +34,14 @@ export const PROMOTE_SKILL = "uidesign-promote";
 /** Who records a stage: a person (with a note), the host (from a confirmation, a delegation, a check it ran), or an Agent (never allowed). */
 export type StageActor = { kind: "person"; userId: string } | { kind: "host" } | { kind: "agent"; runId?: string | null };
 export type StageGrounds = { version?: number; commit?: string; runId?: string; check?: ProtoStageRecord["check"]; note?: string };
+
+/** The count lets a design reviewer detect a newer attempt even when the work itself is private. */
+type ExpectedPromotion = { promoteRunId?: string | null; attempt?: number };
+const attemptOf = (p: UiProto) => p.promote ? (p.promote.previous?.length ?? 0) + 1 : 0;
+function requireSameWork(p: UiProto, expected: ExpectedPromotion) {
+  if ((expected.promoteRunId !== undefined && (p.promote?.runId ?? null) !== expected.promoteRunId)
+    || (expected.attempt !== undefined && attemptOf(p) !== expected.attempt)) throw new HttpError(409, "转正交办已经变化，请刷新后重试");
+}
 
 const at = (s: ProtoStage | null) => (s ? STAGES.indexOf(s) : -1);
 const who = async (app: App, u: string) => (u === "host" ? "宿主" : u === OWNER ? "本人" : await userName(app, u));
@@ -51,8 +59,9 @@ export function onProtoStage(fn: StageListener): () => void {
 // ---- the four stages -------------------------------------------------------------------------------
 
 /** May this person confirm a stage: the owner, whoever started the prototype, its designer, whoever started the promotion, or someone who may delegate coding in its repository. */
-async function mayStage(app: App, p: UiProto, userId: string) {
-  if (userId === OWNER || userId === p.createdBy || userId === p.designer || userId === p.promote?.by) return true;
+export async function mayStage(app: App, p: UiProto, userId: string) {
+  if (userId === OWNER || userId === p.createdBy || userId === p.designer) return true;
+  if (userId === p.promote?.by && (await promotionOf(app, p))?.version === p.confirmedVersion) return true;
   return await can(app, userId, "code.delegate", p.repoSpaceId) && await canWrite(app, userId, p.repoSpaceId);
 }
 
@@ -64,6 +73,7 @@ async function refusal(app: App, p: UiProto, stage: ProtoStage, actor: StageActo
       ? `“${label}”不能由 Agent 自己宣布：要宿主跑的检查命令通过，或由人确认（POST /api/uidesign/protos/${p.id}/stage）`
       : "完成度由宿主按确认和交办的结果记，或由人确认；Agent 不能自己记" };
   if (p.status === "dropped") return { code: 409, text: "这个原型已经放弃了" };
+  if (g.version !== undefined && g.version !== p.confirmedVersion) return { code: 409, text: "确认的原型版本已经变化，请刷新后重试" };
   const cur = at(p.stage), want = at(stage);
   if (want < cur) return { code: 409, text: `现在已经是“${STAGE_LABEL[p.stage!]}”，不能往回写成“${label}”` };
   if (want === cur && stage !== "confirmed") return { code: 409, text: `已经是“${label}”了` };
@@ -82,22 +92,14 @@ async function refusal(app: App, p: UiProto, stage: ProtoStage, actor: StageActo
   return null;
 }
 
-async function writeStage(app: App, p: UiProto, stage: ProtoStage, by: string, via: ProtoStageRecord["via"], g: StageGrounds): Promise<UiProto> {
-  const record: ProtoStageRecord = {
-    stage, by, via, at: now(),
-    ...(g.version ? { version: g.version } : {}), ...(g.commit ? { commit: g.commit } : {}), ...(g.runId ? { runId: g.runId } : {}),
-    ...(g.check ? { check: g.check } : {}), ...(g.note?.trim() ? { note: g.note.trim() } : {}),
-  };
-  // A second confirmation (a new version confirmed while still at `confirmed`) takes the place of the first.
-  const stages = [...p.stages.filter((s) => !(s.stage === "confirmed" && stage === "confirmed")), record];
-  await run(app.db, "update uidesign_protos set stage = ?, stages = ?, updated_at = ? where id = ?", stage, JSON.stringify(stages), now(), p.id);
-  const fresh = await getProto(app, p.id);
+/** Notify only after the stage and its version have committed. Older work never starts a comparison of the new version. */
+export async function announceStage(app: App, fresh: UiProto, record: ProtoStageRecord) {
   if (fresh.itemId) { await dbStart(() => timeline(app, fresh, record)); }
+  if (record.version !== fresh.confirmedVersion) return;
   for (const fn of listeners) {
     void dbTurn(() => fn(app, fresh, record)).catch((e: Error) => console.warn(`[omem] 原型完成度的挂钩出错：${e.message}`));
     await dbBegun();
   }
-  return fresh;
 }
 
 async function timeline(app: App, p: UiProto, r: ProtoStageRecord) {
@@ -121,25 +123,28 @@ export async function recordText(app: App, r: ProtoStageRecord): Promise<string>
  * Record a stage. `person`: confirming by hand, with a note. `host`: from what the host saw. `agent`:
  * refused. The stage must be the next one (the same one only for `confirmed`, again after a new version).
  */
-export async function recordStage(app: App, id: string, stage: ProtoStage, actor: StageActor, g: StageGrounds = {}): Promise<UiProto> {
-  const p = await getProto(app, id);
-  if (actor.kind === "person") {
-    const spaces = await accessibleSpaces(app, actor.userId);
-    if (spaces && !spaces.includes(p.spaceId) && !spaces.includes(p.repoSpaceId)) throw new HttpError(404, `没有这个原型：${id}`);
-  }
-  const no = await refusal(app, p, stage, actor, g);
-  if (no) throw new HttpError(no.code, no.text);
-  return writeStage(app, p, stage, actor.kind === "person" ? actor.userId : "host", actor.kind === "person" ? "person" : "host", g);
-}
-
-/** A version was confirmed (protos.ts confirmProto): the first stage, unless the prototype is already further along. */
-export async function noteConfirmed(app: App, p: UiProto, v: ProtoVersion, by: string) {
-  if (at(p.stage) > 0) return;
-  try {
-    await writeStage(app, p, "confirmed", by, "person", { version: v.seq, commit: v.commit });
-  } catch (e) {
-    console.warn(`[omem] 没记下原型确认这一档：${(e as Error).message}`);
-  }
+export async function recordStage(app: App, id: string, stage: ProtoStage, actor: StageActor, g: StageGrounds = {}, expected: ExpectedPromotion = {}): Promise<UiProto> {
+  const { fresh, record } = await tx(app.db, async () => {
+    // Serialize a human decision with a new confirmation, retry, or review of an earlier version.
+    await run(app.db, "update uidesign_protos set updated_at = ? where id = ?", now(), id);
+    const p = await getProto(app, id);
+    if (actor.kind === "person") {
+      const spaces = await accessibleSpaces(app, actor.userId);
+      if (spaces && !spaces.includes(p.spaceId) && !spaces.includes(p.repoSpaceId)) throw new HttpError(404, `没有这个原型：${id}`);
+    }
+    const no = await refusal(app, p, stage, actor, g);
+    if (no) throw new HttpError(no.code, no.text);
+    requireSameWork(p, expected);
+    const record: ProtoStageRecord = {
+      ...g, stage, by: actor.kind === "person" ? actor.userId : "host", via: actor.kind === "person" ? "person" : "host",
+      at: now(), version: p.confirmedVersion ?? undefined, note: g.note?.trim() || undefined,
+    };
+    const stages = [...p.pastStages, ...p.stages, record];
+    await run(app.db, "update uidesign_protos set stage = ?, stages = ?, updated_at = ? where id = ?", stage, JSON.stringify(stages), now(), id);
+    return { fresh: await getProto(app, id), record };
+  });
+  await announceStage(app, fresh, record);
+  return fresh;
 }
 
 /** Where the four stages stand, for the web: each with its record when reached, and which comes next. */
@@ -153,15 +158,111 @@ export function protoStages(p: UiProto) {
   };
 }
 
+/** Backfill an old link only from an explicit record of this prototype and this work. */
+async function promotionOf(app: App, p: UiProto) {
+  const job = p.promote;
+  if (!job || (job.version && Number.isSafeInteger(job.version) && job.version > 0)) return job;
+  const r = await one<{ input: string }>(app.db, "select input from runs where id = ? and kind = 'code'", job.runId);
+  const request = json<{ uidesignPromote?: { protoId: string; version: number } }>(r?.input, {}).uidesignPromote;
+  const version = request?.protoId === p.id ? request.version
+    : [...p.pastStages, ...p.stages].find(s => s.stage === "migrated" && s.runId === job.runId)?.version;
+  return { ...job, version: version && Number.isSafeInteger(version) && version > 0 ? version : undefined };
+}
+
+/** A passed review still waits for someone to apply, push or discard it. A failed round is retried on the same work. */
+async function promotionState(app: App, p: UiProto) {
+  const job = await promotionOf(app, p);
+  const ready = p.status === "confirmed" && p.carrier === "repo" && p.version === p.confirmedVersion;
+  if (!job) return { job, ended: false, status: "", canStart: ready && p.stage === "confirmed", discarded: false };
+  const { codeWork, roundsOf } = await import("../../coding/tasks/code-works.ts");
+  const work = await codeWork(app, job.runId);
+  const ended = work?.stage.group === "ended";
+  const older = !!job.version && job.version < p.version;
+  let discarded = false;
+  if (ended && !older && work.stage.cls !== "ok" && !work.repos.some(r => r.pushedAt)) {
+    const rounds = await roundsOf(app, [work.rootId]);
+    const { getRun } = await import("../../../kernel/agent/run/runs.ts");
+    const pushed = (await getRun(app, work.rootId)).output.pushed;
+    discarded = rounds.some(r => !!r.discarded_at) && !rounds.some(r => r.applied_at || r.superseded)
+      && (!pushed || (Array.isArray(pushed) && !pushed.length));
+  }
+  const canStart = ready && ended && ((older && p.stage === "confirmed") || (discarded && job.version === p.version));
+  return { job, ended, status: work?.stage.text ?? "本机没有交办记录", canStart, discarded };
+}
+
+type JobView = { runId?: string; at?: string; status: string; ended: boolean; branch?: string; stages?: ProtoStageRecord[] };
+type VersionHistory = { version: number | null; stages: ProtoStageRecord[]; jobs: JobView[] };
+
+/** The same scope as /api/code-works. A round may have read other spaces. */
+export async function visiblePromotionIds(app: App, userId: string, roots: string[]) {
+  if (!roots.length) return undefined;
+  const visibleTo = await runAudience(app, userId, "code.work.view");
+  if (!visibleTo) return undefined;
+  const { listCodeWorks } = await import("../../coding/tasks/code-works.ts");
+  const visible = new Set<string>();
+  for (let i = 0; i < roots.length; i += 200) {
+    const works = await listCodeWorks(app, { roots: roots.slice(i, i + 200), ended: true, limit: 200, visibleTo });
+    for (const w of works) visible.add(w.rootId);
+  }
+  return visible;
+}
+
+// The host's notes include run ids and commands. Filtering just the link would still reveal a private job.
+const publicSteps = (steps: ProtoStageRecord[]) => steps.map(({ stage, version, at, by, via }) => ({ stage, version, at, by, via }));
+export function promotionSummary(p: UiProto, visible: Set<string> | undefined, job = p.promote) {
+  const readable = !job || !visible || visible.has(job.runId);
+  return {
+    stages: readable ? p.stages : publicSteps(p.stages),
+    promote: job && readable ? { ...job, previous: undefined } : null,
+  };
+}
+
+/** Latest work first, plus all earlier attempts and the four steps of each version. */
+export async function promotionHistory(app: App, p: UiProto, userId: string) {
+  const { job, ended, status, canStart } = await promotionState(app, p);
+  const history = new Map<number | null, VersionHistory>();
+  const group = (version?: number) => {
+    const key = version ?? null;
+    if (!history.has(key)) history.set(key, { version: key, jobs: [], stages: [] });
+    return history.get(key)!;
+  };
+  const visible = await visiblePromotionIds(app, userId, job ? [job.runId, ...(job.previous ?? []).map(v => v.runId)] : []);
+  const add = (entry: Promotion, status: string, ended: boolean, stages?: ProtoStageRecord[]) => {
+    const { runId, at, branch } = entry;
+    group(entry.version).jobs.push(visible && !visible.has(runId)
+      ? { status: "交办不可见", ended, stages: [] }
+      : { runId, at, branch, status, ended, stages });
+  };
+  if (job) {
+    add(job, status, ended);
+    for (const before of [...(job.previous ?? [])].reverse()) add(before, before.outcome, true, before.stages);
+  }
+  for (const step of p.pastStages) group(step.version).stages.push(step);
+  if (p.confirmedVersion && history.has(p.confirmedVersion)) group(p.confirmedVersion).stages = p.stages;
+  if (visible) {
+    for (const h of history.values()) if (!h.jobs[0]?.runId) h.stages = publicSteps(h.stages);
+  }
+  return { history: [...history.values()], canStart, ...promotionSummary(p, visible, job), attempt: attemptOf(p) };
+}
+
 /** The stages as text (uidesign_proto_status). */
-export async function stagesText(app: App, p: UiProto): Promise<string> {
+export async function stagesText(app: App, p: UiProto, userId: string): Promise<string> {
   if (!p.stage && !p.promote) return "";
   const lines = [`## 完成度：${p.stage ? STAGE_LABEL[p.stage] : "还没确认"}`];
-  for (const r of p.stages) lines.push(`- ${await recordText(app, r)}`);
+  const { history, stages, promote } = await promotionHistory(app, p, userId);
+  for (const r of stages) lines.push(`- ${await recordText(app, r)}`);
   const next = protoStages(p).next;
-  if (p.promote) {
-    lines.push(`- 转正交办：${p.promote.runId}（第 ${p.promote.version} 版，${await who(app, p.promote.by)}发起${p.promote.branch ? `，分支 ${p.promote.branch}` : ""}）`);
-    if (p.promote.gateCheck) lines.push(`- 上线检查的依据：${p.promote.gateCheck.command} ${p.promote.gateCheck.ok ? "通过" : "没过"}（${p.promote.gateCheck.at}）；“上线检查通过”仍要人确认`);
+  for (const h of history) {
+    const version = h.version ? `第 ${h.version} 版` : "未记录版本";
+    for (const j of h.jobs) {
+      lines.push(`- ${version}转正交办：${j.runId ?? ""}（${j.status}${j.branch ? `，分支 ${j.branch}` : ""}）`);
+      for (const r of j.stages ?? []) lines.push(`  - ${await recordText(app, r)}`);
+    }
+    if (h.version !== p.confirmedVersion) for (const r of h.stages) lines.push(`  - ${await recordText(app, r)}`);
+  }
+  if (promote?.version === p.confirmedVersion && promote?.gateCheck) {
+    const gate = promote.gateCheck;
+    lines.push(`- 上线检查的依据：${gate.command} ${gate.ok ? "通过" : "没过"}（${gate.at}）；“上线检查通过”仍要人确认`);
   }
   if (next && next !== "migrated") lines.push(`下一档“${STAGE_LABEL[next]}”由人确认（带一句说明）。`);
   return lines.join("\n");
@@ -185,9 +286,10 @@ async function checklistText(app: App): Promise<string | null> {
 
 const PLUGIN_SKILL = new URL(`../plugin/skills/${PROMOTE_SKILL}/SKILL.md`, import.meta.url);
 
-export type PromoteInput = {
+export type PromoteInput = ExpectedPromotion & {
   userId: string;
   id: string;
+  version?: number;
   /** The new branch's name; a temporary one (the coder renames it) when not given. */
   branch?: string;
   /** What the person adds: priorities, what is known about the real interfaces. */
@@ -203,20 +305,21 @@ export type PromoteInput = {
  */
 export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: UiProto; runId: string; task: string }> {
   const p = await getProto(app, a.id);
-  const spaces = await accessibleSpaces(app, a.userId);
-  if (spaces && !spaces.includes(p.spaceId) && !spaces.includes(p.repoSpaceId)) throw new HttpError(404, `没有这个原型：${a.id}`);
-  if (a.userId !== OWNER && !await can(app, a.userId, "code.delegate", p.repoSpaceId)) throw new HttpError(403, `${await userName(app, a.userId)}在仓库空间 ${p.repoSpaceId} 没有交办编码的权限（code.delegate），转成正式代码是一次交办`);
-  if (!await canWrite(app, a.userId, p.repoSpaceId)) throw new HttpError(403, `不能在仓库空间 ${p.repoSpaceId} 里交办`);
+  const requireAccess = async () => {
+    const spaces = await accessibleSpaces(app, a.userId);
+    if (spaces && !spaces.includes(p.spaceId) && !spaces.includes(p.repoSpaceId)) throw new HttpError(404, `没有这个原型：${a.id}`);
+    if (a.userId !== OWNER && !await can(app, a.userId, "code.delegate", p.repoSpaceId)) throw new HttpError(403, `${await userName(app, a.userId)}在仓库空间 ${p.repoSpaceId} 没有交办编码的权限（code.delegate），转成正式代码是一次交办`);
+    if (!await canWrite(app, a.userId, p.repoSpaceId)) throw new HttpError(403, `不能在仓库空间 ${p.repoSpaceId} 里交办`);
+  };
+  await requireAccess();
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
-  if (p.carrier === "page") throw new HttpError(400, "独立页面的原型不在业务仓库里：转成正式代码时用 delegate_code 交办，任务里附上它的交付包（uidesign_proto_status 能看到）");
-  if (p.status !== "confirmed" || !p.confirmedVersion) throw new HttpError(409, p.confirmedVersion ? `第 ${p.version} 版还没确认：确认最新一版后再转正` : "原型还没有确认过版本：确认之后才能转成正式代码");
+  if (p.carrier !== "repo") throw new HttpError(400, "独立页面的原型不在业务仓库里：转成正式代码时用 delegate_code 交办，任务里附上它的交付包（uidesign_proto_status 能看到）");
+  if (a.version !== undefined && a.version !== p.version) throw new HttpError(409, "原型已有新版，请刷新后再转正");
+  if (p.status !== "confirmed" || !p.confirmedVersion || p.version !== p.confirmedVersion) throw new HttpError(409, p.confirmedVersion ? `第 ${p.version} 版还没确认：确认最新一版后再转正` : "原型还没有确认过版本：确认之后才能转成正式代码");
   const v = await versionOf(app, p.id, p.confirmedVersion);
   if (!v) throw new HttpError(409, `找不到确认的第 ${p.confirmedVersion} 版`);
-  if (p.promote) {
-    const { codeWork } = await import("../../coding/tasks/code-works.ts");
-    const w = await codeWork(app, p.promote.runId);
-    if (w && w.stage.group !== "ended" && at(p.stage) < at("migrated")) throw new HttpError(409, `已经有一个转正交办在做：${p.promote.runId}（${w.stage.text}）。接着改用 continue_code_run`);
-  }
+  if (!v.confirmedAt) throw new HttpError(409, "这一版还没有确认记录");
+  if (p.promote) await settleProtoPromotion(app, p.id);
   const repo = await getSpace(app, p.repoSpaceId);
   if (!repo.rootPath) throw new HttpError(400, `仓库空间 ${repo.id} 没有关联目录`);
   const branch = a.branch?.trim() || undefined;
@@ -247,25 +350,51 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   const task = await promoteTask(app, { p, v, mainLine, start: start?.commit, checkCommand, promoteCheck: conv?.check, repoSkill: conv?.skill ? { name: conv.skill, body: repoSkill } : null, checklist, note: a.note });
   const { homeSpace } = await import("../../coding/code.ts");
   const { queueCodeWork } = await import("../../coding/code-delegate.ts");
-  const r = await queueCodeWork(app, {
-    spaceId: await homeSpace(app, undefined, itemId, [repo.id]),
-    title: truncate(`转正：${p.title}`, 80),
-    input: {
-      task, repos: [repo.id], ...(checkCommand ? { checks: { [repo.id]: checkCommand } } : {}),
-      ...(itemId ? { itemId } : {}), ...(contextItemId ? { contextItemId } : {}),
-      ...(start ? { startCommits: { [repo.id]: start.commit } } : {}), ...(branch ? { branchNames: { [repo.id]: branch } } : {}),
-      uidesignPromote: { protoId: p.id, version: v.seq },
-    },
-    ...(a.parentRunId ? { parentId: a.parentRunId } : {}),
-    userId: a.userId,
+  const spaceId = await homeSpace(app, undefined, itemId, [repo.id]);
+  const r = await tx(app.db, async () => {
+    // Lock this version before looking at the preceding job. A competing click sees the newly queued job.
+    const locked = await run(app.db, `update uidesign_protos set updated_at = ? where id = ? and version = ? and confirmed_version = ? and status = 'confirmed'`, now(), p.id, v.seq, v.seq);
+    if (!locked.changes) throw new HttpError(409, "原型已变化，请刷新后再转正");
+    const current = await getProto(app, p.id);
+    if (current.repoSpaceId !== p.repoSpaceId || current.spaceId !== p.spaceId) throw new HttpError(409, "原型所在空间已变化，请刷新后再转正");
+    await requireAccess();
+    requireSameWork(current, a);
+    const { job, canStart, status, ended, discarded } = await promotionState(app, current);
+    if (!canStart) {
+      if (!job) throw new HttpError(409, "这一版已经迁移，不能重复转正");
+      if (!ended) throw new HttpError(409, "已经有一个转正交办尚未收尾，请到原交办处理");
+      if (!job.version) throw new HttpError(409, "原交办没有记录版本，请先核对原交办");
+      throw new HttpError(409, "这一版已经有转正交办，不能重复发起");
+    }
+    const r = await queueCodeWork(app, {
+      spaceId,
+      title: truncate(`转正：${p.title}`, 80),
+      input: {
+        task, repos: [repo.id], ...(checkCommand ? { checks: { [repo.id]: checkCommand } } : {}),
+        ...(itemId ? { itemId } : {}), ...(contextItemId ? { contextItemId } : {}),
+        ...(start ? { startCommits: { [repo.id]: start.commit } } : {}), ...(branch ? { branchNames: { [repo.id]: branch } } : {}),
+        uidesignPromote: { protoId: p.id, version: v.seq },
+      },
+      ...(a.parentRunId ? { parentId: a.parentRunId } : {}),
+      userId: a.userId,
+    });
+    const promote: ProtoPromote = {
+      runId: r.id, by: a.userId, at: now(), version: v.seq, ...(branch ? { branch } : {}),
+      ...(checkCommand ? { checkCommand } : {}), ...(conv?.check ? { promoteCheck: conv.check } : {}), ...(conv?.skill ? { skill: conv.skill } : {}),
+    };
+    if (job) {
+      const { previous = [], ...entry } = job;
+      promote.previous = [...previous, { ...entry, outcome: status, ...(discarded ? { stages: current.stages } : {}) }];
+      if (discarded) {
+        const stages = [...current.pastStages, ...current.stages.filter(s => s.stage === "confirmed")];
+        await run(app.db, "update uidesign_protos set stage = 'confirmed', stages = ? where id = ?", JSON.stringify(stages), current.id);
+      }
+    }
+    await run(app.db, "update uidesign_protos set promote = ?, promote_run_id = ?, updated_at = ? where id = ?", JSON.stringify(promote), r.id, now(), p.id);
+    return r;
   });
-  const promote: ProtoPromote = {
-    runId: r.id, by: a.userId, at: now(), version: v.seq, ...(branch ? { branch } : {}),
-    ...(checkCommand ? { checkCommand } : {}), ...(conv?.check ? { promoteCheck: conv.check } : {}), ...(conv?.skill ? { skill: conv.skill } : {}),
-  };
-  await run(app.db, "update uidesign_protos set promote = ?, promote_run_id = ?, updated_at = ? where id = ?", JSON.stringify(promote), r.id, now(), p.id);
   const fresh = await getProto(app, p.id);
-  if (fresh.itemId) {
+  if (fresh.itemId && (itemId || contextItemId)) {
     const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
     if (await findItem(app, fresh.itemId)) await addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${v.seq} 版开始转成正式代码：交办 ${r.id}，由${await who(app, a.userId)}发起。`, "agent", [], r.id);
   }
@@ -314,37 +443,56 @@ export async function promoteTask(app: App, o: { p: UiProto; v: ProtoVersion; ma
  */
 export async function settleProtoPromotion(app: App, id: string): Promise<UiProto> {
   const p = await getProto(app, id);
-  if (!p.promote || at(p.stage) >= at("migrated") || !p.confirmedVersion || p.promote.version !== p.confirmedVersion || p.status === "dropped") return p;
+  const job = await promotionOf(app, p);
+  if (!job?.version || !p.confirmedVersion || job.version > p.confirmedVersion || p.status === "dropped") return p;
+  const version = job.version;
+  const migrated = (proto: UiProto) => [...proto.pastStages, ...proto.stages].some(s => s.version === version && s.stage === "migrated");
+  if (migrated(p)) return p;
   const { codeWork } = await import("../../coding/tasks/code-works.ts");
-  const w = await codeWork(app, p.promote.runId);
+  const w = await codeWork(app, job.runId);
   if (!w) return p;
   const last = w.roundList.at(-1);
   const shipped = w.stage.key === "ended" && w.stage.cls === "ok" && !w.branchReview;
-  const approved = last?.status === "done" && last.verdict === "approved";
+  const approved = w.stage.group !== "ended" && last?.status === "done" && last.verdict === "approved";
   if (!approved && !shipped) return p;
   let gate: ProtoPromote["gateCheck"];
-  if (p.promote.promoteCheck && p.promote.checkCommand) {
+  if (job.promoteCheck && job.checkCommand) {
     const { checkHistoryOf } = await import("../../coding/checks/code-check-state.ts");
     // A delegation by tasks keeps check evidence per commit; one by rounds keeps each round's check with its repositories.
-    const ev = (await checkHistoryOf(app, w.rootId)).find((e) => e.space === p.repoSpaceId && e.full === p.promote!.checkCommand && e.mode !== "skip");
-    if (ev) gate = { command: p.promote.promoteCheck, ok: ev.passed, commit: ev.head, runId: w.latestId, at: now() };
+    const ev = (await checkHistoryOf(app, w.rootId)).find((e) => e.space === p.repoSpaceId && e.full === job.checkCommand && e.mode !== "skip");
+    if (ev) gate = { command: job.promoteCheck, ok: ev.passed, commit: ev.head, runId: w.latestId, at: now() };
     else {
       const { getRun } = await import("../../../kernel/agent/run/runs.ts");
       for (const round of [...w.roundList].reverse()) {
         const c = (((await getRun(app, round.id)).output.repos ?? []) as { space: string; check?: { command: string; code: number; commit?: string } | null }[])
           .find((x) => x.space === p.repoSpaceId)?.check;
-        if (c?.command !== p.promote.checkCommand) continue;
-        gate = { command: p.promote.promoteCheck, ok: c.code === 0, ...(c.commit ? { commit: c.commit } : {}), runId: round.id, at: now() };
+        if (c?.command !== job.checkCommand) continue;
+        gate = { command: job.promoteCheck, ok: c.code === 0, ...(c.commit ? { commit: c.commit } : {}), runId: round.id, at: now() };
         break;
       }
     }
   }
-  if (gate) await run(app.db, "update uidesign_protos set promote = ?, updated_at = ? where id = ?", JSON.stringify({ ...p.promote, gateCheck: gate }), now(), p.id);
-  const fresh = await recordStage(app, p.id, "migrated", { kind: "host" }, {
-    runId: w.latestId, version: p.promote.version,
+  const record: ProtoStageRecord = {
+    stage: "migrated", by: "host", via: "host", at: now(), runId: w.latestId, version,
     ...(gate ? { check: { command: gate.command, ok: gate.ok, commit: gate.commit, runId: gate.runId } } : {}),
     note: `转正交办 ${w.rootId}${approved ? "评审通过" : "已推送"}（共 ${w.rounds} 轮）`,
+  };
+  // A late review can complete an earlier version. Never replace another delegation or advance its stage.
+  const fresh = await tx(app.db, async () => {
+    const locked = await run(app.db, `update uidesign_protos set updated_at = ? where id = ? and (promote_run_id = ? or promote_run_id is null) and status <> 'dropped'`, now(), id, job.runId);
+    if (!locked.changes) return null;
+    const current = await getProto(app, id);
+    if (current.promote?.runId !== job.runId || migrated(current)) return null;
+    const same = current.confirmedVersion === version;
+    const stages = same ? [...current.pastStages, ...current.stages, record] : [...current.pastStages, record, ...current.stages];
+    const promoted = { ...current.promote, version, ...(gate ? { gateCheck: gate } : {}) };
+    await run(app.db, "update uidesign_protos set stage = ?, stages = ?, promote = ?, promote_run_id = ?, updated_at = ? where id = ?",
+      same ? "migrated" : current.stage, JSON.stringify(stages), JSON.stringify(promoted), job.runId, now(), id);
+    return getProto(app, id);
   });
+  if (!fresh) return getProto(app, id);
+  await announceStage(app, fresh, record);
+  if (fresh.confirmedVersion !== version) return fresh;
   await say(app, fresh, [
     `原型「${fresh.title}」已迁成正式代码（前端迁移完成）：转正交办 ${w.rootId}${approved ? "评审通过" : "已推送"}。`,
     gate ? `仓库的转正检查 \`${gate.command}\` ${gate.ok ? "通过" : "没过"}，这是“上线检查通过”的依据之一。` : "",

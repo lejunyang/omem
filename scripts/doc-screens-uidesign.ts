@@ -110,8 +110,14 @@ export async function seedUiDesign(app: App, o: { space: string; itemId?: string
     briefId, o.space, null, null, null, o.asker, o.itemId ?? null, o.designer, "owner", "退款弹窗里怎么展示部分退款的金额", "choice", "refund-dialog",
     "可退金额放在哪：表格上方的一条，还是每行右侧", JSON.stringify(body), "decided", "金额条放在商品表格上方；窄屏时每行只显示勾选框和商品名。", ago(60 * 26), 42 * 60_000, ago(60 * 25), ago(60 * 20), ago(60 * 20));
 
-  // A prototype in the repository: two versions, the second confirmed.
+  // The first version was delivered. The second is confirmed and ready for a new delegation.
   const protoId = "udp_demo_refund";
+  const previous = await createRun(app, {
+    userId: "owner", kind: "code", spaceId: o.space, title: "原型转正：退款弹窗第一版",
+    input: { task: "把退款弹窗第一版迁成正式代码", repos: [o.space], uidesignPromote: { protoId, version: 1 } },
+  });
+  await run(app.db, "update runs set status = 'done', created_at = ?, finished_at = ? where id = ?", ago(60 * 20), ago(60 * 16), previous.id);
+  await setRunOutput(app, previous.id, { verdict: "approved", appliedAt: ago(60 * 15), worktrees: [{ space: o.space, branch: "feat/refund-dialog", commits: true }] });
   const r1 = await createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）", input: { uidesignProto: protoId } });
   const r2 = await createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）（接着改）", input: { uidesignProto: protoId } });
   for (const r of [r1, r2]) await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60), r.id);
@@ -143,16 +149,21 @@ export async function seedUiDesign(app: App, o: { space: string; itemId?: string
   ];
   const files = ["src/pages/refund/RefundDialog.vue", "src/pages/refund/RefundAmountBar.vue", "mock/scenes/refund.ts", "src/pages/order/OrderDetail.vue"];
   await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
-    values(?,?,?,?,?,?,null,?,?,?,'repo',?,?,'confirmed',2,2,null,?,?,null,?,?,?,'confirmed',?,null,null)`,
+    values(?,?,?,?,?,?,null,?,?,?,'repo',?,?,'confirmed',2,2,null,?,?,null,?,?,?,'confirmed',?,?,?)`,
     protoId, o.space, o.space, "退款弹窗（部分退款）", "订单详情页加“部分退款”：弹窗里勾选已发货的商品行，按行显示可退金额（扣掉分摊的满减），金额超限时不能提交。三个场景：默认、部分发货、金额超限。",
     "owner", o.itemId ?? null, briefId, o.designer, `proto/${protoId}`, "a1b2c3d4e5", r1.id, r2.id,
     JSON.stringify({ done: "订单详情的“退款”按钮打开新的退款弹窗：上方金额条，下方商品表格可勾选；三个 Mock 场景。", notDone: "退款进度条和退款记录列表没做。", apis: [{ method: "POST", path: "/api/refunds/preview", request: "{ orderId, lines: [{ lineId, qty }] }", response: "{ amountCents, coupons: [{ id, shareCents }] }", note: "按行分摊的优惠由后端算" }], deviations: ["金额超限时不弹 toast，改成金额条下方一行红字（设计同学定的）"], version: 2, at: ago(60 * 3) }),
-    ago(60 * 24), ago(60 * 2), JSON.stringify([{ stage: "confirmed", by: o.designer, via: "person", at: ago(60 * 2), version: 2, commit: "9f8e7d6c5b4a" }]));
+    ago(60 * 24), ago(60 * 2), JSON.stringify([
+      { stage: "confirmed", by: o.designer, via: "person", at: ago(60 * 21), version: 1, commit: "4c3b2a190807" },
+      { stage: "migrated", by: "host", via: "host", at: ago(60 * 16), version: 1, runId: previous.id },
+      { stage: "integrated", by: "owner", via: "person", at: ago(60 * 14), version: 1, note: "已联调部分退款和优惠分摊。" },
+      { stage: "confirmed", by: o.designer, via: "person", at: ago(60 * 2), version: 2, commit: "9f8e7d6c5b4a" },
+    ]), JSON.stringify({ runId: previous.id, by: "owner", at: ago(60 * 20), version: 1, branch: "feat/refund-dialog" }), previous.id);
   const version = (seq: number, runId: string, note: string, scenes: unknown, c: unknown, failing: boolean, at: string, confirmed: boolean) =>
     run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
       values(?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?)`, `udv_demo_${seq}`, protoId, seq, seq === 1 ? "4c3b2a190807" : "9f8e7d6c5b4a", runId, note, JSON.stringify(scenes), JSON.stringify(c), JSON.stringify(files),
-      failing ? 1 : 0, confirmed ? o.designer : null, confirmed ? ago(60 * 2) : null, at, at);
-  await version(1, r1.id, "第一版：订单详情的“退款”按钮打开新弹窗，金额条在表格上方；默认和部分发货两个场景能看，金额超限的 Mock 还缺订单详情接口。", v1Scenes, checks(3, { errors: 3, warns: 1 }, 1), true, ago(60 * 22), false);
+      failing ? 1 : 0, confirmed ? o.designer : null, confirmed ? ago(60 * (seq === 1 ? 21 : 2)) : null, at, at);
+  await version(1, r1.id, "第一版：订单详情的“退款”按钮打开新弹窗，金额条在表格上方；默认和部分发货两个场景能看，金额超限的 Mock 还缺订单详情接口。", v1Scenes, checks(3, { errors: 3, warns: 1 }, 1), true, ago(60 * 22), true);
   await version(2, r2.id, "按批注改：间距换成档位里的 16 / 24，金额条用 refund-highlight 底色；补了金额超限的场景，超限时金额条下方写一行原因、确认按钮不可点。", v2Scenes, checks(0, { errors: 0, warns: 2 }, 0), false, ago(60 * 3), true);
 
   const comment = (seq: number, ver: number, sceneName: string | null, text: string, who: { user: string | null; name: string }, source: string, status: string, fixedIn: number | null, reply: string | null, at: string, selector: string | null = null, patch: unknown = null) =>
@@ -241,7 +252,7 @@ async function seedMore(app: App, o: { space: string; itemId?: string; designer:
   const protoId = "udp_demo_filter";
   const promote = await createRun(app, { userId: "owner", kind: "code", spaceId: o.space, title: "原型转正：订单列表的筛选栏", input: { task: "按交付包把订单列表的筛选栏迁成正式代码", repos: [o.space] } });
   await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 5), promote.id);
-  await setRunOutput(app, promote.id, { worktrees: [{ space: o.space, branch: "feat/order-filter" }] });
+  await setRunOutput(app, promote.id, { verdict: "approved", worktrees: [{ space: o.space, branch: "feat/order-filter", commits: true }] });
   const pr = await createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：订单列表的筛选栏", input: { uidesignProto: protoId } });
   await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 30), pr.id);
   const confirmedProbes = { default: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:default", "default", false), o.space), empty: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:empty", "empty", false), o.space) };

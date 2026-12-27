@@ -299,6 +299,10 @@ export type ProtoScene = {
 };
 /** The target of the comparison made of a scene after the prototype became production code (src/loops/uidesign/compare-migrated.ts). */
 export const migratedTarget = (protoId: string, scene: string) => `proto:${protoId}#scene=${scene}@code`;
+/** Multiple versions can share the same scene name. The check must match this work and this baseline. */
+export function migrationCheck(c: UiCheck | undefined, proto: string, version: number, scene: string, work: string) {
+  return c?.workId === work && c.baseline === `proto:${proto}:${version}:${scene}` ? c : null;
+}
 export type ProtoChecks = {
   quick: { command: string; ok: boolean; code: number; ms: number; tail: string } | null;
   lint: { errors: number; warns: number; files: number; text: string } | { skipped: string };
@@ -319,10 +323,18 @@ export type UiProto = {
   /** Added for the web (protos-http.ts): names, the item's title, whether the prototyper is at work, what the viewer may do. */
   createdByName?: string; designerName?: string | null; itemTitle?: string | null; busy?: boolean; can?: ProtoCan;
 };
+export type PromotionGroup = {
+  version: number | null;
+  stages: StageRecord[];
+  jobs: { runId?: string; at?: string; status: string; ended: boolean; branch?: string; stages?: StageRecord[] }[];
+};
 export type ProtoProgress = {
   current: ProtoStage | null; next: ProtoStage | null;
   steps: { stage: ProtoStage; label: string; done: boolean; record: StageRecord | null }[];
-  promote: { runId: string; by: string; at: string; version: number; branch?: string; gateCheck?: { command: string; ok: boolean; at: string } } | null;
+  promote: { runId: string; by?: string; at?: string; version?: number; branch?: string; gateCheck?: { command: string; ok: boolean; at: string } } | null;
+  canStart?: boolean;
+  attempt?: number;
+  history?: PromotionGroup[];
 };
 export type ProtoDetail = UiProto & { versions: ProtoVersion[]; progress: ProtoProgress; packageText?: string | null; package?: { id: string; url: string } | null };
 
@@ -340,14 +352,14 @@ export const STAGES: { stage: ProtoStage; label: string; short: string }[] = [
 export const stageCount = (s: ProtoStage | null) => (s ? STAGES.findIndex((x) => x.stage === s) + 1 : 0);
 
 /** Which buttons a prototype shows, from what the server says the viewer may do and where it stands. */
-export function protoActions(p: Pick<UiProto, "status" | "version" | "confirmedVersion" | "carrier" | "busy" | "can">, progress: Pick<ProtoProgress, "next" | "current" | "promote"> | null) {
+export function protoActions(p: Pick<UiProto, "status" | "version" | "confirmedVersion" | "carrier" | "busy" | "can">, progress: Pick<ProtoProgress, "next" | "current" | "promote" | "canStart"> | null) {
   const can = p.can ?? { confirm: false, drop: false, promote: false, stage: false, continue: false };
   const live = p.status !== "dropped";
   const latestConfirmed = !!p.version && p.confirmedVersion === p.version;
   return {
     confirm: live && can.confirm && p.version > 0 && !latestConfirmed,
     drop: live && can.drop,
-    promote: live && can.promote && p.carrier === "repo" && p.status === "confirmed" && latestConfirmed && !progress?.promote,
+    promote: live && can.promote && p.carrier === "repo" && p.status === "confirmed" && latestConfirmed && (progress?.canStart ?? !progress?.promote),
     // The next stage a person may confirm: migrated comes from the delegation, confirmed from confirming a version.
     stage: live && can.stage && !!p.confirmedVersion && !!progress?.next && progress.next !== "confirmed" && progress.next !== "migrated" ? progress.next : null,
     handOff: live && can.continue,

@@ -121,6 +121,21 @@ describe("prototypes", () => {
     expect(ud.protoActions({ status: "dropped", version: 2, confirmedVersion: 2, carrier: "repo", can }, progress)).toMatchObject({ confirm: false, drop: false, promote: false, handOff: false });
     expect(ud.protoActions({ status: "review", version: 1, confirmedVersion: null, carrier: "repo" }, null)).toMatchObject({ confirm: false, drop: false, handOff: false });
   });
+  it("opens a new promotion only after the server has checked the previous work and the version", () => {
+    const p = { status: "confirmed", version: 2, confirmedVersion: 2, carrier: "repo", can } as const;
+    const older = { ...progress, promote: { runId: "r1", version: 1 } };
+    expect(ud.protoActions(p, older).promote).toBe(false);
+    expect(ud.protoActions(p, { ...older, canStart: true }).promote).toBe(true);
+    expect(ud.protoActions(p, { ...older, canStart: false }).promote).toBe(false);
+    expect(ud.protoActions(p, { ...progress, promote: { runId: "r1" } }).promote).toBe(false);
+    expect(ud.protoActions({ ...p, can: { ...can, promote: false } }, { ...older, canStart: true }).promote).toBe(false);
+    expect(ud.protoActions({ ...p, version: 3 }, { ...older, canStart: true }).promote).toBe(false);
+    const check = { workId: "r2", baseline: "proto:p:2:empty" };
+    expect(ud.migrationCheck(check, "p", 2, "empty", "r2")).toBe(check);
+    expect(ud.migrationCheck(check, "p", 3, "empty", "r2")).toBeNull();
+    expect(ud.migrationCheck(check, "p", 2, "empty", "newer")).toBeNull();
+  });
+
   it("adds a preview ticket or key to a scene's address", () => {
     expect(ud.withParam("http://h/pv/1/orders?__mock=preset:a#top", "t", "abc")).toBe("http://h/pv/1/orders?__mock=preset:a&t=abc#top");
     expect(ud.withParam("http://h/pv/1/", "k", "x y")).toBe("http://h/pv/1/?k=x%20y");
