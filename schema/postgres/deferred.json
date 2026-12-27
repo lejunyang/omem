@@ -1583,7 +1583,7 @@
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "static": true
+          "static": false
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
