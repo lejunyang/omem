@@ -1,11 +1,17 @@
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, one } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { RoundReview } from "../code-steer.ts";
 import type { ReviewPlan } from "./review.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { reviewInput, sameReviewHeads } from "./review-resume.ts";
+
+/** Both the coding run itself and a separate review run can be writing this round's results. */
+export async function reviewBusy(app: App, run: Run) {
+  if (run.output.reviewStage && ["queued", "running"].includes(run.status)) return true;
+  return !!await one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", run.id);
+}
 
 /** Unfinished checks named by the initiator follow the work, even through a targeted next round. */
 type PendingReview = { codeRunId: string; checks: string[] };

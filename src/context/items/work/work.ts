@@ -61,7 +61,8 @@ function workOf(item: { id: string; title: string }, rounds: RunRow[], open: num
     : ["queued", "running"].includes(last.status) ? (branchReview ? "reviewing" : "coding")
     : reviewing ? "reviewing"
     : verdict === "awaiting-peer" || verdict === "awaiting-peer-code" ? "peer"
-    : branchReview && last.status === "done" && verdict !== "awaiting-plan" && verdict !== "awaiting-design" && (verdict === "approved" || !open) ? "done"
+    : verdict === "awaiting-plan" || verdict === "awaiting-design" || verdict === "awaiting-review" ? "owner"
+    : branchReview && last.status === "done" && (verdict === "approved" || !open) ? "done"
     // Waiting on the assistant that started it, not on the owner.
     : verdict === "awaiting-assistant" ? "assistant"
     : "owner";

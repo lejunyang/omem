@@ -4,7 +4,7 @@ import { groupItems, policyScope, policyReason } from "../../../kernel/agent/pro
 import { repoLessonsForTask } from "../injection.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
-import { one } from "../../../core/db.ts";
+import { reviewBusy } from "./required.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import type { CodeChain } from "../tasks/code-chain.ts";
 import { codeDiffView, ignoredText, isBranchReview, worktreesOf, type Check, type CodeInput, type IgnoredFiles, type PeerReviewer } from "../code.ts";
@@ -239,12 +239,6 @@ async function splitSubmitted(app: App, before: Run, key: "changePoints" | "desi
   const prior = before.output[key] as { round: number; at?: string } | undefined;
   const saved = (await getRun(app, before.id)).output[key] as typeof prior;
   return saved?.round === roundOf(before) && (!prior || prior.round !== saved.round || prior.at !== saved.at);
-}
-
-/** Both the coding run itself and a separate review run can be writing this round's results. */
-export async function reviewBusy(app: App, run: Run) {
-  if (run.output.reviewStage && ["queued", "running"].includes(run.status)) return true;
-  return !!await one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", run.id);
 }
 
 /**

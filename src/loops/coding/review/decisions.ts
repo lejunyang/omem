@@ -8,7 +8,7 @@ import { HttpError, now, truncate } from "../../../core/util.ts";
 import { cancelHostAsks, createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { type CodeChain, reportConversation, setChainAwaitingUser } from "../tasks/code-chain.ts";
 import { latestRound } from "../code-steer.ts";
-import { pendingReview, requireCurrentReview, requireReviewed, type ReviewWaiver } from "./required.ts";
+import { pendingReview, reviewBusy, requireCurrentReview, requireReviewed, type ReviewWaiver } from "./required.ts";
 import { isBranchReview, worktreesOf } from "../code.ts";
 import { reviewInput } from "./review-resume.ts";
 import { requireReplaceableReviews, reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
@@ -17,7 +17,7 @@ import { createRun, getRun, runUser, setRunOutput, type Run } from "../../../ker
 import { reviewCardLinks } from "./review-card.ts";
 import { confirmDestination } from "../branch/code-branch.ts";
 import { ownGit, pushHint, requirePushLogins } from "../branch/delegation-remote.ts";
-import { type Out, chainOf, roundOf, currentPoints, designDigestOf, reviewBusy } from "./context.ts";
+import { type Out, chainOf, roundOf, currentPoints, designDigestOf } from "./context.ts";
 
 export const guardReviewAnswer = reviewAnswerGuard(longTaskForRun);
 

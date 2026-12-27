@@ -5,7 +5,7 @@ import { run } from "../../../../../src/core/db.ts";
 import * as db from "../../../../../src/core/db.ts";
 import { createThread, updateThread } from "../../../../../src/kernel/agent/session/threads.ts";
 import { createRun, runUser, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
-import { codeChainFor } from "../../../../../src/loops/coding/tasks/code-chain.ts";
+import { codeChainFor, trySettleCodeChain } from "../../../../../src/loops/coding/tasks/code-chain.ts";
 import { addTask } from "../../../../../src/loops/coding/tasks/code-tasks.ts";
 import { registerCodeProgress } from "../../../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -125,6 +125,35 @@ it("a hundred old delegations with nothing to do: ten polls start no Git, build 
   expect(changes() - before.writes).toBe(0);
   expect(reply.mock.calls.length + patch.mock.calls.length).toBe(sent);
 }, 60_000);
+
+it.each(["done", "failed"])("编码为 %s 时，补审排队期间的轮询和迟到事件不提前交回助手", async status => {
+  const { ask, code } = await chain(1, { lark: false });
+  await finish(code.id, status, { verdict: null, reviewStage: "queued", pendingReview: { codeRunId: code.id, checks: ["review-business"] } });
+  const retry = await createRun(app, { userId: "owner", kind: "review", title: "补审", parentId: code.id, input: { codeRunId: code.id } });
+  dispose = await registerCodeProgress(app);
+  await polls(2);
+  await trySettleCodeChain(app, code.id);
+  expect((await getRun(app, ask.id)).output.codeChain).toMatchObject({ awaitingUser: false });
+  expect((await getRun(app, code.id)).output.codeResultMessageId).toBeUndefined();
+  await finish(retry.id, "done", {});
+  await finish(code.id, "done", { verdict: "approved", reviewStage: "done", pendingReview: null });
+  await trySettleCodeChain(app, code.id);
+  expect((await getRun(app, code.id)).output.codeResultMessageId).toBeTruthy();
+});
+
+it.each(["done", "failed"])("点名评审未完成（%s）恢复一次等待状态，之后不再反复收尾", async status => {
+  const { ask, code } = await chain(1, { lark: true });
+  await finish(code.id, status, { verdict: "awaiting-review", reviewStage: "incomplete" });
+  dispose = await registerCodeProgress(app);
+  await polls(2);
+  expect((await getRun(app, ask.id)).output.codeChain).toMatchObject({ awaitingUser: true, waitReason: "review" });
+  const before = changes();
+  await polls(5);
+  expect(changes()).toBe(before);
+  expect(reply).toHaveBeenCalledOnce();
+  expect(patch).not.toHaveBeenCalled();
+  expect((await getRun(app, code.id)).output.codeResultMessageId).toBeUndefined();
+});
 
 it("a chain waiting for the owner rebuilds its card only when something about it changes", async () => {
   const { ask, code } = await chain(1, { lark: true, taskWork: true });
