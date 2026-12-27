@@ -55,8 +55,8 @@ const queries = new Map<string, { n: number; ms: number }>();
 let gc: PerformanceObserver | null = null;
 let cpuAt = 0;
 // Node 23.9+; the whole process's time would count the garbage collector's helpers and the thread pool.
-const threadCpu = (process as { threadCpuUsage?: () => { user: number; system: number } }).threadCpuUsage?.bind(process);
-const cpuNow = () => { const c = threadCpu!(); return (c.user + c.system) / 1000; };
+const threadCpu = "threadCpuUsage" in process;
+const cpuNow = () => { const c = process.threadCpuUsage(); return (c.user + c.system) / 1000; };
 const addParts = (to: Parts, p: Parts) => {
   to.sqlMs += p.sqlMs; to.sqlN += p.sqlN; to.gitMs += p.gitMs; to.gcMs += p.gcMs;
   if (p.cpuMs !== null) to.cpuMs = (to.cpuMs ?? 0) + p.cpuMs;

@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { all, inTx, one, run } from "../../../src/core/db.ts";
+import { all, inTx, one, run, tx } from "../../../src/core/db.ts";
 import { backfillFileRefs } from "../../../src/kernel/db/file-refs.ts";
 import { codeChainFor, settleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { queueStandaloneFix, workRuns } from "../../../src/loops/coding/review/review-fix.ts";
@@ -17,6 +17,16 @@ const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 const fixture = async () => { const app = await testApp(); apps.push(app); return app; };
 afterEach(() => {
   for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
+
+it("事务里的一段单独撤回，其余照常提交", async () => {
+  const { db } = await fixture(), put = (key: string) => run(db, "insert into kv(key,value) values(?,'1')", key);
+  await tx(db, async () => {
+    await put("nested:before");
+    await expect(tx(db, async () => { await put("nested:undone"); throw new Error("这一段不要"); })).rejects.toThrow("这一段不要");
+    await tx(db, async () => { await put("nested:kept"); await tx(db, () => put("nested:deeper")); });
+  });
+  expect((await all<{ key: string }>(db, "select key from kv where key like 'nested:%' order by key")).map((r) => r.key)).toEqual(["nested:before", "nested:deeper", "nested:kept"]);
 });
 
 it("code-chain 写交回消息失败时回滚链状态，提前返回仍结束事务", async () => {

@@ -131,7 +131,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     }
     if (name==="rowid") token.text=nameSql(refs(i)[0]?.table?.rowid ?? "rowid");
     if (name==="by" && !["group","order","partition","indexed"].includes(w(i-1))) token.text='"by"';
-    if (reserved.has(name) && !(name==="recursive" && w(i-1)==="with") && !(name==="desc" || name==="right" && w(i+1)==="join" || name==="over" && p[i+1]?.text==="(" || name==="partition" && w(i+1)==="by" || name==="rows" && w(i+1)==="between" || name==="rank" && p[i+1]?.text==="(")) {
+    if (reserved.has(name) && !(name==="recursive" && w(i-1)==="with") && !(name==="desc" || name==="right" && w(i+1)==="join" || name==="over" && p[i+1]?.text==="(" || name==="partition" && w(i+1)==="by" || name==="rows" && w(i+1)==="between" || name==="rank" && p[i+1]?.text==="(" || name==="release" && i===0)) {
       token.text=nameSql(token.text); token.kind="quoted";
     }
     if (name==="indexed" && w(i+1)==="by") {

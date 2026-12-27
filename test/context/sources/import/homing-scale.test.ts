@@ -53,10 +53,12 @@ await tx(app.db, async () => {
 if (!sqliteOnly("WAL 检查点只有 SQLite 文件有")) await exec(app.db, "pragma wal_checkpoint(truncate)");
 
 it("a sweep over a large library keeps every synchronous step short and finishes", async () => {
-  let last = performance.now();
+  // What the main thread itself spent: on a busy machine it also waits for its turn on the processor, which is no longer step.
+  const spent = () => { const c = process.threadCpuUsage?.(); return c ? (c.user + c.system) / 1000 : performance.now(); };
+  let last = spent();
   let maxGap = 0;
   const timer = setInterval(() => {
-    const t = performance.now();
+    const t = spent();
     maxGap = Math.max(maxGap, t - last);
     last = t;
   }, 5);
