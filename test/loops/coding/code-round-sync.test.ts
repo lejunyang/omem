@@ -6,6 +6,7 @@ import { codeChainFor, queueNextCodeRound } from "../../../src/loops/coding/task
 import { activeBranchSync, openBranchSyncRound, roundSyncReport, runQueuedBranchSync, takeBranchSyncSteering } from "../../../src/loops/coding/branch/code-round-sync.ts";
 import { hasSyncStash, syncInProgress } from "../../../src/loops/coding/branch/code-sync.ts";
 import { worktreesOf } from "../../../src/loops/coding/code.ts";
+import { reviewsOf } from "../../../src/loops/coding/review/review.ts";
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -249,7 +250,9 @@ describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => 
 
   const execute = async (id: string) => {
     await sql(app.db, "update runs set status='running' where id=?", id);
-    return __testHandlers.get("code")!({ app, run: await getRun(app, id), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)), output: data => setRunOutput(app, id, data) });
+    await __testHandlers.get("code")!({ app, run: await getRun(app, id), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)), output: data => setRunOutput(app, id, data) });
+    expect(await reviewsOf(app, [id])).toMatchObject([{ check_name: "reviewer", verdict: "approved", summary: expect.stringContaining("integration.txt") }]);
+    expect((await getRun(app, id)).output.changePoints).toMatchObject({ points: [{ id: "C1", status: "done" }] });
   };
 
   it("delivers a deduplicated request through MCP to the running coder", async () => {

@@ -48,7 +48,7 @@ async function setup(named = ["review-business"], checks = ["reviewer", "review-
   await setRunOutput(app, id, { reviewPlan: { checks, maxRounds: 3, reasons: [], metrics: {} } });
   const fail = new Set(["review-business"]);
   const called: string[] = [];
-  const behavior = { severe: false, noVerdict: false, failLead: false, disconnect: false };
+  const behavior = { severe: false, textOnly: undefined as string | undefined, failLead: false, disconnect: false };
   vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
     const code = await getRun(a, input.runId!);
     const target = String(code.input.codeRunId ?? code.id);
@@ -59,7 +59,7 @@ async function setup(named = ["review-business"], checks = ["reviewer", "review-
       await setRunOutput(a, target, { reviewLeadDraft: { round, verdict: "approve", summary: "已做的检查没有发现问题", rerun: [], changeRequest: "" } });
     } else {
       if (fail.has(input.role)) {
-        if (behavior.noVerdict) return { text: "还在查", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
+        if (behavior.textOnly !== undefined) return { text: behavior.textOnly, stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
         throw new Error("连接失败");
       }
       await recordReview(a, { codeRunId: target, round, check: input.role, summary: "已核对",
@@ -197,15 +197,29 @@ it("没有点名项时，旧版的全失败卡可拒绝重试，不能视作放�
   expect(called).not.toContain("review-summary");
 });
 
+it.each([
+  ["结论：通过", "approved", "approved"],
+  ["结论: 需要修改", "changes_requested", "changes-requested"],
+])("旧版单项评审只写文字也能按明确结论汇总（%s）", async (text, check, verdict) => {
+  const { app, id, behavior, pending, start } = await setup(["review-business"], ["review-business"]);
+  behavior.textOnly = text;
+  behavior.failLead = true;
+  expect((await start()).verdict).toBe(verdict);
+  expect(await reviewFor(app, id, 1, "review-business")).toMatchObject({ verdict: check, summary: text });
+  expect(await pending()).toHaveLength(0);
+});
+
 it("没有提交也没有旧版文字结论时按未完成处理；下一轮的点名不能改本轮的要求", async () => {
   const { app, id, behavior, pending, output, start, resume, choose } = await setup();
-  behavior.noVerdict = true;
+  behavior.textOnly = "还在查";
   expect(await start()).toMatchObject({ verdict: "awaiting-review" });
   await setRoundReview(app, id, { checks: ["reviewer"] });
   const [card] = await pending();
+  behavior.textOnly = "{}";
   await answerAsk(app, card.id, { text: "放行", by: "owner" });
   const [child] = await all<{ id: string }>(app.db, "select id from runs where parent_id=? and kind='review'", id);
   await resume(child.id);
+  expect((await reviewFor(app, id, 1, "review-business"))?.verdict).toBe("failed");
   expect((await output()).verdict).toBe("awaiting-review");
   expect((await output()).reviewWaiver).toBeFalsy();
   await resume(await choose("放行"));
