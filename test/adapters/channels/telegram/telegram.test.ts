@@ -7,10 +7,10 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, linkIdentity, unlinkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { deliverToThread } from "../../../../src/kernel/agent/session/inbox.ts";
-import { stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
+import { stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
-import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
-import { cancelAsk, createAsk, getAsk, reviseAsk } from "../../../../src/kernel/asks/asks.ts";
+import { conversationMessages, createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { cancelAsk, createAsk, describeAnswer, getAsk, reviseAsk } from "../../../../src/kernel/asks/asks.ts";
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { channelOf } from "../../../../src/kernel/channels/registry.ts";
 import { setTelegramFetch, TG_MAX, type TgMessage, type TgUpdate } from "../../../../src/adapters/channels/telegram/api.ts";
@@ -496,6 +496,14 @@ describe("Telegram 渠道", async () => {
     const press = (from: number, data: string) => push({ callback_query: { id: `cb-${nextUpdate}`, from: { id: from }, data } });
     const acks = () => calls.filter((c) => c.method === "answerCallbackQuery");
     const edits = () => calls.filter((c) => c.method === "editMessageText");
+    // Closing a card comes before its answer reaches the conversation and starts the next turn.
+    const waitForReply = async (askId: string) => {
+      const ask = await getAsk(app, askId);
+      const answer = describeAnswer(ask);
+      const runId = await until(async () => (await conversationMessages(app, ask.conversationId!))
+        .findLast((m) => m.role === "user" && m.text.endsWith(answer))?.runId ?? undefined);
+      expect((await waitForRun(app, runId)).status).toBe("done");
+    };
     /** The card's sendMessage, once the message it became is kept on the ask (so later edits find it). */
     const card = async (askId: string) => {
       const msg = await until(() => sent(1001).find((c) => JSON.stringify(c.body.reply_markup ?? {}).includes(askId)));
@@ -520,6 +528,7 @@ describe("Telegram 渠道", async () => {
       await until(() => acks().length === 2);
       expect(acks()[1].body.text).toBe("已经处理过了");
       expect((await getAsk(app, ask.id)).choice).toBe(1);
+      await waitForReply(ask.id);
     }, 60_000);
 
     it("回编号作答的旧办法仍然有效，回答后卡同样改掉", async () => {
@@ -529,6 +538,7 @@ describe("Telegram 渠道", async () => {
       await until(async () => (await getAsk(app, ask.id)).status === "answered");
       expect(await getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "下周" });
       expect((await until(() => edits().find((c) => String(c.body.text).includes("什么时候上线")))).body.text).toContain("已回答：下周");
+      await waitForReply(ask.id);
     }, 60_000);
 
     it("失效后卡改成“已失效”；改了问题的提问改卡并保留按钮", async () => {
@@ -560,6 +570,7 @@ describe("Telegram 渠道", async () => {
       expect((await getAsk(app, ask.id)).approved).toBe(false);
       expect((await until(() => edits()[0])).body.text).toBe("需要你批准：允许删除临时分支？\n\n已拒绝");
       expect(acks()).toHaveLength(4);
+      await waitForReply(ask.id);
     });
 
     it("带 handler 的宿主提问、带表单的提问不画按钮卡，退成文本（表单带网页链接）", async () => {
