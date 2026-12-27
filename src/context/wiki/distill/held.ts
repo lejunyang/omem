@@ -8,8 +8,9 @@ import { guessedKinds } from "../origin.ts";
  * 先等着的页面提名：设置 → 检索与记忆 → 提名、核查与写作的批次里的两个开关（`wiki.distill.writing`）。
  *
  * `askedOnly`：推测以后会用到的先不写，等近 30 天有人问到相近的问题。同事多半在自己的对话里问，所以问到一个业务空间的，
- * 这个空间和各人个人空间里的查询都算。下面几种不用等：排查案例；要改的那页近 30 天有人看过；上一批看过、这批先写的；本人点了写的。
+ * 这个空间和各人个人空间里的查询都算。下面几种不用等：回答问题或回看真处理过的事时提的；要改的那页近 30 天有人看过；上一批看过、这批先写的；本人点了写的。
  * `personal` 关掉时，个人空间不自动写页面，本人点了写的除外。经验、口径、查法不是页面，都照常。
+ * 案例不单独放行：读文档时提的案例没有人遇到过，和别的推测一样等。
  */
 export const HOLDS = { personal: "个人空间不自动写页面", unasked: "还没人问过" };
 
@@ -24,7 +25,7 @@ export async function heldNominations(app: App, rows: NominationRow[], at: numbe
   for (const n of rows) {
     if (released(n.note)) continue;
     if (!personal && own.has(n.space_id)) { held.set(n.id, HOLDS.personal); continue; }
-    if (!askedOnly || n.kind === "case" || n.note.startsWith("later:")) continue;
+    if (!askedOnly || n.note.startsWith("later:")) continue;
     if (!asked.has(n.space_id)) asked.set(n.space_id, askedAbout(questions.filter(q => q.space === n.space_id || (q.personal && !own.has(n.space_id)))));
     if (asked.get(n.space_id)!(`${n.object ?? ""} ${n.conclusion}`)) continue;
     if (!(await guessedKinds(app, n.id)).length) continue;

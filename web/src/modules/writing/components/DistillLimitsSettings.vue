@@ -61,7 +61,7 @@ const SCOUTS: { kind: keyof Limits["scouts"]; name: string; unit: string }[] = [
       <UiCheckbox :model-value="autoWrite" switch aria-label="自动写 Wiki" @change="setAutoWrite" />
     </SetRow>
 
-    <SetRow v-if="limits.writing.askedOnly !== undefined" label="写作：只写有人问过的" hint="读材料时觉得以后会用到的页面先等着，近 30 天有人问到相近的问题再写。排查案例、最近有人看的页，和你点了写的不用等" :off="!autoWrite">
+    <SetRow v-if="limits.writing.askedOnly !== undefined" label="写作：只写有人问过的" hint="读材料时觉得以后会用到的页面先等着，近 30 天有人问到相近的问题再写。真处理过的事、最近有人看的页，和你点了写的不用等" :off="!autoWrite">
       <UiCheckbox :model-value="limits.writing.askedOnly" switch aria-label="只写有人问过的" @change="(on) => setWhat('askedOnly', on, on ? '页面只写有人问过的' : '没人问过的页面也写')" />
     </SetRow>
     <SetRow v-if="limits.writing.personal !== undefined" label="写作：个人空间也写页面" hint="关掉后，你和同事的个人空间不再自动长出页面；经验和口径照记，谁在自己空间里开口要写的照写" :off="!autoWrite">

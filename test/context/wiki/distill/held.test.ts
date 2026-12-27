@@ -23,9 +23,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { await new Promise<void>(r => setImmediate(r)); app.db.close(); });
 
-const made = async (kind: "ingest" | "ask", spaceId: string, input = {}) => (await createRun(app, { userId: "owner", kind, spaceId, title: kind, input })).id;
+const made = async (kind: "ingest" | "ask" | "outcome-review", spaceId: string, input = {}) => (await createRun(app, { userId: "owner", kind, spaceId, title: kind, input })).id;
 /** 读材料时提的是推测来的，回答时提的是有人问过的。 */
-const propose = async (conclusion: string, o: { space?: string; by?: "ingest" | "ask"; kind?: NominationKind; target?: string; refs?: string[]; detail?: string } = {}) => (await nominate(app, {
+const propose = async (conclusion: string, o: { space?: string; by?: "ingest" | "ask" | "outcome-review"; kind?: NominationKind; target?: string; refs?: string[]; detail?: string } = {}) => (await nominate(app, {
   userId: "owner", origin: "run", runId: await made(o.by ?? "ingest", o.space ?? "shop"), space: o.space ?? "shop", kind: o.kind ?? "knowledge", conclusion, detail: o.detail ?? "写成一页。", target: o.target, refs: o.refs,
 })).id;
 const search = async (query: string, space: string) => run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,results,opened) values(?,?,?,'owner','answer',?,?,'[]','[]')",
@@ -34,17 +34,18 @@ const line = async () => new Set((await nextBatch(app, Date.now() + 3 * DAY))?.i
 const waits = async () => (await distillStats(app, { from: "2000", to: "3000", spaces: null })).waits;
 
 describe("页面提名先等着", () => {
-  it("只写有人问过的：推测来的等到有人问，排查案例、回答时提的、本人让写的、最近有人看的页照写", async () => {
+  it("只写有人问过的：推测来的（包括读文档读到的案例）等到有人问，真处理过的、回答时提的、本人让写的、最近有人看的页照写", async () => {
     const guess = await propose("退款到账时间按渠道区分");
     const asked = await propose("优惠券叠加规则", { by: "ask" });
-    const troubled = await propose("下单报 1024 先查库存锁", { kind: "case" });
+    const troubled = await propose("下单报 1024 先查库存锁", { kind: "case", by: "outcome-review" });
+    const read = await propose("去年大促库存超卖的复盘", { kind: "case" });
     const wanted = await propose("发票抬头怎么改");
     const edit = await propose("关于页补上营业时间", { target: "page:shop/about" });
-    expect(await line()).toEqual(new Set([guess, asked, troubled, wanted, edit]));
+    expect(await line()).toEqual(new Set([guess, asked, troubled, read, wanted, edit]));
 
     writing().askedOnly = true;
     expect(await line()).toEqual(new Set([asked, troubled]));
-    expect(await waits()).toEqual(new Map([[guess, HOLDS.unasked], [wanted, HOLDS.unasked], [edit, HOLDS.unasked]]));
+    expect(await waits()).toEqual(new Map([[guess, HOLDS.unasked], [read, HOLDS.unasked], [wanted, HOLDS.unasked], [edit, HOLDS.unasked]]));
 
     await decideNomination(app, wanted, { status: "pending", note: "先写这条" });
     await run(app.db, "insert into page_reads(space_id,slug,day,n) values('shop','about',?,1)", new Date().toISOString().slice(0, 10));
