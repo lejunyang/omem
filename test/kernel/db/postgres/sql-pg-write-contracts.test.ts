@@ -156,9 +156,14 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
 
   it("写契约二在并发下不分出重复值：另一条连接不停自动分配，同时这边连写显式值（小跳和大跳）", async () => {
     await both(() => undefined);
-    const other = pg.psql(`do $$ begin for i in 1..3000 loop insert into wc_items(label) values('other'); end loop; end $$;`, true);
+    // 两边同时占到同一个编号时，唯一索引拒绝后到的那边，可能是自动分配的，也可能是显式写的。被拒的重新取一次。
+    const other = pg.psql(`do $$ begin for i in 1..3000 loop
+      begin insert into wc_items(label) values('other');
+      exception when unique_violation then insert into wc_items(label) values('other'); end;
+    end loop; end $$;`, true);
+    other.catch(() => {});
     const explicit: number[] = [];
-    // max 看不到另一事务尚未提交的自动编号。只有显式写入撞号时才重新取一次。
+    // max 看不到另一事务尚未提交的自动编号，所以会撞号。
     const insert = async (n: number) => {
       const top = Number((await driver.get("select coalesce(max(id),0) as m from wc_items"))!.m);
       const id = top + (n % 3 === 0 ? 5000 : 3);
