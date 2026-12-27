@@ -516,7 +516,11 @@ export async function decideProposal(app: App, caller: ProposalCaller, ref: Prop
   if (deciding(input.action)) {
     if (p.state !== "pending") throw new HttpError(409, HANDLED);
     if (input.askId !== undefined && ask?.id !== input.askId) throw new HttpError(409, STALE_ASK);
-    if (!ask) throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
+    if (!ask) {
+      // Answered since it was read: the question is closed and the record moves on right after.
+      if ((await readProposal(app.db, ref))?.version !== p.version) throw new HttpError(409, HANDLED);
+      throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
+    }
     const proposalVersion = input.action === "adopt" && input.change !== undefined ? await reviseAsked(app, kind, p, ask, caller, input.change) : p.version;
     try {
       await answerAsk(app, ask.id, { choice: answerChoice(input.action), text: input.note, by: caller.userId, expect: { proposalVersion } });

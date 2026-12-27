@@ -29,14 +29,22 @@ export async function goFirst(app: App, provider: string, model: string, wait: {
     let over!: () => void;
     const promise = new Promise<void>(resolve => { over = resolve; });
     for (const k of keys) tries.set(k, promise);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined, settled = false;
     const done = async (back: boolean) => {
       clearTimeout(timer);
-      if (tries.get(keys[0]!) !== promise) return;
-      for (const k of keys) tries.delete(k);
-      if (back) await pauseOver(app, keys);
-      over();
+      if (settled) return;
+      settled = true;
+      // Written down before the next one may try: it would hold everybody up once more.
+      try { if (back) await pauseOver(app, keys); }
+      finally {
+        for (const k of keys) tries.delete(k);
+        over();
+      }
     };
+    // What it read may be from before the last one got through.
+    let still: string[] = [];
+    try { still = await endedKeyPauses(app, provider, model); } finally { if (!still.length) await done(false); }
+    if (!still.length) return;
     return { sent: () => { clearTimeout(timer); timer = setTimeout(() => dbEvent(() => done(true)), FIRST_TRY_MS); }, done };
   }
 }
