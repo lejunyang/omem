@@ -41,10 +41,19 @@ export type TgUpdate = { update_id: number; message?: TgMessage; callback_query?
 /** Under the Bot API's 4,096 characters per message. */
 export const TG_MAX = 3900;
 
+/** A link over a span of plain text. Telegram uses UTF-16 offsets, like String.length. */
+export type TextLink = { offset: number; length: number; url: string };
+
 /** Change a message's text, and its buttons when given (an empty keyboard takes them off). Unchanged text is not an error. */
-export async function editText(api: TelegramApi, ref: { chatId: string; messageId: string }, text: string, markup?: unknown) {
+export async function editText(api: TelegramApi, ref: { chatId: string; messageId: string }, text: string, markup?: unknown, link?: TextLink) {
   try {
-    await api("editMessageText", { chat_id: ref.chatId, message_id: Number(ref.messageId), text: text.length > TG_MAX ? `${text.slice(0, TG_MAX - 1)}…` : text, disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) });
+    await api("editMessageText", {
+      chat_id: ref.chatId, message_id: Number(ref.messageId),
+      text: text.length > TG_MAX ? `${text.slice(0, TG_MAX - 1)}…` : text,
+      disable_web_page_preview: true,
+      ...(link ? { entities: [{ type: "text_link", ...link }] } : {}),
+      ...(markup ? { reply_markup: markup } : {}),
+    });
   } catch (e) {
     if (!/message is not modified/i.test((e as Error).message)) throw e;
   }

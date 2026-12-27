@@ -4,11 +4,14 @@
 import { dbStart } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { identitiesOf } from "../../../core/users.ts";
-import type { Notification } from "../../../kernel/asks/notify.ts";
+import { webBase, webLink } from "../../../core/util.ts";
+import { listNotifications, type Notification } from "../../../kernel/asks/notify.ts";
+import { LOCAL_HOST } from "../../../kernel/asks/ui-blocks.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { chunkMessage } from "../../../kernel/channels/common.ts";
 import type { ChannelInstance, ChatAddress, SentRef } from "../../../kernel/channels/contract.ts";
 import { registerChannel } from "../../../kernel/channels/registry.ts";
-import { editText, telegramApi, TG_MAX, topicParams, type TelegramApi } from "./api.ts";
+import { editText, telegramApi, TG_MAX, topicParams, type TelegramApi, type TextLink } from "./api.ts";
 import { telegramAsks } from "./asks.ts";
 import { pollTelegram } from "./bot.ts";
 import { keepNoticeRefs, noticeRefs } from "./refs.ts";
@@ -19,6 +22,52 @@ const MAX = TG_MAX;
 const STALE = "（这条通知已有新状态，这里是旧内容）";
 /** The Bot API's answer for a message that is no longer there (deleted in the chat). */
 const GONE = /message to (delete|edit) not found/i;
+
+/** Always the signed-in user's inbox. The notification's own link can point somewhere else. */
+function inboxUrl(app: App) {
+  const base = webBase(app);
+  if (!base || !/^https?:\/\/[^/]/i.test(base) || /[?#\\\s]/.test(base)) return;
+  const url = URL.parse(webLink(app, "#/notifications"));
+  if (!url || url.username || url.password || LOCAL_HOST.test(url.hostname.replace(/\.$/, ""))) return;
+  return url.href;
+}
+
+type NoticeText = { parts: string[]; link?: TextLink };
+
+/** Fit a silent update into the messages we have. Only the last one may need a link to the full body. */
+async function silentText(app: App, n: Notification, text: string, slots: number): Promise<NoticeText> {
+  // Keep normal line breaks when they fit. Otherwise use all available space before clipping.
+  if (text.length <= slots * MAX) {
+    const parts = chunkMessage(text, MAX);
+    if (parts.length <= slots) return { parts };
+  }
+  const segments = new Intl.Segmenter().segment(text);
+  const cut = (limit: number) => {
+    // Keep a joined emoji or a literal character reference such as &amp; together.
+    const end = segments.containing(limit)!.index;
+    const partial = /&(?:#x?[0-9a-f]*|[a-z][a-z0-9]*)?$/i.exec(text.slice(Math.max(0, end - 34), end));
+    return partial && /^[a-z0-9#]*;/i.test(text.slice(end, end + 34)) ? end - partial[0].length : end;
+  };
+  const parts: string[] = [];
+  let start = 0;
+  while (parts.length < slots - 1 && text.length - start > MAX) {
+    const end = cut(start + MAX);
+    if (end <= start) break;
+    parts.push(text.slice(start, end));
+    start = end;
+  }
+  if (text.length - start <= MAX) return { parts: [...parts, text.slice(start)] };
+
+  // Web lists only the latest states, and a bundle shows its items in place of its body.
+  const visible = await can(app, n.userId, "notifications.view") && (await listNotifications(app, n.userId))
+    .some((row) => row.id === n.id && row.title === n.title && row.body === n.body && !row.bundle?.length);
+  const hint = visible ? "到 omem 网页的「通知」查看全文" : "内容过长，只显示了前一部分";
+  const url = visible ? inboxUrl(app) : undefined;
+  const end = cut(start + MAX - hint.length - "…\n\n".length);
+  const prefix = `${text.slice(start, end)}…\n\n`;
+  parts.push(prefix + hint);
+  return { parts, link: url ? { offset: prefix.length, length: hint.length, url } : undefined };
+}
 
 function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
   const cfg = app.config.telegram;
@@ -31,15 +80,15 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
   };
   /**
    * Put a notification's new text over the messages its earlier state went out as: edit them part by part and
-   * send the parts there are no messages for. The ids the new state now lives in, in order.
+   * only give it a destination for extra messages when the update may ping the person.
    */
-  const replaceParts = async (to: ChatAddress, earlier: SentRef[], parts: string[]) => {
+  const replaceParts = async (to: ChatAddress | null, earlier: SentRef[], { parts, link }: NoticeText) => {
     const ids: string[] = [];
     for (const [i, part] of parts.entries()) {
       if (earlier[i]) {
-        await editText(api, earlier[i], part);
+        await editText(api, earlier[i], part, undefined, i === parts.length - 1 ? link : undefined);
         ids.push(earlier[i].messageId);
-      } else ids.push((await send(to, part)).messageId);
+      } else if (to) ids.push((await send(to, part)).messageId);
     }
     return ids;
   };
@@ -81,29 +130,35 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
     },
     edit: (ref, markdown) => editText(api, ref, markdown),
     // Like the text default, except that a newer state of a notification edits the messages the earlier one went out as.
-    notice: async (n: Notification) => {
+    notice: async (n, originalUrgency) => {
       const to = await inst.direct(n.userId);
       if (!to) return;
-      const parts = chunkMessage(`${n.title}\n${n.body}`, MAX);
+      const silent = n.urgency === "silent" || originalUrgency === "silent";
       const mine = (r: SentRef) => r.chatId === to.chatId;
       const earlier = n.replaces ? await noticeRefs(app, n.replaces) : { parts: [], stale: [] };
       const old = earlier.parts.filter(mine);
+      if (silent && !old.length) return;
+      const text = `${n.title}\n${n.body}`;
+      const content = silent ? await silentText(app, n, text, old.length) : { parts: chunkMessage(text, MAX) };
       // Out of date once this state is shown: what earlier states left behind, and the earlier messages it does not reuse.
       const outdated = earlier.stale.filter(mine);
       let ids: string[] | null = null;
       if (old.length) {
         try {
-          ids = await replaceParts(to, old, parts);
-          outdated.push(...old.slice(parts.length));
+          ids = await replaceParts(silent ? null : to, old, content);
+          outdated.push(...old.slice(content.parts.length));
         } catch (e) {
+          if (silent) {
+            console.warn(`[omem] Telegram 静默更新失败，保留原消息：${(e as Error).message}`);
+            await keepNoticeRefs(app, n.id, to.chatId, old.map((r) => r.messageId), outdated);
+            return;
+          }
           console.warn(`[omem] Telegram 改原通知失败，改发新消息：${(e as Error).message}`);
         }
       }
       if (!ids) {
-        // In-app only: it reaches here only as the newer state of a message there is none of to edit.
-        if (n.urgency === "silent") return;
         ids = [];
-        for (const part of parts) ids.push((await send(to, part)).messageId);
+        for (const part of content.parts) ids.push((await send(to, part)).messageId);
         outdated.push(...old);
       }
       await keepNoticeRefs(app, n.id, to.chatId, ids, await retire(outdated));
