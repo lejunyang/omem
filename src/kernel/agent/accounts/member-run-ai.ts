@@ -21,6 +21,8 @@ import { groupItems, noMemberAI, policyReason, profilesFor, usedProfiles, type P
 import { resolveRoleProfile } from "../backends/models.ts";
 import { keyOf } from "../ai/ai-keys.ts";
 import { quotaAvoid } from "./quota.ts";
+import { aiLine, backendLabel } from "../ai/model-names.ts";
+import { MemberLoginError } from "../types.ts";
 
 type MemberRunOrder = { profile: AgentProfile; use: MemberAccountUse }[];
 
@@ -174,6 +176,9 @@ async function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
     if (!reply.done && !reply.renewing && !await loggedIn(app, userId, entry.id)) {
       await sendAiLoginCard(app, where, entry.name,
         "请用自己的账号授权。这次先尝试其他可用 AI，授权后下次就能用你自己的。", reply, true);
+      // A missing receipt must not trigger a second reminder after a successful send.
+      if (runId) await addRunEvent(app, runId, "status", { text: `已向成员发送 ${entry.name} 登录卡片` })
+        .catch(() => console.warn(`[omem] 未能记录登录卡片发送结果（${runId}）`));
     }
   }).catch(() => dbAfter(async () => { await remind(); })); await dbBegun();
   return true;
@@ -277,6 +282,8 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   // Asking him to log in now (a card to wait on, a notice): only while he waits on this run, or its caller waits
   // for the login (the supervisor), and only for a backend whose reminders the owner left on.
   const mayAsk = async (entry: AccountEntry) => loginReminderOn(app, entry.id) && (!!o.waitForLogin || await someoneWaitsOn(app, runId));
+  const loginFailure = async (error: Error, entry?: AccountEntry) =>
+    entry && !o.revising && await mayAsk(entry) ? new MemberLoginError(error.message, userId, entry.id) : error;
   if (waiting && !waiting.ready && !await loggedIn(app, userId, waiting.backend)) {
     if (Date.parse(waiting.deadline) > Date.now()) throw new ResumeAfterAiLogin(Date.parse(waiting.deadline));
     const text = waiting.name + (o.waitForLogin ? " 登录等待已超时。在工作话题发一条补充即可重新跟进。" : " 登录等待已超时。这次运行已停止，重发请求可以重新登录。");
@@ -287,39 +294,48 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     throw new Error(text);
   }
   if (o.order && !waiting) {
-    const skipped: string[] = [];
+    const skipped = new Set<string>();
+    const missing = new Map<string, AccountEntry>();
+    const invited: string[] = [];
+    // Several models may share one login. Record the account once, keeping model-specific failures separate.
+    const summary = () => [
+      ...skipped,
+      ...(missing.size ? ["成员没登录 " + [...missing.values()].map(e => e.name).join("、")] : []),
+      ...(invited.length ? ["已发起授权提醒（" + invited.join("、") + "）"] : []),
+    ];
     let busy: AgentProfile | undefined;
     for (const item of o.order) {
       const p = item.profile;
       if (p.id === o.skipShared) continue;
-      if (!await backendAvailable(p, app.home, app, userId)) { skipped.push(p.id + " 后端不可用"); continue; }
+      if (!await backendAvailable(p, app.home, app, userId)) { skipped.add(backendLabel(p.id) + " 后端不可用"); continue; }
       const plan = await memberAccountPlan(app, userId, p, false, false, item.use);
       if (plan.kind === "login") {
-        if (disabledReason(app, p) || limitOf(app, p) <= 0) { skipped.push(p.id + " 已停用"); continue; }
+        if (disabledReason(app, p) || limitOf(app, p) <= 0) { skipped.add(backendLabel(p.id) + " 已停用"); continue; }
+        if (missing.has(plan.entry.id)) continue;
+        missing.set(plan.entry.id, plan.entry);
         if (app.config.agents.members.login === "wait" && await mayAsk(plan.entry))
           return selectMemberRunAccount(app, p, { ...o, order: undefined, accountUse: item.use, waitForLogin: true });
-        const invited = !o.revising && await inviteMeanwhile(app, userId, plan.entry, where, runId);
-        skipped.push(plan.reason + (invited ? "，已发起授权提醒" : ""));
+        if (!o.revising && await inviteMeanwhile(app, userId, plan.entry, where, runId)) invited.push(plan.entry.name);
         continue;
       }
-      if (plan.kind === "blocked") { skipped.push(p.id + "：" + plan.reason); continue; }
+      if (plan.kind === "blocked") { skipped.add((accountEntryFor(app, p)?.name ?? backendLabel(p.id)) + "：" + plan.reason); continue; }
       const unavailable = await waitsFor(app, plan.profile, userId) ? null : await unavailableReason(app, plan.profile);
       if (unavailable && await onlyBusy(app, plan.profile)) busy ??= plan.profile;
-      if (unavailable) { skipped.push([p.id, p.model].filter(Boolean).join(" · ") + "：" + unavailable); continue; }
-      await event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
+      if (unavailable) { skipped.add(await aiLine({ profile: p.id, model: p.model }) + "：" + unavailable); continue; }
+      await event([...summary(), plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
     }
     const next = await afterMemberOrder(app, raw, o);
     if (next) {
       const p = next.profile;
-      await event([...skipped, "成员 AI 顺序里的都用不了，改用 " + (p.name ?? p.id), next.reason].filter(Boolean).join("；"),
+      await event([...summary(), "成员 AI 顺序里的都用不了，改用 " + (p.name ?? p.id), next.reason].filter(Boolean).join("；"),
         { account: { ...selectedMemberAccount(p), profile: p.id } });
       return p;
     }
     if (busy) return busy;
-    const reason = skipped.join("；") || "成员 AI 顺序中没有符合本次 AI 规则的后端";
+    const reason = summary().join("；") || "成员 AI 顺序中没有符合本次 AI 规则的后端";
     await event(reason, {});
-    throw noMemberAI(reason);
+    throw await loginFailure(noMemberAI(reason), [...missing.values()].find(e => loginReminderOn(app, e.id)));
   }
   // Once asked to authorize, the original turn resumes on this member's login even if quota reset meanwhile.
   const plan = await memberAccountPlan(app, userId, raw, !!waiting || (o.scope?.memberOwn ? "prefer" : false), true, o.accountUse);
@@ -366,11 +382,11 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   }
   if (o.fallbackOrder) {
     const next = (await memberOrderCandidates(app, userId, o.fallbackOrder))[0];
-    if (!next) throw new Error(plan.reason + "，成员 AI 顺序中也没有可用后端");
+    if (!next) throw await loginFailure(new Error(plan.reason + "，成员 AI 顺序中也没有可用后端"), plan.kind === "login" ? plan.entry : undefined);
     await event(raw.id + "：" + plan.reason + "，按成员 AI 顺序改用 " + next.id, { account: { ...selectedMemberAccount(next), profile: next.id } });
     return next;
   }
-  if ((!o.pinned || meanwhile && plan.kind === "login") && (plan.kind === "login" || plan.reason.startsWith("本人额度紧张") || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
+  if ((!o.pinned || meanwhile && plan.kind === "login") && (plan.kind === "login" || plan.ownerQuota || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
     for (const fallback of o.alternatives ?? []) {
       if (!await backendAvailable(fallback, app.home, app, userId)) continue;
       const next = await memberAccountPlan(app, userId, fallback, o.scope?.memberOwn ? "prefer" : false);
@@ -381,7 +397,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     }
   }
   if (plan.kind === "login" && !meanwhile && !thread && await mayAsk(plan.entry)) await notify(app, { userId, title: "请登录 " + plan.entry.name, body: plan.reason, link: "#/account" });
-  throw new Error(plan.reason);
+  throw await loginFailure(new Error(plan.reason), plan.kind === "login" ? plan.entry : undefined);
 }
 
 /** Once the member order is exhausted, try the role's other candidates under the usual borrowing rules. */
@@ -411,17 +427,17 @@ async function quietMemberChoice(app: App, raw: AgentProfile, o: Options): Promi
     if (plan.kind !== "ready" || await barred(o.scope, plan.profile) || !await available(app, plan.profile, userId)) continue;
     return { profile: plan.profile, text: `后台运行先用成员自己的账号：${plan.reason}` };
   }
-  const skipped: string[] = [];
+  const skipped = new Set<string>();
   let busy: AgentProfile | undefined;
   for (const { p, use } of list) {
     const plan = await memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);
     if (plan.kind === "ready" && await barred(o.scope, plan.profile)) continue;
     if (plan.kind === "ready" && await available(app, plan.profile, userId)) return { profile: plan.profile, text: `成员没有能用的自己的登录，${plan.reason}` };
     if (plan.kind === "ready" && await onlyBusy(app, plan.profile)) busy ??= plan.profile;
-    skipped.push(`${p.id}：${plan.kind === "ready" ? "当前无可用额度或空位" : plan.reason}`);
+    skipped.add(`${backendLabel(p.id)}：${plan.kind === "ready" ? "当前无可用额度或空位" : plan.reason}`);
   }
   if (busy) return { profile: busy, text: "" };
-  return { text: `成员自己的登录和借用的登录都用不了：${skipped.join("；") || "没有登录了的、能隔离的后端"}` };
+  return { text: `成员自己的登录和借用的登录都用不了：${[...skipped].join("；") || "没有登录了的、能隔离的后端"}` };
 }
 
 /**

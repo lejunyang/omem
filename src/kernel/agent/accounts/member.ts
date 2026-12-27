@@ -164,7 +164,7 @@ export const memberAccountChoice = Symbol("memberAccountChoice");
 export class MemberOwnerQuotaChanged extends Error {}
 export type MemberAccountUse = "own" | "owner" | "shared";
 type MemberAccountChoice = { holder: string; reason: string; ownerPressure?: string; use?: MemberAccountUse; backgroundShared?: true };
-export type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { kind: "blocked"; reason: string } |
+export type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { kind: "blocked"; reason: string; ownerQuota?: true } |
   { kind: "login"; entry: AccountEntry; reason: string };
 
 /**
@@ -202,7 +202,9 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
   const ownOnly = ownLogin === true;
   if (ownLogin === "prefer" && own && !use && !isLent(app, p)) use = "own";
   const pressure = await quotaPressure(app, p);
-  const tight = await outOfQuotaUntil(app, p) ? "额度已用完" : pressure.plan;
+  const spent = await outOfQuotaUntil(app, p);
+  const tight = spent ? "额度已用完" : pressure.plan;
+  const ownerReason = spent ? "本人的额度已用完" : `本人额度紧张（${tight}）`;
   const ample = quotaless(p) ? "不报额度" : "额度充足";
   const selected = (profile: P, holder: string, reason: string, ownerPressure?: string): AccountPlan<P> => ({
     kind: "ready", reason, profile: { ...profile, [memberAccountChoice]: { holder, reason, ownerPressure, use } },
@@ -219,9 +221,10 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
       const blocked = await accountBlocked(app, userId, p);
       return blocked ? { kind: "blocked", reason: blocked } : selected(await accountFor(app, userId, p), OWNER, "使用共享后端");
     }
-    if (!entry || policy !== "owner" || app.config.agents.accountIsolation === "require")
-      return { kind: "blocked", reason: "后端账号策略或严格隔离不允许借用本人登录" };
-    if (tight) return { kind: "blocked", reason: "本人额度紧张（" + tight + "）" };
+    if (!entry) return { kind: "blocked", reason: "这个后端不支持按人登录" };
+    if (policy !== "owner") return { kind: "blocked", reason: "账号设置不允许借用本人的登录" };
+    if (app.config.agents.accountIsolation === "require") return { kind: "blocked", reason: "严格隔离下不能借用本人的登录" };
+    if (tight) return { kind: "blocked", ownerQuota: true, reason: ownerReason };
     if (!pressure.known) return { kind: "blocked", reason: "本人额度未知，跳过借用" };
     if (!quotaless(p) && (await quotaOf(app, p))?.error) return { kind: "blocked", reason: "本人额度读取失败，跳过借用" };
     const loan = await selectCredential(app, userId, entry.id, true, supported, true);
@@ -232,11 +235,11 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
     return selected(p, OWNER, reason);
   }
   if (ownOnly || tight) {
-    const why = ownOnly ? "这次运行只用成员自己的账号" : `本人额度紧张（${tight}）`;
+    const why = ownOnly ? "这次运行只用成员自己的账号" : ownerReason;
     if (own) return selected(await accountFor(app, userId, p), userId, `${why}，使用成员自己的登录`, tight ?? undefined);
     return entry && supported && !ownOnly
       ? { kind: "login", entry, reason: `${why}，等待成员登录自己的 ${entry.name}` }
-      : { kind: "blocked", reason: `${why}，没有可用的成员登录` };
+      : { kind: "blocked", reason: `${why}，没有可用的成员登录`, ...(!ownOnly && { ownerQuota: true }) };
   }
   // A named backend has no explicit account source. Honour its first login source in the member order.
   if (own && app.config.agents.members.order.find(item => item.profile === p.id && item.use !== "shared")?.use === "own")

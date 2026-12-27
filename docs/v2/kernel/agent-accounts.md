@@ -149,7 +149,9 @@ account?: {
    - **逐后端开关**：`agents.accountReminders` 按账号后端（和 `agents.accounts` 同样的键）设 `false` 后，这个后端不再提醒成员登录，也不为它等登录；没列出的照旧提醒。设置 → 成员 → 成员的 AI 账号每行的“提醒登录”，接口 `PUT /api/agent-accounts/:backend/reminder`（`{ on }`，只有本人能改）。
    - **AI 规则先于登录提醒**：角色默认的后端被这一类运行的 AI 规则排除时（`deny` 或范围外），成员的账号选择从第一个允许的备用后端开始，不为被排除的后端提醒登录。
 6. **未配置顺序或明确指定时**：后端和账号继续依原策略。本人额度已知充足且允许借用时优先借本人；紧张时用成员登录；额度未知时按后端账号策略。需要成员登录时也受 login 控制；meanwhile 尝试该运行允许的备用后端，wait 等待原成员授权。成员的例行推进只用本人在 成员的助手 里给的账号来源，按顺序取第一个能用的（`members.assist` 的 `uses`，见 multi-user.md）。
-7. **记录选择原因**：运行事件写明跳过、授权提醒及所用账号。`runs.ai.account`（`src/kernel/agent/accounts/run-account.ts`）记录 holder、登录检查看到的 login、是否 borrowed 和选择 reason；共享密钥写 key，设备及云端沿用原记录方式。换后端时随之更新。
+7. **记录选择原因**。同一后端多个模型缺同一个登录、或借用同一账号受阻时，运行记录和给本人的通知把相同原因合并。发起授权提醒和成功发出登录卡分别记事件，事件不含设备码或授权链接。
+   - 如果最终失败时仍有可提醒的登录，运行在 `output.memberLogin` 记下成员和后端编号。只有该成员在私聊里收到登录后重发的提示。已登录的直接提示重发。群聊沿用简短回复，详细原因只通知有权查看运行的本人。
+   - `runs.ai.account`（`src/kernel/agent/accounts/run-account.ts`）记录 holder、登录检查看到的 login、是否 borrowed 和选择 reason；共享密钥写 key，设备及云端沿用原记录方式。换后端时随之更新。
 
 **成员个人空间里本人的后台任务**（`src/kernel/agent/accounts/space-payer.ts`，`agents.members.spaceWork`）：本人的、没人等着的运行（`isInteractiveKind` 以外）在某个成员的个人空间里，且这次能读的空间他都能看时，候选先换成他自己的登录和豆包授权。本人的账号只在两种情况下留下：这次运行指定了 AI（运行的 execution、调用方给的后端或模型、角色的 `roles` / `roleModels` / `roleGroups`），或本人这个后端的额度窗口最高用到 `ownerBelow`（默认 70）以下，读不到额度的不留。没有按人登录的后端（API key、豆包 OpenAPI）照常留下。运行身份、工具和范围不变，`runs.ai.account` 记下用的是谁的。
 

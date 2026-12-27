@@ -263,6 +263,15 @@ export function unfinishedReply(segments: string[]) {
   // An answer already written, then one more call or a stray tag after it, stands.
   return (last ? rest : segments.findLast(s => s.trim())!.trim()).length < ANSWER_BEFORE_BUTTONS;
 }
+/** A failed turn can suggest this member's own login without quoting the host's account log. */
+export class MemberLoginError extends Error {
+  readonly login: { userId: string; backend: string };
+  constructor(message: string, userId: string, backend: string) {
+    super(message);
+    this.login = { userId, backend };
+  }
+}
+
 /** Error carrying a retryable classification (provider queue / rate limit / idle-after-queue). */
 export function agentRunError(message: string, kind: AgentFailureKind, queued = false, model?: string): Error & { kind: AgentFailureKind; queued: boolean; model?: string } {
   const e = new Error(message) as Error & { kind: AgentFailureKind; queued: boolean; name: string; model?: string };

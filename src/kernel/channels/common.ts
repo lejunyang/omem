@@ -1,4 +1,6 @@
 import { maybeSendCredentialOnboarding } from "../agent/credentials/credentials.ts";
+import { accountEntry, loggedIn, loginReminderOn } from "../agent/accounts/state.ts";
+import { webBase, webLink } from "../../core/util.ts";
 import { receive, type Inbound } from "../agent/session/inbox.ts";
 import { getRun, waitForAnswerRun } from "../agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
@@ -51,7 +53,7 @@ export async function answerFromChannel(
     return null;
   }
   const answer = done.status === "done" ? String(done.output.answer ?? "") : done.status === "cancelled" ? "已停止"
-    : await failureReply(app, done.id, done.error ?? done.status, input);
+    : await failureReply(app, done.id, done.error ?? done.status, input, done.output.memberLogin);
   const note = r.started === "renewed" ? "（距上次对话较久，已开始新会话并带上之前的摘要；/resume 可回到原会话）\n\n" : "";
   return note + (await resolveCitations(app, answer, { runId: done.id, chatId: input.chatId }));
 }
@@ -59,14 +61,25 @@ export async function answerFromChannel(
 /**
  * What a failed turn says in the chat. The error is the host's own log (which AI accounts were tried,
  * whose quota ran out): only the owner, in a chat only they read, gets it as it is. Anyone else, or any
- * group, gets one plain line, and the owner gets the reason privately.
+ * group, gets a short reply, and the owner gets the reason privately. Only the member who asked
+ * gets the login suggestion, even when the run responsible for the answer changed.
  */
-export async function failureReply(app: App, runId: string, error: string, input: Inbound) {
+export async function failureReply(app: App, runId: string, error: string, input: Inbound, login?: unknown) {
   const { userId } = await hostAccount(app);
   const owner = input.userId === userId;
   if (owner && input.isGroup !== true) return `处理失败：${error}`;
-  if (!await canReadRun(app, userId, runId)) return "这次没处理成，稍后可以再 @ 我试一次。";
-  await notify(app, { userId, title: "有一轮没处理成", body: error, runId, link: `#/runs/${runId}`, plain: true });
+  const visible = await canReadRun(app, userId, runId);
+  if (visible) await notify(app, { userId, title: "有一轮没处理成", body: error, runId, link: `#/runs/${runId}`, plain: true });
+  if (!owner && input.isGroup === false && !input.asker && login && typeof login === "object" &&
+      "userId" in login && login.userId === input.userId && "backend" in login && typeof login.backend === "string") {
+    const entry = accountEntry(app, login.backend);
+    if (entry && loginReminderOn(app, entry.id)) {
+      if (await loggedIn(app, input.userId, entry.id)) return `你已登录 ${entry.name}。请再发一次刚才的问题。`;
+      const page = webBase(app) ? `[我的 AI 账号](${webLink(app, "#/account")})` : "omem 网页的「账号 → 我的 AI 账号」";
+      return `这次没有可用的 AI。请在${page}登录自己的 ${entry.name} 账号，再发一次刚才的问题。`;
+    }
+  }
+  if (!visible) return "这次没处理成，稍后可以再 @ 我试一次。";
   return owner ? `这次没处理成，原因已经私下发给你（运行 ${runId}）。`
     : `这次没处理成，已经告诉${await nameForOthers(app, userId)}了，稍后可以再 @ 我试一次。`;
 }
