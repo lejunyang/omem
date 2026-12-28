@@ -1065,6 +1065,8 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 
 表 `plugin_records`：`(plugin, user_id, collection, key)` 唯一，`data` 是 JSON，带 `space_id`、创建和更新时间，参与多设备合并。插件的服务端代码用 `ctx.store`，Agent 用 `plugin_query` / `plugin_put`（只能读写本次运行所属插件的数据）。不需要为插件写迁移。
 
+成员只能在启用的插件档案对应的任务里用这两个工具。数据目录里的插件还要通过信任检查，并有该档案可用、声明了 `members: true` 的工具。工具按当前空间和运行人限定单条、列表和写入。其他空间已有同名键时要换一个键，不能覆盖。插件代码自己的 `ctx.store` 仍按插件和用户隔离。
+
 表 `plugin_blocks`：插件自己的内容块（含答案）、提交的答案、判分结果、状态（open / submitted / shown）。提问和展示在 `asks` 和 `ui_views`。
 
 设置按人存（每人改的只是自己的值，`PUT /api/plugins/:id/settings` 谁都能改自己的），存在插件记录的保留集合 `_settings` 里，按清单 `settings` 校验（单选只能是列出的值，数字在范围内），插件代码用 `ctx.settings()` 读、工具用 `ctx.saveSettings()` 改，Agent 和 `plugin_query` 读写不到这个集合。

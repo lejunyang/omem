@@ -18,7 +18,10 @@ const toRecord = <T>(r: Row): PluginRecord<T> => ({ key: r.key, data: json<T>(r.
 export type PluginStore = ReturnType<typeof pluginStore>;
 
 /** The records one plugin keeps for one user; writes land in `spaceId`. */
-export function pluginStore(app: App, plugin: string, userId: string, spaceId: string) {
+export function pluginStore(app: App, plugin: string, userId: string, spaceId: string, scope?: "current") {
+  // Plugin code owns user-wide state. Agent tools are restricted to the active space,
+  // including when the key already exists in another space.
+  const limit = scope === "current" ? 1 : 0;
   const check = (collection: string) => {
     if (!COLLECTION.test(collection)) throw new HttpError(400, `集合名不合法：${collection}（小写字母开头，字母、数字、_、-）`);
     return collection;
@@ -26,7 +29,7 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
   return {
     async transaction<T>(fn: () => T | Promise<T>): Promise<T> { return withinTx(app.db, fn); },
     async get<T = Record<string, unknown>>(collection: string, key: string): Promise<T | null> {
-      const r = await one<Row>(app.db, "select * from plugin_records where id = ?", recordId(plugin, userId, check(collection), key));
+      const r = await one<Row>(app.db, "select * from plugin_records where id = ? and (?=0 or space_id=?)", recordId(plugin, userId, check(collection), key), limit, spaceId);
       return r ? toRecord<T>(r).data : null;
     },
     /** Insert or replace; without a key a new record is added. Returns the key. */
@@ -37,10 +40,10 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
       const text = JSON.stringify(data ?? {});
       if (text.length > 200_000) throw new HttpError(400, "单条记录太大（最多 200 KB）");
       const at = now();
-      await run(
+      const result = await run(
         app.db,
         `insert into plugin_records(id,plugin,user_id,space_id,collection,key,data,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)
-         on conflict(id) do update set data = excluded.data, updated_at = excluded.updated_at`,
+         on conflict(id) do update set data = excluded.data, updated_at = excluded.updated_at where ?=0 or plugin_records.space_id=excluded.space_id`,
         recordId(plugin, userId, collection, k),
         plugin,
         userId,
@@ -49,28 +52,29 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
         k,
         text,
         at,
-        at,
+        at, limit,
       );
+      if (!result.changes) throw new HttpError(403, "这条插件记录不在当前空间");
       return k;
     },
     async delete(collection: string, key: string) {
-      return (await run(app.db, "delete from plugin_records where id = ?", recordId(plugin, userId, check(collection), key))).changes > 0;
+      return (await run(app.db, "delete from plugin_records where id = ? and (?=0 or space_id=?)", recordId(plugin, userId, check(collection), key), limit, spaceId)).changes > 0;
     },
     /** Newest first; `since` (ISO time) keeps those created after it. */
     async list<T = Record<string, unknown>>(collection: string, opts: { limit?: number; since?: string } = {}): Promise<PluginRecord<T>[]> {
-      const where = ["plugin = ?", "user_id = ?", "collection = ?", ...(opts.since ? ["created_at >= ?"] : [])];
+      const where = ["plugin = ?", "user_id = ?", "collection = ?", "(?=0 or space_id=?)", ...(opts.since ? ["created_at >= ?"] : [])];
       return (await all<Row>(
         app.db,
         `select key, data, space_id, created_at, updated_at from plugin_records where ${where.join(" and ")} order by created_at desc, key desc limit ?`,
         plugin,
         userId,
-        check(collection),
+        check(collection), limit, spaceId,
         ...(opts.since ? [opts.since] : []),
         Math.min(Math.max(opts.limit ?? 100, 1), 5000),
       )).map((r) => toRecord<T>(r));
     },
     async count(collection: string) {
-      return (await one<{ n: number }>(app.db, "select count(*) n from plugin_records where plugin = ? and user_id = ? and collection = ?", plugin, userId, check(collection)))!.n;
+      return (await one<{ n: number }>(app.db, "select count(*) n from plugin_records where plugin = ? and user_id = ? and collection = ? and (?=0 or space_id=?)", plugin, userId, check(collection), limit, spaceId))!.n;
     },
   };
 }

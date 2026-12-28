@@ -1,6 +1,8 @@
 import { seqEach } from "../../../src/core/seq.ts";
 import { describe, expect, it, vi } from "vitest";
 import { deleteAgentSpec, findAgentSpec, listAgentSpecs, listSkills, readRaw, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { contextToolNames } from "../../../src/kernel/tools/catalog.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { mergeLibrary } from "../../../src/kernel/peers/pull.ts";
@@ -8,7 +10,7 @@ import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { listRules } from "../../../src/loops/rules/store.ts";
 import { savePluginSettings } from "../../../src/kernel/modules/plugins/settings.ts";
-import { createUser } from "../../../src/core/users.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace, findSpace, relateSpaces, updateSpace } from "../../../src/core/spaces.ts";
 import { createSession, pluginContext, sessionView, submitBlock } from "../../../src/kernel/modules/plugins/catalog/blocks.ts";
 import { describePlugin, getPlugin, loadPlugins, setPluginEnabled, setPluginIcon } from "../../../src/kernel/modules/plugins/registry.ts";
@@ -164,6 +166,37 @@ describe("plugins", () => {
     expect((await callTool(ctx, "plugin_put", { collection: "notes", key: "goal", data: { text: "雅思 7" } })).text).toMatch(/已写入 notes\/goal/);
     expect((await callTool(ctx, "plugin_query", { collection: "notes", key: "goal" })).text).toContain("雅思 7");
     expect(await all(app.db, "select id from plugin_records where collection = 'notes'")).toEqual([{ id: "english:owner:notes:goal" }]);
+  });
+
+  it("插件成员在自己的插件任务里按空间读写，重名键不能跨空间覆盖", async () => {
+    const app = await englishApp(), userId = "learner", spaceId = "english";
+    await createUser(app, { id: userId, name: "小林" });
+    await addMember(app, spaceId, userId, "editor");
+    const spec = findAgentSpec(app, "english-tutor")!;
+    const thread = await createSession(app, { plugin: "english", agent: spec.name, userId, spaceId });
+    const job = await createRun(app, { kind: "ask", userId, spaceId, title: "学习记录", input: { conversationId: thread.id } });
+    const ctx = { app, runId: job.id, userId, spaceId, spaces: [spaceId], actor: "agent" as const, tools: new Set(spec.tools),
+      plugin: "english", spec: spec.name };
+    const query = (key?: string) => callTool(ctx, "plugin_query", { collection: "notes", key });
+    const put = (key: string) => callTool(ctx, "plugin_put", { collection: "notes", key, data: { text: "本人的进度" } });
+    const foreign = pluginStore(app, "english", userId, "personal-learner");
+    await foreign.put("notes", "other", { text: "其他空间" });
+    await pluginStore(app, "english", "owner", spaceId).put("notes", "goal", { text: "其他人的进度" });
+    expect((await contextToolNames(ctx)).has("plugin_query")).toBe(true);
+    expect((await contextToolNames({ ...ctx, plugin: undefined })).has("plugin_query")).toBe(false);
+    expect((await callTool({ ...ctx, spec: "assistant" }, "plugin_query", { collection: "notes" })).isError).toBe(true);
+    const saved = await put("goal");
+    expect(saved.isError, saved.text).toBe(false);
+    expect((await query()).text).toContain("本人的进度");
+    expect((await query()).text).not.toMatch(/其他空间|其他人的进度/);
+    expect((await query("other")).text).not.toContain("其他空间");
+    expect((await put("other")).isError).toBe(true);
+    expect(await foreign.get("notes", "other")).toEqual({ text: "其他空间" });
+    await addMember(app, spaceId, userId, "reader");
+    expect((await put("goal")).isError).toBe(true);
+    expect((await query("goal")).text).toContain("本人的进度");
+    app.config.plugins.disabled.push("english");
+    expect((await query()).isError).toBe(true);
   });
 
   it("the page API: sessions of this plugin only, page tools only, built pages served for a sandboxed frame", async () => {

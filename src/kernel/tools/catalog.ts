@@ -41,7 +41,7 @@ export function toolList(filter?: Set<string> | null) {
 }
 
 /** Leave out the tools that are not for this person now (Tool.available). */
-export async function dropUnavailable(app: App, userId: string, names: Set<string>, turn?: Pick<ToolContext, "role" | "runId">) {
+export async function dropUnavailable(app: App, userId: string, names: Set<string>, turn?: Pick<ToolContext, "role" | "runId" | "spec" | "plugin">) {
   for (const t of tools) if (t.available && names.has(t.name) && !await t.available(app, userId, turn)) names.delete(t.name);
 }
 
