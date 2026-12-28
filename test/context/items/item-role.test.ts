@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
 import { agentProfileSchema, roleGroups, roleNames } from "../../../src/core/config.ts";
@@ -17,8 +18,8 @@ describe("one role for an item's background upkeep", () => {
     const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles = [agentProfileSchema.parse({ id: "candidate", command: "test", transport: "acp" })];
-    const prep = async (kind: "item-follow" | "item-settle", input = {}) => {
-      const p = await prepareRun(app, { actor: { role: ITEM_ROLE }, profileId: "candidate", spaceId: "personal", runId: null, scene: { chat: false, kind }, ...itemRoleTools(kind, input) });
+    const prep = async (kind: "item-follow" | "item-settle", input = {}, runId: string | null = null) => {
+      const p = await prepareRun(app, { actor: { role: ITEM_ROLE }, profileId: "candidate", spaceId: "personal", runId, userId: "owner", scene: { chat: false, kind }, ...itemRoleTools(kind, input) });
       await revokeToolToken(p.token);
       return p;
     };
@@ -38,10 +39,13 @@ describe("one role for an item's background upkeep", () => {
     expect([...settle.tools]).not.toContain("note_item_change");
     expect(itemRoleTools("item-settle")).toMatchObject({ requiredTools: ["settle_items"] });
     // 从这件事学习: a proposal, nothing to settle.
-    const teach = itemRoleTools("item-settle", { situationTeaching: "i_1" });
+    const input = { situationTeaching: "i_1" };
+    const teach = itemRoleTools("item-settle", input);
     expect(teach).toMatchObject({ addTools: ["propose_situation"], requiredTools: ["propose_situation"] });
     expect(teach.denyTools).toContain("settle_items");
-    expect([...(await prep("item-settle", { situationTeaching: "i_1" })).tools]).toContain("propose_situation");
+    expect([...(await prep("item-settle", input)).tools]).not.toContain("propose_situation");
+    const job = await createRun(app, { kind: "item-settle", userId: "owner", spaceId: "personal", title: "整理跟进步骤", input });
+    expect([...(await prep("item-settle", input, job.id)).tools]).toContain("propose_situation");
     app.db.close();
   });
 });

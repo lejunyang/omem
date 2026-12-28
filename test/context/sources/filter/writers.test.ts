@@ -50,6 +50,7 @@ it("飞书消息的每条入库路径都先过 hear", () => {
   expect(callers.sort()).toEqual([
     "src/adapters/channels/lark/bot/lark-bot-history.ts", "src/adapters/channels/lark/bot/lark-bot.ts", "src/adapters/channels/lark/bot/resources.ts", "src/adapters/channels/lark/hooks/materials.ts",
     "src/adapters/channels/lark/lark-member-capture.ts", "src/adapters/channels/lark/lark-personal.ts", "src/adapters/channels/lark/messages/lark-history.ts",
+    "src/adapters/channels/lark/tools/member-capture.ts",
   ]);
   for (const f of callers) expect(readFileSync(f, "utf8"), f).toMatch(/await hear\(|heardIn\(|kept\(m\)/);
 });
