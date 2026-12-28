@@ -126,6 +126,7 @@ export function registerWikiPlanTools() {
 export function registerLevelCheckTool() {
   coreDef({
     name: "submit_level_check",
+    available: (_, __, turn) => !!turn?.runId && turn.role === "wiki-checker",
     description: "夜间定级抽检交结论：对 / 不对（给出建议级别和理由）/ 看不出来。只记录，不改级别。",
     write: true,
     schema: z.object({
@@ -136,7 +137,8 @@ export function registerLevelCheckTool() {
     handler: async (ctx, a) => {
       const me = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const target = me?.output.levelTarget as { spaceId: string; target: string } | null;
-      if (!me || me.kind !== "quality-audit" || me.status !== "running" || ctx.role !== "wiki-checker" || !target)
+      if (!me || me.kind !== "quality-audit" || me.status !== "running" || ctx.role !== "wiki-checker" || !target ||
+          await (await import("../../../kernel/identity/run-subjects.ts")).runUser(ctx.app, me.id) !== ctx.userId)
         throw new HttpError(400, "只能在夜间定级核对步骤中提交");
       await inScope(ctx, target.spaceId, "定级抽检");
       if (a.verdict === "wrong" && !a.suggestedLevel) throw new HttpError(400, "不对时要给出建议级别");

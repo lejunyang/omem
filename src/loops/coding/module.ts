@@ -5,6 +5,10 @@ import { consumers } from "./consumers.ts";
 const roles = ["req-splitter", "business-analyst", "coding-environment", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] as const;
 type CodingRole = (typeof roles)[number];
 
+declare module "../../kernel/identity/capabilities.ts" {
+  interface ModuleCapabilities { "coding.repositories": true }
+}
+
 declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles extends Record<CodingRole, true> {}
 }
@@ -15,6 +19,9 @@ declare module "../../kernel/agent/run/run-kinds.ts" {
 export const codingModule: ModuleManifest = {
   id: "coding",
   label: "编码与评审",
+  capabilities: {
+    "coding.repositories": ["global", "接入代码仓库", "在自己管理的空间关联仓库。新建空间另需新建空间权限，本机目录另需全局交办编码权限。使用机器账号要由持有人批准。", { explicitOnly: true }],
+  },
   description: "编码交办、需求拆分、评审、工作区和 CI；关闭后保留历史、材料和需求读取",
   modelTasks: () => [
     { id: "req-split:req-splitter", label: "需求拆分", lane: "P0" },

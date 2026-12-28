@@ -46,7 +46,7 @@ it("空间管理者改得了自己空间的，改不了通用的和别的空间�
   await denied(t.call("lead", "DELETE", "/flows/shared"));
   await denied(t.call("lead", "DELETE", "/flows/theirs"));
   await denied(t.call("lin", "DELETE", "/flows/ours"));
-  expect((await t.call("lead", "POST", "/flows/validate", { yaml: yaml("mine", wait) })).json()).toMatchObject({ ok: true, refused: expect.stringContaining("只有实例主人能改") });
+  expect((await t.call("lead", "POST", "/flows/validate", { yaml: yaml("mine", wait) })).json()).toMatchObject({ ok: true, refused: expect.stringContaining("改通用流程") });
   // 改不了的照样读得到它怎么走。
   expect((await t.call("lead", "POST", "/flows/validate", { yaml: yaml("shared", wait) })).json()).toMatchObject({ ok: true, refused: expect.stringContaining("不归你改"), stages: [{ name: "开发" }] });
 
@@ -113,6 +113,13 @@ it("管理者能让助理起草自己空间的流程，卡发给他自己", asyn
   expect(await getAsk(t.app, id)).toMatchObject({ userId: "lead", question: expect.stringContaining("归「项目 A」") });
   await answerAsk(t.app, id, { choice: 0, by: "lead" });
   expect(listFlows(t.app).map((f) => f.id)).toEqual(["ours"]);
+  await saveRole(t.app, { id: "templates", name: "模板管理", scope: "global", permissions: ["flows.templates"] });
+  await createUser(t.app, { id: "writer", name: "小何", role: "templates" });
+  const general = await callTool(ctx("writer"), "save_flow", { yaml: yaml("general", wait) });
+  expect(general.isError, general.text).toBe(false);
+  await answerAsk(t.app, /ask\w+/.exec(general.text)![0], { choice: 0, by: "writer" });
+  expect(listFlows(t.app).map(f => f.id)).toContain("general");
+  expect((await callTool(ctx("writer"), "save_flow", { yaml: yaml("team-only", wait, { space: "team" }) })).isError).toBe(true);
 });
 
 it("从通用流程复制一份，模板后来改了什么看得出来，两份各改各的", async () => {

@@ -9,6 +9,7 @@ import { readingPaceSchema, setReadingPace } from "../intake/reading-pace.ts";
 import { retimeIngest } from "../jobs/ingest.ts";
 import { beneficiaryFor, readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../../core/users.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { truncate, HttpError } from "../../../core/util.ts";
 import { resolveSource, visibleRefText } from "./resolve.ts";
 import {
@@ -223,32 +224,38 @@ export function registerAttentionTools() {
 
   def({
     name: "attention_rules",
+    readsOwnerData: true,
     description:
       "关注程度的规则：新进来的材料按第一条命中的规则定级（本人或 Agent 手动定过的不受影响）。本人说“某个知识库 / 目录 / 群名下的都是历史资料”“周报模板都忽略”这类长期做法时用它，而不是只改这一次。action=list 看现有；save 新建或修改（id 不填为新建），conditions 和归档规则的条件写法相同（字段 title、uri、kind、channel、meta.wikiSpaceName、meta.wikiPath…）；delete 删除；apply 把规则用到已入库的材料上。",
     write: true,
     schema: z.object({
       action: z.enum(["list", "save", "delete", "apply"]),
       id: z.string().optional(),
-      rule: attentionRuleSchema.partial({ description: true, enabled: true }).optional(),
-      space: z.string().optional().describe("apply 时只处理这个空间"),
+      rule: attentionRuleSchema.omit({ spaceId: true }).partial({ description: true, enabled: true }).optional(),
+      space: z.string().min(1).optional().describe("规则所属空间。没有全局权限时默认当前空间。"),
     }),
     handler: async (ctx, a) => {
+      const global = await can(ctx.app, ctx.userId, "sources.levels.manage");
+      const target = a.space ?? (global ? undefined : ctx.spaceId);
+      if (target) await writeSpace(ctx, target, "sources.levels.edit");
+      const rules = (await listAttentionRules(ctx.app)).filter(r => r.spaceId === target);
       if (a.action === "list") {
-        const rules = await listAttentionRules(ctx.app);
         return rules.length ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（停用）"}${r.name} → ${LEVEL_LABELS[r.level]}：${JSON.stringify(r.conditions)}`).join("\n") : "还没有关注程度规则。";
       }
-      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人能改关注程度规则");
+      if (a.id && !rules.some(r => r.id === a.id)) throw new HttpError(404, "这个范围内没有该分级规则");
       if (a.action === "delete") {
         if (!a.id) throw new HttpError(400, "缺 id");
         await deleteAttentionRule(ctx.app, a.id);
         return `已删除规则 ${a.id}`;
       }
       if (a.action === "apply") {
-        const r = await applyAttentionRulesToExisting(ctx.app, a.space ? [await space(ctx, a.space)] : ctx.spaces);
+        const ids = target ? [target] : ctx.writable ?? ctx.spaces;
+        if (ids) for (const id of ids) await inScope(ctx, id, "材料", "sources.edit");
+        const r = await applyAttentionRulesToExisting(ctx.app, ids);
         return `查看了 ${r.checked} 份没人手动定过的材料，改了 ${r.changed} 份。`;
       }
       if (!a.rule) throw new HttpError(400, "缺 rule");
-      const saved = await saveAttentionRule(ctx.app, a.rule, a.id);
+      const saved = await saveAttentionRule(ctx.app, { ...a.rule, spaceId: target }, a.id);
       return `已保存规则 ${saved.id}「${saved.name}」→ ${LEVEL_LABELS[saved.level]}。要用到已入库的材料上，再调用 action=apply。`;
     },
   });

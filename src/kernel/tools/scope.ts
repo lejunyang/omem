@@ -25,14 +25,17 @@ export async function canRead(ctx: ToolContext, id: string) {
 }
 
 /** A member refused in a space he only reads: what is about himself still goes in his own space. */
-async function ownSpaceHint(ctx: ToolContext, spaceId: string, permission: Capability | "wiki.write" | "memory.write") {
+type WritePermission = Capability | "wiki.write" | "memory.write" | "space.manage";
+
+async function ownSpaceHint(ctx: ToolContext, spaceId: string, permission: WritePermission) {
+  if (permission === "space.manage") return "";
   const own = ctx.userId && !await isOwner(ctx.app, ctx.userId) ? personalSpaceId(ctx.userId) : null;
   if (!own || own === spaceId || !await can(ctx.app, ctx.userId, permission, own) || (ctx.writable ?? ctx.spaces)?.includes(own) === false) return "";
   return `（这里只能读）。只和这位成员自己有关的偏好、约定、决定写进 ta 的个人空间 ${own}；团队的经验写不进就在回答里说明，不要改写进个人空间`;
 }
 
 /** Reject objects that live outside the spaces this caller may write. */
-export async function inScope(ctx: ToolContext, spaceId: string, what: string, permission: Capability | "wiki.write" | "memory.write" = "memory.write") {
+export async function inScope(ctx: ToolContext, spaceId: string, what: string, permission: WritePermission = "memory.write") {
   if (!await can(ctx.app, ctx.userId, permission, spaceId)) throw new HttpError(403, `无权修改空间 ${spaceId}${await ownSpaceHint(ctx, spaceId, permission)}`);
   const w = ctx.writable ?? ctx.spaces;
   if (w && !w.includes(spaceId))
@@ -40,7 +43,7 @@ export async function inScope(ctx: ToolContext, spaceId: string, what: string, p
 }
 
 /** A space to write into: readable and writable. */
-export async function writeSpace(ctx: ToolContext, requested?: string | null, permission: Capability | "wiki.write" | "memory.write" = "memory.write") {
+export async function writeSpace(ctx: ToolContext, requested?: string | null, permission: WritePermission = "memory.write") {
   const id = await space(ctx, requested);
   if ((await findSpace(ctx.app, id))!.kind === "worktree") throw new HttpError(403, `空间 ${id} 是交办工作区的临时索引，只能读；写进对应的仓库或项目空间`);
   await inScope(ctx, id, "内容", permission);

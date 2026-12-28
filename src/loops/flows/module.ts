@@ -8,7 +8,7 @@ declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles { "flow-reconcile": true }
 }
 declare module "../../kernel/identity/capabilities.ts" {
-  interface ModuleCapabilities { "flows.edit": true }
+  interface ModuleCapabilities { "flows.edit": true; "flows.templates": true }
 }
 declare module "../../kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds {
@@ -21,7 +21,7 @@ const rules: Record<string, RouteRule> = {
   "GET /api/flows/board": cap("flows.view", "list"),
   "PUT /api/flows/:id/checks": "owner",
   "DELETE /api/flows/:id/gates/:stage": "self",
-  // 哪份流程归谁改在 team/access.ts：归空间的要那个空间的 flows.edit，通用的只有实例主人。
+  // 哪份流程归谁改在 team/access.ts：归空间的用 flows.edit，通用的用 flows.templates。
   "POST /api/flows/validate": "self",
   "PUT /api/flows/:id": "self",
   "DELETE /api/flows/:id": "self",
@@ -73,7 +73,8 @@ export const flowsModule: ModuleManifest = {
   ],
   requires: ["items"],
   capabilities: {
-    "flows.edit": ["space", "改流程", "新建、改和删归这个空间的流程，去掉事项上团队定死的阶段。通用流程只有主人能改。", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
+    "flows.templates": ["global", "改通用流程", "起草和修改未归入特定空间的流程模板，不能改某个空间专用的流程。", { explicitOnly: true }],
+    "flows.edit": ["space", "改流程", "新建、改和删归这个空间的流程，去掉事项上团队定死的阶段。通用模板另需“改通用流程”。", { observerDefault: false, legacySpacePermission: "space.manage", denyOnMirror: true }],
   },
   adopts: { roles: ["flow-reconcile"], runKinds: ["flow-stage", "flow-runner", "flow-reconcile", "flow-blocker-check", "flow-review"] },
   roles: [{ name: "flow-reconcile", file: new URL("./roles/flow-reconcile.md", import.meta.url), group: "work" }],

@@ -36,6 +36,8 @@ const coreDefinitions = {
   "items.edit": ["space", "改事项", "新建事项，改自己事项的内容、材料、业务对象和上级事项。", { denyOnMirror: true }],
   "sources.view": ["space", "看材料", "看空间里的文档、聊天记录、代码等材料原文。"],
   "sources.edit": ["space", "改材料", "导入材料、加标注，改单份材料的关注程度和可编辑的内容。", { denyOnMirror: true }],
+  "sources.levels.edit": ["space", "改材料分级规则", "为这个空间设置长期分级规则。重算已有材料还需能改材料。", { explicitOnly: true, denyOnMirror: true }],
+  "sources.levels.manage": ["global", "改全局分级规则", "设置影响全实例后续入库的默认分级规则。", { explicitOnly: true }],
   "search.use": ["space", "检索", "在能读的空间里搜索。"],
   "wiki.view": ["space", "看知识页", "看空间的 Wiki 页面。"],
   "memories.view": ["space", "看记忆", "看空间里记下来的事实、偏好和决定。"],

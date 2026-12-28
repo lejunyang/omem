@@ -408,6 +408,7 @@ export async function levelCounts(app: App, spaces?: string[] | null, space?: st
 // ---- rules ---------------------------------------------------------------------------------------
 
 export const attentionRuleSchema = z.object({
+  spaceId: z.string().min(1).optional(),
   name: z.string().trim().min(1).max(60),
   description: z.string().max(2000).default(""),
   enabled: z.boolean().default(true),
@@ -434,9 +435,9 @@ export async function deleteAttentionRule(app: App, id: string) {
 }
 
 /** The first enabled rule that matches (top-down). */
-export async function matchAttention(app: App, input: Pick<UpsertInput, "kind" | "title" | "uri" | "text" | "meta">, rulesGiven?: Awaited<ReturnType<typeof listAttentionRules>>): Promise<AttentionRule | null> {
+export async function matchAttention(app: App, input: Pick<UpsertInput, "kind" | "title" | "uri" | "text" | "meta"> & { spaceId?: string }, rulesGiven?: Awaited<ReturnType<typeof listAttentionRules>>): Promise<AttentionRule | null> {
   const rules = rulesGiven === undefined ? await listAttentionRules(app) : rulesGiven;
-  return rules.find((r) => r.enabled && matchesArchive(r.conditions as ArchiveCondition, input as UpsertInput)) ?? null;
+  return rules.find((r) => r.enabled && (!r.spaceId || r.spaceId === input.spaceId) && matchesArchive(r.conditions as ArchiveCondition, input as UpsertInput)) ?? null;
 }
 
 /** Give a stored source the level of the first matching rule, unless someone chose one. */
@@ -454,14 +455,14 @@ export async function applyAttentionRulesToExisting(app: App, spaces: string[] |
   const within = spacePredicate(spaces);
   const rules = await listAttentionRules(app);
   let changed = 0;
-  const rows = await all<{ id: string; kind: string; title: string; uri: string; text: string; meta: string; attention: string | null }>(
+  const rows = await all<{ id: string; space_id: string; kind: string; title: string; uri: string; text: string; meta: string; attention: string | null }>(
     app.db,
-    `select id, kind, title, uri, text, meta, attention from sources where deleted_at is null and kind not in ('code','conversation','activity','work') and (attention_by is null or attention_by = 'rule') and ${within.sql}`,
+    `select id, space_id, kind, title, uri, text, meta, attention from sources where deleted_at is null and kind not in ('code','conversation','activity','work') and (attention_by is null or attention_by = 'rule') and ${within.sql}`,
     ...within.params,
   );
   await tx(app.db, async () => {
     for (const s of rows) {
-      const r = await matchAttention(app, { ...s, kind: s.kind as UpsertInput["kind"], meta: json(s.meta, {}) }, rules);
+      const r = await matchAttention(app, { ...s, spaceId: s.space_id, kind: s.kind as UpsertInput["kind"], meta: json(s.meta, {}) }, rules);
       const level = r && r.level !== "normal" ? r.level : null;
       if (level === s.attention) continue;
       await run(app.db, "update sources set attention = ?, attention_by = ? where id = ?", level, level ? "rule" : null, s.id);

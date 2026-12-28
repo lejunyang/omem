@@ -10,8 +10,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // Asking a member for the owner (items/member-progress.ts): only the owner's runs, the handler checks again.
   ask_member_progress: "owner",
   web_research: "sources.edit",
-  propose_mock_change: "sources.edit", link_site: "owner",
-  add_users: "owner", attention_rules: "owner", save_flow: "owner",
+  propose_mock_change: "sources.edit", link_site: "space.manage", relate_spaces: "space.manage",
+  add_users: "owner", attention_rules: "sources.levels.edit", save_flow: "flows.edit",
   // Members may ask for people to be added: the owner approves on a card (or the bot adds them to the group they are talking in).
   lark_invite: "ask.send",
   // A new group made by omem's bot, owned by whoever asks (members too): their own words this turn, or their OK on a card.
@@ -38,8 +38,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // Judging where material belongs: the archivist's runs (the owner's) and a 整理 run, a member's too over their own
   // space; the handler keeps it to those roles and the run's sources, and checks where it files to (agents/tools.ts).
   track_problem: "owner", revise_reply_outcome: "owner", classify_source: "sources.edit",
-  create_space: "owner", connect_repository: "owner", propose_archive_rule: "agents.manage",
-  digest_sources: "sources.digest", digest_results: "sources.digest", set_reading_pace: "sources.view", lark_wiki_crawl: "settings.manage",
+  create_space: "spaces.create", connect_repository: "coding.repositories", propose_archive_rule: "agents.manage",
+  digest_sources: "sources.digest", digest_results: "sources.digest", submit_level_check: "memory.write", set_reading_pace: "sources.view", lark_wiki_crawl: "settings.manage",
   // The team's skills with agents.manage, one's own with 建自己的技能 (skills.own): memberToolAccess lets either through, the handler tells them apart.
   save_skill: "skills.own", share_skill: "skills.own",
   list_skills: "agents.view", read_skill: "agents.view", list_agents: "agents.view", list_ai_backends: "agents.view",
@@ -129,13 +129,18 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     if (!access.active) return { deniedCapability: cap, reason: "成员账号未启用" };
     if (name.startsWith("web_") && userId !== OWNER && (app.config.web.search.members === "off" || (name === "web_research" && app.config.web.search.members !== "all")))
       return { deniedCapability: cap, reason: "外部搜索已对成员关闭" };
-    if (["create_space", "connect_repository"].includes(name) && scope.spaces !== null)
-      return { deniedCapability: cap, reason: `这项操作需要${await nameForOthers(app, OWNER)}在不限空间的会话中发起` };
-    // A team's own flow is its managers' to draft (loops/flows/team/access.ts), the shared ones stay the owner's: the handler tells which.
+    // The ordinary member's unrestricted conversation carries the list of all their own spaces.
+    if (name === "create_space" || name === "connect_repository") {
+      const normal = await scopeFor(app, userId, null);
+      if ([scope.spaces, scope.writable].some(ids => ids && (!ids.length || !normal || normal.some(id => !ids.includes(id)))))
+        return { deniedCapability: cap, reason: "新建空间或接入仓库需要在未限定空间的会话中发起" };
+    }
+    // Space-specific and general templates have distinct grants. Check the actual template again on save.
     if (name === "save_flow" && access.preset !== "owner") {
       const writable = writableInRun(access.spaces.filter(s => s.kind !== "personal" && access.source("flows.edit", s.id)).map(s => s.id));
-      if (writable.length) return { ...allowedScope, writable };
+      return writable.length || access.source("flows.templates") ? { ...allowedScope, writable } : await denied();
     }
+    if (name === "attention_rules" && access.source("sources.levels.manage")) return allowedScope;
     if (cap === "owner") return isToolOwner(userId) && access.preset === "owner"
       ? allowedScope : { deniedCapability: cap, reason: `这项操作仅限${await nameForOthers(app, OWNER)}` };
     if (memberBasics.has(name) &&
@@ -160,7 +165,7 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
       const writable = writableInRun([...new Set([...(await spacesWith(app, userId, "wiki.write") ?? []), ...(await spacesWith(app, userId, "memory.write") ?? [])])]);
       return writable.length ? { ...allowedScope, writable } : await denied();
     }
-    if (cap === "memory.write" || cap === "wiki.write") {
+    if (cap === "memory.write" || cap === "wiki.write" || cap === "space.manage") {
       if (!legacy.has(cap)) legacy.set(cap, writableInRun(await spacesWith(app, userId, cap) ?? []));
       const writable = legacy.get(cap)!;
       return writable.length ? { ...allowedScope, writable } : await denied();

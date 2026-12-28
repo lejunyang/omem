@@ -6,6 +6,8 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { getSpace, siteRepository, updateSpace, type Space } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { requirePerm } from "../../kernel/identity/permissions.ts";
+import { inScope } from "../../kernel/tools/scope.ts";
 import { HttpError } from "../../core/util.ts";
 import { hostCandidates, siteQuerySchema } from "./hosts.ts";
 import { browserSiteSchema, siteKey, type BrowserSite } from "./site-settings.ts";
@@ -80,9 +82,11 @@ async function addBinding(app: App, space: Space, binding: BrowserSite) {
 
 const action = "link-browser-site";
 registerAskAction(action, async (app, ask, context) => {
-  if (ask.userId !== OWNER || ask.answeredBy !== OWNER) throw new HttpError(403, "只有本人可以确认站点归属");
+  if (ask.answeredBy !== ask.userId) throw new HttpError(403, "只有原提议人可以确认站点归属");
   if (!ask.approved) return "已放弃绑定站点。";
   const { space, evidence: _evidence, ...binding } = parseMock(proposalSchema, context.proposal);
+  await requirePerm(app, ask.userId, "space.manage", space);
+  if (binding.repo) await requirePerm(app, ask.userId, "space.read", binding.repo);
   await addBinding(app, await getSpace(app, space), binding);
   return `已将 ${siteKey(binding)} 绑定到空间 ${space}。`;
 });
@@ -93,8 +97,9 @@ export const linkSiteTool = {
   write: true,
   schema: proposalSchema,
   async handler(ctx: ToolContext, proposal: z.output<typeof proposalSchema>) {
-    if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的助理能提议绑定站点");
     const { space: id, evidence, ...binding } = proposal;
+    await inScope(ctx, id, "站点归属", "space.manage");
+    if (binding.repo) await requirePerm(ctx.app, ctx.userId, "space.read", binding.repo);
     if ((ctx.spaces && !ctx.spaces.includes(id)) || (ctx.writable && !ctx.writable.includes(id))
       || (binding.repo && ctx.spaces && !ctx.spaces.includes(binding.repo))) throw new HttpError(403, "目标空间或仓库超出本次运行范围");
     const space = await getSpace(ctx.app, id);
@@ -102,10 +107,10 @@ export const linkSiteTool = {
     const repo = await siteRepository(ctx.app, space, binding.repo);
     if (await alreadyBound(ctx.app, space, binding)) return "这个站点已绑定。";
     const key = JSON.stringify([id, siteKey(binding), repo, binding.environment]);
-    const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id=? and status='pending' and json_extract(context,'$.handler')=? and json_extract(context,'$.bindingKey')=?", OWNER, action, key);
+    const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id=? and status='pending' and json_extract(context,'$.handler')=? and json_extract(context,'$.bindingKey')=?", ctx.userId, action, key);
     if (pending) return `这项绑定正在等本人确认（${pending.id}）。`;
     const ask = await createAsk(ctx.app, {
-      runId: ctx.runId, conversationId: null, userId: OWNER, kind: "approval", allowText: false,
+      runId: ctx.runId, conversationId: null, userId: ctx.userId, kind: "approval", allowText: false,
       question: [`将 ${siteKey(binding)} 绑定到「${space.name}」吗？`, repo && `仓库：${(await getSpace(ctx.app, repo)).name}`,
         binding.environment && `环境：${environments[binding.environment]}`, `判断依据：${evidence}`].filter(Boolean).join("\n\n"),
       context: { handler: action, proposal, bindingKey: key },

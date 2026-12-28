@@ -253,7 +253,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     deniedCapability: scope.deniedCapability, isError: true,
   };
   if ((ctx.tools && (!ctx.tools.has(name) || (name !== "work_status" && WORK_BOARD_TOOLS.includes(name) && !ctx.tools.has("run_agent"))))
-      || (tool.available && !await tool.available(ctx.app, caller))) {
+      || (tool.available && !await tool.available(ctx.app, caller, ctx))) {
     return { text: `工具 ${name} 不可用：本次运行未开放，请勿重试。`, isError: true };
   }
   mark(`tool ${name}`);
@@ -446,7 +446,7 @@ setApprovalExecutor(async (app, ask, snapshot) => {
       (ask.runId && await runUser(app, ask.runId) !== member && activeAssignment(ask.runId)?.beneficiaryId !== member))
     return { text: "审批人或运行成员已变化，工具审批已失效。", isError: true };
   const ctx: ToolContext = { ...s, app, userId: member, spaces: await scopeFor(app, member, s.spaces), tools: s.tools ? new Set(s.tools) : null,
-    approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!identityOwner && identityOwner === s.larkUserId) };
+    approved: !operationApproval || s.approved, approvedBy: approver, accountGrant: identityOwner ? ask.tool : undefined, larkApproved: s.larkApproved || (!!identityOwner && identityOwner === s.larkUserId) };
   // Approvals saved before Feishu identity was snapshotted belong to the original run user.
   if (toolChannelIdentity(ask.tool, ask.args ?? {}) === "user") ctx.larkUserId ??= member;
   if (!ask.approved) {

@@ -8,9 +8,9 @@
 
 - `list_spaces`：空间（领域）列表和空间之间的关联。默认空间是当前目录所在的仓库空间（`omem mcp` / `omem tool` 在仓库里启动时），否则是 `personal`。
 - 不传 `space` 时 `search`、`scan`、`find_symbol` 会连同默认空间的相关空间一起查，结果里标出命中所在空间；传 `space` 只查那一个，`"*"` 搜全部。
-- `relate_spaces`：记下两个空间之间的关联（一个仓库调用另一个的接口、共用 SDK、同一项目），note 写清关系。本人移除过的关联不能再加。读过依据后判断两者无关（做梦里的关联候选），用 `decline: true`，note 写原因：同一类依据以后不再列为候选，出现新的一类才会再列。
+- `relate_spaces`：两端都要能管理。记下两个空间之间的关联（一个仓库调用另一个的接口、共用 SDK、同一项目），note 写清关系。本人移除过的关联不能再加。读过依据后判断两者无关（做梦里的关联候选），用 `decline: true`，note 写原因：同一类依据以后不再列为候选，出现新的一类才会再列。
 - `add_users(people, spaces?)`：本人在消息里 @ 了几个人、让你把他们加成 omem 的用户时用。`people` 填 @ 的名字（或邮箱、飞书 open_id），`spaces` 只填要共享的空间和权限（reader 只读、contributor 可补充、editor 可写、manager 管理），个人空间不能加人。工具会记下飞书身份和邮箱（读得到时），之后他们用飞书或这个邮箱登录直接对应到账号；已是用户的只补权限。只在本人自己的消息里要求时用，群里同事让你加人不算。
-- `create_space` / `connect_repository`：建空间、把代码仓库接成空间，只在本人要求时做。本人要从零开始一个新项目时 `connect_repository` 带 `create: true`：`repository` 写名字（建在数据目录 repos/<名字>）或不存在 / 空的绝对路径，宿主 git init 并做一次空提交后建仓库空间，之后就能交办。同一仓库（git remote 相同）已有空间时 `connect_repository` 返回那个空间而不新建，改关联到新目录要 `relink: true`。仓库属于某个业务时传 `parent`（业务空间 id）：它挂到业务空间下，在业务空间里检索、交办、评审都包括它；已接入的仓库再调一次带 `parent` 就是归过去，`parent: ""` 是移出。`list_spaces` 把仓库缩进列在业务空间下面。
+- `create_space` / `connect_repository`：新建空间后由创建人管理。接入仓库需“接入代码仓库”，关联本机目录另需全局交办编码权限。使用他人的本机 Git 要先等持有人批准。建空间、把代码仓库接成空间，只在本人要求时做。本人要从零开始一个新项目时 `connect_repository` 带 `create: true`：`repository` 写名字（建在数据目录 repos/<名字>）或不存在 / 空的绝对路径，宿主 git init 并做一次空提交后建仓库空间，之后就能交办。同一仓库（git remote 相同）已有空间时 `connect_repository` 返回那个空间而不新建，改关联到新目录要 `relink: true`。仓库属于某个业务时传 `parent`（业务空间 id）：它挂到业务空间下，在业务空间里检索、交办、评审都包括它；已接入的仓库再调一次带 `parent` 就是归过去，`parent: ""` 是移出。`list_spaces` 把仓库缩进列在业务空间下面。
 
 ## 资源权限
 <!-- groups: read curate -->
@@ -74,6 +74,8 @@
 ## 材料的定级和整理
 <!-- groups: curate collect -->
 <!-- tools: set_source_attention digest_sources annotate_source attention_rules -->
+
+- `attention_rules` 用 `space` 指定分级规则归属。没有全局分级权限时默认当前空间。重算已有材料还需要改材料权限。
 
 - 本人说某些材料重要、过时或没用（“这个知识库都是历史资料”“oncall 群的要重点看”“这份文档第三节已经过时了”）→ 整个知识库、目录或群用 `set_source_attention(under=<目录节点>)` 定级（以后进来的也按这一档，`list_sources` 看节点），单份或零散的一批用 `ids` / 条件，段落过时用 `annotate_source`；以后同类材料都这样处理的，用 `attention_rules` 存成规则并 `apply` 到已有材料。本人要整理一大批已入库的材料（回溯的群、整个知识库）→ `digest_sources`：先 `mode=triage` 分级，再 `mode=digest` 精读重点和一般的；值班群的经验要给某个 Agent 用时填 `agent`。开之前用 `list_sources` 或 `scan` 确认条件圈中的是本人说的那批，把份数告诉本人。
 - 用户说某类事别再问、别记或要推给他：`read_decision_plan` 找到管它的判断，`save_decision_plan` 加一道题，把回放结果告诉他。

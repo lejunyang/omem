@@ -74,7 +74,7 @@ export function registerAccessTools() {
       decline: z.boolean().optional().describe("判断两者无关：不关联，记下这次看到的依据，同样的依据不再列为候选"),
     }),
     handler: async (ctx, a) => {
-      for (const id of [a.a, a.b]) await inScope(ctx, await space(ctx, id), "关联");
+      for (const id of [a.a, a.b]) await inScope(ctx, await space(ctx, id), "关联", "space.manage");
       const by = ctx.actor === "user" ? "owner" : "agent";
       if (a.decline) {
         if (!a.note?.trim()) throw new HttpError(400, "写一句 note 说明为什么无关");

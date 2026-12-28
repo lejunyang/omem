@@ -82,7 +82,7 @@ export const DIRECT_ALL = 30;
  * groups share one; plugin groups have none): omem_help(<group>) returns the group's sections of it
  * (kernel/tools/help-pages.ts). `names`: hardly ever used, so the index has only the names of its tools.
  */
-export type ToolCapability = Capability | GlobalPerm | "memory.write" | "wiki.write" | "owner";
+export type ToolCapability = Capability | GlobalPerm | "memory.write" | "wiki.write" | "space.manage" | "owner";
 export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: readonly string[]; names?: boolean }[] = [
   { id: "proposals", capability: "ask.send", label: "提议的统一读取与晋升", doc: "proposals", tools: ["list_proposals", "read_proposal", "propose_promotion"] },
   { id: "web", capability: "search.use", label: "外部搜索与调研", doc: "web", tools: WEB_TOOL_NAMES },

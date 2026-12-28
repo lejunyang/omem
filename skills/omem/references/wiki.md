@@ -47,7 +47,7 @@
 - `submit_page_gate(verdict, reason, quote?, page?, slug?)` 只开放给判断整页的角色（`wiki-gate`）：这一页该不该单独成页，`keep` 该有、`merge` 并进 `page` 那一页、`drop` 不该有。后两种要写理由并照抄依据的原话，抄不出就交 `keep`。任务里有几页就每页交一次，用 `slug` 写明是哪页。新写的页判了后两种就不发布，草稿留在写作运行里。
 - 一次生成（规划的各页，或 `generate_wiki` 的 `pages`）结束后，写作失败的页面再试一次，材料不足的页面直接记录原因。网页通知列出写了哪些页、自动修了几处、留下几个未决问题。只有核对连着两轮都认为某句和材料对不上、写作没改掉时，才随当天不急的事一起告诉本人。核对没完成的页面照常发布并标“没有核对完”，由夜间抽检再核。规划运行的 `read_run` 输出里有 `report`。
 
-- `submit_level_check` 只在夜间抽检的定级核对步骤开放给 Wiki 核对角色：`verdict` 为 `ok`（对）、`wrong`（不对）或 `unchecked`（看不出来），附 `reason`；不对时必须给 `suggestedLevel`（focus / normal / reference / ignore）。只记录建议，不修改级别，由本人在材料 → 待复核选择采纳或保持。
+- `submit_level_check` 只在夜间抽检的定级核对步骤开放给该运行的 Wiki 核对角色，目标空间必须可写：`verdict` 为 `ok`（对）、`wrong`（不对）或 `unchecked`（看不出来），附 `reason`；不对时必须给 `suggestedLevel`（focus / normal / reference / ignore）。只记录建议，不修改级别，由本人在材料 → 待复核选择采纳或保持。
 
 ## 沉淀：提名和写作（`distill` 分组）
 <!-- groups: distill -->

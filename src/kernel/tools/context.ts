@@ -61,6 +61,8 @@ export interface ToolContext extends CallReaders {
   approved?: boolean;
   /** Who answered that approval (set by the approval executor only). */
   approvedBy?: string;
+  /** Set only for the exact call approved by the holder of a borrowed account. */
+  accountGrant?: string;
   /** Feishu user for this call, saved with the approval so replay uses the same identity. */
   larkUserId?: string;
   /** A document approval by the member whose identity this rule is using. */
