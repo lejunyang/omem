@@ -302,7 +302,7 @@
 
 本人的规则之外，Agent 可以为自己手上的事设临时的等待（`src/loops/supervise/wakes.ts`）：
 
-- `wake(note, after)`：过一段时间（1 分钟到 7 天）唤醒。是一条 `kind=wake`、带 `not_before` 的排队运行，不是规则。
+- `wake(note, after)` 在 1 分钟到 7 天后唤醒，保存为带 `not_before` 的 `kind=wake` 排队运行。成员只能给自己设这种唤醒，可以选 `skip_if_owner_replies`，不能指定 `agent` 或改用消息、脚本、编码结束触发。
 - `wake(note, on_message: {chat_id, contains / from / mentions_owner})`：某个群里出现符合条件的新消息时唤醒。是一条 `temporary` 不为空的规则：条件由工具按参数生成（群 id 加上给的条件，默认排除机器人），唯一的动作是 `wake`，默认触发一次就删除，到期（默认 24 小时，最长 7 天）由巡检删除。只有本人的助理和 Agent 能设；`save_rule` 和规则页不能建 `wake` 动作。
 
 唤醒时，宿主在原会话记下备注，交给这个人的 Agent 处理。只有同一个人在同一空间的普通对话能接收这条补充消息。指定 `agent` 时，档案单独运行，结果发回原会话。没有新进展时用 `stay_quiet` 结束。档案在会话外唤醒自己时，只有用户、原运行和档案都相同，才可续用原来的会话和渠道权限。

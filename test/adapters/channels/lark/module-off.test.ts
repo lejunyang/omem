@@ -52,7 +52,7 @@ const expected: [string, string, string][] = [
   ["lark_send", "lark-msg", "owner"],
   ["lark_react", "lark-msg", "owner"],
   ["lark_card", "lark-msg", "owner"],
-  ["request_command_approval", "lark-msg", "owner"],
+  ["request_command_approval", "lark-msg", "ask.send"],
   ["lark_send_file", "lark-msg", "ask.send"],
   ["lark_message_file", "lark-msg", "ask.send"],
   ["lark_chat_history", "lark-msg", "ask.send"],

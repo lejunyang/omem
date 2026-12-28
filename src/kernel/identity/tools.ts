@@ -16,6 +16,9 @@ const toolCapabilities: Record<string, ToolCapability> = {
   lark_invite: "ask.send",
   // A new group made by omem's bot, owned by whoever asks (members too): their own words this turn, or their OK on a card.
   lark_chat_create: "ask.send",
+  // Members can request approval in their current group and set a timer for themselves.
+  // The handlers check the actual destination and the kind of wake.
+  request_command_approval: "ask.send", wake: "ask.send",
   // Either grant makes the tool visible. The handler checks the specific action again on approval.
   lark_chat_manage: "ask.send",
   // A member's own turn in a Feishu chat: the bot reads that chat's earlier messages and attachments and sends a
@@ -101,6 +104,9 @@ export function toolCapability(name: string): ToolCapability {
   return TOOL_GROUPS.find(g => g.tools.includes(name))?.capability ?? "owner";
 }
 
+/** The instance owner's tool privileges do not follow a role copied to another account. */
+export const isToolOwner = (userId: string) => userId === OWNER;
+
 /** One permission snapshot per call or directory listing. */
 export async function memberToolAccess(app: App, userId: string, scope: ToolScope = unrestricted) {
   const access = await capabilityAccess(app, userId);
@@ -127,8 +133,10 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
       const writable = writableInRun(access.spaces.filter(s => s.kind !== "personal" && access.source("flows.edit", s.id)).map(s => s.id));
       if (writable.length) return { ...allowedScope, writable };
     }
-    if (cap === "owner") return userId === OWNER && access.preset === "owner"
+    if (cap === "owner") return isToolOwner(userId) && access.preset === "owner"
       ? allowedScope : { deniedCapability: cap, reason: `这项操作仅限${await nameForOthers(app, OWNER)}` };
+    if ((name === "request_command_approval" || name === "wake") &&
+        (access.kind !== "person" || access.preset === "viewer" || access.preset === "observer")) return denied();
     if (access.preset === "owner") return allowedScope;
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };

@@ -5,11 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CommandDescription, CommandJudgeCall, CommandVerdict, CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
-import { commandGateDir, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { commandGate, commandGateDir, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
-import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
+import { callTool, contextToolNames, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { operationRuleSchema } from "../../../../src/core/config.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
@@ -64,7 +65,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2), login: fs.existsSync(l
     create: async (a: any) => (posted.push({ kind: "create", to: a.data.receive_id, card: JSON.parse(a.data.content) }), { code: 0, data: { message_id: `om_card${posted.length}` } }),
     reply: async (a: any) => (posted.push({ kind: "reply", to: a.path.message_id, card: JSON.parse(a.data.content) }), { code: 0, data: { message_id: `om_card${posted.length}` } }),
     patch: async (a: any) => (patched.push(JSON.parse(a.data.content)), { code: 0 }),
-    get: async () => ({ code: 0, data: { items: [{ chat_id: "oc_duty" }] } }),
+    get: async (a: any) => ({ code: 0, data: { items: [{ chat_id: a.path.message_id === "om_elsewhere" ? "oc_other" : "oc_duty" }] } }),
   } } } as never);
   // A rule's agent run, as the owner (the owner made the rule).
   runId = (await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "值班处理", input: {} })).id;
@@ -97,7 +98,7 @@ async function hold(user: string) {
   await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)", user, kind, JSON.stringify({ scope: "self" }));
 }
 
-it("发在业务话题里的是宿主自己的卡片：命令原文、说明、只 @ 指定的人，只有名单里的人点得了", async () => {
+it("群里只有名单上的人能批，成员只能在当前群发卡，同一话题按发起人核销", async () => {
   const sent = await request();
   expect(sent.isError, sent.text).toBeFalsy();
   expect(sent.text).toContain("小王 批准后执行时还要");
@@ -119,6 +120,37 @@ it("发在业务话题里的是宿主自己的卡片：命令原文、说明、�
   // The same call again while it waits: no second card.
   expect((await request()).text).toContain("已经有审批卡片在等");
   expect(posted).toHaveLength(1);
+
+  const group = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_duty#omt_topic", settings: { group: true } });
+  const direct = await createThread(app, { userId: "xiaowang", spaceId: "personal-xiaowang", channel: "lark", key: "oc_direct", settings: { group: false } });
+  const tool = "request_command_approval";
+  const member = async (userId: string, conversationId = group.id) => {
+    const spaceId = "personal-" + userId;
+    const turn = await createRun(app, { userId, spaceId, kind: "ask", title: "处理申请", input: { conversationId, userId } });
+    return { app, actor: "agent" as const, role: "assistant", userId, runId: turn.id, spaceId, spaces: [spaceId],
+      tools: new Set([tool, "lark_send", "lark_card", "lark_react"]), larkChats: ["oc_duty", "oc_other", "oc_direct"] };
+  };
+  const wang = await member("xiaowang"), lin = await member("xiaolin"), dm = await member("xiaowang", direct.id);
+  const card = { command: name, args, cwd, approvers: ["xiaowang"], title: "项目 A", summary: "保存设置" };
+  expect(await contextToolNames(wang)).toEqual(new Set([tool]));
+  expect(await contextToolNames(dm)).not.toContain(tool);
+  const blocked: [typeof wang & { larkDraft?: boolean }, Record<string, string>][] = [
+    [dm, { chat_id: "oc_direct" }], [wang, { chat_id: "oc_other" }], [wang, { reply_to: "om_elsewhere" }],
+    [{ ...wang, larkDraft: true }, { chat_id: "oc_duty" }], [{ ...wang, larkChats: [] }, { chat_id: "oc_duty" }],
+  ];
+  for (const [who, target] of blocked) expect((await callTool(who, tool, { ...card, ...target })).isError).toBe(true);
+  expect(posted).toHaveLength(1);
+  expect((await callTool(wang, tool, { ...card, reply_to: "om_topic", in_thread: true })).isError).toBe(false);
+  expect((await callTool(wang, tool, card)).text).toContain("已经有审批卡片在等");
+  expect((await callTool(lin, tool, { ...card, chat_id: "oc_duty", approvers: ["xiaolin"] })).isError).toBe(false);
+  expect(posted.slice(1)).toMatchObject([{ kind: "reply", to: "om_topic" }, { kind: "create", to: "oc_duty" }]);
+  const [a] = await listAsks(app, { runId: wang.runId }), [b] = await listAsks(app, { runId: lin.runId });
+  await expect(decideCommandCard(app, { askId: a.id }, true, lin.userId)).rejects.toThrow(/只有卡片上/);
+  await decideCommandCard(app, { askId: a.id }, true, wang.userId);
+  await decideCommandCard(app, { askId: b.id }, false, lin.userId);
+  const op = { command: name, args, cwd };
+  expect(await commandGate(app, wang, op)).toMatchObject({ decision: "allow" });
+  expect(await commandGate(app, lin, op)).toMatchObject({ decision: "deny" });
 });
 
 it("审批人名单不对时报错：不是 omem 成员、没关联飞书、@ 的人不在名单里", async () => {

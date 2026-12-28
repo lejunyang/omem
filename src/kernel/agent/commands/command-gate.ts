@@ -349,7 +349,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
  */
 async function usePreRequest(app: App, ctx: ToolContext, op: CommandOp, who: Awaited<ReturnType<typeof operationWho>>,
   c: { rule: CommandRule; chain: string; index: number; exactDirectory: boolean; stage?: "before-wrapper" | "wrapper"; holderExecution: boolean; nominated?: string }): Promise<{ decision: Decision } | { text: string; id: string; index: number } | undefined> {
-  const found = await latestPre(app, c.chain, op, c.exactDirectory);
+  const found = await latestPre(app, c.chain, who.member, op, c.exactDirectory);
   if (!found) return;
   const { id, index } = found;
   const ask = await answerOf(app, id, c.rule.waitSeconds * 1000) ?? await getAsk(app, id);
@@ -481,7 +481,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
     if (!hit) throw new HttpError(400, `「${m}」不在审批人里：mentions 只能写 approvers 里的人`);
     return hit;
   });
-  const waiting = await seqFilter(await seqMap(needed, (n) => latestPre(app, chain, { ...n.op, cwd: n.cwd ?? "" }, n.policy.dynamic)), async (w) => w && (await getAsk(app, w.id)).status === "pending");
+  const waiting = await seqFilter(await seqMap(needed, (n) => latestPre(app, chain, who.member, { ...n.op, cwd: n.cwd ?? "" }, n.policy.dynamic)), async (w) => w && (await getAsk(app, w.id)).status === "pending");
   if (waiting.length === needed.length) return `这些命令已经有审批卡片在等 ${(await contextOf(app, waiting[0]!.id)).approverName} 批准，没有再发。批准后会唤醒你。${skippedNote}`;
   const hours = Math.min(a.expireHours ?? Infinity, ...needed.map((n) => n.rule.expireHours));
   const names = people.map((p) => p.name).join("、");

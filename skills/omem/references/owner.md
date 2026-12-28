@@ -55,6 +55,7 @@
 <!-- groups: wake -->
 <!-- tools: wake -->
 
+- 成员只能用 `wake(note, after)` 给自己设定时唤醒，可以加 `skip_if_owner_replies`，只看该成员有没有回复。不能指定 `agent` 或使用消息、脚本、编码结束触发。用 `cancel_wake` 查看或取消自己的唤醒。
 - 等具体编码轮次结束用 `wake(note, on_run_end: {run_id, purpose?})`，不和 `after` 或 `on_message` 一起传。`run_id` 是这一轮的编码运行 id，不是会话 id；完成、失败和取消都触发。为同一个人设定时，相同会话、同一轮、同一目的的待触发唤醒只保留一个；没传 `purpose` 时按完整备注去重。超过 7 天没结束就不再等。
 
 - `wake(note, after? | on_script? | on_message?: {chat_id, contains?, from?, mentions_owner?, include_bots?, expires?, once?}, agent?, skip_if_owner_replies?)` / `cancel_wake(id?)`：过一段时间（after）、或某个飞书群出现符合条件的消息时（on_message）、或脚本的输出满足条件时（on_script）唤醒，只选一种。omem 里的会话由它的 Agent 接着做；在外部 Agent 里调用要用 `agent` 指定唤醒哪个档案。

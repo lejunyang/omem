@@ -185,7 +185,7 @@ export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: 
     if (await readPermission(g, checked, holder) === "denied") return result(g, op, "deny", notVerified);
   }
   if (req.noApproval) return result(g, op, "deny", waiting);
-  const found = await latestPre(app, g.chain, checked.op, !!checked.description?.dynamic) ?? await openCard(g, [{ ...checked, cwd: cwdKey(checked.op.cwd) }]);
+  const found = await latestPre(app, g.chain, who.member, checked.op, !!checked.description?.dynamic) ?? await openCard(g, [{ ...checked, cwd: cwdKey(checked.op.cwd) }]);
   if (!found) return result(g, op, "deny", waiting);
   const { id, index } = found;
   const ask = await answerOf(app, id, Date.parse((await contextOf(app, id)).expiresAt) - Date.now());

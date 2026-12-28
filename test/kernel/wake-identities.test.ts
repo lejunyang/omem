@@ -3,7 +3,7 @@ import { receive } from "../../src/kernel/agent/session/inbox.ts";
 import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
 import { takeSteering } from "../../src/loops/chat/steer.ts";
 import { addMessage, createThread, threadMessages } from "../../src/kernel/agent/session/threads.ts";
-import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
+import { callTool, contextToolNames, issueToolToken, revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
 import { fireWake, pendingWakes, returnChildReport, scheduleRoundWake, scheduleWake, wakeTime, type WakeInput } from "../../src/loops/supervise/wakes.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
@@ -31,6 +31,31 @@ async function team() {
   const ask = (userId: string) => receive(app, { ...target, userId, text: "整理资料" });
   return { app, thread, target, origin, wake, ask };
 }
+
+it("成员只能在自己的运行里设定时唤醒，唤醒后仍由该成员的助手接续", async () => {
+  const { app, target, origin } = await team();
+  const source = await createRun(app, { userId: "editor", kind: "ask", spaceId: "project", title: "稍后复查", input: target });
+  const ctx = { app, runId: source.id, spaceId: "project", spaces: ["project"], userId: "editor", actor: "agent" as const,
+    tools: new Set(["wake", "cancel_wake", "track_problem", "act_as", "propose_probe"]) };
+  expect(await contextToolNames(ctx)).toEqual(new Set(["wake", "cancel_wake"]));
+  const note = "核对项目 A 的进度";
+  for (const options of [{ after: "5m", agent: "sample" }, { on_script: {} }, { on_message: { chat_id: "oc_duty", contains: "验收" } },
+    { on_run_end: { run_id: source.id } }, { after: "8d" }])
+    expect((await callTool(ctx, "wake", { note, ...options })).isError).toBe(true);
+  const timer = { note, after: "20m", skip_if_owner_replies: true };
+  expect((await callTool({ ...ctx, runId: (await origin("manager")).id }, "wake", timer)).isError).toBe(true);
+  expect(await pendingWakes(app)).toHaveLength(0);
+  expect(await callTool(ctx, "wake", timer)).toMatchObject({ isError: false });
+  const [pending] = await pendingWakes(app, { userId: "editor" });
+  expect(pending).toMatchObject({ kind: "timed", target, note, setBy: { userId: "editor", runId: source.id } });
+  expect(await pendingWakes(app, { userId: "manager" })).toHaveLength(0);
+  const w = await getRun(app, pending.id);
+  expect(await runUser(app, w.id)).toBe("editor");
+  expect(w.input.skipIfOwnerSpoke).toBe(true);
+  const fired = await __testHandlers.get("wake")!({ app, run: w, event() {}, output() {}, signal: new AbortController().signal });
+  expect(await runUser(app, String(fired?.runId))).toBe("editor");
+  expect((await getRun(app, String(fired?.runId))).input).toMatchObject({ ...target, userId: "editor", wake: true });
+});
 
 it("共享会话只把唤醒并进同一人的普通提问，备注关联实际接收的运行", async () => {
   const { app, ask, origin, wake, thread } = await team();

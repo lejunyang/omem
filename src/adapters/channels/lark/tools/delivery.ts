@@ -1,8 +1,12 @@
 import { z } from "zod";
+import type { App } from "../../../../core/app.ts";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { getRun } from "../../../../kernel/agent/runs/read.ts";
+import { findThread } from "../../../../kernel/agent/session/threads.ts";
+import { runUser } from "../../../../kernel/identity/run-subjects.ts";
+import { isToolOwner } from "../../../../kernel/identity/tools.ts";
 import { runLarkChat } from "../../../../kernel/tools/turn.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import type { GuestAsk } from "../bot/lark-guest.ts";
@@ -125,11 +129,23 @@ const approvalCall = z.object({
   cwd: z.string().trim().max(4000).optional().describe("执行时所在的目录（pwd）；不写就不限目录。由脚本执行、或唤醒后可能换了目录时不写"),
 });
 
+/** A shared thread belongs to its creator, but each turn belongs to its sender. */
+async function memberApprovalGroup(app: App, userId: string, runId: string | null | undefined) {
+  if (!runId || await runUser(app, runId) !== userId) return null;
+  const { conversationId, threadId } = (await getRun(app, runId)).input;
+  const id = conversationId ?? threadId;
+  const thread = typeof id === "string" ? await findThread(app, id) : null;
+  if (!thread || thread.status !== "active" || thread.settings.group !== true ||
+      !(thread.channel === "lark" || thread.channel.startsWith("lark:"))) return null;
+  return thread.key?.split("#")[0] || null;
+}
+
 export function registerRequestCommandApprovalTool() {
   def({
     name: "request_command_approval",
+    available: async (app, userId, turn) => !turn || isToolOwner(userId) || !!await memberApprovalGroup(app, userId, turn.runId),
     description:
-      "要执行受命令规则保护、需要审批的命令（写操作）时，先请业务会话里的人批准：宿主按命令规则逐条核对，再在你指定的飞书群或话题里发一张它自己的审批卡片（说明、命令原文、批准 / 拒绝），只有 approvers 里的人点了才算。不要自己用 lark_card 做审批卡片。" +
+      "受命令规则保护的写操作可以先请业务群里的人批准。成员只能在当前飞书群或其中的话题发起。宿主逐条核对规则，发出带说明和命令原文的审批卡片，只有 approvers 里的人点了才算。不要自己用 lark_card 做审批卡片。" +
       "一件事要执行几条写命令（例如脚本先后改两次状态）时，用 commands 一次列全（最多 5 条，按执行顺序），一张卡片一次批准；之后由你直接执行或由脚本执行都行，每条只放行一次，没列上的命令不算。先用脚本的预演模式打印出它会执行的确切参数，照抄进来。" +
       "批准或拒绝后宿主会唤醒你。批准人就是这些命令要用的身份时直接执行；批准人是别的成员、他在 omem 里有这类命令的登录时，命令用他的登录执行，不再找本人；他没有登录时，每条命令执行时还要本人再批一次（卡片上会写他已经批准）。" +
       "不需要审批的命令不上卡片（回执会说），都不需要就不发；规则不允许的会报错。",
@@ -150,6 +166,14 @@ export function registerRequestCommandApprovalTool() {
     }),
     handler: async (ctx, a) => {
       if (ctx.larkDraft) throw new HttpError(400, "这次任务的飞书消息是草稿模式，不能发审批卡片");
+      if (!isToolOwner(ctx.userId)) {
+        const group = await memberApprovalGroup(ctx.app, ctx.userId, ctx.runId);
+        if (!group || !ctx.larkChats?.includes(group) || ctx.role === "guest" || ctx.role === "gatekeeper")
+          throw new HttpError(403, "成员只能在本次对话所在的飞书群发起命令审批");
+        // larkGuard also resolves reply_to to the actual destination before sending.
+        ctx = { ...ctx, larkChats: [group] };
+        if (!a.chat_id && !a.reply_to) a = { ...a, chat_id: group };
+      }
       // Only this card may go to the guest's chat. Other tools keep the token's empty chat list.
       const guest = ctx.role === "guest" && ctx.runId ? (await getRun(ctx.app, ctx.runId)).input as GuestAsk : undefined;
       if (guest?.guestSpec) {

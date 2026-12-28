@@ -1,10 +1,10 @@
-import { beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
+import { beneficiaryFor, runUser } from "../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { HttpError, truncate, now, localStamp, sameJson } from "../../core/util.ts";
-import { OWNER } from "../../core/users.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
 import { one } from "../../core/db.ts";
 import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { canReadRun } from "../../kernel/identity/permissions.ts";
@@ -40,7 +40,7 @@ const wakeOnMessage = z.object({
 
 /** A wake on a message is a temporary rule (rules page, “临时”): deleted when it fires (unless `once: false`) or expires. */
 async function wakeOnMessageRule(ctx: ToolContext, note: string, agent: string | undefined, m: z.infer<typeof wakeOnMessage>) {
-  if (beneficiaryFor(ctx) !== OWNER) throw new HttpError(403, "只有本人的助理和 Agent 能设消息唤醒");
+  if (!isToolOwner(beneficiaryFor(ctx))) throw new HttpError(403, "只有本人的助理和 Agent 能设消息唤醒");
   if (!m.contains && !m.from && !m.mentions_owner) throw new HttpError(400, "至少给一个条件：contains、from 或 mentions_owner");
   const { checkPending, wakeTime } = await import("../../loops/supervise/wakes.ts");
   const { saveRule } = await import("../../loops/rules/store.ts");
@@ -145,6 +145,7 @@ export function registerWakeTools() {
   def({
     name: "wake",
     description:
+      "成员只能用 after 和 note 给自己设定时唤醒，可选 skip_if_owner_replies，不传 agent。" +
       "之后再唤醒自己（或另一个 Agent 档案）接着做，四选一：after 过一段时间；on_script 让宿主按间隔跑一个只读脚本，输出满足条件才唤醒，没事时不花 AI 额度，要反复查同样几项时用它，不要用 after 隔几分钟醒一次，要一直盯着的加 keep_watching；on_run_end 某一次编码轮次结束（包括失败、取消）时；on_message 某个飞书群或会话里出现符合条件的新消息时，条件至少给一个：contains、from、mentions_owner，会建一条临时规则，默认触发一次就删除、24 小时后失效。" +
       "唤醒时你所在的会话会开新一轮（接着你的会话），备注作为这一轮的任务；没东西要说时调用 stay_quiet，本人不会收到消息。agent 填档案名时改为唤醒那个 Agent，备注就是交给它的任务，结果发回本会话。只用于你自己的后续工作，消息唤醒只在本人交代的事需要等外部消息时用；提醒本人的事用事项的 remind_at。每个会话最多 5 个待触发的唤醒，最远 7 天。不需要了用 cancel_wake 取消。",
     write: true,
@@ -162,6 +163,12 @@ export function registerWakeTools() {
       on_script: "脚本的输出满足条件时唤醒，如 {script: \"错误数\", args: {页面: \"退款\"}, when: {field: \"json.errors\", op: \"gte\", value: \"100\"}, every: \"5m\"}，要一直盯着的加 keep_watching: true。只传 {} 列出现有的脚本；field、op 能填什么，几个条件怎么组合，怎么先试跑一次，见 omem_help(\"wake\")",
     },
     handler: async (ctx, a) => {
+      if (!isToolOwner(ctx.userId)) {
+        if (!a.after || a.agent !== undefined || a.on_message || a.on_script || a.on_run_end)
+          throw new HttpError(403, "成员只能用 after 给自己设定时唤醒，不能指定 agent");
+        if (!ctx.runId || ctx.actor !== "agent" || ctx.commandHomeUser === null || await runUser(ctx.app, ctx.runId) !== ctx.userId)
+          throw new HttpError(403, "只能在自己的运行里设定时唤醒");
+      }
       if ([a.after, a.on_message, a.on_run_end, a.on_script].filter(Boolean).length !== 1) throw new HttpError(400, "after、on_script、on_message、on_run_end 四选一");
       const note = a.note?.trim() ?? "";
       if (!note && !(a.on_script && !a.on_script.script)) throw new HttpError(400, "要写 note：醒来后做什么");

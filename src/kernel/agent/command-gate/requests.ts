@@ -260,13 +260,14 @@ export function preCommands(c: GateContext): (PreCommand & { index: number })[] 
 const preMatches = (p: PreCommand, op: CommandOp) =>
   p.command === executableName(op.executable) && p.argsHash === digest(op.argv) && (p.cwd === null || p.cwd === cwdKey(op.cwd));
 
-/** The newest pre-request in this chain that lists exactly this call: still waiting, or answered with this call not used yet. */
-export async function latestPre(app: App, chain: string, op: CommandOp, exactDirectory = false): Promise<{ id: string; index: number } | undefined> {
+/** A group shares one conversation chain. Only the original requester can reuse its card or consume its grant. */
+export async function latestPre(app: App, chain: string, member: string, op: CommandOp, exactDirectory = false): Promise<{ id: string; index: number } | undefined> {
   const at = now();
   const rows = await all<{ id: string; status: string; context: string }>(app.db, `select id, status, context from asks where json_extract(context,'$.handler')='command-gate'
     and json_extract(context,'$.pre') is not null and json_extract(context,'$.chain')=?
+    and json_extract(context,'$.member')=?
     and ((status='pending' and json_extract(context,'$.expiresAt') > ?) or (status='answered' and json_extract(context,'$.grantUntil') > ?))
-    order by created_at desc limit 50`, chain, at, at);
+    order by created_at desc limit 50`, chain, member, at, at);
   for (const r of rows) {
     const hit = preCommands(safeJson(r.context) as GateContext).find((p) => (!exactDirectory || p.cwd !== null) && preMatches(p, op) && (r.status === "pending" || !p.used));
     if (hit) return { id: r.id, index: hit.index };
