@@ -3,7 +3,7 @@ import { dbTurn } from "../../../core/db.ts";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import { agentRunError, type AgentEvent, type TokenCounts } from "../types.ts";
+import { agentRunError, unavailableSelection, type AgentEvent, type TokenCounts } from "../types.ts";
 import type { PromptQueue } from "./watch.ts";
 
 // Provider queue text shown as a normal message by some CLIs (traex included).
@@ -53,7 +53,7 @@ const CODEX_ERROR_REPLY = /^(?:exceeded retry limit, last status: (\d{3})\b|unex
 const CODEX_MODEL_REFUSED = /^The '([^']+)' model is not supported when using Codex with\b/i;
 export function codexErrorReply(last: string): Error | null {
   const refused = CODEX_MODEL_REFUSED.exec(last.trim());
-  if (refused) return agentRunError(`后端不让这个账号用模型 ${refused[1]}：${last.trim().slice(0, 300)}`, "unavailable", false, refused[1]);
+  if (refused) return unavailableSelection(`后端不让这个账号用模型 ${refused[1]}：${last.trim().slice(0, 300)}`, refused[1], true);
   const m = CODEX_ERROR_REPLY.exec(last.trim());
   if (!m) return null;
   const status = Number(m[1] ?? m[2] ?? 503);

@@ -19,7 +19,7 @@ import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from ".
 import { accountOf, privateTmpAlias } from "../sandbox/sandbox.ts";
 import { queueUnavailableReason } from "../backends/capacity.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
-import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, unfinishedReply, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
+import { agentRunError, unavailableSelection, cutSegment, replyFromSegments, sessionPrompt, unfinishedReply, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient, relayUsage, type RelayActivity } from "../ai/ai-relay-addr.ts";
 import { keyBudget } from "../ai/key-budget.ts";
@@ -72,8 +72,12 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
         if (fresh) {
           if (fresh.models.some((m) => sameModel(m, missing.value)) || await renamedModel(opts.app, fresh, missing.value, fresh.models)) continue;
           const close = similarModels(missing.value, fresh.models);
-          throw agentRunError(`指定的模型 ${missing.value} 不可用：刚重新检测过 ${fresh.agent}，它已经没有这个模型了${close.length ? `，最接近的是 ${close.join("、")}；在 设置 → AI 里把用到 ${missing.value} 的地方换成它` : `，现在列出 ${fresh.models.slice(0, 12).join("、")}；在 设置 → AI 里换一个`}`, "other", false, missing.value);
+          throw unavailableSelection(`指定的模型 ${missing.value} 不可用：刚重新检测过 ${fresh.agent}，它已经没有这个模型了${close.length ? `，最接近的是 ${close.join("、")}；在 设置 → AI 里把用到 ${missing.value} 的地方换成它` : `，现在列出 ${fresh.models.slice(0, 12).join("、")}；在 设置 → AI 里换一个`}`, missing.value, opts.reviewFallback);
         }
+      }
+      if (opts.reviewFallback) {
+        emitSetup({ type: "status", text: "本次评审的模型或思考强度不可用，直接尝试已配置的候选。" });
+        throw unavailableSelection(e.message, profile.model, true);
       }
       if (last) throw e;
       const wait = waits[attempt];
@@ -556,7 +560,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         const chosen = await pickModel(value, ids, new Map(session.models.availableModels.flatMap(m => m.name ? [[m.name, m.modelId] as const] : [])));
         if (!chosen.matched) {
           cutDown("model", value, ids);
-          if (opts.strictSelection?.model) throw new Error(`指定模型 ${value} 不可用，可选：${ids.join(", ")}`);
+          if (opts.strictSelection?.model || opts.reviewFallback) throw unavailableSelection(`指定模型 ${value} 不可用，可选：${ids.join(", ")}`, profile.model, opts.reviewFallback);
           emitSetup({ type: "status", text: `该 Agent 没有 ${value}，可选：${ids.join(", ")}；用它的默认模型` });
           continue;
         }
@@ -572,7 +576,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       }
       if (!option) {
         cutDown(key, value, []);
-        if (opts.strictSelection?.[key] === true) throw new Error(`该 Agent 不支持设置 ${key}，无法使用指定值 ${value}`);
+        if (opts.strictSelection?.[key] === true) throw unavailableSelection(`该 Agent 不支持设置 ${key}，无法使用指定值 ${value}`, profile.model, opts.reviewFallback);
         emitSetup({ type: "status", text: `该 Agent 不支持设置 ${key}，使用其默认值` });
         continue;
       }
@@ -588,7 +592,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         }
       }
       if (!chosen.matched) {
-        if (opts.strictSelection?.[key] === true) throw new Error(`指定 ${key}=${value} 不可用，可选：${values.join(", ")}`);
+        if (opts.strictSelection?.[key] === true || opts.reviewFallback) throw unavailableSelection(`指定 ${key}=${value} 不可用，可选：${values.join(", ")}`, profile.model, opts.reviewFallback);
         // Never kill the conversation over a model name: fall back to the agent default.
         emitSetup({ type: "status", text: `该 Agent 没有 ${value}，可选：${values.join(", ")}；用它的默认${key === "model" ? "模型" : "思考强度"}` });
         continue;

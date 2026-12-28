@@ -108,6 +108,8 @@ export type AgentRequest = {
   /** Selection to display with the backend that actually starts. */
   selection?: Execution;
   codeReview?: boolean;
+  /** Only automatic reviews with an eligible next candidate may skip a catalog wait. */
+  reviewFallback?: boolean;
   /**
    * What the run must start on instead of the backend's defaults. `effort: "near"` is a level that came with the
    * settings (a member's order, a role's shared backend) and nobody named: waited for like a named one, but a level
@@ -280,6 +282,13 @@ export function agentRunError(message: string, kind: AgentFailureKind, queued = 
   e.queued = queued;
   e.model = model;
   return e;
+}
+/** The selected model or level could not be used. Retrying the entire review with the same selection adds no evidence. */
+export function unavailableSelection(message: string, model?: string, fallback = false) {
+  return Object.assign(agentRunError(message, fallback ? "unavailable" : "other", false, model), { unavailableSelection: true });
+}
+export function selectionFailed(error: unknown) {
+  return isAgentRunError(error) && (error.kind === "catalog" || (error as { unavailableSelection?: boolean }).unavailableSelection === true);
 }
 export function isAgentRunError(e: unknown): e is Error & { kind: AgentFailureKind; queued?: boolean; model?: string } {
   return e instanceof Error && (e as { name?: string }).name === "AgentRunError";

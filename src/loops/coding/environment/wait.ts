@@ -5,6 +5,7 @@ import { addRunEvent, getRun, ResumeRunAt, runUser, setRunOutput, updateQueuedRu
 import { getAsk } from "../../../kernel/asks/asks.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
+import { reviewAddress } from "../review-decisions.ts";
 import { EnvironmentBlocked, type EnvironmentWait } from "./issues.ts";
 
 export function waitingForEnvironment(run: Run): EnvironmentWait | undefined {
@@ -28,6 +29,9 @@ export async function withEnvironmentWait<T>(ctx: RunContext, work: () => Promis
   } catch (error) {
     if (!(error instanceof EnvironmentBlocked) || signal.aborted) throw error;
     const { phase, issue, space } = error;
+    // A restricted task can require a sandbox yet lack general delegation controls. Fail closed as before.
+    if (issue.reason === "sandbox" && run.kind === "code" && (await reviewAddress(app, run)).decision.limited)
+      throw new HttpError(409, `这次受限交办没进沙箱，已经停止。${issue.message}`);
     if (issue.reason === "sdk" || issue.reason === "program") {
       const { missingSdk } = await import("./requests.ts");
       if (await missingSdk(app, run, space, issue)) issue.automatic = true;

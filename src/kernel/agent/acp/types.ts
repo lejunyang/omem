@@ -26,6 +26,7 @@ export type AcpOpenOptions = {
   /** Standing instructions, as the session's system prompt when the agent takes one. */
   system?: string;
   probe?: boolean;
+  reviewFallback?: boolean;
   strictSelection?: AgentRequest["strictSelection"];
   /** Max time to wait in the provider queue before failing with kind="queue". 0 = unlimited. */
   queueTimeoutMs?: number;

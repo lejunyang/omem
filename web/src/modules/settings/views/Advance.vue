@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { state, toast } from "../../../store";
-import EnvironmentSettings from "../../coding/components/EnvironmentSettings.vue";
+import EnvironmentSettings from "../../coding/components/environment/EnvironmentSettings.vue";
 import { useSettings } from "../lib/ctx";
 import ModuleSlot from "../../ModuleSlot.vue";
 import FlowSettings from "../../flows/components/FlowSettings.vue";

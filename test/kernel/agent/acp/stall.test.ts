@@ -207,6 +207,14 @@ describe("agent stalls and provider queue", () => {
         expect(status.some((t) => new RegExp(`指定的${what === "effort" ? "思考强度 high" : "模型 m2"} 这次不可用.*秒后重开会话再试`).test(t))).toBe(true);
         expect(status.some((t) => /不支持设置|用它的默认/.test(t))).toBe(false);
       }
+      // An automatic review with an eligible alternative switches before waiting on this short catalog.
+      const quick: AgentEvent[] = [];
+      const problem = await runAcp({ ...fake({ FAKE_TRAE: "1", FAKE_CUT: "effort", FAKE_CUT_UNTIL: String(Date.now() + 600_000) }, 8000), model: "m2", effort: "high" },
+        { ...named, codeReview: true, reviewFallback: true }, e => quick.push(e)).catch(e => e);
+      expect(problem).toMatchObject({ kind: "unavailable", unavailableSelection: true, model: "m2" });
+      expect(isRetryableAgentError(problem)).toBe(true);
+      expect(statusOf(quick).some(text => text.includes("秒后重开"))).toBe(false);
+      expect(statusOf(quick).some(text => text.includes("直接尝试已配置的候选"))).toBe(true);
       // Never whole again: a named run fails saying so. It is not moved to another backend for this (the owner named this one).
       const err = await runAcp({ ...fake({ FAKE_TRAE: "1", FAKE_CUT_UNTIL: String(Date.now() + 600_000) }, 8000), model: "m2", effort: "high" }, { ...named }, () => {}).catch((e) => e);
       expect(String((err as Error).message)).toMatch(/指定的思考强度 high 这次不可用：.*上次检测时有它，这次没有列出思考强度/);

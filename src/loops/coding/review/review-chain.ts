@@ -22,7 +22,7 @@ import type { Execution } from "../../../kernel/agent/execution.ts";
 import { thirdFixText, workRootOf, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, type RunContext, reviveReviewedRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
-import { replyOf } from "../../../kernel/agent/types.ts";
+import { replyOf, selectionFailed } from "../../../kernel/agent/types.ts";
 import { reviewInput, sameReviewHeads } from "./review-resume.ts";
 import { reviewSessions, sessionBrief, sessionExecution, sessionName, sessionTools, type ReviewSession } from "./sessions.ts";
 import { type Out, type RoundContext, chainOf, roundOf, reviewContext, splitChangePoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
@@ -86,7 +86,9 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     : `独立评审中：${plan.checks.map(label).join("、")}${apart}（${plan.reasons.join("；")}）` });
   // The requirement split into change points runs as a session of its own next to the checks, whatever
   // the checks are: left to the business check, a long submission would often come without it.
+  let splitUnavailable = false;
   const splitOnce = () => splitChangePoints(app, run.id, rc).then(() => true, (e) => {
+    splitUnavailable = selectionFailed(e);
     rc.event("status", { text: `需求拆分没有完成：${(e as Error).message}` });
     return false;
   });
@@ -172,13 +174,19 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   // A review is worth a second try (a stalled backend, a dropped connection, a check a session left out);
   // what fails again goes to the owner, who decides whether to try once more. The split gets its second try alongside.
   const unfinished = () => plan.checks.flatMap((name) => { const o = outcomes.get(name); return o instanceof Error ? [{ name, error: o.message }] : []; });
-  const retry = unfinished().map((f) => f.name);
-  if ((retry.length || !splitOk) && !rc.signal.aborted && !peer) {
-    const what = [...retry.map(label), ...(splitOk ? [] : ["需求拆分"])];
+  const unavailable = unfinished().filter(f => selectionFailed(outcomes.get(f.name))).map(f => f.name);
+  const retry = unfinished().flatMap(f => unavailable.includes(f.name) ? [] : [f.name]);
+  if (unavailable.length || splitUnavailable) {
+    const names = [...unavailable.map(label), ...(splitUnavailable ? ["需求拆分"] : [])];
+    rc.event("status", { text: `${names.join("、")}的模型或思考强度不可用，保留已完成的评审，不重复请求同一配置。` });
+  }
+  const retrySplit = !splitOk && !splitUnavailable;
+  if ((retry.length || retrySplit) && !rc.signal.aborted && !peer) {
+    const what = [...retry.map(label), ...(retrySplit ? ["需求拆分"] : [])];
     rc.event("status", { text: `${what.join("、")}没有完成，${REVIEW_RETRY_DELAY_MS / 1000} 秒后自动重试一次` });
     await new Promise((ok) => { const t = setTimeout(ok, REVIEW_RETRY_DELAY_MS); rc.signal.addEventListener("abort", () => { clearTimeout(t); ok(null); }, { once: true }); });
     if (rc.signal.aborted) throw new Error("CANCELLED");
-    await Promise.all([runChecks(retry, true), splitOk ? null : splitOnce()]);
+    await Promise.all([runChecks(retry, true), retrySplit ? splitOnce() : null]);
   }
   const failed = waived?.failed ?? unfinished();
   const must = failed.filter(f => required.includes(f.name)).map(f => f.name);

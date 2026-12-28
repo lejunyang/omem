@@ -10,6 +10,7 @@ import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { createRun, getRun, setRunOutput, __testHandlers } from "../../../../src/kernel/agent/run/runs.ts";
+import { unavailableSelection } from "../../../../src/kernel/agent/types.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import "../../../../src/kernel/agent/jobs.ts";
 import { acceptPeerSubmission, askConfirm, peerReviewTask, peerSubmitted, reviewRound, setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
@@ -48,7 +49,7 @@ async function setup(named = ["review-business"], checks = ["reviewer", "review-
   await setRunOutput(app, id, { reviewPlan: { checks, maxRounds: 3, reasons: [], metrics: {} } });
   const fail = new Set(["review-business"]);
   const called: string[] = [];
-  const behavior = { severe: false, textOnly: undefined as string | undefined, failLead: false, disconnect: false };
+  const behavior = { unavailable: false, severe: false, textOnly: undefined as string | undefined, failLead: false, disconnect: false };
   vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
     const code = await getRun(a, input.runId!);
     const target = String(code.input.codeRunId ?? code.id);
@@ -59,6 +60,7 @@ async function setup(named = ["review-business"], checks = ["reviewer", "review-
       await setRunOutput(a, target, { reviewLeadDraft: { round, verdict: "approve", summary: "已做的检查没有发现问题", rerun: [], changeRequest: "" } });
     } else {
       if (fail.has(input.role)) {
+        if (behavior.unavailable) throw unavailableSelection("指定模型不在目录中", "example");
         if (behavior.textOnly !== undefined) return { text: behavior.textOnly, stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
         throw new Error("连接失败");
       }
@@ -89,6 +91,15 @@ async function setup(named = ["review-business"], checks = ["reviewer", "review-
   };
   return { app, code, id, fail, behavior, called, start, output, pending, choose, resume };
 }
+
+it("明确不可用的模型不按断线重试，点名项仍需补审，完成项保留", async () => {
+  const { start, called, behavior, pending, output } = await setup();
+  behavior.unavailable = true;
+  expect(await start()).toMatchObject({ verdict: "awaiting-review" });
+  expect(called).toEqual(["reviewer", "review-business"]);
+  expect(await pending()).toHaveLength(1);
+  expect((await output()).reviewMissing).toMatchObject({ required: ["review-business"] });
+});
 
 it("点名的项失败，先保留已交的结果。恢复不重复发卡，补审后才汇总", async () => {
   const { app, id, start, pending, output, choose, resume, called, fail } = await setup();

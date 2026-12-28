@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { get, type Ask } from "../../../api";
-import AskCard from "../../asks/components/AskCard.vue";
-import SideSheet from "../../../ui/SideSheet.vue";
-import Skeleton from "../../../ui/Skeleton.vue";
+import { get, type Ask } from "../../../../api";
+import AskCard from "../../../asks/components/AskCard.vue";
+import SideSheet from "../../../../ui/SideSheet.vue";
+import Skeleton from "../../../../ui/Skeleton.vue";
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ close: []; answered: [] }>();

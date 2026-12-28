@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { ApiError, get, onServerEvent, onServerResync, post } from "../../../api";
-import { state, toast } from "../../../store";
-import { fmt } from "../../../lib/time";
-import UiSelect from "../../../ui/UiSelect.vue";
-import MonoLine from "../../../ui/MonoLine.vue";
-import Skeleton from "../../../ui/Skeleton.vue";
+import { ApiError, get, onServerEvent, onServerResync, post } from "../../../../api";
+import { state, toast } from "../../../../store";
+import { fmt } from "../../../../lib/time";
+import UiSelect from "../../../../ui/UiSelect.vue";
+import MonoLine from "../../../../ui/MonoLine.vue";
+import Skeleton from "../../../../ui/Skeleton.vue";
 import EnvironmentApproval from "./EnvironmentApproval.vue";
 
 type Tool = { need: { name: string }; source: "osdk" | "npm" | "plugin" | "path"; version: string };

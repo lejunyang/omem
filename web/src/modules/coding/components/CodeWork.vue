@@ -9,7 +9,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import AskAboutRun from "../../runs/components/AskAboutRun.vue";
 import ChangeView from "./ChangeView.vue";
 import CodeDiffList from "./CodeDiffList.vue";
-import CodeEnvironment from "./CodeEnvironment.vue";
+import CodeEnvironment from "./environment/CodeEnvironment.vue";
 import CodeCiLine from "./CodeCiLine.vue";
 import CodeLanding, { type ApplyTarget } from "./CodeLanding.vue";
 import CodeSteer from "./CodeSteer.vue";

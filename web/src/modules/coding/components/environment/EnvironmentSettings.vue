@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { del, get, onServerEvent, onServerResync } from "../../../api";
-import { confirmDialog } from "../../../lib/dialog";
-import { fmtTime, relTime, toast } from "../../../store";
-import Skeleton from "../../../ui/Skeleton.vue";
-import MonoLine from "../../../ui/MonoLine.vue";
-import SetCard from "../../settings/components/SetCard.vue";
+import { del, get, onServerEvent, onServerResync } from "../../../../api";
+import { confirmDialog } from "../../../../lib/dialog";
+import { fmtTime, relTime, toast } from "../../../../store";
+import Skeleton from "../../../../ui/Skeleton.vue";
+import MonoLine from "../../../../ui/MonoLine.vue";
+import SetCard from "../../../settings/components/SetCard.vue";
 import EnvironmentApproval from "./EnvironmentApproval.vue";
 
 type Wait = { id: string; title: string; space: string; person: string; message: string; since: string; retryAt?: string; ask?: string };
