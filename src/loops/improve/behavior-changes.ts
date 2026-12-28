@@ -9,8 +9,9 @@ import { notify, notifyRecurring } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { conversationUserMessages } from "../../kernel/identity/context-ownership.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
-import { canReadRun } from "../../kernel/identity/permissions.ts";
+import { hiddenSkills } from "../../context/skills/shared-reader.ts";
+import { cardRunAccount, runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
+import { can, canReadRun } from "../../kernel/identity/permissions.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { findRule, saveRule, deleteRule } from "../rules/store.ts";
 import { contextRevision, getContext, restoreContextRevision } from "../intake/listen.ts";
@@ -459,11 +460,30 @@ type Stored = { handler?: string; change?: Change; changeKey?: string; title?: s
  * paragraph of every file, already through `display()` (decoded, settings spread out, keys and MCP
  * sections left out). `undo`: which option takes it back (-1: none). Null for other asks.
  */
-export async function behaviorChangeView(app: App, askId: string) {
+export async function behaviorChangeView(app: App, askId: string, reader?: ToolContext) {
   const row = await one<{ question: string; options: string; context: string | null }>(app.db, "select question, options, context from asks where id=?", askId);
   const ctx = json<Stored>(row?.context ?? null, {});
   if (!row || ctx.handler !== BEHAVIOR_CHANGE || !ctx.change) return null;
   const { change } = ctx;
+  if (reader) {
+    const { userId, spaces } = reader, { target, runIds } = change;
+    if (!runIds.length) return null;
+    for (const id of runIds) {
+      const run = await cardRunAccount(app, id);
+      if (run?.userId !== userId || !await canReadRun(app, userId, id) || (spaces && run.spaceId && !spaces.includes(run.spaceId))) return null;
+    }
+    if (target.kind === "skill") {
+      if (!await can(app, userId, "agents.manage") || (await hiddenSkills(reader))?.has(target.id)) return null;
+      if (Object.keys(change.files).some(path => !path.startsWith(`_skills/${target.id}/`) || path.endsWith(BROWSER_STEPS_FILE))) return null;
+    } else if (target.kind === "rule") {
+      const rule = await findRule(app, target.id);
+      if (!rule || (rule.spaceId && spaces && !spaces.includes(rule.spaceId)) || !await can(app, userId, "rules.edit", rule.spaceId)) return null;
+    } else if (target.kind === "watch" || target.kind === "playbook") {
+      const watch = await getContext(app, target.id);
+      if (watch?.userId !== userId || !await can(app, userId, "listen.own") ||
+          (watch.spaceId && ((spaces && !spaces.includes(watch.spaceId)) || !await can(app, userId, "space.read", watch.spaceId)))) return null;
+    } else return null;
+  }
   // Cards sent before these fields were stored: the title and reason are in the question text.
   const title = ctx.title ?? row.question.split(/\n[ \t]*\n/)[0].trim();
   const reason = ctx.notes?.at(-1)?.reason ?? ctx.reason ?? /^原因：(.*)$/m.exec(row.question)?.[1]?.replace(/（合并 \d+ 次运行的改动）$/, "") ?? null;

@@ -8,6 +8,8 @@ import { renderMessages } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { run } from "../../../src/core/db.ts";
+import { saveRole } from "../../../src/kernel/identity/permissions.ts";
+import { profileProposalKind } from "../../../src/context/profiles/proposals/provider.ts";
 import { addIgnoreRule, listIgnoreRules } from "../../../src/kernel/asks/notify-lessons.ts";
 import { createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { newId, now } from "../../../src/core/util.ts";
@@ -102,7 +104,7 @@ describe("进化: one list of what changed how the assistant works", () => {
   /** A conversation the owner opened from one entry (POST /api/ask `evolution`), and a run of it. */
   const followUp = async (entry: string) => {
     const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
-    await addMessage(app, thread.id, "user", "把第二步改掉", null, { evolution: { id: entry, ...await reviseTopic(app, entry) } });
+    await addMessage(app, thread.id, "user", "把第二步改掉", null, { evolution: { id: entry, ...await reviseTopic(app, entry, "owner") } });
     return { thread, ctx: () => ctxFor("ask", { conversationId: thread.id }) };
   };
 
@@ -145,7 +147,46 @@ describe("进化: one list of what changed how the assistant works", () => {
     // What the assistant has no tool for is not offered.
     const rule = await addIgnoreRule(app, "owner", "构建成功的例行通知不用提醒", "构建成功");
     expect((await listEvolution(app)).entries.find((e) => e.id === `notify-rule:${rule.id}`)).toMatchObject({ revise: false });
-    await expect(() => reviseTopic(app, `notify-rule:${rule.id}`)).rejects.toThrow("不能接着改");
+    await expect(() => reviseTopic(app, `notify-rule:${rule.id}`, "owner")).rejects.toThrow("不能接着改");
+  });
+
+  it("成员只改获准草稿，提议版本变化后旧对话不能覆盖，采纳仍需人确认", async () => {
+    const userId = "writer", spaceId = personalSpaceId(userId);
+    const permissions = ["agents.manage", "profiles.changes.view", "profiles.proposals.edit"];
+    const role = { id: "profile-writer", scope: "global" as const, name: "档案编辑" };
+    await saveRole(app, { ...role, permissions });
+    await createUser(app, { id: userId, name: "小林", role: role.id });
+    const thread = await createThread(app, { userId, spaceId, channel: "web" });
+    const ask = await createRun(app, { kind: "ask", title: "改档案", userId, spaceId, input: { conversationId: thread.id } });
+    const ctx: ToolContext = { app, userId, runId: ask.id, spaceId, spaces: [spaceId], actor: "agent", tools: null };
+    const draft = { target: "reviewer", kind: "prompt" as const, title: "调整顺序", reason: "读起来更方便" };
+    const other = await createProposal(app, { ...draft, content: { prompt: "原稿" }, runId: null });
+    const id = await createProposal(app, { ...draft, content: { prompt: "自己提出的版本" }, runId: ask.id });
+    expect(id).not.toBe(other);
+    const read = (id: string) => callTool(ctx, "read_change", { id: "proposal:" + id });
+    expect((await read(id)).text).toContain("自己提出的版本");
+    expect((await read(other)).isError).toBe(true);
+    await expect(reviseTopic(app, "proposal:" + other, userId)).rejects.toMatchObject({ status: 404 });
+    await saveRole(app, { ...role, permissions: [...permissions, "profiles.proposals.decide"] });
+    expect((await read(other)).text).toContain("原稿");
+    const entry = "proposal:" + other;
+    const revise = () => callTool(ctx, "revise_proposal", { id: other, prompt: "修改后的正文" });
+    expect((await revise()).isError).toBe(true);
+    const topic = await reviseTopic(app, entry, userId);
+    await addMessage(app, thread.id, "user", "先写问题", null, { userId, evolution: { id: entry, ...topic } });
+    const caller = { userId, runId: null };
+    const before = await profileProposalKind.read(app, other, caller);
+    const reply = await revise();
+    expect(reply.isError, reply.text).toBe(false);
+    expect(reply.text).toContain("确认后生效");
+    const revised = await profileProposalKind.read(app, other, caller);
+    expect(revised.proposal.state).toBe("pending");
+    expect(revised.proposal.version).not.toBe(before.proposal.version);
+    expect(revised.diff).toMatchObject([{ after: "修改后的正文" }]);
+    expect((await revise()).isError).toBe(true);
+    await saveRole(app, { ...role, permissions });
+    expect((await read(other)).isError).toBe(true);
+    await expect(profileProposalKind.adopt!(app, revised.proposal, caller)).rejects.toMatchObject({ status: 404 });
   });
 
   it("接着改 on a waiting proposal: the version asked for takes effect as a change, and the proposal gives way to it", async () => {

@@ -1,6 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { profileChanges, profileChangeKind as kindId, type ProfileChangeRow as Row } from "./list.ts";
-import { HttpError } from "../../../core/util.ts";
+import { run, withinTx } from "../../../core/db.ts";
+import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { HttpError, now } from "../../../core/util.ts";
 import type { Proposal, ProposalCaller, ProposalDiff, ProposalKind, ProposalQuery } from "../../../kernel/proposals/types.ts";
 import { decidedByCapability, decidesProfileChanges, decidesProfileKind, profileDecision } from "./deciders.ts";
 import { decodeProposalCursor, encodeProposalCursor, ProposalConflictError } from "../../../kernel/proposals/repository.ts";
@@ -82,6 +84,24 @@ async function validate(app: App, entry: Proposal, caller: ProposalCaller) {
   if (current.version !== entry.version) throw new ProposalConflictError(entry.ref);
   if (current.state !== "pending") throw new HttpError(409, "这条建议已经处理过");
   if (!await decidesProfileKind(app, caller.userId, (current.change as { kind: string }).kind)) throw new HttpError(403, "你不能决定档案提议");
+}
+
+/** The edited draft keeps its source and deciders. A confirmation of the previous version is no longer valid. */
+export async function reviseProfileDraft(app: App, id: string, caller: ProposalCaller, version: string, content: unknown, reason?: string) {
+  return withinTx(app.db, async () => {
+    await requirePerm(app, caller.userId, "agents.manage");
+    await requirePerm(app, caller.userId, "profiles.proposals.edit");
+    const row = await readRow(app, id, caller);
+    if (row.kind !== "prompt" && row.kind !== "settings") throw new HttpError(403, "只能修改提示词或设置提议");
+    if (row.status !== "pending" || proposal(row, caller).version !== version) throw new HttpError(409, "提议有变化，请重新打开");
+    const body = JSON.stringify(proposalContent[row.kind].strict().parse(content));
+    const changed = await run(app.db,
+      "update profile_proposals set body=?, reason=?, created_at=?, expiry_notice_at=null where id=? and status='pending' and created_at=? and body=?",
+      body, reason?.trim() || row.reason, now(), id, row.created_at, row.body);
+    if (!changed.changes) throw new HttpError(409, "提议有变化，请重新打开");
+    await audit(app, caller.userId, "profile.proposal.revise", id, { runId: caller.runId, version, target: row.target });
+    return { target: row.target, pending: true };
+  });
 }
 
 /** Export only. The assembly registers this provider after the generic decision path is ready. */

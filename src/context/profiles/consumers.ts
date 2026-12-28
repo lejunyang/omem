@@ -29,12 +29,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
     reads: [{ kind: "agents", required: true }],
     writes: [{ kind: "agents", required: true }],
   },
-  // profile-jobs.ts nightlyProfileReviews：按档案读取状态、排复盘；技能晋升在 skills.promote。
+  // 定时检查档案状态、安排复盘。获准的编辑人可以修改待采纳的档案提议。
   {
     id: "profiles.maintenance",
     roles: [],
     runs: [],
     reads: [{ kind: "agents", required: false }],
-    writes: [],
+    writes: [{ kind: "agents", required: false }],
+    files: ["proposals/provider.ts"],
   },
 ];

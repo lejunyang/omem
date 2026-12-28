@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
+import { seqFind } from "../../../core/seq.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
@@ -62,11 +64,16 @@ export async function createProposal(app: App, input: { target: string; kind: Pr
     if (!said.ok) throw new HttpError(409, `${said.why}：同样的改动不再提，内容变了才可以再提`);
   }
   // Names and titles need not be unique. A new offer only replaces the same person's earlier version.
-  const pending = await all<{ id: string; body: string }>(app.db, "select id,body from profile_proposals where target=? and kind=? and title=? and status='pending'", input.target, input.kind, input.title);
+  const writer = async (body: string, runId: string | null) => {
+    const from = input.kind === "skill" && JSON.parse(body).from;
+    return typeof from === "string" ? from : runUser(app, runId);
+  };
+  const author = await writer(JSON.stringify(content), input.runId);
+  const pending = await all<{ id: string; body: string; run_id: string | null }>(app.db, "select id,body,run_id from profile_proposals where target=? and kind=? and title=? and status='pending'", input.target, input.kind, input.title);
   const same = share ? pending.find(p => {
     const prior = proposalContent.share.safeParse(JSON.parse(p.body));
     return prior.success && prior.data.from === share.from && prior.data.source === share.source && prior.data.to === share.to && prior.data.name === share.name;
-  }) : pending[0];
+  }) : await seqFind(pending, async p => await writer(p.body, p.run_id) === author);
   const id = same?.id ?? newId("pp");
   await run(
     app.db,

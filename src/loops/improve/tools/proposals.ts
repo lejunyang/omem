@@ -1,9 +1,8 @@
 import { def } from "../../../kernel/tools/registry.ts";
 import { z } from "zod";
 import { changeWords } from "../behavior-changes.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError } from "../../../core/util.ts";
-import { canReadProfileDetails } from "../../../context/profiles/proposals/store.ts";
-import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { checkSharedSkillChanges } from "../../../context/skills/shared-reader.ts";
 
 export function registerProfileChangeTools() {
@@ -24,6 +23,7 @@ export function registerProfileChangeTools() {
       settings: z.object({ add_tools: z.array(z.string()).optional(), remove_tools: z.array(z.string()).optional(), add_skills: z.array(z.string()).optional(), remove_skills: z.array(z.string()).optional() }).optional().describe("kind=settings"),
     }),
     handler: async (ctx, a) => {
+      if (await runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只能在自己的运行里提议");
       const { createProposal } = await import("../../../context/profiles/proposals/store.ts");
       const { applyReviewSkill } = await import("../proposals/learning.ts");
       const content = a.kind === "prompt" ? { prompt: a.prompt } : a.kind === "skill" ? a.skill : a.settings;
@@ -41,19 +41,18 @@ export function registerProfileChangeTools() {
   });
 
   def({
-    name: "read_change",
+    name: "read_change", readsOwnerData: true,
     write: false,
-    description: "读一条进化记录的全部内容：助手对技能、档案、规则、关注的一次改动（改动前后各段），或复盘提的一条提议（提议的全文、和现在在用的差在哪），以及它接着哪条改的、之后又被接着改过几次。本人在进化页点“接着改”时，他的消息后面附着记录编号。",
+    description: "读授权范围内的一条进化记录：助手对技能、档案、规则、关注的一次改动（改动前后各段），或复盘提的一条提议（提议的全文、和现在在用的差在哪），以及它接着哪条改的、之后又被接着改过几次。本人在进化页点“接着改”时，他的消息后面附着记录编号。",
     schema: z.object({ id: z.string().describe("记录编号，如 change:… 或 proposal:…（本人消息后面的说明里给出）") }),
     handler: async (ctx, a) => {
-      if (!readersFor(ctx).every(canReadProfileDetails)) throw new HttpError(403, "进化记录只有本人的运行可以读");
-      return (await import("../evolution.ts")).readChange(ctx.app, a.id);
+      return (await import("../evolution.ts")).readChangeFor(ctx, a.id);
     },
   });
 
   def({
-    name: "revise_proposal",
-    description: "本人对一条还在等他定的档案提议（提示词或设置）点了“接着改”，并说了要改成什么样：把改好的版本直接用上。只能在那次对话里用。改动照常告诉本人、7 天内可撤回，原提议标成已有新版本。技能的提议不用它：用 save_skill 保存改好的全文。",
+    name: "revise_proposal", readsOwnerData: true,
+    description: "在对待定档案提议点“接着改”打开的对话里修改提示词或设置。成员保存草稿，由有决定权的人确认后生效。本机账号本人明确要求时直接用上，7 天内可撤回。技能的提议不用它：用 save_skill 保存改好的全文。",
     write: true,
     schema: z.object({
       ...changeWords,
@@ -67,6 +66,7 @@ export function registerProfileChangeTools() {
     handler: async (ctx, a) => {
       const { id, ...input } = a;
       const r = await (await import("../evolution.ts")).reviseProposal(ctx, id.replace(/^proposal:/, ""), input);
+      if (r.pending) return `已修改档案「${r.target}」的提议，等有决定权的人确认后生效。`;
       return `已按本人说的改好并用上（${r.target}）。这次改动已经记进进化页、告诉了本人，7 天内可以撤回；原提议标成已有新版本。`;
     },
   });

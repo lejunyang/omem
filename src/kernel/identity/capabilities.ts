@@ -64,6 +64,8 @@ const coreDefinitions = {
   "code.review.view": ["space", "看评审", "看评审提的问题和代码差异。"],
   "conversations.view": ["global", "看自己的对话", "看自己和助手的对话记录，看不到别人的。"],
   "agents.view": ["global", "看技能与助手档案", "看已发布的技能、Agent 档案和可选的 AI 后端。改要用“管理助手”。"],
+  "profiles.changes.view": ["global", "查看授权范围内的助手改动", "看自己有权读的改动和提议。涉及别人的档案提议还需要决定权。", { explicitOnly: true }],
+  "profiles.proposals.edit": ["global", "修改待定档案提议", "从指定提议打开对话，修改提示词或设置草稿。还需管理助手，生效仍要有人确认。", { explicitOnly: true }],
   "profiles.proposals.decide": ["global", "决定档案改动提议", "复盘提出改 Agent 档案的提示词或设置时收到通知，看改动前后，决定采不采纳。看不到档案的其他正文和学习历史；只有主人能给。", { explicitOnly: true }],
   "ask.send": ["global", "提问", "在自己的对话里向助手提问。"],
   "notifications.view": ["global", "看自己的通知", "看发给自己的通知。"],

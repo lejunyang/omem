@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
-import { runAudience } from "../../../kernel/identity/permissions.ts";
+import { can, runAudience } from "../../../kernel/identity/permissions.ts";
 import { runPredicate, type RunAudience } from "../../../kernel/identity/run-scope.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { CAPABILITY_KINDS, decidesProfileChanges } from "./deciders.ts";
@@ -56,8 +56,10 @@ export async function profileChanges(app: App, reader: { userId: string; audienc
     where.push(source.sql, "p.kind <> 'share'");
     params.push(...source.params);
   } else {
-    const own = `(${source.sql} and p.kind = 'skill' and json_extract(p.body,'$.from') = ?)`;
-    params.push(...source.params, userId);
+    const drafts = await can(app, userId, "profiles.changes.view") || await can(app, userId, "profiles.proposals.edit");
+    const authored = drafts ? ` or (p.kind in ('prompt','settings') and r.user_id=? and coalesce(r.beneficiary_id,r.user_id)=r.user_id and coalesce(r.identity_id,r.user_id)=r.user_id)` : "";
+    const own = `(${source.sql} and ((p.kind = 'skill' and json_extract(p.body,'$.from') = ?)${authored}))`;
+    params.push(...source.params, userId, ...(drafts ? [userId] : []));
     if (await decidesProfileChanges(app, userId)) {
       const routed = await routedProposalSource(app);
       where.push(`(${own} or (p.kind in (${CAPABILITY_KINDS.map(() => "?").join(",")}) and (p.status = 'pending' or p.resolved_by = ?) and (${source.sql} or ${routed.sql})))`);

@@ -2525,7 +2525,7 @@ let evolutionCompare = "";
   {
     const { reviseTopic } = await import("../src/loops/improve/evolution.ts");
     const talk = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web", title: "接着改周报的写法" });
-    await addMessage(app, talk.id, "user", "接着改技能「weekly-report」（3 天前对话里的助手改的那次）：\n\n结论控制在三句以内，最后加一段下周计划。", null, { evolution: { id: `change:${first}`, ...await reviseTopic(app, `change:${first}`) } });
+    await addMessage(app, talk.id, "user", "接着改技能「weekly-report」（3 天前对话里的助手改的那次）：\n\n结论控制在三句以内，最后加一段下周计划。", null, { evolution: { id: `change:${first}`, ...await reviseTopic(app, `change:${first}`, talk.userId) } });
     const follow = await actor("ask", "和助手的对话", { conversationId: talk.id });
     const prior = await beforeBehavior(follow, skill);
     await saveSkill(app, { name: "weekly-report", description: "写周报", body: "先写结论，最多三句，再按事项列进展和卡点。\n\n最后列下周计划，最多三条。" }, "agent");

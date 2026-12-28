@@ -14,10 +14,16 @@ import { conversationOfRun } from "../../kernel/asks/asks.ts";
 
 /** The entry a run's conversation was opened to keep changing; null for every other run. */
 export async function followOfRun(app: App, runId: string | null): Promise<string | null> {
+  return (await followTopic(app, runId))?.id ?? null;
+}
+
+export async function followTopic(app: App, runId: string | null) {
   const conversation = await conversationOfRun(app, runId);
   if (!conversation) return null;
-  return (await one<{ id: string }>(app.db, `select json_extract(meta,'$.evolution.id') id from messages
-    where conversation_id=? and role='user' and json_extract(meta,'$.evolution.id') is not null order by created_at desc, id desc limit 1`, conversation))?.id ?? null;
+  const row = await one<{ meta: string }>(app.db, `select meta from messages
+    where conversation_id=? and role='user' and json_extract(meta,'$.evolution.id') is not null order by created_at desc, id desc limit 1`, conversation);
+  const topic = json<{ evolution?: { id: string; version?: string } }>(row?.meta, {}).evolution;
+  return topic && { ...topic, conversation };
 }
 
 const parts = (entry: string) => { const at = entry.indexOf(":"); return { source: entry.slice(0, at), raw: entry.slice(at + 1) }; };

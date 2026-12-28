@@ -6,7 +6,9 @@ import { listIgnoreRules, deleteIgnoreRule } from "../../kernel/asks/notify-less
 import { userName } from "../../core/users.ts";
 import { hostAccount, requireHostAccount } from "../../kernel/identity/space-jobs.ts";
 import { canReadReplay } from "./replay/views.ts";
-import { canReadRun, runAudience } from "../../kernel/identity/permissions.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
+import { profileProposalKind, reviseProfileDraft } from "../../context/profiles/proposals/provider.ts";
+import { canReadRun, requirePerm, runAudience } from "../../kernel/identity/permissions.ts";
 import { runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
 import { visibleRuns, type RunAudience } from "../../kernel/identity/run-scope.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
@@ -14,10 +16,10 @@ import { answerAsk } from "../../kernel/asks/asks.ts";
 import { beforeBehavior, behaviorChangeView, noteBehavior, ORIGINS, originOf, recentChanges, targetLink, textComparison } from "./behavior-changes.ts";
 import { isBuiltinRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { saveLesson } from "../coding/code-lessons.ts";
-import { followLinks, followOfRun } from "./evolution-follow.ts";
+import { followLinks, followTopic } from "./evolution-follow.ts";
 import { applyProposal, applyProposalContent, rejectProposal } from "../../context/profiles/proposals/apply.ts";
 import { PROPOSAL_DAYS } from "./proposals/expiry.ts";
-import { shareWhere, type ProposalKind, type SkillShare } from "../../context/profiles/proposals/store.ts";
+import { canReadProfileDetails, shareWhere, type ProposalKind, type SkillShare } from "../../context/profiles/proposals/store.ts";
 import { canReviewShare } from "../../context/skills/share/review.ts";
 import { loadRole } from "../../kernel/agent/run/runner.ts";
 import { KIND_LABEL } from "../../kernel/agent/run/run-scope.ts";
@@ -380,7 +382,17 @@ export async function reviseNote(app: App, id: string) {
   ].join("\n");
 }
 /** What the message that opens such a conversation keeps (`meta.evolution`, beside the entry's id): the note for the assistant, and a few words for the person reading the conversation later. */
-export async function reviseTopic(app: App, id: string) {
+export async function reviseTopic(app: App, id: string, userId: string) {
+  await requirePerm(app, userId, "profiles.proposals.edit");
+  await requirePerm(app, userId, "agents.manage");
+  if (!canReadProfileDetails(userId)) {
+    if (!id.startsWith("proposal:")) throw new HttpError(403, "只能接着改获准的档案提议");
+    const { proposal } = await profileProposalKind.read(app, id.slice(9), { userId, runId: null });
+    const { target, kind } = proposal.change as { target: string; kind: string };
+    if (!["prompt", "settings"].includes(kind) || proposal.state !== "pending") throw new HttpError(409, "只能修改待定的提示词或设置提议");
+    return { version: proposal.version, label: `档案「${target}」`,
+      note: `提问人要修改档案「${target}」的待定提议。用 read_change("${id}") 了解改动，按这次要求用 revise_proposal 保存草稿，确认采纳后才生效。` };
+  }
   const { entry } = await entryOf(app, id);
   return { note: await reviseNote(app, id), label: `${entry.object.label}「${entry.object.name}」` };
 }
@@ -398,6 +410,20 @@ function blockText(blocks: { kind: "same" | "del" | "add"; text: string }[]) {
   flush();
   return out.join("\n\n");
 }
+/** Use the same projection as the proposal detail. Never follow links into someone else's learning history. */
+export async function readChangeFor(ctx: ToolContext, id: string) {
+  const { app, userId, runId } = ctx;
+  await requirePerm(app, userId, "profiles.changes.view");
+  if (canReadProfileDetails(userId)) return readChange(app, id);
+  if (id.startsWith("proposal:")) {
+    const { proposal, diff } = await profileProposalKind.read(app, id.slice(9), { userId, runId });
+    return truncate(JSON.stringify({ title: proposal.title, state: proposal.state, change: proposal.change, diff }), 24_000);
+  }
+  const view = id.startsWith("change:") && await behaviorChangeView(app, id.slice(7), ctx);
+  if (!view) throw new HttpError(404, "没有这条改动记录");
+  return truncate([view.title, ...view.files.map(f => `## ${f.name}\n${blockText(f.blocks)}`)].join("\n\n"), 24_000);
+}
+
 /** One entry in full, as text for the assistant (the `read_change` tool): what it is and its state, then what changed paragraph by paragraph, or the proposed text against what is in use. */
 export async function readChange(app: App, id: string) {
   const d = await evolutionDetail(app, id), e = d.entry;
@@ -430,17 +456,25 @@ export type ReviseInput = { change_effect?: string; change_reason?: string; owne
  * nothing else may put a waiting proposal into use but the owner's 采纳.
  */
 export async function reviseProposal(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow" | "userId">, id: string, input: ReviseInput) {
-  const { app } = ctx;
-  const { userId } = await hostAccount(app);
-  if (!ctx.runId || (ctx.userId && ctx.userId !== userId) || await runUser(app, ctx.runId) !== userId
-    || (await runSubjects(app, ctx.runId)).beneficiaryId !== userId || !await canReadRun(app, userId, ctx.runId)
-    || await followOfRun(app, ctx.runId) !== `proposal:${id}`) throw new HttpError(403, "只能在本人从进化页对这条提议点“接着改”打开的对话里用");
+  const { app, userId, runId } = ctx;
+  await requirePerm(app, userId, "profiles.proposals.edit");
+  await requirePerm(app, userId, "agents.manage");
+  const follow = await followTopic(app, runId);
+  const subjects = runId && await runSubjects(app, runId);
+  if (!runId || !subjects || ctx.actor !== "agent" || ctx.shadow || await runUser(app, runId) !== userId ||
+      subjects.beneficiaryId !== userId || subjects.identityId !== userId || !await canReadRun(app, userId, runId) ||
+      follow?.id !== `proposal:${id}` || (await findThread(app, follow.conversation))?.userId !== userId)
+    throw new HttpError(403, "只能在对这条提议点“接着改”打开的本人对话里用");
+  const { change_effect, change_reason, owner_request, prompt, ...settings } = input;
+  if (!canReadProfileDetails(userId)) {
+    if (!follow.version) throw new HttpError(409, "请重新打开待定提议");
+    return reviseProfileDraft(app, id, { userId, runId }, follow.version, prompt === undefined ? settings : { prompt }, change_reason);
+  }
   const p = await one<{ target: string; kind: ProposalKind; status: string; run_id: string | null }>(app.db, "select target, kind, status, run_id from profile_proposals where id = ?", id);
   if (!p || (p.run_id && !await canReadRun(app, userId, p.run_id))) throw new HttpError(404, "没有这条提议");
   if (p.kind === "share") throw new HttpError(403, "个人技能提议只能由提议人修改");
   if (p.status !== "pending") throw new HttpError(409, "这条提议已经处理过");
   if (p.kind === "skill") throw new HttpError(400, "技能的提议不用这个工具：用 save_skill 保存改好的全文，原提议会自动标成已有新版本");
-  const { change_effect, change_reason, owner_request, prompt, ...settings } = input;
   if (p.kind === "prompt" && !prompt) throw new HttpError(400, "这是一条提示词的提议：prompt 填改好的提示词全文");
   const target = { kind: isBuiltinRole(p.target) ? "role" : "agent", id: p.target } as const;
   const before = await beforeBehavior(ctx, target);
@@ -449,5 +483,5 @@ export async function reviseProposal(ctx: Pick<ToolContext, "app" | "runId" | "a
   // Recorded as a change that continues the proposal, which closes it (behavior-changes.ts noteBehavior).
   const askId = await noteBehavior(ctx, target, p.target, before, { change_effect, change_reason, owner_request });
   if (!askId) throw new HttpError(409, "改完和现在在用的一样，没有变化；提议还在等本人定");
-  return { askId, target: p.target };
+  return { askId, target: p.target, pending: false };
 }

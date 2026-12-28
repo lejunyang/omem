@@ -39,10 +39,9 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
     const text = b.text.trim() || attachments.map((a) => `[${a.label}]`).join(" ");
     if (!text) throw new HttpError(400, "消息是空的");
     // 接着改 (进化页): the entry rides with the message, with a few lines about it for the assistant (agents/evolution.ts reviseNote).
-    if (b.evolution && userId !== OWNER) throw new HttpError(403, "进化记录只有本人可以接着改");
-    const evolution = b.evolution ? { id: b.evolution, ...await (await import("../../loops/improve/evolution.ts")).reviseTopic(app, b.evolution) } : null;
+    const evolution = b.evolution ? { id: b.evolution, ...await (await import("../../loops/improve/evolution.ts")).reviseTopic(app, b.evolution, userId) } : null;
     const meta = { ...(attachments.length ? { attachments } : {}), ...(evolution ? { evolution } : {}) };
-    if (b.editor && b.conversationId) {
+    if ((b.editor || evolution) && b.conversationId) {
       const { getThread } = await import("../../kernel/agent/session/threads.ts");
       const thread = await getThread(app, b.conversationId);
       if (thread.channel !== "web" || thread.userId !== userId || thread.spaceId !== (b.space ?? personalSpaceId(userId)))

@@ -7,6 +7,7 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
   propose_ai_policy: "settings.ai.edit",
+  read_change: "profiles.changes.view", revise_proposal: "profiles.proposals.edit",
   propose_directions: "items.edit", trial_report: "items.edit", study_push: "items.edit",
   record_finding: "studies.findings.edit", revise_study_finding: "studies.findings.edit",
   queue_study_fixes: "studies.findings.edit", close_direction: "studies.directions.edit",
@@ -169,6 +170,8 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     }
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
+    if (name === "revise_proposal" && !await can(app, userId, "agents.manage"))
+      return { deniedCapability: "agents.manage", reason: "修改档案提议还需管理助手" };
     if (name === "save_skill") return access.source("skills.own") || await can(app, userId, "agents.manage") ? allowedScope : await denied();
     // Research may reference materials in other readable spaces. Check the item grant in
     // the handler without filtering away the separately authorized repository and evidence.
