@@ -54,8 +54,8 @@ it("counts media calls and model probes by configured provider, including quota 
     .mockResolvedValueOnce(new Response("文字"))
     .mockResolvedValueOnce(Response.json({ usage: { input_tokens: 4, output_tokens: 1 } }));
   try {
-    await expect(generateImage(app, { prompt: "项目 A", signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" });
-    await expect(generateImage(app, { prompt: "项目 A" })).rejects.toThrow("403");
+    await expect(generateImage(app, "owner", { prompt: "项目 A", signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" });
+    await expect(generateImage(app, "owner", { prompt: "项目 A" })).rejects.toThrow("403");
     await clearOutOfQuota(app, `key:${provider.id}`);
     expect(await transcribe(app, Buffer.from("audio"), "audio/webm")).toBe("文字");
     await tryBackendModel({ baseUrl: "https://example.org", model: "demo" }, "key", fetch, provider.kind, { app, provider });

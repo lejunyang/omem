@@ -6,6 +6,7 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
+  generate_image: "media.images.generate",
   propose_ai_policy: "settings.ai.edit", propose_probe: "rules.probes.suggest",
   read_change: "profiles.changes.view", revise_proposal: "profiles.proposals.edit",
   propose_directions: "items.edit", trial_report: "items.edit", study_push: "items.edit",

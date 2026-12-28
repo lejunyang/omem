@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { boot } from "../../../src/main.ts";
-import { stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { callTool } from "../../../src/agents/tools.ts";
+import { createUser } from "../../../src/core/users.ts";
+import { storedFileReadable } from "../../../src/kernel/identity/stored-files.ts";
+import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { createRun, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { readyHome, rested } from "../../helpers.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { generateImage, setImageFetchForTests } from "../../../src/kernel/base/media/images.ts";
@@ -39,11 +43,11 @@ function fake(answer: (c: Call) => unknown, setter: (f: typeof fetch) => void) {
 describe("image generation", () => {
   it("draws with the Images API and keeps the picture as a stored file", async () => {
     const app = await appWithOpenAI();
-    await expect(generateImage(app, { prompt: "流程图" })).rejects.toThrow(/图片生成模型不可用/);
+    await expect(generateImage(app, "owner", { prompt: "流程图" })).rejects.toThrow(/图片生成模型不可用/);
     app.config.ai.image = { provider: "o", model: "", size: "1536x1024", quality: "" };
     const png = Buffer.from("fake-png-bytes");
     const calls = fake(() => ({ data: [{ b64_json: png.toString("base64"), revised_prompt: "a flow chart" }] }), setImageFetchForTests);
-    const img = await generateImage(app, { prompt: "退款流程示意图", quality: "low" });
+    const img = await generateImage(app, "owner", { prompt: "退款流程示意图", quality: "low" });
     expect(calls[0].url).toBe("https://api.openai.com/v1/images/generations");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ model: "gpt-image-2.6-flare", prompt: "退款流程示意图", n: 1, size: "1536x1024", quality: "low", output_format: "png" });
     expect(img).toMatchObject({ url: `/api/files/${img.name}`, revisedPrompt: "a flow chart", model: "gpt-image-2.6-flare" });
@@ -53,6 +57,32 @@ describe("image generation", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await r.arrayBuffer())).toEqual(png);
+
+    const userId = "artist", spaceId = "personal-artist";
+    await createUser(app, { id: userId, name: "小林" });
+    await createUser(app, { id: "reader", name: "小王" });
+    const job = await createRun(app, { userId, spaceId, kind: "ask", title: "示意图", taken: true });
+    const ctx = { app, actor: "agent" as const, runId: job.id, userId, spaceId, spaces: [spaceId], tools: null };
+    app.config.approvals.waitSeconds = 0;
+    const draw = () => callTool(ctx, "generate_image", { prompt: "画一扇窗" });
+    expect((await draw()).isError).toBe(true);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?, 'media.images.generate', 'global','','allow',?, 'owner')", userId, new Date().toISOString());
+    const pending = async () => (await listAsks(app, { status: "pending", runId: job.id }))[0];
+    const reply = await draw();
+    expect(reply.isError, reply.text).toBe(false);
+    const ask = await pending();
+    expect(ask.userId).toBe("owner");
+    expect(calls).toHaveLength(1);
+    app.config.ai.image.size = "1024x1024";
+    expect((await answerAsk(app, ask.id, { by: "owner", approved: true })).result).toContain("有变化");
+    expect(calls).toHaveLength(1);
+    await draw();
+    const answer = await answerAsk(app, (await pending()).id, { by: "owner", approved: true });
+    expect(answer.result).toContain(img.url);
+    expect(answer.result).not.toContain(app.filesDir);
+    expect(calls).toHaveLength(2);
+    expect(await storedFileReadable(app, userId, img.name)).toBe(true);
+    expect(await storedFileReadable(app, "reader", img.name)).toBe(false);
   });
 
   it("offers the image skill only once an image model is configured", async () => {

@@ -377,8 +377,8 @@ describe("make_qr", () => {
     const { TOOL_GROUPS, expandTools } = await import("../../../src/agents/tool-help.ts");
     expect(TOOL_GROUPS.find((g) => g.tools.includes("make_qr"))?.id).toBe("media");
     expect(toolCapability("make_qr")).toBe("ask.send");
-    // generate_image in the same group stays the owner's (it costs money).
-    expect(toolCapability("generate_image")).toBe("owner");
+    // Using a billed model has its own grant.
+    expect(toolCapability("generate_image")).toBe("media.images.generate");
     expect(expandTools(["group:media"])).toContain("make_qr");
     // A member's run keeps make_qr and loses generate_image.
     const { trimTools } = await import("../../../src/kernel/identity/tools.ts");

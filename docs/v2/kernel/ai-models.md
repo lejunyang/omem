@@ -390,6 +390,8 @@ omem decision replay --scene triage --model decision-key:jev-latest --days 30 --
 
 OpenAI Images API（`POST /v1/images/generations`，返回 `data[0].b64_json`）。默认 `gpt-image-2.6-flare`（快，2026-11-04 发布），要精细用 `gpt-image-2.6-sunburst`；可设默认尺寸和质量。
 
+成员使用图片模型需要 `media.images.generate`。每次生成一张，计费账号持有人批准后才向模型发送描述。提供商、地址、模型或默认生成参数变化后要重新申请。文件按申请人登记，沿用附件和运行的读取权限。
+
 可用后才有工具 `generate_image`（分组 `media`，主助手的 `tools` 里有 `group:media`；Agent 档案要用就加这个分组），以及内置技能 `image-generation`（`requires: [ai:image]`）：没配好时运行里没有这个工具（`runner.ts`），技能也不列给 Agent（`skillUsable`）。图片按内容哈希存进 `files/`，和其他附件一样由 `/api/files/<名字>.png` 提供；工具返回本机路径（给 `lark_send_file`）和网页地址（写进 Wiki 或回答的 Markdown）。每次生成记一条运行事件 `image`。
 
 ### 技能的 `requires`

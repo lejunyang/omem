@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { saveAttachment } from "../../agent/run/attachments.ts";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { baseOf, categoryStatus, keyOf } from "../../agent/ai/ai-keys.ts";
@@ -23,11 +23,18 @@ export async function imageReady(app: App) {
   return (await categoryStatus(app.config, "image", app.home)).ready;
 }
 
-export async function generateImage(app: App, o: { prompt: string; size?: string; quality?: string; background?: string; signal?: AbortSignal }): Promise<GeneratedImage> {
+export async function imageTarget(app: App) {
   const st = await categoryStatus(app.config, "image", app.home);
   if (!st.ready) throw new HttpError(409, `图片生成模型不可用：${st.detail}（设置 → 后端与模型 → 图片生成）`);
   const p = app.config.ai.providers.find((x) => x.id === st.provider)!;
-  const cfg = app.config.ai.image;
+  const cfg = { ...app.config.ai.image };
+  const target = sha256(JSON.stringify([p.id, baseOf(p), st.model, cfg.size, cfg.quality]));
+  return { st, p, cfg, target };
+}
+
+export async function generateImage(app: App, userId: string, o: { prompt: string; size?: string; quality?: string; background?: string; signal?: AbortSignal }, expected?: string): Promise<GeneratedImage> {
+  const { st, p, cfg, target } = await imageTarget(app);
+  if (expected && expected !== target) throw new HttpError(409, "图片模型或生成设置有变化，请重新申请");
   const size = o.size || cfg.size;
   const quality = o.quality || cfg.quality;
   const body = { model: st.model, prompt: o.prompt, n: 1, ...(size ? { size } : {}), ...(quality ? { quality } : {}), ...(o.background ? { background: o.background } : {}), output_format: "png" };
@@ -42,9 +49,7 @@ export async function generateImage(app: App, o: { prompt: string; size?: string
   const b64 = data.data?.[0]?.b64_json;
   if (!b64) throw new HttpError(502, "图片模型没有返回图片");
   const buf = Buffer.from(b64, "base64");
-  const name = `${sha256(buf).slice(0, 16)}.png`;
-  mkdirSync(app.filesDir, { recursive: true });
+  const { name } = await saveAttachment(app, buf, "image.png", "image/png", userId);
   const path = join(app.filesDir, name);
-  writeFileSync(path, buf);
   return { name, path, url: `/api/files/${name}`, bytes: buf.length, model: st.model!, ...(data.data?.[0]?.revised_prompt ? { revisedPrompt: data.data[0].revised_prompt } : {}) };
 }
