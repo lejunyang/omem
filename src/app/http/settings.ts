@@ -137,6 +137,8 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     if (proposed.security?.includes("approvals")) next.approvals.report = (next.approvals.report ?? []).filter((t) => !next.approvals.tools.includes(t) && !toolAlwaysApproves(t));
     // Outlet preferences and delegated approval grants change through the per-member outlet route.
     // Telemetry content grants require confirmation through the dedicated plugin route.
+    if (app.config.plugins.loans) next.plugins.loans = app.config.plugins.loans;
+    else delete next.plugins.loans;
     next.plugins.telemetry = app.config.plugins.telemetry;
     next.notify.outlets = app.config.notify.outlets;
     next.notify.outletAskGrants = app.config.notify.outletAskGrants;

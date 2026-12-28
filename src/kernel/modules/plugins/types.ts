@@ -243,6 +243,8 @@ export type PluginTool<S extends z.ZodObject = z.ZodObject> = {
    * runs as the caller — their settings, store and connections — and must touch only what is theirs.
    */
   members?: boolean;
+  /** Permission checked for this tool only when it uses a shared connection. */
+  loan?: string;
   /**
    * Which tool group it goes into (src/agents/tool-help.ts TOOL_GROUPS): the plugin id itself or
    * `<plugin id>-<purpose>` (`github-ci`); left out, the plugin's own group. Roles take a group with
@@ -352,6 +354,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
   supportsOwnerCommandEnv?: true;
   supportsMemberInstallView?: true;
   supportsDynamicCommandDescription?: true;
+  supportsLoanCapabilities?: true;
   supportsDynamicGroup?: true;
   supportsCommandInputs?: true;
   supportsCommandDescribe?: true;

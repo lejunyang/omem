@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loanRequirements } from "../../modules/plugins/loans/schema.ts";
 import type { CommandJudgeCall } from "../../../../packages/plugin-sdk/credential.ts";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
@@ -19,6 +20,7 @@ export const operationEffectSchema = z.enum(["read", "write"]);
 const opSchema = z.string().min(1).max(300).refine(op => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(op), "操作键必须是单行且没有控制字符");
 export const operationFactSchema = z.object({ plugin: operationPluginSchema, op: opSchema, effect: operationEffectSchema.nullable() }).strict();
 const descriptionSchema = z.object({
+  requires: loanRequirements.optional(),
   op: opSchema, effect: z.enum(["read", "write", "unknown"]), lendable: z.boolean().optional(),
   dynamic: z.literal(true).optional(),
   resource: z.string().min(1).max(1024).refine(key => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(key)).optional(),
@@ -44,6 +46,8 @@ export type DescribedOperation = z.infer<typeof descriptionSchema> & {
 
 /** The texts behind `inputs`, for the judge: kept beside the description so they never reach a card or the database. */
 const inputsOf = new WeakMap<DescribedOperation, CommandInput[]>();
+
+export const loanInputs = (operation?: DescribedOperation | null) => operation && inputsOf.get(operation)?.map(i => i.text) || [];
 
 /** `ctx`: the run whose files the command line names; without it the plugin judges the arguments alone. */
 export async function describeCall(app: App, entry: Entry, call: CommandJudgeCall, ctx?: Pick<ToolContext, "commandSandbox">): Promise<DescribedOperation | null> {

@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep, win32 } from "node:path";
 import { z } from "zod";
 import type { CredentialDownload, CredentialDef, CredentialContext, CredentialCommand, CredentialOutcome } from "../../../../packages/plugin-sdk/credential.ts";
+import type { LoanCapability } from "../../modules/plugins/loans/schema.ts";
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -15,7 +16,7 @@ export type { CredentialDef, CredentialContext, CredentialCommand, CredentialOut
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const registry = new Map<string, CredentialMethod>();
 export type CredentialMethod = Omit<CredentialDef, "provides"> & {
-  plugin: string; kind: string;
+  plugin: string; kind: string; loanCapabilities?: LoanCapability[];
   provides: CredentialDef["provides"] & { backends: string[]; commands: CredentialCommand[] };
   settings(): Record<string, string | number | boolean | string[]> | Promise<Record<string, string | number | boolean | string[]>>;
   /** One person's own values of the plugin's settings (plugin settings are kept per person). */
@@ -182,7 +183,7 @@ setBackendStateCheck(checkBackendCommandState);
 export const defaultSharingScope = (id: string) => id === OWNER ? "all" : "self";
 
 type Values = Record<string, string | number | boolean | string[]>;
-export async function registerCredential(plugin: string, def: CredentialDef, settings: () => Values | Promise<Values> = () => ({}), app?: App, userSettings: (userId: string) => Values | Promise<Values> = async (userId) => (userId === OWNER ? await settings() : {})) {
+export async function registerCredential(plugin: string, def: CredentialDef, settings: () => Values | Promise<Values> = () => ({}), app?: App, userSettings: (userId: string) => Values | Promise<Values> = async (userId) => (userId === OWNER ? await settings() : {}), loanCapabilities?: LoanCapability[]) {
   if (!ID.test(def.id) || !def.name?.trim() || typeof def.login !== "function") throw new Error("凭据需要有效的 id、name 和 login");
   for (const name of ["ownerLogin", "refresh", "check", "logout", "provide", "precheck"] as const)
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);
@@ -212,7 +213,7 @@ export async function registerCredential(plugin: string, def: CredentialDef, set
   const kind = `${plugin}:${def.id}`;
   if (registry.has(kind)) throw new Error("凭据重复注册：" + kind);
   const lifetime = new AbortController();
-  const m = { ...def, provides, kind, plugin, settings, userSettings, signal: lifetime.signal };
+  const m = { ...def, provides, kind, plugin, loanCapabilities, settings, userSettings, signal: lifetime.signal };
   if (app) {
     declaredPaths(app, m.provides.commands);
     await run(app.db, "insert into credential_kinds(kind,plugin,declaration) values(?,?,?) on conflict(kind) do update set declaration=excluded.declaration",

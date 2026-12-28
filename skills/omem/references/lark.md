@@ -5,7 +5,7 @@
 ## 消息与卡片
 <!-- groups: lark-msg -->
 
-访客档案单独列出 `request_command_approval` 后，只能为本轮 `guest.allow` 里的命令申请审批。审批人由档案的 `guest.approver` 决定，默认私发本人，`members` 发到提问的群。提交申请后在本轮原样运行命令，宿主会等批准，每条只放行一次。
+访客档案单独列出 `request_command_approval` 后，只能为本轮 `guest.allow` 里的命令申请审批。插件借用规则也可以要求查询逐次审批或拒绝借用。审批人由档案的 `guest.approver` 决定，默认私发本人，`members` 发到提问的群。提交申请后在本轮原样运行命令，宿主会等批准，每条只放行一次。
 
 - 普通成员可用 `lark_react` 给当前群的消息加表情，草稿模式不加。不能在私聊里用，也不能指定别的群的消息。
 - 成员在当前群主动用机器人发消息、发业务卡要分别有 `lark.send`、`lark.card`，加急和指定可见人另查 `lark.urgent` 和 `lark.private`。更新卡片只限自己用同一机器人发出的业务卡。

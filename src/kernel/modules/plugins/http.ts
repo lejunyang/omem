@@ -1,3 +1,6 @@
+import { loanOptions, validateLoanPolicy } from "./loans/settings.ts";
+import { loanPolicy, loanPreview } from "./loans/schema.ts";
+import { decideLoan } from "./loans/policy.ts";
 import { dbEvent } from "../../../core/db.ts";
 import { seqMap } from "../../../core/seq.ts";
 import { telemetryGrant } from "./telemetry/telemetry-schema.ts";
@@ -81,6 +84,19 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/slots/:plugin/:block", async (req) => {
     const p = req.params as { plugin: string; block: string };
     return loadSlot(app, who(req), { ...parse(slotQuery, req.query), plugin: p.plugin, block: p.block });
+  });
+  server.get("/api/plugins/:id/loans", async req => loanOptions(app, plugin(req)));
+  server.put("/api/plugins/:id/loans", async req => {
+    const p = plugin(req), id = p.manifest.id, policy = parse(loanPolicy, req.body);
+    await validateLoanPolicy(app, p, policy);
+    await savePluginConfig(app, { loans: { ...app.config.plugins.loans, [id]: policy } });
+    await audit(app, who(req), "plugins.loans", id, { fallback: policy.fallback, rules: policy.rules.length, groups: policy.groups.length });
+    return { policy };
+  });
+  server.post("/api/plugins/:id/loans/preview", async req => {
+    const p = plugin(req), b = parse(loanPreview, req.body);
+    await validateLoanPolicy(app, p, b.policy);
+    return decideLoan(app, b.policy, p.manifest.loanCapabilities, b, { target: b.target, texts: [b.text], requires: b.requires });
   });
   server.get("/api/plugins/pack", async () => packChoices(app));
   server.post("/api/plugins/pack", async (req) => packPlugin(app, parse(packSchema, req.body), presetExists));

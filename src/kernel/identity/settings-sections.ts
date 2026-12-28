@@ -40,6 +40,7 @@ export const sectionByPath: Record<string, Section> = { ...coreSectionByPath };
 export const ownerControls: Record<string, string[]> = {
   "database": [],
   "web": ["GET /api/web/settings", "PUT /api/web/settings", "PUT /api/web/providers/:id/key", "POST /api/web/providers/:id/test"],
+  "plugins.loans": ["GET /api/plugins/:id/loans", "PUT /api/plugins/:id/loans", "POST /api/plugins/:id/loans/preview"],
   "plugins.telemetry": ["PUT /api/plugins/:id/telemetry"],
   // Which plugins see what everyone collects (http of src/context/sources/filter/).
   "materials.filters": ["PUT /api/materials/filters/:key"],

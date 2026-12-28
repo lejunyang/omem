@@ -23,6 +23,7 @@ import { approvalOwnerId, approverByName, commandApprovals, type CommandCardStat
 import { channelDirectId } from "../../identity/channel-ids/channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
 import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, listenForDecision, openCommandCardOnce, answerOf, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk } from "../command-gate/requests.ts";
+import { commandLoan, loanMessage, managedLoan } from "../../modules/plugins/loans/commands.ts";
 import { gateGuestCommand, requestGuestApproval } from "../command-gate/guest.ts";
 
 export { GATE_EXIT, gateBurst, gatePaths, remoteOnlyGit, syncCommandGate, GATE_SCRIPT, commandGateDir, withGatePath } from "../command-gate/wrapper.ts";
@@ -105,20 +106,22 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     : { action: "approve", rule: { id: lendAsk.ruleId, enabled: true, revision: 1, title: lendAsk.title, action: "approve",
       match: { kind: "http", source: "browser", host: lendAsk.host }, approval: { approver: "caller", reuse: "once", waitSeconds: 90, expiresSeconds: 3600 } } };
   if (op.kind === "http" && op.source === "browser" && req.browser?.skill) who.skill = req.browser.skill;
-  // Answering a colleague who is not an omem user: a declared command uses the owner's login, so the
-  // owner approves such a call. A rule or the plugin may still refuse it outright. With the owner
-  // fallback on (credentials.ownerFallback), a call that only reads runs without asking, as a member's does.
+  // The assistant answering a guest borrows the host login.
   const guest = op.kind === "command" && !egress ? await guestCredential(ctx, op.executable, op.argv) : undefined;
   const call = op.kind === "command" ? { command: op.executable, argv: op.argv ?? [], cwd: op.cwd ?? "", member: who.member, runId: ctx.runId } : null;
   const entry = call && !egress ? guest || credentialCommand(call.command, [...call.argv]) : undefined;
   const operation = entry && call ? await describeCall(app, entry, call, ctx) : null;
+  const knownRead = guest && call && (guestReadsAllowed(app) || managedLoan(app, guest)) ? await credentialReadOnly(app, guest, call, operation) : null;
+  const managedGuest = !!guest && !!knownRead?.read && managedLoan(app, guest);
+  const loan = managedGuest && call ? await commandLoan(ctx, guest, call.argv, operation, true) : "allow";
+  if (loan === "deny" || managedGuest && req.stage !== "before-wrapper" && !req.holderExecution)
+    return { decision: "deny", message: loanMessage };
   if (guest && operation?.dynamic && operation.lendable === false)
     return { decision: "deny", message: "插件没有允许替访客借用登录执行这次调用" };
   if (guest && operation?.dynamic && operation.effect === "read" && !operation.resource)
     return { decision: "deny", message: "无法确认此次查询的具体资源，没有替访客借用登录" };
   if (guest && operation?.dynamic && operation.resource && (await knownAccess(app, guest.method.kind, operation.resource, who.member, true))?.allowed === 0)
     return { decision: "deny", message: "该账号没有这个查询目标的读取权限" };
-  const knownRead = guest && call && guestReadsAllowed(app) ? await credentialReadOnly(app, guest, call, operation) : null;
   const guestRead = !!knownRead?.read && operation?.lendable !== false;
   const dynamicGuestRead = !!guest && operation?.dynamic === true && operation.effect === "read";
   let guestProof: "granted" | "denied" | "unknown" | undefined;
@@ -127,8 +130,9 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const ownerSaid = !!guest && !!ctx.runId && !!(await getRun(app, ctx.runId)).output.ownerLogin;
   const forGuest = (d: PolicyDecision): PolicyDecision => {
     if (!guest || d.action === "deny") return d;
-    // A known read with no access proof needs the actual login holder's single
-    // consent, even if the command rule allows it or the owner allowed other reads.
+    if (loan === "approve" && d.action !== "unavailable" && d.action !== "approve") return { action: "approve", rule: {
+      id: "guest/loan/" + guest.method.kind + "/" + guest.command.name, enabled: true, revision: 1, action: "approve",
+      match: { kind: "command", executable: guest.command.name }, title: "插件借用权限要求批准本次查询", approval: { approver: "owner", reuse: "once" } } };
     if (dynamicGuestRead && d.rule && d.action === "approve")
       return { ...d, rule: { ...d.rule, approval: { ...d.rule.approval, approver: "owner", reuse: "once" } } };
     if (dynamicGuestRead && req.stage === "before-wrapper") return d;
@@ -178,6 +182,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       return { decision: "allow", holder: who.member,
         ...(!exactHolderApproval && { guestLoan: "已核实持有人对本次查询的读取权限，按访客设置执行。" }) };
     }
+    if (managedGuest && req.stage !== "before-wrapper") return { decision: "allow", holder: who.member,
+      ...(!exactHolderApproval && { guestLoan: "按访客设置借用登录执行查询" }) };
     if (guest && (guestRead || ownerSaid) && decision.action !== "deny" && decision.action !== "approve" && op.kind === "command") {
       const asker = ctx.runId ? (await one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", ctx.runId))?.name : undefined;
       const what = guestRead ? "只读命令" : "命令";
@@ -208,15 +214,13 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const actor = who.member;
   const index = currentRules(app).findIndex(r => r.id === policy.id);
   const rule = approvalRule(policy, command);
-  if (operation?.dynamic) rule.reuse = "once";
+  if (operation?.dynamic || loan === "approve") rule.reuse = "once";
   if (egress) rule.waitSeconds = Math.min(rule.waitSeconds, egress.waitSeconds);
   const chain = runId ? await chainOf(app, runId) : session ?? randomUUID();
   const judgedScope = decision.plugin ? [decision.plugin, policy.approval?.approver, decision.reason, policy.title, ...(decision.askEffect && operation ? [operation.op] : [])] : [];
   const exact = fingerprint(op, policy);
-  const target = decision.judgeKey ?? exact;
+  const target = loan === "approve" ? exact : decision.judgeKey ?? exact;
   const approvalTarget = decision.askEffect && operation ? exact : target;
-  // The keys name what was approved, never the run or the prompt: an approval that comes after the wait is used by
-  // the run woken to retry (retryRunId), which has its own id. Which runs may use a grant is checked in takeGrant.
   const key = digest([...(operation?.dynamic ? ["invocation-v2", operation.plugin, operation.op, operation.effect, operation.inputs ?? null] : []), who.member, policy.id, policy.revision, approvalTarget, ...judgedScope,
     ...(decision.plugin ? [] : [who.role, who.profile, who.space, who.backend])]);
   // The plugin read these calls whole and found no write in them: one approval may cover the run's others of the same kind.
@@ -232,12 +236,12 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       if (op.kind !== "command" || credentialCommand(command, op.argv)?.method.kind !== operation.plugin ||
           currentRestriction.action === "deny" || currentRestriction.action === "unavailable" ||
           (currentRestriction.rule ? (currentRestriction.rule.id !== policy.id || currentRestriction.rule.revision !== policy.revision) &&
-              !(dynamicGuestRead && policy.id.startsWith("guest/") && currentRestriction.action !== "approve")
+              !((loan === "approve" || dynamicGuestRead) && policy.id.startsWith("guest/") && currentRestriction.action !== "approve")
             : !decision.plugin && !policy.id.startsWith("guest/"))) return false;
     } else if (decision.plugin ? current.rule || credentialCommand(command, op.kind === "command" ? op.argv : undefined)?.method.kind !== decision.plugin
       : latest.rule?.id !== policy.id || latest.rule.revision !== policy.revision || latest.action !== "approve") return false;
     if (egress?.fallback && await one(app.db, "select 1 from asks where json_extract(context,'$.key')=? and status='answered' and approved=1 and json_extract(context,'$.scope')='always' limit 1", key)) return true;
-    const reusable = (!operation?.dynamic || group) && runId && await one(app.db, `select 1 from asks where json_extract(context,'$.runKey') = ? and json_extract(context,'$.chain') = ? and
+    const reusable = loan !== "approve" && (!operation?.dynamic || group) && runId && await one(app.db, `select 1 from asks where json_extract(context,'$.runKey') = ? and json_extract(context,'$.chain') = ? and
       json_extract(context,'$.scope') = 'run' and status='answered' and approved=1 and json_extract(context,'$.grantUntil') > ?
       and (run_id = ? or json_extract(context,'$.retryRunId') = ?)
       and exists(select 1 from runs where id=? and status='running') limit 1`, runKey, chain, now(), runId, runId, runId);
@@ -284,8 +288,6 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       if (egress?.signal?.aborted) return { decision: "deny", message: "出网入口已关闭" };
       approverName = approver.name;
       const asker = guest && runId ? (await one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", runId))?.name : undefined;
-      // A member's write his own login was refused for, back at the owner: this card also lends the owner's login
-      // for this one call (credential-execution.ts), so no second card; only 只这一次.
       const lend = op.kind === "command" && !guest && !egress && runId && approver.userId === OWNER
         ? await (await import("../credentials/credential-execution.ts")).ownerLendLine(app, ctx, command, op.argv!, operation) : null;
       const reason = safeReason(guest ? `替群里的同事${asker ? ` ${asker} ` : ""}运行，用的是你的登录${dynamicGuestRead && guestProof !== "granted" ? "；资源服务未能核实你的读取权限，只请求你批准完整参数对应的这一次查询" : ""}${req.reason ? `；${req.reason}` : ""}` : req.reason);
@@ -294,11 +296,11 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
         grant: { beneficiaryId, judge: decision.plugin, judgeReason: decision.reason, keyed: !!(decision.plugin && decision.judgeKey && runId),
           ...(decision.plugin && decision.remember ? { remember: decision.remember, rememberChoice: decision.judgeKey && runId ? 2 : 1 } : {}),
           operation: operation ?? undefined,
-          effectChoices: approver.userId === OWNER && operation?.effect === "unknown"
+          effectChoices: loan !== "approve" && approver.userId === OWNER && operation?.effect === "unknown"
             ? policy.id.startsWith("guest/") ? (operation.lendable === false ? undefined : "guest") : decision.askEffect ? "judge" : lend ? "owner-lend" : undefined : undefined,
           shown: op.kind === "command" ? shownArgv(op.argv!) : undefined, member: who.member, kind: op.kind, ruleId: policy.id, revision: policy.revision, runKey, egressFallback: egress?.fallback, fieldSummary: egress?.fieldSummary, argsHash: op.kind === "command" ? digest(op.argv) : undefined,
-          ownerChoices: !policy.id.startsWith("guest/") && approver.userId === OWNER && (!approver.lark || approver.lark.id === ownerLark(app)),
-          runChoice: policy.id.startsWith("guest/") && !!runId && approver.userId === OWNER && (!approver.lark || approver.lark.id === ownerLark(app)),
+          ownerChoices: loan !== "approve" && !policy.id.startsWith("guest/") && approver.userId === OWNER && (!approver.lark || approver.lark.id === ownerLark(app)),
+          runChoice: loan !== "approve" && policy.id.startsWith("guest/") && !!runId && approver.userId === OWNER && (!approver.lark || approver.lark.id === ownerLark(app)),
           ...(lending ? { lendChoice: true, ownerChoices: false } : {}),
           ...(preNote ? { preApproved: preNote.text } : {}),
           ...(lend ? { ownerLend: lend, ownerLendKey: loanKey, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}),

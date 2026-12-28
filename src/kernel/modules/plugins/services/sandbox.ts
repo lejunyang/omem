@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
+import { borrowedToolConnection } from "../loans/tools.ts";
 import { callConnection } from "../../../identity/connections/connection-sharing.ts";
 import { extensions } from "../../extension-points.ts";
 import { type HostTool, saveSourceFor, watchesFor } from "../../../../agents/tools.ts";
@@ -51,7 +52,7 @@ type Declared = {
   subscriptions: Pick<import("../types.ts").Subscription, "id" | "events">[];
   objects: (Omit<PluginObject, "match" | "read" | "workflow" | "readMany" | "assess"> & { workflows: boolean; batches: boolean; assesses: boolean; finds: boolean })[];
   hooks?: (import("../types.ts").PluginHookOptions & { accepts: boolean })[];
-  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; group?: string; rung?: "ask" | "report"; writes?: PluginTool["writes"] }[];
+  tools: { name: string; description: string; jsonSchema: Record<string, unknown>; write: boolean; page: boolean; approval: boolean; whenConnected: boolean; members?: boolean; loan?: string; group?: string; rung?: "ask" | "report"; writes?: PluginTool["writes"] }[];
   platforms: (Omit<PluginPlatform, "readers"> & { readers: { kind: string; label: string; id: string; read: boolean; changes: boolean }[] })[];
 };
 type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("../types.ts").CallContext; telemetryCtx?: TelemetryContext; connect?: PluginContext["connection"]; timer: NodeJS.Timeout };
@@ -60,7 +61,7 @@ const CALL_MS = 5 * 60_000;
 
 export async function startSandbox(
   app: App,
-  plugin: { id: string; dir: string; server: string; services: { name: string }[] },
+  plugin: { id: string; loanCapabilities?: import("../loans/schema.ts").LoanCapability[]; dir: string; server: string; services: { name: string }[] },
   opts: Omit<import("../types.ts").ProcessApi, "metricProvider" | "ciProvider"> & {
     undo: (() => void)[];
     tool(t: Declared["tools"][number], tool: HostTool): void;
@@ -360,7 +361,9 @@ export async function startSandbox(
       writes: pluginWrites(plugin.id, t, t.jsonSchema.properties ?? {}),
       available: t.whenConnected ? opts.connected : undefined,
       // After act_as in a rule run, the plugin sees the member it works for (acting.ts).
-      handler: withObjectActions(plugin.id, t.name, async (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: await opts.settings(ctx.userId) } }, ctx).then(String); }),
+      handler: withObjectActions(plugin.id, t.name, async (call, args) => { const ctx = asActing(call);
+        const connect = borrowedToolConnection(ctx, plugin, t, args, provider => callConnection(app, ctx, provider));
+        return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: await opts.settings(ctx.userId) } }, ctx, undefined, undefined, undefined, connect).then(String); }),
     });
   }
   for (const def of declared.platforms)

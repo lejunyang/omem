@@ -5,6 +5,7 @@ import { materialDeclaration } from "../../config/materials.ts";
 import type { AgentSpec } from "../../agent/prompt/specs.ts";
 import type { PluginEnv } from "./catalog/blocks.ts";
 import { serviceSchema, streamSchema } from "./services/services.ts";
+import { loanCapabilities } from "./loans/schema.ts";
 import { settingFieldSchema } from "./settings.ts";
 import { pluginMcpSchema } from "./catalog/contributions.ts";
 import { pluginSpaceSchema, pluginSpaces } from "./catalog/spaces.ts";
@@ -75,6 +76,7 @@ export const manifestSchema = z.object({
    * and connects to the voice model (settings → AI → 语音) with the plugin's instructions, no tools.
    */
   voice: z.boolean().default(false),
+  loanCapabilities: loanCapabilities.optional(),
   settings: z.array(settingFieldSchema).default([]),
   /** Processes the plugin keeps running (services.ts); code, so a data-directory plugin needs trust. */
   services: z.array(serviceSchema).default([]),

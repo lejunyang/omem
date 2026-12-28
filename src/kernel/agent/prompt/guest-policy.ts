@@ -108,7 +108,7 @@ export function guestCommandsNote(allow: GuestAllow[] | undefined, wrapper: bool
     return `  - ${range}${except ? `，不含 ${except.join("、")}` : ""}${readOnly ? "，只能查询" : ""}`;
   });
   return [`- 访客可用的命令（写到哪一级，下面的子命令都算）：${wrapper ? "用 run_protected_command 运行。" : ""}不知道有哪些子命令和参数时，先带 \`--help\` 看`, ...lines,
-    `  - 查询直接执行。${allow.some(a => a.readOnly) ? "标了“只能查询”的，写操作和判不出性质的调用会被拒绝，不用重试。" : ""}${allow.every(a => a.readOnly) ? "" : "其他调用等审批卡批准，无人批准时请告诉提问人要等有权限的同事处理。"}`,
+    `  - 查询仍受插件借用权限限制。需要审批时等候，拒绝后不要换写法重试。${allow.some(a => a.readOnly) ? "标了“只能查询”的，写操作和判不出性质的调用会被拒绝，不用重试。" : ""}${allow.every(a => a.readOnly) ? "" : "其他调用等审批卡批准，无人批准时请告诉提问人要等有权限的同事处理。"}`,
   ].join("\n") + "\n";
 }
 

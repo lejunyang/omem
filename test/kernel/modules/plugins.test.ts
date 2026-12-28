@@ -10,7 +10,7 @@ import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { listRules } from "../../../src/loops/rules/store.ts";
 import { savePluginSettings } from "../../../src/kernel/modules/plugins/settings.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
+import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { createSpace, findSpace, relateSpaces, updateSpace } from "../../../src/core/spaces.ts";
 import { createSession, pluginContext, sessionView, submitBlock } from "../../../src/kernel/modules/plugins/catalog/blocks.ts";
 import { describePlugin, getPlugin, loadPlugins, setPluginEnabled, setPluginIcon } from "../../../src/kernel/modules/plugins/registry.ts";
@@ -226,6 +226,20 @@ describe("plugins", () => {
     const app = await englishApp();
     const server = await startServer(app, { port: 0, quiet: true });
     try {
+      const loans = "/api/plugins/english/loans";
+      await createUser(app, { id: "borrower", name: "小林" });
+      const headers = { authorization: "Bearer " + await createApiToken(app, "borrower", "test") };
+      for (const method of ["GET", "PUT", "POST"] as const)
+        expect((await server.inject({ method, url: method === "POST" ? loans + "/preview" : loans, headers })).statusCode).toBe(403);
+      const policy = { fallback: "allow", groups: [{ name: "报表", values: ["sales.orders"] }],
+        rules: [{ subject: "guests", target: "*", match: "keyword", group: "报表", action: "approve" }] };
+      expect((await server.inject({ method: "PUT", url: loans, payload: { ...policy, groups: [] } })).statusCode).toBe(400);
+      expect((await server.inject({ method: "PUT", url: loans, payload: policy })).statusCode).toBe(200);
+      expect((await server.inject({ url: loans })).json().policy).toMatchObject(policy);
+      const preview = await server.inject({ method: "POST", url: loans + "/preview", payload: {
+        policy, guest: "*", target: "tool:english_snapshot", text: "select count(*) from sales.orders",
+      } });
+      expect(preview.json()).toMatchObject({ action: "approve", rules: [1] });
       const got = (await server.inject({ url: "/api/plugins/english/settings" })).json();
       expect(got.values).toEqual({ source: "bank", quizSize: "8", voice: "en-US", rate: "1", dailyGoal: 30, materialSpaces: [] });
       expect(got.fields.map((f: { key: string }) => f.key)).toEqual(["source", "quizSize", "voice", "rate", "dailyGoal", "materialSpaces"]);

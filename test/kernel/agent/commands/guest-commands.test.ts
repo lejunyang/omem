@@ -9,6 +9,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { contextOf } from "../../../../src/kernel/agent/command-gate/requests.ts";
 import { matchesGuestArgs } from "../../../../src/kernel/agent/prompt/guest-policy.ts";
 import { commandGate, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
@@ -232,6 +233,34 @@ it.each([undefined, { asOf: "2026-12-01T00:00:00.000Z", liveCommands: true as co
     await revokeToolToken(token);
     await server.close();
   }
+});
+
+it("访客借用按关键词逐次审批，档案、普通访客和本人使用同一个命令时分开判断", async () => {
+  profile();
+  const ctx = await turn();
+  const entry = { subject: "guests", target: "command:acct", match: "keyword", values: ["sales.orders"], action: "approve" } as const;
+  app.config.plugins.loans = { fixture: { fallback: "allow", groups: [], rules: [{ ...entry, values: [...entry.values] }] } };
+  const query = ["user", "get", "select * from SALES.Orders"];
+  expect(await gate(ctx, read)).toMatchObject({ decision: "allow" });
+  const pendingRead = gate(ctx, query);
+  await decideCommandCard(app, { askId: (await card()).id }, true, userId);
+  expect(await pendingRead).toMatchObject({ decision: "allow", holder: userId });
+  const again = gate(ctx, query);
+  await decideCommandCard(app, { askId: (await card()).id }, false, userId);
+  expect(await again).toMatchObject({ decision: "deny" });
+  const main = { ...ctx, role: "assistant", spec: "" };
+  app.config.credentials.ownerFallback = true;
+  const assistant = gate(main, query);
+  const one = await card();
+  expect(await contextOf(app, one.id)).toMatchObject({ ownerChoices: false, runChoice: false });
+  await decideCommandCard(app, { askId: one.id }, true, userId);
+  expect(await assistant).toMatchObject({ decision: "allow", holder: userId });
+  app.config.plugins.loans.fixture.rules[0].action = "deny";
+  expect(await gate(main, query)).toMatchObject({ decision: "deny" });
+  app.config.plugins.loans.fixture.rules[0].subject = "guest:" + guestSpec;
+  expect(await gate(ctx, query)).toMatchObject({ decision: "deny" });
+  expect(await gate(main, query)).toMatchObject({ decision: "allow" });
+  expect(JSON.stringify(await auditLog(app))).not.toContain("SALES.Orders");
 });
 
 it("成员开放了登录，写命令仍等指定的审批人批准并用批准人的登录", async () => {

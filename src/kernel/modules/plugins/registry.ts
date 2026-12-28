@@ -9,7 +9,6 @@ import { registerAuthenticator } from "../../identity/login/authenticators.ts";
 import { registerAgentLogin } from "../../agent/accounts/agent-logins.ts";
 import { registerCredential } from "../../agent/credentials/credential-registry.ts";
 import { loginEnvSchema } from "../../base/protected-commands.ts";
-import { pluginLogins } from "../../agent/credentials/credential-hooks.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../../agent/backends/catalog.ts";
 import { replaceSubscriptions } from "./hooks/event-store.ts";
 import { registerProcessHooks, rememberGateScopes, stopDeviceProviders, subscriptions } from "./hooks/process-hooks.ts";
@@ -50,6 +49,7 @@ import { checkSlot } from "./catalog/slots.ts";
 import { readLinks } from "./catalog/links.ts";
 import { needConnection, needOutsideAccess } from "../../identity/connections/connect-wait.ts";
 import type { AccessNeed, PluginApi, PluginBlock, PluginPlatform, PluginRegister, PluginSourceInput, PluginTool } from "./types.ts";
+import { borrowedToolConnection, toolLogins } from "./loans/tools.ts";
 import { manifestSchema, type PluginManifest, type LoadedPlugin } from "./manifest.ts";
 import { readSpecs, seedSkills } from "./profiles.ts";
 
@@ -96,14 +96,14 @@ export const connectedTo = (plugin: string, providers: () => string[] = () => []
 };
 
 /** The ToolContext of a plugin tool's call, narrowed to what server.ts may see. */
-async function asPlugin(env: PluginEnv, call: ToolContext) {
+async function asPlugin(env: PluginEnv, call: ToolContext, manifest: PluginManifest, tool: PluginTool<any>, args: unknown) {
   // After act_as in a rule run, plugin code sees the member the run works for (rules/acting.ts).
   const ctx = asActing(call);
   const userId = ctx.userId;
   return {
     ...await pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
     // A connection shared with them is noted on the call, so the audit of a write names its owner too (objects.ts).
-    connection: toolConnections(call, ctx),
+    connection: borrowedToolConnection(ctx, manifest, tool, args, toolConnections(call, ctx)),
     saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
 }
 
@@ -221,14 +221,15 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       // A built-in plugin's write tools are audited by the host, once for all of them (objects.ts).
       const audited = p.source === "builtin" && !!t.write;
       // A credential plugin's tool may act with the caller's login of its own credential (an access request, say).
-      const withLogin = async (ctx: ToolContext) => manifest.permissions.credential
-        ? { ...await asPlugin(p.env, ctx), credential: await pluginLogins(ctx.app, asActing(ctx).userId, manifest.id) }
-        : await asPlugin(p.env, ctx);
+      const withLogin = async (ctx: ToolContext, args: unknown) => {
+        const scoped = await asPlugin(p.env, ctx, manifest, t, args);
+        return manifest.permissions.credential ? { ...scoped, credential: await toolLogins(asActing(ctx), manifest, t, args) } : scoped;
+      };
       addPluginTool(p, t, {
         name: t.name, description: t.description, schema: t.schema, write: t.write,
         writes: pluginWrites(manifest.id, t, t.schema.shape),
         available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined,
-        handler: withObjectActions(manifest.id, t.name, async (ctx, args) => t.handler(await withLogin(ctx), args), audited),
+        handler: withObjectActions(manifest.id, t.name, async (ctx, args) => t.handler(await withLogin(ctx, args), args), audited),
       });
     },
     block(b: PluginBlock<any>) {
@@ -267,7 +268,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.logins.push(`${def.backend}:${def.id}`);
     },
     supportsMemberModelSources: true, supportsMemberCommandEnv: true, supportsOwnerCommandEnv: true, supportsMemberInstallView: true,
-    supportsDynamicCommandDescription: true, supportsDynamicGroup: true, supportsCommandInputs: true, supportsCommandDescribe: true, supportsCommandQueries: true, supportsCommandLead: true, supportsDottedCommandLead: true,
+    supportsLoanCapabilities: true, supportsDynamicCommandDescription: true, supportsDynamicGroup: true, supportsCommandInputs: true, supportsCommandDescribe: true, supportsCommandQueries: true, supportsCommandLead: true, supportsDottedCommandLead: true,
     supportsCodingTools: true, supportsDownloads: true, supportsOutcomeCredential: true, supportsBrowserLogin: true, supportsGitHosts: true,
     acceptsCommandLoginEnv: key => loginEnvSchema.safeParse([key]).success,
     credential(def) {
@@ -305,17 +306,18 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       return;
     }
     for (const def of credentials) p.connectors.push(await registerCredential(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER), app,
-      (userId) => pluginSettings(app, manifest.id, manifest.settings, userId)));
+      (userId) => pluginSettings(app, manifest.id, manifest.settings, userId), manifest.loanCapabilities));
   }
   await actionRungs(app, p);
   groupTools(p);
 }
 
 /** 两种运行方式都先检查，再逐个登记。后面出错时，卸载只撤回已经登记成功的项。 */
-function addPluginTool(p: LoadedPlugin, t: Pick<PluginTool, "page" | "approval" | "members" | "group" | "rung">, tool: HostTool) {
+function addPluginTool(p: LoadedPlugin, t: Pick<PluginTool, "loan" | "page" | "approval" | "members" | "group" | "rung">, tool: HostTool) {
   const { id, permissions } = p.manifest, { name } = tool;
   if (!name.startsWith(id + "_")) throw new Error(`插件 ${id} 的工具名要以 ${id}_ 开头：${name}`);
   if (p.source === "data" && tool.write && !permissions.write) throw new Error(`插件 ${id} 的工具 ${name} 会写入，但清单没有声明 permissions.write`);
+  if (t.loan !== undefined && (tool.write || !p.manifest.loanCapabilities?.some(c => c.id === t.loan))) throw new Error("只读工具须使用已声明的借用权限点");
   checkToolGroup(p, name, t.group);
   if (t.rung !== undefined && t.rung !== "ask" && t.rung !== "report") throw new Error(`插件 ${id} 的工具 ${name}：rung 只能是 ask 或 report`);
   registerTool(tool, { approval: t.approval });
@@ -408,7 +410,7 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
   const { manifest } = p;
   const server = serverFile(p.dir, manifest);
   if (!server || !existsSync(server)) return;
-  await startSandbox(app, { id: manifest.id, dir: p.dir, server, services: manifest.services }, {
+  await startSandbox(app, { id: manifest.id, loanCapabilities: manifest.loanCapabilities, dir: p.dir, server, services: manifest.services }, {
     ...processApi(p),
     answerAsk: outletAnswerFor(app, p),
     undo: p.connectors,
@@ -738,6 +740,7 @@ export async function describePlugin(p: LoadedPlugin) {
     description: p.manifest.description,
     icon: pluginIcon(p),
     iconChosen: !!host?.config.plugins.icons[p.manifest.id],
+    loanRules: host?.config.plugins.loans?.[p.manifest.id]?.rules.length ?? 0,
     source: p.source,
     backends: p.manifest.backends.map(e => ({ id: `${p.manifest.id}:${e.id}`, name: e.name, command: e.command, args: e.args ?? [] })),
     // Linked for development (omem plugin link): the page marks it 开发中.

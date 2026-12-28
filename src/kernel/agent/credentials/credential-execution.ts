@@ -1,3 +1,4 @@
+import { commandLoan, loanMessage, managedLoan } from "../../modules/plugins/loans/commands.ts";
 import { seqFlatMap } from "../../../core/seq.ts";
 import { dbBegun, dbTurn } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -28,7 +29,8 @@ import { sandboxSupport } from "../sandbox/sandbox.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { type Execution, type Entry, type Caller as RunCaller } from "./process.ts";
-import { holderAllows, OWNER_COMMAND_SETUP_FAILED, readLoanOutcome, runWith, type Caller } from "./run-with-login.ts";
+export { approvedExecution } from "./run-with-login.ts";
+import { OUTCOME_TEXT, holderAllows, OWNER_COMMAND_SETUP_FAILED, readLoanOutcome, runWith, type Caller } from "./run-with-login.ts";
 
 export { collect, evaluationExecution } from "./process.ts";
 export { UNKNOWN_FALLBACK_LIMIT } from "./unknown-retries.ts";
@@ -79,6 +81,7 @@ async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own:
   const checked = await readOnlyCall(ctx, entry, args, ctx.commandCwd ?? "");
   if (checked.operation?.dynamic || !checked.read || checked.operation?.lendable === false) return false;
   const legacy = !checked.declared && !checked.operation && entry.command.readOnlyCall ? resource : undefined;
+  if (await commandLoan(ctx, entry, args, checked.operation) === "deny") return false;
   const slot = await retrySlot(ctx.app, ctx.runId, ctx.userId, entry, args, own, legacy);
   if (!slot || slot.rechecking) return slot;
   if (legacy) await refresh?.(legacy);
@@ -169,9 +172,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   prior?: CommandTrouble) {
   const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method;
   const said = await ownerSaid(app, runId, requester);
-  // In a run that borrows the owner's HOME the command would otherwise just run with the owner's login.
-  // A sandboxed run cannot: its wrapper only runs credential commands through the executor, which
-  // keeps the run's own identity, so the owner's login answers here as in an isolated run.
+  // Sandboxed calls and managed loans execute separately from a borrowed HOME.
   const ownHome = ctx.commandHomeUser === requester, isolated = ownHome || executor;
   const eligible = async () => await live() && !method.signal.aborted && activeUser(await findUser(app, requester)) && ownerFallback(app, ctx, said && await ownerSaid(app, runId, requester));
   const refresh = (resource: string) => refreshLegacy(ctx, entry, args, resource, eligible, runSignal);
@@ -206,11 +207,12 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
       return { decision: "deny" as const, message };
     }
   }
+  const loanRule = await commandLoan(ctx, entry, args, ctx.operation, true);
+  if (loanRule === "deny") return last ? { execution: last, notice: loanMessage } : { decision: "deny" as const, message: loanMessage };
   const resource = await lendResource(ctx, entry, args);
   if (resource && reason === "denied" && !said)
     return lendExecution(ctx, entry, args, resource, display, live, runSignal, { denied: true, last, applyUrl });
-  // A shared owner fallback cannot select other holders. Keep a known denial in
-  // force even if the plugin only has the legacy read-only hook or no precheck.
+  // Keep known denials even for legacy plugins.
   const target = !said && !ctx.operation?.dynamic ? commandResource(command, args) : undefined;
   const fallbackResource = reason === "denied" ? target : undefined;
   if (fallbackResource) await refresh(fallbackResource);
@@ -220,7 +222,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   const ownerReady = async () => !!owner && await ownerEligible(ctx, entry, eligible, said && !shared);
   if (ctx.operation?.dynamic && owner && await ownerReady()) {
     const proof = await authorizeDynamicRead(app, entry, ctx.operation, { requester, runId, holder: owner, args },
-      { signal: AbortSignal.any([runSignal, method.signal]), eligible: ownerReady, askUnknown: true,
+      { signal: AbortSignal.any([runSignal, method.signal]), eligible: ownerReady, askUnknown: true, card: loanRule === "approve",
         sharedFallback: async () => await fallbackHolder(ctx, entry, live) === owner });
     if (!proof.allowed) return last ? { execution: last, notice: proof.message } : { decision: "deny" as const, message: proof.message };
     shared = !!proof.shared;
@@ -260,7 +262,7 @@ async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: stri
   isolated: boolean, last: Execution | undefined, reason: keyof typeof REASON_TEXT, why: string, text: string,
   next?: { invite: () => string | Promise<string>; applyUrl: string | null; loan?: { resource: string; live: () => boolean | Promise<boolean>; eligible: () => boolean | Promise<boolean> } }) {
   const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method, name = await userName(app, requester);
-  if (!isolated && !command.ownerCommandEnv) {
+  if (!isolated && !command.ownerCommandEnv && !managedLoan(app, entry)) {
     // The command runs right after this answer, in the owner's environment this run already has.
     if (!await eligible() || runSignal.aborted)
       return { decision: "deny" as const, message: "出借设置或运行状态已变化，未使用其他登录。" };
@@ -337,51 +339,6 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
   const outcome = ran.aborted ? {} : await credentialOutcome(app, OWNER, runId, { command: command.name, args, cwd: ctx.commandCwd, ...ran.execution, output: ran.output }, false);
   return { execution: ran.execution, notice: [text, outcome.notice].filter(Boolean).join(" ") };
 }
-
-/**
- * Run on the login chosen at the gate. Card approval covers this exact call regardless of sharing.
- * Guest queries using a shared login have no approval and are already audited at the gate.
- */
-export async function approvedExecution(ctx: ToolContext, entry: Entry, args: string[], holder: string, live: () => boolean | Promise<boolean>, runSignal: AbortSignal,
-  cwd: string, { guestLoan, approvedBy }: { guestLoan?: string; approvedBy?: string }) {
-  const { app, runId } = ctx, { method, command } = entry, name = guestLoan ? "出借人" : await nameForOthers(app, holder);
-  if (!runId) return { decision: "deny" as const, message: "这条命令不在运行里，没有执行" };
-  const requester = beneficiaryFor(ctx);
-  const guest = ctx.role === "guest" || ctx.commandHomeUser === null;
-  const approval = !guest && !guestLoan && approvedBy === holder ? { approvedBy } : {};
-  const operation = command.describe && (holder !== requester || guestLoan || guest)
-    ? await describeCall(app, entry, { command: command.name, argv: args, cwd, member: requester, runId, ...approval }, ctx) : null;
-  if (operation?.lendable === false && (holder !== requester && !guestLoan || operation.dynamic))
-    return { decision: "deny" as const, message: approvedBy ? "插件不允许用批准人的登录" : "插件判定这次调用不能借用别人的登录，没有执行。" };
-  if (operation?.dynamic && (guestLoan || operation.effect === "read")) {
-    const proof = await dynamicReadPermission(app, entry, operation, { requester, runId, holder, args });
-    // guestLoan labels only a shared-login automatic query. With no such
-    // label, the gate has consumed an exact grant from this holder; unknown
-    // proof is allowed on that single attempt, but positive denial still wins.
-    if (proof === "denied" || guestLoan && proof !== "granted" ||
-        guest && operation.effect !== "read")
-      return { decision: "deny" as const, message: "未能用这份登录核实本次读取权限，这条命令没有执行。" };
-  }
-  const display = [command.name, ...commandWords(args)].join(" ");
-  const eligible = async () => await live() && !method.signal.aborted && (holder === OWNER || activeUser(await findUser(app, holder))) &&
-    (!operation?.dynamic || !operation.resource || (await knownAccess(app, method.kind, operation.resource, holder, true))?.allowed !== 0) &&
-    (holder === OWNER ? await availableLogin(app, OWNER, method.kind) : await usableCredential(app, holder, method.kind));
-  const reason = guestLoan ?? `按 ${name} 在群里的批准，用 ${name} 的登录执行`;
-  const ran = await runWith({ ...ctx, userId: requester, runId, commandCwd: cwd, operation }, entry, args, holder, eligible, runSignal,
-    guestLoan ? undefined : { reason, text: `${reason} ${display}。`, audited: "credentials.command", ownerApproved: holder === OWNER, holderApproved: true });
-  if (ran === "unavailable") return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这条命令没有执行` };
-  if (!ran) return { decision: "deny" as const, message: `无法用${name}的${method.name}运行这条命令，没有执行` };
-  if (ran.aborted) return { decision: "allow" as const, execution: ran.execution, notice: reason, failure: "命令中断，结果未确认" };
-  const result: { reason?: string; applyUrl?: string | null; notice?: string } =
-    await credentialOutcome(app, holder, runId, { command: command.name, args, cwd, ...ran.execution, output: ran.output, expectedMethod: method }, false);
-  const failed = result.reason && OUTCOME_TEXT[result.reason];
-  // The card is public to the chat. Never copy command output, login links or plugin diagnostics to it.
-  const failure = !result.reason ? undefined : failed || (ran.execution.code !== 0 ? `退出码 ${ran.execution.code}` : "命令返回了错误");
-  return { decision: "allow" as const, execution: ran.execution, failure, notice: reason + (failed ? `；${name}的登录${failed}${result.applyUrl ? "，可前往 " + result.applyUrl : ""}` : "") +
-    (result.reason === "failed" && result.notice ? "；" + result.notice : "") };
-}
-
-const OUTCOME_TEXT: Record<string, string> = { denied: "没有这个资源的权限", expired: "登录已过期", unauthenticated: "需要重新登录" };
 
 /** A borrowed-AI run (borrowedAiLogin) without an executor whose requester has a usable login: the command runs with it, nothing else. */
 async function requesterExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean | Promise<boolean>, runSignal: AbortSignal) {
@@ -697,6 +654,8 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
   const { method, command } = entry, { kind } = method;
   const { denied, last } = attempt, mode = app.config.credentials.lending;
   if (mode === "off") return { execution: last };
+  const loanRule = await commandLoan(ctx, entry, args, ctx.operation, true);
+  if (loanRule === "deny") return last ? { execution: last, notice: loanMessage } : { decision: "deny", message: loanMessage };
   const signal = AbortSignal.any([runSignal, method.signal]);
   const current = async () => await live() && !signal.aborted && app.config.credentials.lending === mode && activeUser(await findUser(app, requester));
   async function candidate(id: string) {
@@ -727,14 +686,15 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
       const next = await candidate(holder.id);
       if (next && (!holder.shared || next.shared)) return next;
     };
-    const card = mode === "confirm" || !holder.shared || !holder.ready;
+    const needsConsent = mode === "confirm" || !holder.shared || !holder.ready;
+    const card = needsConsent || loanRule === "approve";
     const target = denied ? holder.id : requester, dynamic = ctx.operation?.dynamic;
     let exactApproval = false, sharedFallback = false;
     const direct = async () => await fallbackHolder(ctx, entry, live) === holder.id;
     const eligible = async () => !!(await status())?.ready && (!sharedFallback || await direct()) && (await knownAccess(app, kind, resource, target, dynamic))?.allowed !== 0;
     if (!await status()) continue;
     // For a private login, check the target using an already authorized checker before using or contacting that holder.
-    const privateCheck = card && (!dynamic && denied || dynamic && !holder.shared);
+    const privateCheck = needsConsent && (!dynamic && denied || dynamic && !holder.shared);
     if (privateCheck && !await holderCanRead(ctx, entry, args, resource, holder.id, budget)) { notAsked++; continue; }
     used++;
     if (dynamic && ctx.operation) {
@@ -749,8 +709,10 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
       exactApproval = result.once;
       sharedFallback = !!result.shared;
     } else if (card) {
-      const answer = await confirmCredential(app, runId, requester, holder.id, kind, resource, commandLine(command.name, args), signal,
-        holder.ready ? undefined : method, async () => !!await status());
+      const answer = await confirmCredential(app, runId, requester, holder.id, kind, resource, commandLine(command.name, shownArgv(args)), signal,
+        holder.ready ? undefined : method, async () => !!await status(),
+        loanRule === "approve" ? { argsHash: digest([command.name, ...args]), unverified: false } : undefined);
+      exactApproval = loanRule === "approve" && answer === true;
       if (answer !== true) {
         confirmation = answer === "pending" ? `已有一张借用卡在等${await nameForOthers(app, holder.id)}答复`
           : holder.ready ? "持有人没同意" : "持有人没同意或没完成登录";

@@ -18,6 +18,7 @@ export type Hook = { name: string; label: string | null; headerPath: string; url
   lastRefused?: { at: number; status: number; count: number } | null };
 export type Service = { name: string; description: string; command: string; running: boolean; startedAt: string | null; streams: number; log: string[] };
 export type Plugin = {
+  loanRules?: number;
   id: string;
   name: string;
   description: string;

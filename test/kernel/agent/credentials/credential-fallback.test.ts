@@ -1,4 +1,5 @@
-import { name, kind, args, resource, app, server, token, runId, ownerHome, drop, linuxSandbox, check, verify, hold, gate, wrapper, setDrop, registerFixture, readOnlyCall } from "./execution-fixture.ts";
+import { answerAsk } from "../../../../src/kernel/asks/asks.ts";
+import { pendingConfirmation, name, kind, args, resource, app, server, token, runId, ownerHome, drop, linuxSandbox, check, verify, hold, gate, wrapper, setDrop, registerFixture, readOnlyCall } from "./execution-fixture.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -14,6 +15,26 @@ import { executedCommands } from "../../../../src/kernel/agent/commands/command-
 import { reportCommandTrouble } from "../../../../src/kernel/agent/commands/command-trouble.ts";
 import { endActing, setActing } from "../../../../src/loops/rules/acting.ts";
 import { createRun, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+
+it("借用规则只限制换登录，拒绝不尝试兜底，审批只对这次有效，执行前重查设置", async () => {
+  app.config.credentials.ownerFallback = true;
+  const rule = { subject: "user:reader", target: "command:" + name, match: "keyword" as const, values: ["sample"], action: "deny" as "deny" | "approve" };
+  app.config.plugins.loans = { fixture: { fallback: "allow", groups: [], rules: [rule] } };
+  expect(await gate()).toMatchObject({ decision: "deny", message: expect.stringContaining("借用权限") });
+  expect(verify).not.toHaveBeenCalled();
+  rule.action = "approve";
+  const first = gate();
+  await answerAsk(app, (await pendingConfirmation())!.id, { approved: true, by: "owner" });
+  expect((await first).execution?.code).toBe(0);
+  const next = gate();
+  const request = await pendingConfirmation();
+  rule.action = "deny";
+  await answerAsk(app, request!.id, { approved: true, by: "owner" });
+  expect((await next).execution).toBeUndefined();
+  app.config.credentials.ownerFallback = false;
+  await run(app.db, "update credential_holds set state='logged-in' where user_id='reader' and kind=?", kind);
+  expect(await gate()).toMatchObject({ decision: "allow", report: true });
+});
 
 const unknownText = "viewer account cannot inspect project 123";
 const examples = () => all<{ kind: string; evidence: string }>(app.db, "select * from learned_command_troubles");

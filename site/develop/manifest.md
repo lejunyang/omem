@@ -165,6 +165,10 @@ tools: [search, read_source, recall, remember, "group:github"]
 
 设置页会把 `tools` 原样列给使用者看，只写真正用得到的。
 
+## loanCapabilities：借用权限点
+
+需要把一个命令里的不同查询分开授权时，声明 `loanCapabilities`，每项填写插件内唯一的 `id` 和界面显示的 `label`。可以声明 1–128 项。成员用自己的登录时不受影响。只需要按参数关键词审批时可以省略。见[声明借用权限点](./extensions#声明借用权限点)。
+
 ## settings：给使用者填的设置
 
 omem 按这里的声明画出设置表单，插件不用自己做设置页。每个人各存一份。

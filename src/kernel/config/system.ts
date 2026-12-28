@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loanPolicy } from "../modules/plugins/loans/schema.ts";
 import { telemetryGrant } from "../modules/plugins/telemetry/telemetry-schema.ts";
 import { modulesSchema } from "../modules/switch.ts";
 import { contextSchema } from "../modules/context-state.ts";
@@ -103,7 +104,7 @@ export const systemFields = {
    */
   /** Per-plugin choices of the owner that are not the plugin's own settings: the nav icon. */
   /** Plugins: the nav icon the owner chose, and the ones turned off (their code does not load). */
-  plugins: z.object({ telemetry: z.record(z.string(), telemetryGrant).default({}), eventSpaces: z.record(z.string(), z.array(z.string())).default({}), icons: z.record(z.string(), z.string()).default({}), disabled: z.array(z.string()).default([]) }).prefault({}),
+  plugins: z.object({ loans: z.record(z.string(), loanPolicy).optional(), telemetry: z.record(z.string(), telemetryGrant).default({}), eventSpaces: z.record(z.string(), z.array(z.string())).default({}), icons: z.record(z.string(), z.string()).default({}), disabled: z.array(z.string()).default([]) }).prefault({}),
   remoteGrants: z.object({ defaultHours: z.number().positive().max(8760).default(2), maxHours: z.number().positive().max(8760).default(24) }).default({ defaultHours: 2, maxHours: 24 }),
   shares: z.object({ expiryDays: z.number().int().min(0).max(3650).default(0) }).default({ expiryDays: 0 }),
   /**

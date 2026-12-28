@@ -756,7 +756,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | --- | --- | --- |
 | `readOnly` | — | 固定的只读命令，按 `subcommand`、`args` 或 `options` 匹配 |
 | `readOnlyCall(call, ctx)` | 3 秒 | 旧版只读检查。未命中 `readOnly` 且没有有效描述时可用。拿不准返回 `false` |
-| `describe(call, ctx)` | 3 秒 | 说明这条命令是什么操作：`{ op, effect, dynamic?, resource?, group?, lendable?, label?, why? }`，`effect` 是 `read`、`write` 或 `unknown` |
+| `describe(call, ctx)` | 3 秒 | 说明这条命令是什么操作：`{ op, effect, dynamic?, resource?, requires?, group?, lendable?, label?, why? }`，`effect` 是 `read`、`write` 或 `unknown` |
 | `strictDescribe` | — | `describe` 出错时拦下，而不是当普通命令 |
 | `judge(call, ctx)` | — | 决定 `allow`、`approve`、`deny` 或 `log`，可带标题、理由和由谁审批 |
 | `inputs(argv)` | — | 命令行里点名的输入文件，最多 4 个、每个 256 KB。omem 读出内容放进 `call.inputs`，审批和内容绑定 |
@@ -774,6 +774,30 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 业务群里另一位成员批准了卡片上的命令，omem 用他的登录执行前，最后一次 `describe` 会收到 `call.approvedBy`（批准人的用户 ID）。`member` 仍是发起人。自动借用登录时没有这个字段。插件可以据此逐条核对参数，仍不允许的调用返回 `lendable: false`。
 
 `outcome` 和 `outcomes` 都没给结论时，omem 再检查命令的通用报错。退出码为 0 时，单条响应中的失败状态和错误字段可说明本次调用失败。同样的内容夹在多条任务记录里，不能单独据此判断无权。标准输出和错误输出各有完整响应，一路明确成功、另一路明确失败时，通用判断保留原始输出，不改权限记录，也不换登录。
+
+### 声明借用权限点
+
+只需要按命令参数里的关键词审批时，直接在[插件设置](../features/plugins#访客查某张表时先审批)里配。要把同一条命令的不同查询分别授权，在 `plugin.yaml` 顶层声明权限点。ID 在本插件内唯一。
+
+```yaml
+loanCapabilities:
+  - { id: report.read, label: 查看报表 }
+  - { id: report.detail, label: 查看明细 }
+```
+
+凭据命令用 `describe` 的 `op` 对应权限点。一个查询需要多个权限点或资源时，先检查 `api.supportsLoanCapabilities`，再返回 `requires`。下面是一次查询两份报表的描述。
+
+```ts
+return {
+  op: "report.batch", effect: "read", dynamic: true,
+  resource: "report-batch:sample",
+  requires: [{ capability: "report.read", resources: ["prod.report.orders", "prod.report.refunds"] }],
+}
+```
+
+- `resource` 仍给凭据预检用。`requires` 里的资源由宿主逐项核对，无需把表结构写进宿主。省略 `requires` 时沿用 `op` 和该命令原有的资源名。
+- 声明权限点后，给要借用的查询都配好对应关系。未声明的权限点和不完整的描述不会借出。成员自己的登录不检查借用权限。
+- 只读工具声明 `loan: "report.read"`，调用 `ctx.connection` 借用连接时，宿主按这个权限点和连接器 ID 检查。进程内和隔离运行都支持。
 
 ### 其他供给
 

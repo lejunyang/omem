@@ -753,6 +753,9 @@ await loadPlugins(app);
 await trustPlugin(app, "stagekit", "isolated");
 await trustPlugin(app, "helperkit", "isolated");
 await trustPlugin(app, "acmeauth", "inprocess");
+app.config.plugins.loans = { acmeauth: { fallback: "allow", groups: [], rules: [
+  { subject: "guests", target: "command:acme-demo", match: "keyword", values: ["sales.orders", "sales.refunds"], action: "approve" },
+] } };
 await trustPlugin(app, "eventhub", "inprocess");
 await trustPlugin(app, "opsmeter", "inprocess");
 {
@@ -3371,6 +3374,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "insights-pairing", path: "/insights?tab=omem&section=pairing", space: "personal", prepare: async (p) => { const h = p.getByRole("heading", { name: "Pair", exact: true }); await h.scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await h.evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
   { name: "ask-view", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.locator(".ui-view").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-page", path: `/ask/${proto.id}`, prepare: async (p) => { await p.waitForTimeout(1500); await p.locator(".ui-page").scrollIntoViewIfNeeded(); await p.waitForTimeout(500); } },
+  { name: "plugin-loans", path: "/settings?tab=plugins", prepare: async p => {
+    await p.locator("#plugin-acmeauth").getByRole("button", { name: /借用权限/ }).click();
+    await p.getByRole("dialog", { name: "借用权限" }).getByLabel("关键词", { exact: true }).waitFor();
+  } },
   { name: "plugin-english", path: `/plugin/english?session=${tutor.conversationId}`, prepare: async (p) => { await p.waitForTimeout(1500); } },
   // Speaking practice inside the English page: an assessed talk (a voice model configured), and starting one without a voice model yet.
   { name: "english-speaking", path: `/plugin/english?session=${talk.conversationId}`, before: async (p) => void (await p.route("**/api/plugins/english/voice", (r) => r.fulfill({ json: { allowed: true, ready: true, detail: "", api: "live", model: "gpt-live-1" } }))), prepare: async (p) => { await p.waitForTimeout(1500); } },

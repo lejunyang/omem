@@ -107,6 +107,7 @@ const LABELS: Record<string, string> = {
   "line.ask": "在群里问进度的开关", "line.breakdown": "把工作线拆成事项", "line.fold": "工作线并回事项", "line.milestone": "工作线的节点", "line.owner": "换工作线的主人", "line.steward": "工作线的代理负责人", "line.unfold": "撤销并回，恢复工作线", "line.upgrade": "事项升成工作线",
   "line-routine.on": "打开工作线的例行推进", "line-routine.off": "关掉工作线的例行推进", "member-assist.self": "成员改自己的推进设置", "member-progress.ask": "向成员问进度", "team-line.ask": "为团队工作线问成员",
   "memory.asks": "改记忆能回答的问题", "wiki.asks": "改页面能回答的问题", "wiki.shelve": "收起 Wiki 页", "wiki.unshelve": "恢复收起的 Wiki 页", "wiki.outline": "改 Wiki 的栏目", "range.private": "范围改成仅私下", "range.mine": "范围改成跟着我",
+  "plugins.loans": "插件借用权限设置", "plugins.loan.check": "插件借用权限检查",
   "plugin.tool.write": "插件工具写入", "plugins.telemetry": "插件收运行数据的开关", "plugins.telemetry.destination": "运行数据发到哪里", "plugins.trust.permanent": "一直信任插件", "plugins.trust.permanent.off": "不再一直信任插件",
   "queries.create": "存下一个查询", "queries.delete": "删除查询", "queries.preview": "试跑查询", "queries.start": "开始跑查询", "queries.done": "查询跑完了", "queries.failed": "查询没跑成",
   "queries.add": "授权别人用查询", "queries.revoke": "收回查询的授权", "queries.mode": "查询授权要不要先问", "queries.audience": "查询授权给谁看", "queries.pause": "暂停查询的授权", "queries.resume": "恢复查询的授权",

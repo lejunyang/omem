@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PluginPack from "./PluginPack.vue";
+import PluginLoans from "./PluginLoans.vue";
 import PluginSettings from "./PluginSettings.vue";
 import LearnedTroubles from "../../improve/components/LearnedTroubles.vue";
 import { useRoute } from "vue-router";
@@ -24,6 +25,7 @@ import { usePluginInstall } from "../lib/plugin-install";
 
 const route = useRoute();
 const editing = ref<Plugin | null>(null);
+const loans = ref<Plugin | null>(null);
 const plugins = ref<Plugin[] | null>(null);
 const services = ref<Record<string, Service[]>>({});
 const {
@@ -139,6 +141,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
       <div v-if="warned" class="stack" role="status"><strong>{{ warned.id }} 装好了，有几处要留意</strong><p v-for="w in warned.warnings" :key="w" class="hint">{{ w }}</p></div>
     </div>
     <PluginPack />
+    <PluginLoans v-if="loans" :key="loans.id" :plugin="loans.id" :title="loans.name" @close="loans = null" @saved="load" />
     <PluginSettings v-if="editing" :key="editing.id" :plugin="editing.id" :title="editing.name" @close="editing = null" @saved="load" />
     <Skeleton v-if="!plugins" variant="text" :rows="4" />
     <p v-else-if="!plugins.length" class="muted">还没有插件。</p>
@@ -163,6 +166,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
           <p v-if="p.description" class="p-desc">{{ p.description }}</p>
         </div>
         <div class="p-ctl">
+          <button v-if="p.loanRules !== undefined && (p.permissions.credential || p.permissions.tools.some(t => !t.write) || p.loanRules)" class="btn ghost sm" @click="loans = p">借用权限{{ p.loanRules ? " · " + p.loanRules : "" }}</button>
           <button v-if="p.settings" class="btn ghost sm" @click="editing = p">设置</button>
           <UiCheckbox :model-value="p.enabled" switch size="sm" :aria-label="`启用${p.name}`" @change="(v) => setEnabled(p, v)">{{ p.enabled ? "已启用" : "已停用" }}</UiCheckbox>
         </div>

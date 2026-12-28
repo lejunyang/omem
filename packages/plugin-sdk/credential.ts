@@ -64,7 +64,11 @@ type CommandMatch = {
   /** Named options, e.g. { instance: "sample", verbose: true }. False requires absence. */
   options?: Record<string, string | boolean>;
 };
+/** Each capability and every named resource must be allowed when borrowing a login. */
+export type LoanRequirement = { capability: string; resources?: string[] };
 export type CommandDescription = {
+  /** Plugin-local IDs from loanCapabilities. No effect on the caller's own login. */
+  requires?: LoanRequirement[];
   /** Stable operation key (1–300 characters, single line, no control characters). */
   op: string;
   /** Effect on the remote service. Writing a local output file does not count. */
@@ -362,6 +366,7 @@ export type CredentialApi = {
   /** Older hosts omit this flag: they reject a command's `inputs`. */
   supportsCommandInputs?: true;
   /** Older hosts omit this flag: they reject a description's `group`. */
+  supportsLoanCapabilities?: true;
   supportsDynamicGroup?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
