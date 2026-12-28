@@ -692,7 +692,7 @@ async function settleWorkRound(app: App, r: Run) {
 function settleWikiWrite(app: App, r: Run) {
   if (r.kind !== "wiki-write" && r.kind !== "wiki-resolve") return;
   // A page written for nominations of what to keep: they now point at it (wiki/distill.ts).
-  if (Array.isArray(r.input.distill)) import("../../../context/wiki/distill.ts").then(({ settleWriteRun }) => dbAfter(async () => settleWriteRun(app, await getRun(app, r.id)))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
+  if (Array.isArray(r.input.distill)) import("../../../context/wiki/distill.ts").then(({ settleWriteRun }) => dbAfter(async () => settleWriteRun(app, await getRun(app, r.id)))).catch((e) => console.warn(`[omem] 知识更新建议收尾失败：${(e as Error).message}`));
   import("../../../context/wiki/verify.ts")
     .then(({ settleWikiRun }) => dbAfter(async () => settleWikiRun(app, await getRun(app, r.id))))
     .catch((e) => console.warn(`[omem] Wiki 生成收尾失败：${(e as Error).message}`));

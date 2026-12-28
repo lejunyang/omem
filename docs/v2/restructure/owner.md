@@ -977,10 +977,10 @@ const label = user === reader ? "你" : userName(app, user);
 | --- | --- | --- | --- |
 | `GET /api/work-files/records` | 全库工作文件的记录迁移、执行和撤销；`src/data/http.ts:106` | 管理员 | settings.knowledge.view / edit |
 | `POST /api/work-files/records` | 全库工作文件的记录迁移、执行和撤销（`work.fileWorkRecords`、`work.undoWorkRecords`）；`src/data/http.ts:107` | 管理员 | settings.knowledge.view / edit |
-| `GET /api/distill/nominations` | 读取沉淀提名和进度（`backfillProgress`）；`src/data/http.ts:115` | 可放开 | wiki.view；提名按空间，关联运行按 runs.view |
+| `GET /api/distill/nominations` | 读取知识更新建议和进度（`backfillProgress`）；`src/data/http.ts:115` | 可放开 | wiki.view；提名按空间，关联运行按 runs.view |
 | `GET /api/distill/backlog` | 估计 / 启动全库存量沉淀；`src/data/http.ts:122` | 管理员 | settings.knowledge.view / edit |
 | `POST /api/distill/backlog` | 估计 / 启动全库存量沉淀（`startBacklog`、`backlogEstimate`）；`src/data/http.ts:123` | 管理员 | settings.knowledge.view / edit |
-| `POST /api/distill/nominations/:id` | 采纳或拒绝沉淀提名，调整写入空间（`tx`）；`src/data/http.ts:129` | 可放开 | space.manage + wiki.write；换空间检查新旧两边 |
+| `POST /api/distill/nominations/:id` | 采纳或拒绝知识更新建议，调整写入空间（`tx`）；`src/data/http.ts:129` | 可放开 | space.manage + wiki.write；换空间检查新旧两边 |
 
 ### 接口 · flows
 

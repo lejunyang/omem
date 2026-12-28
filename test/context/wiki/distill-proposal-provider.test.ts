@@ -33,7 +33,7 @@ function http(app: Awaited<ReturnType<typeof testApp>>) {
   return server;
 }
 
-describe("沉淀提名原表 provider", () => {
+describe("知识更新建议原表 provider", () => {
   it("加载只导出，登记由组装负责", () => {
     // src/app/proposal-code.ts names the permanent kinds; a second registration of the same kind is refused.
     expect(findProposalKind(provider.id)).toBe(provider);

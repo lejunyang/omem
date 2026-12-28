@@ -38,7 +38,7 @@ export type EraseRight = "own" | "manage" | "shared" | "apply" | "none";
 export const ERASE_KIND = "erase-request";
 const KIND: Record<string, string> = {
   source: "材料", file: "附件", memory: "记忆", page: "Wiki 页", finding: "整理结果", profile: "画像", item: "事项", "item-event": "事项时间线", "item-change": "关键变化",
-  "item-next": "下一步", "item-note": "事项更新", nomination: "沉淀提名", question: "未决问题", card: "复习卡片", answer: "助手的回答",
+  "item-next": "下一步", "item-note": "事项更新", nomination: "知识更新建议", question: "未决问题", card: "复习卡片", answer: "助手的回答",
 };
 export const kindText = (kind: string) => KIND[kind] ?? "别的记录";
 

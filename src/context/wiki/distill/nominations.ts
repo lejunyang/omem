@@ -429,7 +429,7 @@ export type Settlement = { id: string; decision: "page" | "written" | "merged" |
 export async function settleNominations(app: App, runId: string, items: Settlement[]) {
   return withinTx(app.db, async () => {
     const me = await one<{ kind: string; input: string; space_id: string | null }>(app.db, "select kind, input, space_id from runs where id = ?", runId);
-    if (me?.kind !== "distill") throw new HttpError(400, "settle_nominations 只在沉淀提名的运行里用");
+    if (me?.kind !== "distill") throw new HttpError(400, "settle_nominations 只在处理知识更新建议时用");
     const mine = new Set(json<{ ids?: string[] }>(me.input, {}).ids ?? []);
     const group = json<{ group?: string }>(me.input, {}).group;
     const space = me.space_id ?? "";

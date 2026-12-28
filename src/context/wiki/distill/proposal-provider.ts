@@ -31,7 +31,7 @@ function adapt(row: Row): Proposal {
   };
 }
 async function readRow(app: App, id: string, caller: ProposalCaller) {
-  if (!await authorized(app, caller)) throw new HttpError(403, "你不能查看沉淀提名");
+  if (!await authorized(app, caller)) throw new HttpError(403, "你不能查看知识更新建议");
   const row = await one<Row>(app.db, `${select} where n.id=?`, id);
   if (!row) throw new HttpError(404, "没有这条提名");
   return row;
@@ -65,7 +65,7 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
 
 /** Export only. Approval queues writing; the original writer reports the result. */
 export const distillNominationProposalKind: ProposalKind = {
-  id: kindId, label: "沉淀提名", list,
+  id: kindId, label: "知识更新建议", list,
   async read(app, id, caller) {
     const row = await readRow(app, id, caller), proposal = adapt(row);
     return { proposal, diff: await this.preview(app, proposal), actions: row.status === "owner" ? ["adopt", "reject"] : [],

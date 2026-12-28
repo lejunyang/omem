@@ -132,7 +132,7 @@ export const kindLabel: Record<string, string> = {
 export const runKindLabel: Record<string, string> = {
   "quality-audit": "每晚抽检",
   "outcome-review": "复查回复结果",
-  distill: "沉淀提名",
+  distill: "知识更新建议",
   "distill-scout": "核查口径线索",
   "file-scout": "核查工作文件",
   external: "外部 Agent",

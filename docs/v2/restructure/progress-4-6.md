@@ -13,7 +13,7 @@
 | P5 | 档案改动提议和复盘学习的实现搬回各自的层，内核里的 `proposals.ts` 删掉 | `src/context/profiles/proposals/{store,apply,provider}.ts`、`src/loops/improve/proposals/{expiry,learning}.ts` |
 | P4 | 技能分享接到统一契约；空间里的技能可以提到全库 | `src/context/skills/proposals/{provider,promotion}.ts` |
 | P6 | Mock 改动、设计规范两种提议接到统一契约，由各自的模块登记，模块关着时不列 | `src/loops/mocks/proposal-provider.ts`、`src/loops/uidesign/module/proposal-provider.ts` |
-| P7 | 事项更新提议、沉淀提名接到统一契约 | `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts` |
+| P7 | 事项更新提议、知识更新建议接到统一契约 | `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts` |
 | P3a–P12、P13a | 通用决定、接口和组装、AI 规则与历史来源、记忆 / Wiki / 口径 / 材料的晋升、材料分享条目（`source_entries`）、技能的全库落点（12-14 前合入，逐件见变更记录） | `src/kernel/proposals/`、`src/app/proposal-code.ts`、`src/context/sources/shared/` |
 | P4b | 技能分享旧卡映射到统一提议（`GET /api/skills/share-asks/:askId/proposal`，只回引用和版本）；候选技能提交后，决定人在详情里看到提议人确认的那一版描述、正文和附件 | `src/context/skills/share/review.ts`、`src/context/skills/proposals/hints.ts` |
 | P13b | 全库空间：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者；“没指定时 409”“采纳人是能管理设置的人”两条判断已写好，四种提议已由下方 P13c 接到全库 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
@@ -25,7 +25,7 @@
 | P14b-3 | 事项材料也认条目 id，保留原件关联；挂共享线与引用同权，撤销和原件删除分开提示 | `src/context/items/work/materials.ts`、`src/context/items/members/shared-lines.ts` |
 | P13c | 记忆、Wiki、口径、材料从团队空间提到全库：只开“团队空间 → 全库”，落在 `members.librarySpace` 指的共享空间，采纳人是能管理设置的人；材料要原主人给过 `reshare: "library"`；主助手的工具加 `group:proposals`；设置页换全库空间时提示旧空间还剩几个读者 | `src/kernel/proposals/library-target.ts`、四种的 `promotion.ts` / `provider.ts`、`src/kernel/proposals/tools.ts` |
 
-- **原六种适配已完成组装**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。AI 规则、历史及新的晋升种类也已有登记，分别见 `src/app/proposal-code.ts` 和模块清单。
+- **原六种适配已完成组装**：技能分享、档案改动、Mock 改动、设计规范、事项更新、知识更新建议。AI 规则、历史及新的晋升种类也已有登记，分别见 `src/app/proposal-code.ts` 和模块清单。
 - **和设计不同的地方**：
   - 统一决定服务已合入；适配旧提议时仍可由原有能力检查约束谁能采纳。不扩大旧审批权限。
   - 原通知地址仍保留。源码已有统一详情，P15 提供旧地址桥接；跳转仍有待办首屏扫描问题。

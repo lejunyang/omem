@@ -31,7 +31,7 @@ export async function generateWiki(app: App, input: {
   /** Existing pages to revise as the focus says: each goes straight to a writer, nothing is planned. */
   pages?: string[];
   correctionId?: string;
-  /** 沉淀提名：这几条的内容写进 `pages` 那一页，由那次写作结算（outline/gate.ts）。 */
+  /** 知识更新建议：这几条的内容写进 `pages` 那一页，由那次写作结算（outline/gate.ts）。 */
   distill?: string[];
   /** The covered paragraphs of these pages, by their marks: only they are written, from what they still stand on (context/erasure/rewrite.ts). */
   erased?: string[];

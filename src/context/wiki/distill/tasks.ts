@@ -89,7 +89,7 @@ export async function pageTask(app: App, space: string, list: NominationRow[]) {
   const sections = await planSections(app, space);
   return [
     `有 ${list.length} 件值得留下的事（排查案例或知识点）被提名，都在空间 ${space}。${DRAFT}`,
-    "按角色说明的“沉淀提名”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读材料），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
+    "按角色说明的“知识更新建议”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读材料），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
     `这批最多写 ${app.config.wiki.distill.writing.pagesPerBatch} 页。值得写但排不下的用 decision=later 交回，page 写建议的路径，note 写核实到了什么，下一批先写它们；不要因为页数否掉。`,
     "",
     "## 提名",
@@ -104,7 +104,7 @@ export async function pageTask(app: App, space: string, list: NominationRow[]) {
 export async function experienceTask(app: App, space: string, list: NominationRow[]) {
   return [
     `有 ${list.length} 条以后同类事可以照做的经验被提名，都在空间 ${space}。${DRAFT}要改的是一条记忆时用 supersede 改那一条。`,
-    "按角色说明的“沉淀提名”一节：读依据（read_run、read_source），站得住的按“怎么写记忆”记成 experience（remember；已有相近的用 supersede 改那一条），站不住、只对当时有效或已经有人记过的不记；用 settle_nominations 给每一件一个结论，written / merged 时 result 写记忆的 mem:<id>。",
+    "按角色说明的“知识更新建议”一节：读依据（read_run、read_source），站得住的按“怎么写记忆”记成 experience（remember；已有相近的用 supersede 改那一条），站不住、只对当时有效或已经有人记过的不记；用 settle_nominations 给每一件一个结论，written / merged 时 result 写记忆的 mem:<id>。",
     "",
     "## 提名",
     ...await seqMap(list, (n) => nominationText(app, n)),
@@ -162,7 +162,7 @@ export async function pageSpaces(app: App, space: string, slug?: string) {
 
 export async function dataTask(app: App, space: string, list: NominationRow[]) {
   return [
-    `空间 ${space} 有 ${list.length} 条数据口径提名。${DRAFT}按角色说明的“沉淀提名”和“口径条目”两节写：一个数据对象（事件、表、数据集、看板、指标、接口）一份条目 ${DEF_DIR}/<系统>/<对象>.md；要改已有条目时读出来改写（不追加），写清这次确认了什么，更新“最近确认”。条目头几行照技能 data-sources 的样子写“- 系统：”“- 种类：”“- 别名：”“- 最近确认：”。同一个对象的几条并进一份。把草稿里的 asks、别名和适用的问题转成人会问的话，写进条目的“问法”小节；别名头部仍保留对象名供识别。写成页面或经验记忆时，把这些问法同时传入 asks。`,
+    `空间 ${space} 有 ${list.length} 条数据口径提名。${DRAFT}按角色说明的“知识更新建议”和“口径条目”两节写：一个数据对象（事件、表、数据集、看板、指标、接口）一份条目 ${DEF_DIR}/<系统>/<对象>.md；要改已有条目时读出来改写（不追加），写清这次确认了什么，更新“最近确认”。条目头几行照技能 data-sources 的样子写“- 系统：”“- 种类：”“- 别名：”“- 最近确认：”。同一个对象的几条并进一份。把草稿里的 asks、别名和适用的问题转成人会问的话，写进条目的“问法”小节；别名头部仍保留对象名供识别。写成页面或经验记忆时，把这些问法同时传入 asks。`,
     "草稿和依据对不上、或说的是查日志、查某一单这类不是定义数据对象的，settle 成 rejected，note 写一句。同一个数两次口径不一样的，在条目里分别写清各自适用什么问题；判断不了哪个对的，两边都写进条目的“待确认”，各带依据，照常交 written / merged，不用等人定。",
     "用 settle_nominations 给每一条一个结论：written（新建了条目）/ merged（改进了已有条目），result 写条目的 src:<id>。",
     "",

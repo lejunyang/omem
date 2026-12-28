@@ -6139,7 +6139,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | pf-07 | 网页上把一条人物事实标“有误” | 下次整理这个群的任务里有“以前记错过的” | `test/context/sources/import/ingest-findings-context.test.ts` |
 | pf-08 | `node scripts/profile-coverage.ts` | 只读跑完，只输出数字 | 手动 |
 
-## 沉淀提名、口径条目、工作文件分两种（2026-12-03）
+## 知识更新建议、口径条目、工作文件分两种（2026-12-03）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |

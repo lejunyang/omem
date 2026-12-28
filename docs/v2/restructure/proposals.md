@@ -18,7 +18,7 @@
 | 事项进展 | `item_update_proposals` | `src/context/items/changes/update-proposals.ts` · `submitItemUpdate` · 60–72 |
 | 人物、群画像 | `profile_facts`，直接写事实和修订链 | `src/context/sources/profiles.ts` · `writeProfileFact/retractProfileFact` · 314–380；`src/loops/flows/tools/findings.ts` · `update_profile` · 150–185 |
 | Mock / 设计规范 | `mock_proposals` / `uidesign_spec_proposals` | `src/loops/mocks/proposals.ts` · `proposeMockChange` · 111–131；`src/loops/uidesign/spec-proposals.ts` · `proposeSpecChange` · 216–230 |
-| 沉淀提名 | `distill_nominations`，负责排写作和记录成果 | `src/context/wiki/distill/nominations.ts` · `nominate/settleNominations` · 198–289、335 起 |
+| 知识更新建议 | `distill_nominations`，负责排写作和记录成果 | `src/context/wiki/distill/nominations.ts` · `nominate/settleNominations` · 198–289、335 起 |
 | 命令故障提议 | `command_trouble_proposals` 留历史；没有现行写入方 | `src/loops/improve/command-learning.ts` · `learnedExamples/cancelPluginChangeAsks` · 292–322；`src/kernel/db/migrations/0223-0279.ts` · 建表 · 160–164 |
 | AI 规则 | `runs.input/output`、`asks.context`，确认后改配置文件 | `src/kernel/agent/prompt/ai-policy-proposal.ts` · `startPolicyDraft/submitPolicyDraft` · 53–59、260–276 |
 
@@ -97,7 +97,7 @@
 
 依据：`src/loops/mocks/proposals.ts` · `applyChanges/proposeMockChange/decideProposal` · 39–98、111–131、165–197；`src/loops/mocks/module.ts` · routes/pull · 17–53；`src/loops/mocks/http.ts` · `registerMockRoutes` · 46–55；`src/loops/uidesign/spec-proposals.ts` · `nextFile/proposeSpecChange/decideSpecProposal` · 93–165、216–230、256–272；`src/loops/uidesign/module/http.ts` · rules · 62–64；`src/loops/uidesign/http/spec.ts` · `registerUiDesignSpecRoutes` · 86–105。
 
-### 1.8 沉淀提名
+### 1.8 知识更新建议
 
 | 项 | 当前实现 |
 | --- | --- |
@@ -132,7 +132,7 @@
 | `notify-rule:` | 免提醒规则 | 可删除规则来撤回 |
 | `search-miss:` | `distill_leads` 的检索核查 | 已核查的学习记录，无行为撤回 |
 
-每路转成 `EvolutionEntry`，按时间合并，返回 pending/applied/undone 数量；详情带 diff、运行与回放。`evolution-follow` 另连“接着改”的链。没有并入事项提议、Mock、规范、普通沉淀提名、命令旧提议、AI 规则 ask，也没有把用量提示当提议。
+每路转成 `EvolutionEntry`，按时间合并，返回 pending/applied/undone 数量；详情带 diff、运行与回放。`evolution-follow` 另连“接着改”的链。没有并入事项提议、Mock、规范、普通知识更新建议、命令旧提议、AI 规则 ask，也没有把用量提示当提议。
 
 **当前权限**：`/api/evolution` 三个接口都是安装者专用；share 的 actions 仍用该固定用户计算。空间管理者能从 ask 决定技能，尚不能从这份列表完整处理。出处：`src/loops/improve/evolution.ts` · `SOURCES/listEvolution/evolutionDetail/actOnEvolution` · 217–297，`proposals` · 113–133；`src/app/http/agents.ts` · 135–147；`src/kernel/identity/routes.ts` · 255；`web/src/modules/improve/views/Evolution.vue`、`components/EvolutionFeed.vue`。
 
@@ -156,7 +156,7 @@
 | `propose_lines` | lines（线名、why/goal、事项/群/文档） | 工作线交结果并直接归并；只准 work-state、固定用户、有 run | `src/context/items/tools/lines.ts` · 定义 · 70–76；`src/context/items/work/line-schemas.ts` · `proposeSchema` · 50–60 |
 | `uidesign_spec_propose` | space?/spec?、change(kind、reason、evidence?、path/value 等) | 规范提议；uidesign 组，主助手可授予 | `src/loops/uidesign/tools/spec.ts` · 定义 · 49–55；`spec-proposals.ts` · `specProposalInput` · 28–53 |
 | `share_skill` | name、to、new_name?/description?/body?、note | 技能 share；skills 组；自己的对话，能力与个人范围再查 | `src/context/skills/tools/library.ts` · `registerShareSkillTool` · 92–119 |
-| `nominate_distill` | kind/conclusion、detail、why?/space?/refs?/target?/object?/leads?/task?/item? | 沉淀提名；整理（ingest）、outcome-reviewer、各 scout 和日常 distill 组运行 | `src/loops/rules/tools/wiki.ts` · `registerNominateDistillTool` · 12–56；`src/context/sources/roles/ingest.md` · tools · 3 |
+| `nominate_distill` | kind/conclusion、detail、why?/space?/refs?/target?/object?/leads?/task?/item? | 知识更新建议；整理（ingest）、outcome-reviewer、各 scout 和日常 distill 组运行 | `src/loops/rules/tools/wiki.ts` · `registerNominateDistillTool` · 12–56；`src/context/sources/roles/ingest.md` · tools · 3 |
 
 角色与分组依据：`src/agents/tool-help.ts` · `ROLE_TOOLS/TOOL_GROUPS` · 36、64–95；`src/loops/chat/roles/assistant.md` · tools · 4；各角色文件的 tools 行。`propose_directions/propose_lines` 按实际职责留在交结果通路；其他归档/操作规则等候选也不是本文七类存储，后续可加适配，不因名字一并迁移。
 
@@ -350,7 +350,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | **事项进展** | apply→applied；reject→rejected；自动并入照常。成员 pending 只给资源主人及原写权限 | 永久适配。追加事件和领域修复的语义归 items，不另存一份变更状态 |
 | **Mock** | accepted→applied，pending/rejected 原义；执行原 guards/revision/save/publish；原表未记的身份不补造 | 永久适配。原提议包含操作和重放结果，是 Mock 版本模型的一部分 |
 | **设计规范** | accepted→applied；执行原 nextFile/guard/writeSpecFile/commit | 本期适配。以后可共存储元数据；change/guard/commit 仍由规范提供方拥有，不要求并表 |
-| **沉淀提名** | owner→pending；普通 pending→processing；written/merged→applied；rejected 原义。人工放行只是排写作，完成状态等原写作回执 | 永久适配。批次、重试和成果记录是写作工作流；不给 processing 采纳按钮 |
+| **知识更新建议** | owner→pending；普通 pending→processing；written/merged→applied；rejected 原义。人工放行只是排写作，完成状态等原写作回执 | 永久适配。批次、重试和成果记录是写作工作流；不给 processing 采纳按钮 |
 | **人物画像** | 不虚构 pending；保留直接事实修订。只在以后明确新增个人事实分享时登记新晋升种类 | 现行 profile_facts 不并入。它不是提议表 |
 | **命令旧提议** | 只读历史，nativeState 原样；actions 为空 | 永久历史适配，不恢复已退役的插件修改流程 |
 | **AI 规则** | run 起草→processing，ask 未答→pending；确认成功才 applied，不改→rejected | 永久适配。复用原 run/ask revision 与配置审计；不制造第二个待确认 ask |

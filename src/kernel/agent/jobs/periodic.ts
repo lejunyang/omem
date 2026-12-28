@@ -263,7 +263,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   // The sweep reads answers a day old, one stretch at a time (agents/outcome-review.ts).
   if (consumerActive("outcome-review")) try { await (await import("../../../loops/improve/outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
   // What the sweep and settled items nominated is written in batches by the Wiki roles (wiki/distill.ts).
-  if (consumerActive("distill")) try { await (await import("../../../context/wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 沉淀提名排队失败：", (e as Error).message); }
+  if (consumerActive("distill")) try { await (await import("../../../context/wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 知识更新建议排队失败：", (e as Error).message); }
   // Work files written before results and process records were told apart: filed once (sources/work.ts).
   try { await (await import("../../../context/sources/work.ts")).fileWorkRecordsOnce(app, await (await import("../../../context/wiki/distill.ts")).backlogStarted(app, "files")); } catch (e) { console.warn("[omem] 工作文件归类失败：", (e as Error).message); }
   // 2. Watches and waits only need attention when new material arrived.

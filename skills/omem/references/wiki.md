@@ -69,7 +69,7 @@
 - 本人在对话里明说要新建 Wiki 知识页时不用提名：有 `write_page` 就直接建，没有就用 `generate_wiki` 或交给能写页面的 Agent。你自己看出来缺一页时才提名：按回执告诉本人提名编号、状态，到「数据 → 知识 → 留下了什么」看进度，页面发布后才有路径。
 - **本人复盘**：用 `nominate_distill(kind="case")` 提名，`task` 和 `item` 都不填。提名记下复盘会话和原问答运行，写在个人空间。
 - 宿主把同一空间、同一类（页面 / 经验 / 数据 / 查法 / 工作文件）的提名攒成一批（攒到 3 条或最早的等了两天），每天最多 8 批，Wiki 写作角色的 AI 额度紧张时不排：页面由 `wiki-planner` 决定并进哪页、开哪页（用 `submit_plan` 交，一批最多几页看 `wiki.distill.writing.pagesPerBatch`，默认 10），再由常规的写作和核对写成（排查类先按 `run:` 用 `read_run` 核对实际查询）；查法由 `wiki-writer` 核实后补进已有技能，没有合适的才新建；经验由 `wiki-writer` 记成 experience 记忆；数据由 `wiki-writer` 写成口径条目，第一次还会把数据源目录里按日期追加的补充节并进条目、从目录删掉；工作文件由 `wiki-writer` 读出全文、改好后整份写回。带草稿的提名，写作角色复核草稿、对照依据和那一份现在的内容定稿，不从头调查。
-- `settle_nominations(items: [{ id, decision, page?, result?, note }])` 给每条提名下结论。要写页面用 `page` 提交路径，已有页讲清了用 `merged` 并附 `page:<路径>`。页面发布后，宿主才记 `written` 或 `merged`。材料不足记 `insufficient`，材料变化后再规划。
+- `settle_nominations(items: [{ id, decision, page?, result?, note }])` 给每条知识更新建议下结论。要写页面用 `page` 提交路径，已有页讲清了用 `merged` 并附 `page:<路径>`。页面发布后，宿主才记 `written` 或 `merged`。材料不足记 `insufficient`，材料变化后再规划。
   - 其他批次用 `written` 或 `merged`，`result` 写本空间的 `mem:<id>`、`src:<id>` 或已有的 `skill:<技能名>`。`rejected` 用 `note` 写原因。页面批次写满页数时，值得写的用 `later` 交回，`page` 写建议的路径，下一批先写。一批里没给结论的回到队列再等一次，两次都没有就记 `insufficient`。
   - 没有要等本人确认的结论：两边说法不一的照样写，口径条目写进“待确认”一节，页面记成未决问题；以后的提名和材料带来依据时再定，出处补进去。
 - 被纠正过的件：当时那次回答写的记忆退回记忆复核（任务里标“回扫 …后来被纠正”），写的页面按纠正的内容安排一次带核对的重写；各只一次。

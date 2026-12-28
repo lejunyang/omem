@@ -177,7 +177,7 @@ export function registerWikiLeadTools() {
   def({
     name: "settle_nominations",
     description:
-      "给这批沉淀提名下结论。要写页面一律用 decision=page，填页面路径，再用 submit_plan 交计划。页面发布后由宿主记为写成。其他结论有 written（新写成的非页面内容）、merged（并进已有的或已有内容已覆盖）、rejected（不写，note 写原因）、later（页面批次写满了页数时，值得写的交回下一批，page 写建议的路径）。written / merged 的 result 写本空间的 page:<路径>、mem:<id> 或 src:<id>；查法批次填一个 skill:<技能名>。两边说法定不下来的照样写，写明待确认，不留给人定。",
+      "逐条处理这批知识更新建议。要写页面一律用 decision=page，填页面路径，再用 submit_plan 交计划。页面发布后由宿主记为写成。其他结论有 written（新写成的非页面内容）、merged（并进已有的或已有内容已覆盖）、rejected（不写，note 写原因）、later（页面批次写满了页数时，值得写的交回下一批，page 写建议的路径）。written / merged 的 result 写本空间的 page:<路径>、mem:<id> 或 src:<id>；查法批次填一个 skill:<技能名>。两边说法定不下来的照样写，写明待确认，不留给人定。",
     write: true,
     schema: z.object({
       items: z.array(z.object({
@@ -189,7 +189,7 @@ export function registerWikiLeadTools() {
       })).min(1).max(30),
     }),
     handler: async (ctx, a) => {
-      if (!ctx.runId) throw new HttpError(400, "settle_nominations 只在沉淀提名的运行里用");
+      if (!ctx.runId) throw new HttpError(400, "settle_nominations 只在处理知识更新建议时用");
       const { settleNominations } = await import("../distill.ts");
       return settleNominations(ctx.app, ctx.runId, a.items);
     },
