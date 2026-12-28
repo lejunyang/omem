@@ -1,7 +1,8 @@
 import { addMessage, findThread } from "../../../../../kernel/agent/session/threads.ts";
 import { run, dbBegun, dbTurn } from "../../../../../core/db.ts";
 import { canWrite } from "../../../../../core/users.ts";
-import { hostAccount } from "../../../../../kernel/identity/space-jobs.ts";
+import { isToolOwner } from "../../../../../kernel/identity/tools.ts";
+import { runUser } from "../../../../../kernel/identity/run-subjects.ts";
 import { extensions } from "../../../../../kernel/modules/extension-points.ts";
 import { ownReplyStop } from "../../../../../kernel/runs/handling.ts";
 import { getRun } from "../../../../../kernel/agent/run/runs.ts";
@@ -32,8 +33,9 @@ async function decideDraft(context: CardActionContext) {
         const { situationOfRun, situationOfGuestRun, situationChatScope, situationSendError, situationQuestionOfRun } = await import("../../../../../loops/situations/chat.ts");
         const { getContext } = await import("../../../../../loops/intake/listen.ts");
         const { recordSituationMark } = await import("../../../../../loops/situations/marks.ts");
-        const owner = (await hostAccount(app)).userId;
-        const situation = await situationOfRun(app, inter.runId, owner) ?? await situationOfGuestRun(app, inter.runId);
+        if (!inter.runId) throw new Error("找不到原来的草稿任务");
+        const author = await runUser(app, inter.runId);
+        const situation = await situationOfRun(app, inter.runId, author) ?? await situationOfGuestRun(app, inter.runId);
         if (!situation || !(await situationChatScope(app, situation, true)).chats.includes(p.situationChat) ||
             (await getContext(app, situation.contextId))?.knobs.reply !== "draft" || p.target.userId ||
             (p.target.chatId && p.target.chatId !== p.situationChat))
@@ -41,10 +43,10 @@ async function decideDraft(context: CardActionContext) {
         const route = extensions("situationReply")[0];
         if (p.target.replyTo && !await situationQuestionOfRun(app, inter.runId, p.target.replyTo) && await route?.otherTarget(app, situation.contextId, p.situationChat, p.target.replyTo))
           throw new Error("原消息在找别人，这张草稿已失效");
-        const member = await route?.member(app, situation.contextId);
+        const member = await route?.member(app, situation.contextId) ?? (isToolOwner(situation.userId) ? null : situation.userId);
         const expected = member ? await larkOpenIdOf(app, member) : larkOwnerOpenId(app, inter.bot);
         if (!expected || inter.allowed.length !== 1 || inter.allowed[0] !== expected ||
-            (p.reviewerId && p.reviewerId !== (member ?? owner)) ||
+            (p.reviewerId && p.reviewerId !== (member ?? situation.userId)) ||
             (member && (await context.operatorUser() !== member || !await canWrite(app, member, situation.spaceId))))
           throw new Error("确认人或授权已变，这张草稿已失效");
         retry = true;

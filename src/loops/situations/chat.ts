@@ -1,5 +1,9 @@
 import { seqFind } from "../../core/seq.ts";
 import { situationAccepts, situationResumable } from "./state.ts";
+import { extend } from "../../kernel/modules/extension-points.ts";
+import { activeAssignment } from "../../kernel/identity/run-subjects.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -14,7 +18,7 @@ import { getContext, larkScopeOf } from "../intake/listen.ts";
 import { addMaterials } from "../../context/items/work/materials.ts";
 import { addItemEvent } from "../../context/items/store.ts";
 import { deliverSituation, instanceOfThread, requireInstance, touchSituation, type SituationInstance } from "./instances.ts";
-import { requireSituation } from "./settings.ts";
+import { activeSituation, requireSituation, situationMember } from "./settings.ts";
 import { guestAnswering } from "./guest/state.ts";
 
 export async function claimingSituation(app: App, chatId: string) {
@@ -68,6 +72,22 @@ export async function situationOfRun(app: App, runId: string | null, userId: str
   return instance?.userId === userId ? instance : null;
 }
 
+/** Drafting for the account that must approve the reply does not grant direct group delivery. */
+export async function situationDraftRun(app: App, userId: string, runId?: string | null) {
+  if (!runId || !moduleEnabled("situations")) return false;
+  const assignment = activeAssignment(runId), author = assignment?.requester ?? userId;
+  if (author !== userId && assignment?.beneficiaryId !== userId) return false;
+  const i = await situationOfRun(app, runId, author);
+  if (!i || i.status !== "active" || !await one(app.db, "select 1 from runs where id=? and status in ('queued','running')", runId)) return false;
+  const c = await getContext(app, i.contextId);
+  if (!c || c.kind !== "situation" || c.userId !== author || !activeSituation(c) ||
+      (c.knobs.reply !== "draft" && c.knobs.reply !== "shadow")) return false;
+  if (author !== userId && await situationMember(app, c.id) !== userId) return false;
+  return await canWrite(app, userId, i.spaceId) && await can(app, userId, "items.edit", i.spaceId);
+}
+
+extend("situations", "runToolGrants", (app, userId, runId, name) => name === "lark_send" && situationDraftRun(app, userId, runId));
+
 /** 先由访客档案答的那一轮（guest/stage.ts）是哪一次跟进的。它自己没有跟进的工具，只用来核对草稿。 */
 export async function situationOfGuestRun(app: App, runId: string | null) {
   const follow = runId && (await one<{ follow: string | null }>(app.db, "select json_extract(input,'$.follow') follow from runs where id=? and kind='guest'", runId))?.follow;
@@ -77,7 +97,9 @@ export async function situationOfGuestRun(app: App, runId: string | null) {
 export async function situationChatScope(app: App, instance: SituationInstance, allowEnded = false) {
   if (!moduleEnabled("situations")) return { chats: [], draft: true };
   const context = await getContext(app, instance.contextId);
-  if (instance.chatId && instance.userId !== (await hostAccount(app)).userId && !(await readerChats(app, instance.userId, { fresh: true })).has(instance.chatId))
+  if (!isToolOwner(instance.userId) && (!context || !activeSituation(context) || !await canWrite(app, instance.userId, instance.spaceId) ||
+      !await can(app, instance.userId, "items.edit", instance.spaceId) ||
+      (instance.chatId && !(await readerChats(app, instance.userId, { fresh: true })).has(instance.chatId))))
     return { chats: [], draft: true };
   if (context?.kind === "situation" && context.userId === instance.userId && (instance.status === "active" || allowEnded))
     return larkScopeOf(context, instance.chatId);

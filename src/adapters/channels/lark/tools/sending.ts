@@ -8,11 +8,11 @@ import { requireReply } from "../../../../kernel/runs/reply-tools.ts";
 import { HttpError, now, localStamp } from "../../../../core/util.ts";
 import { one } from "../../../../core/db.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
-import { isOwner } from "../../../../kernel/identity/permissions.ts";
+import { can, isOwner } from "../../../../kernel/identity/permissions.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { runThread, writeSpace } from "../../../../kernel/tools/scope.ts";
-import { situationQuestionOfRun, situationOfRun, situationChatScope, situationSendError } from "../../../../loops/situations/chat.ts";
+import { situationQuestionOfRun, situationOfRun, situationChatScope, situationDraftRun, situationSendError } from "../../../../loops/situations/chat.ts";
 import { getContext } from "../../../../loops/intake/listen.ts";
 import { recordSituationMark } from "../../../../loops/situations/marks.ts";
 import { actingFor } from "../../../../loops/rules/acting.ts";
@@ -113,11 +113,11 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   // what it posts is a case.
   const listening = chat && !t.user_id ? await trial.contextOfRun(ctx.app, ctx.runId) : null;
   if (listening && listening.kind !== "situation" && !extensions("watchContexts").length) throw new HttpError(409, "关注模块已关闭");
-  const watched = listening && listening.chats.includes(chat!) ? listening : null;
+  const watched = listening && listening.kind !== "situation" && listening.chats.includes(chat!) ? listening : null;
   const textual = !("card" in content) && !("image" in content) && !("file" in content);
   // A member's run in a 关注 (his own, channels/listen-member.ts): only a text reply in its groups, as a draft card to him.
   const memberWatch = ctx.userId !== OWNER ? await trial.contextOfRun(ctx.app, ctx.runId) : null;
-  if (memberWatch && (!watched || !textual || memberWatch.userId !== ctx.userId))
+  if (memberWatch && memberWatch.kind !== "situation" && (!watched || !textual || memberWatch.userId !== ctx.userId))
     throw new HttpError(403, "成员的关注只能在它的群里回复文字，先作为草稿给他确认");
   const replies = await requireReply(ctx.app, ctx.runId, { chatId: chat ?? undefined, replyTo: target.replyTo });
   if (watched) {
@@ -132,6 +132,9 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   };
   if (situation) {
     const { chats, draft } = await situationChatScope(ctx.app, situation);
+    const forMember = actingFor(ctx);
+    if (!draft && (ctx.larkDraft || forMember && !await can(ctx.app, forMember, "lark.send")))
+      throw new HttpError(403, "回复方式或发送权限已变，不能把草稿直接发到群里");
     if (!chat || !chats.includes(chat)) throw new HttpError(403, "本次任务不能往这个飞书会话发消息：这一次的群或回复档已改");
     if (!situationQuestion && target.replyTo && await extensions("situationReply")[0]?.otherTarget(ctx.app, situation.contextId, chat, target.replyTo))
       throw new HttpError(409, "这条消息在找别人，不替本人起草或发送回复");
@@ -214,7 +217,7 @@ export function registerLarkSendTool() {
     name: "lark_send",
     available: async (app, userId, turn) => await inMemberGroup(app, userId, turn) ||
       !!await extensions("watchContexts")[0]?.ownWatchRun(app, userId, turn?.runId) ||
-      !!(await taskInput(app, userId, turn?.runId))?.ownReply,
+      !!(await taskInput(app, userId, turn?.runId))?.ownReply || await situationDraftRun(app, userId, turn?.runId),
     description:
       "用飞书机器人发消息或回复：文本、Markdown（标题、列表、加粗、链接、<font color='red'>颜色</font>）。@ 人或已知机器人用 mentions，不要自己拼 <at>。邮箱查不到时可用明确的群成员姓名，工具会核对目标群，不按姓名合并跨应用身份。reply_to + in_thread=true 可以开话题回复。发之前想清楚是否真的需要发、发给谁。",
     write: true,
@@ -222,7 +225,10 @@ export function registerLarkSendTool() {
     schema: larkTarget.extend({ text: z.string().optional(), markdown: z.string().optional(), title: z.string().optional() }),
     handler: async (ctx, a) => {
       if (!a.text && !a.markdown) throw new HttpError(400, "需要 text 或 markdown");
-      ctx = await memberPostScope(ctx, a, false);
+      if (ctx.larkDraft && await situationDraftRun(ctx.app, ctx.userId, ctx.runId)) {
+        if (a.user_id || a.urgent?.length || a.only_to?.length) throw new HttpError(403, "跟进草稿只能回复绑定的群，不能加急或单独指定收件人");
+        ctx = { ...ctx, larkPowers: undefined };
+      } else ctx = await memberPostScope(ctx, a, false);
       return larkPost(ctx, a, a.markdown ? { markdown: a.markdown, title: a.title } : { text: a.text! }).catch(async error => {
         if (!await situationOfRun(ctx.app, ctx.runId, ctx.userId)) throw error;
         throw situationSendError(error, !ctx.tools || ctx.tools.has("lark_invite"));

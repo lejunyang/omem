@@ -36,7 +36,7 @@ import { one, withinTx, dbTurn, dbBegun, dbAfter } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
 import { homeOf, moveHome } from "../kernel/agent/host/home.ts";
 import { preSendCheck, afterToolCall, ownerNews } from "../loops/chat/awareness.ts";
-import { situationOfRun, situationChatScope } from "../loops/situations/chat.ts";
+import { situationOfRun, situationChatScope, situationDraftRun } from "../loops/situations/chat.ts";
 import { addRunEvent, runUser } from "../kernel/agent/run/runs.ts";
 import { isHostBug, noteToolBug } from "../kernel/base/diagnostics/tool-bugs.ts";
 import { takeBranchSyncSteering } from "../loops/coding/branch/code-round-sync.ts";
@@ -266,7 +266,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (member && member !== caller && name !== "act_as") {
     if (singleReaderTool(tool)) return { text: `工具 ${name} 涉及个人数据，不能在为其他人办事时使用。`, deniedCapability: toolCapability(name), isError: true };
     const as = await (await memberToolAccess(ctx.app, member, ctx))(name);
-    if ("deniedCapability" in as && as.deniedCapability !== "owner") return {
+    if ("deniedCapability" in as && as.deniedCapability !== "owner" &&
+        !(as.deniedCapability === "lark.send" && await situationDraftRun(ctx.app, member, ctx.runId))) return {
       text: `工具 ${name} 不可用：以${await userName(ctx.app, member)}的身份${as.reason}（${as.deniedCapability}）。请勿重试。`,
       deniedCapability: as.deniedCapability, isError: true,
     };

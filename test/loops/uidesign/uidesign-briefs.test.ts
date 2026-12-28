@@ -10,7 +10,7 @@ import { pendingView } from "../../../src/context/items/pending.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../../../src/core/users.ts";
 import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
-import { startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { cancelRun, createRun, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -196,8 +196,11 @@ describe("为成员做的持续跟进：群里回复的草稿确认", () => {
     setLarkCliForTests(cli);
     try {
       const { instance, runId } = await startSituation(app, "owner", c.id, "小王问撤回入口");
-      await waitForRun(app, runId!);
-      const ctx: ToolContext = { app, userId: "owner", actor: "agent", role: "assistant", runId: await lastRun(instance.conversationId), spaceId: "shop", spaces: null, tools: null, larkChats: [], larkDraft: true };
+      const done = await waitForRun(app, runId!);
+      const current = await createRun(app, { kind: "ask", userId: "owner", spaceId: "shop", lane: instance.conversationId,
+        title: "继续处理设计提问", input: { ...done.input, conversationId: instance.conversationId }, taken: true });
+      const ctx: ToolContext = { app, userId: "owner", actor: "agent", role: "assistant", runId: current.id, spaceId: "shop", spaces: null, tools: null, larkChats: [], larkDraft: true };
+      expect((await callTool({ ...ctx, runId: done.id }, "update_situation", { current: "已结束的运行" })).isError).toBe(true);
       // Binding the chat checks the owner's membership with the owner's login: not while working for 小林
       // (a chat-keyed 持续跟进 binds by itself); the round's own state still can be written.
       await setActing(app, ctx.runId!, "lin", true);
@@ -230,6 +233,7 @@ describe("为成员做的持续跟进：群里回复的草稿确认", () => {
       endActing(ctx.runId!);
       await callTool(ctx, "lark_send", { chat_id: "oc_refund", text: "再补一句" });
       expect(sent.at(-1)).toMatchObject({ receive_id: "ou_owner", content: expect.stringContaining("待确认的回复") });
+      await cancelRun(app, current.id);
       await deleteSituation(app, "owner", c.id);
     } finally { setLarkCliForTests(null); }
   }, 90_000);

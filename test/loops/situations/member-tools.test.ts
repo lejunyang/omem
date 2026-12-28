@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { callTool, contextToolNames, type ToolContext } from "../../../src/agents/tools.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -16,7 +17,7 @@ import { ownRulesDone } from "../../../src/loops/rules/engine.ts";
 import { ruleById } from "../../../src/loops/rules/store.ts";
 import { situationGrant, situationRuleId, requireSituation } from "../../../src/loops/situations/settings.ts";
 import { listSituations } from "../../../src/loops/situations/instances.ts";
-import { grant, GROUP, leave, ownRulesApp } from "../rules/members/own-fixture.ts";
+import { grant, GROUP, leave, LIN, OWNER_ID, ownRulesApp } from "../rules/members/own-fixture.ts";
 
 const userId = "lin", home = "personal-lin";
 const open: Awaited<ReturnType<typeof ownRulesApp>>[] = [];
@@ -195,4 +196,39 @@ it("本人的三轮互动才算收尾材料，提议、决定和后台额度都�
   await routine(true);
   await answerAsk(app, card.id, { by: userId, choice: 0 });
   await vi.waitFor(async () => expect(await current()).toMatchObject({ status: "active", userId, spaceId: home }));
+});
+
+it("成员只能在跟进的绑定群起草回复，发出前核对确认人和群成员身份", async () => {
+  const { app, save, allow, start, ctx, sent, queued } = await setup();
+  await allow("situations.start");
+  const saved = await save({ reply: "draft" });
+  expect(saved.isError, saved.text).toBe(false);
+  expect((await start()).isError).toBe(false);
+  const [i] = await listSituations(app, userId);
+  const job = (await queued("ask")).find(r => r.lane === i.conversationId)!;
+  const turn = { ...ctx, runId: job.id };
+  expect((await callTool(turn, "update_situation", { chat: GROUP })).isError).toBe(false);
+  expect((await contextToolNames(turn)).has("lark_send")).toBe(true);
+  const send = (text: string, args = {}) => callTool(turn, "lark_send", { chat_id: GROUP, text, ...args });
+  expect((await callTool(ctx, "lark_send", { chat_id: GROUP, text: "普通会话" })).isError).toBe(true);
+  expect((await send("不在这个群", { chat_id: "oc_other" })).isError).toBe(true);
+  expect((await send("不能加急", { urgent: ["ou_wang"] })).isError).toBe(true);
+  expect((await send("不能私发", { user_id: "ou_wang" })).isError).toBe(true);
+  const reply = await send("演练已结束");
+  expect(reply.isError, reply.text).toBe(false);
+  expect(sent.at(-1)?.to).toBe(LIN);
+  const click = (id: string, who: string) => handleCardAction(app, {
+    operator: { open_id: who }, context: { open_message_id: id }, action: { value: { action: "send" } },
+  });
+  const draft = "om_bot" + sent.length;
+  await click(draft, OWNER_ID);
+  expect(sent.some(m => m.to === GROUP)).toBe(false);
+  await click(draft, LIN);
+  expect(sent.at(-1)).toMatchObject({ to: GROUP, content: expect.stringContaining("演练已结束") });
+  expect((await send("补充小结")).isError).toBe(false);
+  const before = sent.length;
+  await leave(app, GROUP, userId);
+  await click("om_bot" + before, LIN);
+  expect(sent).toHaveLength(before);
+  expect((await send("不能再发")).isError).toBe(true);
 });
