@@ -44,6 +44,29 @@ async function start(source: string, group: boolean) {
 const click = (message: string, action: string, who = openId) => handleCardAction(app, { operator: { open_id: who },
   context: { open_message_id: message }, action: { value: { action } } });
 
+it("逐条借用显示通用审批卡，只接受持有人的批准或拒绝", async () => {
+  vi.clearAllMocks();
+  const id = "dm-query";
+  dm.mockResolvedValue({ data: { message_id: id } });
+  patch.mockResolvedValue({ code: 0 });
+  const task = await createRun(app, { userId: "owner", kind: "ask", title: "核对项目" });
+  const controller = new AbortController();
+  const waiting = confirmCredential(app, task.id, "owner", "holder", "sample:key", "view:sample", "sample show",
+    controller.signal, undefined, () => true, { argsHash: "sample", unverified: true });
+  try {
+    await vi.waitFor(() => expect(dm).toHaveBeenCalledTimes(1));
+    const content = String(dm.mock.calls[0][0].data.content);
+    expect(content).toContain("需要你批准");
+    expect(content).toContain("拒绝");
+    expect(content).not.toContain("需要你回答");
+    expect(content).not.toContain("回答会交给");
+    expect((await click(id, "approve", "ou_other")).toast.type).toBe("error");
+    expect((await click(id, "approve")).card).toBeTruthy();
+    expect(await waiting).toBe(true);
+    await vi.waitFor(() => expect(patch).toHaveBeenCalled());
+  } finally { controller.abort(); await waiting; }
+});
+
 it.each([
   { source: "在群", group: true, member: true },
   { source: "不在群", group: true, member: false },

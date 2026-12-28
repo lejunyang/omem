@@ -371,17 +371,18 @@ it("范围未知的读取必须由持有人按原参数同意一次，不消费�
   const wait = exact("first");
   const ask = await card();
   expect(ask.question).toContain("未能核实");
-  expect(ask.options.map(o => o.label)).toEqual(["这一次可以", "不行"]);
-  await answerAsk(app, ask.id, { by: OWNER, choice: 0 });
+  expect(ask).toMatchObject({ kind: "approval", options: [] });
+  await expect(answerAsk(app, ask.id, { by: "member", approved: true })).rejects.toThrow();
+  await answerAsk(app, ask.id, { by: OWNER, approved: true });
   expect(await wait).toBe(true);
   const again = exact("first");
   const repeat = await card();
-  await answerAsk(app, repeat.id, { by: OWNER, choice: 1 });
+  await answerAsk(app, repeat.id, { by: OWNER, approved: false });
   expect(await again).toBe(false);
   expect(await exact("first")).toBe(false);
   const changed = exact("second");
   const next = await card();
-  await answerAsk(app, next.id, { by: OWNER, choice: 0 });
+  await answerAsk(app, next.id, { by: OWNER, approved: true });
   expect(await changed).toBe(true);
 });
 

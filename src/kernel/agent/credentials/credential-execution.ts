@@ -33,11 +33,7 @@ export { collect, evaluationExecution } from "./process.ts";
 export { UNKNOWN_FALLBACK_LIMIT } from "./unknown-retries.ts";
 import { UNKNOWN_FALLBACK_LIMIT, currentFailure, retries, retryKey, retrySlot, withoutNotices, type UnknownFailure } from "./unknown-retries.ts";
 
-/**
- * Settings → 安全 → 本人的登录兜底: a member's read-only command uses the member's own login first;
- * when that gives nothing usable (no login, expired, no permission) the owner's login answers this
- * command now. The member is asked to authorize only when the owner's login cannot answer either.
- */
+/** A member can use the owner's read-only fallback only in their own active agent run. */
 export function ownerFallback(app: App, ctx: ToolContext, said = false) {
   const requester = beneficiaryFor(ctx);
   return (said || app.config.credentials.ownerFallback && app.config.credentials.lending === "auto") && requester !== OWNER &&
@@ -45,13 +41,10 @@ export function ownerFallback(app: App, ctx: ToolContext, said = false) {
     (ctx.commandHomeUser === requester || ctx.commandHomeUser === OWNER);
 }
 
-/**
- * The owner said in the conversation that a member's working turn may use their login (front-desk.ts
- * useOwnerLogin): that turn's read-only commands go to the owner's login directly, whatever the fallback
- * and lending settings say. Read on every call; nothing lasts beyond the run.
- */
+// An explicit instruction from the owner applies only to this run.
 export const ownerSaid = async (app: App, runId: string, requester: string) => requester !== OWNER && !!(await getRun(app, runId)).output.ownerLogin;
 
+const SHARED_READ = "按本人已开放的只读兜底尝试查询，读取权限由目标服务判断";
 const REASON_TEXT = { none: "没有可用的", unauthenticated: "没登录", expired: "登录过期了", denied: "没有这个资源的权限" } as const;
 
 async function fallbackHolder(ctx: Caller, entry: Entry, live: () => boolean | Promise<boolean>, said = false) {
@@ -222,13 +215,16 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   const target = !said && !ctx.operation?.dynamic ? commandResource(command, args) : undefined;
   const fallbackResource = reason === "denied" ? target : undefined;
   if (fallbackResource) await refresh(fallbackResource);
-  const scope = resource ?? target;
+  const scope = ctx.operation?.dynamic ? ctx.operation.resource : resource ?? target;
   const owner = await fallbackHolder(ctx, entry, eligible, said);
-  const ownerReady = async () => !!owner && await ownerEligible(ctx, entry, eligible, said);
+  let shared = false;
+  const ownerReady = async () => !!owner && await ownerEligible(ctx, entry, eligible, said && !shared);
   if (ctx.operation?.dynamic && owner && await ownerReady()) {
     const proof = await authorizeDynamicRead(app, entry, ctx.operation, { requester, runId, holder: owner, args },
-      { signal: AbortSignal.any([runSignal, method.signal]), eligible: ownerReady, askUnknown: true });
+      { signal: AbortSignal.any([runSignal, method.signal]), eligible: ownerReady, askUnknown: true,
+        sharedFallback: async () => await fallbackHolder(ctx, entry, live) === owner });
     if (!proof.allowed) return last ? { execution: last, notice: proof.message } : { decision: "deny" as const, message: proof.message };
+    shared = !!proof.shared;
     if (proof.once) ctx = { ...ctx, exactHolderApproval: owner };
   }
   const ready = async () => await ownerReady() && (!ctx.operation?.dynamic && said || !scope || (await knownAccess(app, kind, scope, OWNER, ctx.operation?.dynamic))?.allowed !== 0);
@@ -256,7 +252,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   if (fallbackResource && method.precheck && (!owner || runSignal.aborted || !await verifiedFallback(ctx, entry, args, owner, fallbackResource, ready)))
     return { execution: last, notice: UNVERIFIED };
   const text = `${lacks}；这次用${await nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
-  return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!resource || !!fallbackResource || !!ctx.operation?.dynamic, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
+  return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!resource || !!fallbackResource || !!ctx.operation?.dynamic, last, reason, shared ? SHARED_READ : "发起人的登录查不到，用本人的登录兜底", text,
     { invite, applyUrl, ...(resource && { loan: { resource, live, eligible } }) });
 }
 /** A member's read-only command on the owner's login: in the owner's environment the run has, or through omem.
@@ -734,13 +730,14 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
     };
     const card = mode === "confirm" || !holder.shared || !holder.ready;
     const target = denied ? holder.id : requester, dynamic = ctx.operation?.dynamic;
-    const eligible = async () => !!(await status())?.ready && (await knownAccess(app, kind, resource, target, dynamic))?.allowed !== 0;
+    let exactApproval = false, sharedFallback = false;
+    const direct = async () => await fallbackHolder(ctx, entry, live) === holder.id;
+    const eligible = async () => !!(await status())?.ready && (!sharedFallback || await direct()) && (await knownAccess(app, kind, resource, target, dynamic))?.allowed !== 0;
     if (!await status()) continue;
     // For a private login, check the target using an already authorized checker before using or contacting that holder.
     const privateCheck = card && (!dynamic && denied || dynamic && !holder.shared);
     if (privateCheck && !await holderCanRead(ctx, entry, args, resource, holder.id, budget)) { notAsked++; continue; }
     used++;
-    let exactApproval = false;
     if (dynamic && ctx.operation) {
       if (!await eligible()) continue;
       if (target !== holder.id && holder.shared) {
@@ -748,9 +745,10 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
         if (reader !== "granted") continue;
       }
       const result = await authorizeDynamicRead(app, entry, ctx.operation, { requester, runId, holder: holder.id, args },
-        { signal, eligible, card, preverified: !!privateCheck, askUnknown: !attempt.sharedOnly && holder.shared && ctx.role !== "guest" });
+        { signal, eligible, card, sharedFallback: direct, preverified: !!privateCheck, askUnknown: !attempt.sharedOnly && holder.shared && ctx.role !== "guest" });
       if (!result.allowed) { confirmation = result.message ?? ""; continue; }
       exactApproval = result.once;
+      sharedFallback = !!result.shared;
     } else if (card) {
       const answer = await confirmCredential(app, runId, requester, holder.id, kind, resource, commandLine(command.name, args), signal,
         holder.ready ? undefined : method, async () => !!await status());
@@ -768,7 +766,8 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
         continue;
       }
     }
-    const reason = exactApproval ? "持有人只批准用自己的账号执行这一次查询" : denied ? "发起人没有这个资源的权限，资源服务已确认出借人有读取权" : "发起人缺少有效登录，资源服务已确认读取权";
+    const reason = sharedFallback ? SHARED_READ : exactApproval ? "持有人只批准用自己的账号执行这一次查询"
+      : denied ? "发起人没有这个资源的权限，资源服务已确认出借人有读取权" : "发起人缺少有效登录，资源服务已确认读取权";
     const holderName = requester === OWNER ? await userName(app, holder.id) : await nameForOthers(app, holder.id);
     const text = `${reason}；这次用${holderName}的${method.name}运行 ${display} 读取 ${resource}。`;
     const ran = await runWith(ctx, entry, args, holder.id, eligible, runSignal, { reason, text, audited: "credentials.command", holderApproved: exactApproval });

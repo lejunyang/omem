@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { args, name, kind, resource, app, token, server, runId, drop, registerFixture, verify, pendingConfirmation, gate } from "../execution-fixture.ts";
 import { answerAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
+import { setCredentialSharing } from "../../../../../src/kernel/agent/credentials/credentials.ts";
 import { knownAccess, recordAccess } from "../../../../../src/kernel/agent/credentials/credential-access.ts";
 import { createRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../../src/agents/tools.ts";
@@ -40,32 +41,51 @@ describe("按本次查询核对出借权限", () => {
     expect(await grants()).toHaveLength(0);
   });
 
-  it("部分证明须逐条确认；不继承旧批准，也不把本次同意存为任务批准", async () => {
+  it("本人已共享且开启只读兜底时，预检未知或只核实部分权限都直接尝试，不写授权", async () => {
     await dynamic();
-    verify.mockResolvedValue({ allowed: true }); // Resource visible, exact field access unverified.
-    const first = gate();
-    const card = await pendingConfirmation();
-    expect(card.question).toContain("未能核实");
-    expect(card.options.map(o => o.label)).toEqual(["这一次可以", "不行"]);
-    await answerAsk(app, card.id, { by: "owner", choice: 0 });
-    expect((await first).execution?.code).toBe(0);
-    expect(await knownAccess(app, kind, scope, "owner")).toBeUndefined(); // An accepted invocation is not evidence of a grant.
-    const next = gate();
-    const second = await pendingConfirmation();
-    expect(second.id).not.toBe(card.id);
-    await answerAsk(app, second.id, { by: "owner", choice: 1 });
-    expect((await next).decision).toBe("deny");
+    verify.mockResolvedValueOnce({ allowed: null }).mockResolvedValueOnce({ allowed: true });
+    for (const query of [args, [...args, "--field", "b"]]) {
+      expect((await gate(query)).execution?.code).toBe(0);
+    }
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(await listAsks(app, {})).toHaveLength(0);
+    expect(await knownAccess(app, kind, scope, "owner")).toBeUndefined();
     expect(await grants()).toHaveLength(0);
   });
 
-  it("确认等待期间由未知变成无权，点击同意仍不执行", async () => {
+  it("成员已被拒时也能用共享的本人登录，持有人明确无权则不能再试", async () => {
     await dynamic();
+    await recordAccess(app, kind, scope, "reader", false, "test");
+    verify.mockResolvedValue({ allowed: null });
+    expect((await gate()).execution?.code).toBe(0);
+    await recordAccess(app, kind, scope, "owner", false, "test");
+    expect((await gate()).execution).toBeUndefined();
+    expect(await listAsks(app, {})).toHaveLength(0);
+  });
+
+  it.each(["关闭兜底", "撤销共享", "要求审批"])("预检期间%s就不自动执行", async change => {
+    await dynamic();
+    verify.mockImplementationOnce(async () => {
+      if (change === "关闭兜底") app.config.credentials.ownerFallback = false;
+      if (change === "撤销共享") await setCredentialSharing(app, "owner", kind, { scope: "self" });
+      if (change === "要求审批") app.config.security.operationRules.push({ id: "holder", revision: 1, enabled: true,
+        action: "approve", scope: { members: ["owner"] }, match: { kind: "command", executable: name } });
+      return { allowed: null };
+    });
+    expect((await gate()).execution).toBeUndefined();
+    expect(verify).toHaveBeenCalledOnce();
+    expect(await listAsks(app, {})).toHaveLength(0);
+  });
+
+  it("先问持有人时仍按完整参数逐条审批，等待期间变为无权则不执行", async () => {
+    await dynamic();
+    app.config.credentials.lending = "confirm";
+    await setRunOutput(app, runId, { ownerLogin: true });
     verify.mockResolvedValueOnce({ allowed: null }).mockResolvedValueOnce({ allowed: false });
     const first = gate(), card = await pendingConfirmation();
-    await answerAsk(app, card.id, { by: "owner", choice: 0 });
-    const result = await first;
-    expect(result.decision).toBe("deny");
-    expect(result.execution).toBeUndefined();
+    expect(card).toMatchObject({ kind: "approval", options: [] });
+    await answerAsk(app, card.id, { by: "owner", approved: true });
+    expect((await first).execution).toBeUndefined();
     expect((await knownAccess(app, kind, scope, "owner"))?.allowed).toBe(0);
   });
 
@@ -75,7 +95,7 @@ describe("按本次查询核对出借权限", () => {
     await recordAccess(app, kind, resource, "owner", true, "test");
     const first = gate(), card = await pendingConfirmation();
     expect(card.question).toContain("未能核实");
-    await answerAsk(app, card.id, { by: "owner", choice: 1 });
+    await answerAsk(app, card.id, { by: "owner", approved: false });
     expect((await first).decision).toBe("deny");
     expect(verify).not.toHaveBeenCalled();
   });

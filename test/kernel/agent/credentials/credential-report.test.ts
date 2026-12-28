@@ -313,7 +313,7 @@ it("动态只读收到普通拒绝后可以补报，必须由原插件复判并�
   expect(verify).toHaveBeenCalledTimes(1);
 });
 
-it.each([0, 1])("动态只读补报借未开放的登录仍由持有人只决定这一次（选择 %s）", async choice => {
+it.each([true, false])("动态只读补报借未开放的登录仍由持有人只决定这一次（批准 %s）", async approved => {
   const resource = "project:sample";
   await withHook(call => call.reported ? { reason: "denied" } : null,
     () => ({ op: "sample.inspect", dynamic: true, effect: "read", resource }));
@@ -327,12 +327,12 @@ it.each([0, 1])("动态只读补报借未开放的登录仍由持有人只决定
     return ask;
   });
   expect(card.question).toContain(resource);
-  expect(card.options).toHaveLength(2);
+  expect(card).toMatchObject({ kind: "approval", options: [] });
   expect(verify.mock.calls.map(([ctx, req]) => [ctx.userId, req.user, req.command?.args])).toEqual([["reader", "owner", read]]);
-  await answerAsk(app, card.id, { by: "owner", choice });
-  expect((await pending).text.includes("sample-owner")).toBe(choice === 0);
-  expect(verify).toHaveBeenCalledTimes(choice === 0 ? 2 : 1);
-  if (!choice) expect(verify.mock.calls[1][0].userId).toBe("owner");
+  await answerAsk(app, card.id, { by: "owner", approved });
+  expect((await pending).text.includes("sample-owner")).toBe(approved);
+  expect(verify).toHaveBeenCalledTimes(approved ? 2 : 1);
+  if (approved) expect(verify.mock.calls[1][0].userId).toBe("owner");
   expect(await all(app.db, "select 1 from credential_run_grants")).toHaveLength(0);
 });
 
