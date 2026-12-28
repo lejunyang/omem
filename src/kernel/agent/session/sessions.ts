@@ -95,7 +95,9 @@ export type TurnResult = { text: string; agent: string; profileId: string; mode:
 export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId: string, promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
   const app = ctx.app;
   const t = await getThread(app, threadId);
-  const situation = t.channel === "listen" && userId === "owner" ? await instanceOfThread(app, t.id) : null;
+  const situation = t.channel === "listen" ? await instanceOfThread(app, t.id) : null;
+  if (situation && (situation.userId !== userId || t.userId !== userId || t.spaceId !== situation.spaceId))
+    throw new Error("跟进会话的账号或空间不匹配");
   if (situation && !moduleEnabled("situations")) throw new Error("持续跟进模块已关闭");
   // Older queued asks were not marked in run.input. Do not start a background watch on restart
   // with intake off. Manual turns and separately owned situation threads still work.
@@ -105,12 +107,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   await refreshForRun(app);
   if (!promptOverride) await stopPair(app, threadId, undefined, ctx.run.id);
   const situationClosing = !!situation && messages.some(m => m.meta.situationClose);
-  // A 持续跟进 that works for a member who agreed (knobs.forMember): the round works for them, like a
-  // rule's run after act_as with runAsFor member (rules/acting.ts) — drafts, notices and cards go to them.
+  // A delegated follow-up keeps the holder’s live grant, just like an agent rule.
   if (situation) {
-    const { situationMember } = await import("../../../loops/situations/settings.ts");
-    const member = await situationMember(app, situation.contextId);
-    if (member) await setActing(app, ctx.run.id, member, true);
+    const { situationGrant } = await import("../../../loops/situations/settings.ts");
+    const grant = await situationGrant(app, userId, situation.contextId);
+    if (grant) await setActing(app, ctx.run.id, grant.holder, true, grant);
   }
   const resolved = await contextForTurn(ctx, t, messages, userId);
   const approvedStep = !!ctx.run.input.itemStepApproval;
@@ -134,7 +135,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // One agent session serves every kind of turn, so it always has stay_quiet; the tool refuses a turn
   // that answers someone (quiet.ts), and only the turns allowed to stay quiet mention it.
   const guestSenderId = guestSender(messages);
-  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review", ...(userId === "owner" ? ["propose_probe"] : [])] : t.channel === "listen" ? ["track_problem"] : []),
+  const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review", "propose_probe"] : t.channel === "listen" ? ["track_problem"] : []),
     ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : []), ...(ctx.run.input.pairMerge ? ["pair_merge"] : []),
     ...(t.settings.conversationReview && userId === "owner" && guestSenderId === undefined ? ["nominate_distill", "collect_eval_case"] : [])];
   const { guestTurn, person, stored, mine, historyScope, maxTurns, who } = await sessionForTurn(app, t, guestSenderId, userId, space);

@@ -3,7 +3,11 @@ import type { ToolContext } from "../../kernel/tools/context.ts";
 import { getRun, runUser } from "../../kernel/agent/run/runs.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { all, one, withinTx } from "../../core/db.ts";
-import { activeUser, findUser, listUsers, OWNER, userName } from "../../core/users.ts";
+import { runSubjects } from "../../kernel/identity/run-subjects.ts";
+import { seqFilter } from "../../core/seq.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
+import { activeUser, findUser, listUsers, OWNER, personalSpaceId, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { situationChats } from "./channel-points.ts";
 import { listContexts } from "../intake/listen.ts";
@@ -12,6 +16,7 @@ import { requireInstance, startSituation, updateSituation } from "./instances.ts
 import { attachSituationChat, bindSituationChat, contextForBinding, situationOfRun } from "./chat.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_EXTENSION_MINUTES, MAX_WINDOW_MINUTES } from "./limits.ts";
 import { WATCH_MAX, cleanWatch, watchOf } from "./watch.ts";
+import { escalationsSchema } from "./escalation-schema.ts";
 import { proposeSituation } from "./teaching.ts";
 
 const name = z.string().trim().min(1).max(80);
@@ -20,6 +25,7 @@ const recognize = z.string().trim().min(1).max(1000);
 export const saveSituationArgs = z.object({ id: z.string().optional(), name: name.optional(), note: note.optional(), recognize: recognize.optional().describe("一句话描述什么时候开始跟进，宿主编成触发条件"),
   reply: z.enum(["none", "draft", "auto", "shadow"]).optional().describe("这一次的群里：不发、只记不发（shadow）、先给本人看、直接发；不填就不改"),
   space: z.string().optional(), spec: name.optional(),
+  escalations: escalationsSchema.optional().describe("预设升级名单、方式和等待时间，保存前要确认。执行时只允许选已确认的场景 id。"),
   for_member: z.string().trim().min(1).max(80).nullable().optional().describe("为成员做：每一次都为这位成员做（omem 用户的 id 或名字），他在私聊里同意后生效，草稿确认、通知和卡片都发给他；null 取消；不填就不改"),
   max_active: z.number().int().min(1).max(HARD_ACTIVE).nullable().optional().describe(`同时进行的上限：满了新的一回开不出来；null 恢复默认 ${DEFAULT_ACTIVE}；不填就不改`),
   max_per_day: z.number().int().min(1).max(HARD_PER_DAY).nullable().optional().describe(`每天最多新开几回；null 恢复默认 ${DEFAULT_PER_DAY}；不填就不改`),
@@ -36,26 +42,33 @@ export const proposeSituationArgs = z.object({ name, note, recognize, item_id: z
   gist: z.string().trim().min(2).max(40).describe("十来个字概括这几步是在干什么（“按日志查清入口为什么没下发”），给本人看的大白话，不带 id 和内部代号") });
 
 async function ownerConversation(ctx: ToolContext, ownerTurn: boolean) {
-  if (!ctx.runId || !ownerTurn || ctx.spec || (ctx.role && ctx.role !== "assistant") || ctx.peer || await runUser(ctx.app, ctx.runId) !== OWNER || ctx.userId !== OWNER)
+  const subjects = ctx.runId && await runSubjects(ctx.app, ctx.runId);
+  if (!ctx.runId || !subjects || !ownerTurn || ctx.spec || (ctx.role && ctx.role !== "assistant") || ctx.peer || ctx.shadow || ctx.view ||
+      subjects.beneficiaryId !== ctx.userId || subjects.identityId !== ctx.userId || await runUser(ctx.app, ctx.runId) !== ctx.userId)
     throw new HttpError(403, "只能由主助手在本人自己的对话里设置持续跟进的规则或开始一次跟进");
   const r = await getRun(ctx.app, ctx.runId);
   const t = typeof r.input.conversationId === "string" && await findThread(ctx.app, r.input.conversationId);
-  if (!t || t.channel === "listen" || t.userId !== OWNER || r.input.fromAsk || r.input.guest || r.input.rule) throw new HttpError(403, "这一轮不是本人的对话");
+  if (!t || r.kind !== "ask" || t.channel === "listen" || t.userId !== ctx.userId || r.input.fromAsk || r.input.guest || r.input.rule) throw new HttpError(403, "这一轮不是本人的对话");
   const ids = (r.input.messageIds as string[] | undefined) ?? [];
-  const rows = await all<{ id: string; meta: string }>(ctx.app.db, "select id,meta from messages where conversation_id=? and id in (select value from json_each(?))", t.id, JSON.stringify(ids));
-  if (rows.some(m => JSON.parse(m.meta).asker)) throw new HttpError(403, "访客在场的这一轮不能管理持续跟进的规则");
+  const rows = await all<{ id: string; meta: string }>(ctx.app.db, "select id,meta from messages where conversation_id=? and role='user' and id in (select value from json_each(?))", t.id, JSON.stringify(ids));
+  if (!isToolOwner(ctx.userId) && !rows.some(m => {
+    const meta = JSON.parse(m.meta);
+    return meta.userId === ctx.userId && !meta.speaker && !meta.wake && !meta.fromAsk;
+  })) throw new HttpError(403, "需要成员自己在本轮明确提出");
+  if (rows.some(m => JSON.parse(m.meta).asker || (JSON.parse(m.meta).userId && JSON.parse(m.meta).userId !== ctx.userId))) throw new HttpError(403, "访客在场的这一轮不能管理持续跟进的规则");
   return { t, r, ids: rows.filter(m => { const x = JSON.parse(m.meta); return !x.speaker && !x.asker && !x.wake && !x.fromAsk; }).map(m => m.id) };
 }
 
 export async function saveFromChat(ctx: ToolContext, a: z.infer<typeof saveSituationArgs>, ownerTurn: boolean, write: (space?: string | null) => string | Promise<string>, currentChat: string | null) {
   const { t, r } = await ownerConversation(ctx, ownerTurn);
-  const before = a.id ? await requireSituation(ctx.app, OWNER, a.id) : null;
+  const before = a.id ? await requireSituation(ctx.app, ctx.userId, a.id) : null;
   if (before) await write(before.spaceId);
   const member = a.for_member === undefined ? undefined : a.for_member === null ? null : await memberId(ctx, a.for_member);
-  const knobs = { ...(a.reply !== undefined && { reply: a.reply }), ...(member !== undefined && { forMember: member ?? undefined }), ...limitKnobs(a) };
-  const { context: c, proposed, previousNote, replyLine, limitsLine, confirmation, conditionsKept } = await saveSituation(ctx.app, OWNER, { id: a.id, name: a.name, note: a.note, recognize: a.recognize, spec: a.spec, spaceId: await write(a.space ?? before?.spaceId), ...(Object.keys(knobs).length ? { knobs } : {}) },
-    { currentChat, ...(a.owner_requested ? {} : { confirmation: { runId: r.id, conversationId: t.id } }) });
-  return [`持续跟进的规则 ${c.id}「${proposed.name}」${confirmation ? (before ? "等待本人确认改动，原版继续生效；回复后展示确认卡片" : "等待本人启用，回复后展示确认卡片") : "已保存，" + (c.status === "active" ? "已启用" : "保持停用")}`,
+  const knobs = { ...(a.escalations && { escalations: a.escalations }), ...(a.reply !== undefined && { reply: a.reply }), ...(member !== undefined && { forMember: member ?? undefined }), ...limitKnobs(a) };
+  const { context: c, proposed, previousNote, replyLine, limitsLine, confirmation, conditionsKept } = await saveSituation(ctx.app, ctx.userId, { id: a.id, name: a.name, note: a.note, recognize: a.recognize, spec: a.spec, spaceId: await write(a.space ?? before?.spaceId), ...(Object.keys(knobs).length ? { knobs } : {}) },
+    { currentChat, ...(a.owner_requested && !a.escalations ? {} : { confirmation: { runId: r.id, conversationId: t.id } }) });
+  const reviewer = confirmation && confirmation.userId !== ctx.userId ? "本机账号持有人" : "本人";
+  return [`持续跟进的规则 ${c.id}「${proposed.name}」${confirmation ? (before ? `等待${reviewer}确认改动，原版继续生效；回复后展示确认卡片` : `等待${reviewer}启用，回复后展示确认卡片`) : "已保存，" + (c.status === "active" ? "已启用" : "保持停用")}`,
     ...(proposed.recognize ? [`什么时候开始：${proposed.recognize}`] : []),
     ...(limitsLine ? [limitsLine] : []),
     ...(c.knobs.forMember ? [`为成员做：${await userName(ctx.app, c.knobs.forMember)}${await situationMember(ctx.app, c.id) ? "（已同意）" : "（宿主已在私聊里请他同意，同意前仍为本人做）"}`] : []),
@@ -80,17 +93,20 @@ async function memberId(ctx: ToolContext, who: string) {
 
 export async function startFromChat(ctx: ToolContext, a: z.infer<typeof startSituationArgs>, ownerTurn: boolean, write: (space?: string | null) => string | Promise<string>) {
   const { r, ids } = await ownerConversation(ctx, ownerTurn);
-  const list = (await listContexts(ctx.app, { kind: "situation" })).filter(c => c.userId === OWNER);
+  const list = await seqFilter(await listContexts(ctx.app, { kind: "situation", userId: ctx.userId }), async c => {
+    const id = c.spaceId ?? personalSpaceId(ctx.userId);
+    return (!ctx.spaces || ctx.spaces.includes(id)) && await can(ctx.app, ctx.userId, "situations.start", id) && await can(ctx.app, ctx.userId, "items.edit", id);
+  });
   const matches = list.filter(c => c.id === a.name || c.name === a.name);
-  if (matches.length !== 1) throw new HttpError(400, `请指定一条持续跟进规则的名字或 id：${list.filter(c => !ctx.spaces || ctx.spaces.includes(c.spaceId ?? "personal")).slice(0, 20).map(c => `${c.name}（${c.id}）`).join("、") || "还没有持续跟进的规则"}`);
+  if (matches.length !== 1) throw new HttpError(400, `请指定一条持续跟进规则的名字或 id：${list.slice(0, 20).map(c => `${c.name}（${c.id}）`).join("、") || "还没有持续跟进的规则"}`);
   await write(matches[0].spaceId);
-  const { instance, runId } = await startSituation(ctx.app, OWNER, matches[0].id, a.about, { runId: r.id, refs: ids.slice(-5).map(id => `msg:${id}`) });
+  const { instance, runId } = await startSituation(ctx.app, ctx.userId, matches[0].id, a.about, { runId: r.id, refs: ids.slice(-5).map(id => `msg:${id}`) });
   return `已开始：${instance.title}（${instance.id}，事项 ${instance.itemId}），窗口到 ${instance.windowUntil}${runId ? `，处理运行 ${runId}` : ""}。`;
 }
 
 export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateSituationArgs>, write: (space?: string | null) => string | Promise<string>) {
   const i = await situationOfRun(ctx.app, ctx.runId, ctx.userId);
-  if (!ctx.runId || !i || i.userId !== OWNER) throw new HttpError(403, "只能更新本次运行所在的这一次跟进");
+  if (!ctx.runId || !i || i.userId !== ctx.userId) throw new HttpError(403, "只能更新本次运行所在的这一次跟进");
   const watched = a.watch && cleanWatch(a.watch);
   const update = a.mode !== undefined || a.current !== undefined || a.extend_minutes !== undefined || a.summary !== undefined || a.title !== undefined || watched !== undefined;
   if (!update && !a.chat) throw new HttpError(400, "请给现状、模式、延长时间、小结、标题、要盯的标识或这一次的群");

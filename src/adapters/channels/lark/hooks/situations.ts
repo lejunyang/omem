@@ -2,7 +2,9 @@ import { seqSome } from "../../../../core/seq.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import type {} from "../../../../kernel/channels/points.ts";
 import { broadcast } from "../../../../loops/situations/channel-points.ts";
-import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { readerChats } from "../../../../kernel/identity/chat-readers.ts";
+import { chatName } from "../../../../kernel/agent/run/run-scope.ts";
 import { larkUser } from "../bot/lark-bots.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, dbTurn } from "../../../../core/db.ts";
@@ -90,7 +92,10 @@ extend("lark", "situationChats", {
   },
   guest: guestFollow,
   readChat: async (app, userId, chatId) => {
-    await requireHostAccount(app, userId);
+    if (userId !== (await hostAccount(app)).userId) {
+      if (!(await readerChats(app, userId, { fresh: true })).has(chatId)) throw new HttpError(403, "只能绑定自己已加入的群");
+      return chatName(app, chatId);
+    }
     const { readChat } = await import("../identity/lark-invite.ts");
     return readChat(chatId, true);
   },

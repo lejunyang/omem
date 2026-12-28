@@ -39,7 +39,7 @@ it("只有这台机器的主人能经扩展点读群", async () => {
   try {
     cli.mockClear();
     const member = await createUser(app, { name: "小王" });
-    await expect(situationChats("lark")!.readChat(app, member.id, "oc_demo")).rejects.toThrow("只有这台机器的主人能操作");
+    await expect(situationChats("lark")!.readChat(app, member.id, "oc_demo")).rejects.toThrow("只能绑定自己已加入的群");
     expect(cli).not.toHaveBeenCalled();
   } finally { app.db.close(); }
 });

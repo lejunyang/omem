@@ -7,6 +7,7 @@ import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { updateThread } from "../../kernel/agent/session/threads.ts";
 import { guestPolicyHandlers } from "../../kernel/channels/points.ts";
+import { readerChats } from "../../kernel/identity/chat-readers.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { channelOf } from "../../kernel/channels/registry.ts";
 import { getContext, larkScopeOf } from "../intake/listen.ts";
@@ -60,10 +61,11 @@ export async function situationQuestionOfRun(app: App, runId: string | null, mes
 }
 
 export async function situationOfRun(app: App, runId: string | null, userId: string) {
-  if (!runId || userId !== OWNER) return null;
+  if (!runId) return null;
   const row = await one<{ lane: string }>(app.db, `select lane from runs where id=? and user_id=? and kind='ask'
-    and lane=json_extract(input,'$.conversationId')`, runId, OWNER);
-  return row ? await instanceOfThread(app, row.lane) : null;
+    and lane=json_extract(input,'$.conversationId')`, runId, userId);
+  const instance = row && await instanceOfThread(app, row.lane);
+  return instance?.userId === userId ? instance : null;
 }
 
 /** 先由访客档案答的那一轮（guest/stage.ts）是哪一次跟进的。它自己没有跟进的工具，只用来核对草稿。 */
@@ -75,6 +77,8 @@ export async function situationOfGuestRun(app: App, runId: string | null) {
 export async function situationChatScope(app: App, instance: SituationInstance, allowEnded = false) {
   if (!moduleEnabled("situations")) return { chats: [], draft: true };
   const context = await getContext(app, instance.contextId);
+  if (instance.chatId && instance.userId !== (await hostAccount(app)).userId && !(await readerChats(app, instance.userId, { fresh: true })).has(instance.chatId))
+    return { chats: [], draft: true };
   if (context?.kind === "situation" && context.userId === instance.userId && (instance.status === "active" || allowEnded))
     return larkScopeOf(context, instance.chatId);
   return { chats: [], draft: true };
@@ -86,7 +90,7 @@ export async function allowSituationInvite(app: App, runId: string | null, userI
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const [invite] = input.invites;
   if (input.invites.length !== 1 || instance.chatId !== invite.chat_id || input.bots_seen_in?.length) throw new HttpError(403, "持续跟进只能邀请到这一次绑定的群");
-  const allowed = (await requireSituation(app, OWNER, instance.contextId)).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
+  const allowed = (await requireSituation(app, instance.userId, instance.contextId)).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
   if (invite.people?.length) return invite.people.every(p => allowed.includes(p)) ? "bot" as const : undefined;
   if (invite.bots?.length !== 1 || (invite.bots[0] !== "self" && !channelOf(app, "lark")?.isOwnApp?.(invite.bots[0]))) throw new HttpError(403, "持续跟进只能邀请自己的机器人或升级名单中的人");
 }
@@ -109,11 +113,14 @@ export async function contextForBinding(app: App, instance: SituationInstance) {
 export async function bindSituationChat(app: App, instance: SituationInstance, chatId: string, name: string, runId: string) {
   const fresh = await requireInstance(app, instance.userId, instance.id);
   const context = await contextForBinding(app, fresh);
+  if (fresh.userId !== (await hostAccount(app)).userId && !(await readerChats(app, fresh.userId, { fresh: true })).has(chatId))
+    throw new HttpError(403, "只能绑定自己已加入的群");
   await run(app.db, `update situation_instances set chat_id=?,quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',
     coalesce((select create_ms/1000.0 from lark_messages where chat_id=? and sender_kind in ('owner','user') order by create_ms desc limit 1),unixepoch(started_at)),
     'unixepoch','+' || ? || ' days') end where id=?`, chatId, context.knobs.quietDays ?? null, chatId, context.knobs.quietDays ?? null, fresh.id);
   await updateThread(app, fresh.conversationId, { settings: { lark: larkScopeOf(context, chatId) } });
   if (fresh.chatId !== chatId) {
+    await run(app.db, "update situation_escalations set status='cancelled' where instance_id=? and status='waiting'", fresh.id);
     const action = fresh.chatId ? `把这一次的群从 ${fresh.chatId} 换成` : "绑定这一次的群";
     await addItemEvent(app, fresh.itemId, "situation-chat", `${action}「${name}」（${chatId}） · [处理运行](#/runs/${runId})`, "agent", [], runId);
   }

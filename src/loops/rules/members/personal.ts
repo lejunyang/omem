@@ -44,13 +44,36 @@ export const mayOwnRules = async (app: App, userId: string) => {
 /** With models too: an agent, a 关注, a model's judgement, a rule written from one sentence. */
 export const mayOwnAiRules = async (app: App, userId: string) => await mayOwnRules(app, userId) && await can(app, userId, "rules.own.ai");
 
+/** A follow-up has a fixed action. Its trigger is evaluated in the creator's own event stream. */
+export async function maySetFollowUp(app: App, userId: string, spaceId: string) {
+  const space = await findSpace(app, spaceId);
+  if (!space || space.kind === "worktree" || !await canWrite(app, userId, spaceId) || !await can(app, userId, "items.edit", spaceId)) return false;
+  if (await isOwner(app, userId)) return true;
+  if (!await can(app, userId, "rules.own.ai")) return false;
+  return space.kind === "personal" ? await mayOwnRules(app, userId)
+    : await can(app, userId, "rules.space.edit", spaceId) || await can(app, userId, "rules.edit");
+}
+
+/** Use the same trigger validation as a personal rule without allowing the compiler to choose its action. */
+export async function checkFollowUpTrigger(app: App, userId: string, spaceId: string, start: Pick<Rule, "trigger" | "conditions">) {
+  if (!await maySetFollowUp(app, userId, spaceId)) throw new HttpError(403, "没有权限在这个空间设置持续跟进");
+  if (!await isOwner(app, userId)) await checkOwnRule(app, userId, ruleInputSchema.parse({
+    name: "持续跟进", description: "持续跟进的开始条件", trigger: start.trigger, conditions: start.conditions, judge: "code", actions: [{ type: "notify" }],
+  }));
+}
+
 const usesAi = (r: Pick<Rule, "judge" | "actions">) => r.judge !== "code" || r.actions.some((a) => ["agent", "context", "check"].includes(a.type));
 
 /** Why this rule of someone's does nothing now, for their page and before anything it does; null when it runs. */
-export async function ownRuleStop(app: App, rule: Pick<Rule, "judge" | "actions"> & { userId?: string }): Promise<string | null> {
+export async function ownRuleStop(app: App, rule: Pick<Rule, "judge" | "actions" | "origin"> & { userId?: string }): Promise<string | null> {
   const userId = rule.userId!;
   if (!rulesEnabled()) return "规则模块关着";
   if (!activeUser(await findUser(app, userId))) return "账号停用了";
+  if (rule.origin && "kind" in rule.origin && rule.origin.kind === "situation") {
+    const context = await extensions("watchContexts")[0]?.getContext(app, rule.origin.contextId);
+    return context?.userId === userId && context.spaceId && await maySetFollowUp(app, userId, context.spaceId)
+      ? null : "持续跟进的规则或空间权限已变化";
+  }
   if (!await mayOwnRules(app, userId)) return "你管自己规则的权限被收回了";
   if (usesAi(rule) && !await mayOwnAiRules(app, userId)) return "这条规则要用 AI，你在自己的规则里用 AI 的权限被收回了";
   if (rule.actions.some(a => a.type === "agent" && a.runAs?.length) && !await can(app, userId, "rules.delegation.use"))

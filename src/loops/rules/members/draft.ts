@@ -3,14 +3,14 @@ import { HttpError, truncate } from "../../../core/util.ts";
 import { askModel } from "../../../kernel/agent/backends/oneshot.ts";
 import { conditionLanguage, draftedRule, draftSummary, objectKindsText } from "../compile.ts";
 import { OMEM_TYPE_LABEL, type RuleInput } from "../types.ts";
-import { mayOwnAiRules, ownContexts, ownField, ownRuleInput, OWN_OMEM_TYPES } from "./personal.ts";
+import { mayOwnAiRules, maySetFollowUp, ownContexts, ownField, ownRuleInput, OWN_OMEM_TYPES } from "./personal.ts";
 
 /**
  * One sentence into a rule of their own (nothing is saved): the shared rules' drafting (compile.ts) with only the
  * triggers and actions theirs may have, on their account. What comes back is checked as saving it would be.
  */
-export async function draftOwnRule(app: App, userId: string, description: string, current?: Partial<RuleInput>): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
-  if (!await mayOwnAiRules(app, userId)) throw new HttpError(403, "用一句话写规则要用模型，请实例主人给你“管自己的规则”和“自己的规则里用 AI”");
+export async function draftOwnRule(app: App, userId: string, description: string, current?: Partial<RuleInput>, follow?: { contextId: string; spaceId: string }): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
+  if (!(follow ? await maySetFollowUp(app, userId, follow.spaceId) : await mayOwnAiRules(app, userId))) throw new HttpError(403, "用一句话写规则要用模型，请实例主人给你“管自己的规则”和“自己的规则里用 AI”");
   const contexts = (await ownContexts(app, userId)).map((c) => `- ${c.id}：「${truncate(c.name, 40)}」`).join("\n");
   const prompt = [
     "把一位成员的一句话写成他自己的 omem 规则。只输出一个 JSON 对象，不要解释、不要代码块围栏。下面的“本人”就是这位成员。",
@@ -40,8 +40,8 @@ export async function draftOwnRule(app: App, userId: string, description: string
     `- omem 里的事用 omem，omemTypes 至少写一种（${OWN_OMEM_TYPES.map((t) => `${t} ${OMEM_TYPE_LABEL[t]}`).join("、")}），运行和评审只有本人自己的，条件只用 omem.*。`,
     "- 会议、有人进群、私聊、脚本、转发、发到别的群、拉机器人都做不了：本人要的是这些时，输出 {\"error\": \"一句话说明做不了什么\"}。",
   ].filter((x) => x !== "").join("\n");
-  const drafted = draftedRule(await askModel(app, prompt, { task: "rule-compile", userId, memberRouting: true, timeoutMs: 120_000 }), description, current);
-  if (!drafted.rule) return drafted;
+  const drafted = draftedRule(await askModel(app, prompt, { task: "rule-compile", userId, memberRouting: true, timeoutMs: 120_000 }), description, current, follow?.contextId);
+  if (!drafted.rule || follow) return drafted;
   try {
     const rule = await ownRuleInput(app, userId, drafted.rule);
     return { rule, summary: draftSummary(rule) };

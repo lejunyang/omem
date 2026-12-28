@@ -6,6 +6,8 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
+  save_situation: "rules.own", start_situation: "situations.start",
+  update_situation: "items.edit", mark_situation: "items.edit", escalate_situation: "items.edit",
   peer_search: "peers.search", peer_read: "peers.pull",
   generate_image: "media.images.generate", plugin_query: "ask.send", plugin_put: "memory.write",
   propose_ai_policy: "settings.ai.edit", propose_probe: "rules.probes.suggest",
@@ -190,6 +192,14 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
       ).map(s => s.id);
       if (read) return capable.length ? { ...allowedScope, spaces: capable } : await denied();
       const writable = writableInRun(capable);
+      return writable.length ? { ...allowedScope, writable } : await denied();
+    }
+    if (name === "save_situation") {
+      if (!access.source("rules.own.ai")) return { deniedCapability: "rules.own.ai", reason: "设置持续跟进还需自己的规则里用 AI" };
+      const eligible = access.spaces.filter(s => (!spaces || spaces.includes(s.id)) && access.source("items.edit", s.id) && !s.mirror &&
+        (s.kind === "personal" ? s.owner_id === userId && access.source("rules.own")
+          : access.source("rules.space.edit", s.id) || access.source("rules.edit"))).map(s => s.id);
+      const writable = writableInRun(eligible);
       return writable.length ? { ...allowedScope, writable } : await denied();
     }
     if (cap === "peers.search" || cap === "peers.pull") {

@@ -8,7 +8,10 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../core/db.ts";
 import { decideScene, noJudgeAction } from "../../kernel/asks/decision-log.ts";
 import { BELONGING_INSTRUCTIONS, roundOption } from "./belonging.ts";
-import { OWNER, accessibleSpaces, canWrite } from "../../core/users.ts";
+import { readerChats } from "../../kernel/identity/chat-readers.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
+import { can, requirePerm } from "../../kernel/identity/permissions.ts";
+import { OWNER, accessibleSpaces, canWrite, personalSpaceId } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, zonedParts } from "../../core/util.ts";
 import { getContext, LISTEN_CHANNEL, larkScopeOf, type ListenContext } from "../intake/listen.ts";
 import { createThread, findThread, updateThread } from "../../kernel/agent/session/threads.ts";
@@ -46,7 +49,6 @@ export type SituationInstance = {
 };
 
 export async function listSituations(app: App, userId: string, opts: { contextId?: string; status?: SituationInstance["status"]; limit?: number } = {}) {
-  if (userId !== OWNER) return [];
   return seqFilter(await all<SituationInstance>(app.db, `select ${columns} from situation_instances where user_id=?
     ${opts.contextId ? "and context_id=?" : ""} ${opts.status ? "and status=?" : ""}
     order by (status='active') desc, started_at desc, rowid desc limit ?`, userId,
@@ -110,20 +112,19 @@ export async function situationReason(app: App, chatId: string, userId: string) 
 }
 /** The round an item is, for its page: the situation's id and name. Only its own person, as everywhere here. */
 export async function instanceOfItem(app: App, userId: string, itemId: string) {
-  if (userId !== OWNER) return null;
   return await one<{ id: string; contextId: string; name: string | null; status: SituationInstance["status"] }>(app.db,
     `select s.id, s.context_id contextId, c.name, s.status from situation_instances s left join listen_contexts c on c.id=s.context_id
      where s.item_id=? and s.user_id=?`, itemId, userId) ?? null;
 }
 export async function requireInstance(app: App, userId: string, id: string) {
   const i = await one<SituationInstance>(app.db, `select ${columns} from situation_instances where id=? and user_id=?`, id, userId);
-  if (!i || userId !== OWNER || !await canRead(app, userId, i.spaceId)) throw new HttpError(404, "没有这一次跟进");
+  if (!i || !await canRead(app, userId, i.spaceId)) throw new HttpError(404, "没有这一次跟进");
   return i;
 }
 
 async function makeInstance(app: App, c: ListenContext, about: string, refs: string[], chatId?: string, sourceRun?: string): Promise<SituationInstance> {
-  const userId = c.userId, spaceId = c.spaceId ?? "personal";
-  if (!activeSituation(c) || userId !== OWNER || !await canWrite(app, userId, spaceId)) throw new HttpError(409, "这条持续跟进的规则没有启用，或不能写入所在空间");
+  const userId = c.userId, spaceId = c.spaceId ?? personalSpaceId(c.userId);
+  if (!activeSituation(c) || !await can(app, userId, "items.edit", spaceId) || !await canWrite(app, userId, spaceId)) throw new HttpError(409, "这条持续跟进的规则没有启用，或不能写入所在空间");
   const at = new Date();
   const instance = await withinTx(app.db, async () => {
     const day = zonedParts(at, app.config.timezone).date;
@@ -157,9 +158,10 @@ export async function deliverSituation(app: App, i: SituationInstance, c: Listen
   if (!moduleEnabled("situations")) return null;
   const { receive } = await import("../../kernel/agent/session/inbox.ts");
   const current = await requireInstance(app, i.userId, i.id);
+  if (current.contextId !== c.id || current.userId !== c.userId || !await can(app, current.userId, "items.edit", current.spaceId)) return null;
   if (current.status !== "active" || !await situationResumable(app, current) || (!closing && current.closingRun)) return null;
   const t = await findThread(app, i.conversationId);
-  if (!t || !await findItem(app, i.itemId)) return null;
+  if (!t || t.userId !== i.userId || (await findItem(app, i.itemId))?.userId !== i.userId) return null;
   if ((t.settings.spec ?? "assistant") !== c.spec) await updateThread(app, t.id, { settings: { ...t.settings, spec: c.spec === "assistant" ? undefined : c.spec } });
   const routine = !closing && !meta.situationOwner && !meta.situationQuestion && !meta.attended && !!(meta.situationEvent || meta.situationWatch || meta.situationOwnerMoves);
   // Never screened out, past the day's limit too (lark-watch.ts prefilterBatch): the start, the owner's own
@@ -177,6 +179,7 @@ export async function deliverSituation(app: App, i: SituationInstance, c: Listen
 export async function startSituation(app: App, userId: string, contextId: string, about: string, source: { refs?: string[]; runId?: string } = {}) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const initial = await requireSituation(app, userId, contextId);
+  await requirePerm(app, userId, "situations.start", initial.spaceId ?? personalSpaceId(userId));
   if (!about.trim() || about.length > 2000) throw new HttpError(400, "请说明这一次是关于什么（2000 字以内）");
   const fast = initial.knobs.firstLook ? await import("./first-look.ts") : null;
   const c = fast ? await requireSituation(app, userId, contextId) : initial;
@@ -362,6 +365,7 @@ export async function touchSituation(app: App, i: SituationInstance, at = Date.n
 export async function finishSituation(app: App, userId: string, id: string, summary?: string, runId?: string) {
   const i = await requireInstance(app, userId, id);
   if (i.status === "ended") return i;
+  await requirePerm(app, userId, "items.edit", i.spaceId);
   if (!await canWrite(app, userId, i.spaceId)) throw new HttpError(403, "不能结束这个空间的跟进");
   const conclusion = truncate(summary?.trim() || i.current || "没有记录现状", 3000);
   await withinTx(app.db, async () => {
@@ -380,6 +384,7 @@ export async function finishSituation(app: App, userId: string, id: string, summ
 export async function updateSituation(app: App, i: SituationInstance, patch: { current?: string; extendMinutes?: number; summary?: string; mode?: "lead" | "assist"; title?: string; watch?: string[] }, runId: string) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   if (i.status !== "active") throw new HttpError(409, "这一次跟进已经结束");
+  await requirePerm(app, i.userId, "items.edit", i.spaceId);
   if (!await canWrite(app, i.userId, i.spaceId)) throw new HttpError(403, "不能写这个空间的跟进");
   if (patch.summary !== undefined) return finishSituation(app, i.userId, i.id, patch.summary, runId);
   if (i.closingRun) throw new HttpError(409, "窗口已到，请用小结结束这一次");
@@ -413,9 +418,14 @@ export async function endSituationSignal(app: App, e: RuleEvent) {
   if (e.kind === "member-added") return await (await import("./guest/stage.ts")).guestMemberJoined(app, e), ended;
   if (!e.chat || !await situationAccepts(app, Date.parse(e.at))) return ended;
   if (e.message && e.sender && e.sender.kind !== "bot") await (await import("./escalations.ts")).noteEscalationPresence(app, e.chat.id, [{ id: e.sender.id ?? "", name: e.sender.name }], Date.parse(e.at));
-  const rows = await all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, e.chat.id, OWNER);
+  const rows = await all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null order by started_at desc limit 100`, e.chat.id);
   for (const i of rows) await serial(app, i.contextId, async () => {
-    const fresh = await requireInstance(app, OWNER, i.id), c = await getContext(app, i.contextId);
+    if (!isToolOwner(i.userId)) {
+      if (!await canRead(app, i.userId, i.spaceId)) return;
+      const since = (await readerChats(app, i.userId, { fresh: true })).get(i.chatId!);
+      if (since === undefined || (since !== null && Date.parse(e.at) < since) || !await can(app, i.userId, "items.edit", i.spaceId)) return;
+    }
+    const fresh = await requireInstance(app, i.userId, i.id), c = await getContext(app, i.contextId);
     if (!await situationResumable(app, fresh)) return;
     if (e.message && e.sender && e.sender.kind !== "bot") await noteSituationHuman(app, fresh, { id: e.sender.id ?? "", name: e.sender.name }, Date.parse(e.at), e.sender.kind === "owner");
     if (c?.knobs.quietDays && e.message && e.sender?.kind !== "bot") await run(app.db, "update situation_instances set quiet_until=max(coalesce(quiet_until,''),?) where id=? and status='active'", iso(Date.parse(e.at) + c.knobs.quietDays * 86400_000), i.id);
@@ -456,10 +466,11 @@ async function queueClose(app: App, i: SituationInstance, c: ListenContext | nul
 
 export async function closeDueSituations(app: App, at = Date.now()) {
   if (!moduleEnabled("situations")) return;
-  const due = await all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and window_until<=? and user_id=? order by window_until limit 30`, iso(at), OWNER);
-  const quiet = await all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and user_id=? and quiet_until is not null and quiet_until<=? order by quiet_until limit 30`, OWNER, iso(at));
+  const due = await all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and window_until<=? order by window_until limit 30`, iso(at));
+  const quiet = await all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and quiet_until is not null and quiet_until<=? order by quiet_until limit 30`, iso(at));
   const candidates = new Map([...due, ...quiet].map(i => [i.id, i]));
   for (const i of candidates.values()) await serial(app, i.contextId, async () => {
+    if (!await canWrite(app, i.userId, i.spaceId) || !await can(app, i.userId, "items.edit", i.spaceId)) return;
     const fresh = await requireInstance(app, i.userId, i.id);
     const quietDue = fresh.quietUntil !== null && fresh.quietUntil <= iso(at);
     if (fresh.status !== "active" || !await situationResumable(app, fresh) || (!quietDue && fresh.windowUntil > iso(at))) return;

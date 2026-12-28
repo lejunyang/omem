@@ -2,7 +2,8 @@ import { heldMessage } from "../../kernel/base/message-origins.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
-import { OWNER } from "../../core/users.ts";
+import { readerChats } from "../../kernel/identity/chat-readers.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
 import { HttpError } from "../../core/util.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireSituation } from "./settings.ts";
@@ -63,7 +64,6 @@ export async function noteOwnerRelayLimit(app: App, i: SituationInstance, limit:
 }
 
 export async function situationMarks(app: App, userId: string, contextId: string, from?: string, to?: string) {
-  if (userId !== OWNER) throw new HttpError(403, "只有本人可以读持续跟进记录");
   await requireSituation(app, userId, contextId);
   return (await all<{ seq: number; instanceId: string; contextId: string; kind: MarkKind; at: string; data: string; runId: string | null }>(app.db,
     `select seq,instance_id instanceId,context_id contextId,kind,at,data,run_id runId from situation_marks
@@ -91,7 +91,9 @@ export async function readSituationReview(app: App, i: SituationInstance, input:
   }
   const first = await one<{ at: string }>(app.db, "select at from situation_marks where instance_id=? and kind='shadow' order by seq limit 1", i.id);
   if (!i.chatId || !first) return { rows: [], more: false };
-  const after = input.after ?? Date.parse(first.at), message = input.message ?? "";
+  const since = isToolOwner(i.userId) ? null : (await readerChats(app, i.userId, { fresh: true })).get(i.chatId);
+  if (since === undefined) throw new HttpError(403, "已不能读取这次跟进的群消息");
+  const after = Math.max(input.after ?? Date.parse(first.at), since ?? 0), message = input.message ?? "";
   const rows = await all<{ messageId: string; sender: string; content: string; at: number }>(app.db, `select message_id messageId,sender_name sender,content,create_ms at from lark_messages
     where chat_id=? and sender_kind in ('owner','user') and create_ms>=? and (create_ms,message_id)>(?,?) and ${heldMessage("lark_messages")} order by create_ms,message_id limit ?`, i.chatId, after, after, message, limit + 1);
   const last = rows[limit - 1];

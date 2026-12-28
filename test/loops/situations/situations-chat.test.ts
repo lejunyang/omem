@@ -166,7 +166,7 @@ describe("持续跟进这一次的群", () => {
       expect(await bind(chat)).toMatchObject({ isError: true, text: expect.stringContaining(reason) });
     }
     const unrelated = await createRun(app, { userId: "owner", kind: "ask", title: "另一轮", lane: "other", input: { conversationId: instance.conversationId } });
-    expect(await callTool({ ...ctx, runId: unrelated.id }, "update_situation", { chat: FIRST })).toMatchObject({ isError: true, text: expect.stringContaining("只能更新本次运行") });
+    expect(await callTool({ ...ctx, runId: unrelated.id }, "update_situation", { chat: FIRST })).toMatchObject({ isError: true, text: expect.stringContaining("本次运行未开放") });
     expect((await read()).chatId).toBeNull();
   });
 

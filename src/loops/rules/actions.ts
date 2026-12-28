@@ -382,7 +382,7 @@ async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type
   if (!c || c.kind === "default") throw new HttpError(404, `没有这个关注：${a.context}`);
   if (c.status !== "active" || (c.expiresAt && c.expiresAt <= now())) throw new HttpError(409, `关注「${c.name}」已经停下，没有交过去；要接着交，先在 连接 → 飞书会话 里重新打开它`);
   // A member's own 关注 (channels/listen-member.ts) is his: the owner's rules do not hand it work.
-  if (c.kind === "place" && c.userId !== (await ruleAccount(app, rule)).userId) throw new HttpError(403, `关注「${c.name}」是成员自己的，规则不能交给它`);
+  if ((c.kind === "place" || c.kind === "situation") && c.userId !== (await ruleAccount(app, rule)).userId) throw new HttpError(403, `关注「${c.name}」是成员自己的，规则不能交给它`);
   const stop = rule.userId && await ownAiStop(app, rule.userId);
   if (stop) return { action: "context", ok: false, detail: stop };
   if (c.kind === "situation") {

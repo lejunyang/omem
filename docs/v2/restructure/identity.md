@@ -496,12 +496,12 @@ HTTP 请求通过认证后才有用户身份。本机免登录由认证入口判
 
 ## 8. 哪些接口还只给本人用
 
-启用全部内置模块后，按最终生效的规则逐条核对。`owner` 接口共 **275** 条。飞书消息快捷操作的撤回接口 `POST /api/lark/message-action/recall` 改用全局能力 `lark.recall`，提交时重新核对会话和主机器人身份。查看服务端模拟器画面已改用 `self`，还要检查服务端运行权限和手机归属。现有管理员角色不会因此多拿权限。
+启用全部内置模块后，按最终生效的规则逐条核对。`owner` 接口共 **270** 条。飞书消息快捷操作的撤回接口 `POST /api/lark/message-action/recall` 改用全局能力 `lark.recall`，提交时重新核对会话和主机器人身份。查看服务端模拟器画面已改用 `self`，还要检查服务端运行权限和手机归属。现有管理员角色不会因此多拿权限。
 
 | 类别 | 条数 | 放开前要检查什么 |
 | --- | ---: | --- |
 | 管理员 | 191 | 对应的实例权限。安装工具、修改运行环境和查看私人记录还要单独检查 |
-| 资源主人 | 61 | 连接、设备、技能目录或账号当前归谁，谁可以授权。涉及两个资源时要同时有权操作 |
+| 资源主人 | 56 | 连接、设备、技能目录或账号当前归谁，谁可以授权。涉及两个资源时要同时有权操作 |
 | 可放开 | 23 | 逐条检查空间、对象和操作权限。批量列表、统计和导出也要先裁掉不可读的部分 |
 
 [第 0 期的逐条依据](owner.md)保留当时的文件位置。下表列出后来新增、撤下、改过权限和当时还没定的接口。`test/structure/owner-routes.test.ts` 合并两份清单，再对照 `ROUTE_RULES`。新增、撤下或改用其他权限的接口都要补判定依据。
@@ -520,6 +520,11 @@ HTTP 请求通过认证后才有用户身份。本机免登录由认证入口判
 | `POST /api/browser/bridge/presence` | `browser.view` | 在场状态只属于当前账号和设备 |
 | `POST /api/browser/bridge/result` | `browser.view` | 任务结果只交回原账号，重新检查操作权 |
 | `POST /api/remote/recordings/import` | `desktop.control` | 录制只能关联自己的事项、关注和会话 |
+| `GET /api/situations/:contextId/marks` | `self` | 核对模板归属和空间后查看标记 |
+| `GET /api/situation-instances` | `self` | 只列自己的跟进，排除不可读空间 |
+| `GET /api/situation-instances/:id` | `self` | 核对实例归属和空间后可读 |
+| `POST /api/situation-instances/:id/end` | `self` | 只结束自己的跟进，要求能改对应事项 |
+| `POST /api/listen/:id/start` | `self` | 在自己的模板上检查 `situations.start` 和事项编辑权 |
 | `GET /api/evals/cases` | `improve.cases.edit` | 只列自己的题目和当前仍可读的证据 |
 | `POST /api/evals/cases` | `improve.cases.edit` | 仅从自己已有的问答收题，不复跑外部调用 |
 | `GET /api/evals/cases/preview` | `improve.cases.edit` | 核对原对话和每轮的运行人、受益人 |

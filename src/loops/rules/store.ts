@@ -19,6 +19,7 @@ import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { ruleVisible } from "./visibility.ts";
 import { ownRuleStop } from "./members/personal.ts";
+export { checkFollowUpTrigger, maySetFollowUp } from "./members/personal.ts";
 import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { moveRuleWorkFiles } from "../../context/sources/work.ts";

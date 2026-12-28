@@ -99,7 +99,7 @@ describe("只记不发的回复和按单记录", () => {
     const plan = await queryPlan(app.db, "select seq from situation_marks where context_id=? and at>=? order by at desc,seq desc limit 1000", [c.id, "2000-01-01"], ["situation_marks_context_at"]);
     if (plan.sqlite !== null) expect(plan.sqlite).toContain("situation_marks_context_at");
     user = "member";
-    expect((await server.inject({ url: `/api/situations/${c.id}/marks` })).statusCode).toBe(403);
+    expect((await server.inject({ url: `/api/situations/${c.id}/marks` })).statusCode).toBe(404);
     for (let n = 0; n < 1005; n++) await recordSituationMark(app, i, "business", { belongs: true }, ctx.runId);
     expect(await situationMarks(app, "owner", c.id)).toHaveLength(1000);
     await server.close();

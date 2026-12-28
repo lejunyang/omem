@@ -2,10 +2,11 @@ import { situationAccepts, situationResumable, situationCutoff } from "./state.t
 import { recordSituationMark, noteSituationHuman } from "./marks.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { HttpError, newId } from "../../core/util.ts";
-import { OWNER } from "../../core/users.ts";
+import { HttpError, newId, sameJson } from "../../core/util.ts";
+import { readerChats } from "../../kernel/identity/chat-readers.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { deliverTo } from "../../kernel/channels/registry.ts";
 import { situationChats } from "./channel-points.ts";
@@ -30,7 +31,7 @@ async function escalationTargets(app: App, people: string[], chatId?: string) {
 /** Use the bot's directory identity; names and capture-side open ids are never passed to the SDK. */
 export async function inviteEscalationPeople(app: App, i: SituationInstance, people: string[], runId: string) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
-  const allowed = (await requireSituation(app, OWNER, i.contextId)).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
+  const allowed = (await requireSituation(app, i.userId, i.contextId)).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
   if (!people.every(p => allowed.includes(p))) throw new HttpError(403, "只能用机器人邀请升级场景名单中的人");
   requireEscalationChannel();
   const targets = await escalationTargets(app, people);
@@ -40,7 +41,7 @@ export async function inviteEscalationPeople(app: App, i: SituationInstance, peo
 }
 async function inviteTargets(app: App, i: SituationInstance, targets: Target[], runId: string) {
   for await (const r of requireEscalationChannel().invitePeople(i.chatId!, targets)) {
-    await audit(app, OWNER, "situation.invite", i.chatId!, { runId, people: targets, code: r.code ?? 0 });
+    await audit(app, i.userId, "situation.invite", i.chatId!, { runId, people: targets, code: r.code ?? 0 });
     if (r.code || r.invalidIds?.length || r.notExistedIds?.length) throw new Error(r.msg ?? "群拒绝加入");
   }
 }
@@ -48,6 +49,12 @@ async function inviteTargets(app: App, i: SituationInstance, targets: Target[], 
 /** The round must still own its waiting step even to record a local, non-sent result. */
 async function liveRoundTarget(app: App, i: SituationInstance, p?: Pending) {
   if (!moduleEnabled("situations") || !i.chatId) return false;
+  if (!isToolOwner(i.userId)) {
+    if (!await can(app, i.userId, "lark.send") || !await can(app, i.userId, "items.edit", i.spaceId) ||
+        !(await readerChats(app, i.userId, { fresh: true })).has(i.chatId)) return false;
+    const template = await requireSituation(app, i.userId, i.contextId);
+    if (p && !template.knobs.escalations?.some(s => sameJson(s, JSON.parse(p.scene)))) return false;
+  }
   const fresh = await requireInstance(app, i.userId, i.id);
   if (fresh.status !== "active" || fresh.closingRun || fresh.chatId !== i.chatId || !await situationResumable(app, fresh)) return false;
   if (p && (!await situationAccepts(app, Date.parse(p.started_at)) || !await one(app.db,
@@ -62,9 +69,10 @@ async function liveTarget(app: App, i: SituationInstance, p?: Pending) {
 
 export async function escalateSituation(app: App, i: SituationInstance, scene: string, note: string, runId: string, at = Date.now()) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
-  const fresh = await requireInstance(app, OWNER, i.id), c = await requireSituation(app, OWNER, i.contextId);
+  const fresh = await requireInstance(app, i.userId, i.id), c = await requireSituation(app, i.userId, i.contextId);
   if (!await situationAccepts(app, at) || fresh.status !== "active" || fresh.closingRun || !await situationResumable(app, fresh)) throw new HttpError(409, "这一次已在收尾或属于停用前的跟进");
   if (!fresh.chatId) throw new HttpError(400, "先绑定这一次的群");
+  if (!await liveRoundTarget(app, fresh)) throw new HttpError(403, "当前账号不能在这一次的群里升级");
   const selected = c.knobs.escalations?.find(e => e.id === scene);
   if (!selected) throw new HttpError(400, "没有这个升级场景，请按本人的名单选择");
   const existing = await one<Pending>(app.db, "select * from situation_escalations where instance_id=? and status='waiting'", i.id);
@@ -106,6 +114,13 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
   await run(app.db, "update situation_escalations set targets=?,steps=? where id=?", JSON.stringify(targets), JSON.stringify(history), p.id);
 }
 
+async function pendingRound(app: App, p: Pending) {
+  const row = await one<{ user_id: string; space_id: string }>(app.db,
+    "select user_id,space_id from situation_instances where id=? and context_id=?", p.instance_id, p.context_id);
+  if (!row || !await can(app, row.user_id, "space.read", row.space_id)) return null;
+  return requireInstance(app, row.user_id, p.instance_id);
+}
+
 /** A named person spoke or entered the group; command steps may discover whoever the ticket bot brought in. */
 export async function noteEscalationPresence(app: App, chatId: string, people: { id: string; name: string }[], at = Date.now(), joined = false) {
   if (!await situationAccepts(app, at)) return;
@@ -118,8 +133,8 @@ export async function noteEscalationPresence(app: App, chatId: string, people: {
     const matches = people.filter(person => step.kind === "command" ? joined : targets.some(t => t.id === person.id || t.ids?.includes(person.id)))
       .map(person => ({ ...person, ids: targets.find(t => t.id === person.id || t.ids?.includes(person.id))?.ids ?? [person.id] }));
     if (!matches.length) continue;
-    const i = await requireInstance(app, OWNER, p.instance_id);
-    if (i.closingRun) continue;
+    const i = await pendingRound(app, p);
+    if (!i || !await liveRoundTarget(app, i, p)) continue;
     await run(app.db, "update situation_escalations set status='succeeded',responders=?,due_at=? where id=? and status='waiting'", JSON.stringify(matches), iso(at), p.id);
     await updateSituation(app, i, { mode: "assist" }, p.run_id);
     await recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, kind: step.kind, status: "succeeded", responders: matches, elapsedMs: at - Date.parse(p.started_at), stepElapsedMs: at - Date.parse(p.step_at) }, p.run_id, at);
@@ -132,8 +147,8 @@ export async function tickEscalations(app: App, at = Date.now()) {
   await situationCutoff(app); // Complete an off/on transition before querying the waiting rows.
   const rows = await all<Pending>(app.db, "select * from situation_escalations where status='waiting' and due_at<=? order by due_at limit 30", iso(at));
   for (const p of rows) {
-    const i = await requireInstance(app, OWNER, p.instance_id);
-    if (i.status !== "active" || i.closingRun || !await situationResumable(app, i)) {
+    const i = await pendingRound(app, p);
+    if (!i || !await liveRoundTarget(app, i, p)) {
       await run(app.db, "update situation_escalations set status='cancelled' where id=?", p.id);
       continue;
     }
@@ -157,7 +172,7 @@ export async function tickEscalations(app: App, at = Date.now()) {
     } else {
       await run(app.db, "update situation_escalations set status='failed' where id=?", p.id);
       await recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, status: "failed", elapsedMs: at - Date.parse(p.started_at) }, p.run_id, at);
-      await notify(app, { userId: OWNER, title: `「${i.title}」没有人接手`, body: `按「${scene.scene}」找${scene.role}的步骤都试过了。\n\n${p.note}`, runId: p.run_id, link: `#/runs/${p.run_id}` });
+      await notify(app, { userId: i.userId, title: `「${i.title}」没有人接手`, body: `按「${scene.scene}」找${scene.role}的步骤都试过了。\n\n${p.note}`, runId: p.run_id, link: `#/runs/${p.run_id}` });
     }
   }
 }
