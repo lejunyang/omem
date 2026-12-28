@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
@@ -142,6 +142,15 @@ describe("Git sync before coding", { timeout: 60000 }, () => {
     expect(readFileSync(join(wtPath, "notes.txt"), "utf8")).toBe("unrelated work stays\n");
     expect(readFileSync(join(wtPath, "followup.txt"), "utf8")).toBe("keep the second commit\n");
     expect(placeOnBranch(root, wt)).toContain("你在分支");
+  });
+
+  it("从带符号链接的上级目录接回同一工作树时保留分支和提交", () => {
+    const alias = join(app.home, "linked");
+    symlinkSync(app.home, alias, "junction");
+    const tip = commit(wtPath, "rules.txt", "refund: updated\n", "update rules");
+    expect(placeOnBranch(root, { ...wt, path: join(alias, "work") })).toContain("你在分支");
+    expect(sh(wtPath, "symbolic-ref", "HEAD")).toBe("refs/heads/" + wt.branch);
+    expect(sh(wtPath, "rev-parse", "HEAD")).toBe(tip);
   });
 
   it("another worktree's sync stash does not keep this one off the branch tip", async () => {

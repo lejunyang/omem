@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -31,7 +31,10 @@ it.skipIf(!support.ok).each([false, true])("执行器与同轮 Agent 使用相�
   const account = member ? await localAccount(app, user, base.id) : undefined;
   const profile = { ...base, ownAccount: account };
   const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId(user), title: "示例" })).id;
-  const inbox = join(app.home, "artifacts", "inbox", runId);
+  // The service may have reached its data directory through a linked home.
+  const data = member ? join(root, "linked") : app.home;
+  if (member) symlinkSync(app.home, data, "dir");
+  const inbox = join(data, "artifacts", "inbox", runId);
   mkdirSync(inbox, { recursive: true });
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId(user), userId: user, runId, profile, cwd, inbox });
@@ -43,7 +46,7 @@ it.skipIf(!support.ok).each([false, true])("执行器与同轮 Agent 使用相�
     child.stdout.on("data", chunk => stdout += chunk); child.stderr.on("data", chunk => stderr += chunk);
     expect((await once(child, "close"))[0], stderr).toBe(0);
     const scratch = join(app.runsDir, runId, "scratch");
-    expect(stdout).toBe(`${scratch}\n${inbox}\n${scratch}`);
+    expect(stdout).toBe(`${scratch}\n${join(app.home, "artifacts", "inbox", runId)}\n${scratch}`);
     expect(readFileSync(join(scratch, "from-executor"), "utf8")).toBe("draft");
     expect(readFileSync(join(inbox, "from-executor"), "utf8")).toBe("artifact");
   } finally {

@@ -489,6 +489,9 @@ export async function prepareRun(
   // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
   const inputs = profile.keyModels ? keyedModelInfo(profile)?.inputs : undefined;
   const textOnly = !!inputs && !inputs.includes("image") ? "\n- 这次用的模型只读文字、看不了图片：遇到图片（飞书消息里的、附件里的）不要用图片工具打开，直接说明这个模型看不了图，需要的话请对方用文字描述，或换一个能看图的模型再问" : "";
+  // Pin the same physical path in the member's environment, grants and executor metadata.
+  // The executor still checks it for changes before each command.
+  const inbox = account && input.inbox ? canonical(input.inbox) : input.inbox;
   const commandWork = (): WorkspaceMounts => {
     // The executor shares the run's final mounts: card-approved folders go with it too. A run on a
     // borrowed login replaces this workspace with an empty one below, so those one-offs get none.
@@ -497,11 +500,11 @@ export async function prepareRun(
     const shareCwd = ![canonical(app.home), canonical(account!.home), "/tmp", "/"].some(root => under(root, dir));
     const read = guestTurn || !allowWrites || !!input.shadow;
     const work = workspace ?? { ro: read && shareCwd ? [dir] : [], rw: !read && shareCwd ? [dir] : [] };
-    return { ...work, rw: [...new Set([...work.rw, ...(input.inbox ? [canonical(input.inbox)] : [])])],
+    return { ...work, rw: [...new Set([...work.rw, ...(inbox ? [inbox] : [])])],
       // Same host-selected paths as this member's Agent environment below. Borrowed one-offs
       // replace the entire workspace, removing these directories and the grants together.
       runDirs: { runDir: input.runId ? join(canonical(app.runsDir), input.runId, "scratch") : undefined,
-        artifactDir: input.inbox } };
+        artifactDir: inbox } };
   };
   const commandBase = isolation.box || account ? commandWork() : undefined;
   const commandSandbox = commandBase && { profile, own: isolation.box, workspace: memberWorkspaceWithGrants(commandBase, granted) };
@@ -596,7 +599,7 @@ export async function prepareRun(
       ...(commandSandbox ? { GIT_ASKPASS: join(app.home, "bin", "sandbox", "bin", "git-askpass"), GIT_TERMINAL_PROMPT: "0" } : {}),
       // Commits a member's run makes are the member's, also where it works in the owner's HOME.
       ...(guestTurn ? {} : await memberGitEnv(app, userId)),
-      ...(input.inbox ? { OMEM_ARTIFACTS: input.inbox } : {}),
+      ...(inbox ? { OMEM_ARTIFACTS: inbox } : {}),
       // A run in someone's own account sandbox sees omem's files only through this folder (sandbox.ts sandboxCommand).
       ...(account && input.runId ? { OMEM_RUN_DIR: join(canonical(app.runsDir), input.runId, "scratch") } : {}),
       ...(browserProfilesRoot ? { OMEM_BROWSER_PROFILES: browserProfilesRoot } : {}),

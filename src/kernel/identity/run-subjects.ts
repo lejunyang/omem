@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { all, one, run } from "../../core/db.ts";
 import { activeUser, canWrite, findUser, OWNER, scopeFor, turnSpaceFor } from "../../core/users.ts";
 import { HttpError, json, newId } from "../../core/util.ts";
 
@@ -13,6 +13,21 @@ export async function runUser(app: Pick<App, "db">, id: string | null) {
     select case when r.kind='code' then coalesce(json_extract(r.input,'$.continueFrom'),r.parent_id) else r.parent_id end
     from lineage l join runs r on r.id=l.id where r.user_id is null
   ) select r.user_id from lineage l join runs r on r.id=l.id where r.user_id is not null limit 1`, id))?.user_id ?? OWNER;
+}
+
+/** A default scope covers temporary indexes through their repository, as canRead does.
+ * A checkout disappearing must not hide unrelated runs. Keep explicit lists exactly as granted. */
+export async function defaultRunSpaces(app: App, scope: string[] | null) {
+  if (!scope?.length) return scope;
+  const included = new Set(scope);
+  const indexes = await all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where kind = 'worktree'");
+  const temporary = new Set(indexes.map(row => row.id));
+  for (const { id, settings } of indexes) {
+    if (!included.has(id)) continue;
+    const repo = json<{ repo?: string }>(settings, {})?.repo;
+    if (repo && included.has(repo) && !temporary.has(repo)) included.delete(id);
+  }
+  return [...included];
 }
 
 /** Intersect the snapshot taken at queue time with today's grants. Null is an unrestricted run. */
@@ -53,7 +68,10 @@ export async function cardRunAccount(app: App, id: string, thread?: { id: string
     if (thread.userId !== userId && !await canWrite(app, userId, thread.spaceId)) return null;
     if (row.space_id && await turnSpaceFor(app, userId, thread.spaceId) !== row.space_id) return null;
     // A normal chat session cannot enforce an earlier, narrower scope.
-    if (spaces && (!current || current.some(s => !spaces.includes(s)))) return null;
+    if (spaces) {
+      const required = await defaultRunSpaces(app, current);
+      if (!required || required.some(s => !spaces.includes(s))) return null;
+    }
   }
   return { userId, spaceId: row.space_id, spaces };
 }

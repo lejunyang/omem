@@ -497,6 +497,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 - 恢复查询使用普通 SQL 缩小候选，在 JavaScript 中比对保存的 JSON：`test/kernel/db/dialect/sql-inventory.test.ts` 通过。用两个 App 模拟豆包清理恢复，同一运行中待完成回复的会话保留，已完成与无关会话清理；运行结束后原待完成会话也可清理（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
 - 编码交办分别在计划完成、三个检查完成两个、负责人汇总中模拟重启：原计划不再运行，只运行剩余检查或汇总；已交检查的记录不变，同轮需求拆分沿用。变更仓库提交后重新定计划并检查（`test/loops/coding/review/review-restart.test.ts`、`test/loops/coding/code-loop.test.ts`）。
 - 编码 Agent 检查前新建但未暂存的测试随本轮提交；`.review-tmp/` 在检查前后都排除。检查后新建的测试即使已暂存也留在工作区，收尾后暂存区不含它；已完成编码的恢复不再自动提交（`test/loops/coding/review/review-restart.test.ts`）。
+- 通过带符号链接的家目录接回原工作树，分支与提交保持不变。另一个工作树确实检出了这条分支时，仍在游离 HEAD 上继续（`test/loops/coding/code-sync.test.ts`）。
 - 编码助手的一轮正在执行时重启：保存的工作树、作用域不变，接回同一进程，只发一次提示；父轮取回原子运行结果，合并完成的助手不再次拣选（`test/loops/chat/helper-restart.test.ts`、`test/loops/coding/code-loop.test.ts` 的并行助手用例）。
 - Wiki 初稿完成、核对中断后恢复：初稿只写一次，只接核对；一个批次核完第一页、第二页中断后，第一页不再核对（`test/context/wiki/wiki-restart.test.ts`）。抽检样本和修复批次保留，见 `test/context/sources/quality-audit-run.test.ts`。
 - 对话回答恢复后再次进入同一运行：只收到一条最终回复；发出前复核保存的提示在重启后继续读，完成后不再复核（`test/kernel/agent/agent-host.test.ts`、`test/loops/chat/answer-restart.test.ts`）。
@@ -3458,6 +3459,7 @@ TraeX 与其他 ACP 的清理补验：
 | 给个人空间取不含账号的名字，给项目取看似个人空间的名字。查询决定人，再停用个人空间主人 | 按库里的空间类型和主人判断。停用后无人能替他决定。个人记忆的引用不能进入项目或全库的共享技能 |
 | 本人在「设置 → 成员 → 个人空间」关掉查看权限，再打开。另一人用管理员账号尝试打开 | 默认能看，关后成员的个人空间从列表和检索中消失，直链也打不开。自己的个人空间、共享项目和成员管理仍可用。成员自己的账号页显示当前状态，管理员改不了开关 |
 | 档案复盘同时读过本人和成员的个人空间。打开提议后关掉查看权限，再查列表、处理旧详情、检查到期提醒 | 分页前排除这条，待办和技能试用也不显示。不能采纳或拒绝。恢复权限后才提醒。见 `test/context/profiles/proposals-home.test.ts` |
+| 一个仓库有临时索引时创建另一项交办，随后清理索引 | 发起人仍可读自己默认范围内的交办。单独指定该索引的运行不会因此取得仓库权限，其他成员仍受原权限限制 |
 | 保持事件流和工具令牌连接，关掉查看权限后检索成员的个人材料。再查看只读项目的运行和同时读了成员个人空间的运行 | 旧连接不再返回隐藏材料和运行事件。只有前一条运行仍可见。重新打开后，关闭期间排队的任务不会扩大原定范围 |
 | 将第 279 版旧库升级，检查用户为空的子运行。将一次为成员做的运行重新排队 | 旧记录三列仍为空，读取子运行时能沿父运行找到用户。上一轮结束后临时授权已释放，重新执行从原用户开始 |
 | 让成员的模型排队超时或命令审批过期。同一报错来自两人的运行，汇总发出前关闭查看成员个人空间 | 超时和审批回执只给受益人。看不到原运行时，回执不附命令或链接。实例主人收到的汇总不含成员私有运行的报错、姓名或链接 |
@@ -6048,6 +6050,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ig-22c | 只凭空间角色的小王交办，检查命令写 `cat <数据目录>/omem.db`、`cat ~/.ssh/config`、`env`；再写一条改文件并 `git commit` 的 | 前几条都拿不到东西；改文件和提交成功，提交在工作分支上；同样的命令由主人、由全局权限的成员交办，和以前一样 | `test/loops/coding/sandbox/`；真沙箱 5 条只在 Linux 流水线上跑 |
 | ig-22d | 在起不了沙箱的机器上，小王打开编码页、直接请求交办接口 | 不出“交办”按钮，原位写着原因和两种办法；接口 403；不会退回宿主机跑 | `test/loops/coding/sandbox/placement.test.ts` |
 | ig-22e | 只凭空间角色的小王确认推送：登录过 Git；没登录；登录过期；远端说没有写权限 | 第一种推成，远端收到的是他的登录，提交写他的名字；其余几种各有说明，确认卡留着，登录后再点能推；都不退回这台机器的登录 | `test/loops/coding/sandbox/own-push.test.ts`；真沙箱 2 条只在 Linux 流水线上跑，真实 Git 主机待验 |
+| ig-22e-1 | 成员的助手调用 `apply_code_run`，再由成员自己在网页确认已通过检查的交办 | 工具提示由发起人在网页确认，未推送。网页确认成功 | 同上 |
 | ig-22f | 别的成员、实例主人替小王点确认推送 | 403，写明只能由小王自己确认；他们自己的交办和以前一样 | 同上 |
 | ig-23 | 团队空间订阅示例需求系统的一个项目，里面有两套流程的单子，一张同时在“前端开发”和“后端开发”上 | 每张单成为一件事项，阶段名字、分组和外部系统一样；同时在的两个阶段都列出来；外部改了状态，20 分钟内总览和事项时间线看得到 | `test/context/items/tracking/tracking.test.ts`、`test/loops/flows/flow-objects.test.ts`；真实项目待验 |
 | ig-24 | 借出登录的人退出登录；再重新登录 | 单子标“读不到”，停在最后一次读到的样子，写着最后读到的时间，不改用别人的登录；设置来源的人收到一条；登录恢复后接着读 | `test/context/items/tracking/tracking.test.ts` |
@@ -6800,7 +6803,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 交回的限额和退路 | 超过 50 个、单个 20 MB、合计 100 MB 的跳过并说明有几个没交回；没开沙箱时放运行目录的 `scratch/lent-output/`；开了沙箱却拿不到本轮私有 `/tmp` 时保持“请用重定向”的提示 | 同上 |
 | 不能借的调用不重跑 | 插件 `describe` 标 `lendable: false`、命令又命中静态只读声明：成员的失败原因认不出时，结果上报不返回 `retryUnknown`，不用本人登录重跑 | 同上 |
 | 三类沙箱的挂载快照 | 五组固定的假目录输入（可写、只读、出网代理、授权挂载、命令状态目录）下，本人沙箱、成员账号沙箱、执行器生成的 bubblewrap 参数和环境与快照逐项相同；借登录的一次性空工作区不带本轮目录和授权 | `test/kernel/agent/sandbox/mount-plan-golden.test.ts` |
-| 执行器里用得到本轮目录 | 本人和成员的 Agent 分别进 `$OMEM_RUN_DIR`，经命令垫片和执行器写草稿与产物：执行器看到的两个路径和当前目录与 Agent 一致，Agent 和宿主都读得到写出的文件；兼容矩阵里执行器计划的 `run-dir`、`artifacts` 是 `ok` | `test/kernel/agent/commands/executor-run-dirs.test.ts`、`test/kernel/agent/sandbox/sandbox-conformance.test.ts` |
+| 执行器里用得到本轮目录 | 成员经符号链接访问数据目录。本人和成员的 Agent 分别进 `$OMEM_RUN_DIR`，经命令垫片和执行器写草稿与产物：执行器看到的两个路径和当前目录与 Agent 一致，Agent 和宿主都读得到写出的文件；兼容矩阵里执行器计划的 `run-dir`、`artifacts` 是 `ok` | `test/kernel/agent/commands/executor-run-dirs.test.ts`、`test/kernel/agent/sandbox/sandbox-conformance.test.ts` |
 
 | 操作认定卡 | 本人打开 设置 → 安全：“操作认定”卡里待认定的排最前，标题旁写“N 条待认定”；每行有名称、等宽的操作键（长键一行省略、悬停看全、可复制）、插件说的理由、来源（审批卡片或这里）、见过几次、只读的还写按只读直接跑了几次；超过 6 条出现按状态和插件的筛选与搜索 | `test/kernel/agent/operations/web-operation-facts.test.ts`；`doc-screens.ts --serve` 打开 `#/settings?card=operation-facts` |
 | 在设置里改认定 | 点“认定为只读 / 认定为写操作 / 撤销认定”后 `PUT /api/security/operation-facts` 只带这一条，列表换成服务端返回的，来源变成“你在这里认定”；被拒时原因写在那一行下面 | 同上，手动 |

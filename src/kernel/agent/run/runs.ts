@@ -14,7 +14,7 @@ import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
 import { all, one, run, tx, withinTx, dbTurn, oneAtATime, dbLater, dbStart, dbEvent, dbAfter } from "../../../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
-import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
+import { defaultRunSpaces, releaseAssignment, runUser } from "../../identity/run-subjects.ts";
 import { isOwner } from "../../identity/permissions.ts";
 export { runUser } from "../../identity/run-subjects.ts";
 import { triggerFor, type RunTrigger } from "../../runs/run-trigger.ts";
@@ -72,7 +72,8 @@ export async function createRun(
   const id = newId("r");
   // Snapshot the maximum readable scope before the worker or a child can run.
   const asked = Array.isArray(input.input?.spaces) ? (input.input!.spaces as string[]) : null;
-  const scope = await scopeFor(app, userId, asked);
+  const allowed = await scopeFor(app, userId, asked);
+  const scope = asked === null ? await defaultRunSpaces(app, allowed) : allowed;
   const trigger = await triggerFor(app, input), at = now();
   await run(
     app.db,

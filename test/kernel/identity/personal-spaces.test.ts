@@ -5,7 +5,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { testHome } from "../../helpers.ts";
 import { boot } from "../../../src/main.ts";
 import { loadConfig } from "../../../src/core/config.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { dropWorktreeSpace } from "../../../src/loops/coding/branch/worktree-index.ts";
 import { accessibleSpaces, addMember, createApiToken, createUser, personalSpaceId, scopeFor } from "../../../src/core/users.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
@@ -13,7 +14,7 @@ import { sandboxData } from "../../../src/kernel/agent/sandbox/sandbox-data.ts";
 import { sweepJudge } from "../../../src/loops/improve/outcome-review.ts";
 import { createRun, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { can, canReadRun, spacesWith } from "../../../src/kernel/identity/permissions.ts";
-import { runSpaceLimit } from "../../../src/kernel/identity/run-subjects.ts";
+import { cardRunAccount, runSpaceLimit } from "../../../src/kernel/identity/run-subjects.ts";
 import { sourceVisible, visibleHits } from "../../../src/kernel/identity/visibility.ts";
 import { sharesFor } from "../../../src/kernel/peers/federation.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -199,6 +200,26 @@ describe("personal space visibility", async () => {
       const events = await until(team);
       for (const key of [job.id, src.id, item.id, personal]) expect(events).not.toContain(key);
     } finally { abort.abort(); }
+  });
+
+  it("清理临时索引后仍能回查同期交办，点名只读索引的运行不扩大到仓库", async () => {
+    const repo = (await createSpace(app, { id: "shop", name: "示例仓库", kind: "repo" })).id;
+    const index = (await createSpace(app, { id: "checkout", name: "临时索引", kind: "worktree" })).id;
+    await updateSpace(app, index, { settings: { repo, runId: "example" } });
+    const base = { userId: admin, kind: "code" as const, spaceId: team, title: "另一项交办" };
+    const thread = { id: "example", userId: admin, spaceId: team };
+    const job = await createRun(app, { ...base, input: { conversationId: thread.id } });
+    const restricted = await createRun(app, { ...base, input: { conversationId: thread.id, spaces: [team] } });
+    const limited = await createRun(app, { ...base, input: { spaces: [index] } });
+    expect(await runSpaceLimit(app, limited.id)).toEqual([index]);
+    expect(await canReadRun(app, admin, job.id)).toBe(true);
+    expect((await cardRunAccount(app, job.id, thread))?.userId).toBe(admin);
+    expect(await cardRunAccount(app, restricted.id, thread)).toBeNull();
+    await dropWorktreeSpace(app, index);
+    expect(await canReadRun(app, admin, job.id)).toBe(true);
+    expect(await runSpaceLimit(app, job.id)).toContain(repo);
+    expect(await canReadRun(app, member, job.id)).toBe(false);
+    expect(await canReadRun(app, admin, limited.id)).toBe(false);
   });
 
   it("rechecks active tool tokens and mixed run history after a change", async () => {

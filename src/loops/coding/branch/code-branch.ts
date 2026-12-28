@@ -13,9 +13,9 @@ import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
 import { getRun, reviveReviewedRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
 import { checkCommandOf, requireCheckEvidence } from "../checks/code-check-state.ts";
-import { releaseWorkspace, workDirOf } from "./workspaces.ts";
+import { releaseWorkspace, sameWorktree, workDirOf } from "./workspaces.ts";
 import { commitAs, ownGit, pushLogins, remoteOf, requirePushLogins, type Remote } from "./delegation-remote.ts";
-import { identity, head, tipOf, ancestor, same, checkedOutAt, changeBase, withDiffBase, assertOwnRange, temporaryWorkBranch, rounds } from "./worktrees.ts";
+import { identity, head, tipOf, ancestor, checkedOutAt, changeBase, withDiffBase, assertOwnRange, temporaryWorkBranch, rounds } from "./worktrees.ts";
 
 export {
   identity, isBranchWork, canReborrowWorkspace, checkedOutAt, changeBase, sharedWithOrigin, withDiffBase, assertOwnRange, type BranchPlan, planBranch,
@@ -68,7 +68,7 @@ export async function branchStatus(app: App, runId: string) {
     return {
       space: wt.space, branch: wt.branch, exists: !!tip, tip, base, cutFrom: wt.cutFrom ?? null, newBranch: !!wt.newBranch,
       commits: log, stat, root, mainBranch: root ? git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim() || null : null,
-      checkedOut, inMain: !!checkedOut && !!root && same(checkedOut, root),
+      checkedOut, inMain: !!checkedOut && !!root && sameWorktree(checkedOut, root),
       workspace: existsSync(wt.path) ? workDirOf(wt) : null,
       remote, pushed: !!tracking, ahead: counts?.[0] ?? null, behind: counts?.[1] ?? null,
       pushedAt: ((out.pushed ?? []) as { space: string; at: string }[]).find((p) => p.space === wt.space)?.at ?? null,
@@ -94,7 +94,8 @@ export async function nameCodingBranch(app: App, actor: string, space: string, n
   if (name === old || name.startsWith("-") || !git(root, ["check-ref-format", "refs/heads/" + name]).ok)
     throw new HttpError(400, "请提供新的有效分支名");
   if (!renameMemberGit(app, actor, space, old, name)) {
-    if (checkedOutAt(root, old) !== workDirOf(wt)) throw new HttpError(409, "工作树未检出分配的临时分支");
+    const checkout = checkedOutAt(root, old);
+    if (!checkout || !sameWorktree(checkout, workDirOf(wt))) throw new HttpError(409, "工作树未检出分配的临时分支");
     const r = git(root, ["-c", "core.hooksPath=/dev/null", "branch", "-m", "--", old, name]);
     if (!r.ok) throw new HttpError(409, r.stderr.trim());
   }

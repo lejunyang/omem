@@ -10,7 +10,7 @@ import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import type { Remote } from "./delegation-remote.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
-import { addTree, guardResumedTree, leaseWorkspace, workDirOf } from "./workspaces.ts";
+import { addTree, guardResumedTree, leaseWorkspace, sameWorktree, workDirOf } from "./workspaces.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 
 const ID = ["-c", "user.name=omem", "-c", "user.email=omem@localhost"];
@@ -18,10 +18,6 @@ export const identity = (path: string) => (git(path, ["config", "user.email"]).s
 export const head = (path: string) => git(path, ["rev-parse", "HEAD"]).stdout.trim();
 export const tipOf = (root: string, branch: string) => git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]).stdout.trim() || null;
 export const ancestor = (dir: string, a: string, b: string) => git(dir, ["merge-base", "--is-ancestor", a, b]).ok;
-export const same = (a: string, b: string) => {
-  const n = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
-  return n(a) === n(b);
-};
 
 export const isBranchWork = (wts: WorktreeRef[]) => wts.some((w) => w.commits);
 
@@ -39,7 +35,7 @@ export function checkedOutAt(root: string, branch: string, except?: string): str
     const fields = block.split("\0");
     if (!fields.includes(`branch refs/heads/${branch}`)) continue;
     const path = fields.find((f) => f.startsWith("worktree "))?.slice(9);
-    if (path && !(except && same(path, except))) return resolve(path);
+    if (path && !(except && sameWorktree(path, except))) return resolve(path);
   }
   return null;
 }

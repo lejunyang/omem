@@ -53,6 +53,11 @@ const real = (p: string) => {
     return resolve(p);
   }
 };
+// Git lists physical paths even when the service reached the same checkout through a linked home.
+export const sameWorktree = (a: string, b: string) => {
+  const left = real(a), right = real(b);
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+};
 const gitDir = (dir: string) => {
   const r = git(dir, ["rev-parse", "--absolute-git-dir"]);
   return r.ok ? r.stdout.trim() : null;

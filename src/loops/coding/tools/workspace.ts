@@ -26,7 +26,7 @@ export function registerCodeWorkspaceTools() {
       spaces: z.array(z.string()).optional().describe("交办改了几个仓库、本人只要推其中一部分时传：要推送的仓库空间 id；没列的仓库不压缩、不推送，分支原样保留"),
     }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "确认交办只对本人开放");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "成员的助手不能代点确认。请发起人在网页「编码 → 交办」打开自己的交办，检查通过后点「确认并推送」。");
       const r = await getRun(ctx.app, a.run_id);
       const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
       for (const id of repos) await inScope(ctx, id, "代码");

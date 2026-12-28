@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialCommand, CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
 import { all, run as sql } from "../../../../src/core/db.ts";
 import { git } from "../../../../src/core/git.ts";
 import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
@@ -159,6 +160,11 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     await plugin();
     await logIn();
     const d = await delegation(), before = g(root, "config", "--get-regexp", "^(remote|url|user)\\.");
+    const attempt = await callTool({ app, userId: "wang", runId: null, spaceId: "shop", spaces: ["shop"], tools: null, actor: "agent" },
+      "apply_code_run", { run_id: d.id });
+    expect(attempt.isError).toBe(true);
+    expect(attempt.text).toContain("请发起人在网页");
+    expect(calls).toEqual([]);
     const res = await as("wang", "POST", `/api/runs/${d.id}/apply`, {});
     expect(res.statusCode, res.body).toBe(200);
     expect(tip(wang, `refs/heads/${d.branch}`)).toBe(d.head);
