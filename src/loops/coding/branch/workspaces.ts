@@ -452,13 +452,14 @@ export function releaseWorkspace(runId: string, wt: { path: string; slot?: strin
 }
 
 /** The key the setup command last ran for in this worktree differs from now: returns the new one. */
-export function setupKey(path: string, command: string): string | null {
+export function setupKey(path: string, command: string, force = false): string | null {
   const dir = gitDir(path);
   if (!dir) return null;
   const locks = git(path, ["ls-files", "-s", "--", ...LOCKFILES.map((f) => `:(glob)**/${f}`)]).stdout;
   const key = sha256(`${command}\n${locks}`);
   try {
-    if (readFileSync(join(dir, SETUP), "utf8") === key) return null;
+    if (!force && readFileSync(join(dir, SETUP), "utf8") === key) return null;
+    rmSync(join(dir, SETUP), { force: true });
   } catch {}
   return key;
 }

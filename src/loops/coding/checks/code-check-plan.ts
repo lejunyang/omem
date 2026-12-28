@@ -6,6 +6,7 @@ import { repositoryCommand, worktreesOf, type Check } from "../code.ts";
 import { checkCommandOf, checkHistoryOf as history, requireCheckEvidence, type CheckEvidence as Evidence } from "./code-check-state.ts";
 import { gitDirOf, listTasks, retryTask, taskLabel, workRootOf } from "../tasks/code-tasks.ts";
 import { getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { environmentIssue, EnvironmentBlocked } from "../environment/issues.ts";
 import { workDirOf } from "../branch/workspaces.ts";
 
 export type RepositoryCheckChoice = { space: string; mode: "full" | "focused" | "skip"; commands?: string[]; covers?: string[]; reruns_failure?: boolean; reason: string };
@@ -54,7 +55,13 @@ async function facts(app: App, run: Run) {
     if (!full) return [];
     const path = workDirOf(tree);
     const head = git(path, ["rev-parse", "HEAD"]).stdout.trim();
-    const rows = prior.filter(row => row.space === tree.space && row.full === full);
+    // A failed recheck supersedes every older pass for the same command and commit.
+    const seen = new Set<string>();
+    const rows = prior.filter(row => {
+      if (row.space !== tree.space || row.full !== full || seen.has(row.head)) return false;
+      seen.add(row.head);
+      return true;
+    });
     const current = rows.find(row => row.mode === "full" && row.passed && row.head === head);
     const baseline = current ?? rows.find(row => row.mode === "full" && row.passed && git(path, ["merge-base", "--is-ancestor", row.head, head]).ok);
     const from = baseline?.head ?? tree.diffBase ?? tree.start ?? tree.base;
@@ -124,26 +131,30 @@ export async function validateRepositoryChecks(app: App, run: Run, asked: Choice
 type Facts = Awaited<ReturnType<typeof facts>>[number];
 const canSkip = (repo: Facts) => !!repo.baseline && !repo.failure && !!repo.files?.every(documentation);
 
-export async function runStageChecks(app: App, run: Run, choices: Choice[], signal: AbortSignal, event: (type: string, data: unknown) => void) {
+export async function runStageChecks(app: App, run: Run, choices: Choice[], signal: AbortSignal, event: (type: string, data: unknown) => void,
+  options: { force?: boolean; spaces?: string[]; validate?: () => Promise<void>; pause?: "check" | "sync" | "recheck" } = {}) {
   const evidence: Evidence[] = [];
   const earlier = ((await getRun(app, run.id)).output.repositoryCheckEvidence ?? []) as Evidence[];
   const results = ((await getRun(app, run.id)).output.repos ?? []) as ({ space: string; check: Check | null } & Record<string, unknown>)[];
-  const repos = await facts(app, run);
+  const repos = (await facts(app, run)).filter(repo => !options.spaces || options.spaces.includes(repo.tree.space));
+  if (options.force && !repos.length) throw new HttpError(409, "没有配置仓库检查命令。");
+  let blocked: EnvironmentBlocked | undefined;
   for (const repo of repos) {
     const { tree, full, head, baseline, files } = repo;
     const status = git(workDirOf(tree), ["status", "--porcelain", "--untracked-files=no"]);
     if (!head || !status.ok || status.stdout.trim()) throw new HttpError(409, `${tree.space} 还有未提交的受跟踪改动，不能记录仓库检查通过`);
-    const choice = choices.find(item => item.space === tree.space);
-    const cached = baseline?.head === head;
+    const choice = options.force ? undefined : choices.find(item => item.space === tree.space);
+    const cached = !options.force && baseline?.head === head;
     const commands = [...new Set(choice?.commands ?? [])];
     const focused = choice?.mode === "focused" && commands.length > 0 && commands.every(command => allowedCheckCommand(full, command, repo.scripts)) && (!repo.failure || choice.reruns_failure);
     const covered = !!baseline && !!files?.every(file => documentation(file) || choice?.covers?.includes(file));
     let mode: Choice["mode"] = cached || commands.includes(full) ? "full" : choice?.mode === "skip" && canSkip(repo) ? "skip" : focused && covered ? "focused" : "full";
-    const reason = cached ? "同一提交已通过全量" : mode === choice?.mode ? choice.reason : "没有可核对的全量基线及变更覆盖，按全量检查";
+    const reason = options.force ? "重新检查当前提交" : cached ? "同一提交已通过全量" : mode === choice?.mode ? choice.reason : "没有可核对的全量基线及变更覆盖，按全量检查";
     const checks: Check[] = cached ? baseline.checks : [];
     for (const command of cached || mode === "skip" ? [] : mode === "focused" ? commands : [...(focused && repo.failure ? commands : []), full].filter((command, index, all) => all.indexOf(command) === index)) {
       const scope = command === full ? "full" : "focused";
       event("status", { text: `${tree.space} 检查（${scope === "full" ? "全量" : "相关"}）：${command}` });
+      await options.validate?.();
       const check = await repositoryCommand(app, run, tree, command, signal);
       if (signal.aborted) throw signal.reason;
       const changed = git(workDirOf(tree), ["status", "--porcelain", "--untracked-files=no"]);
@@ -151,12 +162,15 @@ export async function runStageChecks(app: App, run: Run, choices: Choice[], sign
         check.code = 1;
         check.output += "\n检查改变了提交或受 Git 跟踪的文件，不能计为通过。";
       }
+      await options.validate?.();
       checks.push(check);
       event("check", { ...check, space: tree.space, scope });
       if (check.code !== 0) { mode = scope; break; }
     }
     const failure = checks.find(check => check.code !== 0);
     const check = failure ?? checks.at(-1) ?? null;
+    const issue = failure && options.pause ? environmentIssue(failure.output, failure.code) : undefined;
+    if (issue && options.pause) blocked ??= new EnvironmentBlocked(tree.space, options.pause, issue);
     const output = results.find(result => result.space === tree.space);
     if (output) {
       const lessons = output.check?.command === "学到的约定" ? output.check : null;
@@ -169,7 +183,8 @@ export async function runStageChecks(app: App, run: Run, choices: Choice[], sign
     await setRunOutput(app, run.id, { repositoryCheckEvidence: saved });
   }
   await setRunOutput(app, run.id, { repos: results, check: results.length === 1 ? results[0].check : undefined });
-  return evidence.every(row => row.passed) && results.every(row => !row.check || row.check.code === 0);
+  if (blocked) throw blocked;
+  return evidence.every(row => row.passed) && results.every(row => options.spaces && !options.spaces.includes(row.space) || !row.check || row.check.code === 0);
 }
 
 export async function assertStageCoverage(app: App, run: Run, spaces?: string[]) {

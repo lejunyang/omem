@@ -18,7 +18,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "requirements", required: false }, { kind: "asks", required: false }],
     files: [
       "branch/code-branch.ts", "branch/code-git.ts", "checks/code-ci.ts", "checks/pre-check.ts", "code-confirm-hold.ts",
-      "code-delivery.ts", "code-questions.ts", "code-stops.ts", "code.ts", "loop/advance.ts", "peer-code.ts", "run/apply.ts",
+      "code-delivery.ts", "code-questions.ts", "code-stops.ts", "code.ts", "environment/wait.ts", "loop/advance.ts", "peer-code.ts", "run/apply.ts",
       "run/sync.ts", "tasks/code-tasks.ts",
     ],
   },

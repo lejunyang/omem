@@ -20,5 +20,5 @@ export async function checkHistoryOf(app: App, root: string) {
 
 export async function requireCheckEvidence(app: App, root: string, space: string, command: string, head: string) {
   const evidence = (await checkHistoryOf(app, root)).find(row => row.space === space && row.full === command && row.head === head);
-  if (!head || !evidence?.passed) throw new HttpError(409, `${space} 的当前提交还没有完整的仓库检查依据，请继续交办或重新评审后再交付`);
+  if (!head || !evidence?.passed) throw new HttpError(409, `${space} 的当前提交还没有完整的仓库检查依据，请先在交办里重新检查当前提交`);
 }

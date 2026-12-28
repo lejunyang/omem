@@ -2,6 +2,8 @@ import { cap, CODE_ANY, CODE_HOST, CODE_RUN, RUN, s, type RouteRule } from "../.
 
 // 这些接口会操作编码、评审或工作区。历史读接口和通用运行操作继续由核心登记。
 export const codingRouteRules: Record<string, RouteRule> = {
+  "GET /api/coding/runs/:id/environment": CODE_RUN,
+  "POST /api/coding/runs/:id/environment": CODE_RUN,
   "POST /api/runs/:id/code-here": CODE_RUN,
   "POST /api/runs/:id/review-sync/publish": CODE_RUN,
   "POST /api/runs/:id/review-sync/resolve": CODE_RUN,

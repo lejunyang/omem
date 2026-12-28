@@ -85,6 +85,8 @@ const LABELS: Record<string, string> = {
   "capture.rule.add": "添加采集规则", "capture.rule.change": "改采集规则", "capture.rule.order": "调整采集规则的顺序", "capture.rule.remove": "删除采集规则",
   "capture.everyone.add": "添加全局采集规则", "capture.everyone.change": "改全局采集规则", "capture.everyone.order": "调整全局采集规则的顺序", "capture.everyone.remove": "删除全局采集规则", "materials.filter": "材料过滤设置",
   "cloud-identity.whoami": "核对云端登录是谁", "cloud-tools.issue": "给云端 Agent 发工具令牌", "cloud-tools.revoke": "收回云端 Agent 的工具令牌",
+  "code.recheck": "请求重查当前提交", "code.recheck.result": "完成仓库重查",
+  "code.environment.wait": "等待交办环境恢复", "code.environment.resume": "继续等待中的交办",
   "code.setup": "给交办准备依赖", "code.check": "跑仓库的检查命令", "code.ci.fix": "流水线没过，交回去修", "code.ci.gave-up": "流水线没过，不再自动修", "code.ci.redeliver": "修好以后重新交付",
   "command.protected.settings": "保存受保护的命令", "operation.reject": "没有批准一次操作", "operation.remember": "批准时记住了一项设置", "operation.fact": "认定一种操作是读还是写",
   "connection.doc-capture": "文档的采集设置", "connections.sharing": "应用连接的共享设置",

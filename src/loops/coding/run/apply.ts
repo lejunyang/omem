@@ -277,6 +277,7 @@ async function beginDiscard(app: App, runId: string, listed?: ReadonlySet<string
   return withinTx(app.db, async () => {
     const r = await getRun(app, runId);
     const first = String(r.input.continueFrom ?? r.id);
+    await (await import("../checks/recheck-guard.ts")).requireRecheckIdle(app, first);
     const root = first === runId ? r : await getRun(app, first);
     if (root.output.appliedAt && (listed || isBranchWork(await worktreesOf(app, first)))) throw new HttpError(409, "这次交办已经确认过");
     const work = await roundsOf(app, [first]);

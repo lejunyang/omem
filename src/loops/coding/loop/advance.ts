@@ -176,7 +176,7 @@ export async function confirmAfterSync(app: App, codeRunId: string, conflicts: n
   rc.event("status", { text: "只合入了目标分支的新提交、没有冲突：对合并后的提交跑全量检查，通过就沿用上一轮的评审" });
   let passed = false;
   try {
-    passed = await runStageChecks(app, run, [], rc.signal, rc.event);
+    passed = await runStageChecks(app, run, [], rc.signal, rc.event, { pause: "sync" });
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
     return finish("synced", "同步完成，检查没能跑", error.message);
@@ -589,6 +589,7 @@ export async function reconcileWaiting(app: App) {
  */
 export async function reviewAgain(app: App, rootId: string, opts: { from?: number } = {}): Promise<Run> {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
+  await (await import("../checks/recheck-guard.ts")).requireRecheckIdle(app, rootId);
   const latest = (await listCheckpoints(app, rootId)).at(-1)?.seq ?? 0;
   if (!latest) throw new HttpError(409, "还没有可以评审的改动");
   const last = await lastRound(app, rootId);

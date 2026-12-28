@@ -58,6 +58,7 @@ import { registerWebSearchTools } from "../adapters/web-search/tools/search.ts";
 import { registerImprovementTools } from "../loops/improve/tools/rounds.ts";
 import { registerCodeSteeringTools } from "./tools/coding/steering.ts";
 import { registerSwitchRunAiTool } from "../kernel/tools/models.ts";
+import { registerEnvironmentTools } from "../loops/coding/tools/environment.ts";
 import { registerCodeWorkspaceTools, registerCodeReviewTaskTools } from "../loops/coding/tools/workspace.ts";
 import { registerRequirementReadTools, registerSaveRequirementsTool } from "../context/items/tools/requirements.ts";
 import { registerSplitRequirementsTool } from "../loops/coding/tools/requirements.ts";
@@ -164,6 +165,7 @@ function registerBuiltInTools() {
   // 仓库操作与任务评审
   registerSwitchRunAiTool();
   registerCodeWorkspaceTools();
+  registerEnvironmentTools();
   registerRequirementReadTools();
   registerSplitRequirementsTool();
   registerSaveRequirementsTool();

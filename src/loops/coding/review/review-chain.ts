@@ -466,8 +466,20 @@ registerAskHandler("review-escalation", (app, ask, ctx) => onEscalationAnswer(ap
 
 // A confirmed plan reviews in a run of its own; the coding run it reviews keeps the results.
 export async function runCodeReview(ctx: RunContext) {
+  const { withEnvironmentWait } = await import("../environment/wait.ts");
+  return withEnvironmentWait(ctx, () => runReview(ctx));
+}
+async function runReview(ctx: RunContext) {
   const { codeRunId, note, splitOnly, revise, only, retryAll, execution } = ctx.run.input as { codeRunId: string; note?: string; splitOnly?: boolean; revise?: boolean; only?: string[]; retryAll?: boolean; execution?: Execution };
   await requireCodeUser(ctx.app, await getRun(ctx.app, codeRunId), await runUser(ctx.app, ctx.run.id));
+  const target = await getRun(ctx.app, codeRunId);
+  await (await import("../checks/recheck-guard.ts")).requireRecheckIdle(ctx.app, String(target.input.continueFrom ?? target.id));
+  const { waitingForEnvironment } = await import("../environment/wait.ts");
+  const wait = waitingForEnvironment(ctx.run);
+  if (wait?.repair) {
+    const { prepareRepositories } = await import("../environment/prepare.ts");
+    await prepareRepositories({ ...ctx, run: target, worktrees: await worktreesOf(ctx.app, String(target.input.continueFrom ?? target.id)), phase: wait.phase, force: true });
+  }
   if (splitOnly) {
     await splitChangePoints(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, revise, execution });
     return { changePoints: true };

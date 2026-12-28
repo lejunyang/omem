@@ -21,7 +21,7 @@ import { resolveRunProfile, runRole } from "../../kernel/agent/run/runner.ts";
 import type { ReviewPlan } from "./review/review.ts";
 import { getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { indexWorktree, type WorktreeRef } from "./branch/worktree-index.ts";
-import { addTree, guardResumedTree, setupCommandFor, setupDone, setupKey, workDirOf } from "./branch/workspaces.ts";
+import { addTree, guardResumedTree, workDirOf } from "./branch/workspaces.ts";
 import { branchWorktree, changeBase, planBranch, settleRound, temporaryWorkBranch, siblingsText } from "./branch/code-branch.ts";
 import { gentle, remoteOf } from "./branch/delegation-remote.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
@@ -31,7 +31,11 @@ import { OWNER } from "../../core/users.ts";
 import { retireRecordedSession } from "../../kernel/agent/session/session-cleanup.ts";
 import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
-import { type Check, prepareTree, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
+import { prepareRepositories } from "./environment/prepare.ts";
+import { waitingForEnvironment, withEnvironmentWait } from "./environment/wait.ts";
+import { EnvironmentBlocked, environmentIssue } from "./environment/issues.ts";
+import { activeRecheck } from "./checks/recheck-guard.ts";
+import { type Check, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
 import { type CodeInput, authoredByOthers, reviewerEmail } from "./run/request.ts";
 import { type RepoResult, worktreesOf, codeRepos, patchDir, checkoutBranch, branchSummary, changeRange, ignoredAdded, reviewMetrics } from "./run/worktrees.ts";
 import { conflictTask, askSyncConflict } from "./run/sync.ts";
@@ -57,11 +61,14 @@ const fence = (lang: string, body: string) => "```" + lang + "\n" + body + "\n``
  * worktrees exist, the files they changed are indexed in temporary spaces (worktree-index.ts).
  */
 export async function runCodeTask(ctx: RunContext) {
+  return withEnvironmentWait(ctx, () => runRound(ctx));
+}
+async function runRound(ctx: RunContext) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const { app, run } = ctx;
   const input = run.input as CodeInput;
   const owner = await requireCodeUser(app, run);
-  await requireSandboxHere(app, run.id);
+  await requireSandboxHere(app, run.id).catch(error => { throw new EnvironmentBlocked(run.spaceId!, waitingForEnvironment(run)?.phase ?? "prepare", { reason: "sandbox", message: error.message }); });
   // A later round continues the first run: same worktrees and its coding Agent session.
   const { codeChainFor, codeAssistantFor, reportConversation } = await import("./tasks/code-chain.ts");
   const chain = await codeChainFor(app, run);
@@ -69,6 +76,10 @@ export async function runCodeTask(ctx: RunContext) {
   const rootRunId = continueFrom ?? run.id;
   const first = continueFrom ? await getRun(app, rootRunId) : run;
   if (first.output.discardedAt) throw new HttpError(409, "这次交办已经丢弃，不能继续使用原工作区");
+  if (await activeRecheck(app, rootRunId)) throw new ResumeRunAt(Date.now() + 3000);
+  const wait = waitingForEnvironment(run);
+  if (wait?.phase === "check" || wait?.phase === "sync")
+    return (await import("./environment/prepare.ts")).resumeChecks(ctx, rootRunId, wait);
   const repos = await codeRepos(app, run.spaceId!, input.repos);
   const multi = repos.length > 1;
   const workDir = join(app.runsDir, rootRunId, "work");
@@ -214,24 +225,7 @@ ${input.task}
   const savedLessonBases = (retried?.output.lessonBases ?? run.output.lessonBases ?? (input.peerFinished ? run.input.lessonBases : undefined)) as Record<string, string> | undefined;
   const lessonBases = savedLessonBases ?? Object.fromEntries(worktrees.map(w => [w.space, git(workDirOf(w), ["rev-parse", "HEAD"]).stdout.trim()]));
   await ctx.output({ lessonBases });
-  // Dependencies: a new worktree has none, a reused one only when its lockfiles changed (workspaces.ts).
-  for (const [i, repo] of repos.entries()) {
-    const dir = workDirOf(worktrees[i]);
-    const command = setupCommandFor(repo, dir);
-    const key = command ? setupKey(dir, command) : null;
-    if (!command || !key) continue;
-    ctx.event("status", { text: `准备依赖${multi ? `（${repo.id}）` : ""}：${command}` });
-    const r = await prepareTree(app, run, worktrees[i], command, ctx.signal);
-    if (ctx.signal.aborted) throw new Error("已取消");
-    if (r.code === 0) {
-      setupDone(dir, key);
-      ctx.event("status", { text: `依赖已准备${multi ? `（${repo.id}）` : ""}，用时 ${Math.round(r.ms / 1000)} 秒` });
-    } else {
-      const tail = r.output.slice(-1500);
-      ctx.event("status", { text: `准备命令失败${multi ? `（${repo.id}）` : ""}，退出码 ${r.code}：\n${tail}` });
-      coderTask = `${coderTask}\n\n（宿主在 ${repo.id} 运行准备命令 \`${command}\` 失败，退出码 ${r.code}，依赖可能不全；需要时自己修好再继续。输出末尾：\n${fence("", tail)}）`;
-    }
-  }
+  if (!skipCoder || taskWork && repos.some(commandFor)) await prepareRepositories({ ...ctx, worktrees, force: wait?.repair });
   // A task-driven delegation: what to revert first, then the tasks this round codes (code-tasks.ts).
   const taskMode = !!(await getRun(app, rootRunId)).input.taskMode && !input.branches && !skipCoder && !input.peerCoder;
   // A round that only takes things back (the owner reverted, nothing to code): no coding Agent.
@@ -475,7 +469,7 @@ ${input.task}
     const prior = await priorCodingRun(app, run, rootRunId, (input as { resumeSessionId?: string }).resumeSessionId);
     // Back from waiting for a spent quota (code-stops.ts quotaPlan): the round goes on like one a restart cut off.
     let waited = !!run.output.quotaWait;
-    const interrupted = !!run.input.restarted || !!retried || waited;
+    const interrupted = !!run.input.restarted || !!retried || waited || wait?.phase === "coding";
     const goingAgain = async () => {
       if (!waited) return;
       waited = false;
@@ -690,6 +684,10 @@ ${input.task}
   }
   const statText = results.filter((r) => r.diffStat).map((r) => (multi ? `[${r.space}]\n${r.diffStat}` : r.diffStat)).join("\n\n");
   await ctx.output({ repos: results, patchesByRound: true, diffStat: statText, diffBytes: results.reduce((n, r) => n + r.diffBytes, 0), check: multi ? undefined : results[0].check });
+  if (!taskMode && !skipCoder) for (const { space, check } of results) {
+    const issue = check && environmentIssue(check.output, check.code);
+    if (issue) throw new EnvironmentBlocked(space, "review", issue);
+  }
   if (taskMode) {
     const tasks = await import("./tasks/code-tasks.ts");
     // The coder did not split: the whole task is one.

@@ -1,3 +1,4 @@
+import { requireRecheckIdle } from "../checks/recheck-guard.ts";
 import { requireReviewed } from "../review/required.ts";
 import { seqFind, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
@@ -35,6 +36,7 @@ type Target = { first: string; wt: WorktreeRef; root: string; wts: WorktreeRef[]
 async function targetOf(app: App, runId: string, space: string, opts: { idle?: boolean } = {}): Promise<Target> {
   const run = await getRun(app, runId);
   const first = String(run.input.continueFrom ?? run.id);
+  await requireRecheckIdle(app, first);
   const wts = await seqMap(((await getRun(app, first)).output.worktrees ?? []) as WorktreeRef[], (w) => withDiffBase(app, first, w));
   const wt = wts.find((w) => w.space === space && w.commits);
   if (!wt) throw new HttpError(404, `这次交办在 ${space} 上没有工作分支`);
@@ -219,10 +221,11 @@ export const rewrittenNote = (p: { space: string; branch: string; rewritten?: nu
  * card and the page together) could otherwise start while the first is still pushing.
  */
 const pushing = new Set<string>();
-async function onePush<T>(first: string, work: () => Promise<T>): Promise<T> {
+export const isPushing = (first: string) => pushing.has(first);
+async function onePush<T>(app: App, first: string, work: () => Promise<T>): Promise<T> {
   if (pushing.has(first)) throw new HttpError(409, "这次交办正在推送，等这一次结束");
   pushing.add(first);
-  try { return await work(); } finally { pushing.delete(first); }
+  try { await requireRecheckIdle(app, first); return await work(); } finally { pushing.delete(first); }
 }
 
 /**
@@ -234,7 +237,7 @@ async function onePush<T>(first: string, work: () => Promise<T>): Promise<T> {
 export async function deliverBranchWork(app: App, runId: string, opts: { force?: boolean; heads?: Record<string, string>; exact?: boolean; bases?: Record<string, string> } = {}) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const first = String((await getRun(app, runId)).input.continueFrom ?? runId);
-  return onePush(first, () => deliverBranchWorkNow(app, runId, first, opts));
+  return onePush(app, first, () => deliverBranchWorkNow(app, runId, first, opts));
 }
 async function deliverBranchWorkNow(app: App, runId: string, first: string, opts: { force?: boolean; heads?: Record<string, string>; exact?: boolean; bases?: Record<string, string> }) {
   const firstRun = await getRun(app, first);
@@ -358,7 +361,7 @@ export async function behindLanding(app: App, runId: string, spaces?: string[]):
 export async function confirmBranchRun(app: App, runId: string, opts: { squash?: string; force?: boolean; push?: boolean; spaces?: string[] } = {}) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const first = String((await getRun(app, runId)).input.continueFrom ?? runId);
-  return onePush(first, () => confirmBranchRunNow(app, runId, opts));
+  return onePush(app, first, () => confirmBranchRunNow(app, runId, opts));
 }
 async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: string; force?: boolean; push?: boolean; spaces?: string[] }) {
   let run = await getRun(app, runId);

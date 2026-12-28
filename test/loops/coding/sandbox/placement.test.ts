@@ -180,7 +180,8 @@ it("进不了沙箱就停下，准备命令和检查命令不退到宿主机上�
   setSandboxSupportForTests({ ok: false, reason: "测试机没有沙箱" });
   const again = await round("wang", { continueFrom: id, round: 2 });
   await expect(work(app, again.id)).rejects.toThrow(/只能在沙箱里跑.*测试机没有沙箱/);
-  expect(await runEvents(app, again.id)).toEqual([]);
+  expect((await getRun(app, again.id)).output.environmentWait).toMatchObject({ reason: "sandbox", phase: "prepare" });
+  expect((await runEvents(app, again.id)).some(e => e.type === "check")).toBe(false);
 }, 240_000);
 
 it("同样的命令由有全局权限的成员交办，照旧在宿主机上跑", async () => {

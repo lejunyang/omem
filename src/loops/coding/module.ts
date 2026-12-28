@@ -9,7 +9,7 @@ declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles extends Record<CodingRole, true> {}
 }
 declare module "../../kernel/agent/run/run-kinds.ts" {
-  interface ModuleRunKinds { code: true; review: true; "req-split": true }
+  interface ModuleRunKinds { code: true; "coding-check": true; review: true; "req-split": true }
 }
 
 export const codingModule: ModuleManifest = {
@@ -27,7 +27,10 @@ export const codingModule: ModuleManifest = {
   ],
   adopts: { roles, runKinds: ["code", "review", "req-split"], schedules: ["review-thread-sync"] },
   roles: roles.map(name => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "code", upkeep: name === "req-splitter" })),
+  toolGroups: [{ id: "code-environment", label: "编码环境与检查", capability: "code.delegate", doc: "code", tools: ["code_environment"] }],
+  toolMarks: { startsCode: ["code_environment"] },
   runKinds: {
+    "coding-check": async ctx => (await import("./checks/recheck.ts")).runRecheck(ctx),
     code: async ctx => (await import("./code.ts")).runCodeTask(ctx),
     review: async ctx => (await import("./review/review-chain.ts")).runCodeReview(ctx),
     "req-split": async ctx => (await import("./tasks/req-split.ts")).runReqSplit(ctx),
@@ -50,6 +53,7 @@ export const codingModule: ModuleManifest = {
   routes: {
     rules: codingRouteRules, legacy: Object.keys(codingRouteRules),
     async register(server, app) {
+      (await import("./http/environment.ts")).registerEnvironmentRoutes(server, app);
       (await import("./http/delegations.ts")).registerDelegationActions(server, app);
       (await import("./http/repositories.ts")).registerRepositoryActions(server, app);
     },

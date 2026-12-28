@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one, tx } from "../../core/db.ts";
 import { HttpError, truncate } from "../../core/util.ts";
+import { waitingForEnvironment } from "./environment/wait.ts";
 import { pendingNotes } from "./code-steer.ts";
 import { returnFailedTasks, reviewCheckFacts, runStageChecks, type RepositoryCheckChoice } from "./checks/code-check-plan.ts";
 import { hasBranchSyncRequests } from "./branch/code-round-sync.ts";
@@ -81,7 +82,8 @@ export async function taskReview(app: App, codeRunId: string, rc: RoundContext):
   const w = await workState(app, rootId);
   const latest = (await listCheckpoints(app, rootId)).at(-1)?.seq ?? 0;
   if (!open.length && !(w.reverts ?? []).length && !(await pendingNotes(app, run.id)).length && !await hasBranchSyncRequests(app, rootId) && latest > (w.stageAt ?? 0)) {
-    if (brokenChecks(run).length) await hostFindings(app, rootId, run);
+    const retryCheck = waitingForEnvironment(rc.runId === run.id ? run : await getRun(app, rc.runId))?.phase === "check";
+    if (!retryCheck && brokenChecks(run).length) await hostFindings(app, rootId, run);
     else {
       const waiting = await stageReview(app, run, rc);
       if (waiting) return waiting;
@@ -203,7 +205,7 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
   const workArrived = async () => (await pendingNotes(app, run.id)).length || await hasBranchSyncRequests(app, rootId) || (await listTasks(app, rootId)).some(task => ["todo", "coding", "verify", "disputed"].includes(task.state));
   if (await workArrived()) return;
   const draft = (await getRun(app, run.id)).output.reviewPlanDraft as { repositoryChecks?: RepositoryCheckChoice[] } | null;
-  if (!await runStageChecks(app, run, draft?.repositoryChecks ?? [], rc.signal, rc.event)) {
+  if (!await runStageChecks(app, run, draft?.repositoryChecks ?? [], rc.signal, rc.event, { pause: "check" })) {
     await returnFailedTasks(app, run);
     return;
   }
