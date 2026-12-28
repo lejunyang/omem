@@ -30,7 +30,7 @@ import { externalCaller, externalToolBackend } from "../../kernel/identity/exter
 import { checkBearer } from "../../kernel/identity/login/authenticators.ts";
 import { toolRelay } from "../../kernel/peers/peer-acp.ts";
 import { nameForOthers, OWNER } from "../../core/users.ts";
-import { beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
+import { assignmentValid, beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
 import { searchRun } from "../../context/search/trace.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -268,6 +268,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     const registered = app.config.security.protectedCommands.some(c => executableName(c.name) === executableName(b.command));
     const entry = credentialCommand(b.command, b.args);
     const runAs = ctx.runId && (b.credentialExecution || registered) ? await import("../../loops/rules/run-as.ts") : null;
+    if (!await assignmentValid(ctx.runId)) return { decision: "deny", message: "账号授权已失效，请先切回自己的身份" };
     const member = runAs?.actingAs(ctx.runId);
     if ((b.retryDenied || b.retryUnknown) && (member || !entry || !b.credentialExecution || !(reportable(ctx) || borrowedAiLogin(ctx))))
       return { decision: "deny", message: "这条命令不能借用别人的登录" };
@@ -279,7 +280,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
       const unsubscribe = onToolTokenRevoked(token, cancel);
       s.once("close", cancel);
       const { operationRules, commandRules } = app.config.security;
-      const live = async () => !controller.signal.aborted && !s.destroyed && (await toolContextForToken(app, token))?.runId === runId && runAs.actingAs(runId) === member &&
+      const live = async () => !controller.signal.aborted && !s.destroyed && (await toolContextForToken(app, token))?.runId === runId && runAs.actingAs(runId) === member && await assignmentValid(runId) &&
         operationRules === app.config.security.operationRules && commandRules === app.config.security.commandRules;
       try {
         return await memberExecution({ ...ctx, runId, commandCwd: b.cwd }, entry, b.args, member, ruleId, live, controller.signal, () => runAs.consented(app, ruleId, member));

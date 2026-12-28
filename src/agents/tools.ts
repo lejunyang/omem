@@ -1,5 +1,5 @@
 import { maybe, seqFilter, seqSome } from "../core/seq.ts";
-import { activeAssignment, pinReaders, readersFor } from "../kernel/identity/run-subjects.ts";
+import { activeAssignment, assignmentValid, canEndAssignment, pinReaders, readersFor } from "../kernel/identity/run-subjects.ts";
 import { withConsultationTool } from "../kernel/identity/consultation.ts";
 import { readingForRun } from "../kernel/identity/visibility/private.ts";
 import "../kernel/modules/host.ts";
@@ -223,6 +223,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     if (OTHER_NAMES[name]) return { text: `工具 ${name} 不可用：omem 没有这个工具，${OTHER_NAMES[name]}。`, isError: true };
     return { text: `工具 ${name} 不可用：omem 没有这个工具${near ? `，是不是 ${near}？` : "。"}能用的工具和做法用 omem_help 看。`, isError: true };
   }
+  if (name !== "act_as" && !await assignmentValid(ctx.runId))
+    return { text: "账号授权已撤回或失效，请先用 act_as(user=null) 切回自己的身份。", isError: true };
   if (ctx.plugin && ["search", "list_sources", "read_source"].includes(name)) {
     const { pluginSourceSpaces } = await import("../kernel/modules/plugins/registry.ts");
     const selected = await pluginSourceSpaces(ctx.app, ctx.plugin, ctx.userId);
@@ -247,7 +249,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && await listen.ownWatchRun(ctx.app, caller, ctx.runId);
   // A module may grant this run a tool within the caller's readable spaces.
   const fixRun = caller !== OWNER && await seqSome(extensions("runToolGrants"), async (grant) => await grant(ctx.app, caller, ctx.runId, name));
-  const scope = ownWatch || fixRun ? { spaces: await scopeFor(ctx.app, caller, ctx.spaces) } : await (await memberToolAccess(ctx.app, caller, ctx))(name);
+  const resetIdentity = name === "act_as" && (args as { user?: unknown } | null)?.user === null && canEndAssignment(ctx.runId, caller);
+  const scope = ownWatch || fixRun || resetIdentity ? { spaces: await scopeFor(ctx.app, caller, ctx.spaces) } : await (await memberToolAccess(ctx.app, caller, ctx))(name);
   if ("deniedCapability" in scope) return {
     text: `工具 ${name} 不可用：${scope.reason}（${scope.deniedCapability}）。请勿重试。`,
     deniedCapability: scope.deniedCapability, isError: true,
@@ -260,7 +263,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   ctx = { ...ctx, ...scope, userId: caller };
   // Intersect the rule's and beneficiary's permissions. A new assignment also uses the beneficiary's account.
   const member = readersFor(ctx)[1];
-  if (member && member !== caller) {
+  if (member && member !== caller && name !== "act_as") {
     if (singleReaderTool(tool)) return { text: `工具 ${name} 涉及个人数据，不能在为其他人办事时使用。`, deniedCapability: toolCapability(name), isError: true };
     const as = await (await memberToolAccess(ctx.app, member, ctx))(name);
     if ("deniedCapability" in as && as.deniedCapability !== "owner") return {

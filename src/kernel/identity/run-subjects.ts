@@ -101,9 +101,34 @@ export async function runSubjects(app: Pick<App, "db">, runId: string): Promise<
 }
 
 // Only a live, consented switch may affect a call. Never restore this map from a historical row.
-type LiveAssignment = Readonly<Assignment & { grantId: string }>;
+type AssignmentGrant = { ruleId: string; requester: string; holder: string; expiresAt?: number; check: () => Promise<boolean> };
+type LiveAssignment = Readonly<Assignment & { grantId: string; requester: string; grant?: AssignmentGrant }>;
 const delegated = new Map<string, LiveAssignment>();
-export const activeAssignment = (id: string | null | undefined) => id ? delegated.get(id) : undefined;
+export function activeAssignment(id: string | null | undefined) {
+  const current = id ? delegated.get(id) : undefined;
+  const end = current?.grant?.expiresAt;
+  return end !== undefined && end <= Date.now() ? undefined : current;
+}
+
+/** A revoked switch cannot silently fall back to the requester's login. The agent must switch back. */
+export async function assignmentValid(id: string | null | undefined) {
+  const current = id && delegated.get(id);
+  if (!current || !current.grant) return true;
+  if (!activeAssignment(id) || !await current.grant.check()) {
+    current.grant.expiresAt = 0;
+    return false;
+  }
+  return activeAssignment(id) === current;
+}
+
+export const canEndAssignment = (id: string | null, caller: string) => !!id && delegated.get(id)?.requester === caller;
+
+export function revokeAssignments(ruleId: string, holder?: string) {
+  for (const current of delegated.values()) {
+    const grant = current.grant;
+    if (grant?.ruleId === ruleId && (!holder || grant.holder === holder)) grant.expiresAt = 0;
+  }
+}
 export const releaseAssignment = (id: string) => delegated.delete(id);
 
 /** The recipient at delivery time, including a live rule switch made during this turn. */
@@ -112,14 +137,15 @@ export async function runBeneficiary(app: Pick<App, "db">, runId: string) {
 }
 
 /** Called by rules and ongoing conversations after checking consent. A null identity ends a delegation. */
-export async function assignRun(app: App, runId: string, identity: string | null, forMember = false) {
+export async function assignRun(app: App, runId: string, identity: string | null, forMember = false, grant?: AssignmentGrant) {
   const userId = await runUser(app, runId);
-  if (userId !== OWNER) throw new HttpError(403, "只有本人的运行可以切换成员身份");
+  if (grant ? grant.requester !== userId || grant.holder !== identity || !await grant.check()
+    : identity && userId !== OWNER) throw new HttpError(403, "借用账号只有本人明确同意后，才能在获准的规则里切换身份");
   const identityId = identity ?? userId;
   const beneficiaryId = forMember ? identityId : userId;
   const changed = await run(app.db, "update runs set beneficiary_id=?,identity_id=? where id=?", beneficiaryId, identityId, runId);
   if (!changed.changes) throw new HttpError(404, "找不到这次运行");
-  if (identity && identity !== userId) delegated.set(runId, { beneficiaryId, identityId, grantId: newId("grant") });
+  if (identity && identity !== userId) delegated.set(runId, { beneficiaryId, identityId, grantId: newId("grant"), requester: userId, grant });
   else releaseAssignment(runId);
 }
 
@@ -138,11 +164,14 @@ export interface CallReaders {
 }
 
 type Caller = CallReaders & { actor?: string; userId: string; runId?: string | null };
-const ownersAgent = (ctx: Caller) => ctx.actor === "agent" && ctx.userId === OWNER;
+function assignmentFor(ctx: Caller) {
+  const a = ctx.actor === "agent" && activeAssignment(ctx.runId);
+  return a && a.requester === ctx.userId ? a : undefined;
+}
 
-/** Whose logins (Feishu connection, declared commands) a call in the owner's rule run uses after act_as. */
+/** The Feishu connection and command login selected for this rule's actual caller. */
 export function actingMember(ctx: Caller) {
-  return ownersAgent(ctx) ? actingAs(ctx.runId) : null;
+  return assignmentFor(ctx)?.identityId ?? null;
 }
 
 /**
@@ -152,7 +181,7 @@ export function actingMember(ctx: Caller) {
  * that only gathers with members' logins for the owner (the default).
  */
 export function actingFor(ctx: Caller) {
-  const a = ownersAgent(ctx) && activeAssignment(ctx.runId);
+  const a = assignmentFor(ctx);
   return a && a.beneficiaryId === a.identityId ? a.beneficiaryId : null;
 }
 

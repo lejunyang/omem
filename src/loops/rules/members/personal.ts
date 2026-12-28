@@ -53,6 +53,8 @@ export async function ownRuleStop(app: App, rule: Pick<Rule, "judge" | "actions"
   if (!activeUser(await findUser(app, userId))) return "账号停用了";
   if (!await mayOwnRules(app, userId)) return "你管自己规则的权限被收回了";
   if (usesAi(rule) && !await mayOwnAiRules(app, userId)) return "这条规则要用 AI，你在自己的规则里用 AI 的权限被收回了";
+  if (rule.actions.some(a => a.type === "agent" && a.runAs?.length) && !await can(app, userId, "rules.delegation.use"))
+    return "这条规则需要申请使用成员账号的权限";
   const lost = await seqFind(rule.actions.flatMap((a) => (a.type === "agent" && a.space ? [a.space] : [])), async (space) => !await canWrite(app, userId, space));
   return lost ? `你不能再往空间「${(await findSpace(app, lost))?.name ?? lost}」里写了` : null;
 }
@@ -64,8 +66,12 @@ export const ownContexts = async (app: App, userId: string) =>
 async function checkAgent(app: App, userId: string, r: Definition, a: AgentAction) {
   if (a.spec !== "assistant") throw new HttpError(403, "自己的规则只能交给主助手");
   if (a.category) throw new HttpError(403, "自己的规则按触发方式选任务类别");
-  if (a.fullAccess || a.runAs || a.runAsAnyone || a.runAsFor || a.handover || a.firstLook || a.probes?.length || a.firstTo || a.allowUrgent || a.allowPrivate || a.ai)
-    throw new HttpError(403, "自己的规则不能完全访问、用别人的身份、接手访客、先跑预查、加急、发只给某些人看的消息或指定用哪个 AI");
+  if (a.runAs?.length) {
+    if (!await can(app, userId, "rules.delegation.use") || a.runAs.includes(userId) || !a.task?.trim() || a.task.length > 500)
+      throw new HttpError(403, "申请借用成员账号需要相应权限、明确名单和不超过 500 字的任务说明");
+  }
+  if (a.fullAccess || a.runAsAnyone || (a.runAsFor && !a.runAs?.length) || a.handover || a.firstLook || a.probes?.length || a.firstTo || a.allowUrgent || a.allowPrivate || a.ai)
+    throw new HttpError(403, "自己的规则不能完全访问、使用名单外的身份、接手访客、先跑预查、加急、发只给某些人看的消息或指定用哪个 AI");
   if (a.reply === "silent" || a.failureTo === "chat") throw new HttpError(403, "自己的规则不能静默排查，失败也只告诉你");
   if (a.reply !== "none" && r.trigger.event !== "message") throw new HttpError(400, "只有群消息触发的规则能在群里回复，其他的只把结论给你");
   if (a.space && !await canWrite(app, userId, a.space)) throw new HttpError(403, "没有这个空间，或你不能往里面写");

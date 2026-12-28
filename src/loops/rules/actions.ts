@@ -1,7 +1,7 @@
 import { seqFilter, seqFind, seqMap } from "../../core/seq.ts";
 import { ruleCanRun } from "./module/activation.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
-import { consented, runAsOf } from "./run-as.ts";
+import { consented, runAsOf, rulePurpose } from "./run-as.ts";
 import type { App } from "../../core/app.ts";
 import { CODE_STARTERS } from "../../agents/tool-help.ts";
 import { notify } from "../../kernel/asks/notify.ts";
@@ -601,7 +601,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       ...handover?.input,
       ...(threadId && reply === "auto" ? { threadId } : {}),
       ...(replyAt && reply === "auto" ? { replyAt } : {}),
-      rule: { id: rule.id, name: rule.name, event: rule.trigger.event, category: a.category, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(a) },
+      rule: { id: rule.id, name: rule.name, event: rule.trigger.event, category: a.category, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(rule, a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       lark,
@@ -621,7 +621,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
 }
 
 /** What a run carries of whose identity it may take (act_as reads it back). */
-const runAsInput = (a: AgentAction) => ({ ...(a.runAs ? { runAs: a.runAs } : {}), ...(a.runAsAnyone ? { runAsAnyone: true } : {}), ...(a.runAsFor ? { runAsFor: a.runAsFor } : {}) });
+const runAsInput = (rule: Rule, a: AgentAction) => ({ ...(a.runAs?.length || a.runAsAnyone ? { purpose: rulePurpose(rule) } : {}), ...(a.runAs ? { runAs: a.runAs } : {}), ...(a.runAsAnyone ? { runAsAnyone: true } : {}), ...(a.runAsFor ? { runAsFor: a.runAsFor } : {}) });
 
 /** What a switch to a member means for the rest of the run: only their logins, or working for them. */
 const switched = (a: AgentAction) => a.runAsFor === "member"
@@ -713,7 +713,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       spec: spec.name,
       ...assistantScope(spec.name, space, lark, userId),
       task,
-      rule: { id: rule.id, name: rule.name, event: rule.trigger.event, category: a.category, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(a) },
+      rule: { id: rule.id, name: rule.name, event: rule.trigger.event, category: a.category, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(rule, a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
       silent: { chatId, messageId: e.message?.id, topicId: e.message?.topicId ?? null },

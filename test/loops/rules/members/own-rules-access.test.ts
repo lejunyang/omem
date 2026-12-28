@@ -12,6 +12,9 @@ import { deleteOwnRule, ownRules, saveOwnRule } from "../../../../src/loops/rule
 import { ownRulesDone } from "../../../../src/loops/rules/engine.ts";
 import { attachOmemEvents } from "../../../../src/loops/rules/omem-events.ts";
 import { getRule, listRules, ruleById, saveRule } from "../../../../src/loops/rules/store.ts";
+import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { actingAs, actingMember, assignmentValid, releaseAssignment, readersFor } from "../../../../src/kernel/identity/run-subjects.ts";
+import { consented, decideRunAs, rulePurpose, runAsForRun } from "../../../../src/loops/rules/run-as.ts";
 import { grant, GROUP, ownRulesApp } from "./own-fixture.ts";
 
 /** 自己的规则能做什么、谁看得到：接口和助手工具走同一道检查。 */
@@ -244,4 +247,64 @@ it("升级前的“我的运行提醒”搬过来照常：同样的运行提醒�
   await deleteOwnRule(app, "lin", "pr1");
   expect(ask).not.toHaveBeenCalled();
   expect(await one(app.db, "select 1 from runs where kind = 'agent'")).toBeUndefined();
+});
+
+it("成员个人规则按名单和用途借用登录，审批只由持有人决定，撤回、改规则和到期后失效", async () => {
+  const { app } = await setup();
+  const userId = "lin", holder = "zhao", cap = "rules.delegation.use";
+  await grant(app, userId, cap);
+  const draft = (task: string) => agent({ runAs: [holder], runAsFor: "member", task, reply: "none" });
+  await expect(saveOwnRule(app, userId, undefined, agent({ runAsAnyone: true }), "agent")).rejects.toMatchObject({ status: 403 });
+  const rule = await saveOwnRule(app, userId, undefined, draft("整理退款流程"), "agent");
+  const [q] = await listAsks(app, { userId: holder, status: "pending" });
+  expect(q.question).toContain("小林");
+  expect(q.question).toContain("30 天");
+  expect(q.conversationId).toBeNull();
+  await expect(answerAsk(app, q.id, { choice: 0, by: userId })).rejects.toMatchObject({ status: 403 });
+  const job = async (purpose: string) => {
+    const r = await createRun(app, { userId, kind: "agent", spaceId: "team", title: "归纳", input: {
+      rule: { id: rule.id, purpose, runAs: [holder], runAsFor: "member" },
+    } });
+    return { app, runId: r.id, userId, spaceId: "team", spaces: ["team"], actor: "agent" as const, tools: null };
+  };
+  const ctx = await job(rulePurpose(rule));
+  const act = (user: string | null) => callTool(ctx, "act_as", { user });
+  expect((await act(holder)).isError).toBe(true);
+  expect((await runAsForRun(app, ctx.runId))?.members[0].larkOpenId).toBeNull();
+  await answerAsk(app, q.id, { choice: 0, by: holder });
+  await vi.waitFor(async () => expect(await consented(app, rule.id, holder)).toBe(true));
+  expect((await act("owner")).isError).toBe(true);
+  const changed = await act(holder);
+  expect(changed.isError, changed.text).toBe(false);
+  expect(readersFor(ctx)).toEqual([userId, holder]);
+  expect(actingMember({ ...ctx, userId: "owner" })).toBeNull();
+  expect((await runAsForRun(app, ctx.runId))?.acting).toBe(holder);
+  expect((await act(null)).isError).toBe(false);
+  expect(actingAs(ctx.runId)).toBeNull();
+  expect((await act(holder)).isError).toBe(false);
+  await grant(app, userId, cap, null);
+  expect(await assignmentValid(ctx.runId)).toBe(false);
+  expect((await act(null)).isError).toBe(false);
+  await grant(app, userId, cap);
+  expect((await act(holder)).isError).toBe(false);
+  await decideRunAs(app, rule.id, holder, false, holder);
+  expect(actingAs(ctx.runId)).toBeNull();
+  expect((await callTool(ctx, "list_rules", {})).text).toContain("授权");
+  expect((await act(holder)).isError).toBe(true);
+  expect((await act(null)).isError).toBe(false);
+  await decideRunAs(app, rule.id, holder, true, holder);
+  await run(app.db, "update rule_run_as set updated_at='2000-01-01' where rule_id=?", rule.id);
+  expect(await consented(app, rule.id, holder)).toBe(false);
+  await decideRunAs(app, rule.id, holder, true, holder);
+  const next = await saveOwnRule(app, userId, rule.id, draft("整理发票进度"), "user");
+  expect(await consented(app, rule.id, holder)).toBe(false);
+  expect(rulePurpose(next)).not.toBe(rulePurpose(rule));
+  await decideRunAs(app, rule.id, holder, true, holder);
+  expect((await act(holder)).isError).toBe(true);
+  const fresh = await job(rulePurpose(next));
+  expect((await callTool(fresh, "act_as", { user: holder })).isError).toBe(false);
+  await saveOwnRule(app, userId, rule.id, { ...draft("整理发票进度"), enabled: false }, "user");
+  expect(await assignmentValid(fresh.runId)).toBe(false);
+  releaseAssignment(ctx.runId);
+  releaseAssignment(fresh.runId);
 });

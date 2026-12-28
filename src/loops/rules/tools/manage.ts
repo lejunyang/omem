@@ -176,11 +176,15 @@ export function registerRuleExecutionTools() {
 
   def({
     name: "act_as",
+    available: async (app, userId, turn) => {
+      const rule = (await taskInput(app, userId, turn?.runId, ["agent"]))?.rule as { runAs?: string[]; runAsAnyone?: boolean } | undefined;
+      return !!(rule?.runAs?.length || rule?.runAsAnyone);
+    },
     description: "规则运行里换成规则列出的已同意成员（user 填 id 或名字）。插件登记的命令行用他的登录跑，飞书个人读写工具用他的连接；他的文件直接写，其他文件和任务由他批准。飞书消息仍由机器人发。user=null 换回本人，拉人进群前先换回。换不了或成员没飞书登录时，记下原因并跳过他。",
     schema: z.object({ user: z.string().min(1).max(200).nullable() }),
     handler: async (ctx, a) => {
       if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 omem 的规则运行里换身份");
-      if (await runUser(ctx.app, ctx.runId) !== OWNER || ctx.userId !== OWNER) throw new HttpError(403, "只有本人的规则运行能换成成员的身份");
+      if (await runUser(ctx.app, ctx.runId) !== ctx.userId || ctx.shadow || ctx.view) throw new HttpError(403, "只能在自己的规则运行里切换身份");
       const rule = ((await getRun(ctx.app, ctx.runId)).input as { rule?: { id: string; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } }).rule;
       if (!rule?.runAs?.length && !rule?.runAsAnyone) throw new HttpError(403, "这条规则没有列“以谁的身份运行”");
       const { switchIdentity } = await import("../run-as.ts");

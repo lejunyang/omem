@@ -31,7 +31,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   request_command_approval: "ask.send", wake: "ask.send", lark_react: "ask.send", ui_page: "ask.send",
   lark_send: "lark.send", lark_card: "lark.card", meeting_suggest: "ask.send",
   set_chat_watch: "listen.own", submit_playbook: "listen.own",
-  reply_to_asker: "ask.send", mention_result: "ask.send", report_rule_failure: "ask.send",
+  reply_to_asker: "ask.send", mention_result: "ask.send", report_rule_failure: "ask.send", act_as: "rules.delegation.use",
   // Either grant makes the tool visible. The handler checks the specific action again on approval.
   lark_chat_manage: "ask.send",
   // A member's own turn in a Feishu chat: the bot reads that chat's earlier messages and attachments and sends a

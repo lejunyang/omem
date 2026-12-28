@@ -1,3 +1,4 @@
+import { assignmentValid } from "../../identity/run-subjects.ts";
 import { seqEvery, seqFilter, seqFind, seqMap } from "../../../core/seq.ts";
 import { redactBody } from "../../../adapters/remote/recording/redact.ts";
 import { credentialCommand, guestCredential, writeLoanKey } from "../credentials/credential-outcome.ts";
@@ -94,6 +95,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
    * for them on a card that also offers 这次运行里一律放行.
    */
   lend?: { lender: string; ask?: { ruleId: string; host: string; title: string } }} = {}, session?: string, egress?: { evaluate: () => ReturnType<typeof decide>; fallback: boolean; waitSeconds: number; fieldSummary?: string; signal?: AbortSignal }): Promise<Decision> {
+  if (!await assignmentValid(ctx.runId)) return { decision: "deny", message: "规则使用账号的授权已失效" };
   const who = await operationWho(ctx);
   if (op.kind === "command" && who.guestSpec) return gateGuestCommand(ctx, who, op, req);
   const beneficiaryId = who.member;

@@ -15,6 +15,7 @@ import { requireTemplate } from "../../kernel/agent/answer/files.ts";
 import { fieldsOf } from "./conditions.ts";
 import { checkWaitRule } from "./fast.ts";
 import { ruleInputSchema, type Rule, type RuleAction, type RuleInput, type Temporary } from "./types.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { ruleVisible } from "./visibility.ts";
@@ -238,7 +239,8 @@ export async function persistRule(app: App, input: RuleSaveInput, by: "user" | "
     for (const a of r.actions) {
       if (a.type !== "agent") continue;
       const added = (a.runAs ?? []).some((u) => !listed.includes(u)) || (a.runAsAnyone && !anyone);
-      if (added && (actor !== OWNER || input.temporary)) throw new HttpError(403, "以谁的身份运行只能由本人指定（规则页，或本人在对话里要求的这一轮）");
+      const personal = actor && opts.forUser === actor && !a.runAsAnyone && await can(app, actor, "rules.delegation.use");
+      if (added && ((!personal && actor !== OWNER) || input.temporary)) throw new HttpError(403, "以谁的身份运行只能由本人指定（规则页，或本人在对话里要求的这一轮）");
     }
     // Where a rule forwards to (and may add the bot or make a group as the owner) is the owner's pick too.
     const target = (a: Extract<RuleAction, { type: "forward" }>) => (a.to.kind === "origin" ? "origin" : a.to.chatId);
@@ -347,7 +349,7 @@ export async function persistRule(app: App, input: RuleSaveInput, by: "user" | "
   else if (prev && JSON.parse(prev.trigger).event === "schedule") await deleteSchedule(app, `rule:${id}`);
   const saved = (await ruleById(app, id))!;
   ruleChanged(app, saved);
-  await syncRunAs(app, saved);
+  await syncRunAs(app, saved, existing);
   return { rule: saved, needsOwnerConfirmation };
 }
 

@@ -15,7 +15,7 @@ declare module "../../kernel/modules/extension-points.ts" {
 }
 
 declare module "../../kernel/identity/capabilities.ts" {
-  interface ModuleCapabilities { "rules.space.view": true; "rules.space.edit": true; "rules.own": true; "rules.own.ai": true }
+  interface ModuleCapabilities { "rules.space.view": true; "rules.space.edit": true; "rules.own": true; "rules.own.ai": true; "rules.delegation.use": true }
 }
 
 const rules: Record<string, RouteRule> = {
@@ -66,6 +66,7 @@ export const rulesModule: ModuleManifest = {
     "rules.space.view": ["space", "看空间规则", "看这个共享空间的规则摘要，看不到全局规则。给了“看所有规则”就不用再给。", { explicitOnly: true }],
     "rules.space.edit": ["space", "改空间规则", "一起编辑这个共享空间的普通规则。全局规则、脚本和执行身份改不了，启用要主人确认。", { explicitOnly: true, denyOnMirror: true }],
     "rules.own": ["global", "管自己的规则", "他能看到的群消息、文档、事项、指标和自己的运行有了动静，或者到了时间，就通知他自己。不调用 AI，也不用你确认。", { explicitOnly: true }],
+    "rules.delegation.use": ["global", "在规则中申请使用成员账号", "个人规则列出成员和用途，账号持有人同意后才能切换。改用途、撤回或满 30 天后要重新授权。", { explicitOnly: true }],
     "rules.own.ai": ["global", "自己的规则里用 AI", "他自己的规则可以交给助手或自己的关注、请模型判断，也能用一句话写规则。用他的 AI 账号，算在他每天的次数里；要先给“管自己的规则”。", { explicitOnly: true }],
   },
   config: { schema: ruleSettings, section: "assistant" },

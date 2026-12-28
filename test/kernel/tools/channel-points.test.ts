@@ -62,7 +62,7 @@ afterEach(() => {
 async function ruleRun(): Promise<ToolContext> {
   await storeConnection(app, { userId: member, provider: "lark", accountId: "fixture", accountName: "小安",
     scopes: scopesFor("lark", ["doc-write"]), accessToken: "sample-token", expiresIn: 7200 });
-  const rule = await saveRule(app, { name: "填周报", description: "用成员自己的身份查数据", trigger: { event: "schedule", cron: "0 17 * * 5" }, judge: "code",
+  const rule = await saveRule(app, { name: "填周报", enabled: true, description: "用成员自己的身份查数据", trigger: { event: "schedule", cron: "0 17 * * 5" }, judge: "code",
     actions: [{ type: "agent", spec: "assistant", task: "整理周报", reply: "none", runAs: [member] }] }, "user", "owner");
   await decideRunAs(app, rule.id, member, true, member);
   const { id } = await createRun(app, { kind: "agent", spaceId: "personal", title: "填周报", userId: "owner", input: { rule: { id: rule.id, runAs: [member] } } });

@@ -89,7 +89,7 @@ beforeEach(async () => {
 
   const conversation = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: group, title: "项目 A", settings: { group: true } });
   const rule = await saveRule(app, {
-    name: "填周报", description: "用成员自己的身份查数据并整理周报",
+    name: "填周报", enabled: true, description: "用成员自己的身份查数据并整理周报",
     trigger: { event: "schedule", cron: "0 17 * * 5" }, judge: "code",
     actions: [{ type: "agent", spec: "assistant", task: "整理周报", reply: "none", runAs: [member] }],
   }, "user", "owner");
@@ -111,7 +111,10 @@ afterEach(async () => {
   app.db.close();
 });
 
-const actAs = async (user: string | null) => expect((await callTool(ctx, "act_as", { user })).isError).toBe(false);
+const actAs = async (user: string | null) => {
+  const result = await callTool(ctx, "act_as", { user });
+  expect(result.isError, result.text).toBe(false);
+};
 const sheetWrite = (target: string) => ({ target, command: ["sheets", "+cells-set", "--url", target], summary: "补齐周报数字" });
 const remoteCalls = () => calls.filter(c => c.args.includes("--as"));
 
