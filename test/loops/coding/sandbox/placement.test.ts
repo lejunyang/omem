@@ -100,6 +100,32 @@ it("凭空间角色发起的记成在沙箱里跑，主人和有全局权限的�
   expect(await delegationInSandbox(app, null)).toBe(false);
 });
 
+it("交办成员可以从原步骤继续，主人可协助。同空间的其他开发者和已失去权限的成员不能恢复", async () => {
+  const job = await round("wang");
+  const url = `/api/coding/runs/${job.id}/environment`;
+  const wait = { key: "missing", reason: "program", tool: "buildkit", space: "web", phase: "coding", attempts: 1, message: "缺工具" };
+  const reset = () => setRunOutput(app, job.id, { environmentWait: wait });
+  await reset();
+  const member = await as("wang", "GET", url);
+  expect(member.statusCode, member.body).toBe(200);
+  expect(member.json()).toMatchObject({ wait, waitingRun: job.id });
+  expect((await as("wang", "GET", "/api/coding/environment")).statusCode).toBe(403);
+  const resume = (person: string) => as(person, "POST", url, { action: "resume" });
+  expect((await resume("zhao")).statusCode).toBe(403);
+  expect((await resume("lin")).statusCode).toBe(403);
+  expect((await getRun(app, job.id)).output.environmentWait).toEqual(wait);
+  expect((await resume("wang")).json()).toMatchObject({ runId: job.id, text: expect.stringContaining("已安排") });
+  expect((await resume("wang")).json().text).toContain("已在恢复");
+  await reset();
+  const host = (await hostAccount(app)).userId;
+  expect((await as(host, "POST", url, { action: "repair" })).statusCode).toBe(200);
+  expect((await getRun(app, job.id)).output.environmentWait).toMatchObject({ repair: true });
+  await reset();
+  await addMember(app, "jia", "wang", "reader");
+  for (const actor of ["wang", host]) expect((await resume(actor)).statusCode).toBe(403);
+  expect((await getRun(app, job.id)).output.environmentWait).toEqual(wait);
+});
+
 it("续轮、评审、编码助手、复看、提问和重试沿用发起时的，权限之后变了也不变；新发起的按那时的权限", async () => {
   const boxed = await round("wang"), host = await round("zhao");
   const child = (input: Record<string, unknown>, kind: "review" | "agent" = "agent") => createRun(app, { kind, spaceId: "jia", title: "子运行", userId: "wang", input });

@@ -18,6 +18,14 @@ export type Project = {
 export type Plan = { key: string; tools: Need[]; command: string | null; origin: "configured" | "agent" | "declaration" | "lock" | "none";
   evidence: string[]; setup?: Setup };
 
+/** Identify the executable of a simple install with optional environment assignments.
+ * The configured command remains opaque otherwise. No values from the assignments are evaluated here. */
+export function installer(command: string) {
+  if (command.length > 4096) return;
+  const match = /^((?:[a-zA-Z_][a-zA-Z0-9_]*=(?:"(?:\\.|[^"\\])*"|'[^']*'|[-+\w./:@]+)[ \t]+)*)([a-z][a-z0-9_-]{0,47})[ \t]+(?:i|install|ci|bootstrap|sync)(?:[ \t]+[-+\w./:@=]+)*$/.exec(command.trim());
+  if (match) return { name: match[2], offset: match[1].length, path: /(?:^|\s)PATH=/.test(match[1]) };
+}
+
 function declarations(files: Map<string, string>) {
   const sdks = new Map<string, Need>();
   const text = (name: string) => files.get(name) ?? "";
@@ -92,16 +100,17 @@ export function readProject(dir: string, configured: string, fallback: string | 
   const named = configured.trim();
   const custom = new Set<string>();
   for (const [file, data] of files) if (guides.test(file) || file === "package.json") {
-    for (const match of data.matchAll(/(?:^|\n|[`"']|&&\s*|\brun:\s*)\s*([a-z][a-z0-9_-]{0,47})[ \t]+(?:install|bootstrap|sync)\b/g)) {
-      if (!standardManager(match[1]) && !["pip", "pip3", "cargo", "go", "osdk", "make", "brew"].includes(match[1])) custom.add(match[1]);
+    for (const match of data.matchAll(/(?:^|\n|[`"']|&&\s*|\brun:\s*)\s*([a-z][a-z0-9_-]{0,47})[ \t]+(?:install|i|bootstrap|sync)\b/g)) {
+      if (!standardManager(match[1]) && !["pip", "pip3", "cargo", "go", "osdk", "make", "brew", "apt", "apt-get", "apk", "yum", "dnf", "choco"].includes(match[1])) custom.add(match[1]);
     }
   }
-  const build = names.some(f => projectFiles.test(f) || locks.test(f));
+  const build = custom.size > 0 || names.some(f => projectFiles.test(f) || locks.test(f));
   const declaredCustom = !!declared && !/^(?:npm|pnpm|bun|yarn)@[\d.]+$/.test(declared);
-  const inspect = named ? /^[a-z][\w-]* +(install|sync|bootstrap)\b/.test(named) && !standardManager(named.split(" ")[0]) && build :
+  const entry = installer(named);
+  const inspect = named ? !!entry && !standardManager(entry.name) && build :
     build && (names.some(f => guides.test(f)) || declaredCustom || custom.size > 0 || names.includes("package.json") ||
       names.some(f => /^(?:\.?osdk\.toml|Makefile|Dockerfile|pyproject\.toml|pom\.xml|.*\.gradle(?:\.kts)?)$/.test(f)));
-  const key = sha256(JSON.stringify([2, named, fallback, entries]));
+  const key = sha256(JSON.stringify([4, named, fallback, entries]));
   return { key, files, names, tools, configured: named, declared, fallback, inspect, custom: [...custom] };
 }
 
@@ -118,7 +127,8 @@ export function planFor(project: Project, input?: Report): Plan {
   if (useDefault && (project.custom.length || project.declared && !declared)) throw new HttpError(400, "项目可能有专用管理器，请核对安装命令，不能直接按锁文件安装。");
   const auto = declared ? (project.fallback?.startsWith(declared[1] + " ") ? project.fallback : `${declared[1]} install`) : project.fallback;
   const command = explicit ? explicit === "none" ? null : explicit : setup ? commandOf(setup) : useDefault ? auto : null;
-  const manager = command?.split(/\s+/)[0];
+  const manager = command && installer(command)?.name;
+  const pinned = project.declared?.match(/^((?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*)@(\d+\.\d+\.\d+(?:-[a-z0-9][a-z0-9.-]*)?)$/);
   const tools = uniqueTools(report?.tools ?? []);
   for (const need of project.tools) {
     const index = tools.findIndex(t => t.name === need.name);
@@ -126,16 +136,32 @@ export function planFor(project: Project, input?: Report): Plan {
     else if (need.kind === "sdk" && need.version && !need.minimum) tools[index] = need;
   }
   const text = evidence.map(f => project.files.get(f)).filter(Boolean).join("\n");
-  if (!explicit && project.custom.length && report?.setup === "none") throw new HttpError(400, "项目写明了专用安装命令，请先核对。");
+  if (!explicit && (project.custom.length || project.declared && !declared) && report?.setup === "none") throw new HttpError(400, "项目写明了专用安装命令，请先核对。");
   if (setup && !explicit) {
-    if (!text.includes(`${setup.manager} ${setup.action}`) && (!standardManager(setup.manager) || declared?.[1] !== setup.manager))
+    const documented = new RegExp(`(?:^|[^A-Za-z0-9_./-])${setup.manager}[ \\t]+${setup.action}(?![A-Za-z0-9_-])`, "m");
+    if (!documented.test(text) && (!standardManager(setup.manager) || declared?.[1] !== setup.manager))
       throw new HttpError(400, "引用的项目说明里没有这条安装命令。");
     if (project.custom.length && standardManager(setup.manager)) throw new HttpError(400, "项目另有专用安装命令，请先确认项目规范。");
   }
-  if (manager && !standardManager(manager) && (setup || project.custom.includes(manager)) && !tools.some(item => item.kind !== "sdk" && programOf(item) === manager))
+  if (manager && standardManager(manager) && !explicit && pinned && !standardManager(pinned[1]))
+    throw new HttpError(400, "packageManager 指定了专用管理器，不能改用底层包管理器。");
+  if (manager && !standardManager(manager) && (setup || project.inspect) && !tools.some(item => item.kind !== "sdk" && programOf(item) === manager))
     throw new HttpError(400, "请说明专用管理器来自哪个软件包，已预装的工具填 provided。");
-  if (manager && ["pnpm", "yarn", "bun", "uv"].includes(manager) && !tools.some(t => t.name === manager))
-    tools.push({ kind: "sdk", name: manager as SdkName, ...(declared?.[1] === manager && { version: declared[2] }) });
+  if (manager && pinned && !standardManager(pinned[1]) && !standardManager(manager)) {
+    const match = tools.find(t => t.name === manager);
+    if (!match || match.kind === "provided" || match.kind === "sdk" || match.kind === "npm" && match.package !== pinned[1])
+      throw new HttpError(400, "请按 packageManager 声明的包名和版本报告项目管理器。");
+    match.version = pinned[2];
+  }
+  if (manager && ["pnpm", "yarn", "bun", "uv"].includes(manager)) {
+    const selected = tools.find(t => t.name === manager);
+    const version = declared?.[1] === manager ? declared[2] : undefined;
+    if (!selected) tools.push({ kind: "sdk", name: manager as SdkName, ...(version && { version }) });
+    else if (version && selected.kind === "sdk") {
+      selected.version = version;
+      delete selected.minimum;
+    }
+  }
   if ((manager === "npm" || tools.some(t => t.kind === "npm" || ["pnpm", "yarn"].includes(t.name))) && !tools.some(t => t.name === "node"))
     tools.unshift({ kind: "sdk", name: "node" });
   for (const need of tools) {

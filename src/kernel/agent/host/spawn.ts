@@ -136,7 +136,11 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       // egress relay, pass a token, or commit the probe's mount points to HOME.
       const end = boxed.args.lastIndexOf("--");
       if (end < 0) throw new Error("预检缺少沙箱命令边界");
-      boxed.args.splice(end + 1, Infinity, "/bin/true");
+      // Check the selected binaries through the actual mounts. Do not execute any of the tools or shell code.
+      const required = opts.workspace?.requiredTools ?? [];
+      if (required.some(path => !isAbsolute(path))) throw new Error("沙箱预检只能核对宿主指定的工具路径");
+      const test = required.flatMap((path, i) => [...(i ? ["-a"] : []), "-x", path]);
+      boxed.args.splice(end + 1, Infinity, ...(test.length ? ["/usr/bin/test", ...test] : ["/bin/true"]));
       boxed.env = { PATH: "/usr/bin:/bin" };
     }
     for (const grant of opts.ownSandbox?.grants ?? opts.workspace?.grants ?? []) boxed?.pinned.add(grant.path);

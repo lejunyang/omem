@@ -11,8 +11,8 @@ import { EnvironmentBlocked, environmentIssue, type EnvironmentPhase, type Envir
 import { pathFor, rememberTools, selectedTools } from "./bindings.ts";
 import { selectTools, verifyWorkspace, type ActiveTool } from "./preflight.ts";
 import { markReady, requestedTools } from "./requests.ts";
-import { uniqueTools } from "./recipe.ts";
-import type { Plan } from "./project.ts";
+import { supplementTools } from "./recipe.ts";
+import { installer, type Plan } from "./project.ts";
 
 export type Preparation = {
   app: App; run: Run; job?: Run; worktrees: WorktreeRef[]; event(type: string, data: unknown): void;
@@ -43,11 +43,15 @@ async function prepareOne(work: Work, ctx: Preparation) {
   await verifyWorkspace(work);
   const plan = await discover(work, !!ctx.force);
   const extra = requestedTools(job, tree.space, plan.key);
-  plan.tools = uniqueTools([...plan.tools.filter(t => !extra.tools.some(f => f.name === t.name)), ...extra.tools]);
+  try { plan.tools = supplementTools(plan.tools, extra.tools); }
+  catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    throw new EnvironmentBlocked(tree.space, phase, { reason: "setup", message: error.message });
+  }
   if (extra.repair && !plan.command) throw new EnvironmentBlocked(tree.space, phase,
     { reason: "setup", message: "未找到可重装依赖的入口，请在仓库空间指定准备命令。" });
   const { key, origin, evidence, command } = plan;
-  const label = origin === "configured" ? "仓库指定的准备命令" : command ?? undefined;
+  const label = origin === "configured" ? installer(command ?? "")?.name ?? "仓库指定的准备命令" : command ?? undefined;
   await state(work, { status: "checking", key, command: label, origin, evidence });
   const tools = await selectTools(work, plan);
   if (command && (!ctx.checkOnly || ctx.force || extra.repair)) {

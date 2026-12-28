@@ -9,16 +9,18 @@ import { git } from "../../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { callTool, revokeToolToken } from "../../../../src/agents/tools.ts";
-import { createRun, getRun, ResumeRunAt, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, getRun, ResumeRunAt, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { coderTurn } from "../../../../src/loops/coding/environment/blocked.ts";
+import { addTask, getTask, updateTask } from "../../../../src/loops/coding/tasks/store.ts";
 import { queueRecheck } from "../../../../src/loops/coding/checks/recheck.ts";
 import { decisions } from "../../../../src/loops/coding/environment/approvals.ts";
 import { viewOf } from "../../../../src/loops/coding/environment/bindings.ts";
 import { inventory } from "../../../../src/loops/coding/environment/install.ts";
 import { prepareRepositories } from "../../../../src/loops/coding/environment/prepare.ts";
-import { planFor, readProject } from "../../../../src/loops/coding/environment/project.ts";
-import { needSchema, reportSchema, type Report } from "../../../../src/loops/coding/environment/recipe.ts";
+import { installer, planFor, readProject } from "../../../../src/loops/coding/environment/project.ts";
+import { needSchema, reportSchema, supplementTools, type Report } from "../../../../src/loops/coding/environment/recipe.ts";
 import { interruptForRequests } from "../../../../src/loops/coding/environment/requests.ts";
 import { waitingForEnvironment, withEnvironmentWait } from "../../../../src/loops/coding/environment/wait.ts";
 import { repositoryCommand } from "../../../../src/loops/coding/run/checks.ts";
@@ -146,6 +148,40 @@ echo 'if (process.argv[2] === "install") require("fs").writeFileSync(".ready","d
   } finally { await server.close(); }
 }, 30_000);
 
+it("带环境变量的准备命令也识别包名，用清单版本覆盖全局同名命令，保留原参数", async () => {
+  guide();
+  files({ "package.json": JSON.stringify({ packageManager: "@example/workkit@2.4.0" }) });
+  const setupCommand = `CI=true MODE=dev PATH="${bin}:$PATH" workkit i --frozen-lockfile`;
+  await updateSpace(app, space, { settings: { setupCommand } });
+  expect(installer(setupCommand)).toMatchObject({ name: "workkit", path: true });
+  expect(installer('PATH="$(tool where node)/bin:$PATH" workkit i')).toMatchObject({ name: "workkit" });
+  const project = readProject(dir, setupCommand, setupCommand);
+  const suggested: Report = { ...report, tools: [{ ...need, version: "latest" }] };
+  expect(planFor(project, suggested)).toMatchObject({ command: setupCommand, tools: expect.arrayContaining([need]) });
+  expect(() => planFor(project, { ...report, tools: [{ ...need, package: "@example/other" }] })).toThrow("packageManager");
+  app.config.agents.profiles.find(p => p.id === "fake")!.env.FAKE_ENVIRONMENT = JSON.stringify(suggested);
+  tool("workkit", "echo wrong > .ready; exit 1");
+  tool("npm", `
+echo "$*" >> '${log}'
+mkdir -p "$3/node_modules/@example/workkit"
+echo '{"name":"@example/workkit","version":"2.4.0","bin":{"workkit":"main.js"}}' > "$3/node_modules/@example/workkit/package.json"
+echo 'require("fs").writeFileSync(".ready", process.env.MODE+" "+process.argv.slice(2).join(" "));' > "$3/node_modules/@example/workkit/main.js"
+`);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const ask = await approval();
+    await answerAsk(app, ask, { by: "owner", choice: 0 });
+    await attempt();
+    expect(readFileSync(log, "utf8")).toContain("@example/workkit@2.4.0");
+    expect(readFileSync(join(dir, ".ready"), "utf8")).toBe("dev i --frozen-lockfile");
+    const wrong = await callTool({ app, role: "coder", runId: id, actor: "agent", tools: new Set(["request_install"]), spaces: [space], spaceId: space, userId: "owner" },
+      "request_install", { space, tool: { ...need, version: "latest" } });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.text).toContain("本次补装不能更换");
+    expect((await getRun(app, id)).output.installRequests).toBeUndefined();
+  } finally { await server.close(); }
+}, 30_000);
+
 it("已信任的私有安装器只接到核准的版本和独立目录，插件停用后旧安装失效", async () => {
   guide();
   const plugin = { kind: "plugin", name: "workkit", source: "example:dev", version: "2.4.0" };
@@ -221,6 +257,23 @@ it("仓库配置和专用管理器优先，说明变化失效，不能提交下�
   expect(readProject(dir, "", command).key).not.toBe(project.key);
 });
 
+it("只有开发说明也识别管理器简写，动作和程序名需要逐字对应。补装可收窄 SDK 要求，不能换项目版本", () => {
+  files({ "README.md": "安装 @example/workkit@2.4.0 后运行 `workkit i`。" });
+  const project = readProject(dir, "", null);
+  expect(project.inspect).toBe(true);
+  const short = { ...report, evidence: ["README.md"], setup: { manager: "workkit", action: "i" as const } };
+  expect(planFor(project, short).command).toBe("workkit i");
+  expect(() => planFor(project, { ...short, setup: { manager: "kit", action: "i" } })).toThrow("没有这条安装命令");
+  expect(() => planFor(project, { ...short, setup: { manager: "workkit", action: "install" } })).toThrow("没有这条安装命令");
+  const pinned = { kind: "sdk", name: "node", version: "20.1.0" } as const;
+  expect(supplementTools([{ ...pinned, version: "20" }], [pinned])).toEqual([pinned]);
+  expect(supplementTools([pinned], [{ kind: "sdk", name: "node" }])).toEqual([pinned]);
+  expect(() => supplementTools([pinned], [{ ...pinned, version: "21" }])).toThrow("不能更换");
+  files({ "README.md": "开发工具另见清单", "package.json": JSON.stringify({ packageManager: "pnpm@9.3.2" }) });
+  const plan = planFor(readProject(dir, "", command), { space, evidence: ["package.json"], tools: [{ kind: "sdk", name: "pnpm", version: "8" }], setup: "default" });
+  expect(plan.tools).toContainEqual({ kind: "sdk", name: "pnpm", version: "9.3.2" });
+});
+
 it("只接受当前交办的编码者在本仓库申请，重复申请不会增加修改项", async () => {
   files({ "main.ts": "export {}" });
   await run(app.db, "update runs set status='running' where id=?", id);
@@ -250,6 +303,25 @@ it("仓库检查才报告缺 SDK，重查运行申请并补齐后只重新检查
   tool("go", "echo go version go9.3.5 linux");
   expect(await work(app, check.id)).toMatchObject({ passed: true });
   expect((await getRun(app, id)).output).toMatchObject({ coderSummary: "已完成", verdict: "approved", repositoryCheckEvidence: [{ passed: true }] });
+});
+
+it("旧编码者报告环境故障时保留修改项。成功完成的项和上次的旧事件不影响恢复", async () => {
+  files({ "file.ts": "export {}" });
+  await run(app.db, "update runs set status='running' where id=?", id);
+  const t = await addTask(app, id, { title: "准备报表", kind: "build", state: "coding" }, "owner");
+  await updateTask(app, id, t.seq, { coderRun: id });
+  const ctx = { app, run: await getRun(app, id), signal, event: vi.fn(), output: vi.fn() };
+  const trouble = () => addRunEvent(app, id, "status", { commandTrouble: { program: "git", reason: "sandbox" } });
+  await expect(coderTurn(ctx, trouble)).rejects.toMatchObject({ phase: "coding", issue: { reason: "sandbox" } });
+  expect(await coderTurn(ctx, async () => "ok")).toBe("ok");
+  await expect(coderTurn(ctx, async () => {
+    const result = await callTool({ app, role: "coder", runId: id, actor: "agent", tools: new Set(["report_task"]), spaces: [space], spaceId: space, userId: "owner" },
+      "report_task", { task: t.seq, kind: "blocked", reason: "osdk-shim: go@9.3 is not installed" });
+    expect(result.isError, result.text).toBe(false);
+  })).rejects.toMatchObject({ phase: "coding", issue: { reason: "sdk", tool: "go", version: "9.3" } });
+  expect(await getTask(app, id, t.seq)).toMatchObject({ state: "coding", coderRun: id });
+  await updateTask(app, id, t.seq, { state: "done" });
+  await coderTurn(ctx, trouble);
 });
 
 it("真实编码角色中途申请后保留工作区，接回同一运行且不重新拆项", async () => {
@@ -284,4 +356,9 @@ it("同一轮两个仓库各用自己的 SDK，目录名带空格也能选对", 
   for (const { dir: cwd, tools } of bindings) {
     expect(execFileSync(join(view.bin!, "go"), ["version"], { cwd, encoding: "utf8" }).trim()).toBe(tools[0].version);
   }
+  tool("go", "echo default");
+  const mixed = viewOf(app, [bindings[0], { dir: bindings[1].dir, tools: [] }]);
+  const runGo = (cwd: string) => execFileSync("go", ["version"], { cwd, encoding: "utf8", env: { PATH: [mixed.bin, bin].join(delimiter) } }).trim();
+  expect(runGo(bindings[0].dir)).toBe("1");
+  expect(runGo(bindings[1].dir)).toBe("default");
 });

@@ -19,7 +19,7 @@ export interface ExtensionPoints {
     Promise<{ env: Record<string, string>; prepared: boolean } | undefined>;
   /** Host-selected tools for the worktrees of this turn. Only the selected install directories are mounted, read-only. */
   worktreeTools: (app: App, runId: string, userId: string, trees: { space: string; path: string; slot?: string }[]) =>
-    Promise<{ ro: string[]; bin?: string; env: Record<string, string> }>;
+    Promise<{ ro: string[]; bin?: string; executables?: string[]; env: Record<string, string> }>;
   workHeartbeat: { phase: (typeof workHeartbeatPhases)[number]; consumer: string; run(app: App, at: Date): Promise<void> };
   /** 内置模块的旧工作认领：在启动的禁用期结算后，普通编码交办与 worker 恢复前。不是外部插件钩子。 */
   beforeWorkRecovery: (app: App) => void | Promise<void>;

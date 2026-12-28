@@ -171,6 +171,8 @@ export type SandboxPlan = {
 export type WorkspaceMounts = Pick<SandboxPlan, "ro" | "rw" | "links" | "pointers" | "privateTmp"> & {
   /** Selected SDKs for this worktree precede the backend runtime in child commands. */
   toolBin?: string;
+  /** Files that must actually be executable inside the final set of mounts, checked before any prompt. */
+  requiredTools?: string[];
   /** Host-selected directories actually opened for this turn; dropped with a one-off borrowed workspace. */
   runDirs?: import("./mount-plan.ts").RunDirectories;
   /**

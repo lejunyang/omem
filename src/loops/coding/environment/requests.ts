@@ -4,9 +4,9 @@ import { HttpError, now } from "../../../core/util.ts";
 import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { jobTree, projectAt } from "./discovery.ts";
+import { jobTree, projectAt, savedPlan } from "./discovery.ts";
 import { EnvironmentBlocked, type EnvironmentIssue } from "./issues.ts";
-import { specOf, lockId, needSchema, programs, sdkNames, type Need } from "./recipe.ts";
+import { specOf, lockId, needSchema, programs, sdkNames, supplementTools, type Need } from "./recipe.ts";
 
 type Requested = { space: string; tool: Need | "dependencies"; project: string; at: string; ready?: string };
 const requests = (run: Run) => (run.output.installRequests ?? []) as Requested[];
@@ -24,12 +24,14 @@ export async function requestInstall(ctx: ToolContext, input: Pick<Requested, "s
   const project = await projectAt(app, tree);
   const tool = input.tool === "dependencies" ? input.tool : needSchema.parse(input.tool);
   if (tool === "dependencies" && project.configured === "none") throw new HttpError(409, "仓库设置已明确禁用依赖准备。");
+  const planned = tool === "dependencies" ? [] : (await savedPlan(app, job, input.space, project))?.tools ?? project.tools;
   return withinTx(app.db, async () => {
     const current = await getRun(app, runId), list = requests(current);
     if (current.status !== "running") throw new HttpError(409, "这轮已结束。");
     const same = list.find(r => r.space === input.space && r.project === project.key && key(r.tool) === key(tool));
     if (same?.ready) throw new HttpError(409, "这项已处理过，仍不可用时请核对版本和命令输出，不重复申请。");
     if (same) return "已收到同一申请，请结束这次回答。";
+    if (tool !== "dependencies") supplementTools(planned, [...requestedTools(current, input.space, project.key).tools, tool]);
     if (list.length >= 12) throw new HttpError(409, "本轮申请的工具太多，请核对项目的准备命令。");
     const item = { space: input.space, tool, project: project.key, at: now() };
     await setRunOutput(app, runId, { installRequests: [...list, item] });

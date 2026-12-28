@@ -34,7 +34,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 import { prepareRepositories } from "./environment/prepare.ts";
 import { waitingForEnvironment, withEnvironmentWait } from "./environment/wait.ts";
 import { EnvironmentBlocked, environmentIssue } from "./environment/issues.ts";
-import { interruptForRequests } from "./environment/requests.ts";
+import { coderTurn } from "./environment/blocked.ts";
 import { activeRecheck } from "./checks/recheck-guard.ts";
 import { type Check, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
 import { type CodeInput, authoredByOthers, reviewerEmail } from "./run/request.ts";
@@ -518,7 +518,7 @@ ${input.task}
         const brief = within && taskMode && progress.taskCount ? `接着做被中断的本轮，不重新拆原任务。${where}${startup ? `\n\n${syncFirst}` : `\n\n${task}`}` : startup ? [syncFirst, freshTask].filter(Boolean).join("\n\n") : task;
         return `${brief}\n\n${progress.markdown}`;
       };
-      const result = await runRole(app, {
+      const result = await coderTurn(ctx, async () => runRole(app, {
       role: "coder",
       addTools: ["sync_branch", "request_install", ...(nameable.size ? ["name_work_branch"] : []), ...(taskMode ? ["plan_tasks", "finish_task", "report_task", "ask_reviewer", ...(app.config.agents.autoAdvance.parallelCoders ? ["dispatch_tasks"] : [])] : []), "attach_artifact", "report_tests", ...(describes ? ["submit_design"] : [])],
       execution: input.execution,
@@ -537,9 +537,8 @@ ${input.task}
       onEvent: onCoderEvent,
       // A member's style-only delegation edits files only inside a sandbox (as a member's prototype does).
       ...(guards.some((g) => g.memberSandbox) && owner !== OWNER ? { requireSandbox: true } : {}),
-      });
+      }));
       await goingAgain();
-      await interruptForRequests(app, run.id);
       await ctx.output({ coderProgress: truncate(replyOf(result), 3500), ...(result.sessionId ? { coderAttempt: { ai: result.ai, sessionId: result.sessionId } } : {}) });
       return result;
     };

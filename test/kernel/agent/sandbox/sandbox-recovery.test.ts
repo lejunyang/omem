@@ -16,7 +16,7 @@ import { flushTroubles } from "../../../../src/kernel/agent/run/run-trouble.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/prepare.ts";
 import { accountOf, egressSupport, refreshSandboxSupport, sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { addGrant, listGrants, offerSandboxGrant, revokeGrant } from "../../../../src/kernel/agent/sandbox/sandbox-grants.ts";
-import { recheckSandboxes } from "../../../../src/kernel/agent/sandbox/sandbox-recovery.ts";
+import { probeSandbox, recheckSandboxes } from "../../../../src/kernel/agent/sandbox/sandbox-recovery.ts";
 import { revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
@@ -69,7 +69,8 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
       "#!/bin/sh", "set -e", 'test -z "$OMEM_TOKEN" && test -z "$DEMO_SECRET" || exit 9',
       'plan=base', 'while [ "$1" != -- ]; do',
       '  if [ "$1" = "' + optional + '" ]; then plan=extra; fi',
-      '  shift', 'done', 'shift', 'test "$1" = /bin/true && test "$#" = 1 || exit 10',
+      '  shift', 'done', 'shift', 'if [ "$1" = /usr/bin/test ]; then exec "$@"; fi',
+      'test "$1" = /bin/true && test "$#" = 1 || exit 10',
       'echo "$plan" >> "' + calls + '"',
       'failure=$(cat "' + fault + '" 2>/dev/null || true)',
       'if [ "$failure" = slow ]; then sleep 0.15; fi',
@@ -91,6 +92,18 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     rmSync(root, { recursive: true, force: true });
     vi.unstubAllEnvs();
     setSandboxSupportForTests(undefined);
+  });
+
+  it("在实际挂载计划里只核对工具能否执行，绝不运行工具脚本", async () => {
+    const req = await prepare();
+    const marker = join(root, "ran"), program = join(root, "project tool");
+    writeFileSync(program, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o700 });
+    const input = { sandbox: accountOf(req.profile), ownSandbox: req.ownSandbox, cwd: req.cwd,
+      env: { ...req.profile.env, ...req.mcp.env }, workspace: { ...req.workspace!, requiredTools: [process.execPath, program] } };
+    await probeSandbox(req.profile.command, input);
+    expect(existsSync(marker)).toBe(false);
+    input.workspace.requiredTools.push(join(root, "missing"));
+    await expect(probeSandbox(req.profile.command, input)).rejects.toThrow("看不到本轮需要的工具");
   });
 
   it("额外挂载失败，基础预检通过后只启动一次，命令不继承附加权限", async () => {

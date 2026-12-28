@@ -244,7 +244,11 @@ export function registerTaskReportTools() {
       }
       // Held up, or objecting to a task no check raised (the assistant or the owner wrote it): the assistant looks first.
       if (a.kind === "blocked" || a.kind === "disputed") {
-        if (a.kind === "blocked") await abortBranchSyncForBlock(ctx.app, actor);
+        if (a.kind === "blocked") {
+          await abortBranchSyncForBlock(ctx.app, actor);
+          if (actor === r.id && await (await import("../../../loops/coding/environment/blocked.ts")).holdBlockedTask(ctx.app, r, a.reason))
+            return `已记下阻塞 ${t.taskLabel(seq)} 的环境问题。请结束这次回答，原修改项保留，环境恢复后继续。`;
+        }
         const said = a.kind === "blocked" ? "被挡住了" : "认为这一项不该做";
         const { lead, body } = (await import("../../../loops/supervise/brief.ts")).briefParts(a.reason);
         const after = await t.toAssistant(ctx.app, rootId, seq, `编码 Agent ${said}：${lead}${body ? `\n\n${body}` : ""}`, { by: "coder", kind: "coder", text: `${said}：${a.reason}` });

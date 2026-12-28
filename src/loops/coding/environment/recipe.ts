@@ -33,7 +33,7 @@ export const specOf = (tool: Need) => tool.kind === "npm" ? `npm:${tool.package}
   tool.kind === "plugin" ? `${tool.source}/${tool.name}@${tool.version}` : tool.kind === "sdk" && tool.version ? `${tool.name}@${tool.version}` : tool.name;
 export const lockId = (need: Need) => sha256(JSON.stringify(needSchema.parse(need)));
 export const setupSchema = z.object({
-  manager: name, action: z.enum(["install", "ci", "sync", "bootstrap"]),
+  manager: name, action: z.enum(["install", "i", "ci", "sync", "bootstrap"]),
   flags: z.array(z.enum(["--frozen-lockfile", "--immutable", "--frozen", "--prefer-offline", "--locked", "--offline", "--ignore-scripts", "--no-fund", "--no-audit"])).max(6).optional(),
 }).strict();
 export type Setup = z.infer<typeof setupSchema>;
@@ -57,6 +57,25 @@ export function uniqueTools(needs: Need[]) {
     result.set(need.name, need);
   }
   return [...result.values()];
+}
+
+/** A late installation can fill in a missing SDK version. It must not replace a project choice or swap the provider for a command. */
+export function supplementTools(planned: Need[], requested: Need[]) {
+  const all = new Map(planned.map(item => [item.name, item]));
+  for (const item of uniqueTools(requested)) {
+    const known = all.get(item.name);
+    if (!known) { all.set(item.name, item); continue; }
+    if (lockId(item) === lockId(known)) continue;
+    if (known.kind === "sdk" && item.kind === "sdk") {
+      if (!item.version || known.version && matchesVersion(known.version, item)) continue;
+      if (!known.version || (known.minimum || !item.minimum) && matchesVersion(item.version, known)) {
+        all.set(item.name, item);
+        continue;
+      }
+    }
+    throw new HttpError(409, `${item.name} 已按项目要求选择 ${specOf(known)}，本次补装不能更换来源或版本。请核对项目说明。`);
+  }
+  return [...all.values()];
 }
 
 export function matchesVersion(version: string, need: Need): boolean {

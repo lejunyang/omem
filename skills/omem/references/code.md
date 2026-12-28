@@ -126,8 +126,9 @@
 - `code_environment(run_id, action: "status")` 查原交办在等什么、哪一步、最近一次重查结果。发起人或主人可操作，发起人仍须有相关仓库的交办权限。
 - 用户要补检查依据时用 `check`，要重装依赖再查用 `repair`。可用 `spaces` 选仓库。只执行已配置的全量检查，排队不代表通过。等待环境的交办用 `resume` 从原步骤继续，或用 `repair` 重新准备后继续，这两种恢复不传 `spaces`。不能借此确认推送。
 
-- 只读的环境识别角色用 `submit_environment(space, evidence, tools, setup)` 交项目依据、工具和安装动作。专用管理器优先。自定义工具要填来源。仓库说明无法确定时交 `uncertain`，不要改用底层管理器。
-- 主编码中途缺工具时用 `request_install(space, tool)`。`tool` 可以是 SDK、npm 包、已登记的私有插件工具、预装命令，或 `dependencies` 重新准备项目依赖。申请后结束本次回答，保留修改项和进度。不得直接提权或安装全局包。
+- 只读的环境识别角色用 `submit_environment(space, evidence, tools, setup)` 交项目依据、工具和安装动作。专用管理器优先。自定义工具要填来源，核对 `packageManager` 的包名和版本，`setup.action` 可以用项目写明的 `i` 简写。仓库说明无法确定时交 `uncertain`，不要改用底层管理器。
+- 主编码中途缺工具时用 `request_install(space, tool)`。`tool` 可以是 SDK、npm 包、已登记的私有插件工具、预装命令，或 `dependencies` 重新准备项目依赖。补装不能更换项目已选的工具来源或版本。申请后结束本次回答，保留修改项和进度。不得直接提权或安装全局包。
+- 单仓交办中，主编码 Agent 用 `report_task`（`blocked`）报告明确的环境错误时，修改项留在本轮，环境恢复后再继续。能确定缺什么时优先用 `request_install`。
 - 工作区由 omem 自动管：按需建（每个仓库最多 4 个），闲着的收回给新交办，保留 node_modules 等被忽略的文件；事项结束时它的交办占着的工作区自动归还。`set_code_workspaces(space, setup_command?)` 只设准备命令（不设时先识别项目规定的管理器和安装入口，再看清单与锁文件，`none` 不安装依赖），并列出各工作区的状态；命令在这台机器上对所有人的交办生效，要全局的“交办编码”权限，空间角色带的不算。
 - 本人给一个本地仓库路径要交办：先 `connect_repository`。同一仓库（remote 相同）已经有空间时不会新建，返回那个空间；要它改用这个目录，本人同意后带 `space` 和 `relink: true`（那个空间还有没确认的交办时不能改）。业务空间下只有一个仓库时，`repo_spaces` 写业务空间就是它；有几个时写仓库的 id。交办记在仓库所属的业务空间。只能写业务空间的运行（比如流程里某个事项的一段）也能交办到这个业务空间下的仓库；别处的仓库不行。
 

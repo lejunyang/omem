@@ -562,6 +562,10 @@ export async function prepareRun(
     // /tmp/<dir> runs there, and what it writes is there afterwards); the executor keeps its own
     // scratch (TMPDIR) below it, hidden from both.
     commandSandbox!.workspace = { ...commandSandbox!.workspace, privateTmp: tmp.path };
+    if (workspace && selectedTools?.executables?.length) {
+      workspace.requiredTools = selectedTools.executables;
+      if (minimal) minimal.agent.requiredTools = selectedTools.executables;
+    }
     if (workspace) registerSandboxPlan(workspace, { userId, spaceId: space.id, command: commandSandbox!, minimal });
   }
   const gateDir = commandGateDir(app, !!commandSandbox);

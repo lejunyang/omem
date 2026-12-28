@@ -27,7 +27,7 @@ type Probe = {
   sandbox?: SandboxAccount; ownSandbox?: OwnSandbox;
 };
 
-/** Build a real launch, but run only /bin/true in it. The backend never receives a prompt. */
+/** Build a real launch, but only check mounts and executable access. No backend or project program starts. */
 export async function probeSandbox(command: string, input: Probe, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   try {
@@ -45,7 +45,8 @@ export async function probeSandbox(command: string, input: Probe, signal?: Abort
         clearTimeout(timeout);
         signal?.removeEventListener("abort", abort);
         if (code === 0) resolve();
-        else reject(new Error(error.trim().replace(/^bwrap: /, "") || "退出码 " + code));
+        else reject(new Error(error.trim().replace(/^bwrap: /, "") ||
+          (code === 1 && input.workspace.requiredTools?.length ? "沙箱内看不到本轮需要的工具，请重新准备交办环境" : "退出码 " + code)));
       });
     });
     signal?.throwIfAborted();

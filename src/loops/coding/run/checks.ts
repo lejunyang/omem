@@ -15,7 +15,7 @@ import type { StartedCommand } from "../../../kernel/agent/sandbox/sandbox-comma
 import { logCleanupError } from "../../../kernel/agent/sandbox/sandbox-tmp.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { repositoryMounts, repositorySandbox, workDirOf } from "../branch/workspaces.ts";
-import { pathFor, selectedTools, type ToolView } from "../environment/bindings.ts";
+import { bindInstaller, pathFor, selectedTools, type ToolView } from "../environment/bindings.ts";
 import { changeBase } from "../branch/code-branch.ts";
 
 /** A round of a delegation that stays in the sandbox stops before anything runs where there is none, as after an update that lost it. */
@@ -151,13 +151,13 @@ async function planHostCommand(app: App, run: Run, wt: WorktreeRef, operation: "
   const detail = { executor: boxed ? "sandbox" : "host", userId, workId, runId, ...(helperRunId && { roundId: run.id }), space, operation };
   await audit(app, "host", `code.${operation}`, runId, detail);
   await addRunEvent(app, runId, "status", { ...detail, text: `宿主${boxed ? "在沙箱里" : ""}为 ${userId} 的交办 ${workId} 在 ${space} ${operation === "setup" ? "准备依赖" : "执行仓库检查"}` });
-  return { userId, place, tools: place ? {} : pathFor(view) };
+  return { userId, place, tools: place ? {} : pathFor(view), view };
 }
 
 /** Prepare a worktree's dependencies; `helperRunId`: the coding helper whose worktree it is. */
 export async function prepareTree(app: App, run: Run, wt: WorktreeRef, command: string, signal: AbortSignal, helperRunId?: string) {
-  const { place, tools } = await planHostCommand(app, run, wt, "setup", helperRunId);
-  return shell(command, workDirOf(wt), signal, undefined, tools, place);
+  const { place, tools, view } = await planHostCommand(app, run, wt, "setup", helperRunId);
+  return shell(bindInstaller(command, view), workDirOf(wt), signal, undefined, tools, place);
 }
 
 /** One execution path for repository checks and improvement measurements, including command rules. */

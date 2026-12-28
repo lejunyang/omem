@@ -10,7 +10,7 @@ import { requireCodeUser } from "../review-decisions.ts";
 import { worktreesOf } from "../run/worktrees.ts";
 import { EnvironmentBlocked, type EnvironmentPhase } from "./issues.ts";
 import { providers } from "./providers.ts";
-import { planFor, readProject, type Project } from "./project.ts";
+import { installer, planFor, readProject, type Project } from "./project.ts";
 import { reportSchema, type Report } from "./recipe.ts";
 
 export type Work = {
@@ -62,12 +62,13 @@ async function inspect(work: Work, project: Project) {
   const { runRole } = await import("../../../kernel/agent/run/runner.ts");
   const space = tree.space;
   event("status", { phase: "environment", text: `查 ${space} 的项目说明、安装入口和工具版本` });
+  const configured = installer(project.configured);
   await setRunOutput(app, job.id, { environmentInspection: { space, key: project.key }, environmentReport: null });
   try {
     await runRole(app, {
       role: "coding-environment", preCheck: true, runId: job.id, spaceId: space, spaces: [space],
       hostSlot: `environment-${space}`, cwd: workDirOf(tree), worktrees: [tree], worktreeAccess: "read",
-      task: `核对仓库 ${space} 的编码环境，调用 submit_environment。${project.configured ? "仓库空间已指定准备方式。" : ""}\n可用的私有工具来源（命令与 source）\n${providers().join("\n") || "无"}\n项目文件\n${project.names.slice(0, 100).join("\n")}`,
+      task: `核对仓库 ${space} 的编码环境，调用 submit_environment。${configured ? `仓库空间已指定用 ${configured.name}，请确认它对应的工具包和版本。` : ""}\n可用的私有工具来源（命令与 source）\n${providers().join("\n") || "无"}\n项目文件\n${project.names.slice(0, 100).join("\n")}`,
       signal: AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]),
       onEvent: e => event(e.type, { ...e, phase: "environment" }),
     });
