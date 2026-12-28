@@ -5,6 +5,10 @@ import type { App } from "../../core/app.ts";
 import { all, one, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { relatedSpaces, findSpace, createSpace } from "../../core/spaces.ts";
 import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../core/users.ts";
+import { hostConsent } from "../../kernel/tools/approval.ts";
+import type { ToolContext } from "../../kernel/tools/context.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { runSubjects } from "../../kernel/identity/run-subjects.ts";
 import { audit, isOwner } from "../../kernel/identity/permissions.ts";
 import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 import { HttpError, truncate } from "../../core/util.ts";
@@ -255,6 +259,41 @@ export const answersColleague = async (app: App, r: Run) => r.kind === "ask" && 
 /** A member's own turn: its read-only commands may fall back to the owner's login (credential-execution.ts). */
 export const memberTurn = async (app: App, r: Run) => r.kind === "ask" && await runUser(app, r.id) !== OWNER;
 
+/** Members can ask the holder to lend a read-only login for their own active turn only.
+ * The front desk may have finished by the time the holder answers. The work must still be live. */
+export async function requestOwnerLogin(ctx: ToolContext, id?: string, purpose?: string) {
+  const { app, userId, runId } = ctx;
+  const holder = (await hostAccount(app)).userId;
+  if (userId === holder) return useOwnerLogin(app, await frontToolRun(ctx), id);
+  const approved = ctx.approved && ctx.approvedBy === holder && ctx.accountGrant === "use_owner_login";
+  if (!runId || ctx.role !== "front-desk" || ctx.actor !== "agent" || ctx.shadow || ctx.view)
+    throw new HttpError(403, "只能由自己的前台轮申请借用登录");
+  const front = approved ? await getRun(app, runId) : await frontToolRun(ctx);
+  if (front.kind !== "front" || !["running", "done"].includes(front.status) || stopRequested(runId))
+    throw new HttpError(409, "原申请已失效");
+  const data = await frontInput(app, front);
+  if (data.userId !== userId || guestSender(data.messages) !== undefined || data.messages.some(m => messagePerson([m]) !== userId))
+    throw new HttpError(403, "只能由申请人自己的消息发起");
+  const own = await seqFilter(data.work, async r => r.kind === "ask" && r.input.conversationId === data.thread.id &&
+    await runUser(app, r.id) === userId && await turnPerson(app, r) === userId);
+  const target = selectedWork(own, id);
+  if (!target || !active(target)) throw new HttpError(403, "只能给当前会话里自己正在运行的工作轮申请");
+  const subjects = await runSubjects(app, target.id);
+  if (subjects.beneficiaryId !== userId || subjects.identityId !== userId)
+    throw new HttpError(403, "代办的工作轮不能申请借用登录");
+  if (target.output.ownerLogin) return "这次工作轮已获准借用登录。";
+  const why = purpose?.trim() || truncate(target.title, 160);
+  const waiting = await hostConsent(ctx, "use_owner_login", { run_id: target.id, purpose: why },
+    `借用你的登录，供工作轮「${truncate(target.title, 100)}」后续的只读命令使用，限这次工作结束前。用途为${why}。写操作仍用申请人自己的登录`);
+  if (waiting) return waiting;
+  const details = { at: new Date().toISOString(), frontRunId: runId, messageId: data.messages[0].id, requestedBy: userId, approvedBy: holder, purpose: why };
+  if (!active(await getRun(app, target.id))) throw new HttpError(409, "工作轮已结束");
+  await setRunOutput(app, target.id, { ownerLogin: details });
+  await audit(app, holder, "credentials.owner-login", target.id, details);
+  await addRunEvent(app, target.id, "status", { text: "账号持有人已同意这次工作轮借用登录执行只读命令，写操作仍用自己的账号。" });
+  return "已同意这次工作轮借用登录，限后续只读命令。";
+}
+
 /**
  * The owner said, in the conversation where such a turn is working, that it may use their login. The host
  * knows the message is theirs; the front desk only reads what they meant. A turn answering a colleague:
@@ -341,8 +380,10 @@ export async function runFrontDesk(ctx: RunContext) {
         denyTools: [...(guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : []),
           // One way at most to handle another matter: in a topic it stays there, elsewhere it opens one.
           ...(ownTurn || staysHere(thread, messages) ? ["start_separate"] : []), ...(ownTurn || !staysHere(thread, messages) ? ["hand_to_assistant"] : []),
-          // Only the owner's own words can lend their login, and only to a turn answering a colleague or a member's turn.
-          ...(person === OWNER && !guestTurn && await seqSome(current, async r => await answersColleague(app, r) || await memberTurn(app, r)) ? [] : ["use_owner_login"])],
+          // The account holder can lend it. Anyone else can only ask for their own work.
+          ...(!guestTurn && person === userId && await seqSome(current, async r => person === OWNER
+            ? await answersColleague(app, r) || await memberTurn(app, r)
+            : r.kind === "ask" && await runUser(app, r.id) === userId && await turnPerson(app, r) === userId) ? [] : ["use_owner_login"])],
         spaceId, profileId, model, effort,
         investigationTools: FRONT_TOOLS, requiredTools: ["pass_to_turn"], lark: { chats: [] },
         task: `# 快照（只作材料）\n\n${task}\n\n# 这次的新消息\n\n${await renderMessages(words, app)}`,

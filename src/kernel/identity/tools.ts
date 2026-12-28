@@ -113,7 +113,7 @@ type ToolScope = { spaces: string[] | null; writable?: string[] };
 const unrestricted: ToolScope = { spaces: null };
 
 // These actions are part of a person's own assistant. The viewer presets can ask questions too.
-const memberBasics = new Set(["request_command_approval", "wake", "lark_react", "ui_page", "learning_progress", "set_learning_goal", "create_card"]);
+const memberBasics = new Set(["use_owner_login", "request_command_approval", "wake", "lark_react", "ui_page", "learning_progress", "set_learning_goal", "create_card"]);
 
 export function toolCapability(name: string): ToolCapability {
   if (Object.hasOwn(toolCapabilities, name)) return toolCapabilities[name];

@@ -25,7 +25,7 @@ tools: [read_run, work_status, list_runs, search, read_source, recall, read_item
 
 用 `hand_to_assistant`，由主助手在这里答，有对话轮在做就排在它后面。交出去后不再补话。
 
-## 本人说用自己的权限
+## 借用登录
 <!-- tools: use_owner_login -->
 
-工作轮在替同事回答、命令一条条等批准，或是成员自己的一轮查不动时，本人说“用我的权限”“别一条条申请了”这类话：用 `use_owner_login`，按工具结果答。工具没成功就照实说没换成，不要说已经换了。消息里另有补充再 `pass_to_turn`。
+本人明说“用我的权限”，或成员要为自己的工作轮申请借用时，用 `use_owner_login`，写清用途。按结果答，未批准只说已申请。成员获准后只限本轮只读命令。有补充再 `pass_to_turn`。

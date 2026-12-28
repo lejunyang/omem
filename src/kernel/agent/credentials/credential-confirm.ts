@@ -7,7 +7,9 @@ import { HttpError, now, untilAbort } from "../../../core/util.ts";
 import { cancelAsk, conversationOfRun, createAsk, getAsk, registerAskHandler } from "../../asks/asks.ts";
 import { answerOf, signalDecision } from "../commands/command-gate.ts";
 import { rootRun } from "../../../loops/chat/progress-runs.ts";
-import { addRunEvent } from "../run/runs.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
+import { actingAs, runSubjects, runUser } from "../../identity/run-subjects.ts";
+import { addRunEvent, getRun } from "../run/runs.ts";
 import { findThread } from "../session/threads.ts";
 import { availableLogin, canStartLogin, startCredentialLogin } from "./credentials.ts";
 import { waitUntilCredentialReady } from "./credential-wait.ts";
@@ -176,4 +178,18 @@ export async function confirmCredential(app: App, runId: string, requester: stri
       return !combined.aborted && await eligible();
     } finally { clearTimeout(timer); }
   } finally { for (const key of contacts) pending.delete(key); }
+}
+
+// An explicit instruction from the owner applies only to this run.
+export async function ownerSaid(app: App, runId: string, requester: string) {
+  const run = await getRun(app, runId);
+  const grant = run.output.ownerLogin as { requestedBy?: string; approvedBy?: string } | undefined;
+  if (!grant) return false;
+  const holder = (await hostAccount(app)).userId;
+  if (requester === holder) return false;
+  if (!grant.requestedBy) return true;
+  const subjects = await runSubjects(app, runId);
+  return subjects.beneficiaryId === requester && subjects.identityId === requester &&
+    run.status === "running" && grant.requestedBy === requester && grant.approvedBy === holder &&
+    await runUser(app, runId) === requester && !actingAs(runId);
 }

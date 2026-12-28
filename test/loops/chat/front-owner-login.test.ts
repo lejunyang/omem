@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { listAsks } from "../../../src/kernel/asks/asks.ts";
+import { ownerSaid } from "../../../src/kernel/agent/credentials/credential-execution.ts";
+import { callTool } from "../../../src/agents/tools.ts";
+import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { commandGate } from "../../../src/kernel/agent/commands/command-gate.ts";
 import { registerCredential } from "../../../src/kernel/agent/credentials/credentials.ts";
 import type { CredentialCommand } from "../../../src/kernel/agent/credentials/credential-registry.ts";
@@ -51,7 +53,6 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
     judge.mockReturnValue({ action: "approve", approver: "caller", reason: "写入" });
     const held = commandGate(app, ctx, { command: name, args: ["update", "a"], cwd: app.home });
     await vi.waitFor(async () => expect(await pending()).toHaveLength(1), { timeout: 5000 });
-    const { answerAsk } = await import("../../../src/kernel/asks/asks.ts");
     await answerAsk(app, (await pending())[0]!.id, { by: "owner", approved: false });
     expect((await held).decision).toBe("deny");
     // The owner's own turn has nothing to lend.
@@ -86,5 +87,37 @@ it("成员的一轮进行中本人插话：先到前台（不干等那一轮结�
     const memberFront = await createRun(app, { kind: "front", title: "前台", userId: "member", input: { conversationId: thread.id, messageIds: [theirs], workingRunId: working.id } });
     await dbRun(app.db, "update runs set status='running' where id=?", memberFront.id);
     expect(await useOwnerLogin(app, await getRun(app, memberFront.id))).toContain("不是主人发的");
+  } finally { app.db.close(); }
+});
+
+it("成员只能替当前会话自己的工作轮申请，持有人答复时再检查工作轮", async () => {
+  const app = await testApp();
+  try {
+    app.config.approvals.waitSeconds = 0;
+    const userId = "member", spaceId = "personal-member";
+    await createUser(app, { id: userId, name: "小林" });
+    const thread = await createThread(app, { userId, spaceId, channel: "web" });
+    const message = await addMessage(app, thread.id, "user", "这次可以借账号查一下吗", null, { userId });
+    const input = { conversationId: thread.id, messageIds: [message], userId };
+    const working = await createRun(app, { kind: "ask", title: "查报销进度", userId, spaceId, lane: thread.id, input });
+    const front = await createRun(app, { kind: "front", title: "申请", userId, spaceId, input: { ...input, workingRunId: working.id } });
+    await dbRun(app.db, "update runs set status='running' where id in (?,?)", working.id, front.id);
+    const ctx = { app, actor: "agent" as const, runId: front.id, role: "front-desk", userId, spaceId, spaces: [spaceId], tools: null };
+    const request = (id: string) => callTool(ctx, "use_owner_login", { run_id: id, purpose: "只查报销进度" });
+    expect((await request(front.id)).isError).toBe(true);
+    const pending = await request(working.id);
+    expect(pending.isError, pending.text).toBe(false);
+    const [ask] = await listAsks(app, { status: "pending" });
+    expect(ask.userId).toBe("owner");
+    expect(ask.question).toContain("只查报销进度");
+    expect((await getRun(app, working.id)).output.ownerLogin).toBeUndefined();
+    await expect(answerAsk(app, ask.id, { by: userId, approved: true })).rejects.toThrow();
+    await dbRun(app.db, "update runs set status='done' where id=?", front.id);
+    await answerAsk(app, ask.id, { by: "owner", approved: true });
+    expect((await getRun(app, working.id)).output.ownerLogin).toMatchObject({ requestedBy: userId, approvedBy: "owner" });
+    expect(await ownerSaid(app, working.id, userId)).toBe(true);
+    expect(await ownerSaid(app, working.id, "someone-else")).toBe(false);
+    await dbRun(app.db, "update runs set status='done' where id=?", working.id);
+    expect(await ownerSaid(app, working.id, userId)).toBe(false);
   } finally { app.db.close(); }
 });

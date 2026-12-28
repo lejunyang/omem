@@ -94,12 +94,13 @@ export function registerChatTurnTools() {
   });
 
   def({
-    name: "use_owner_login", write: true,
-    description: "本人在这条消息里要这一轮用自己的权限或登录（工作轮在替同事回答，或是成员自己的一轮）：替同事回答的，放行之后的命令并批准等着的卡片；成员的，之后的只读命令直接用本人的登录。只在本人明说时用；多个工作轮时填快照的 run_id。",
-    schema: z.object({ run_id: z.string().optional() }),
+    name: "use_owner_login", write: true, readsOwnerData: true,
+    available: (_app, _userId, turn) => turn?.role === "front-desk",
+    description: "成员明确要求借用登录时，为当前会话里自己的工作轮申请。写明用途，账号持有人同意后只读命令才可借用。持有人本人明确说要给成员或同事用自己的登录时可直接放行。多个工作轮填快照的 run_id。",
+    schema: z.object({ run_id: z.string().optional(), purpose: z.string().trim().min(1).max(200).optional() }),
     handler: async (ctx, a) => {
-      const { frontToolRun, useOwnerLogin } = await import("../front-desk.ts");
-      return useOwnerLogin(ctx.app, await frontToolRun(ctx), a.run_id);
+      const { requestOwnerLogin } = await import("../front-desk.ts");
+      return requestOwnerLogin(ctx, a.run_id, a.purpose);
     },
   });
 

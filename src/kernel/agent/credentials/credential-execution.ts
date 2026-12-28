@@ -5,7 +5,8 @@ import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { commandGate, commandLine, type Decision } from "../commands/command-gate.ts";
 import { actingAs } from "../../identity/run-subjects.ts";
-import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
+import { confirmCredential, confirmOwnerWrite, ownerSaid } from "./credential-confirm.ts";
+export { ownerSaid };
 import { commandStreamTail } from "./command-error.ts";
 import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
@@ -41,8 +42,6 @@ export function ownerFallback(app: App, ctx: ToolContext, said = false) {
     (ctx.commandHomeUser === requester || ctx.commandHomeUser === OWNER);
 }
 
-// An explicit instruction from the owner applies only to this run.
-export const ownerSaid = async (app: App, runId: string, requester: string) => requester !== OWNER && !!(await getRun(app, runId)).output.ownerLogin;
 
 const SHARED_READ = "按本人已开放的只读兜底尝试查询，读取权限由目标服务判断";
 const REASON_TEXT = { none: "没有可用的", unauthenticated: "没登录", expired: "登录过期了", denied: "没有这个资源的权限" } as const;
