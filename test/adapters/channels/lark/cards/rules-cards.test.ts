@@ -91,6 +91,7 @@ it.each(["save", "drop"])("飞书实例已登记时探针仍发原卡，%s 只�
     await proposeProbe(app, { runId: null }, proposal);
     const [inter] = await all<{ id: string; purpose: string; payload: string; allowed: string; message_id: string }>(app.db, "select id,purpose,payload,allowed,message_id from card_interactions");
     expect(inter.purpose).toBe("probe-proposal"); expect(JSON.parse(inter.allowed)).toEqual(["ou_owner"]);
+    expect(JSON.parse(inter.payload)).toMatchObject({ holder: "ou_owner" });
     expect(sent[0].data.receive_id).toBe("ou_owner");
     await createUser(app, { id: "reader", name: "小王" }); await linkIdentity(app, "reader", "lark", "ou_reader", { kind: "alias" });
     const denied = await handleCardAction(app, { operator: { open_id: "ou_reader" }, context: { open_message_id: inter.message_id }, action: { value: { action: act } } }, async id => id === "ou_owner" ? "本人" : "小王");

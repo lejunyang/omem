@@ -82,6 +82,23 @@ it.each<Kind>(["rule-script", "probe-proposal"])("%s 外部审批人只让原来
   expect((await click(card, act, "ou_external")).toast.content).toBe("已经处理过了");
 });
 
+it("新预查卡绑定发卡时和当前持有人，成员草稿不能沿用外部审批人", async () => {
+  const stamped = await oldCard("probe-proposal", ["ou_owner"], { proposal, holder: "ou_owner" });
+  const member = await oldCard("probe-proposal", ["ou_external"], { proposal: { ...proposal, proposedBy: "reader" } });
+  const ambiguous = await oldCard("probe-proposal", ["ou_external", "ou_owner"]);
+  await start();
+  for (const card of [member, ambiguous]) {
+    expect((await click(card, "drop", "ou_external")).toast.type).toBe("error");
+    expect((await getInteraction(app, card.id))?.status).toBe("open");
+  }
+  expect((await click(stamped, "other")).toast.type).toBe("error");
+  testLarkConfig(app).ownerOpenId = "ou_next";
+  expect((await click(stamped, "save")).toast.type).toBe("error");
+  expect((await click(stamped, "save", "ou_next")).toast.type).toBe("error");
+  expect((await getInteraction(app, stamped.id))?.status).toBe("open");
+  expect(await getProbe(app, proposal.name)).toBeFalsy();
+});
+
 async function oldFirstLook(allowed = ["ou_owner"]) {
   const look = await createRun(app, { userId: "owner", kind: "first-look", title: "项目 A", input: {
     source: "rule", userId: "owner", brief: "核对导出", probes: [], to: "ephemeral", direct: true,

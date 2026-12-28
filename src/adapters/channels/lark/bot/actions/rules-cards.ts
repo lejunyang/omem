@@ -32,14 +32,19 @@ export async function handleFirstLook(context: CardActionContext) {
   const direction = form && typeof form.direction === "string" ? form.direction : "";
   const mention = inter.purpose === "ask" || inter.payload.source === "mention";
   const act = mention || (form && inter.purpose === "first-look") ? "continue" : String((value as { action?: string } | undefined)?.action ?? "");
-  if (inter.purpose !== "probe-proposal") {
-    if (act === "continue" && !inter.allowed.length) return { toast: { type: "error", content: "无法确认卡片的主人" } };
-    if (!(await run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", new Date().toISOString(), operator, inter.id)).changes) return { toast: { type: "info", content: "已经处理过了" } };
-    inter = (await getInteraction(app, inter.id))!;
-  } else {
-    if (!operator || operator !== larkOwnerOpenId(app, "main")) return { toast: { type: "error", content: "只有当前本机账号持有人可以处理" } };
-    await closeInteraction(app, inter.id, operator);
-  }
+  if (inter.purpose === "probe-proposal") {
+    // Legacy cards named one approver. A member proposal always requires the current account holder.
+    const { proposal, holder } = inter.payload;
+    const stamped = Object.hasOwn(inter.payload, "holder");
+    const member = proposal && typeof proposal === "object" && Object.hasOwn(proposal, "proposedBy");
+    if (!operator || inter.allowed.length !== 1 || inter.allowed[0] !== operator ||
+        (stamped && holder !== operator) || ((stamped || member) && operator !== larkOwnerOpenId(app, "main")))
+      return { toast: { type: "error", content: "只有当前本机账号持有人可以处理" } };
+    if (act !== "save" && act !== "drop") return { toast: { type: "error", content: "请选择保存或不要" } };
+  } else if (act === "continue" && !inter.allowed.length) return { toast: { type: "error", content: "无法确认卡片的主人" } };
+  if (!(await run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", new Date().toISOString(), operator, inter.id)).changes)
+    return { toast: { type: "info", content: "已经处理过了" } };
+  inter = (await getInteraction(app, inter.id))!;
   try {
     if (inter.purpose === "probe-proposal") {
       const decision = await decideProposal(app, inter.payload as never, act, opName);

@@ -88,7 +88,7 @@ registerProbeProposalChannel("lark", {
     const card = buildCard(proposalCard(proposal) as never);
     const sent = await sendLark(dm ? { chatId: dm, bot: "main", runId: from.runId, purpose: "card" } : { userId: owner!, bot: "main", runId: from.runId, purpose: "card" }, { card });
     await recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: from.conversationId ?? null, runId: from.runId,
-      purpose: "probe-proposal", allowed: [owner], payload: { proposal, at: new Date().toISOString() }, bot: "main" });
+      purpose: "probe-proposal", allowed: [owner], payload: { proposal, holder: owner, at: new Date().toISOString() }, bot: "main" });
     return { inGroup: false };
   },
 });
