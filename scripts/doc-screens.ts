@@ -2830,7 +2830,18 @@ async function seedScenarioB() {
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
+const environmentDemo = {
+  status: "ready", at: new Date().toISOString(), space: "shop", command: "workkit install", origin: "agent", evidence: ["AGENTS.md", "package.json"],
+  tools: [{ need: { name: "node" }, version: "22.18.0", source: "osdk" }, { need: { name: "workkit" }, version: "2.4.0", source: "npm" }],
+};
 if (serveOnly) {
+  const example = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "核对商城的安装和检查命令", input: { taskMode: true, repos: ["shop"], checkCommand: "git diff --check", task: "重新检查当前提交" } });
+  const path = join(app.runsDir, example.id, "work", "shop");
+  sh(repo, "worktree", "add", "-q", "-b", `omem/${example.id}`, path, base);
+  await setRunOutput(app, example.id, { environments: [environmentDemo], repos: [{ space: "shop", check: null }],
+    worktrees: [{ space: "shop", path, branch: `omem/${example.id}`, commits: true, base, start: base, targetBranch: "main" }] });
+  await run(app.db, "update runs set status='done',finished_at=? where id=?", new Date().toISOString(), example.id);
+  console.log(`编码环境演示：${url}/#/code/${example.id}`);
   console.log(`等待补审：${url}/#/code/${await seedPendingReview()}`);
   const fl = await fastLane();
   await seedFindings();
@@ -3248,6 +3259,29 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     });
     await p.locator(".list-col .pick").filter({ hasText: "退款记录页" }).first().click();
     await p.locator("main.detail [aria-busy='true']").waitFor();
+  } },
+  { name: "coding-environment", path: `/code/${r.id}`, before: async page => {
+    await page.route("**/api/coding/runs/*/environment", route => route.fulfill({ json: {
+      runId: r.id, environments: [environmentDemo], checkable: ["shop"], canCheck: true,
+      check: { id: "demo", status: "done", passed: true, results: [{ space: "shop", head: "8a2591bc", passed: true }] },
+    } }));
+  }, prepare: async page => {
+    await page.getByText("工具版本与安装依据", { exact: true }).click();
+    await page.locator(".environment").evaluate(el => el.scrollIntoView({ block: "center" }));
+  } },
+  { name: "coding-environment-settings", path: "/settings?tab=advance&section=environment", before: async page => {
+    await page.route("**/api/coding/environment", route => route.fulfill({ json: {
+      osdk: true, cached: 3, providers: [], waiting: [{ id: r.id, space: "商城", person: "小林", title: "订单金额拆分",
+        message: "已请主人确认是否用 osdk 安装 go@1.24。", ask: "demo", since: new Date(Date.now() - 180000).toISOString() }],
+      tools: [{ name: "go", source: "osdk", version: "1.23.8", spec: "go@1.23.8", available: true },
+        { name: "node", source: "osdk", version: "22.18.0", spec: "node@22.18.0", available: true },
+        { name: "node", source: "osdk", version: "20.19.4", spec: "node@20.19.4", available: true },
+        { name: "workkit", source: "npm", version: "2.4.0", spec: "npm:@example/workkit@2.4.0", available: true }],
+      decisions: [{ id: "demo", person: "小周", space: "商城", label: "安装 @example/workkit@2.4.0，执行 workkit install", scope: "repository", at: new Date(Date.now() - 7200000).toISOString() }],
+    } }));
+  }, prepare: async page => {
+    await page.getByText("订单金额拆分", { exact: true }).waitFor();
+    await page.locator(".page-head p.mono").evaluate(el => { el.textContent = "数据目录：~/.omem"; });
   } },
   { name: "review-overview", path: `/code/${r.id}` },
   { name: "review-checks", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: "评审" }).click(); await p.locator(".chead").nth(1).click(); await p.waitForTimeout(300); } },

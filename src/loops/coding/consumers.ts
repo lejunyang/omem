@@ -8,7 +8,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["coding-environment"],
     runs: ["code", "review", "coding-check"],
     reads: [{ kind: "asks", required: false }], writes: [{ kind: "asks", required: false }],
-    files: ["environment/discovery.ts", "environment/approvals.ts", "tools/environment.ts"],
+    files: ["environment/discovery.ts", "environment/approvals.ts", "environment/overview.ts", "tools/environment.ts"],
   },
   // coder.md / checks/pre-check.ts + code.ts：预查与编码共用 code 运行；交需求测试、待决和任务结果。
   {

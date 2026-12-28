@@ -13,7 +13,7 @@ import { authorize } from "./approvals.ts";
 import type { Work } from "./discovery.ts";
 import { environmentIssue, EnvironmentBlocked } from "./issues.ts";
 import type { Plan } from "./project.ts";
-import { lockId, matchesVersion, needSchema, programOf, specOf, type Need, type SdkName } from "./recipe.ts";
+import { lockId, matchesVersion, needSchema, programOf, specOf, sdkNames, numericVersion, type Need, type SdkName } from "./recipe.ts";
 
 export type Managed = { need: Need; root: string; bin: string; version: string };
 const exec = promisify(execFile);
@@ -109,6 +109,32 @@ export async function inventory(app: App) {
 export async function recordInstallation(app: App, entry: Managed) {
   const data: Inventory = { tool: entry.need, version: entry.version, at: now(), source: entry.need.kind === "sdk" ? "osdk" : entry.need.kind === "plugin" ? "plugin" : "npm" };
   await setKv(app.db, "coding.tools." + lockId(entry.need), JSON.stringify(data));
+}
+
+/** Show installed SDK releases without disclosing unrelated software or paths from the host. */
+export async function poolInventory(app: App) {
+  type Row = { name: string; version: string; source: Inventory["source"]; available: boolean; spec: string; used?: string };
+  const rows = new Map<string, Row>();
+  let osdk = true;
+  try {
+    const output = await neutral(dir => invoke("osdk", ["list"], dir, 8000));
+    let name: string | undefined;
+    for (const line of output.stdout.split(/\r?\n/)) {
+      if (line.endsWith(":")) name = sdkNames.find(n => line === n + ":");
+      else if (name && numericVersion.test(line.trim())) {
+        const version = line.trim(), spec = `${name}@${version}`;
+        rows.set(spec, { name, version, source: "osdk", available: true, spec });
+      }
+    }
+  } catch { osdk = false; }
+  for (const item of await inventory(app)) {
+    const need = needSchema.safeParse(item.tool);
+    if (!need.success) continue;
+    const spec = item.source === "osdk" ? `${need.data.name}@${item.version}` : specOf(need.data);
+    const available = item.source === "osdk" ? rows.has(spec) : !!await locate(app, need.data);
+    rows.set(spec, { name: need.data.name, version: item.version, spec, source: item.source, used: item.at, available });
+  }
+  return { osdk, tools: [...rows.values()].sort((a, b) => a.name.localeCompare(b.name) || b.version.localeCompare(a.version, "en", { numeric: true })) };
 }
 
 /** Concurrent jobs may wait for the same bytes. Each still needs its own valid permission. */

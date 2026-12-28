@@ -3,6 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, type Run } from "../../../kernel/agent/run/runs.ts";
+import { checkCommandOf } from "../checks/code-check-state.ts";
 import { activeRecheck } from "../checks/recheck-guard.ts";
 import { queueRecheck } from "../checks/recheck.ts";
 import { environmentTarget } from "./access.ts";
@@ -29,10 +30,14 @@ export async function environmentAction(app: App, actor: string, id: string, req
     const recent = await one<{ id: string; status: string }>(app.db,
       "select id,status from runs where parent_id=? and kind='coding-check' order by created_at desc limit 1", first.id);
     const check = recent ? await getRun(app, recent.id) : null;
-    return { runId: latest.id, environments: latest.output.environments ?? [], wait: wait ?? null, waitingRun: wait ? current.id : null,
+    const checkable: string[] = [];
+    if (first.input.taskMode && !first.input.branches && latest.status === "done" && !active && current.id === latest.id && Array.isArray(latest.output.repos)) {
+      for (const { space } of latest.output.repos) if (typeof space === "string" && (await checkCommandOf(app, latest, space))?.trim()) checkable.push(space);
+    }
+    return { runId: latest.id, checkable, environments: latest.output.environments ?? [], wait: wait ?? null, waitingRun: wait ? current.id : null,
       active: active ?? null, check: check && check.input.codeRunId === latest.id ?
         { ...recent, passed: check.output.passed, results: check.output.results, error: check.error } : null,
-      canCheck: !!first.input.taskMode && !first.input.branches && latest.status === "done" && !active && current === latest && Array.isArray(latest.output.repos),
+      canCheck: checkable.length > 0,
     };
   }
   if (req.action === "resume" || req.action === "repair" && wait) {

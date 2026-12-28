@@ -62,7 +62,7 @@ async function validate(app: App, r: Request) {
     throw new HttpError(409, "交办或项目安装要求已变化，请重新核对。");
 }
 
-const label = ({ tool, setup }: Intent) => [
+export const installLabel = ({ tool, setup }: Intent) => [
   tool.kind === "plugin" ? `通过已信任的插件安装 ${specOf(tool)}` : tool.kind === "sdk" ? `用 osdk 安装 ${specOf(tool)}` : tool.kind === "npm" ? `安装 npm 包 ${specOf(tool).slice(4)}，提供命令 ${tool.name}` : `使用预装命令 ${tool.name}`,
   ...(setup ? [`在交办工作区执行 ${commandOf(setup)}`] : []),
 ].join("，");
@@ -77,7 +77,7 @@ export async function authorize(work: Work, project: string, tool: Need, setup?:
   await validate(app, r);
   const answer = await decision(app, r);
   if (answer?.scope === "deny") throw new EnvironmentBlocked(r.space, phase,
-    { reason: "install", tool: tool.name, message: `主人没有允许${label(wanted)}。可自行准备，或在环境设置中撤回决定后重试。` });
+    { reason: "install", tool: tool.name, message: `主人没有允许${installLabel(wanted)}。可自行准备，或在环境设置中撤回决定后重试。` });
   if (answer) return answer;
   const { userId } = await hostAccount(app);
   const ask = await withinTx(app.db, async () => {
@@ -90,7 +90,7 @@ export async function authorize(work: Work, project: string, tool: Need, setup?:
       userId, runId: null, conversationId: null, allowText: false,
       question: [
         `**交办需要工具 · ${r.space}**`,
-        `申请人 ${r.person}，运行 ${r.job}。${label(wanted)}。`,
+        `申请人 ${r.person}，运行 ${r.job}。${installLabel(wanted)}。`,
         tool.kind === "npm" ? "从本机配置的包源装入独立目录，不执行安装脚本。允许后，项目脚本会在这次交办的执行环境里运行。" :
           "仅用于交办。不改默认版本，不申请系统权限。",
         "记住决定时只认同一工具、来源、版本要求和安装动作。可在编码环境设置中撤回。",
@@ -103,7 +103,7 @@ export async function authorize(work: Work, project: string, tool: Need, setup?:
     return created;
   });
   throw new EnvironmentBlocked(r.space, phase, { reason: "approval", approval: ask.id, tool: tool.name,
-    ...(tool.kind !== "provided" && { version: tool.version }), message: `已请主人确认是否${label(wanted)}。` });
+    ...(tool.kind !== "provided" && { version: tool.version }), message: `已请主人确认是否${installLabel(wanted)}。` });
 }
 
 async function guard(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
@@ -127,7 +127,7 @@ registerAskHandler(handler, async (app, ask, context) => {
   const grant: Decision = { ...r, scope, ask: ask.id, by: ask.userId, at: now() };
   await setKv(app.db, decisionKey(r, scope), JSON.stringify(grant));
   await audit(app, ask.userId, "code.install.decide", r.job, { space: r.space, ask: ask.id, scope, intent: r.intent });
-  const text = scope === "deny" ? "主人拒绝了安装申请。" : `已批准${label(r.intent)}。`;
+  const text = scope === "deny" ? "主人拒绝了安装申请。" : `已批准${installLabel(r.intent)}。`;
   await addRunEvent(app, r.job, "status", { phase: "environment", text });
   return text;
 });

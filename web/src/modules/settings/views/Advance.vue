@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { toast } from "../../../store";
+import { computed } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { state, toast } from "../../../store";
+import EnvironmentSettings from "../../coding/components/EnvironmentSettings.vue";
 import { useSettings } from "../lib/ctx";
 import ModuleSlot from "../../ModuleSlot.vue";
 import FlowSettings from "../../flows/components/FlowSettings.vue";
@@ -17,6 +20,12 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
  * their chats and gates, commits made by hand, design first, where studies run) and when items close themselves.
  */
 const { config, load, saveConfig } = useSettings();
+const route = useRoute(), router = useRouter();
+const environment = computed(() => moduleOn("coding") && (!state.me || state.me.role === "owner"));
+const selected = computed(() => environment.value && route.query.section === "environment" ? "environment" : "rules");
+function switchSection(section: string) {
+  void router.replace({ query: { ...route.query, card: undefined, tab: "advance", section: section === "environment" ? section : undefined } });
+}
 
 async function saveAutoAdvance(key: "turns" | "codeRounds", raw: string) {
   const [min, max, fallback] = key === "turns" ? [0, 50, 6] : [1, 20, 3];
@@ -104,6 +113,9 @@ async function saveTeamNum(key: "stallDays" | "repeatDays" | "perPersonDay", raw
 <template>
   <Skeleton v-if="!config" :rows="6" />
   <div v-else class="stack">
+    <div v-if="environment"><UiSegmented aria-label="推进工作设置" :model-value="selected" :options="[{ value: 'rules', label: '推进规则' }, { value: 'environment', label: '编码环境' }]" @change="switchSection" /></div>
+    <EnvironmentSettings v-if="selected === 'environment'" />
+    <template v-else>
     <SetCard id="set-auto-advance" title="自动推进" :keys="['agents.autoAdvance', 'flows', 'asks']">
       <template #help>没等你回复时，助理最多替你往下推几步。到上限后它会汇报进展、问你是否继续；你回一句“继续”，计数重新开始。</template>
       <SetRow :keys="['agents.autoAdvance']" label="多 Agent 工作最多自动交办几次" hint="从你上次说话算起，0–50；0 表示每轮都先问你">
@@ -197,6 +209,7 @@ async function saveTeamNum(key: "stallDays" | "repeatDays" | "perPersonDay", raw
     </SetCard>
 
     <ItemSyncSettings v-if="featureOn('items') && hasPerm('connector.use')" />
+    </template>
   </div>
 </template>
 

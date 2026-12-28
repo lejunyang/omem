@@ -30,6 +30,7 @@ it("逐条保留旧权限，操作随模块开关，历史和普通运行的权�
   // 除经验、分支索引、拆分需求、评审设置和创建分享外，操作都要交办编码，按涉及的仓库判断：
   // 一次运行的看它的仓库，仓库空间的看这个空间，要看请求内容的由处理函数核对，在宿主机上选目录的只认全局权限。
   const exceptions: Record<string, unknown> = {
+    "GET /api/coding/environment": "owner", "DELETE /api/coding/environment/decisions/:id": "owner",
     "POST /api/items/:id/split-requirements": { cap: "items.edit", at: "item:p.id" },
     "POST /api/runs/:id/share-review": { run: "read" },
     "POST /api/spaces/:id/lessons": "owner", "PUT /api/spaces/:id/lessons/:lesson": "owner", "DELETE /api/spaces/:id/lessons/:lesson": "owner",
@@ -41,7 +42,7 @@ it("逐条保留旧权限，操作随模块开关，历史和普通运行的权�
     "GET /api/code-runs/at": { code: "any" }, "POST /api/delegate": { code: "any" }, "POST /api/review-branch": { code: "any" },
   };
   const keys = Object.keys(codingRouteRules);
-  expect(keys).toHaveLength(47);
+  expect(keys).toHaveLength(49);
   expect(keys).toEqual(expect.arrayContaining(Object.keys(exceptions)));
   const check = () => {
     for (const key of keys) expect(ROUTE_RULES[key], key).toEqual(exceptions[key] ?? { code: "run" });

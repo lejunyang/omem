@@ -152,7 +152,7 @@ describe("内置模块的开关", () => {
     expect(unknownGroups(["group:uidesign", "group:no-such-group"])).toEqual(["group:no-such-group"]);
     expect(CORE_TOOLS.has("uidesign_brief")).toBe(false);
     expect(ROLE_TOOLS.filter((t) => t.startsWith("uidesign_"))).toEqual([]);
-    expect(CODE_STARTERS).toEqual(["delegate_code", "review_branch", "continue_code_run", "settle_code_task"]);
+    expect(CODE_STARTERS).toEqual(["delegate_code", "review_branch", "continue_code_run", "settle_code_task", "code_environment"]);
     expect([...await contextToolNames(ctx)].filter((n) => /^(uidesign_|figma_canvas_)/.test(n))).toEqual([]);
     expect((await callTool(ctx, "uidesign_spec", {})).isError).toBe(true);
     expect((await callTool(ctx, "list_spaces", {})).isError).toBe(false);

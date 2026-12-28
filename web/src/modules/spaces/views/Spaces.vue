@@ -404,8 +404,8 @@ onMounted(() => {
             <template v-if="moduleOn('coding')">
               <label class="field"><span>检查命令（每轮编码后运行，结果交给评审）</span><input v-model="editing.settings.checkCommand" class="input mono" placeholder="npm test" /><span class="hint">可以用环境变量 OMEM_BASE（这次改动的起点提交），如 <code>git diff --name-only $OMEM_BASE</code> 只测改到的部分。</span></label>
               <label class="field">
-                <span>准备命令（新工作区或锁文件变了时，编码前运行）</span>
-                <input v-model="editing.settings.setupCommand" class="input mono" placeholder="不填按锁文件自动选（pnpm / yarn / npm / bun）；填 none 不准备" />
+                <span>准备命令（优先使用这里指定的命令）</span>
+                <input v-model="editing.settings.setupCommand" class="input mono" placeholder="留空按项目规范，填 none 跳过" />
               </label>
               <label v-if="editing.kind === 'repo'" class="field">
                 <span>预览命令（一行一个“名字: 命令”，只有一条可以不写名字；一条命令起几个服务时写“名字@主端口: 命令”）</span>

@@ -9,6 +9,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import AskAboutRun from "../../runs/components/AskAboutRun.vue";
 import ChangeView from "./ChangeView.vue";
 import CodeDiffList from "./CodeDiffList.vue";
+import CodeEnvironment from "./CodeEnvironment.vue";
 import CodeCiLine from "./CodeCiLine.vue";
 import CodeLanding, { type ApplyTarget } from "./CodeLanding.vue";
 import CodeSteer from "./CodeSteer.vue";
@@ -171,7 +172,9 @@ const ACTION: Record<WorkAction, { label: string; cls: string; title?: string }>
  * An older server sends no `can`: everything shows as before.
  */
 const canOperate = computed(() => detail.value?.can?.operate ?? true);
-const canEdit = computed(() => detail.value?.can?.edit ?? true);
+const rechecking = ref(false);
+const canManageEnvironment = computed(() => !!(detail.value?.can?.edit ?? true) || !state.me || state.me.role === "owner");
+const canEdit = computed(() => !rechecking.value && (detail.value?.can?.edit ?? true));
 const actions = computed(() => (work.value?.next.actions ?? []).filter((a) => (a !== "stop" || busy.value || latest.value) && (a === "stop" || a === "retry" ? canOperate.value : canEdit.value)));
 const moveMode = ref<"merge" | "rebase">("merge");
 const working = ref(false);
@@ -445,6 +448,8 @@ const ctx = computed(() => detail.value?.context ?? null);
           <CodeCiLine v-if="work.branchWork" :root-id="work.rootId" :rounds="work.roundList.map((r) => r.id)" :editable="canEdit" :multi-repo="multiRepo" :space-name="spaceName" />
         </dd>
       </dl>
+
+      <CodeEnvironment v-if="latest && canManageEnvironment && !out.appliedAt && !out.discardedAt" :run-id="run.id" :busy="busy" :space-name="spaceName" @checking="rechecking = $event" @changed="load" />
 
       <!-- A round coding now: the owner's words for the coding Agent, and the review from now on. -->
       <CodeSteer v-if="canEdit && !branchReview && latest && busy" :run-id="run.id" :coding="typeof out.coderSummary !== 'string'" :notes="out.notes ?? []" :space="run.spaceId ?? undefined" :review="(run.input as { roundReview?: { split?: boolean; rotate?: boolean } }).roundReview" :tasks="work.taskMode" @changed="load" />
