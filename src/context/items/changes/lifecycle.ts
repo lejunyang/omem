@@ -355,7 +355,7 @@ onItemStatus(async (app, before, after, actor) => {
   const closing = isClosed(after.status) && !isClosed(before.status);
   const reopening = isClosed(before.status) && !isClosed(after.status) && after.status !== "candidate";
   if (!closing && !reopening) return;
-  if (closing && after.status === "done" && after.userId === OWNER)
+  if (closing && after.status === "done")
     void import("../../../loops/situations/teaching.ts").then(m => dbAfter(() => m.queueSituationTeaching(app, after))).catch(e => console.warn(`[omem] 持续跟进的学习没有排队：${e.message}`));
   if (after.parentId) {
     if (closing) await childClosed(app, after);

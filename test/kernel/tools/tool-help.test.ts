@@ -25,6 +25,7 @@ describe("omem tools offered to agents", () => {
     expect(expandTools(["group:wiki"])).not.toContain("submit_level_check");
     const names = toolList().map((t) => t.name);
     for (const name of names) expect(toolCapability(name), name).toBeTruthy();
+    expect(names.filter(name => toolCapability(name) === "owner")).toEqual([]);
     expect(toolCapability("unknown_write")).toBe("owner");
     const grouped = TOOL_GROUPS.flatMap((g) => g.tools);
     expect(grouped.length).toBe(new Set(grouped).size);

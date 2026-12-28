@@ -7,7 +7,7 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
   save_situation: "rules.own", start_situation: "situations.start",
-  update_situation: "items.edit", mark_situation: "items.edit", escalate_situation: "items.edit",
+  update_situation: "items.edit", mark_situation: "items.edit", escalate_situation: "items.edit", propose_situation: "items.edit",
   peer_search: "peers.search", peer_read: "peers.pull",
   generate_image: "media.images.generate", plugin_query: "ask.send", plugin_put: "memory.write",
   propose_ai_policy: "settings.ai.edit", propose_probe: "rules.probes.suggest",

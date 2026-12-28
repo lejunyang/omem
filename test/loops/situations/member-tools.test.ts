@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
+import * as memberRunAi from "../../../src/kernel/agent/accounts/member-run-ai.ts";
+import { queueSituationTeaching, situationToday, teachingSteps, teachingTask } from "../../../src/loops/situations/teaching.ts";
 import { run } from "../../../src/core/db.ts";
 import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import * as oneshot from "../../../src/kernel/agent/backends/oneshot.ts";
@@ -141,4 +145,54 @@ it("当前跟进的更新、标记和升级都受实例、群成员身份和预�
   expect((await escalate("help")).isError).toBe(true);
   expect((await update({ summary: "已完成" })).isError).toBe(false);
   expect((await update({ current: "不能再处理" })).isError).toBe(true);
+});
+
+it("本人的三轮互动才算收尾材料，提议、决定和后台额度都跟着这位成员", async () => {
+  const { app, ctx, current, queued } = await setup();
+  vi.spyOn(memberRunAi, "routineUseProblem").mockResolvedValue(null);
+  const item = await upsertItem(app, undefined, { userId, spaceId: home, title: "共同演练" }, "user");
+  const t = await createThread(app, { userId, spaceId: home, channel: "web", settings: { itemId: item.id } });
+  await addLocalMaterials(app, item.id, [{ kind: "conversation", ref: t.id }], userId);
+  const steps = ["核对范围", "查测试记录", "收集结论"];
+  for (const text of [...steps, "借用账号的会话"]) {
+    const r = await createRun(app, { kind: "ask", userId, spaceId: home, title: "演练", lane: t.id, input: { userId, conversationId: t.id } });
+    await addMessage(app, t.id, "user", text, r.id, { userId });
+    await addMessage(app, t.id, "assistant", "已完成", r.id);
+    await run(app.db, "update runs set status='done',identity_id=? where id=?", steps.includes(text) ? userId : "zhao", r.id);
+  }
+  const done = await upsertItem(app, item.id, { status: "done" }, "user");
+  expect((await teachingSteps(app, done)).map(s => s.said).sort()).toEqual([...steps].sort());
+  expect(await queueSituationTeaching(app, done)).toBeNull();
+  expect(await queued("item-settle")).toHaveLength(0);
+  const routine = (on: boolean) => setAssist(app, { people: { lin: { perDay: 8, uses: ["shared"], routine: on } } });
+  await routine(true);
+  await grant(app, userId, "rules.own.ai", null);
+  expect(await queueSituationTeaching(app, done)).toBeNull();
+  await grant(app, userId, "rules.own.ai");
+  const job = await queueSituationTeaching(app, done);
+  expect(job?.input).toMatchObject({ situationTeaching: done.id, routine: true, accountUses: ["shared"], spaces: [home] });
+  expect(await teachingTask(app, done, job!.id)).not.toContain("借用账号");
+  const turn = { ...ctx, role: "item-follow", runId: job!.id };
+  const args = { name: template.name, note: template.note, recognize: template.recognize, item_id: done.id, steps, gist: "核对演练范围和结论", until: "收集结论" };
+  const propose = (context: ToolContext, data = args) => callTool(context, "propose_situation", data);
+  expect((await propose(ctx)).isError).toBe(true);
+  expect((await propose({ ...turn, userId: "zhao" })).isError).toBe(true);
+  expect((await propose(turn, { ...args, item_id: "elsewhere" })).isError).toBe(true);
+  const res = await propose(turn);
+  expect(res.isError, res.text).toBe(false);
+  expect(await current()).toBeUndefined();
+  const [card] = await listAsks(app, { userId, status: "pending" });
+  expect(card.handler).toBe("situation-teach");
+  expect((await situationToday(app, userId, 1)).ids).toEqual([card.id]);
+  expect((await situationToday(app, "owner", 1)).ids).toEqual([]);
+  await expect(answerAsk(app, card.id, { by: "owner", choice: 0 })).rejects.toThrow();
+  await grant(app, userId, "rules.own", null);
+  await expect(answerAsk(app, card.id, { by: userId, choice: 0 })).rejects.toMatchObject({ status: 403 });
+  await grant(app, userId, "rules.own");
+  await routine(false);
+  expect((await situationToday(app, userId, 1)).ids).toEqual([]);
+  await expect(answerAsk(app, card.id, { by: userId, choice: 0 })).rejects.toMatchObject({ status: 403 });
+  await routine(true);
+  await answerAsk(app, card.id, { by: userId, choice: 0 });
+  await vi.waitFor(async () => expect(await current()).toMatchObject({ status: "active", userId, spaceId: home }));
 });

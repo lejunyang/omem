@@ -51,7 +51,8 @@ export function registerSituationTools() {
     description: "更新本次运行所在的这一次跟进：现状；title 改成看得懂是哪一次的标题；watch 登记要盯的标识（服务名、发布单名等，出现它们的飞书新消息会送进来）；chat 绑定这一次对应的群；extend_minutes 从现在至少盯多久；summary 交小结并结束这一次，不发群消息；mode 设 lead 主导或 assist 协助。",
     handler: (ctx, a) => updateFromTurn(ctx, a, sp => writeSpace(ctx, sp, "items.edit")) });
 
-  def({ name: "propose_situation", write: true, schema: proposeSituationArgs,
+  def({ name: "propose_situation", write: true, readsOwnerData: true, schema: proposeSituationArgs,
+    available: async (app, userId, turn) => turn?.role === "item-follow" && !!(await taskInput(app, userId, turn.runId, ["item-settle"]))?.situationTeaching,
     description: "事项收尾时提议一条持续跟进的规则：三条以上本人教过的步骤、下次自主做到哪一步，再加名字、说明、一句话描述什么时候开始。只把提议交给本人，不直接启用。",
     handler: (ctx, a) => proposeFromSettle(ctx, a, sp => writeSpace(ctx, sp, "items.edit")) });
 }

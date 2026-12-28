@@ -5,7 +5,7 @@ import { labelDecisions } from "../../asks/decision-log.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../asks/notify-outcome.ts";
 import { activeUser, listUsers, nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { hostAccount, requireHostJob } from "../../identity/space-jobs.ts";
-import { runReadScope } from "../../identity/run-subjects.ts";
+import { runReadScope, runSpaceLimit } from "../../identity/run-subjects.ts";
 import { personalContextSpaces, recentUserMessages } from "../../identity/context-ownership.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, dbTurn, dbBegun } from "../../../core/db.ts";
@@ -122,8 +122,9 @@ export async function settleItems(ctx: RunContext) {
     const item = await findItem(ctx.app, ctx.run.input.situationTeaching);
     const task = item?.status === "done" ? await teachingTask(ctx.app, item, ctx.run.id) : "";
     if (!item || !task) return { quiet: true };
-    const known = await itemRunContext(ctx.app, [item.id], userId, null);
-    const r = await agent(ctx, ITEM_ROLE, item.spaceId, known ? `${task}\n\n${known}` : task, null);
+    const spaces = await runSpaceLimit(ctx.app, ctx.run.id);
+    const known = await itemRunContext(ctx.app, [item.id], userId, spaces);
+    const r = await agent(ctx, ITEM_ROLE, item.spaceId, known ? `${task}\n\n${known}` : task, spaces, spaces ?? undefined);
     return { ...await quietOf(ctx, r.text), quiet: true };
   }
   // Items about to expire: looked at once each, whatever comes of the look (items/expiry.ts).

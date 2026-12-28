@@ -143,10 +143,10 @@ export async function escalateFromTurn(ctx: ToolContext, a: z.infer<typeof escal
 }
 
 export async function proposeFromSettle(ctx: ToolContext, a: z.infer<typeof proposeSituationArgs>, write: (space?: string | null) => string | Promise<string>) {
-  if (!ctx.runId || ctx.userId !== OWNER || await runUser(ctx.app, ctx.runId) !== OWNER) throw new HttpError(403, "只能从本人的事项收尾提议持续跟进的规则");
+  if (!ctx.runId || ctx.actor !== "agent" || ctx.shadow || ctx.view || await runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只能从本人的事项收尾提议持续跟进的规则");
   const r = await getRun(ctx.app, ctx.runId);
   if (r.kind !== "item-settle" || r.input.situationTeaching !== a.item_id) throw new HttpError(403, "只能从本轮正在收尾的事项提议");
-  const item = await one<{ space_id: string }>(ctx.app.db, "select space_id from items where id=? and user_id=?", a.item_id, OWNER);
+  const item = await one<{ space_id: string }>(ctx.app.db, "select space_id from items where id=? and user_id=?", a.item_id, ctx.userId);
   if (!item) throw new HttpError(404, "没有这个事项");
   await write(item.space_id);
   return proposeSituation(ctx.app, a.item_id, ctx.runId, a);
