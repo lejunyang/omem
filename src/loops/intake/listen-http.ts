@@ -219,6 +219,15 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     return seqMap(await listContexts(app, { kind, userId }), (c) => view(app, c, userId));
   }));
 
+  server.get("/api/listen/meeting-check/:source", async req => {
+    const { meetingForMember } = await import("./meetings/member.ts");
+    return { available: !!await meetingForMember(app, who(req), (req.params as { source: string }).source) };
+  });
+  server.post("/api/listen/meeting-check/:source", async req => {
+    const { queueMemberMeeting } = await import("./meetings/member.ts");
+    return queueMemberMeeting(app, who(req), (req.params as { source: string }).source);
+  });
+
   // The groups a new 关注 of the caller's may read (a member's: his captured groups and the bot's groups he is in).
   server.get("/api/listen/chats", async (req) => {
     const userId = await caller(req);

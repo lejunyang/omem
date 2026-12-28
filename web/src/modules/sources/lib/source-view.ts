@@ -104,8 +104,14 @@ export function useSourceView(detail: Ref<Detail | null>, raw: Ref<boolean>, hl:
     return o.sections.filter((s) => s.path && !seen.has(s.path) && seen.add(s.path)).map((s) => ({ label: s.path.split(" / ").pop()!, kind: "", line: s.line_start, end: s.line_end, depth: s.path.split(" / ").length }));
   });
 
+  async function makeCards() {
+    if (!detail.value) return;
+    await post("/api/learn/generate", { space: detail.value.source.spaceId, sourceIds: [detail.value.source.id] });
+    toast("正在生成复习卡片", "ok", "#/learn");
+  }
+
   return {
-    isChat, digestChat, digestGroup, larkChatId, backfill, isMarkdown, display, structured, showStructured,
+    isChat, digestChat, digestGroup, larkChatId, backfill, makeCards, isMarkdown, display, structured, showStructured,
     viewOptions, parserId, parserLine, pickLines, rawAt, docParts, citedEl, outlineJump, jumpedByOutline, outline,
   };
 }

@@ -3,15 +3,17 @@ import { AGENTS } from "../../kernel/identity/routes/rule.ts";
 import { consumers, coreConsumerIds } from "./consumers.ts";
 
 declare module "../../kernel/agent/role-catalog.ts" {
-  interface ModuleRoles { "listen-coach": true; "listen-triage": true }
+  interface ModuleRoles { "intake-meeting-check": true; "listen-coach": true; "listen-triage": true }
 }
 declare module "../../kernel/agent/run/run-kinds.ts" {
-  interface ModuleRunKinds { "listen-coach": true; "listen-triage": true; "problem-follow": true }
+  interface ModuleRunKinds { "intake-meeting-check": true; "listen-coach": true; "listen-triage": true; "problem-follow": true }
 }
 
 const rules = {
   "GET /api/listen": "self",
   "GET /api/listen/chats": "self",
+  "GET /api/listen/meeting-check/:source": "self",
+  "POST /api/listen/meeting-check/:source": "self",
   "GET /api/listen/shared-lines": "self",
   "GET /api/listen/quiet": "owner",
   "PUT /api/listen/quiet/:id": "owner",
@@ -35,15 +37,18 @@ export const intakeModule: ModuleManifest = {
     { id: "watch", label: "关注的群有新消息要不要看", lane: "P1", onNoJudge: "run" },
     { id: "listen-triage:listen-triage", label: "联合分诊", lane: "P1", onNoJudge: "run" },
     { id: "listen-coach:listen-coach", label: "关注复盘", lane: "P3" },
+    { id: "intake-meeting-check:intake-meeting-check", label: "参会成员查证", lane: "P1" },
     { id: "meeting-answer", label: "会议答复判断", lane: "P1", onNoJudge: "run" },
   ],
   consumers: consumers.filter(c => !coreConsumerIds.includes(c.id)),
   adopts: { roles: ["listen-coach", "listen-triage"], runKinds: ["listen-coach", "listen-triage", "problem-follow"] },
   roles: [
+    { name: "intake-meeting-check", file: new URL("./roles/meeting-check.md", import.meta.url), group: "chat" },
     { name: "listen-coach", file: new URL("./roles/listen-coach.md", import.meta.url), group: "improve" },
     { name: "listen-triage", file: new URL("./roles/listen-triage.md", import.meta.url), group: "chat" },
   ],
   runKinds: {
+    "intake-meeting-check": async ctx => (await import("./meetings/member.ts")).runMemberMeeting(ctx),
     "listen-coach": async ctx => (await import("./listen-coach.ts")).runListenCoach(ctx),
     "listen-triage": async ctx => (await import("./listen-triage.ts")).runListenTriage(ctx),
     "problem-follow": async ctx => (await import("./listen-problems.ts")).runProblemFollow(ctx),

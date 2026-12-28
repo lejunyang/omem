@@ -2418,6 +2418,19 @@ app.config.members.assist = {
 const xiaozhouToken = await createApiToken(app, xiaozhou.id, "演示");
 const xiaolinToken = await createApiToken(app, xiaolin.id, "演示");
 const xiaowuToken = await createApiToken(app, xiaowu.id, "演示");
+let activeMeetingSource = "";
+async function seedMemberMeeting() {
+  const { setAssist } = await import("../src/kernel/identity/member-assist.ts");
+  await setAssist(app, { people: { [xiaowu.id]: { listen: true } } });
+  await linkIdentity(app, xiaowu.id, "lark", "ou_meeting_attendee", { kind: "alias" });
+  const doc = await upsertSource(app, { spaceId: "shop", kind: "meeting", uri: "lark:meeting:demo_check",
+    title: "会议：季度演练准备", text: "小林  演练安排在周四下午，先确认值班表。\n小吴  遇到退款延迟，应该核对哪一份清单？\n小林  上周更新过排查步骤，核对下这次要不要加一项。" });
+  const at = new Date().toISOString();
+  await run(app.db, `insert into lark_meetings(meeting_id,status,participants,space_id,source_id,plan,started_at,updated_at)
+    values('demo_check','listening',?,?,?,?,?,?)`, JSON.stringify([{ id: "ou_meeting_attendee", name: "小吴" }]), "shop", doc.id, JSON.stringify({ proactive: true }), at, at);
+  activeMeetingSource = doc.id;
+  return doc.id;
+}
 // The owner signed in with a token: the cloud tools card is not served to a page opened straight on the machine.
 const ownerToken = await createApiToken(app, "owner", "演示");
 // ---- 凭据 (src/kernel/agent/credentials/credentials.ts): who holds what (the `account-credentials` shot, 设置 → 成员) ----
@@ -2999,6 +3012,7 @@ if (serveOnly) {
   await seedMyMaterial();
   console.log(`我的规则：小林 ${url}/?token=${xiaolinToken}#/rules?scope=personal&id=${await seedMyRules()}、主人看他有几条 ${url}/#/settings?tab=members`);
   console.log(`我的跟进：小林 ${url}/?token=${xiaolinToken}#/rules?scope=personal&id=situation:${await seedMyFollow()}`);
+  console.log(`会议查证：小吴 ${url}/?token=${xiaowuToken}#/sources/${await seedMemberMeeting()}`);
   console.log(`采集设置：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   const erase = await seedDeleting();
   console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
@@ -3999,6 +4013,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: "本轮放行未完成项" }).waitFor();
     await p.mouse.move(4, 4);
   } },
+  { name: "member-meeting", get path() { return `/sources/${activeMeetingSource}`; }, init: { "omem-token": xiaowuToken },
+    before: async () => void (await seedMemberMeeting()), prepare: async p => {
+      await p.getByRole("button", { name: "查证会议问题" }).waitFor();
+      await p.mouse.move(4, 4);
+    } },
   { name: "member-maintenance", path: "/settings?tab=schedules", init: { "omem-token": xiaowuToken }, before: async p => {
     const { ensureDefaultSchedules } = await import("../src/kernel/runs/scheduler.ts");
     const { saveRole } = await import("../src/kernel/identity/permissions.ts");

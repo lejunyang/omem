@@ -7,6 +7,7 @@ import { state, toast } from "../../../store";
 import App from "../../../App.vue";
 import Settings from "../../settings/views/Settings.vue";
 import Sources from "../../sources/views/Sources.vue";
+import MeetingCheck from "../../sources/components/MeetingCheck.vue";
 import Rules from "../views/Rules.vue";
 import { blankRule, canEditSpaceRule } from "../lib/space-rule";
 import DigestJobs from "../../sources/components/DigestJobs.vue";
@@ -110,6 +111,20 @@ beforeEach(() => {
   api.get.mockResolvedValue([]);
 });
 afterEach(() => { app?.unmount(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
+
+it("offers a one-off meeting check only for an authorized attendee and clears the action on revocation", async () => {
+  state.me.caps = ["ask.send", "listen.own"];
+  api.get.mockResolvedValueOnce({ available: true });
+  await mount(MeetingCheck, "/sources/meeting-a", { sourceId: "meeting-a" });
+  expect(api.get).toHaveBeenCalledWith("/api/listen/meeting-check/meeting-a");
+  api.post.mockResolvedValueOnce({ runId: "check-a" });
+  await click(button("查证会议问题"));
+  expect(api.post).toHaveBeenCalledWith("/api/listen/meeting-check/meeting-a");
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining("只记在这次运行"), "ok", "#/runs/check-a");
+  state.me.caps = ["ask.send"];
+  await flush();
+  expect(button("查证会议问题")).toBeUndefined();
+});
 
 it("opens and cancels an event wake without a rule lookup or administrative requests", async () => {
   const wake = { id: "rule/1", kind: "event", note: "留意进度", detail: "有新消息", setBy: { agent: "助手" }, target: {} };

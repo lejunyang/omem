@@ -7,6 +7,7 @@ import { hostAccount, requireHostAccount } from "../../../../kernel/identity/spa
 import { type MeetingChannel, type IntakeQuestion } from "../../../../loops/intake/channel-points.ts";
 import { renderIntakeCard } from "../cards/renderers/intake-meetings.ts";
 import * as meetings from "../lark-meetings.ts";
+import { peopleOf } from "../meetings/join.ts";
 import { askAsGuest, waitGuest } from "../bot/lark-guest.ts";
 import "./intake-chats.ts";
 import { registeredExtensions } from "../../../../kernel/modules/extension-points.ts";
@@ -50,6 +51,14 @@ const meetingChannel: MeetingChannel = {
   wanted(app) {
     const l = larkConfig(app);
     return !!(l.enabled && l.appId && l.capture.mode !== "off" && app.config.mentions.enabled);
+  },
+  async attendedMeeting(app, userId, sourceId) {
+    // Only use the existing attendance record. A display name or a room invitation is insufficient.
+    const openId = await larkOpenIdOf(app, userId);
+    if (!openId) return null;
+    const link = await one<{ meeting_id: string }>(app.db, "select meeting_id from lark_meetings where source_id=? and status='listening' and ended_at is null", sourceId);
+    const row = link && await meetings.meetingRow(app, link.meeting_id);
+    return row && row.source_id === sourceId && peopleOf(row).some(p => !p.bot && p.id === openId) ? row : null;
   },
   meetingRow: (app, id) => meetings.meetingRow(app, id),
   findMeetingRow: (app, id) => meetings.findMeetingRow(app, id),

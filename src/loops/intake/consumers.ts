@@ -99,6 +99,20 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }, { kind: "asks", required: false }],
     files: ["listen-meetings.ts", "meeting-answers.ts"],
   },
+  {
+    id: "intake-meeting-check",
+    roles: ["intake-meeting-check"],
+    runs: ["intake-meeting-check"],
+    reads: [
+      { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
+      { kind: "repo-lessons", required: false }, { kind: "skills", required: false },
+    ],
+    writes: [],
+    files: ["meetings/member.ts"],
+  },
 ];
 
 // 关掉关注后，启动时仍按事项开关整理关联，指标工具仍由指标模块提供。

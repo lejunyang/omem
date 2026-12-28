@@ -23,6 +23,7 @@ import Icon from "../../../ui/Icon.vue";
 import { confirmDialog } from "../../../lib/dialog";
 import Markdown from "../../../ui/Markdown.vue";
 import SourceAttention from "../components/SourceAttention.vue";
+import MeetingCheck from "../components/MeetingCheck.vue";
 import SourceReadingTier from "../components/SourceReadingTier.vue";
 import { canDigestSpace } from "../lib/digest-access";
 import DigestJobs from "../components/DigestJobs.vue";
@@ -323,7 +324,7 @@ function expandedInView(path: string) {
   return q.value || expandedOnce.value.has(path) ? "down" : "right";
 }
 const {
-  isChat, digestChat, digestGroup, larkChatId, backfill, isMarkdown, display, structured, showStructured,
+  isChat, digestChat, digestGroup, larkChatId, backfill, makeCards, isMarkdown, display, structured, showStructured,
   viewOptions, parserId, parserLine, pickLines, rawAt, docParts, citedEl, outlineJump, jumpedByOutline, outline,
 } = useSourceView(detail, raw, hl, route, router);
 type Relations = {
@@ -365,11 +366,6 @@ function pickedMessages(list: PickedMessage[]) {
   const s = detail.value!.source;
   if (detail.value!.erase === "apply") asking.value = [Math.min(...list.map((m) => m.line)), Math.max(...list.map((m) => m.line))];
   else void router.push({ path: "/erase", query: scopeQuery(pickedScope(s.id, list)) });
-}
-async function makeCards() {
-  if (!detail.value) return;
-  await post("/api/learn/generate", { space: detail.value.source.spaceId, sourceIds: [detail.value.source.id] });
-  toast("正在生成复习卡片", "ok", "#/learn");
 }
 async function sync() {
   await post(`/api/spaces/${state.space}/sync`);
@@ -466,6 +462,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <button v-if="moduleOn('learn')" class="btn ghost sm" @click="makeCards"><Icon name="cap" :size="14" />生成卡片</button>
             <DeleteMenu v-if="!detail.source.deletedAt" :key="detail.source.id" :source="detail.source" :right="detail.erase" :cited-by="detail.citedBy" :can-pick="isChat && !raw && !showStructured" @pick="picking = true" @removed="removed" />
           </div>
+          <MeetingCheck v-if="!detail.source.deletedAt && detail.source.kind === 'meeting' && !detail.asReader" :source-id="detail.source.id" />
           <SourceAttention v-if="!detail.source.deletedAt && !['code','conversation','activity','work'].includes(detail.source.kind)" :source="detail.source" :notes="detail.notes ?? []" @changed="attentionChanged" @go-line="(a, b) => goLine(a, b)" />
           <SourceReadingTier v-if="!detail.source.deletedAt && (detail.readingTier || detail.lastIngest)" :source="detail.source" :reading="detail.readingTier" :last="detail.lastIngest" @changed="loadDetail()" />
           <RangeChoice v-if="!detail.source.deletedAt" class="visibility" kind="source" :id="detail.source.id" :space-id="detail.source.spaceId" :visibility="detail.source.visibility" @changed="loadDetail()" />

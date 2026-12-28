@@ -1,14 +1,14 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../../../../src/main.ts";
 import { one, run } from "../../../../src/core/db.ts";
-import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import { callTool, contextToolNames, type ToolContext } from "../../../../src/agents/tools.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as accounts from "../../../../src/kernel/agent/accounts/member-run-ai.ts";
 import { setAssist } from "../../../../src/kernel/identity/member-assist.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { __testHandlers, createRun, getRun, stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
@@ -151,6 +151,82 @@ describe("成员从材料页整理，以及从设置运行已授权的定时任�
       expect(await one(app.db, "select 1 from reply_tasks where title='查询演练'")).toBeUndefined();
       expect(await one(app.db, "select 1 from quality_audits where space_id=?", spaceId)).toBeUndefined();
       expect((await start("work-state")).statusCode).toBe(403);
+    } finally { model.mockRestore(); account.mockRestore(); }
+  });
+
+  it("参会成员能从可读的会议材料发起查证，查证结果不发到会上或写进全场记录", async () => {
+    const userId = "attendee", peer = "another";
+    for (const id of [userId, peer]) {
+      await createUser(app, { id, name: id });
+      await linkIdentity(app, id, "lark", `ou_${id}`, { kind: "alias" });
+      await addMember(app, team, id, "reader");
+    }
+    const me = await headers(userId), other = await headers(peer);
+    const doc = await upsertSource(app, { spaceId: team, kind: "meeting", uri: "lark:meeting:drill", title: "季度演练", text: "演练还缺哪些资料？" });
+    const at = new Date().toISOString();
+    const people = JSON.stringify([{ id: "ou_attendee", name: "小林" }, { id: "ou_another", name: "小周", bot: true }]);
+    await run(app.db, `insert into lark_meetings(meeting_id,status,participants,space_id,source_id,plan,started_at,updated_at)
+      values('drill','listening',?,?,?,?,?,?)`, people, team, doc.id, JSON.stringify({ proactive: true, proactiveMax: 1 }), at, at);
+    const url = `/api/listen/meeting-check/${doc.id}`;
+    const available = async () => (await server.inject({ method: "GET", url, headers: me })).json().available;
+    const start = (h = me) => server.inject({ method: "POST", url, headers: h, payload: { userId: peer } });
+    const assist = (listen: boolean) => setAssist(app, { people: { [peer]: { listen: true },
+      [userId]: { listen, uses: ["shared"], perDay: 1 } } });
+    const account = vi.spyOn(accounts, "routineUseProblem").mockResolvedValue(null);
+    const model = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+      expect(input).toMatchObject({ userId, role: "intake-meeting-check", spaces: [team], readScope: [team],
+        noExtraMcp: true, fullAccess: false, investigationTools: ["read_source", "search", "meeting_suggest"] });
+      const allowed = runner.loadRole("intake-meeting-check", app).tools;
+      expect(allowed).toEqual(["read_source", "search", "meeting_suggest"]);
+      const ctx: ToolContext = { app, userId, spaceId: team, runId: input.runId, actor: "agent", role: "intake-meeting-check", tools: new Set(allowed), spaces: [team] };
+      expect(await contextToolNames(ctx)).toContain("meeting_suggest");
+      const suggestion = { point: "演练要补什么", basis: "见清单第二行", answer: "请补上联系人。" };
+      const submit = () => callTool(ctx, "meeting_suggest", suggestion);
+      expect((await callTool({ ...ctx, userId: peer }, "meeting_suggest", suggestion)).isError).toBe(true);
+      await run(app.db, "update lark_meetings set participants='[]' where meeting_id='drill'");
+      expect((await submit()).isError).toBe(true);
+      await run(app.db, "update lark_meetings set participants=? where meeting_id='drill'", people);
+      await assist(false);
+      expect((await submit()).isError).toBe(true);
+      await assist(true);
+      const result = await submit();
+      expect(result.isError, result.text).toBe(false);
+      expect((await submit()).text).toContain("已经交过");
+      expect((await callTool(ctx, "meeting_suggest", { ...suggestion, point: "下周的时间" })).text).toContain("上限");
+      return { text: "核对完毕" } as Awaited<ReturnType<typeof runner.runRole>>;
+    });
+    try {
+      expect(await available()).toBe(false);
+      await assist(true);
+      expect(await available()).toBe(true);
+      expect((await start(other)).statusCode).toBe(403);
+      await setVisibility(app, doc.id, "restricted");
+      expect(await available()).toBe(false);
+      expect((await start()).statusCode).toBe(403);
+      await setVisibility(app, doc.id, "space");
+      await run(app.db, "update lark_meetings set plan='{}' where meeting_id='drill'");
+      expect((await start()).statusCode).toBe(403);
+      await run(app.db, "update lark_meetings set plan=? where meeting_id='drill'", JSON.stringify({ proactive: true, proactiveMax: 1 }));
+      const response = await start();
+      expect(response.statusCode, response.body).toBe(200);
+      const id = response.json().runId;
+      expect((await start()).json().runId).toBe(id);
+      await run(app.db, "update runs set status='running' where id=?", id);
+      const job = await getRun(app, id);
+      expect(job.input).toMatchObject({ memberMeeting: doc.id, routine: true, accountUses: ["shared"] });
+      const handle = () => __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+      await run(app.db, "update lark_meetings set status='ended' where meeting_id='drill'");
+      await expect(handle()).rejects.toMatchObject({ status: 403 });
+      await run(app.db, "update lark_meetings set status='listening' where meeting_id='drill'");
+      await run(app.db, "update runs set identity_id='owner' where id=?", id);
+      await expect(handle()).rejects.toMatchObject({ status: 403 });
+      await run(app.db, "update runs set identity_id=? where id=?", userId, id);
+      await expect(handle()).resolves.toMatchObject({ summary: expect.stringContaining("请补上联系人") });
+      expect(model).toHaveBeenCalledTimes(1);
+      expect((await getRun(app, id)).output.meetingFindings).toHaveLength(1);
+      expect(await one(app.db, "select answers from lark_meetings where meeting_id='drill'")).toEqual({ answers: "{}" });
+      await run(app.db, "update runs set status='done' where id=?", id);
+      expect((await start()).statusCode).toBe(403);
     } finally { model.mockRestore(); account.mockRestore(); }
   });
 

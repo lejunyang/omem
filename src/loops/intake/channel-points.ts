@@ -45,6 +45,7 @@ export type MeetingPlan = import("./listen-meetings.ts").MeetingPlan;
 export type MeetingRow = { meeting_id: string; meeting_no: string | null; topic: string; status: string; plan: string | null; chat_id: string | null; chat_name: string | null; started_by: string | null; owner_in: number; ended_at: string | null; context_id?: string | null; space_id: string | null; source_id?: string | null; answers?: string | null; bots: string };
 export type MeetingChannel = {
   wanted(app: App): boolean;
+  attendedMeeting?(app: App, userId: string, sourceId: string): Promise<MeetingRow | null>;
   meetingRow(app: App, id: string): MeetingRow | undefined | Promise<MeetingRow | undefined>;
   findMeetingRow(app: App, id: string): MeetingRow | undefined | Promise<MeetingRow | undefined>;
   startListenPlan(app: App, id: string, plan: MeetingPlan): Promise<string | null>;

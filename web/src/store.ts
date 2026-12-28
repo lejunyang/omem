@@ -203,6 +203,7 @@ export const runKindLabel: Record<string, string> = {
   "asks-backfill": "补写问法",
   triage: "分诊",
   "listen-triage": "关注分诊",
+  "intake-meeting-check": "会议查证",
   digest: "整理存量材料",
   "kb-scout": "检查知识库",
   wake: "唤醒",
