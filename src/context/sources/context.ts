@@ -35,7 +35,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     read: {
       tools: [
         "search", "scan", "read_source", "list_runs", "list_conversations", "read_conversation", "lark_chat_history", "collect_eval_case",
-        "lark_message_file", "lark_read", "read_situation_review", "set_lark_backfill", "trial_report", "update_situation",
+        "lark_message_file", "lark_read", "read_situation_review", "set_lark_backfill", "set_lark_capture_policy", "set_lark_subscription", "trial_report", "update_situation",
       ],
       search: true, injections: [],
     },

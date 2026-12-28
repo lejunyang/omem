@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { git, GIT_ENV, treeArgs } from "../../../core/git.ts";
+import { git, GIT_ENV, TREE_GUARD, treeArgs } from "../../../core/git.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { addRunEvent, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
@@ -136,7 +136,9 @@ export async function actCodeGit(app: App, runId: string, input: Action, actor =
     };
     // Persist each completed step. A failed push never hides or rolls back a successful commit.
     if (a.action !== "push") {
-      const result = await mutate(t.path, [...(actor === await runUser(app, runId) ? await commitAs(app, runId) : []), "commit", "-m", a.message!]);
+      const as = actor === await runUser(app, runId) ? await commitAs(app, runId) : [];
+      // A sandboxed author's commit must not execute repository hooks under the host login.
+      const result = await mutate(t.path, [...(as.length ? [...TREE_GUARD, ...as] : []), "commit", "-m", a.message!]);
       operation.head = checked(t.path, ["rev-parse", "HEAD"]).trim();
       if (operation.head !== before.head) operation.committed = operation.head;
       if (!result.ok) { operation.error = `提交失败：${result.error}`; await record(); return operation; }

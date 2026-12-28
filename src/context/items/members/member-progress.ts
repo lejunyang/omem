@@ -36,12 +36,13 @@ async function memberOf(app: App, who: string): Promise<User | null> {
 }
 
 /** Whether this person may be asked about this item, and where they open it; throws why not. */
-export async function checkProgressAsk(app: App, itemId: string, who: string, by: string): Promise<{ item: Item; member: User; link: string }> {
+export async function checkProgressAsk(app: App, itemId: string, recipient: string | ((item: Item) => Promise<string>), by: string): Promise<{ item: Item; member: User; link: string }> {
   const item = await one(app.db, "select 1 from items where id = ?", itemId) ? await getItem(app, itemId) : null;
   if (!item) throw new HttpError(404, `没有这件事项：${itemId}`);
   if (item.userId !== by || !await can(app, by, "items.progress.ask", item.spaceId) || !await itemAccess(app, by, item, "read"))
     throw new HttpError(403, "只能问自己有权询问的线或事项的进展");
   if (isClosed(item.status) || item.status === "candidate") throw new HttpError(409, "这件事已经结束了（或还只是候选），不用再问进展");
+  const who = typeof recipient === "string" ? recipient : await recipient(item);
   const member = await memberOf(app, who);
   if (!member || member.id === by) throw new HttpError(400, `没有这个成员：${who}（写 omem 用户的 id 或名字）`);
   if (member.disabledAt || member.status !== "active" || member.kind !== "person") throw new HttpError(400, `${member.name} 现在不能用 omem`);

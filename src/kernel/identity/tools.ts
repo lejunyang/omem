@@ -7,6 +7,7 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
   propose_ai_policy: "settings.ai.edit",
+  code_git_status: "code.work.view", code_branch: "code.work.view", code_git_action: "coding.commit", apply_code_run: "coding.apply",
   ask_member_progress: "items.progress.ask", claim_commits: "items.edit",
   inspect_item_notification: "items.notifications.view", read_item_repair: "items.repairs.view",
   repair_item_association: "items.repairs.edit", refresh_item_notification: "lark.notifications.edit",
@@ -156,6 +157,16 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
     if (name === "save_skill") return access.source("skills.own") || await can(app, userId, "agents.manage") ? allowedScope : await denied();
+    if (["code_branch", "code_git_status", "code_git_action", "apply_code_run"].includes(name)) {
+      const read = name === "code_branch" || name === "code_git_status";
+      const capable = access.spaces.filter(s => s.kind === "repo" && (!spaces || spaces.includes(s.id)) &&
+        access.source("code.work.view", s.id) && access.source("sources.view", s.id) &&
+        (read || access.source(name === "code_git_action" ? "coding.commit" : "coding.apply", s.id) || access.source("coding.push", s.id))
+      ).map(s => s.id);
+      if (read) return capable.length ? { ...allowedScope, spaces: capable } : await denied();
+      const writable = writableInRun(capable);
+      return writable.length ? { ...allowedScope, writable } : await denied();
+    }
     if (name === "list_rules" || name === "save_rule") {
       // A global grant retains its existing scope; a space grant is only for shared
       // rules within that space, with the rule handler enforcing the actual target.

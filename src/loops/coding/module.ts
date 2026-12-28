@@ -6,7 +6,15 @@ const roles = ["req-splitter", "business-analyst", "coding-environment", "coder"
 type CodingRole = (typeof roles)[number];
 
 declare module "../../kernel/identity/capabilities.ts" {
-  interface ModuleCapabilities { "coding.repositories": true }
+  interface ModuleCapabilities {
+    "coding.repositories": true;
+    "coding.branches.edit": true;
+    "coding.apply": true;
+    "coding.commit": true;
+    "coding.push": true;
+    "coding.merge": true;
+    "coding.rewrite": true;
+  }
 }
 
 declare module "../../kernel/agent/role-catalog.ts" {
@@ -20,6 +28,12 @@ export const codingModule: ModuleManifest = {
   id: "coding",
   label: "编码与评审",
   capabilities: {
+    "coding.branches.edit": ["space", "管理交办分支", "在自己交办的仓库上改分支名、检出或压缩。改写历史另需授权。", { explicitOnly: true, denyOnMirror: true }],
+    "coding.apply": ["space", "应用交办改动", "确认自己的编码交办，将补丁应用到独立工作区。推送或合入另行授权。", { explicitOnly: true, denyOnMirror: true }],
+    "coding.commit": ["space", "提交代码", "提交自己交办工作区中已检查的暂存修改。", { explicitOnly: true, denyOnMirror: true }],
+    "coding.push": ["space", "推送代码", "把自己交办的提交推到登记的远端，实际登录要有授权。", { explicitOnly: true, denyOnMirror: true }],
+    "coding.merge": ["space", "合入本地分支", "把自己的交办成果合入没有远端的仓库的目标分支。", { explicitOnly: true, denyOnMirror: true }],
+    "coding.rewrite": ["space", "改写交办历史", "配合分支管理或推送权限压缩提交、覆盖远端，执行前要确认。", { explicitOnly: true, denyOnMirror: true }],
     "coding.repositories": ["global", "接入代码仓库", "在自己管理的空间关联仓库。新建空间另需新建空间权限，本机目录另需全局交办编码权限。使用机器账号要由持有人批准。", { explicitOnly: true }],
   },
   description: "编码交办、需求拆分、评审、工作区和 CI；关闭后保留历史、材料和需求读取",

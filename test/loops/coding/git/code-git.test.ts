@@ -7,7 +7,7 @@ import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { git } from "../../../../src/core/git.ts";
 import { run as sql } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { createApiToken, createUser } from "../../../../src/core/users.ts";
+import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -163,6 +163,30 @@ describe("Git operations on applied code", { timeout: 60000 }, () => {
     expect(String(both.find((r) => r.status === "rejected")!.reason)).toMatch(/正在提交/);
     const result = both.find((r) => r.status === "fulfilled")!.value;
     expect((await readCodeGit(app, next.id, "shop")).operations[0].head).toBe(result.head);
+  });
+
+  it("成员只在自己独立的接收目录查看和提交暂存区，提交权限不含推送", async () => {
+    await createUser(app, { id: "alice", name: "小林", email: "lin@example.com" });
+    await addMember(app, "shop", "alice", "editor");
+    const ctx: ToolContext = { userId: "alice", app, actor: "agent", runId: null, spaceId: "shop", spaces: ["shop"], tools: null };
+    const preview = () => callTool(ctx, "code_git_status", { run_id: id, space: "shop" });
+    expect((await preview()).isError).toBe(true);
+    await sql(app.db, "update runs set user_id='alice',input=? where id=?", JSON.stringify({ repos: ["shop"], executor: "sandbox" }), id);
+    expect((await preview()).text).toContain("独立接收");
+    const mine = join(app.runsDir, id, "applied", "shop");
+    mkdirSync(join(mine, ".."), { recursive: true });
+    sh(root, "worktree", "move", path, mine);
+    await setRunOutput(app, id, { appliedTo: [{ space: "shop", path: mine, branch: "feature/refund" }] });
+    const status = await preview();
+    expect(status.isError, status.text).toBe(false);
+    expect(JSON.parse(status.text)).not.toHaveProperty("path");
+    const act = (action: string) => callTool(ctx, "code_git_action", { run_id: id, space: "shop", action, message: "改进显示", expected_state: JSON.parse(status.text).state });
+    expect((await act("commit")).deniedCapability).toBe("coding.commit");
+    await sql(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('alice','coding.commit','space','shop','allow',?,'owner')", new Date().toISOString());
+    expect((await act("commit_push")).isError).toBe(true);
+    expect((await act("commit")).isError).toBe(false);
+    expect(sh(mine, "log", "-1", "--format=%ae")).toBe("lin@example.com");
+    expect((await act("commit")).text).toContain("状态已变化");
   });
 
   it("shares API/tool behavior and enforces owner, scope, and write permissions", async () => {

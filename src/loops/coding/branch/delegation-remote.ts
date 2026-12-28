@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { asIdentity, branchName, defaultBaseRef, fetchBranchAsync, git, gitAsync, refreshDefaultBaseRef, type GitResult } from "../../../core/git.ts";
@@ -41,6 +42,22 @@ const hostPush = (root: string, { branch, commit, from = commit, lease, remote =
 /** On the owner's login for somebody else: a hook the repository keeps in its files (`.husky`) may be theirs, and would run here as the owner. */
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
+// A tool may hold this one operation for the machine account. Losing a personal login
+// between the preview and a push cannot silently change the account used for that push.
+const gitAccount = new AsyncLocalStorage<boolean>();
+export function withGitApproval<T>(approved: boolean, work: () => Promise<T>) {
+  return gitAccount.run(approved, work);
+}
+export async function needsLentGit(app: App, userId: string, root: string) {
+  if (!await lendsGit(app, userId)) return false;
+  for (const push of [false, true]) {
+    const address = remoteAddress(root, "origin", push);
+    const login = address && await gitLogin(app, userId, address);
+    if (login && login.state !== "ready") return true;
+  }
+  return false;
+}
+
 export async function remoteOf(app: App, runId: string): Promise<Remote> {
   if (!await delegationInSandbox(app, runId)) return hostRemote;
   const userId = await runUser(app, runId), person = { app, userId, runId };
@@ -51,7 +68,7 @@ export async function remoteOf(app: App, runId: string): Promise<Remote> {
     const address = remoteAddress(root, remote, push), refused = (stderr: string) => ({ refused: { ok: false, stdout: "", stderr } });
     if (!address) return refused(`没有名为 ${remote} 的远端`);
     const login = await gitLogin(app, userId, address);
-    return !login ? null : login.state === "ready" ? { address, login } : await lendsGit(app, userId) ? { lent: address } : refused(loginText(login, push));
+    return !login ? null : login.state === "ready" ? { address, login } : gitAccount.getStore() !== false && await lendsGit(app, userId) ? { lent: address } : refused(loginText(login, push));
   };
   return {
     own: true,

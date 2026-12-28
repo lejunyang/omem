@@ -2,19 +2,20 @@ import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
+import { runUser } from "../../../kernel/agent/run/runs.ts";
 import { delegateSpace, inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
 import { isOwner, requireDelegateRun, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { theirWords } from "../../../kernel/tools/turn.ts";
 import { assertBranchSyncIdle } from "../branch/code-round-sync.ts";
 import { findSpace, updateSpace } from "../../../core/spaces.ts";
 import { readCodeGit, codeGitActionSchema, actCodeGit } from "../branch/code-git.ts";
-import { requireOwnPush } from "../branch/delegation-remote.ts";
+import { withGitApproval } from "../branch/delegation-remote.ts";
+import { deliveryAccess, deliveryWork, receiver } from "./delivery-access.ts";
 import { lessonInput, proposeLesson } from "../code-lessons.ts";
 
 export function registerCodeWorkspaceTools() {
   moduleDef("coding")({
-    name: "apply_code_run",
+    name: "apply_code_run", readsOwnerData: true,
     description: "本人明确要求确认 / 推送 / 合入时用。本人要先推上去验证、之后还要接着改时传 keep_going：只把工作分支推到 origin，交办和工作区留着，之后的修改接着提交在同一分支。工作分支上的交办：可先压缩成一个提交（squash_message），把每个仓库的工作分支推到 origin 的同名分支并设为上游（本人只要推其中几个仓库时传 spaces，其余不动），然后归还工作区，分支保留；远端有本地没有的提交时拒绝，本人同意覆盖才传 force。这次改动之前开始的旧交办：把改动应用到原目标分支的工作区（未提交的修改），之后可用 code_git_action 提交。",
     write: true,
     schema: z.object({
@@ -26,11 +27,9 @@ export function registerCodeWorkspaceTools() {
       spaces: z.array(z.string()).optional().describe("交办改了几个仓库、本人只要推其中一部分时传：要推送的仓库空间 id；没列的仓库不压缩、不推送，分支原样保留"),
     }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "成员的助手不能代点确认。请发起人在网页「编码 → 交办」打开自己的交办，检查通过后点「确认并推送」。");
-      const r = await getRun(ctx.app, a.run_id);
-      const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
-      for (const id of repos) await inScope(ctx, id, "代码");
-      await requireOwnPush(ctx.app, ctx.userId, a.run_id);
+      const work = await deliveryWork(ctx, a.run_id);
+      const wait = await deliveryAccess(ctx, work, "apply_code_run", a);
+      if (wait) return wait;
       if (a.checkpoint !== undefined && !a.keep_going) throw new HttpError(400, "推送中途检查点时要传 keep_going=true");
       if (a.keep_going) {
         if (a.spaces) throw new HttpError(400, "只推一部分仓库要在确认时用，不能和 keep_going 一起传");
@@ -38,14 +37,14 @@ export function registerCodeWorkspaceTools() {
         const t = await import("../tasks/code-tasks.ts");
         const { deliverWork } = await import("../code-loop.ts");
         const rootId = await t.workRootOf(ctx.app, a.run_id);
-        for (const wt of await (await import("../code.ts")).worktreesOf(ctx.app, rootId)) await inScope(ctx, wt.space, "代码");
-        const res = await deliverWork(ctx.app, rootId, { force: a.force, checkpoint: a.checkpoint });
+        if (rootId !== work.first.id) throw new HttpError(403, "交办已变化，请重新核对");
+        const res = await withGitApproval(!work.member || ctx.accountGrant === "apply_code_run", () => deliverWork(ctx.app, rootId, { force: a.force, checkpoint: a.checkpoint }));
         const lines = [...res.pushed.map((p) => `- ${p.space}：${p.branch} 推到 origin（${p.head.slice(0, 8)}）${p.forced ? "，覆盖了远端" : ""}`), ...res.notes.map((n) => `- ${n}`)];
         const paused = (await t.workState(ctx.app, await t.workRootOf(ctx.app, a.run_id))).paused;
         return `已推送，交办没有结束：\n${lines.join("\n") || "- 没有要推送的分支"}\n之后的修改提交在同一分支上，要再推送就再调用一次；全部改完后照常确认。${paused ? "\n交办现在暂停着：本人验证后要接着改（或给了新的问题），用 continue_code_run。" : ""}`;
       }
       const { applyCodeRun } = await import("../code.ts");
-      const res = await applyCodeRun(ctx.app, a.run_id, { squash: a.squash_message?.trim() || undefined, force: a.force, spaces: a.spaces }) as Awaited<ReturnType<typeof applyCodeRun>> & { pushed?: { space: string; branch: string; forced?: boolean }[]; notes?: string[] };
+      const res = await withGitApproval(!work.member || ctx.accountGrant === "apply_code_run", () => applyCodeRun(ctx.app, a.run_id, { squash: a.squash_message?.trim() || undefined, force: a.force, spaces: a.spaces })) as Awaited<ReturnType<typeof applyCodeRun>> & { pushed?: { space: string; branch: string; forced?: boolean }[]; notes?: string[] };
       if (res.pushed) return `已确认运行 ${a.run_id}：\n${[...res.pushed.map((p) => `- ${p.space}：推送 ${p.branch} 到 origin${p.forced ? "（覆盖了远端）" : ""}`), ...(res.notes ?? []).map((n) => `- ${n}`)].join("\n")}\n工作区已归还，分支保留。`;
       return `已把运行 ${a.run_id} 的改动应用到原目标分支（未提交）：\n${res.targets.map(t => `- ${t.space} · ${t.branch ?? "指定版本"}：${t.path}`).join("\n")}\n可在网页填写提交信息，或在本人要求后先 code_git_status 再 code_git_action 提交或推送。编码用的 worktree 已删除，接收工作区保留。`;
     },
@@ -66,9 +65,9 @@ export function registerCodeWorkspaceTools() {
   });
 
   moduleDef("coding")({
-    name: "code_branch",
+    name: "code_branch", readsOwnerData: true,
     description:
-      "交办工作分支上的操作（只对本人，本人要求时用；进行中的交办先等这一轮结束）：status 列出每个仓库的工作分支、切出点、提交、推送状态和检出位置；rename 改分支名；checkout_main 把仓库目录切到这条分支（目录要干净），之后每轮的提交会快进到那里，本人可以在仓库目录直接运行验证；squash 把分支压缩成一个提交。把另一个分支合并（或变基）进来用 continue_code_run 的 sync（不写 task 就只做同步）；确认推送用 apply_code_run。",
+      "交办工作分支上的操作（发起人要求时用；进行中的交办先等这一轮结束）：status 列出每个仓库的工作分支、切出点、提交、推送状态和检出位置；rename 改分支名；checkout_main 把仓库目录切到这条分支（目录要干净），之后每轮的提交会快进到那里，本人可以在仓库目录直接运行验证；squash 把分支压缩成一个提交。把另一个分支合并（或变基）进来用 continue_code_run 的 sync（不写 task 就只做同步）；确认推送用 apply_code_run。",
     write: true,
     schema: z.object({
       run_id: z.string(),
@@ -78,12 +77,15 @@ export function registerCodeWorkspaceTools() {
       message: z.string().max(10000).optional().describe("squash：压缩后的提交信息"),
     }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
-      const r = await getRun(ctx.app, a.run_id);
-      const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
-      for (const id of repos) await inScope(ctx, id, "代码");
+      const work = await deliveryWork(ctx, a.run_id);
+      const { repos } = work;
       const m = await import("../branch/code-branch.ts");
-      if (a.action === "status") return JSON.stringify(await m.branchStatus(ctx.app, a.run_id));
+      if (a.action === "status") {
+        const rows = await m.branchStatus(ctx.app, a.run_id);
+        return JSON.stringify(work.member ? rows.map(({ root, checkedOut, workspace, login, ...row }) => row) : rows);
+      }
+      const wait = await deliveryAccess(ctx, work, "code_branch", a);
+      if (wait) return wait;
       const sp = a.space ?? (repos.length === 1 ? repos[0] : null);
       if (!sp) throw new HttpError(400, `这次交办有几个仓库（${repos.join("、")}），传 space`);
       if (a.action === "rename") return JSON.stringify(await m.renameWorkBranch(ctx.app, a.run_id, sp, a.name ?? ""));
@@ -152,26 +154,28 @@ export function registerCodeWorkspaceTools() {
   });
 
   moduleDef("coding")({
-    name: "code_git_status",
+    name: "code_git_status", readsOwnerData: true,
     description: "读取已应用编码运行的接收工作区 Git 状态、已暂存 diff、未暂存文件、提交/推送记录。按 run_id 和仓库 space 定位，不接受任意目录。远端领先/落后数来自本地缓存，不会 fetch。提交只包含暂存区；先检查这些内容，再用返回的 state 调用 code_git_action。",
     schema: z.object({ run_id: z.string(), space: z.string() }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
-      if (!(await scopeFor(ctx.app, ctx.userId, ctx.spaces) ?? [a.space]).includes(a.space)) throw new HttpError(403, "本次不能读取该仓库");
-      return JSON.stringify(await readCodeGit(ctx.app, a.run_id, a.space));
+      const work = await deliveryWork(ctx, a.run_id);
+      receiver(ctx, work, a.space);
+      const status = await readCodeGit(ctx.app, a.run_id, a.space);
+      return JSON.stringify(work.member ? { ...status, path: undefined } : status);
     },
   });
 
   moduleDef("coding")({
-    name: "code_git_action",
+    name: "code_git_action", readsOwnerData: true,
     description: "本人明确要求后，提交已应用工作区的暂存修改（commit）、提交并推送（commit_push），或仅推送已有提交（push）。须先 code_git_status 检查并传 expected_state；commit 需 message。不自动暂存，不拉取；默认推送到 origin 的原目标分支（包含分支上尚未推送的提交），branch 可推到别的分支（如新建一个合并请求用的分支）；force 只在本人明确同意时用（变基后远端分叉），按上次拉取的远端状态做 lease 保护。多仓库逐个操作；推送失败保留已完成的提交，刷新状态后用 push 重试。返回 ok/error，不能把失败说成成功。",
     write: true,
     schema: codeGitActionSchema.extend({ run_id: z.string() }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
-      await inScope(ctx, a.space, "代码提交");
-      if (a.action !== "commit") await requireOwnPush(ctx.app, ctx.userId, a.run_id);
-      return JSON.stringify(await actCodeGit(ctx.app, a.run_id, a, ctx.runId ? `agent:${ctx.runId}` : ctx.actor));
+      const work = await deliveryWork(ctx, a.run_id);
+      const wait = await deliveryAccess(ctx, work, "code_git_action", a);
+      if (wait) return wait;
+      return JSON.stringify(await withGitApproval(!work.member || ctx.accountGrant === "code_git_action", () =>
+        actCodeGit(ctx.app, a.run_id, a, work.member ? ctx.userId : ctx.runId ? `agent:${ctx.runId}` : ctx.actor)));
     },
   });
 

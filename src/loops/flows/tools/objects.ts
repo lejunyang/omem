@@ -149,20 +149,15 @@ export function registerAskMemberProgressTool() {
       question: z.string().trim().min(2).max(300).describe("问什么，一两句，直接对 ta 说（用“你”，不要写“替本人”“本人”），写清要知道的那一点，不要写成催促"),
     }),
     handler: async (ctx, a) => {
-      const target = await (await import("../../../context/items/access.ts")).requireItem(ctx.app, a.item_id, ctx.userId, "read");
-      if (target.userId !== ctx.userId) throw new HttpError(403, "只能询问自己的事项");
-      await inScope(ctx, target.spaceId, "进展提问", "items.progress.ask");
       const m = await import("../../../context/items/members/member-progress.ts");
-      let who = a.member;
-      if (!who) {
+      const { item, member } = await m.checkProgressAsk(ctx.app, a.item_id, async target => {
+        await inScope(ctx, target.spaceId, "进展提问", "items.progress.ask");
+        if (a.member) return a.member;
         // Nobody named: whoever the item's flow waits on now, when that is one person.
         const holders = await (await import("../people.ts")).stageHolders(ctx.app, a.item_id);
         if (holders.length !== 1) throw new HttpError(400, holders.length ? `这件事的流程现在同时等 ${holders.map((h) => h.name).join("、")}：用 member 写问谁` : "这件事的流程里现在没有交给别人的阶段：用 member 写问谁");
-        who = holders[0].id;
-      }
-      const { item, member } = await m.checkProgressAsk(ctx.app, a.item_id, who, ctx.userId);
-      const w = ctx.spaces;
-      if (w && !w.includes(item.spaceId)) throw new HttpError(403, `本次任务不能读空间 ${item.spaceId}`);
+        return holders[0].id;
+      }, ctx.userId);
       const since = await m.unableSince(ctx.app, item.id, member.id);
       if (since) return `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${m.PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。告诉本人这一点，不要换个说法再问。`;
       const normalized = { item_id: item.id, member: member.id, question: a.question.trim() };

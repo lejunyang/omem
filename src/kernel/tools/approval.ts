@@ -19,6 +19,14 @@ export async function hostConsent(ctx: ToolContext, name: string, args: Record<s
   return result.text;
 }
 
+/** Preserve an explicit confirmation across a second, separate request to the account holder. */
+export async function confirmAction(ctx: ToolContext, name: string, args: Record<string, unknown>, question: string) {
+  if (ctx.actor === "user" || ctx.approved) return null;
+  const result = await held(ctx, name, args, question);
+  if (result.isError) throw new HttpError(403, result.text);
+  return result.text;
+}
+
 /** Ordinary approvals keep the call's scope. A temporary delegation also requires a live assignment. */
 export async function held(ctx: ToolContext, name: string, args: Record<string, unknown>, question?: string, extraContext?: Record<string, unknown>, rule?: OperationRule, identityOwner?: string): Promise<{ text: string; isError: boolean }> {
   const { createAsk, describeAnswer, waitForAnswer } = await import("../asks/asks.ts");

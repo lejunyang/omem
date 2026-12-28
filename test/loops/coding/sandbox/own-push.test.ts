@@ -156,6 +156,37 @@ function hostUntouched(branch: string) {
 }
 
 describe("只凭空间角色交办的，用发起人自己的 Git", () => {
+  it("可看自己的分支，改名、确认和推送逐项授权，撤销立即生效", async () => {
+    await plugin();
+    await logIn();
+    const d = await delegation();
+    const grant = async (cap: string) => sql(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('wang',?,'space','shop','allow',?,'owner')", cap, new Date().toISOString());
+    const tool = (name: string, args: object, userId = "wang") => callTool({ app, userId, runId: null, spaceId: "shop", spaces: ["shop"], tools: null, actor: "agent" },
+      name, { run_id: d.id, ...args });
+    const read = await tool("code_branch", { action: "status" });
+    expect(read.isError, read.text).toBe(false);
+    expect(JSON.parse(read.text)[0]).not.toHaveProperty("root");
+    expect((await tool("code_branch", { action: "status" }, "lin")).isError).toBe(true);
+    const rename = { action: "rename", name: "feat/member-change" };
+    expect((await tool("code_branch", rename)).isError).toBe(true);
+    await grant("coding.branches.edit");
+    expect((await tool("code_branch", rename)).isError).toBe(false);
+    await grant("coding.apply");
+    expect((await tool("apply_code_run", {})).isError).toBe(true);
+    expect(calls).toEqual([]);
+    await grant("coding.push");
+    expect((await tool("apply_code_run", { force: true })).isError).toBe(true);
+    await sql(app.db, "update member_capability_overrides set revoked=1 where user_id='wang' and capability='coding.push'");
+    expect((await tool("apply_code_run", {})).isError).toBe(true);
+    expect(calls).toEqual([]);
+    await sql(app.db, "update member_capability_overrides set revoked=0 where user_id='wang' and capability='coding.push'");
+    const sent = await tool("apply_code_run", {});
+    expect(sent.isError, sent.text).toBe(false);
+    expect(tip(wang, "refs/heads/feat/member-change")).toBe(d.head);
+    expect(calls.every(c => c.user === "wang")).toBe(true);
+    hostUntouched("feat/member-change");
+  });
+
   it("小王确认推送：远端收到的是他的登录，提交也是他的，写审计和运行事件；仓库的配置不变", async () => {
     await plugin();
     await logIn();
@@ -163,7 +194,7 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     const attempt = await callTool({ app, userId: "wang", runId: null, spaceId: "shop", spaces: ["shop"], tools: null, actor: "agent" },
       "apply_code_run", { run_id: d.id });
     expect(attempt.isError).toBe(true);
-    expect(attempt.text).toContain("请发起人在网页");
+    expect(attempt.deniedCapability).toBe("coding.apply");
     expect(calls).toEqual([]);
     const res = await as("wang", "POST", `/api/runs/${d.id}/apply`, {});
     expect(res.statusCode, res.body).toBe(200);
@@ -367,6 +398,27 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
 describe("没有自己的 Git 登录时用本人的（credentials.ownerGit）", () => {
   const owner = () => nameForOthers(app, OWNER);
   beforeEach(async () => { app.config.credentials.ownerGit = true; await plugin(); });
+
+  it("助手有推送权也要持有人确认借用登录，确认后再次验权", async () => {
+    const d = await delegation();
+    app.config.approvals.waitSeconds = 0;
+    for (const cap of ["coding.apply", "coding.push"]) await sql(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('wang',?,'space','shop','allow',?,'owner')", cap, new Date().toISOString());
+    const send = () => callTool({ app, userId: "wang", actor: "agent", spaceId: "shop", spaces: ["shop"], runId: null, tools: null }, "apply_code_run", { run_id: d.id });
+    const { listAsks } = await import("../../../../src/kernel/asks/asks.ts");
+    const pending = async () => (await listAsks(app, { userId: "owner", status: "pending" })).find(a => a.tool === "apply_code_run")!;
+    expect((await send()).text).toContain("批准");
+    expect(tip(host, `refs/heads/${d.branch}`)).toBe("");
+    const ask = await pending();
+    await expect(answerAsk(app, ask.id, { by: "wang", approved: true })).rejects.toThrow();
+    await sql(app.db, "update member_capability_overrides set revoked=1 where user_id='wang' and capability='coding.push'");
+    expect((await answerAsk(app, ask.id, { by: "owner", approved: true })).result).toContain("失败");
+    expect(tip(host, `refs/heads/${d.branch}`)).toBe("");
+    await sql(app.db, "update member_capability_overrides set revoked=0 where user_id='wang' and capability='coding.push'");
+    expect((await send()).text).toContain("批准");
+    const sent = await answerAsk(app, (await pending()).id, { by: "owner", approved: true });
+    expect(sent.result).toContain("已确认");
+    expect(tip(host, `refs/heads/${d.branch}`)).toBe(d.head);
+  });
 
   it("推送走这台机器的 Git，提交仍是他的名字，只有他自己能确认；写审计和运行事件", async () => {
     const d = await delegation();
