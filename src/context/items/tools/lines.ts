@@ -4,6 +4,8 @@ import { lineStateSchema, proposeSchema } from "../work/line-schemas.ts";
 import { HttpError, localStamp, truncate } from "../../../core/util.ts";
 import { CHANGE_TYPES } from "../changes/changes.ts";
 import { OWNER, nameForOthers, findUser } from "../../../core/users.ts";
+import { requirePersonalTask } from "../../../kernel/runs/member-maintenance.ts";
+import { isToolOwner } from "../../../kernel/identity/tools.ts";
 import { taskTool } from "../../../kernel/tools/turn.ts";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { findItem } from "../store.ts";
@@ -114,10 +116,11 @@ export function registerWorkLineTools() {
   });
 
   def({
-    name: "propose_lines", description: "每晚整理近况时，把本人这几周在推动、还没结束的几条线交给宿主：名字、目标、为什么算本人在推动（why）、相关事项、群和文档。和已有工作线对得上的（同名，或列了它下面的事项）宿主直接补材料、把没挂的事项挂上去；新的、里面有本人还开着的事项的，宿主直接归成一条助手自己跟着的线，不问本人（工作页上能改名、解散）。已经结束的事、别人负责的事不交。只给 work-state 角色交结果。",
+    name: "propose_lines", description: "整理近况时，把本人这几周在推动、还没结束的几条线交给宿主：名字、目标、为什么算本人在推动（why）、相关事项、群和文档。和已有工作线对得上的（同名，或列了它下面的事项）宿主直接补材料、把没挂的事项挂上去；新的、里面有本人还开着的事项的，宿主直接归成一条助手自己跟着的线，不问本人（工作页上能改名、解散）。已经结束的事、别人负责的事不交。只给 work-state 角色交结果。",
     write: true, schema: proposeSchema, available: taskTool("work-state", "work-state"),
     handler: async (ctx, a) => {
-      if (!ctx.runId) throw new HttpError(403, "只有每晚的近况整理能归工作线");
+      if (!ctx.runId) throw new HttpError(403, "只有近况整理能归工作线");
+      if (!isToolOwner(ctx.userId)) await requirePersonalTask(ctx.app, ctx.runId, "work-state");
       return (await import("../work/lines.ts")).proposeLines(ctx.app, ctx.runId, a, ctx.writable ?? ctx.spaces);
     },
   });

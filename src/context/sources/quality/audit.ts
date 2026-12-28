@@ -13,7 +13,7 @@ import { readPage } from "../../wiki/store.ts";
 import { UNOPENED_PAGE_DAYS, unopenedWikiPages } from "../../search/search-log.ts";
 import { wikiWritesItself } from "../../wiki/auto-writing.ts";
 import { checkPublished, FACT_KINDS, isWrong, pageChecks, type Finding } from "../../wiki/verify.ts";
-import { auditLevel, levelCandidates } from "./levels.ts";
+import { auditLevel, levelCandidates, personalLevelCheck } from "./levels.ts";
 import { aiText, aiTextLabel } from "../../../kernel/agent/ai/model-names.ts";
 import { classify } from "../../../kernel/modules/context-classes.ts";
 import { pageKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
@@ -353,6 +353,7 @@ async function currentPage(app: App, spaceId: string, slug: string, at: string, 
 }
 
 registerHandler("quality-audit", async (ctx: RunContext) => {
+  if (ctx.run.input.personalTask) return personalLevelCheck(ctx);
   const app = ctx.app;
   const { userId } = await requireHostAccount(app, await runUser(app, ctx.run.id));
   const spaces = await runSpaceLimit(app, ctx.run.id);

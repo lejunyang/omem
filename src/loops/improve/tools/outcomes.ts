@@ -2,10 +2,7 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { taskTool } from "../../../kernel/tools/turn.ts";
-import { canAccessRun } from "../../../kernel/identity/permissions.ts";
-import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { isToolOwner } from "../../../kernel/identity/tools.ts";
-import { one } from "../../../core/db.ts";
 import { modelDisplayName } from "../../../kernel/agent/ai/ai-keys.ts";
 
 export function registerReviewReplyOutcomesTool() {
@@ -43,12 +40,8 @@ export function registerReviewReplyOutcomesTool() {
     handler: async (ctx, a) => {
       if (ctx.role !== "outcome-reviewer") throw new HttpError(403, "只有 outcome-reviewer 能交回扫的结论");
       if (!ctx.runId) throw new HttpError(400, "review_reply_outcomes 只在回扫回答的运行里用");
-      if (!isToolOwner(ctx.userId)) for (const task of a.tasks) {
-        const previous = task.task && await one<{ run_id: string }>(ctx.app.db, "select run_id from reply_tasks where id=?", task.task);
-        if (previous && await runUser(ctx.app, previous.run_id) !== ctx.userId) throw new HttpError(403, "不能修改另一个人的复盘");
-        for (const answer of task.answers) if (await runUser(ctx.app, answer.run_id) !== ctx.userId ||
-            !await canAccessRun(ctx.app, ctx.userId, answer.run_id, "runs.operate")) throw new HttpError(403, "只能复盘自己的回答");
-      }
+      if (!isToolOwner(ctx.userId))
+        return (await import("../personal-outcomes.ts")).submitPersonalOutcomes(ctx.app, ctx.runId, a.tasks);
       const { submitTasks } = await import("../outcome-review.ts");
       // The model under the name it answers as: an endpoint ID would not say who judged.
       const by = [ctx.agentProfile, await modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || "outcome-reviewer";

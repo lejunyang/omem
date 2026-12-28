@@ -5,7 +5,7 @@ import { state } from "../../../store";
 
 export type Schedule = {
   id: string; kind: string; cron: string; enabled: boolean; lastRunAt: string | null;
-  config?: Record<string, unknown>; canEdit?: boolean; canRun?: boolean; canConfigure?: boolean;
+  config?: Record<string, unknown>; canEdit?: boolean; canRun?: boolean; canConfigure?: boolean; personal?: string;
 };
 type ScheduleList = { schedules: Schedule[]; next: Record<string, string | null>; labels: Record<string, string> };
 

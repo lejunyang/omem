@@ -34,7 +34,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "repo-lessons", required: false },
     ],
     writes: [{ kind: "cases", required: true }, { kind: "memory", required: false }, { kind: "pages", required: false }],
-    files: ["outcome-review.ts"],
+    files: ["outcome-review.ts", "personal-outcomes.ts"],
   },
   // replay.ts judgeCall：无工具、输入冻结证据，评分写运行/回放记录。
   {

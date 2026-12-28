@@ -1,9 +1,15 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../../../../src/main.ts";
-import { one } from "../../../../src/core/db.ts";
+import { one, run } from "../../../../src/core/db.ts";
+import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import * as accounts from "../../../../src/kernel/agent/accounts/member-run-ai.ts";
+import { setAssist } from "../../../../src/kernel/identity/member-assist.ts";
+import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
-import { stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, createRun, getRun, stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { registerScheduleKind, stopScheduler, upsertSchedule } from "../../../../src/kernel/runs/scheduler.ts";
@@ -66,6 +72,86 @@ describe("成员从材料页整理，以及从设置运行已授权的定时任�
       for (const bad of [{ ...payload, mode: "triage" }, { ...payload, space: hidden }])
         expect((await server.inject({ method: "POST", url, payload: bad, headers: hdr })).statusCode).toBe(403);
     }
+  });
+
+  it("已授权的成员可以按次整理自己的工作线、抽检材料和复核回答，不动全库任务", async () => {
+    const userId = "case-worker", spaceId = "personal-case-worker";
+    const role = await saveRole(app, { id: "case-role", name: "手动整理", scope: "global", permissions: ["settings.assistant.view", "schedules.run"] });
+    await createUser(app, { id: userId, name: "小林", role: role.id });
+    const me = await headers(userId);
+    const start = (id: string) => server.inject({ method: "POST", url: `/api/schedules/${id}/run`, headers: me, payload: { mine: true } });
+    const handle = async (id: string) => {
+      await run(app.db, "update runs set status='running' where id=?", id);
+      const job = await getRun(app, id);
+      return __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+    };
+    expect((await start("work-state")).statusCode).toBe(403);
+    const account = vi.spyOn(accounts, "routineUseProblem").mockResolvedValue(null);
+    const routine = (on: boolean, perDay = 3) => setAssist(app, { people: { [userId]: { routine: on, perDay, uses: ["shared"] } } });
+    await routine(true);
+    const local = await upsertItem(app, undefined, { userId, spaceId, title: "计划演练" }, "user");
+    await upsertItem(app, undefined, { userId: "owner", spaceId: "personal", title: "外部事项" }, "user");
+    const doc = await upsertSource(app, { spaceId, uri: "doc:exercise", kind: "doc", title: "演练清单", text: "交接时核对场次。" });
+    await run(app.db, "update sources set attention='reference', attention_by='agent', attention_at=? where id=?", new Date().toISOString(), doc.id);
+    const thread = await createThread(app, { userId, spaceId, channel: "web" });
+    const answer = async (who: string, question: string, conversation = thread) => {
+      const r = await createRun(app, { kind: "ask", userId, spaceId, lane: conversation.id, input: { conversationId: conversation.id }, title: "询问演练" });
+      await addMessage(app, conversation.id, "user", question, r.id, { userId });
+      await addMessage(app, conversation.id, "assistant", "周四举行。", r.id);
+      await run(app.db, "update runs set status='done', identity_id=? where id=?", who, r.id);
+      return r.id;
+    };
+    const ownAnswer = await answer(userId, "演练什么时候开始？"), other = await answer("owner", "借用别人的账号");
+    const model = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+      const ctx: ToolContext = { app, userId, spaceId, runId: input.runId, actor: "agent", role: input.role, tools: null, spaces: [spaceId] };
+      expect(input).toMatchObject({ userId, spaces: [spaceId], readScope: [spaceId], noExtraMcp: true, fullAccess: false });
+      expect(input.task).not.toMatch(/借用别人的账号|外部事项/);
+      const tool = input.requiredTools![0];
+      const task = (id: string) => ({ tasks: [{ title: "查询演练", answers: [{ run_id: id, label: "next", why: "已确认时间" }], type: "查询", outcome: "done" }] });
+      if (tool === "review_reply_outcomes") {
+        expect(input.task).toContain("演练什么时候开始");
+        expect((await callTool(ctx, tool, task(other))).isError).toBe(true);
+        const newer = await answer(userId, "新话题", await createThread(app, { userId, spaceId, channel: "web" }));
+        expect((await callTool(ctx, tool, task(newer))).isError).toBe(true);
+      }
+      const data = tool === "review_reply_outcomes" ? task(ownAnswer) : tool === "submit_level_check" ? { verdict: "ok", reason: "内容与级别相符" }
+        : { lines: [{ name: "项目 A 演练", why: "场次还未全部确定", items: [local.id] }] };
+      const r = await callTool(ctx, tool, data);
+      expect(r.isError, r.text).toBe(false);
+      return { text: "完成", profileId: "fake" } as Awaited<ReturnType<typeof runner.runRole>>;
+    });
+    try {
+      const listed = (await server.inject({ method: "GET", url: "/api/schedules", headers: me })).json();
+      expect(listed.schedules.filter((s: { personal?: string }) => s.personal).map((s: { id: string }) => s.id).sort())
+        .toEqual(["outcome-review", "quality-audit", "work-state"]);
+      expect((await start("heartbeat")).statusCode).toBe(403);
+      for (const kind of ["work-state", "quality-audit", "outcome-review"]) {
+        const response = await start(kind);
+        expect(response.statusCode, response.body).toBe(200);
+        const { runId } = response.json();
+        expect((await getRun(app, runId)).input).toMatchObject({ personalTask: userId, spaces: [spaceId], routine: true, accountUses: ["shared"] });
+        expect((await start(kind)).statusCode).toBe(409);
+        if (kind === "work-state") {
+          await routine(false);
+          await expect(handle(runId)).rejects.toMatchObject({ status: 403 });
+          await routine(true);
+          await run(app.db, "update runs set beneficiary_id='owner' where id=?", runId);
+          await expect(handle(runId)).rejects.toMatchObject({ status: 403 });
+          await run(app.db, "update runs set beneficiary_id=? where id=?", userId, runId);
+        }
+        const out = await handle(runId);
+        expect(out).toHaveProperty("summary");
+        await run(app.db, "update runs set status='done' where id=?", runId);
+        const job = await getRun(app, runId);
+        if (kind === "quality-audit") expect(job.output.levelCheck).toMatchObject({ verdict: "ok" });
+        if (kind === "outcome-review") expect(job.output.personalReview).toMatchObject([{ answers: [{ run_id: ownAnswer }] }]);
+      }
+      expect(model.mock.calls.map(c => c[1].role)).toEqual(["work-state", "wiki-checker", "outcome-reviewer"]);
+      expect(await one(app.db, "select 1 from items where user_id=? and kind='line' and title=?", userId, "项目 A 演练")).toBeTruthy();
+      expect(await one(app.db, "select 1 from reply_tasks where title='查询演练'")).toBeUndefined();
+      expect(await one(app.db, "select 1 from quality_audits where space_id=?", spaceId)).toBeUndefined();
+      expect((await start("work-state")).statusCode).toBe(403);
+    } finally { model.mockRestore(); account.mockRestore(); }
   });
 
   it("可见、改周期、立即运行独立；设置不泄露隐藏规则的定时行或成员私有参数", async () => {

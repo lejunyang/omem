@@ -3985,6 +3985,25 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: "本轮放行未完成项" }).waitFor();
     await p.mouse.move(4, 4);
   } },
+  { name: "member-maintenance", path: "/settings?tab=schedules", init: { "omem-token": xiaowuToken }, before: async p => {
+    const { ensureDefaultSchedules } = await import("../src/kernel/runs/scheduler.ts");
+    const { saveRole } = await import("../src/kernel/identity/permissions.ts");
+    const { setUserRole } = await import("../src/core/users.ts");
+    await ensureDefaultSchedules(app);
+    const role = await saveRole(app, { id: "personal-jobs", scope: "global", name: "手动整理",
+      permissions: ["settings.assistant.view", "schedules.run"] });
+    await setUserRole(app, xiaowu.id, role.id);
+    await p.route("**/api/settings", async route => {
+      const data = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...data, home: "~/.omem" } });
+    });
+  }, prepare: async p => {
+    await p.getByRole("button", { name: "工作近况和人物卡", exact: true }).click();
+    await p.getByRole("button", { name: "整理我的工作线" }).waitFor();
+    await p.locator("#set-sched-organize").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(300);
+  } },
   { name: "member-profile-draft", path: "/evolution?view=mine", init: { "omem-token": xiaolinToken }, before: async () => {
     // Keep this last. The other member shots show the original role.
     const { saveRole } = await import("../src/kernel/identity/permissions.ts");

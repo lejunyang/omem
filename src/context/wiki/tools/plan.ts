@@ -1,5 +1,7 @@
 import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
+import { requirePersonalTask } from "../../../kernel/runs/member-maintenance.ts";
+import { isToolOwner } from "../../../kernel/identity/tools.ts";
 import { taskTool } from "../../../kernel/tools/turn.ts";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -128,7 +130,7 @@ export function registerLevelCheckTool() {
   coreDef({
     name: "submit_level_check",
     available: taskTool("wiki-checker", "quality-audit"),
-    description: "夜间定级抽检交结论：对 / 不对（给出建议级别和理由）/ 看不出来。只记录，不改级别。",
+    description: "定级抽检交结论：对 / 不对（给出建议级别和理由）/ 看不出来。只记录，不改级别。",
     write: true,
     schema: z.object({
       verdict: z.enum(["ok", "wrong", "unchecked"]),
@@ -139,7 +141,11 @@ export function registerLevelCheckTool() {
       const me = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const target = me?.output.levelTarget as { spaceId: string; target: string } | null;
       if (!me || me.kind !== "quality-audit" || me.status !== "running" || ctx.role !== "wiki-checker" || !target)
-        throw new HttpError(400, "只能在夜间定级核对步骤中提交");
+        throw new HttpError(400, "只能在定级核对步骤中提交");
+      if (!isToolOwner(ctx.userId)) {
+        const task = await requirePersonalTask(ctx.app, me.id, "quality-audit");
+        if (task.spaceId !== target.spaceId) throw new HttpError(403, "只能核对个人任务指定的材料");
+      }
       await inScope(ctx, target.spaceId, "定级抽检");
       if (a.verdict === "wrong" && !a.suggestedLevel) throw new HttpError(400, "不对时要给出建议级别");
       await setRunOutput(ctx.app, me.id, { levelCheck: a });

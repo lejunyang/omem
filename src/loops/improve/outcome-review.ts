@@ -560,6 +560,7 @@ async function recountTask(app: App, id: string) {
 }
 
 registerHandler("outcome-review", async (ctx: RunContext) => {
+  if (ctx.run.input.personalTask) return (await import("./personal-outcomes.ts")).personalOutcomes(ctx);
   const app = ctx.app;
   const { userId, spaceId } = await requireLibraryJob(app, ctx.run);
   const backfill = (ctx.run.input as { nominate?: string[] }).nominate;

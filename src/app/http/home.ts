@@ -1,9 +1,11 @@
 import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { listRuns, shownRun } from "../../kernel/agent/run/runs.ts";
+import { createRun, listRuns, shownRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
-import { all } from "../../core/db.ts";
+import { all, one, withinTx } from "../../core/db.ts";
+import { personalTask } from "../../kernel/runs/member-maintenance.ts";
+import { mayRunRoutine, routineRunInput } from "../../context/items/members/member-routine.ts";
 import { listNotifications } from "../../kernel/asks/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules, listRemindExamples } from "../../kernel/asks/notify-lessons.ts";
 import { defaultSchedule, listSchedules, nextRuns, scheduleLabels, triggerSchedule, upsertSchedule, type Schedule } from "../../kernel/runs/scheduler.ts";
@@ -38,7 +40,8 @@ async function scheduleAccess(app: App, userId: string) {
       if (!rule || !(await ruleAccess(app, userId, rule, scope)).view || (rule.temporary && !owner)) return null;
       if (!owner) return { canEdit: false, canRun: run && maintainRules && rule.enabled, canConfigure: false };
     }
-    return { canEdit: edit, canRun: run, canConfigure: owner };
+    const personal = run && !owner && s.id === s.kind ? await personalTask(app, userId, s.kind) : null;
+    return { canEdit: edit, canRun: run, canConfigure: owner, ...(personal && { personal: personal.label }) };
   }
   return { spaces, row };
 }
@@ -96,6 +99,20 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
     const grants = await (await scheduleAccess(app, who(req))).row(job);
     if (!grants) throw new HttpError(404, "定时任务不存在");
     if (!grants.canRun) throw new HttpError(403, "没有执行这个定时任务的权限");
+    if (q(z.object({ mine: z.boolean().optional() }), req.body ?? {}).mine) {
+      const userId = who(req);
+      const task = job.id === job.kind && await personalTask(app, userId, job.kind);
+      if (!task) throw new HttpError(403, "此任务没有可用的个人操作");
+      const lane = `personal:${task.kind}:${userId}`;
+      return withinTx(app.db, async () => {
+        if (await one(app.db, "select 1 from runs where lane=? and status in ('queued','running')", lane))
+          throw new HttpError(409, "这项个人任务已经在进行");
+        if (!await mayRunRoutine(app, userId)) throw new HttpError(403, "例行推进不可用，请检查账号来源和今日额度");
+        const job = await createRun(app, { kind: task.kind, spaceId: task.spaceId, userId, title: task.label, lane,
+          input: { personalTask: userId, spaces: [task.spaceId], ...routineRunInput(app, userId) } });
+        return { ok: true, runId: job.id };
+      });
+    }
     return { ok: await triggerSchedule(app, id) };
   });
 }

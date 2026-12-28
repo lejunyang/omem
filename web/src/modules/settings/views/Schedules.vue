@@ -70,9 +70,12 @@ async function act(s: Schedule, flag: "canEdit" | "canRun" | "canConfigure", bod
   const user = state.me?.id;
   try {
     if (flag === "canRun") {
-      const result = await post<{ ok?: boolean }>(url + "/run");
+      const result = body?.mine && s.personal
+        ? await post<{ ok: boolean; runId: string }>(url + "/run", { mine: true })
+        : await post<{ ok?: boolean; runId?: string }>(url + "/run");
       if (user !== state.me?.id) return;
       if (result?.ok === false) toast("未能触发这项任务", "error");
+      else if (result?.runId) toast("已安排这次个人任务", "ok", `#/runs/${result.runId}`);
       else toast("已触发", "ok", "#/runs");
     } else {
       await put(url, body);
@@ -210,6 +213,10 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
             {{ fullOf(s) }}
             <RouterLink v-if="showRules && ruleId(s)" :to="{ path: '/rules', query: { id: ruleId(s) } }">打开这条规则</RouterLink>
           </p>
+          <div v-if="s.personal && allows(s, 'canRun')" class="row wrap">
+            <button type="button" class="btn sm" :aria-label="s.personal" :disabled="pending.has(s.id)" @click="act(s, 'canRun', { mine: true })">{{ s.personal }}</button>
+            <span class="muted small">只处理你的个人空间，计入今天的例行推进额度。</span>
+          </div>
           <CronEditor v-if="allows(s, 'canEdit')" :model-value="s.cron" :timezone="config?.timezone" @change="(cron) => act(s, 'canEdit', { cron })" />
           <p v-else class="muted small">定时表达式（只读） <code>{{ s.cron }}</code></p>
           <p v-if="next[s.id]" class="small muted">下一次：{{ fmtTime(next[s.id]!) }}</p>

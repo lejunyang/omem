@@ -1,10 +1,12 @@
-import { seqFlatMap } from "../../../core/seq.ts";
+import { seqFlatMap, seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { catalog, nodePath, sourcesUnder, type Catalog } from "../catalog.ts";
 import { LEVEL_LABELS, type Level } from "../intake/attention.ts";
 import { getRun, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { requirePersonalTask, runPersonalTask } from "../../../kernel/runs/member-maintenance.ts";
 import { runReadScope, runUser } from "../../../kernel/identity/run-subjects.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
 import { aiText } from "../../../kernel/agent/ai/model-names.ts";
@@ -139,4 +141,28 @@ export async function auditLevel(ctx: RunContext, c: LevelCandidate) {
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,'level',?,?,?)`, id, now(), c.pipeline, c.spaceId, c.target, c.writtenAt,
     c.runId, writerAi, ai, ctx.run.id, verdict, verdict === "wrong" ? 1 : 0, "目录优先，隐藏级别优先，影响范围和新近程度排序", c.level, got?.suggestedLevel ?? null, got?.reason ?? "未提交结论");
   return { id, verdict };
+}
+
+/** One personal sample. The run keeps its result, without consuming an instance audit or changing a level. */
+export async function personalLevelCheck(ctx: RunContext) {
+  const { app } = ctx;
+  const { userId, spaceId } = await requirePersonalTask(app, ctx.run.id, "quality-audit");
+  for (const c of await levelCandidates(app, app.config.quality.audit.levels, [spaceId])) {
+    const ids = c.type === "source" ? [c.key] : c.sourceIds ?? [];
+    const visible = async () => ids.length && await currentLevel(app, c) &&
+      !await seqSome(ids, async id => await sourceVisible(app, userId, id) !== true);
+    if (!await visible()) continue;
+    const task = await levelEvidence(app, c);
+    if (!await visible()) continue;
+    await setRunOutput(app, ctx.run.id, { levelCheck: null, levelTarget: { spaceId, target: c.target } });
+    try {
+      await runPersonalTask(ctx, "quality-audit", task + "\n只核对这份个人材料的分级，用 submit_level_check 交回建议。");
+      const check = (await getRun(app, ctx.run.id)).output.levelCheck as LevelCheck | null;
+      if (!await visible()) return { summary: "材料已变化，本次结论不再适用", levelCheck: null };
+      return { sample: c.target, summary: check?.reason ?? "没有返回分级结论" };
+    } finally {
+      await setRunOutput(app, ctx.run.id, { levelTarget: null });
+    }
+  }
+  return { summary: "没有待核对的个人材料分级" };
 }

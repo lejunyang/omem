@@ -339,6 +339,14 @@ it("can run but cannot edit or configure, including nested settings and absent r
   await flush();
   expect(named("展开")).toBeUndefined();
 });
+it("runs personal maintenance separately from triggering the instance schedule", async () => {
+  state.me.caps = ["settings.assistant.view", "schedules.run"];
+  await schedules({ ...schedule, id: "work-state", kind: "work-state", canRun: true, personal: "整理我的工作线" });
+  await click(named("展开"));
+  await click(named("整理我的工作线"));
+  expect(api.post).toHaveBeenCalledWith("/api/schedules/work-state/run", { mine: true });
+  expect(api.put).not.toHaveBeenCalled();
+});
 it("lets canEdit change the schedule without run or configuration privileges", async () => {
   state.me.caps = ["settings.assistant.view"];
   await schedules({ ...schedule, kind: "lark-curate", canEdit: true });
