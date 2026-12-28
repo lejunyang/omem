@@ -146,6 +146,27 @@ it("每条启用的接口权限和工具分组都引用目录里声明的权限"
     expect(group.capability === "owner" || known(group.capability), group.id + ": " + group.capability).toBe(true);
 });
 
+it("七项日常工具随成员提问权开放和收回，访客、观察者和服务账号单有提问权也不能用", async () => {
+  const daily = ["request_command_approval", "wake", "lark_react", "ui_page", "learning_progress", "create_card", "set_learning_goal"];
+  const available = async (id: string) => {
+    const check = await memberToolAccess(app, id);
+    const tools: string[] = [];
+    for (const name of daily) if (!("deniedCapability" in await check(name))) tools.push(name);
+    return tools;
+  };
+  for (const role of ["member", "admin", "viewer", "observer", "service"]) {
+    const preset = role === "service" ? "member" : role;
+    const { id } = await createUser(app, { id: "daily-" + role, name: role, role: preset });
+    if (role === "service") await run(app.db, "update users set kind='service' where id=?", id);
+    const ordinary = role === "member" || role === "admin";
+    expect(await available(id), role).toEqual(ordinary ? daily : []);
+    const overrides = [{ capability: "ask.send", scope_kind: "global", scope_id: "", effect: ordinary ? "deny" : "allow" }];
+    expect((await request("PUT", `/api/members/${id}/capabilities`, { preset, overrides })).statusCode, role).toBe(200);
+    expect(await can(app, id, "ask.send"), role).toBe(!ordinary);
+    expect(await available(id), role).toEqual([]);
+  }
+});
+
 it("独立授权的业务权限逐项保存、替换和收回，不连带其他操作、成员或空间", async () => {
   const entries = (await capabilityCatalog(app)).filter(c => c.explicitOnly && !c.includedIn.length);
   const id = "grant-member", other = "grant-other", admin = "grant-admin";
