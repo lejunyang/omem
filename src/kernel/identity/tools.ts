@@ -6,6 +6,7 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
+  peer_search: "peers.search", peer_read: "peers.pull",
   generate_image: "media.images.generate", plugin_query: "ask.send", plugin_put: "memory.write",
   propose_ai_policy: "settings.ai.edit", propose_probe: "rules.probes.suggest",
   read_change: "profiles.changes.view", revise_proposal: "profiles.proposals.edit",
@@ -72,7 +73,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   make_qr: "ask.send",
   // A chart of numbers handed in, kept on the run the same way.
   make_chart: "ask.send",
-  peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",
+  suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",
   scan: "search.use", find_symbol: "search.use", source_outline: "sources.view", list_sources: "sources.view",
   write_file: "sources.edit", save_note: "sources.edit", import_url: "sources.edit", annotate_source: "sources.edit", set_source_attention: "sources.edit",
   describe_source: "sources.edit", review_notes: "sources.edit",
@@ -190,6 +191,11 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
       if (read) return capable.length ? { ...allowedScope, spaces: capable } : await denied();
       const writable = writableInRun(capable);
       return writable.length ? { ...allowedScope, writable } : await denied();
+    }
+    if (cap === "peers.search" || cap === "peers.pull") {
+      const permitted = access.spaces.filter(s => s.mirror && (!spaces || spaces.includes(s.id)) && access.source(cap, s.id)
+        && access.source(cap === "peers.search" ? "search.use" : "sources.view", s.id)).map(s => s.id);
+      return permitted.length ? { ...allowedScope, spaces: permitted } : await denied();
     }
     if (name === "list_rules" || name === "save_rule") {
       // A global grant retains its existing scope; a space grant is only for shared

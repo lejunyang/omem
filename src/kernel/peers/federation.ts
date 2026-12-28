@@ -172,9 +172,9 @@ export async function fedSearch(app: App, userId: string, input: { query: string
 }
 
 /** One shared source, whole (up to a size). */
-export async function fedSource(app: App, userId: string, id: string) {
+export async function fedSource(app: App, userId: string, id: string, expectedSpace?: string) {
   const s = await one<{ id: string; space_id: string; kind: string; uri: string; title: string; origin_key: string | null; updated_at: string; deleted_at: string | null }>(app.db, "select id, space_id, kind, uri, title, origin_key, updated_at, deleted_at from sources where id = ?", id);
-  if (!s || s.deleted_at) throw new HttpError(404, "材料不存在");
+  if (!s || s.deleted_at || (expectedSpace && expectedSpace !== s.space_id)) throw new HttpError(404, "材料不存在");
   const g = await grant(app, userId, s.space_id);
   if (g.mode === "cite") throw new HttpError(403, "这个空间只允许检索和在线引用，不能取回副本");
   if (!allowsSource(g.kinds, s.kind) || await keptHere(app, s.id)) throw new HttpError(403, "这类材料没有共享");
@@ -286,8 +286,9 @@ async function releaseMirror(app: App, s: SubRow) {
   const mirror = sp?.settings.mirror as Mirror | undefined;
   if (!sp || mirror?.peer !== s.peer || mirror.remoteSpace !== s.remote_space) return;
   await run(app.db, `delete from peer_aliases where peer = ? and (
+    (entity = 'search-source' and local_id = ?) or
     (entity = 'source' and local_id in (select id from sources where space_id = ?)) or
-    (entity = 'memory' and local_id in (select id from memories where space_id = ?)))`, s.peer, sp.id, sp.id);
+    (entity = 'memory' and local_id in (select id from memories where space_id = ?)))`, s.peer, address(toSub(s)), sp.id, sp.id);
   await updateSpace(app, sp.id, { settings: { ...sp.settings, mirror: undefined } });
 }
 
@@ -398,15 +399,32 @@ async function storeMirrorSource(app: App, peer: string, space: string, remoteId
   return r.id;
 }
 
-/** Bring one of another server's sources here (to cite it): into the mirror space of its subscription. */
-export async function peerRead(app: App, peer: string, remoteId: string) {
+/** Bind a returned source id to its subscription. The mapping is not a permission. */
+const address = (s: Subscription) => JSON.stringify([s.id, s.remoteSpace, s.localSpace, s.mode]);
+export async function notePeerSource(app: App, hit: PeerHit, sub: Subscription) {
+  if (hit.type !== "source" || hit.reference || sub.mode === "cite" || hit.peer !== sub.peer ||
+      hit.space !== sub.remoteSpace || hit.localSpace !== sub.localSpace) return;
+  await setAlias(app, sub.peer, "search-source", hit.id, address(sub));
+}
+
+/** A caller with limited scope must resolve the exact subscription before sending a source id. */
+export async function peerRead(app: App, peer: string, remoteId: string, permit?: (s: Subscription) => Promise<boolean>) {
+  const denied = () => new HttpError(403, "请先在有权限的镜像空间用 peer_search 检索这份材料");
+  const expected = permit ? await aliasOf(app, peer, "search-source", remoteId) : null;
+  const before = expected && (await listSubscriptions(app)).find(s => s.peer === peer && address(s) === expected);
+  if (permit && (!before || before.mode === "cite" || !await permit(before))) throw denied();
   const known = await aliasOf(app, peer, "source", remoteId);
-  const d = await peerJson<{ id: string; space: string; kind: string; uri: string; title: string; originKey: string | null; text: string; truncated: boolean }>(app, peer, `/api/fed/source/${encodeURIComponent(remoteId)}`, undefined, 30_000);
-  const sub = (await listSubscriptions(app)).find((s) => s.peer === peer && s.remoteSpace === d.space);
-  if (!sub) throw new HttpError(404, `没有订阅 ${peer} 的空间 ${d.space}`);
-  if (sub.mode === "cite") throw new HttpError(403, "这个空间只允许在线引用，不能取回副本");
-  const id = await storeMirrorSource(app, peer, sub.localSpace, remoteId, d);
-  return { id, title: d.title, space: sub.localSpace, lines: d.text.split("\n").length, truncated: d.truncated, existed: known === id };
+  const bound = before ? `?space=${encodeURIComponent(before.remoteSpace)}` : "";
+  const d = await peerJson<{ id: string; space: string; kind: string; uri: string; title: string; originKey: string | null; text: string; truncated: boolean }>(app, peer, `/api/fed/source/${encodeURIComponent(remoteId)}${bound}`, undefined, 30_000);
+  if (d.id !== remoteId || (before && before.remoteSpace !== d.space)) throw denied();
+  return withinTx(app.db, async () => {
+    const sub = (await listSubscriptions(app)).find(s => s.peer === peer && s.remoteSpace === d.space);
+    if (permit && (!sub || address(sub) !== expected || !await permit(sub))) throw denied();
+    if (!sub) throw new HttpError(404, `没有订阅 ${peer} 的空间 ${d.space}`);
+    if (sub.mode === "cite") throw new HttpError(403, "这个空间只允许在线引用，不能取回副本");
+    const id = await storeMirrorSource(app, peer, sub.localSpace, remoteId, d);
+    return { id, title: d.title, space: sub.localSpace, lines: d.text.split("\n").length, truncated: d.truncated, existed: known === id };
+  });
 }
 
 /** One sync subscription: apply the other server's changes since the last time. */

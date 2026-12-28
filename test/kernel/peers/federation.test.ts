@@ -81,6 +81,39 @@ describe("sharing between servers", async () => {
     expect((await peerRead(B, "server-a", hit.id)).id).toBe(local.id);
   });
 
+  it("成员只向获准订阅查询，取回前核对命中，响应后重新检查权限", async () => {
+    const userId = "remote-reader", spaceId = "server-a-handbook", peer = "server-a";
+    await createUser(B, { id: userId, name: "小林" });
+    await addMember(B, spaceId, userId, "reader");
+    const grant = async (cap: string, effect = "allow") => {
+      await run(B.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'space',?,?,?,'owner')", userId, cap, spaceId, effect, new Date().toISOString());
+    };
+    const ctx: ToolContext = { app: B, userId, spaceId, runId: null, spaces: [spaceId], actor: "agent", tools: null };
+    const search = () => callTool(ctx, "peer_search", { peer, query: "住宿标准" });
+    const read = (source: string) => callTool(ctx, "peer_read", { peer, source });
+    expect((await search()).isError).toBe(true);
+    await grant("peers.search");
+    const hit = await search();
+    expect(hit.isError, hit.text).toBe(false);
+    expect(hit.text).toContain(doc.id);
+    expect((await read(doc.id)).isError).toBe(true);
+    await grant("peers.pull");
+    expect((await read(secret.id)).text).toContain("先在有权限的镜像空间");
+    await expect(fedSource(A, serviceUser, doc.id, "secret")).rejects.toMatchObject({ status: 404 });
+    let checks = 0;
+    await expect(peerRead(B, peer, doc.id, async () => ++checks === 1)).rejects.toMatchObject({ status: 403 });
+    expect(checks).toBe(2);
+    const copied = await read(doc.id);
+    expect(copied.isError, copied.text).toBe(false);
+    expect(copied.text).toContain("报销制度");
+    expect((await callTool({ ...ctx, spaces: ["project"] }, "peer_read", { peer, source: doc.id })).isError).toBe(true);
+    await grant("sources.view", "deny");
+    expect((await search()).text).not.toContain("材料 " + doc.id);
+    expect((await read(doc.id)).isError).toBe(true);
+    await removeMember(B, spaceId, userId);
+    expect((await search()).text).not.toContain("住宿标准");
+  });
+
   it("syncs pages and memories with citations pointing at the local copies, read-only here", async () => {
     const r = await syncSubscription(B, (await subscribe(B, { peer: "server-a", remoteSpace: "handbook", mode: "sync" })).id);
     expect(r.applied).toBeGreaterThan(0);

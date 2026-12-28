@@ -704,6 +704,7 @@ omem peer share team-b --space project-a:cite:wiki,memory,doc handbook:sync:wiki
 
 ### 远端查询
 
+- 成员在镜像空间按 `peers.search` 和 `peers.pull` 分别获得检索权和取回权。还要能读对应的内容。检索结果里的材料编号与订阅绑定，取回前按编号和订阅核对本次运行范围。远端按请求的空间确认材料，回到本机再查一次权限和订阅。
 - 订阅方通过 `POST /api/fed/search` 查询。在线引用走当前空间和相关空间，或工具指定的范围。订阅空间承担本地权限管理，不导入远端材料、页面或记忆。
 - `peer_aliases` 中 `entity=cite` 的记录只保存节点、空间、种类和对象 ID 到 `fed_` 编号的映射。材料和记忆用原 ID，Wiki 用空间和路径。引用沿用 `src:<编号>#L起-L止`，没有本地正文、版本或引用快照。
 - 读者打开 `GET /api/peer-citations/:id` 时，先查本地订阅和读者权限，再向对方发 `POST /api/fed/cite`，按服务账号、空间、类型和原件可见性重新判断。返回当前版本，每次最多 200 行，不缓存。渠道消息指向需要登录的本机页面，不生成公开快照。
