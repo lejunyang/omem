@@ -2,7 +2,7 @@ import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { byHandRunInput } from "../../../../context/items/members/member-routine.ts";
+import { ownerAssist } from "../../../../kernel/identity/member-assist.ts";
 import { createRun } from "../../../../kernel/agent/run/runs.ts";
 import { createAsk, registerAskAction } from "../../../../kernel/asks/asks.ts";
 import { audit, requirePerm } from "../../../../kernel/identity/permissions.ts";
@@ -27,6 +27,7 @@ async function check(app: App, userId: string, kbId: string, space: string) {
 export async function offerScout(app: App, kbId: string, userId: string, space: string) {
   const { kb, target } = await check(app, userId, kbId, space);
   const issuer = (await hostAccount(app)).userId;
+  if (issuer === userId) throw new HttpError(400, "请选择接收任务的成员");
   const ask = await createAsk(app, {
     userId, runId: null, context: { handler, kbId, space, issuer },
     question: `请你的助手判断知识库《${kb.name}》是否归入「${target.name}」？只提供这本知识库的名称、简介和该空间的说明，建议交给知识库管理人确认。会使用你的助手额度。`,
@@ -42,7 +43,7 @@ registerAskAction(handler, async (app, ask, context) => {
   const kbId = String(context.kbId), spaceId = String(context.space), userId = ask.userId;
   await check(app, userId, kbId, spaceId);
   const job = await createRun(app, { kind: "kb-scout", userId, spaceId, title: "给分配的飞书知识库提归属建议",
-    input: { kbIds: [kbId], assignment: ask.id, spaces: [spaceId], ...byHandRunInput(app, userId) } });
+    input: { kbIds: [kbId], assignment: ask.id, spaces: [spaceId], accountUses: ownerAssist(app, userId).uses } });
   return `已安排归类任务 ${job.id}`;
 });
 
