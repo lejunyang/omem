@@ -12,8 +12,8 @@ import { getItem, itemEvents } from "../store.ts";
 import { anchorItemEvent } from "../../sources/links/cite-anchors.ts";
 import { getRun, runEvents } from "../../../kernel/agent/run/runs.ts";
 import { resolveItemUpdate } from "../changes/update-proposals.ts";
-import { readersFor } from "../../../kernel/identity/run-subjects.ts";
-import { manageSpaces } from "../../../kernel/tools/turn.ts";
+import { readersFor, runUser } from "../../../kernel/identity/run-subjects.ts";
+import { canAccessRun } from "../../../kernel/identity/permissions.ts";
 
 // The items module's tools (src/context/items/module.ts): in the registry only while it is on.
 const def = moduleDef("items");
@@ -80,6 +80,7 @@ export function registerItemProposalTools() {
 
   def({
     name: "repair_item_association",
+    readsOwnerData: true,
     description: "本人主助手维护入口：预览或修复明确的错误事项事件/通知/交互关联，撤回错误来源并保留审计。默认只预览；不发消息。旧卡片先失效，可另用 refresh_item_notification 刷新。",
     write: true,
     schema: z.object({
@@ -90,11 +91,13 @@ export function registerItemProposalTools() {
       title: z.string().optional(), body: z.string().optional(), reason: z.string().trim().min(1), apply: z.boolean().default(false),
     }),
     handler: async (ctx, a) => {
-      await manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const from = await getItem(ctx.app, a.from_item_id), to = await getItem(ctx.app, a.to_item_id);
+      const from = await requireItem(ctx.app, a.from_item_id, ctx.userId, "write"), to = await requireItem(ctx.app, a.to_item_id, ctx.userId, "write");
       if (from.id === to.id || from.userId !== to.userId || from.userId !== ctx.userId) throw new HttpError(400, "需要同一用户的两个不同事项");
-      await inScope(ctx, from.spaceId, "事项"); await inScope(ctx, to.spaceId, "事项");
+      for (const item of [from, to]) {
+        await inScope(ctx, item.spaceId, "事项", "items.repairs.edit");
+        await validateItemRefs(ctx.app, item.sourceRefs, ctx.userId, ctx.spaces);
+      }
       await validateItemRefs(ctx.app, a.source_refs, from.userId, ctx.spaces);
       if (JSON.stringify([...from.sourceRefs].sort()) !== JSON.stringify([...a.expected_source_refs].sort())) throw new HttpError(409, "事项来源已变化");
       if (a.source_refs.some((r) => !from.sourceRefs.includes(r))) throw new HttpError(400, "待撤回来源不属于原事项");
@@ -112,8 +115,10 @@ export function registerItemProposalTools() {
       const notificationIds = [...new Set([...(a.notification_ids ?? []), ...(a.notification_id ? [a.notification_id] : [])])];
       const interactionIds = [...new Set([...(a.interaction_ids ?? []), ...(a.interaction_id ? [a.interaction_id] : [])])];
       if (affectedNotifications.some((row) => !notificationIds.includes(row.id))) throw new HttpError(400, `不能遗漏相关通知/卡片：${affectedNotifications.map((row) => row.id).join(", ")}`);
+      if (await runUser(ctx.app, a.run_id) !== ctx.userId || !await canAccessRun(ctx.app, ctx.userId, a.run_id, "runs.operate"))
+        throw new HttpError(403, "只能修复自己有权操作的运行");
       const originRun = await getRun(ctx.app, a.run_id);
-      if (originRun.spaceId) await inScope(ctx, originRun.spaceId, "运行关联");
+      if (originRun.spaceId) await inScope(ctx, originRun.spaceId, "运行关联", "runs.operate");
       const notifications = await seqMap(notificationIds, async (id) => {
         const n = await one<{ id: string; context: string; user_id: string; link: string | null }>(ctx.app.db, "select * from notifications where id=?", id);
         if (!n || n.user_id !== from.userId || !a.title || a.body === undefined) throw new HttpError(400, "通知不存在或缺少修正后的标题/正文");

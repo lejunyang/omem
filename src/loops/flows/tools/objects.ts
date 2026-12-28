@@ -2,7 +2,7 @@ import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
-import { OWNER } from "../../../core/users.ts";
+import { inScope } from "../../../kernel/tools/scope.ts";
 import { flowItem, flowActor } from "../../../context/items/tools/flow.ts";
 import { HttpError } from "../../../core/util.ts";
 import { claimSchema } from "../claim-schema.ts";
@@ -10,7 +10,7 @@ import { stepReportSchema } from "../../../context/items/changes/change-step-sto
 import { inlineStages } from "../inline.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { one } from "../../../core/db.ts";
-import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
+import { ownTurn, taskTool } from "../../../kernel/tools/turn.ts";
 import { held } from "../../../kernel/tools/approval.ts";
 import { claimCommits } from "../commits.ts";
 import { stepSchema } from "../team/step-schema.ts";
@@ -61,9 +61,10 @@ export function registerFlowTools() {
 
   def({
     name: "claim_commits", description: "本次运行的提交确定属于哪件没结束的事项：运行结束时直接挂上去（仓库分支加进材料、时间线记一笔），不问本人也不通知。拿不准、对不上、或者只是做完的独立修复，不用这个工具，用 stay_quiet。只给 commit-claim 角色交结果。",
+    available: taskTool("commit-claim", "commit-claim"),
     write: true, schema: claimSchema,
     handler: async (ctx, a) => {
-      if (ctx.role !== "commit-claim" || !ctx.runId || ctx.userId !== OWNER) throw new HttpError(403, "只有本人 commit-claim 运行能交结果");
+      if (!ctx.runId) throw new HttpError(403, "只能在提交归属核对任务里交结果");
       await flowItem(ctx, a.item, "write");
       return JSON.stringify(await claimCommits(ctx.app, ctx.runId, a));
     },
@@ -137,7 +138,7 @@ export function registerReadFlowReviewsTool() {
 
 export function registerAskMemberProgressTool() {
   def({
-    name: "ask_member_progress",
+    name: "ask_member_progress", readsOwnerData: true,
     description:
       "替本人向一位成员要本人一条工作线或一件事项的进展：item_id、问谁（member：omem 用户的 id 或名字；不填时问这件事流程里现在交给别人的那一段的承担人，只有一个人时才行）、问什么（一两句）。宿主先核对对方读得到这件事（观察者不能问），给对方建一条提问：出现在 ta 的“等我的”里，ta 绑定了飞书时由 omem 的机器人私聊发卡；同一件事对同一个人还有没答的就改那一条，不另建。" +
       "ta 回答后，原话记成这件事的一条变化，并在不急的通知里告诉本人；ta 选“现在说不了”的，几天内不再问 ta 同一件事。默认先给本人一张确认（问谁、问什么），本人点了才发；本人这一轮亲口让你去问的直接发。只在本人要知道进展、而进展在别人手里时用，不要替本人催人。",
@@ -148,7 +149,9 @@ export function registerAskMemberProgressTool() {
       question: z.string().trim().min(2).max(300).describe("问什么，一两句，直接对 ta 说（用“你”，不要写“替本人”“本人”），写清要知道的那一点，不要写成催促"),
     }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的运行能替本人向成员要进展");
+      const target = await (await import("../../../context/items/access.ts")).requireItem(ctx.app, a.item_id, ctx.userId, "read");
+      if (target.userId !== ctx.userId) throw new HttpError(403, "只能询问自己的事项");
+      await inScope(ctx, target.spaceId, "进展提问", "items.progress.ask");
       const m = await import("../../../context/items/members/member-progress.ts");
       let who = a.member;
       if (!who) {
@@ -157,21 +160,21 @@ export function registerAskMemberProgressTool() {
         if (holders.length !== 1) throw new HttpError(400, holders.length ? `这件事的流程现在同时等 ${holders.map((h) => h.name).join("、")}：用 member 写问谁` : "这件事的流程里现在没有交给别人的阶段：用 member 写问谁");
         who = holders[0].id;
       }
-      const { item, member } = await m.checkProgressAsk(ctx.app, a.item_id, who);
+      const { item, member } = await m.checkProgressAsk(ctx.app, a.item_id, who, ctx.userId);
       const w = ctx.spaces;
       if (w && !w.includes(item.spaceId)) throw new HttpError(403, `本次任务不能读空间 ${item.spaceId}`);
       const since = await m.unableSince(ctx.app, item.id, member.id);
       if (since) return `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${m.PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。告诉本人这一点，不要换个说法再问。`;
       const normalized = { item_id: item.id, member: member.id, question: a.question.trim() };
-      const direct = ctx.actor === "user" || ctx.approved || await ownerAskedThisTurn(ctx);
+      const direct = ctx.actor === "user" || ctx.approved || (!!ctx.runId && await ownTurn(ctx));
       if (!direct) {
-        const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'ask_member_progress' and status = 'pending' and args = ? order by created_at desc limit 1", OWNER, JSON.stringify(normalized));
+        const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'ask_member_progress' and status = 'pending' and args = ? order by created_at desc limit 1", ctx.userId, JSON.stringify(normalized));
         if (pending) return `同样的提问正在等本人确认（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
         const r = await held(ctx, "ask_member_progress", normalized, `要替你问 ${member.name}「${item.title}」的进展吗？\n\n${a.question.trim()}\n\n确认后发给 ta（ta 的待处理清单；绑定了飞书时机器人私聊发卡）。`);
         if (r.isError) throw new HttpError(403, r.text);
         return r.text;
       }
-      const r = await m.askMemberProgress(ctx.app, { itemId: item.id, member: member.id, question: a.question, runId: ctx.runId, by: OWNER });
+      const r = await m.askMemberProgress(ctx.app, { itemId: item.id, member: member.id, question: a.question, runId: ctx.runId, by: ctx.userId });
       return `${r.updated ? "已改了还没答的那条提问" : "已去问"} ${r.member.name}（${r.askId}）：「${r.item.title}」。ta 回答后会记成这件事的一条变化并告诉本人；在回复里告诉本人你去问了谁、问了什么，不要等 ta 回答。`;
     },
   });

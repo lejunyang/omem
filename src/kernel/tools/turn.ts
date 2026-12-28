@@ -3,12 +3,13 @@ import type { ToolContext } from "./context.ts";
 import { findAgentSpec } from "../agent/prompt/specs.ts";
 import { isBuiltinRole } from "../agent/prompt/builtin-roles.ts";
 import { HttpError } from "../../core/util.ts";
-import { OWNER, personalSpaceId, findUser } from "../../core/users.ts";
+import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { writeSpace, space, runThread } from "./scope.ts";
 import { relatedIds, findSpace, spaceFamily } from "../../core/spaces.ts";
 import { one } from "../../core/db.ts";
 import { can } from "../identity/permissions.ts";
-import { readersFor } from "../identity/run-subjects.ts";
+import { readersFor, runUser } from "../identity/run-subjects.ts";
+import type { Tool } from "./registry.ts";
 import { getRun } from "../agent/runs/read.ts";
 import { conversationUserMessages } from "../identity/context-ownership.ts";
 import { checkOwnersChats } from "./channel-points.ts";
@@ -61,10 +62,13 @@ export async function spacesFor(ctx: ToolContext, requested?: string | null, all
   return (await spaceFamily(ctx.app, one)).filter((id) => id === one || !ctx.spaces || ctx.spaces.includes(id));
 }
 
-export async function manageSpaces(ctx: ToolContext) {
-  const user = await findUser(ctx.app, ctx.userId);
-  if (!user || user.disabledAt || user.role !== "owner" || ctx.spaces !== null)
-    throw new HttpError(403, "创建空间或关联服务器仓库仅限本人的主助手（需可访问所有空间）");
+/** Hand-ins belong to the assigned run. Checked both when listing and immediately before dispatch. */
+export function taskTool(role: string, kind?: string): NonNullable<Tool["available"]> {
+  return async (app, userId, turn) => {
+    if (!turn?.runId || turn.role !== role) return false;
+    const r = await one<{ kind: string; status: string }>(app.db, "select kind,status from runs where id=?", turn.runId);
+    return !!r && (!kind || r.kind === kind) && !["cancelled", "done", "failed"].includes(r.status) && await runUser(app, turn.runId) === userId;
+  };
 }
 
 /** A candidate, a background job, or a line outside this tool token's write scope has no implicit target. */

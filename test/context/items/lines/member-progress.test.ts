@@ -47,6 +47,26 @@ async function turn(app: App, opts: { ownerAsked: boolean; userId?: string }): P
 const progressAsks = async (app: App, userId: string) => (await listAsks(app, { userId })).filter((a) => a.handler === "member-progress");
 const audits = (app: App) => all<{ action: string; target: string }>(app.db, "select action, target from audit_events where action = 'member-progress.ask' order by id");
 
+it("获准的成员可就自己的事项问协作者，答复发回实际提问人", async () => {
+  const { app, line } = await setup();
+  try {
+    const by = "xw";
+    const ctx = { app, userId: by, actor: "user" as const, runId: null, tools: null, spaces: ["proj"], spaceId: "proj" };
+    const item = await upsertItem(app, undefined, { userId: by, title: "确认排期", spaceId: "proj" });
+    const args = { item_id: item.id, member: "xl", question: "联调完成了吗？" };
+    expect((await callTool(ctx, "ask_member_progress", args)).isError).toBe(true);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'space','proj','allow',?,'owner')", by, "items.progress.ask", new Date().toISOString());
+    expect((await callTool(ctx, "ask_member_progress", args)).text).toContain("读不到");
+    await addMember(app, "proj", "xl", "reader");
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('xl','items.view','space','proj','allow',?,'owner')", new Date().toISOString());
+    expect((await callTool(ctx, "ask_member_progress", { ...args, item_id: line.id })).isError).toBe(true);
+    expect((await callTool(ctx, "ask_member_progress", args)).text).toContain("已去问");
+    const [ask] = await progressAsks(app, "xl");
+    await answerAsk(app, ask.id, { by: "xl", text: "联调完成" });
+    expect(await all(app.db, "select user_id from notifications where title like '%回了%'")).toEqual([{ user_id: by }]);
+  } finally { app.db.close(); }
+});
+
 describe("ask_member_progress", () => {
   it("asks the owner first unless the owner asked for it this turn, and audits every one sent", async () => {
     const { app, line } = await setup();

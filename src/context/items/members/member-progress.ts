@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { one, run, setKv } from "../../../core/db.ts";
-import { audit } from "../../../kernel/identity/permissions.ts";
+import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { createAsk, registerAskHandler, reviseAsk } from "../../../kernel/asks/asks.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { findUser, listUsers, OWNER, userName, type User } from "../../../core/users.ts";
@@ -12,7 +12,7 @@ import { addItemEvent, getItem, isClosed, type Item } from "../store.ts";
 import { rootOf } from "../tree.ts";
 
 /**
- * The assistant asks a member, for the owner, how one of the owner's lines or items is going
+ * The assistant asks a member, for the requester, how one of their lines or items is going
  * (`ask_member_progress`, docs/v2/kernel/multi-user.md “成员的线”). The host checks who may be asked, makes one
  * question that belongs to the member (their 等我的 on the web; their private chat with omem's bot when
  * they have a Feishu identity: the bot's identity, never the owner's), and keeps one open question per
@@ -36,13 +36,14 @@ async function memberOf(app: App, who: string): Promise<User | null> {
 }
 
 /** Whether this person may be asked about this item, and where they open it; throws why not. */
-export async function checkProgressAsk(app: App, itemId: string, who: string): Promise<{ item: Item; member: User; link: string }> {
+export async function checkProgressAsk(app: App, itemId: string, who: string, by: string): Promise<{ item: Item; member: User; link: string }> {
   const item = await one(app.db, "select 1 from items where id = ?", itemId) ? await getItem(app, itemId) : null;
   if (!item) throw new HttpError(404, `没有这件事项：${itemId}`);
-  if (item.userId !== OWNER) throw new HttpError(403, "只能问本人自己的线或事项的进展");
+  if (item.userId !== by || !await can(app, by, "items.progress.ask", item.spaceId) || !await itemAccess(app, by, item, "read"))
+    throw new HttpError(403, "只能问自己有权询问的线或事项的进展");
   if (isClosed(item.status) || item.status === "candidate") throw new HttpError(409, "这件事已经结束了（或还只是候选），不用再问进展");
   const member = await memberOf(app, who);
-  if (!member || member.id === OWNER) throw new HttpError(400, `没有这个成员：${who}（写 omem 用户的 id 或名字）`);
+  if (!member || member.id === by) throw new HttpError(400, `没有这个成员：${who}（写 omem 用户的 id 或名字）`);
   if (member.disabledAt || member.status !== "active" || member.kind !== "person") throw new HttpError(400, `${member.name} 现在不能用 omem`);
   if (member.role === "observer") throw new HttpError(403, `${member.name} 是只读的观察者，不能回答进展`);
   // They read it on the work page (the line, item by item), or as an item they may read.
@@ -78,12 +79,12 @@ export async function createProgressAsk(app: App, itemId: string, userId: string
 
 /** Ask (or ask again, revising the open question). Checked first; the caller decided it may be sent now. */
 export async function askMemberProgress(app: App, input: { itemId: string; member: string; question: string; runId?: string | null; by: string }) {
-  const { item, member, link } = await checkProgressAsk(app, input.itemId, input.member);
+  const { item, member, link } = await checkProgressAsk(app, input.itemId, input.member, input.by);
   const since = await unableSince(app, item.id, member.id);
   if (since) throw new HttpError(409, `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问同一件事`);
   const text = await questionText(app, item, input.question, link, input.by);
   const open = await one<{ id: string }>(app.db, `select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = ?
-    and json_extract(context, '$.progressItem') = ? order by created_at desc limit 1`, member.id, PROGRESS_HANDLER, item.id);
+    and json_extract(context, '$.progressItem') = ? and json_extract(context, '$.askedBy') = ? order by created_at desc limit 1`, member.id, PROGRESS_HANDLER, item.id, input.by);
   let askId: string, updated = false;
   if (open) {
     await reviseAsk(app, open.id, text);
@@ -104,6 +105,7 @@ registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
   const team = isTeamAsk(ctx);
   const said = team && ask.choice === null ? ask.answer! : ask.answer?.replace(new RegExp(`^${UNABLE_OPTION}：?`), "").trim() ?? "";
   const asker = typeof ctx.askedBy === "string" ? ctx.askedBy : OWNER;
+  if (!team) await checkProgressAsk(app, item.id, ask.userId, asker);
   if ((ask.choice === 0 && !said) || (team && said === UNABLE_OPTION)) {
     await setKv(app.db, COOL(item.id, ask.userId), now());
     await addItemEvent(app, item.id, "note", `问了${who}进展，${who}说现在说不了`, team ? "host" : "user");

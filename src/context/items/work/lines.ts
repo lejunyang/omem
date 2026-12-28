@@ -4,7 +4,10 @@ import type { App } from "../../../core/app.ts";
 import { lineStateSchema, NEXT_KINDS, proposeSchema } from "./line-schemas.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, truncate, zonedParts } from "../../../core/util.ts";
-import { accessibleSpaces, OWNER } from "../../../core/users.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
+import { accessibleSpaces, personalSpaceId, OWNER } from "../../../core/users.ts";
 import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { createRun, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
@@ -363,7 +366,7 @@ export async function nextRunDone(app: App, nextId: string, runId: string, answe
 
 type Proposal = { key: string; name: string; goal: string; items: string[]; sources: string[] };
 const norm = (s: string) => s.replace(/[\s「」“”"'·・\-—_/]+/g, "").toLowerCase();
-const declinedKey = (name: string) => `line_declined:${norm(name).slice(0, 80)}`;
+const declinedKey = (name: string, userId: string) => `line_declined:${personalSpaceId(userId) === "personal" ? "" : userId + ":"}${norm(name).slice(0, 80)}`;
 const DECLINE_MS = 14 * 86400_000;
 
 /** The sources a proposal names (a chat by its id or its captured source, documents), as material ids its person may read. */
@@ -410,23 +413,32 @@ export const TENTATIVE_MAX = 5;
  * and under no line yet: what has ended or is someone else's makes no line. Names the owner dissolved or
  * said 不用 to are not made again for 14 days.
  */
-export async function proposeLines(app: App, runId: string, input: z.input<typeof proposeSchema>) {
+export async function proposeLines(app: App, runId: string, input: z.input<typeof proposeSchema>, scope?: string[] | null) {
   const a = proposeSchema.parse(input);
   const r = await getRun(app, runId);
   if (r.kind !== "work-state" || r.status !== "running") throw new HttpError(403, "只有每晚的近况整理能归工作线");
   const userId = await runUser(app, runId);
+  const queued = await runSpaceLimit(app, runId);
+  const within = (id: string) => (!scope || scope.includes(id)) && (!queued || queued.includes(id));
+  const writable = async (id: string) => within(id) && await can(app, userId, "items.edit", id);
   const out: string[] = [];
   for (const p of a.lines) {
-    const lines = await openLines(app, userId);
-    const items = await seqFilter([...new Set(p.items)], async (id) => !!await one(app.db, "select 1 from items where id = ? and coalesce(user_id,'owner') = ?", id, userId));
-    const sources = await proposalSources(app, p.chats, p.sources, userId);
+    const lines = await seqFilter(await openLines(app, userId), l => writable(l.space_id));
+    const items = await seqFilter([...new Set(p.items)], async (id) => {
+      const item = await one<{ space_id: string }>(app.db, "select space_id from items where id = ? and user_id = ?", id, userId);
+      return !!item && await writable(item.space_id);
+    });
+    const sources = await seqFilter(await proposalSources(app, p.chats, p.sources, userId), async id => {
+      const s = await one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id);
+      return !!s && within(s.space_id) && await sourceVisible(app, userId, id) === true;
+    });
     const match = await seqFind(lines, async (l) => norm(l.title) === norm(p.name) || await seqSome(items, async (id) => id === l.id || await rootOf(app, id) === l.id || (await descendantIds(app, l.id)).includes(id)));
     if (match) {
       const got = await intoLine(app, match.id, { items, sources }, "agent", userId, runId);
       out.push(`「${p.name}」就是已有的工作线 ${match.id}「${match.title}」：${got.materials || got.hung ? `补了 ${got.materials} 份材料，${got.hung} 件事项归到它下面` : "没有要补的"}`);
       continue;
     }
-    const declined = (await one<{ value: string }>(app.db, "select value from kv where key = ?", declinedKey(p.name)))?.value;
+    const declined = (await one<{ value: string }>(app.db, "select value from kv where key = ?", declinedKey(p.name, userId)))?.value;
     if (declined && Date.now() - Date.parse(declined) < DECLINE_MS) { out.push(`「${p.name}」本人 ${declined.slice(0, 10)} 说过不用，两周内不再归`); continue; }
     // Said 不用 in any place: the one record of the owner's choices (items/choices.ts).
     const said = await mayPropose(app, userId, "line", fingerprint(p.name));
@@ -468,7 +480,7 @@ export async function dissolveLine(app: App, id: string, by: string) {
   const kids = await all<{ id: string }>(app.db, "select id from items where parent_id = ?", id);
   for (const k of kids) await setParent(app, k.id, null, "user");
   await recordChoice(app, { userId: by, kind: "line", target: fingerprint(line.title), choice: "drop", via: "web" });
-  await setKv(app, declinedKey(line.title), now());
+  await setKv(app, declinedKey(line.title, line.userId), now());
   const closed = await upsertItem(app, id, { status: "cancelled", note: `本人解散了这条我归的线，下面 ${kids.length} 件事项各自留着` }, "user");
   await clearTentative(app, id);
   return closed;
@@ -478,7 +490,7 @@ export async function dissolveLine(app: App, id: string, by: string) {
 export async function createLine(app: App, p: { name: string; goal?: string; items?: string[]; sources?: string[]; spaceId?: string }, userId: string, by: "user" | "agent" = "user") {
   const spaces = (await seqMap(p.items ?? [], async (id) => (await one<{ space_id: string }>(app.db, "select space_id from items where id = ?", id))?.space_id)).filter((x): x is string => !!x);
   const common = [...new Set(spaces)].sort((a, b) => spaces.filter((s) => s === b).length - spaces.filter((s) => s === a).length)[0];
-  const line = await upsertItem(app, undefined, { kind: "line", title: p.name, detail: p.goal ?? "", spaceId: p.spaceId ?? common ?? "personal", userId }, by);
+  const line = await upsertItem(app, undefined, { kind: "line", title: p.name, detail: p.goal ?? "", spaceId: p.spaceId ?? common ?? personalSpaceId(userId), userId }, by);
   await intoLine(app, line.id, { items: p.items ?? [], sources: p.sources ?? [] }, by, userId);
   const { setItemListening } = await import("../../../loops/intake/listen-items.ts");
   await setItemListening(app, line.id, true, { reply: "none" });
@@ -498,7 +510,7 @@ export async function decideProposal(app: App, p: Proposal, picked: string, line
     await createLine(app, p, userId, "user");
     return "built";
   }
-  if (picked === "不用") { await setKv(app, declinedKey(p.name), now()); return "declined"; }
+  if (picked === "不用") { await setKv(app, declinedKey(p.name, userId), now()); return "declined"; }
   const line = lines.find((l) => l.label === picked);
   const open = line && await one<{ status: string }>(app.db, "select status from items where id = ?", line.id);
   if (line && open && !isClosed(open.status)) { await intoLine(app, line.id, p, "user", userId); return "merged"; }

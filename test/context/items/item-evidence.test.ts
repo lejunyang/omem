@@ -6,6 +6,7 @@ import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, addMember } from "../../../src/core/users.ts";
+import { saveRole } from "../../../src/kernel/identity/permissions.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { listNotifications, notify } from "../../../src/kernel/asks/notify.ts";
 import { deliverDueReminders } from "../../../src/context/items/reminders.ts";
@@ -32,6 +33,54 @@ async function fixture() {
 }
 
 describe("item evidence and notification scope", () => {
+  it("排查通知按事项归属和空间授权，查询不附送修复或刷新卡片权限", async () => {
+    const { app, ctx } = await fixture();
+    const spaceId = "project-a";
+    const userId = (await createUser(app, { id: "member-a", name: "小林" })).id;
+    await saveRole(app, { id: "notices", name: "排查通知", scope: "space", permissions: ["space.read", "items.notifications.view"] });
+    await addMember(app, spaceId, userId, "editor");
+    const member = { ...ctx, userId, spaceId };
+    const item = await upsertItem(app, undefined, { title: "季度计划", userId, spaceId });
+    const notice = await notify(app, { userId, title: "更新计划", entity: "item", entityId: item.id });
+    await addMember(app, spaceId, userId, "notices");
+    const args = { notification_id: notice.id };
+    expect((await callTool(member, "inspect_item_notification", args)).text).toContain("更新计划");
+    expect((await callTool({ ...member, spaces: [ctx.spaceId] }, "inspect_item_notification", args)).isError).toBe(true);
+    expect((await callTool(ctx, "inspect_item_notification", args)).isError).toBe(true);
+    const names = await contextToolNames(member);
+    for (const name of ["read_item_repair", "repair_item_association", "refresh_item_notification"]) expect(names).not.toContain(name);
+    await addMember(app, spaceId, userId, "editor");
+    expect((await callTool(member, "inspect_item_notification", args)).isError).toBe(true);
+  });
+
+  it("成员修复自己的两项关联，预览、执行和读快照都检查当下权限", async () => {
+    const { app, ctx } = await fixture();
+    const spaceId = "project-a";
+    const { id: userId } = await createUser(app, { id: "editor-a", name: "小王" });
+    await saveRole(app, { id: "fix-items", name: "改事项关联", scope: "space",
+      permissions: ["space.read", "memory.write", "items.repairs.edit", "items.repairs.view"] });
+    await addMember(app, spaceId, userId, "fix-items");
+    const member = { ...ctx, userId, spaceId };
+    const doc = await upsertSource(app, { spaceId, kind: "doc", uri: "example-plan", title: "排期", text: "第一版" });
+    const from = await upsertItem(app, undefined, { userId, spaceId, title: "改进计划" });
+    const to = await upsertItem(app, undefined, { userId, spaceId, title: "交付排期" });
+    const ref = "src:" + doc.id;
+    await upsertItem(app, from.id, { note: "已排期", sourceRefs: [ref] });
+    const event = (await itemEvents(app, from.id)).at(-1)!;
+    const origin = await createRun(app, { userId, spaceId, kind: "ingest", title: "整理", notBefore: "2999-01-01T00:00:00Z" });
+    const n = await notify(app, { userId, title: "进度", entityId: from.id, sourceRefs: [ref], runId: origin.id });
+    const args = { from_item_id: from.id, to_item_id: to.id, event_ids: [event.id], source_refs: [ref], expected_source_refs: [ref],
+      run_id: origin.id, notification_id: n.id, title: "排期", body: "已排期", reason: "项目归属有误" };
+    const preview = await callTool(member, "repair_item_association", args);
+    expect(preview.isError, preview.text).toBe(false);
+    expect((await callTool({ ...member, writable: [] }, "repair_item_association", { ...args, apply: true })).isError).toBe(true);
+    const saved = await callTool(member, "repair_item_association", { ...args, apply: true });
+    expect(saved.isError, saved.text).toBe(false);
+    const read = { repair_id: /审计 (ir\w+)/.exec(saved.text)![1] };
+    expect((await callTool(member, "read_item_repair", read)).text).toContain("项目归属有误");
+    await addMember(app, spaceId, userId, "manager");
+    expect((await callTool(member, "read_item_repair", read)).isError).toBe(true);
+  });
   it("deduplicates final external URLs, snapshots each event, and keeps accumulated evidence", async () => {
     const { app, refs, fresh } = await fixture();
     const item = await upsertItem(app, undefined, { title: "项目 A 发布", sourceRefs: refs });

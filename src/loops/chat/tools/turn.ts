@@ -4,7 +4,8 @@ import { pairMergeSchema } from "../pair/pair-doubles.ts";
 import { pairVerdictSchema } from "../pair/pair-checks.ts";
 import { pairLookSchema } from "../pair/pair-looks.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
-import { scopeFor, OWNER } from "../../../core/users.ts";
+import { scopeFor } from "../../../core/users.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError } from "../../../core/util.ts";
 import { canAccessRun } from "../../../kernel/identity/permissions.ts";
 import { say } from "../say.ts";
@@ -122,7 +123,8 @@ export function registerChatTurnTools() {
       const r = await getRun(ctx.app, a.run_id);
       const allowed = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
-      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人这边的运行能改判回复的结果");
+      if (await runUser(ctx.app, r.id) !== ctx.userId || (r.spaceId && ctx.writable && !ctx.writable.includes(r.spaceId)) ||
+          !await canAccessRun(ctx.app, ctx.userId, r.id, "runs.operate")) throw new HttpError(403, "只能改判自己有权操作的运行");
       const { REPLY_LABELS, reviseReply } = await import("../reply-outcomes.ts");
       const o = await reviseReply(ctx.app, a.run_id, a.label, ctx.actor === "user" ? "本人" : ctx.agentProfile ?? "Agent", a.why);
       return `已改判：${REPLY_LABELS[o.label!]}${o.first ? `（原先标的是 ${REPLY_LABELS[o.first.label]}）` : ""}`;

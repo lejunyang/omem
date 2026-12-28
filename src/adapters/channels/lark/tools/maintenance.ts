@@ -8,7 +8,6 @@ import { def } from "../../../../kernel/tools/registry.ts";
 import { requireItem } from "../../../../context/items/access.ts";
 import { inScope, delegatedRun } from "../../../../kernel/tools/scope.ts";
 import { validateItemRefs } from "../../../../context/items/work/evidence.ts";
-import { manageSpaces } from "../../../../kernel/tools/turn.ts";
 import { readerChats } from "../../../../kernel/identity/chat-readers.ts";
 import { findThread } from "../../../../kernel/agent/session/threads.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
@@ -45,12 +44,13 @@ export async function notOwnersChats(ctx: ToolContext, refs: string[]) {
 export function registerRefreshItemNotificationTool() {
   def({
     name: "refresh_item_notification",
+    readsOwnerData: true,
     description: "本人明确要求修复历史卡片时使用：按已持久化通知重新渲染原飞书卡片，按钮与 payload 指向同一事项。只更新现有卡片，不新发消息；失败保持失效，允许重试。",
     write: true,
     schema: z.object({ interaction_id: z.string(), reason: z.string().trim().min(1) }),
     handler: async (ctx, a) => {
-      await manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
+      if (ctx.larkDraft) throw new HttpError(403, "草稿模式不能刷新已发卡片");
       const { getInteraction, updateLarkCard } = await import("../messages/lark-send.ts");
       const { itemNotificationCard } = await import("../cards/notification-cards.ts");
       const inter = await getInteraction(ctx.app, a.interaction_id);
@@ -61,7 +61,7 @@ export function registerRefreshItemNotificationTool() {
       const context = JSON.parse(n.context);
       if (!context.entityId || context.entityId !== inter.payload.itemId) throw new HttpError(409, "通知与交互关联不一致，先修复关联");
       const item = await requireItem(ctx.app, context.entityId, ctx.userId, "write");
-      await inScope(ctx, item.spaceId, "事项卡片");
+      await inScope(ctx, item.spaceId, "事项卡片", "lark.notifications.edit");
       if (item.userId !== n.user_id) throw new HttpError(403, "事项用户不匹配");
       await validateItemRefs(ctx.app, context.sourceRefs ?? [], n.user_id, ctx.spaces);
       const audit = newId("ir");

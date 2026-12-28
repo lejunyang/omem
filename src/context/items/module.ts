@@ -17,12 +17,27 @@ declare module "../../kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds { "item-settle": true; "item-deadline-check": true }
 }
 
+declare module "../../kernel/identity/capabilities.ts" {
+  interface ModuleCapabilities {
+    "items.progress.ask": true;
+    "items.notifications.view": true;
+    "items.repairs.view": true;
+    "items.repairs.edit": true;
+  }
+}
+
 // 工作线的现状、下一步和观察期由工作线模块（./lines/module.ts）提供。
 const lines = new Set(["items.lines"]);
 
 export const itemsModule: ModuleManifest = {
   id: "items",
   label: "事项",
+  capabilities: {
+    "items.progress.ask": ["space", "向协作者询问进展", "就自己的事项向同样能看到该事项的人提问。", { explicitOnly: true, denyOnMirror: true }],
+    "items.notifications.view": ["space", "查事项通知", "核对自己事项的通知和卡片记录。", { explicitOnly: true }],
+    "items.repairs.view": ["space", "看事项修复记录", "看自己事项修复前的快照和处理记录，涉及的空间都要可读。", { explicitOnly: true }],
+    "items.repairs.edit": ["space", "修复事项关联", "预览或纠正自己两个事项间的事件和通知归属。两边都要能编辑。", { explicitOnly: true, denyOnMirror: true }],
+  },
   description: "事项的整理、提醒、摘要、外部同步和事项页；关掉后流程也会停（流程依赖事项）",
   modelTasks: () => [
     { id: "item", label: "要不要替你建事项", lane: "P1", onNoJudge: "run" },

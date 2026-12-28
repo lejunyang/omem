@@ -8,7 +8,10 @@ import { HttpError } from "../../../core/util.ts";
 import { validateItemRefs } from "../work/evidence.ts";
 import { upsertItem } from "../store.ts";
 import { one, all } from "../../../core/db.ts";
-import { manageSpaces } from "../../../kernel/tools/turn.ts";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
+import { canRead } from "../../../kernel/tools/scope.ts";
 
 // The items module's tools (src/context/items/module.ts): in the registry only while it is on.
 const def = moduleDef("items");
@@ -76,31 +79,51 @@ export function registerSettleItemsTool() {
   });
 }
 
+async function checkRepairItem(ctx: ToolContext, id: string, permission: "items.notifications.view" | "items.repairs.view") {
+  const item = await requireItem(ctx.app, id, ctx.userId, "read");
+  if (item.userId !== ctx.userId || !await canRead(ctx, item.spaceId) || !await can(ctx.app, ctx.userId, permission, item.spaceId))
+    throw new HttpError(404, "事项不存在");
+}
+
 export function registerItemRepairTools() {
   def({
     name: "inspect_item_notification",
+    readsOwnerData: true,
     description: "本人主助手在修复前读取通知持久化上下文及其全部飞书交互记录，核对卡片与 payload 的关联。只读，不刷新卡片。",
     schema: z.object({ notification_id: z.string() }),
     handler: async (ctx, a) => {
-      await manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const notification = await one(ctx.app.db, "select * from notifications where id=? and user_id=?", a.notification_id, ctx.userId);
+      const notification = await one<{ context: string }>(ctx.app.db, "select * from notifications where id=? and user_id=?", a.notification_id, ctx.userId);
       if (!notification) throw new HttpError(404, "通知不存在");
-      const interactions = await all(ctx.app.db, "select * from card_interactions where json_extract(payload,'$.notificationId')=?", a.notification_id);
+      const info = JSON.parse(notification.context);
+      if (!info.entityId || !await can(ctx.app, ctx.userId, "notifications.view")) throw new HttpError(404, "事项通知不存在");
+      await checkRepairItem(ctx, info.entityId, "items.notifications.view");
+      if (info.sourceRefs?.length) await validateItemRefs(ctx.app, info.sourceRefs, ctx.userId, ctx.spaces);
+      const interactions = await all(ctx.app.db, "select * from card_interactions where json_extract(payload,'$.notificationId')=? and json_extract(payload,'$.itemId')=?", a.notification_id, info.entityId);
       return JSON.stringify({ notification, interactions });
     },
   });
 
   def({
     name: "read_item_repair",
+    readsOwnerData: true,
     write: false,
     description: "本人主助手查看事项维护审计和修复前快照。",
     schema: z.object({ repair_id: z.string() }),
     handler: async (ctx, a) => {
-      await manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const audit = await one(ctx.app.db, "select * from item_repairs where id=? and user_id=?", a.repair_id, ctx.userId);
+      const audit = await one<{ snapshot: string }>(ctx.app.db, "select * from item_repairs where id=? and user_id=?", a.repair_id, ctx.userId);
       if (!audit) throw new HttpError(404, "审计不存在");
+      const snapshot = JSON.parse(audit.snapshot);
+      const ids = snapshot.operation === "refresh-card" ? [snapshot.interaction?.payload?.itemId] : [snapshot.from?.id, snapshot.to?.id];
+      for (const id of ids) {
+        if (!id) throw new HttpError(404, "修复记录缺少事项");
+        await checkRepairItem(ctx, id, "items.repairs.view");
+      }
+      if (snapshot.run && (await runUser(ctx.app, snapshot.run.id) !== ctx.userId || !await canReadRun(ctx.app, ctx.userId, snapshot.run.id)
+          || (snapshot.run.spaceId && !await canRead(ctx, snapshot.run.spaceId)))) throw new HttpError(404, "关联运行不可读");
+      for (const item of [snapshot.from, snapshot.to]) if (item?.sourceRefs?.length)
+        await validateItemRefs(ctx.app, item.sourceRefs, ctx.userId, ctx.spaces);
       return JSON.stringify(audit);
     },
   });

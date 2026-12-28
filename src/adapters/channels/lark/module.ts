@@ -19,6 +19,7 @@ declare module "../../../kernel/identity/capabilities.ts" {
   interface ModuleCapabilities {
     "lark.recall": true;
     "lark.pin": true;
+    "lark.notifications.edit": true;
     "lark.rename": true;
     "lark.reception": true;
   }
@@ -28,6 +29,7 @@ export const larkModule: ModuleManifest = {
   id: "lark",
   label: "飞书",
   capabilities: {
+    "lark.notifications.edit": ["space", "刷新事项卡片", "重新渲染原来发给自己的飞书事项卡片，不能改收件人。", { explicitOnly: true, denyOnMirror: true }],
     "lark.recall": ["global", "撤回机器人消息", "在自己也在的会话里，用消息快捷操作撤回主机器人发的消息。只有主人能给。"],
     "lark.pin": ["global", "Pin 和取消 Pin", "让机器人在自己也在的群里 Pin 或取消 Pin 消息，普通群要先私聊确认。只有主人能给。"],
     "lark.reception": ["global", "签名建群链接", "在账号页生成自己的链接，拿到链接的人可以发起建群，群主是他自己。只有主人能给。"],

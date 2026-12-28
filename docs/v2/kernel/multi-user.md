@@ -405,7 +405,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 
 ### 助手替本人向成员要进展
 
-`ask_member_progress(item_id, member, question)`（`src/context/items/members/member-progress.ts`）：只有本人的运行能用；对方要读得到这件事（工作页上的线，或对这件事有“看别人的事项”），观察者不能问。默认先给本人一张确认，本人点了才发；本人这一轮在自己的消息里明确要问的直接发（和 `lark_invite` 同一个判断）。每次发出写 `audit_events`（`member-progress.ask`）。
+`ask_member_progress(item_id, member, question)`（`src/context/items/members/member-progress.ts`）：获授“向协作者询问进展”的成员可以问自己事项的进展。对方要读得到这件事（工作页上的线，或对这件事有“看别人的事项”），观察者不能问。默认先给本人一张确认，本人点了才发；本人这一轮在自己的消息里明确要问的直接发（和 `lark_invite` 同一个判断）。每次发出写 `audit_events`（`member-progress.ask`）。
 
 提问归对方：在他的“等我的”里；他绑定了飞书时，omem 的机器人私聊他一张卡（用机器人身份，不用本人身份）。同一件事对同一个人还有没答的，再问是改那一条。他的回答原样经 `recordChange` 记成这件事的一条变化（来源“成员回答”，键是这条提问，重放不重复），在不急的通知里告诉本人；他选“现在说不了”的，三天内不再问他同一件事。
 
