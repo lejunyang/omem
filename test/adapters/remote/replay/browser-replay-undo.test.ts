@@ -21,7 +21,7 @@ async function fixture() {
   const run = await createRun(f.app, { userId: "owner", kind: 'ask', title: '整理技能', input: {}, spaceId: 'personal' });
   await dbRun(f.app.db, "update runs set status='running' where id=?", run.id);
   const ctx: ToolContext = { app: f.app, runId: run.id, actor: 'agent', role: 'assistant', userId: 'owner', tools: null, spaces: null, spaceId: 'personal', browser: { id: 'desk', tabId: 7, url: `https://${f.site}/orders`, title: '订单' } };
-  const bridge = browserBridge(f.app);
+  const bridge = browserBridge(f.app, "owner");
   bridge.hello({ browserId: 'desk', name: '浏览器', version: '1', sites: [f.site], capabilities: ['bridge-v1:tabs', 'bridge-v1:replay'] });
   const notice = async () => (await seqMap((await listNotifications(f.app, "owner")).filter(n => n.askId), n => getAsk(f.app, n.askId!))).find(a => a.handler === 'behavior-change' && a.status === 'pending')!;
   const update = async (data = f.data) => {
@@ -35,7 +35,7 @@ async function fixture() {
     expect(discovery.kind).toBe('tabs');
     await bridge.result(discovery.taskId, { ok: true, result: { tabs: [{ tabId: 7, title: '订单', url: `https://${f.site}/orders`, active: true }] } });
     const task = (await bridge.poll('desk', false)).tasks[0]! as BrowserTask;
-    const judged = await judgeBrowser(f.app, judgeSchema.parse({ browserId: 'desk', taskId: task.taskId, runId: run.id, presence: false, method: 'POST', url: `https://${f.site}/orders/8812/save`, progress: { stoppedAt: 'save', steps: [{ id: 'edit', ok: true, actionDone: true }], text: '订单待保存' } }));
+    const judged = await judgeBrowser(f.app, "owner", judgeSchema.parse({ browserId: 'desk', taskId: task.taskId, runId: run.id, presence: false, method: 'POST', url: `https://${f.site}/orders/8812/save`, progress: { stoppedAt: 'save', steps: [{ id: 'edit', ok: true, actionDone: true }], text: '订单待保存' } }));
     if (judged.decision === 'allow') await bridge.result(task.taskId, { ok: true, result: { steps: [{ id: 'edit', ok: true, actionDone: true }, { id: 'save', ok: true, actionDone: true }] } });
     await result;
     return judged;

@@ -345,7 +345,7 @@ async function registerApplication(server: FastifyInstance, app: App) {
   await registerPreviewRoutes(server, app, who);
   attachPreviewUpgrade(app, server.server);
   registerArtifactRoutes(server, app, who);
-  registerBrowserBridge(server, app);
+  registerBrowserBridge(server, app, who);
   registerBrowserWatchRoutes(server, app, who);
   registerTabPlanRoutes(server, app, who);
   // Each person's own AI accounts (docs/v2/kernel/agent-accounts.md).

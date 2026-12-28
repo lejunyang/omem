@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { moduleList } from "../../src/app/module-list.ts";
+import { GLOBAL_PERMS } from "../../src/kernel/identity/permissions.ts";
 import { ROUTE_RULES } from "../../src/kernel/identity/routes.ts";
 
 // Keep the individual reasons with the audited routes. Neither table controls live access.
@@ -26,7 +27,10 @@ it("内置模块全部启用时，每条本人专属接口有且只有一个判�
     else {
       expect(reviewed.delete(route), route).toBe(true);
       if (kind === "已撤下") expect(routes[route], route).toBeUndefined();
-      else expect(routes[route], route).toEqual(kind === "`self`" ? "self" : { cap: kind.replaceAll("`", ""), at: "global" });
+      else {
+        const key = kind.replaceAll("`", "");
+        expect(routes[route], route).toEqual(key === "self" ? "self" : Object.hasOwn(GLOBAL_PERMS, key) ? { g: key } : { cap: key, at: "global" });
+      }
     }
   }
   expect([...reviewed.keys()].sort()).toEqual(Object.keys(routes).filter(key => routes[key] === "owner").sort());

@@ -47,7 +47,7 @@ describe("Mock 采样和对话", async () => {
   const sourceCount = async () => (await one<{ n: number }>(app.db, "select count(*) n from sources"))!.n;
 
   it("本人的已登记浏览器沿用消息上下文，标签页留给助手选择", async () => {
-    browserBridge(app).hello({ browserId: "browser-a", name: "浏览器 A", version: "1", sites: ["shop.example.test"], capabilities: [] });
+    browserBridge(app, "owner").hello({ browserId: "browser-a", name: "浏览器 A", version: "1", sites: ["shop.example.test"], capabilities: [] });
     const response = await post({ browser: "browser-a", pageTitle: "订单", pageUrl: url + "?token=secret" }, "owner");
     expect(response.statusCode).toBe(200);
     expect(response.json()).not.toHaveProperty("browserIgnored");
@@ -57,7 +57,7 @@ describe("Mock 采样和对话", async () => {
   });
 
   it("未知和其他用户的浏览器仍正常发问，并说明已忽略", async () => {
-    browserBridge(app).hello({ browserId: "browser-owner", name: "浏览器", version: "1", sites: [], capabilities: [] });
+    browserBridge(app, "owner").hello({ browserId: "browser-owner", name: "浏览器", version: "1", sites: [], capabilities: [] });
     for (const [user, browser] of [["owner", "unknown"], ["member-a", "browser-owner"]]) {
       const response = await post({ browser }, user);
       expect(response.statusCode).toBe(200);

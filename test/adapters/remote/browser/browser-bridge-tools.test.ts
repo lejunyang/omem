@@ -16,7 +16,7 @@ async function fixture() {
   await run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('turn','ask','running','','{}',?)", new Date().toISOString());
   const ctx: ToolContext = { userId: "owner", app, runId: "turn", actor: "agent", role: "assistant", spaceId: "personal", tools: null, spaces: null,
     browser: { id: "desk", tabId: 42, url: "https://shop.example.test/orders", title: "订单" } };
-  const bridge = browserBridge(app);
+  const bridge = browserBridge(app, "owner");
   const invoke = (name: string, args: unknown = {}) => callTool(ctx, name, args);
   return { app, bridge, ctx, invoke };
 }
@@ -123,14 +123,14 @@ it("离线、旧扩展、越站和跨源的调用都有可操作的反馈", asyn
   await reportCurrentTab(bridge);
   expect((await act).text).toContain("站点名单");
 });
-it("仅本人的主助手有浏览器工具", async () => {
+it("主助手按连接权限获得浏览器工具，材料整理角色没有这些工具", async () => {
   const { app, ctx } = await fixture();
   const member = { ...ctx, userId: (await createUser(app, { name: "成员" })).id };
   for (const name of ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait"]) {
     expect(loadRole("assistant", app).tools).toContain(name);
     expect(loadRole("ingest", app).tools).not.toContain(name);
     expect((await contextToolNames(member)).has(name)).toBe(false);
-    expect(await callTool(member, name, {})).toMatchObject({ isError: true, deniedCapability: "owner" });
+    expect(await callTool(member, name, {})).toMatchObject({ isError: true, deniedCapability: "browser.view" });
   }
 });
 it("显式选择别的标签页时先确认所在站点，成功的步骤按 id 返回", async () => {

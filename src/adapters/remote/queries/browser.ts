@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { HttpError } from "../../../core/util.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { browserBridge } from "../bridge/browser-bridge.ts";
 import { loginStateResultSchema } from "../bridge/browser-login-contract.ts";
 import { allowed, getTabs } from "../browser/browser-tools.ts";
@@ -22,7 +23,8 @@ export async function readEndpoint(ctx: ToolContext, request: QueryRequest, inpu
 
 async function readExtension(ctx: ToolContext, request: QueryRequest, query: Record<string, string>,
   check: () => unknown, expected?: Query["identity"]) {
-  const bridge = browserBridge(ctx.app);
+  const shared = { holder: (await hostAccount(ctx.app)).userId, check };
+  const bridge = browserBridge(ctx.app, shared.holder);
   const { origin, browserId, path } = request;
   const deadline = Date.now() + Math.min(60000, ctx.app.config.browserBridge.timeoutSeconds * 1000);
   const current = async () => {
@@ -31,12 +33,12 @@ async function readExtension(ctx: ToolContext, request: QueryRequest, query: Rec
     if (!b || !allowed(b, new URL(origin))) throw new LoginRequired();
     return b;
   };
-  const list = await getTabs(ctx, await current(), deadline);
+  const list = await getTabs(ctx, await current(), deadline, shared);
   const tab = list.tabs.find(t => new URL(t.url).origin === origin);
   if (!tab) throw new LoginRequired();
   async function inspect() {
     await current();
-    const reply = await bridge.send(ctx, browserId, "login-state", { action: "inspect", origin, expiresAt: deadline }, tab!.tabId, deadline);
+    const reply = await bridge.send(ctx, browserId, "login-state", { action: "inspect", origin, expiresAt: deadline }, tab!.tabId, deadline, undefined, undefined, shared);
     const state = loginStateResultSchema.safeParse(reply.result);
     if (!reply.ok || reply.truncated?.length || !state.success) throw new LoginRequired();
     const profiles = state.data.profiles.filter(p => p.active);
@@ -51,7 +53,7 @@ async function readExtension(ctx: ToolContext, request: QueryRequest, query: Rec
   const matches = (saved: Query["identity"]) => saved.label === identity.label && saved.profile === identity.profile && saved.probe === identity.probe;
   if (expected && !matches(expected)) throw new LoginRequired();
   await current();
-  const r = await bridge.send(ctx, browserId, "fetch", { origin, method: "GET", path, query }, tab.tabId, deadline, undefined, "共享查询 · 只读");
+  const r = await bridge.send(ctx, browserId, "fetch", { origin, method: "GET", path, query }, tab.tabId, deadline, undefined, "共享查询 · 只读", shared);
   const status = r.result?.status;
   if (status === 401 || status === 403) throw new LoginRequired();
   if (!r.ok || status !== 200 || r.truncated?.length || typeof r.result?.text !== "string" ||

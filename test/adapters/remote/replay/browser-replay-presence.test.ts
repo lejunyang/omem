@@ -30,13 +30,13 @@ it.each([
   await saveOperationRules(f.app, [...currentRules(f.app), ordinary]);
   await run(f.app.db, "insert into runs(id,kind,status,title,input,created_at) values(?,'ask','running','','{}',?)", runId, new Date().toISOString());
   const ctx: ToolContext = { app: f.app, runId, actor: "agent", role: "assistant", userId: "owner", spaceId: "personal", spaces: null, tools: null };
-  const bridge = browserBridge(f.app);
+  const bridge = browserBridge(f.app, "owner");
   bridge.hello({ browserId: "desk", name: "浏览器", version: "1", sites: [f.site], capabilities: ["bridge-v1:replay"] });
   const result = bridge.send(ctx, "desk", "replay", replayArguments(f.data, { order: "1234" }), 7, undefined, skill);
   try {
     const task = (await bridge.poll("desk", present)).tasks[0]!;
     expect(task).toMatchObject({ kind: "replay", skill });
-    const judged = await judgeBrowser(f.app, { browserId: "desk", taskId: task.taskId, runId,
+    const judged = await judgeBrowser(f.app, "owner", { browserId: "desk", taskId: task.taskId, runId,
       method: "POST", url: `https://${f.site}/orders/1234/save`, presence: present,
       progress: { stoppedAt: "save", steps: [{ id: "edit", ok: true, actionDone: true }], text: "订单待保存" } });
     expect(judged).toMatchObject({ decision, reason: decision === "allow" ? "presence" : "rule" });

@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
-import { OWNER } from "../../../core/users.ts";
 import { browserBridge, browserId, offlineMessage } from "../bridge/browser-bridge.ts";
 import { tabApplyResultSchema, tabPlanProblems, tabPlanSchema, tabSnapshotSchema, TABS_CAPABILITY, type TabSnapshot } from "./browser-tabs-contract.ts";
 import { tabSnapshotText } from "./browser-tabs-plan.ts";
@@ -14,9 +13,9 @@ const denied = "本人没有允许助手查看全部标签页，可以请本人�
 
 type Overview = { browser: string; snapshot: TabSnapshot };
 function target(ctx: ToolContext, browser?: string) {
-  if (ctx.userId !== OWNER || (ctx.larkUserId && ctx.larkUserId !== OWNER)) return "只有本人的运行可以查看或提议整理全部标签页";
+  if (ctx.larkUserId && ctx.larkUserId !== ctx.userId) return "只有本人的运行可以查看或提议整理全部标签页";
   if (!ctx.runId) return "请在本人的助手对话里整理标签页";
-  const bridge = browserBridge(ctx.app);
+  const bridge = browserBridge(ctx.app, ctx.userId);
   const browsers = bridge.list();
   const id = browser ?? ctx.browser?.id ?? (browsers.length === 1 ? browsers[0]!.browserId : undefined);
   if (!browsers.length) return offlineMessage;
@@ -36,7 +35,7 @@ export const tabsOverviewTool = {
     if (typeof found === "string") return found;
     // 再看清单前废弃上一份：拒绝或失败不能留下可继续提议的旧清单。
     await setRunOutput(ctx.app, ctx.runId!, { tabOverview: null });
-    const reply = await browserBridge(ctx.app).send(ctx, found.browserId, "tabs-overview", {}, undefined, undefined, undefined, "查看全部标签页");
+    const reply = await browserBridge(ctx.app, ctx.userId).send(ctx, found.browserId, "tabs-overview", {}, undefined, undefined, undefined, "查看全部标签页");
     if (!reply.ok) return reply.error ?? "读取标签页失败，请检查扩展连接";
     if (refused.safeParse(reply.result).success) return denied;
     const parsed = tabSnapshotSchema.safeParse(reply.result);
@@ -57,10 +56,10 @@ export const tabsProposeTool = {
     if (!previous || previous.browser !== found.browserId) return "本轮还没看过这台浏览器的清单，请先用 browser_tabs_overview";
     const problems = tabPlanProblems(args.plan, previous.snapshot);
     if (problems.length) return "方案和本轮清单不一致，请修改：\n" + problems.join("\n");
-    await audit(ctx.app, OWNER, "browser.tabs.propose", "", { groups: args.plan.groups.length,
+    await audit(ctx.app, ctx.userId, "browser.tabs.propose", "", { groups: args.plan.groups.length,
       grouped: args.plan.groups.reduce((n, g) => n + g.tabIds.length, 0), closed: args.plan.close.length,
       stashGroups: args.plan.stash.length, stashed: args.plan.stash.reduce((n, g) => n + g.tabIds.length, 0) });
-    const reply = await browserBridge(ctx.app).send(ctx, found.browserId, "tabs-propose", { plan: args.plan },
+    const reply = await browserBridge(ctx.app, ctx.userId).send(ctx, found.browserId, "tabs-propose", { plan: args.plan },
       undefined, Date.now() + 150_000, undefined, "标签页整理方案，等本人确认");
     if (!reply.ok) return reply.error ?? "整理方案交给扩展失败，请检查连接";
     const parsed = tabApplyResultSchema.safeParse(reply.result);

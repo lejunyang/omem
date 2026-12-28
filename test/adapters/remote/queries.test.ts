@@ -61,7 +61,7 @@ async function setup(audience: "group"|"private" = "group", limit = 10, custom?:
   const prep = await prepareRun(app, { actor:{role:"assistant"}, runId, spaceId:(await getRun(app,runId)).spaceId!, userId,profileId:"codex",lark:{chats:[chat]} });
   clean.push(()=>revokeToolToken(prep.token));
   const ctx = (await toolContextForToken(app,prep.token))!;
-  const bridge = browserBridge(app);
+  const bridge = browserBridge(app, "owner");
   bridge.hello({browserId,version:"1",sites:["shop.example.test"],capabilities:["bridge-v1:tabs","bridge-v1:fetch","bridge-v1:login-state"],name:"Chrome"});
   const state = { label:"reader", afterFetch:async ()=>{} };
   const send = vi.spyOn(bridge,"send").mockImplementation(async (_ctx,_browser,kind) => {

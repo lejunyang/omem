@@ -496,18 +496,30 @@ HTTP 请求通过认证后才有用户身份。本机免登录由认证入口判
 
 ## 8. 哪些接口还只给本人用
 
-启用全部内置模块后，按最终生效的规则逐条核对。`owner` 接口共 **294** 条。飞书消息快捷操作的撤回接口 `POST /api/lark/message-action/recall` 改用全局能力 `lark.recall`，提交时重新核对会话和主机器人身份。查看服务端模拟器画面已改用 `self`，还要检查服务端运行权限和手机归属。现有管理员角色不会因此多拿权限。
+启用全部内置模块后，按最终生效的规则逐条核对。`owner` 接口共 **282** 条。飞书消息快捷操作的撤回接口 `POST /api/lark/message-action/recall` 改用全局能力 `lark.recall`，提交时重新核对会话和主机器人身份。查看服务端模拟器画面已改用 `self`，还要检查服务端运行权限和手机归属。现有管理员角色不会因此多拿权限。
 
 | 类别 | 条数 | 放开前要检查什么 |
 | --- | ---: | --- |
 | 管理员 | 191 | 对应的实例权限。安装工具、修改运行环境和查看私人记录还要单独检查 |
-| 资源主人 | 80 | 连接、设备、技能目录或账号当前归谁，谁可以授权。涉及两个资源时要同时有权操作 |
+| 资源主人 | 68 | 连接、设备、技能目录或账号当前归谁，谁可以授权。涉及两个资源时要同时有权操作 |
 | 可放开 | 23 | 逐条检查空间、对象和操作权限。批量列表、统计和导出也要先裁掉不可读的部分 |
 
 [第 0 期的逐条依据](owner.md)保留当时的文件位置。下表列出后来新增、撤下、改过权限和当时还没定的接口。`test/structure/owner-routes.test.ts` 合并两份清单，再对照 `ROUTE_RULES`。新增、撤下或改用其他权限的接口都要补判定依据。
 
 | 接口 | 现在的判定 | 处理依据 |
 | --- | --- | --- |
+| `POST /api/browser/tabs/plan` | `browser.overview` | 用自己的标签页清单发起整理，还要连接自己的浏览器 |
+| `GET /api/browser/tabs/plan/:runId` | `browser.overview` | 只读自己的整理方案 |
+| `GET /api/browser/bridge/watch` | `browser.view` | 只列对连接者生效的操作规则 |
+| `POST /api/browser/bridge/judge` | `browser.view` | 按扩展令牌、原任务和操作人检查 |
+| `GET /api/browser/bridge/pending` | `browser.view` | 只显示连接者本次浏览器收到的待批请求 |
+| `POST /api/browser/bridge/hello` | `browser.view` | 用令牌所属账号登记设备 |
+| `GET /api/browser/bridge/poll` | `browser.view` | 只取自己浏览器的任务 |
+| `POST /api/browser/bridge/ack` | `browser.view` | 只确认该账号的浏览器已收到的任务 |
+| `GET /api/browser/bridge/files/:token` | `browser.view` | 核对使用人、浏览器编号和一次性文件票据 |
+| `POST /api/browser/bridge/presence` | `browser.view` | 在场状态只属于当前账号和设备 |
+| `POST /api/browser/bridge/result` | `browser.view` | 任务结果只交回原账号，重新检查操作权 |
+| `POST /api/remote/recordings/import` | `desktop.control` | 录制只能关联自己的事项、关注和会话 |
 | `GET /api/coding/environment` | 管理员 | 查看本机工具、跨仓库的安装决定和待处理申请 |
 | `DELETE /api/coding/environment/decisions/:id` | 管理员 | 撤回本机安装决定，可能同时影响多个仓库或其他人的交办 |
 | `POST /api/spaces/:id/merge` | 管理员 | 跨空间改材料归属、规则和配置，完成后删除原空间 |

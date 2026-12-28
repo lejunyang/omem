@@ -91,7 +91,7 @@ export function registerMockAssistRoute(server: FastifyInstance, app: App, who: 
     ].join("\n");
     const conversationId = await assistConversation(app, user, set, input.fresh ?? false);
     // 通道只登记本人的浏览器；成员不能借同名 id 使用本人的登录。
-    const browser = input.browser && user === OWNER && browserBridge(app).list().some(b => b.browserId === input.browser)
+    const browser = input.browser && user === OWNER && browserBridge(app, user).list().some(b => b.browserId === input.browser)
       ? { id: input.browser, url: pageUrl, title: input.pageTitle ?? "" } : undefined;
     const { runId } = await ask(app, { userId: user, conversationId, text, meta: { mockAssistText: input.text, ...(browser && { browser }) } });
     return { conversationId, runId, ...(input.browser && !browser && { browserIgnored: "浏览器未连接或不属于当前用户，已忽略" }) };

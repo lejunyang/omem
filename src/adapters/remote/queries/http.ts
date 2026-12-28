@@ -42,7 +42,7 @@ export async function list(app: App, user: string) {
   }
   await requireHostAccount(app, user);
   return { manage, lending, records, profiles: managedProfiles(app, user), queries: all.filter(q => q.owner === user), members: await members(app, user), groups: await groups(app),
-    browsers: browserBridge(app).list().map(({ browserId, name, sites }) => ({ browserId, name, sites })),
+    browsers: browserBridge(app, user).list().map(({ browserId, name, sites }) => ({ browserId, name, sites })),
     recordings: (await listRecordings(app, user, 200)).filter(r => r.status === "done").map(({ id, goal, createdAt, skill }) => ({ id, goal, createdAt, skill })),
   };
 }

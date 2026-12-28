@@ -7,6 +7,10 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
   propose_ai_policy: "settings.ai.edit",
+  list_recordings: "desktop.control", read_recording: "desktop.control", propose_operation_rule: "browser.rules.suggest",
+  browser_tabs: "browser.view", browser_tabs_overview: "browser.overview", browser_tabs_propose: "ask.send", submit_tab_plan: "browser.overview",
+  browser_read: "browser.read", browser_act: "browser.act", browser_fetch: "browser.fetch", browser_replay: "browser.replay",
+  browser_login_state: "browser.login.view", browser_login_propose: "browser.login.manage", browser_login_switch: "browser.login.manage", browser_wait: "browser.view",
   code_git_status: "code.work.view", code_branch: "code.work.view", code_git_action: "coding.commit", apply_code_run: "coding.apply",
   ask_member_progress: "items.progress.ask", claim_commits: "items.edit",
   inspect_item_notification: "items.notifications.view", read_item_repair: "items.repairs.view",
@@ -154,6 +158,12 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     if (memberBasics.has(name) &&
         (access.kind !== "person" || access.preset === "viewer" || access.preset === "observer")) return denied();
     if (access.preset === "owner") return allowedScope;
+    if (name.startsWith("browser_") || name === "submit_tab_plan") {
+      if (!access.source("browser.view")) return { deniedCapability: "browser.view", reason: "请先授权连接自己的浏览器" };
+      if (name === "browser_tabs_propose" && !access.source("browser.overview")) return denied();
+      if (name === "browser_replay" && (!access.source("browser.read") || !access.source("browser.act"))) return denied();
+      if ((name === "browser_login_propose" || name === "browser_login_switch") && !access.source("browser.login.view")) return denied();
+    }
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
     if (name === "save_skill") return access.source("skills.own") || await can(app, userId, "agents.manage") ? allowedScope : await denied();

@@ -9,7 +9,7 @@ import { HttpError } from "../../../core/util.ts";
 // - 文件只能是这次运行看得到的（和 lark_send_file 同一个口径：runSendFile），不能借上传读这台机器上的任意文件。
 // - 任务参数里不放文件内容（poll 的回包会很大，运行记录里也不该有），只放一次性的下载地址：
 //   绑定交给哪台浏览器、10 分钟内有效、取一次就作废。只在内存里，服务重启后任务会报“取不到文件”，重派即可。
-// - 下载走浏览器通道同一套鉴权（只认本人的扩展令牌），再核对浏览器 id。
+// - 下载走浏览器通道同一套鉴权（只认发起人自己的扩展令牌），再核对浏览器 id。
 
 export const MAX_UPLOAD_FILE = 20 * 1024 * 1024;
 /** 一次合计：和扩展执行器把文件交进页面的上限一致（upload-files.ts 的 MAX_UPLOAD_BYTES）。 */
@@ -17,7 +17,7 @@ export const MAX_UPLOAD_TASK = 20 * 1024 * 1024;
 const TTL_MS = 10 * 60_000;
 const MAX_FILES = 10;
 
-interface Ticket { path: string; name: string; type: string; size: number; browserId: string; expiresAt: number }
+interface Ticket { userId: string; path: string; name: string; type: string; size: number; browserId: string; expiresAt: number }
 const tickets = new Map<string, Ticket>();
 
 const TYPES: Record<string, string> = {
@@ -57,7 +57,7 @@ export async function issueUploadFiles<S extends { action: string; files?: Uploa
       if (total > MAX_UPLOAD_TASK) throw new HttpError(400, "这次要上传的文件合计超过 20 MB，请分几次");
       const name = (file.name?.trim() || basename(path)).slice(0, 200);
       const token = randomBytes(24).toString("base64url");
-      tickets.set(token, { path, name, type: uploadType(name), size: info.size, browserId, expiresAt: now + TTL_MS });
+      tickets.set(token, { userId: ctx.userId, path, name, type: uploadType(name), size: info.size, browserId, expiresAt: now + TTL_MS });
       files.push({ ref: file.ref, name, type: uploadType(name), size: info.size, url: `/api/browser/bridge/files/${token}` });
     }
     out.push({ ...step, files });
@@ -66,10 +66,10 @@ export async function issueUploadFiles<S extends { action: string; files?: Uploa
 }
 
 /** 扩展来取：浏览器对得上、没过期才给，取一次就作废。 */
-export function takeUploadFile(token: string, browserId: string, now = Date.now()): Ticket {
+export function takeUploadFile(token: string, userId: string, browserId: string, now = Date.now()): Ticket {
   sweep(now);
   const ticket = tickets.get(token);
-  if (!ticket || ticket.browserId !== browserId) throw new HttpError(404, "文件不存在或已经取过");
+  if (!ticket || ticket.userId !== userId || ticket.browserId !== browserId) throw new HttpError(404, "文件不存在或已经取过");
   tickets.delete(token);
   return ticket;
 }

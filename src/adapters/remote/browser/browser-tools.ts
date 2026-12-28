@@ -1,9 +1,10 @@
 import { dbTurn } from "../../../core/db.ts";
 import { z } from "zod";
+import { requirePerm } from "../../../kernel/identity/permissions.ts";
 import { hostMatches } from "../../../kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { checkMaterial, flagNote, WAIT_MS } from "../../../context/sources/guard.ts";
-import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult } from "../bridge/browser-bridge.ts";
+import { browserBridge, browserId, offlineMessage, webUrl, writeMethods, type BrowserInfo, type BrowserResult, type SharedRead } from "../bridge/browser-bridge.ts";
 import { redactUrl } from "../recording/redact.ts";
 import { issueUploadFiles, type UploadFileRef } from "../bridge/browser-files.ts";
 import { actuatorStep } from "./browser-steps.ts";
@@ -35,8 +36,8 @@ const fetchSchema = z.object({ ...target, path: z.string().startsWith("/").max(8
 const tab = z.object({ tabId, title: z.string().max(500), url: webUrl, active: z.boolean() });
 export const siteHint = "请本人在 Chrome 扩展的站点名单里允许这个主机，再重试";
 export const allowed = (b: BrowserInfo, u: URL) => ["https:", "http:"].includes(u.protocol) && !u.username && !u.password && b.sites.some(s => hostMatches(s, u.hostname));
-export async function getTabs(ctx: ToolContext, b: BrowserInfo, deadline: number): Promise<{ ok: boolean; tabs: z.infer<typeof tab>[]; error?: string }> {
-  const reply = await browserBridge(ctx.app).send(ctx, b.browserId, "tabs", {}, undefined, deadline);
+export async function getTabs(ctx: ToolContext, b: BrowserInfo, deadline: number, shared?: SharedRead): Promise<{ ok: boolean; tabs: z.infer<typeof tab>[]; error?: string }> {
+  const reply = await browserBridge(ctx.app, shared?.holder ?? ctx.userId).send(ctx, b.browserId, "tabs", {}, undefined, deadline, undefined, undefined, shared);
   if (!reply.ok) return { ok: false, error: reply.error ?? "读取标签页失败，请刷新扩展", tabs: [] };
   const list = z.array(tab).safeParse(reply.result?.tabs);
   if (!list.success) return { ok: false, error: "标签页清单不完整，请刷新扩展后重试", tabs: [] };
@@ -58,7 +59,7 @@ function offline() {
  */
 export async function browserTarget(ctx: ToolContext, args: { browserId?: string; tabId?: number; url?: string },
   options: { urlOnly?: boolean; extraTabs?: number[]; site?: string; sameUrl?: boolean } = {}): Promise<BrowserTarget | string> {
-  const browsers = browserBridge(ctx.app).list();
+  const browsers = browserBridge(ctx.app, ctx.userId).list();
   if (!browsers.length) return offline();
   const id = args.browserId ?? ctx.browser?.id ?? (browsers.length === 1 ? browsers[0]!.browserId : undefined);
   if (!id) return "请用 browser_tabs 选择在线浏览器，调用时带 browserId";
@@ -99,7 +100,7 @@ export const tabsTool = {
   schema: z.object({ browserId: browserId.optional() }),
   async handler(ctx: ToolContext, a: { browserId?: string }) {
     const id = a.browserId ?? ctx.browser?.id;
-    const browsers = browserBridge(ctx.app).list().filter(b => !id || b.browserId === id);
+    const browsers = browserBridge(ctx.app, ctx.userId).list().filter(b => !id || b.browserId === id);
     if (!browsers.length) return offline();
     const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
     const results = await Promise.all(browsers.map(async b => dbTurn(async () => ({ ...b, ...await getTabs(ctx, b, deadline) }))));
@@ -132,7 +133,7 @@ async function perform(ctx: ToolContext, kind: "read" | "act" | "fetch" | "repla
   const { skill, ...taskParams } = "skill" in params ? params : { ...params, skill: undefined };
   // 上传步骤的文件换成交给这台浏览器的一次性下载地址（browser-files.ts）；文件内容不进任务参数。
   if ((kind === "act" || kind === "replay") && "steps" in taskParams) taskParams.steps = await issueUploadFiles(ctx, b.browserId, taskParams.steps as (typeof taskParams.steps[number] & { files?: UploadFileRef[] })[]);
-  const reply = await browserBridge(ctx.app).send(ctx, b.browserId, kind, { ...taskParams, origin: page.origin }, targetTab, deadline, skill);
+  const reply = await browserBridge(ctx.app, ctx.userId).send(ctx, b.browserId, kind, { ...taskParams, origin: page.origin }, targetTab, deadline, skill);
   return material(ctx, reply, deadline);
 }
 export const readTool = { name: "browser_read", description: "读取标签页正文、选择器字段或可视区截图。", schema: readSchema,
@@ -140,7 +141,10 @@ export const readTool = { name: "browser_read", description: "读取标签页正
 export const actTool = { name: "browser_act", description: "在标签页依次执行点击、悬停、双击、右键、滚动、拖拽、上传和填写等步骤。locator 与 point 二选一；drag 用 to 指定终点，upload 用 files 指定文件引用。返回每步结果及停下的原因。", write: true, schema: actSchema,
   handler: (ctx: ToolContext, a: z.output<typeof actSchema>) => perform(ctx, "act", a) };
 export const fetchTool = { name: "browser_fetch", description: "在已允许站点的页面里发送同源请求，使用页面自己的登录。", write: true, schema: fetchSchema,
-  handler: (ctx: ToolContext, a: z.output<typeof fetchSchema>) => perform(ctx, "fetch", a) };
+  async handler(ctx: ToolContext, a: z.output<typeof fetchSchema>) {
+    if (!["GET", "HEAD"].includes(a.method)) await requirePerm(ctx.app, ctx.userId, "browser.fetch.write");
+    return perform(ctx, "fetch", a);
+  } };
 
 const replaySchema = z.object({ skill: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), inputs: replayInputs,
   tab: tabId.optional(), from: z.string().min(1).max(128).optional(), browser: browserId.optional() });
@@ -148,7 +152,7 @@ export const replayTool = {
   name: "browser_replay", description: "回放技能的固定浏览器步骤，对不上时交回现场；from 按步骤 id 续放。", write: true,
   schema: replaySchema,
   async handler(ctx: ToolContext, a: z.infer<typeof replaySchema>) {
-    if (ctx.boardAccess && (await skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)).has(a.skill)) throw new HttpError(404, `没有名为 ${a.skill} 的技能`);
+    if ((await skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)).has(a.skill)) throw new HttpError(404, `没有名为 ${a.skill} 的技能`);
     const skill = readSkill(ctx.app, a.skill);
     if (skill.status !== "active" || !skillEnabled(loadSkillGroups(ctx.app), a.skill)) throw new HttpError(400, "请本人先启用这个技能");
     if (!await skillUsable(ctx.app, skill)) throw new HttpError(400, "这个技能所需的能力还没配置，请先读技能的前提");
@@ -164,7 +168,7 @@ export const waitTool = {
   schema: z.object({ taskId: z.string().uuid() }),
   async handler(ctx: ToolContext, { taskId }: { taskId: string }) {
     const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
-    const reply = await browserBridge(ctx.app).wait(ctx.runId, taskId);
+    const reply = await browserBridge(ctx.app, ctx.userId).wait(ctx.runId, taskId);
     if (!reply) return "浏览器任务还在等待审批或执行，请用同一 taskId 继续 browser_wait";
     return material(ctx, reply, deadline);
   },

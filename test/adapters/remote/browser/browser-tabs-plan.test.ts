@@ -37,7 +37,7 @@ const post = async (body: unknown) => {
   return (await r.json()) as { runId: string };
 };
 
-it("只允许本人发起，校验快照和附话；审计不含标题和地址", async () => {
+it("发起要求浏览器权限，校验快照和附话；审计不含标题和地址", async () => {
   expect((await request("/api/browser/tabs/plan", { snapshot }, member)).status).toBe(403);
   for (const body of [{ snapshot: {} }, { snapshot, instruction: "字".repeat(501) }, { snapshot, unexpected: true }])
     expect((await request("/api/browser/tabs/plan", body)).status).toBe(400);
@@ -67,7 +67,7 @@ it("新请求取消旧的排队运行，别人的和别的类型的 id 是 404",
 it("整理角色只有交结果工具，其他角色不能借用", async () => {
   expect(loadRole("tab-organizer", app)).toMatchObject({ writes: false, tools: ["submit_tab_plan"] });
   expect(await callTool({ app, role: "assistant", runId: null, actor: "agent", userId: "owner", spaceId: "personal", spaces: null, tools: null },
-    "submit_tab_plan", { groups: [], close: [], stash: [] })).toMatchObject({ isError: true, text: expect.stringContaining("只有标签页整理") });
+    "submit_tab_plan", { groups: [], close: [], stash: [] })).toMatchObject({ isError: true, text: expect.stringContaining("本次运行未开放") });
 });
 
 it("受限整理运行禁用浏览器资料、桌面和额外 MCP，只保留交方案工具", async () => {
@@ -76,7 +76,8 @@ it("受限整理运行禁用浏览器资料、桌面和额外 MCP，只保留交
   isolated.config.agents.profiles = app.config.agents.profiles;
   await saveMcpServer(isolated, "docs", { url: "https://example.test/mcp", readOnly: true });
   setRoleMcp(isolated, "tab-organizer", ["docs"]);
-  const prep = await prepareRun(isolated, { actor: { role: "tab-organizer" }, profileId: "fake", spaceId: "personal", runId: null,
+  const assigned = await createRun(isolated, { kind: "tab-plan", userId: "owner", title: "整理自己的标签页", spaceId: "personal", input: { snapshot } });
+  const prep = await prepareRun(isolated, { actor: { role: "tab-organizer" }, profileId: "fake", spaceId: "personal", runId: assigned.id,
     investigationTools: ["submit_tab_plan"], fullAccess: true, addTools: ["search", "list_skills", "read_skill", "wait_answer"] });
   try {
     expect([...prep.tools]).toEqual(["submit_tab_plan"]);
@@ -133,3 +134,14 @@ it("工作标题按最近活动取 20 条，观察中和其他用户的事项不
   expect((await getRun(app, runId)).input.work).toEqual(Array.from({ length: 20 }, (_, i) => ({ id: `work${22-i}`, title: `项目 A ${22-i}` })));
   await waitForRun(app, runId);
 }, 40000);
+
+it("获授权的成员发起自己的标签页整理，其他账号不能读这份计划", async () => {
+  for (const cap of ["browser.view", "browser.overview"])
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('member',?,'global','','allow',?,'owner')", cap, new Date().toISOString());
+  const started = await request("/api/browser/tabs/plan", { snapshot }, member);
+  expect(started.status).toBe(200);
+  const { runId } = await started.json() as { runId: string };
+  expect((await getRun(app, runId)).spaceId).toBe("personal-member");
+  expect((await request("/api/browser/tabs/plan/" + runId, undefined, owner)).status).toBe(404);
+  expect((await request("/api/browser/tabs/plan/" + runId, undefined, member)).status).toBe(200);
+});

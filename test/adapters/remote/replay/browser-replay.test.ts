@@ -17,7 +17,7 @@ async function fixture() {
   await saveSkill(f.app,{name:skill,description:'保存订单',body:'输入订单号并保存',files:{[BROWSER_STEPS_FILE]:JSON.stringify(f.data)}});
   await run(f.app.db,"insert into runs(id,kind,status,title,input,created_at) values('turn','ask','running','','{}',?)",new Date().toISOString());
   const ctx:ToolContext={app:f.app,runId:'turn',actor:'agent',role:'assistant',userId:'owner',tools:null,spaces:null,spaceId:'personal',browser:{id:'desk',tabId:7,url:`https://${f.site}/orders`,title:'订单'}};
-  const bridge=browserBridge(f.app);
+  const bridge=browserBridge(f.app, "owner");
   const info={browserId:'desk',name:'浏览器',version:'1',sites:[f.site],capabilities:['tabs','act','replay'].map(k=>'bridge-v1:'+k)};
   bridge.hello(info);
   const successful=(id:string)=>({id,ok:true,actionDone:true});
@@ -30,7 +30,7 @@ async function fixture() {
     const task=(await bridge.poll('desk',false)).tasks[0]! as BrowserTask;
     return {task,result};
   }
-  const judge=(task:BrowserTask,changes:Record<string,unknown>={})=>judgeBrowser(f.app,judgeSchema.parse({browserId:'desk',taskId:task.taskId,runId:'turn',method:'POST',url:`https://${f.site}/orders/9234/save`,presence:false,progress,...changes}));
+  const judge=(task:BrowserTask,changes:Record<string,unknown>={})=>judgeBrowser(f.app, "owner", judgeSchema.parse({browserId:'desk',taskId:task.taskId,runId:'turn',method:'POST',url:`https://${f.site}/orders/9234/save`,presence:false,progress,...changes}));
   return {...f,skill,ctx,bridge,info,start,judge,progress,successful};
 }
 it("回放通过工具发独立任务，替换输入，完整交回每步结果", async () => {
@@ -90,7 +90,7 @@ it("确认的规则只在该技能的回放命中，临场操作、别的技能�
   const f=await fixture(); await answerAsk(f.app,(await listAsks(f.app,{status:'pending'}))[0]!.id,{by:'owner',choice:0});
   const replay=await f.start();
   expect(await f.judge(replay.task,{skill:'lie'})).toMatchObject({decision:'allow',reason:'rule'});
-  expect(await judgeBrowser(f.app,judgeSchema.parse({browserId:'desk',runId:'turn',skill:f.skill,method:'POST',url:`https://${f.site}/orders/9234/save`,presence:false,progress:f.progress}))).toMatchObject({decision:'deny'});
+  expect(await judgeBrowser(f.app, "owner", judgeSchema.parse({browserId:'desk',runId:'turn',skill:f.skill,method:'POST',url:`https://${f.site}/orders/9234/save`,presence:false,progress:f.progress}))).toMatchObject({decision:'deny'});
   await f.bridge.result(replay.task.taskId,{ok:true,result:{steps:[f.successful('edit'),f.successful('save')]}}); await replay.result;
   const act=await f.start({steps:[{id:'save',action:'click',locator:{css:'#save'}}]},'browser_act');
   expect(await f.judge(act.task,{skill:f.skill})).toMatchObject({decision:'pending',reason:'default'});
@@ -102,7 +102,7 @@ it("确认的规则只在该技能的回放命中，临场操作、别的技能�
   const other=await g.start({skill:'another-skill'});
   expect(await g.judge(other.task,{skill:g.skill})).toMatchObject({decision:'pending'});
   await other.result; await g.app.emit({type:'run',runId:'turn',status:'cancelled'});
-  expect(await judgeBrowser(g.app,judgeSchema.parse({browserId:'desk',skill:g.skill,method:'POST',url:`https://${g.site}/orders/8812/save`,presence:false}))).toMatchObject({decision:'pending'});
+  expect(await judgeBrowser(g.app, "owner", judgeSchema.parse({browserId:'desk',skill:g.skill,method:'POST',url:`https://${g.site}/orders/8812/save`,presence:false}))).toMatchObject({decision:'pending'});
 });
 it("未批准的写请求暂停并保持任务，批准后 browser_wait 领取最终结果", async () => {
   const f=await fixture(); const {task,result}=await f.start();

@@ -25,7 +25,7 @@ async function fixture() {
   mkdirSync(join(app.runsDir, "turn"), { recursive: true });
   const ctx: ToolContext = { userId: "owner", app, runId: "turn", actor: "agent", role: "assistant", spaceId: "personal", tools: null, spaces: null,
     browser: { id: "desk", tabId: 42, url: origin + "/account", title: "账号页" } };
-  const bridge = browserBridge(app);
+  const bridge = browserBridge(app, "owner");
   bridge.hello(info);
   const invoke = (name: string, args: unknown = {}) => callTool(ctx, name, args);
   /** 提议的提问由这张卡回答，测试里等它出现再答。 */
@@ -81,7 +81,7 @@ it("提议总要本人确认：批准才保存，摘要里只有键名", async (
   const call = invoke("browser_login_propose", settings);
   const ask = await pending();
   expect(ask.question).toContain("Cookie 键：sid");
-  expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId: ask.id, method: "POST", host: "shop.example.test", path: "/login-state/propose" }]);
+  expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId: ask.id, method: "POST", host: "shop.example.test", path: "/login-state/propose" }]);
   expect(JSON.stringify(ask)).not.toContain(secret);
   await expect(answerAsk(app, ask.id, { by: "member", approved: true })).rejects.toThrow("只有本人");
   await answerAsk(app, ask.id, { by: "owner", approved: true, choice: 0 });
@@ -186,7 +186,7 @@ it("存和切按在场和规则判定：在场放行，规则可以拒绝，每�
   const call = invoke("browser_login_switch", { action: "apply", profile: "p1" });
   const task = (await bridge.poll("desk", true)).tasks[0]!;
   expect(task).toMatchObject({ kind: "login-state", tabId: 42, title: "切到登录态档案", args: { action: "apply", origin, profileId: "p1" } });
-  expect(await judgeBrowser(app, { browserId: "desk", taskId: task.taskId, runId: task.runId, method: "POST",
+  expect(await judgeBrowser(app, "owner", { browserId: "desk", taskId: task.taskId, runId: task.runId, method: "POST",
     url: "omem-extension://shop.example.test/login-state/apply", presence: true })).toMatchObject({ decision: "allow", reason: "presence" });
   await bridge.result(task.taskId, { ok: true, result: { ok: true, profile: { id: "p1", name: "测试账号 A" },
     changed: { cookies: 2, storageKeys: 1 }, needsReload: true, otherMatchedTabs: 1 } });
@@ -199,7 +199,7 @@ it("存和切按在场和规则判定：在场放行，规则可以拒绝，每�
     match: { kind: "http", source: "browser", host: "shop.example.test", methods: ["POST"], pathRegex: "^/login-state/(capture|apply|disable)$" } }]);
   const denied = invoke("browser_login_switch", { action: "capture", name: "测试账号 B" });
   const capture = (await bridge.poll("desk", true)).tasks[0]!;
-  const decision = await judgeBrowser(app, { browserId: "desk", taskId: capture.taskId, runId: capture.runId, method: "POST",
+  const decision = await judgeBrowser(app, "owner", { browserId: "desk", taskId: capture.taskId, runId: capture.runId, method: "POST",
     url: "omem-extension://shop.example.test/login-state/capture", presence: true });
   expect(decision).toMatchObject({ decision: "deny" });
   await bridge.result(capture.taskId, { ok: false, error: decision.message });
@@ -213,14 +213,14 @@ it("不在场时为存和切创建审批卡，批准后按原摘要重判并带�
   const task = (await bridge.poll("desk", false)).tasks[0]!;
   bridge.acknowledge("desk", task.taskId);
   const url = "omem-extension://shop.example.test/login-state/apply";
-  const decision = await judgeBrowser(app, { browserId: "desk", taskId: task.taskId, runId: task.runId, method: "POST", url, presence: false });
+  const decision = await judgeBrowser(app, "owner", { browserId: "desk", taskId: task.taskId, runId: task.runId, method: "POST", url, presence: false });
   expect(decision).toMatchObject({ decision: "pending", reason: "default" });
   const held = await call;
   expect(held.text).toContain("在等本人批准");
   const askId = decision.askId!;
-  expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId, method: "POST", path: "/login-state/apply" }]);
+  expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId, method: "POST", path: "/login-state/apply" }]);
   await answerAsk(app, askId, { by: "owner", approved: true, choice: 0 });
-  expect(await judgeBrowser(app, { browserId: "desk", taskId: task.taskId, runId: task.runId, method: "POST", url, presence: false, askId }))
+  expect(await judgeBrowser(app, "owner", { browserId: "desk", taskId: task.taskId, runId: task.runId, method: "POST", url, presence: false, askId }))
     .toMatchObject({ decision: "allow", reason: "approval" });
   await bridge.result(task.taskId, { ok: true, result: { ok: true, profile: { id: "p1", name: "测试账号 A" },
     changed: { cookies: 1, storageKeys: 0 }, needsReload: true, otherMatchedTabs: 0 } });

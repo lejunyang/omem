@@ -2,7 +2,6 @@ import { z } from "zod";
 import { hostMatches } from "../../../kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
-import { OWNER } from "../../../core/users.ts";
 import { createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { answerForRun } from "../approval.ts";
 import { signalDecision } from "../../../kernel/agent/commands/command-gate.ts";
@@ -60,7 +59,7 @@ export const loginStateTool = {
   async handler(ctx: ToolContext, a: z.output<typeof stateSchema>) {
     const found = await targetOf(ctx, a);
     if (typeof found === "string") return found;
-    const reply = await browserBridge(ctx.app).send(ctx, found.browser.browserId, "login-state",
+    const reply = await browserBridge(ctx.app, ctx.userId).send(ctx, found.browser.browserId, "login-state",
       { action: "inspect", origin: found.page.origin, expiresAt: found.deadline }, found.tabId, found.deadline, undefined, "看这个页面的登录态");
     if (!reply.ok) return material(ctx, reply, found.deadline);
     const state = loginStateResultSchema.safeParse(reply.result);
@@ -84,7 +83,7 @@ export const loginProposeTool = {
     if (!loginOriginMatches(settings.sites, tabUrl)) return "设定的站点和这个标签页不是同一处，请在这个站点的标签页上提议";
     const body = proposalBody(settings, a.reason);
     const ask = await createAsk(ctx.app, {
-      runId: ctx.runId, userId: OWNER, kind: "approval", allowText: false,
+      runId: ctx.runId, userId: ctx.userId, kind: "approval", allowText: false,
       question: [
         "保存这份登录态设定吗？",
         `档案：${body.档案 || "新建一份"}`,
@@ -106,7 +105,7 @@ export const loginProposeTool = {
     const answered = await answerForRun(ctx, ask.id, found.deadline, "登录态设定的确认已失效或超时");
     if (!answered) return "这次确认已失效或超时，这份设定没有保存。";
     if (!answered.approved) return "本人没同意，这份设定没有保存。";
-    const reply = await browserBridge(ctx.app).send(ctx, found.browser.browserId, "login-state",
+    const reply = await browserBridge(ctx.app, ctx.userId).send(ctx, found.browser.browserId, "login-state",
       { action: "configure", origin: found.page.origin, settings, reason: a.reason }, found.tabId, found.deadline, undefined,
       `保存登录态设定${settings.name ? `「${settings.name}」` : ""}`);
     if (!reply.ok) return material(ctx, reply, found.deadline);
@@ -128,7 +127,7 @@ export const loginSwitchTool = {
     if (typeof found === "string") return found;
     const title = a.action === "capture" ? (a.name ? `把现在的登录存成「${a.name}」` : "把现在的登录存成一份")
       : a.action === "apply" ? "切到登录态档案" : "停用登录态档案";
-    const reply = await browserBridge(ctx.app).send(ctx, found.browser.browserId, "login-state",
+    const reply = await browserBridge(ctx.app, ctx.userId).send(ctx, found.browser.browserId, "login-state",
       { action: a.action, origin: found.page.origin, ...(a.profile ? { profileId: a.profile } : {}), ...(a.name ? { name: a.name } : {}) },
       found.tabId, found.deadline, undefined, title);
     if (!reply.ok) return material(ctx, reply, found.deadline);
@@ -149,7 +148,7 @@ function withinAllowedSites(allowed: string[], settings: LoginSettings) {
 registerAskHandler("browser-login-propose", async (app, ask, context) => {
   signalDecision(ask);
   const browser = (context.browser ?? {}) as { browserId?: string; host?: string; path?: string };
-  await audit(app, ask.answeredBy ?? OWNER, "browser.login.propose", String(browser.host ?? ""), {
+  await audit(app, ask.answeredBy ?? ask.userId, "browser.login.propose", String(browser.host ?? ""), {
     browserId: browser.browserId, runId: ask.runId, path: browser.path, askId: ask.id, approved: ask.approved, reason: "approval",
   });
 }, (_app, ask, context, by) => {

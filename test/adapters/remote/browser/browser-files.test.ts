@@ -15,7 +15,7 @@ function files(entries: Record<string, string | number>) {
   for (const [name, content] of Object.entries(entries)) writeFileSync(join(dir, name), typeof content === "number" ? Buffer.alloc(content) : content);
   return dir;
 }
-const ctx = { app: null, actor: "agent", tools: null, spaces: null } as unknown as ToolContext;
+const ctx = { userId: "owner", app: null, actor: "agent", tools: null, spaces: null } as unknown as ToolContext;
 
 it("upload 步骤的文件换成一次性地址：别的步骤不动，名字和类型补齐，内容不进参数", async () => {
   const dir = files({ "报销单.pdf": "pdf-bytes" });
@@ -26,9 +26,10 @@ it("upload 步骤的文件换成一次性地址：别的步骤不动，名字和
   expect(file).toMatchObject({ ref: "报销单.pdf", name: "报销单.pdf", type: "application/pdf", size: 9 });
   expect(JSON.stringify(steps)).not.toContain("pdf-bytes");
   const token = file!.url.split("/").at(-1)!;
-  expect(() => takeUploadFile(token, "other")).toThrow("不存在");
-  expect(takeUploadFile(token, "home")).toMatchObject({ name: "报销单.pdf", size: 9 });
-  expect(() => takeUploadFile(token, "home")).toThrow("已经取过");
+  expect(() => takeUploadFile(token, "owner", "other")).toThrow("不存在");
+  expect(() => takeUploadFile(token, "alice", "home")).toThrow("不存在");
+  expect(takeUploadFile(token, "owner", "home")).toMatchObject({ name: "报销单.pdf", size: 9 });
+  expect(() => takeUploadFile(token, "owner", "home")).toThrow("已经取过");
 });
 
 it("过期、超大、合计超限、解析不到的文件都在派任务前拒绝", async () => {
@@ -38,7 +39,7 @@ it("过期、超大、合计超限、解析不到的文件都在派任务前拒�
   const [step] = await issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "a.txt", name: "改名.txt" }] }], resolve, now);
   const ticket = step!.files![0] as unknown as { url: string; name: string };
   expect(ticket.name).toBe("改名.txt");
-  expect(() => takeUploadFile(ticket.url.split("/").at(-1)!, "home", now + 11 * 60_000)).toThrow();
+  expect(() => takeUploadFile(ticket.url.split("/").at(-1)!, "owner", "home", now + 11 * 60_000)).toThrow();
   await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "big.bin" }] }], resolve)).rejects.toThrow("20 MB");
   await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "c.bin" }, { ref: "d.bin" }, { ref: "e.bin" }] }], resolve)).rejects.toThrow("合计超过 20 MB");
   await expect(issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "missing" }] }], resolve)).rejects.toThrow("找不到文件");

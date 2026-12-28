@@ -550,7 +550,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   if (check.askId) {
     const row = await one<{ context: string; status: string; approved: number }>(app.db, "select context,status,approved from asks where id=?", check.askId);
     const grant = row && (safeJson(row.context) as GateContext);
-    if (!grant?.browser || grant.browser.requestKey !== check.requestKey || grant.expiresAt <= now()
+    if (!grant?.browser || grant.member !== ctx.userId || grant.browser.requestKey !== check.requestKey || grant.expiresAt <= now()
         || row?.status === "cancelled" || (row?.status === "answered" && !row.approved))
       return finish({ decision: "deny", reason: "approval", message: "这个请求的审批已拒绝、失效或不匹配" });
     if (action === "deny") return finish({ decision: "deny", reason: "rule", message: rule?.title ?? "操作规则拒绝这个请求" });
@@ -566,13 +566,13 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
   const command = requestLine(op);
   const index = rule ? rules.indexOf(rule) : -1;
   const approverRule: CommandRule = { command, args: "", note: rule?.title ?? rule?.id ?? "未配置放行规则",
-    action: "approve", approver: rule?.approval?.approver ?? "owner", approvers: rule?.approval?.approvers ?? [],
+    action: "approve", approver: rule?.approval?.approver ?? "caller", approvers: rule?.approval?.approvers ?? [],
     reuse: "once", waitSeconds: 1, expireHours: Math.min(check.expiresAt - Date.now(), (rule?.approval?.expiresSeconds ?? 86400) * 1000) / 3600_000 };
-  const approver = await approverFor(app, approverRule, undefined, OWNER);
+  const approver = await approverFor(app, approverRule, undefined, ctx.userId);
   const match = rule?.match.kind === "http" ? rule.match : undefined;
   const allowRule: OperationRule = {
     id: "browser/" + randomUUID(), revision: 1, enabled: true, title: command, action: "allow",
-    scope: { ...rule?.scope, members: [OWNER], ...(check.skill ? { skill: check.skill } : {}) },
+    scope: { ...rule?.scope, members: [ctx.userId], ...(check.skill ? { skill: check.skill } : {}) },
     match: { kind: "http", source: "browser", methods: [op.method], host: url.hostname,
       pathRegex: "^" + url.pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", body: match?.body },
   };
@@ -580,7 +580,7 @@ async function browserDecision(app: App, ctx: ToolContext, op: Extract<Operation
     host: url.host, path: url.pathname, rule: approverRule.note,
     body: redactBody(check.body ?? JSON.stringify(op.body))?.slice(0, 4000), reason: maskedRule ? "规则匹配字段已遮盖，需要本人批准" : rule ? "按操作规则审批" : "没见过的写接口", allowRule };
   const ask = await openAsk(app, { runId: ctx.runId, key: check.requestKey, chain: check.browserId, command, args: [], cwd: page,
-    rule: approverRule, index, approver, reason: "", grant: { browser, member: OWNER, kind: "http", ruleId: rule?.id ?? "",
+    rule: approverRule, index, approver, reason: "", grant: { browser, member: ctx.userId, kind: "http", ruleId: rule?.id ?? "",
       revision: rule?.revision ?? 0, runKey: check.requestKey, ownerChoices: !maskedRule && approver.userId === OWNER && (!approver.lark || approver.lark.id === ownerLark(app))
         && rules.length < 200 && operationRuleSchema.safeParse(allowRule).success } });
   return finish({ decision: "pending", reason: rule ? "rule" : "default", askId: ask.id, message: "在等本人批准" });

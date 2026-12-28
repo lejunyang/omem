@@ -33,6 +33,6 @@ export const remoteRoutes: Record<string, RouteRule> = {
   "GET /api/remote/recordings": desktopControl,
   "GET /api/remote/recordings/:id": desktopControl,
   "POST /api/remote/recordings/:id/organize": desktopControl,
-  // A recording from the owner's own Chrome (the extension's 录制, adapters/remote/import.ts).
-  "POST /api/remote/recordings/import": "owner",
+  // Imported recordings belong to the authenticated extension user.
+  "POST /api/remote/recordings/import": desktopControl,
 };

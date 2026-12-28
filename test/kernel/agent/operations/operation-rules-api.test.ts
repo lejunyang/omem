@@ -86,12 +86,12 @@ it("旧设置页保存其他规则仍保留在场审批，显式恢复默认后�
     expect(edited.json().rules[1]).toMatchObject({ id: "present", whenPresent: "ask", revision: saved.revision });
     expect(loadConfig(app.home).security.operationRules[1]?.whenPresent).toBe("ask");
 
-    const bridge = browserBridge(app);
+    const bridge = browserBridge(app, "owner");
     bridge.hello({ browserId: "desk", name: "Chrome", version: "1", sites: ["example.org"], capabilities: [] });
     await bridge.poll("desk", true, AbortSignal.abort());
     const request = { browserId: "desk", presence: true, method: "POST" as const, url: "https://example.org/edit" };
-    expect(await judgeBrowser(app, request)).toMatchObject({ decision: "pending" });
+    expect(await judgeBrowser(app, "owner", request)).toMatchObject({ decision: "pending" });
     expect((await put([{ ...guarded, whenPresent: "default" }])).statusCode).toBe(200);
-    expect(await judgeBrowser(app, request)).toMatchObject({ decision: "allow", reason: "presence" });
+    expect(await judgeBrowser(app, "owner", request)).toMatchObject({ decision: "allow", reason: "presence" });
   } finally { await server.close(); }
 });

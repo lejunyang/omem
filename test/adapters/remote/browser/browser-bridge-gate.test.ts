@@ -8,16 +8,16 @@ import { bridgeWatch, browserPending, judgeBrowser } from "../../../../src/adapt
 import { testApp } from "../../../helpers.ts";
 
 async function fixture() {
-  const app = await testApp(), bridge = browserBridge(app);
+  const app = await testApp(), bridge = browserBridge(app, "owner");
   bridge.hello({ browserId: "desk", name: "浏览器", version: "1", sites: ["*.example.test"], capabilities: ["bridge-v1:read"] });
   const req = { browserId: "desk", method: "POST" as const, url: "https://shop.example.test/pay?private=query-secret",
     body: '{"amount":5,"note":"body-secret"}', presence: false };
-  const judge = (changes: Partial<Parameters<typeof judgeBrowser>[1]> = {}) => judgeBrowser(app, { ...req, ...changes });
+  const judge = (changes: Partial<Parameters<typeof judgeBrowser>[2]> = {}) => judgeBrowser(app, "owner", { ...req, ...changes });
   return { app, bridge, judge, poll: () => bridge.poll("desk", true) };
 }
 it("读放行；规则按来源和顺序；不在场默认问，在场放行或照规则询问", async () => {
   const { app, judge, poll } = await fixture();
-  expect(bridgeWatch(app)).toMatchObject({ watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
+  expect(bridgeWatch(app, "owner")).toMatchObject({ watch: [], siteWriteMethods: ["POST", "PUT", "PATCH", "DELETE"] });
   expect(await judge({ method: "HEAD" })).toMatchObject({ decision: "allow" });
   expect(await judge({ presence: true })).toMatchObject({ decision: "pending", reason: "default" });
   void poll();
@@ -26,7 +26,7 @@ it("读放行；规则按来源和顺序；不在场默认问，在场放行或�
   await saveOperationRules(app, [{ ...base, action: "deny", match: { ...base.match, source: "executor" } }]);
   expect(await judge({ presence: true })).toMatchObject({ decision: "allow", reason: "presence" });
   await saveOperationRules(app, [{ ...base, action: "deny" }]);
-  expect(bridgeWatch(app).watch).toHaveLength(1);
+  expect(bridgeWatch(app, "owner").watch).toHaveLength(1);
   expect(await judge({ method: "GET" })).toMatchObject({ decision: "allow" });
   expect(await judge({ presence: true })).toMatchObject({ decision: "deny" });
   await saveOperationRules(app, [{ ...base, action: "allow" }]);
@@ -64,7 +64,7 @@ it("名单内的飞书站点按通用规则判定，在场也要问时创建审�
   expect(await judge({ ...req, method: "GET" })).toMatchObject({ decision: "allow" });
   const decision = await judge(req);
   expect(decision).toMatchObject({ decision: "pending", reason: "rule", askId: expect.any(String) });
-  expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId: decision.askId, method: "POST", host, path: "/write" }]);
+  expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId: decision.askId, method: "POST", host, path: "/write" }]);
   await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
   expect(await judge({ ...req, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
   const audit = JSON.stringify(await all(app.db, "select * from audit_events where action='browser.judge'"));
@@ -74,10 +74,10 @@ it("名单内的飞书站点按通用规则判定，在场也要问时创建审�
 it("批准一次只放行原来的请求一次；拒绝后不重新发卡", async () => {
   const { app, judge } = await fixture();
   const { askId } = await judge();
-  expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId, method: "POST", host: "shop.example.test", path: "/pay", runId: null }]);
-  expect((await browserPending(app, "other")).pending).toEqual([]);
+  expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId, method: "POST", host: "shop.example.test", path: "/pay", runId: null }]);
+  expect((await browserPending(app, "owner", "other")).pending).toEqual([]);
   await answerAsk(app, askId!, { by: "owner", approved: true, choice: 0 });
-  expect((await browserPending(app, "desk")).pending).toEqual([]);
+  expect((await browserPending(app, "owner", "desk")).pending).toEqual([]);
   expect(await judge({ askId, body: "{}" })).toMatchObject({ decision: "deny" });
   expect(await judge({ askId })).toMatchObject({ decision: "allow", reason: "approval" });
   expect(await judge({ askId })).toMatchObject({ decision: "deny" });
@@ -110,7 +110,7 @@ it("工具立即拿到 askId；结束运行撤销任务及审批", async () => {
   await app.emit({ type: "run", runId: "r1", status: "cancelled" });
   expect(await waiting).toMatchObject({ ok: false, error: expect.stringContaining("运行已结束") });
   expect(await bridge.wait("r1", taskId)).toMatchObject({ error: expect.stringContaining("本轮没有") });
-  expect((await browserPending(app, "desk")).pending).toHaveLength(0);
+  expect((await browserPending(app, "owner", "desk")).pending).toHaveLength(0);
   expect(await judge({ taskId, askId: pending.askId })).toMatchObject({ decision: "deny" });
 });
 it.each(["fetch", "act", "failed"])("扩展通过 HTTP 完成审批后，助手可领取 %s 的最终结果", async scenario => {
@@ -161,7 +161,7 @@ it.each([true, false].flatMap(presence => ["$.items.0.credential", "$.items[0].c
     const input = { requestId: "array-one", body: '{"items":[{"credential":{"value":"synthetic-value"},"amount":5}]}', presence };
     const decision = await judge(input);
     expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
-    expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false, reason: expect.stringContaining("已遮盖") }]);
+    expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false, reason: expect.stringContaining("已遮盖") }]);
     await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
     expect(await judge({ ...input, requestId: "array-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
     expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
@@ -182,7 +182,7 @@ it.each([true, false].flatMap(presence => ["amount.secret", "amount[0].secret", 
     const input = { requestId: "literal-one", presence, body: JSON.stringify({ items: [{ amount: 5, [key]: "[REDACTED]" }] }), redactedBodyPaths: [jsonPath] };
     const decision = await judge(input);
     expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
-    expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false, reason: expect.stringContaining("已遮盖") }]);
+    expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false, reason: expect.stringContaining("已遮盖") }]);
     await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
     expect(await judge({ ...input, requestId: "literal-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
     expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
@@ -207,7 +207,7 @@ it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与带空格
     match: { kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^5$" } }, action: "allow" }]);
   const body = JSON.stringify({ items: [{ amount: 5, "amount secret": "synthetic-value" }] });
   expect(await judge({ requestId: "ordinary-with-secret", body, redactedBodyPaths: ["$.items[0].amount secret"] })).toMatchObject({ decision: "allow", reason: "rule" });
-  expect((await browserPending(app, "desk")).pending).toHaveLength(0);
+  expect((await browserPending(app, "owner", "desk")).pending).toHaveLength(0);
 });
 
 it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与字面点号敏感键并存时仍按规则放行", async jsonPath => {
@@ -223,7 +223,7 @@ it.each(["$.items.0.amount", "$.items[0].amount"])("普通字段 %s 与字面点
     { body: maskedBody, redactedBodyPaths: ['$.items[0]["amount.secret"]'] },
   ]) {
     expect(await judge({ requestId: "literal-key", ...input })).toMatchObject({ decision: "allow", reason: "rule" });
-    expect((await browserPending(app, "desk")).pending).toHaveLength(0);
+    expect((await browserPending(app, "owner", "desk")).pending).toHaveLength(0);
   }
 });
 
@@ -239,7 +239,7 @@ it.each([true, false].flatMap(presence => [true, false].map(flatFirst => ({ pres
     const input = { requestId: "url-one", body, redactedBodyPaths: ["$.payment.url"], presence };
     const decision = await judge(input);
     expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
-    expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false }]);
+    expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false }]);
     await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
     expect(await judge({ ...input, requestId: "url-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
     expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
@@ -257,7 +257,7 @@ it.each([true, false].flatMap(presence => [true, false].map(flatFirst => ({ pres
     const input = { requestId: "legacy-one", body, redactedBodyPaths: ["$.payment.route.url"], presence };
     const decision = await judge(input);
     expect(decision).toMatchObject({ decision: "pending", reason: "rule" });
-    expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false }]);
+    expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ askId: decision.askId, remember: false }]);
     await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
     expect(await judge({ ...input, requestId: "legacy-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
     expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
@@ -272,7 +272,7 @@ it("被遮盖的字段要求单次批准，其他未遮盖字段仍照规则匹�
   const input = { requestId: "request-one", body: '{"credentials":{"token":"secret"},"amount":5}', presence: true };
   const decision = await judge(input);
   expect(decision).toMatchObject({ decision: "pending", reason: "rule", rule: "敏感字段规则" });
-  expect((await browserPending(app, "desk")).pending).toMatchObject([{ body: '{"credentials":"[REDACTED]","amount":5}', remember: false, reason: expect.stringContaining("已遮盖") }]);
+  expect((await browserPending(app, "owner", "desk")).pending).toMatchObject([{ body: '{"credentials":"[REDACTED]","amount":5}', remember: false, reason: expect.stringContaining("已遮盖") }]);
   await answerAsk(app, decision.askId!, { by: "owner", approved: true, choice: 0 });
   expect(await judge({ ...input, askId: decision.askId })).toMatchObject({ decision: "allow", reason: "approval" });
   expect(await judge({ ...input, requestId: "request-two", askId: decision.askId })).toMatchObject({ decision: "deny" });
@@ -282,7 +282,7 @@ it("被遮盖的字段要求单次批准，其他未遮盖字段仍照规则匹�
   expect(await judge(input)).toMatchObject({ decision: "deny", reason: "rule" });
   await saveOperationRules(app, []);
   const pending = await judge({ body: JSON.stringify({ note: "x".repeat(6000), token: "secret" }) });
-  const row = (await browserPending(app, "desk")).pending.find(p => p.askId === pending.askId)!;
+  const row = (await browserPending(app, "owner", "desk")).pending.find(p => p.askId === pending.askId)!;
   expect(String(row.body).length).toBeLessThanOrEqual(4000); expect(row.remember).toBe(true);
   expect(String(row.body)).not.toContain("secret");
 });

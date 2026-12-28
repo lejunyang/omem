@@ -9,7 +9,7 @@ import { audit } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { redactBody, redactUrl } from "../recording/redact.ts";
-import { OWNER } from "../../../core/users.ts";
+import { personalSpaceId } from "../../../core/users.ts";
 import { browserBridge, browserId, webUrl, writeMethods } from "./browser-bridge.ts";
 import { normalizeReplayResult, replayProgressSchema } from "../browser/browser-replay.ts";
 
@@ -34,26 +34,26 @@ export const judgeSchema = z.object({
   skill: z.string().max(48).optional(),
   page: z.object({ url: webUrl, title: z.string().max(500).optional() }).optional(),
 });
-const ownerContext = (app: App): ToolContext => ({ app, runId: null, role: "assistant", userId: OWNER, spaceId: "personal", spaces: null, actor: "agent", tools: null });
+const browserContext = (app: App, userId: string): ToolContext => ({ app, runId: null, role: "assistant", userId, spaceId: personalSpaceId(userId), spaces: [personalSpaceId(userId)], actor: "agent", tools: null });
 
-export function bridgeWatch(app: App) {
-  // Before polling there is no run space or backend. Include every such scope the owner could use.
+export function bridgeWatch(app: App, userId: string) {
+  // Before polling there is no run space or backend. Include every such scope the extension user could use.
   const { revision, watch } = browserRuleWatch(app, r =>
-    (!r.scope?.members || r.scope.members.includes(OWNER)) && (!r.scope?.roles || r.scope.roles.includes("assistant")));
-  return { revision: digest([revision, writeMethods]).slice(0, 16), watch, siteWriteMethods: writeMethods };
+    (!r.scope?.members || r.scope.members.includes(userId)) && (!r.scope?.roles || r.scope.roles.includes("assistant")));
+  return { revision: digest([userId, revision, writeMethods]).slice(0, 16), watch, siteWriteMethods: writeMethods };
 }
 
-export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): Promise<Decision> {
-  const bridge = browserBridge(app);
+export async function judgeBrowser(app: App, userId: string, req: z.infer<typeof judgeSchema>): Promise<Decision> {
+  const bridge = browserBridge(app, userId);
   const present = bridge.isPresent(req.browserId) && req.presence;
   const job = bridge.claimed(req.browserId, req.taskId, req.runId);
-  const ctx = job?.ctx ?? ownerContext(app);
+  const ctx = job?.ctx ?? browserContext(app, userId);
   const url = new URL(redactUrl(req.url));
   const body = redactBody(req.body);
   const masked = redactedBodyPaths(body, req.body, req.redactedBodyPaths);
   url.hostname = url.hostname.replace(/\.$/, "");
   const finish = async (d: Decision) => {
-    await audit(app, OWNER, "browser.judge", req.method + " " + url.host + url.pathname, {
+    await audit(app, userId, "browser.judge", req.method + " " + url.host + url.pathname, {
       runId: ctx.runId, browserId: req.browserId, method: req.method, host: url.host, path: url.pathname,
       decision: d.decision, reason: d.reason, askId: d.askId,
     });
@@ -61,11 +61,14 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   };
   if ((req.taskId || req.runId) && !job)
     return finish({ decision: "deny", reason: "default", message: "任务已失效，请停止操作" });
+  if (job && !await job.permitted()) return finish({ decision: "deny", reason: "default", message: "浏览器操作权限已变化" });
   if (req.method === "GET" || req.method === "HEAD") return finish({ decision: "allow", reason: "default" });
+  if (userId !== ctx.userId || job?.task.kind === "fetch" && ["GET", "HEAD"].includes(String(job.task.args.method)))
+    return finish({ decision: "deny", reason: "default", message: "这次网页查询只允许读取" });
   if (job?.task.kind === "replay" && !req.taskId) return finish({ decision: "deny", reason: "default", message: "回放的写请求需要带原 taskId" });
   if (job?.task.kind === "replay") normalizeReplayResult(job.task, { ok: false, result: { ...req.progress, reason: "pending" } });
   const page = req.page ? new URL(req.page.url) : null;
-  const requestKey = digest([req.browserId, req.requestId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, body, masked]);
+  const requestKey = digest([userId, req.browserId, req.requestId, job?.task.taskId, ctx.runId, req.method, url.href, req.contentType, req.bodyTruncated, body, masked]);
   const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method: req.method, url: url.href, body: parsedBody({ ...req, body }), redactedBodyPaths: masked, bodyTruncated: req.bodyTruncated },
     { page: page ? page.origin + page.pathname : "", browser: { body, browserId: req.browserId, present, requestKey, askId: req.askId,
       skill: job?.task.kind === "replay" ? job.task.skill : undefined,
@@ -83,12 +86,12 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   return finish(decision);
 }
 
-export async function browserPending(app: App, id: string) {
+export async function browserPending(app: App, userId: string, id: string) {
   const pending = await all<{ askId: string; runId: string | null; method: string; host: string; path: string; rule: string | null; body: string | null; reason: string | null; remember: number }>(app.db, `select id askId,run_id runId, json_extract(context,'$.browser.method') method,
     json_extract(context,'$.browser.host') host,json_extract(context,'$.browser.path') path,json_extract(context,'$.browser.rule') rule,
     json_extract(context,'$.browser.body') body,json_extract(context,'$.browser.reason') reason,
     coalesce(json_extract(context,'$.ownerChoices'),0) remember
-    from asks where status='pending' and json_type(context,'$.browser')='object' and json_extract(context,'$.browser.browserId')=?
-    and json_extract(context,'$.expiresAt')>? order by created_at limit 256`, id, new Date().toISOString());
+    from asks where user_id=? and status='pending' and json_type(context,'$.browser')='object' and json_extract(context,'$.browser.browserId')=?
+    and json_extract(context,'$.expiresAt')>? order by created_at limit 256`, userId, id, new Date().toISOString());
   return { pending: pending.map(row => ({ ...row, body: row.body ?? undefined, reason: row.reason ?? undefined, remember: row.remember === 1 })) };
 }

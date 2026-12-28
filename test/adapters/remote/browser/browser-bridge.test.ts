@@ -11,7 +11,7 @@ async function fixture() {
   const app = await testApp();
   await run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('r1','ask','running','','{}',?)", new Date().toISOString());
   const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: "r1", tools: null, spaces: null, spaceId: "personal" };
-  const bridge = browserBridge(app);
+  const bridge = browserBridge(app, "owner");
   bridge.hello(info);
   const waitQueued = async (n: number) => {
     expect(await until(async () =>
@@ -64,7 +64,7 @@ it.each(["cancelled", "done", "timeout"])("%s 撤销待领任务，通知已领�
   expect((await bridge.poll("home", false)).tasks).toEqual([{ kind: "cancel", taskId: task.taskId, runId: "r1" }]);
   await expect(() => bridge.result(task.taskId, { ok: true })).rejects.toThrow("已失效");
 });
-it("通道只接受本人的 bearer 令牌", async () => {
+it("通道只接受有浏览器权限的用户自己的 bearer 令牌", async () => {
   const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   const hello = (token?: string) => server.inject({ method: "POST", url: "/api/browser/bridge/hello", payload: info,
@@ -74,6 +74,40 @@ it("通道只接受本人的 bearer 令牌", async () => {
     const member = await createUser(app, { name: "成员" });
     expect((await hello(await createApiToken(app, member.id))).statusCode).toBe(403);
     expect((await hello(await createApiToken(app, "owner"))).statusCode).toBe(200);
+    const grant = async (cap: string) => run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow',?,'owner')", member.id, cap, new Date().toISOString());
+    await grant("browser.view");
+    const key = await createApiToken(app, member.id);
+    expect((await hello(key)).statusCode).toBe(200);
+    const mine = browserBridge(app, member.id), host = browserBridge(app, "owner");
+    mine.hello({ ...info, name: "个人浏览器" });
+    expect(mine.list().map(b => b.name)).toEqual(["个人浏览器"]);
+    expect(host.list().map(b => b.name)).toEqual(["Chrome"]);
+    const { callTool } = await import("../../../../src/agents/tools.ts");
+    const { answerAsk, getAsk } = await import("../../../../src/kernel/asks/asks.ts");
+    await run(app.db, "insert into runs(id,kind,status,title,input,created_at,user_id) values('r2','ask','running','','{}',?,?)", new Date().toISOString(), member.id);
+    const ctx: ToolContext = { userId: member.id, app, actor: "agent", role: "assistant", runId: "r2", tools: null, spaces: null, spaceId: "personal-" + member.id };
+    const read = () => callTool(ctx, "browser_read", { browserId: "home", url: "https://example.test/", tabId: 3 });
+    expect((await read()).deniedCapability).toBe("browser.read");
+    await grant("browser.read");
+    const result = read();
+    const [task] = (await mine.poll("home", false)).tasks;
+    expect(task?.kind).toBe("read");
+    await expect(host.result(task!.taskId, { ok: true })).rejects.toThrow("已失效");
+    await mine.result(task!.taskId, { ok: true, result: { text: "本次页面" } });
+    expect((await result).text).toContain("本次页面");
+    await grant("browser.fetch");
+    expect((await callTool(ctx, "browser_fetch", { url: "https://example.test/", method: "POST", path: "/save" })).isError).toBe(true);
+    const judge = (token: string, askId?: string) => server.inject({ method: "POST", url: "/api/browser/bridge/judge", headers: { authorization: "Bearer " + token },
+      payload: { browserId: "home", method: "POST", url: "https://example.test/save", presence: false, askId } });
+    const first = (await judge(key)).json();
+    expect(first.decision).toBe("pending");
+    expect((await getAsk(app, first.askId)).userId).toBe(member.id);
+    await expect(answerAsk(app, first.askId, { by: "owner", approved: true })).rejects.toThrow();
+    await answerAsk(app, first.askId, { by: member.id, approved: true });
+    expect((await judge(await createApiToken(app, "owner"), first.askId)).json().decision).toBe("deny");
+    expect((await judge(key, first.askId)).json().decision).toBe("allow");
+    await run(app.db, "update member_capability_overrides set revoked=1 where user_id=?", member.id);
+    expect((await hello(key)).statusCode).toBe(403);
   } finally { await server.close(); }
 });
 it("替换和断开的轮询不领取新任务，取消运行后旧令牌不能再排队", async () => {

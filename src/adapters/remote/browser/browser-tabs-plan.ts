@@ -2,10 +2,13 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, dbStart } from "../../../core/db.ts";
-import { requireHostRun } from "../../../kernel/identity/space-jobs.ts";
-import { OWNER, personalSpaceId } from "../../../core/users.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
+import { taskTool } from "../../../kernel/tools/turn.ts";
+import { ownerAssist } from "../../../kernel/identity/member-assist.ts";
+import { isToolOwner } from "../../../kernel/identity/tools.ts";
+import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { audit } from "../../../kernel/identity/permissions.ts";
+import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { createRun, getRun, runsInLane, setRunOutput, stopRequested, stopRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -29,7 +32,7 @@ const requestSchema = z.strictObject({ snapshot: tabSnapshotSchema, instruction:
 export function registerTabPlanRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   server.post("/api/browser/tabs/plan", { bodyLimit: 4 * 1024 * 1024 }, async req => {
     const user = who(req);
-    if (user !== OWNER) throw new HttpError(403, "只有本人可以整理标签页");
+    await requirePerm(app, user, "browser.view");
     const parsed = requestSchema.safeParse(req.body);
     if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]!.message);
     const input = parsed.data;
@@ -40,7 +43,7 @@ export function registerTabPlanRoutes(server: FastifyInstance, app: App, who: (r
       where user_id=? and status in ('open','waiting','snoozed') and phase is null
       order by updated_at desc,id desc limit 20`, user);
     const created = await createRun(app, { kind: "tab-plan", userId: user, spaceId: personalSpaceId(user), lane, title: "整理标签页",
-      input: { ...input, work } });
+      input: { ...input, work, ...(!isToolOwner(user) && { accountUses: ownerAssist(app, user).uses }) } });
     return { runId: created.id };
   });
   server.get("/api/browser/tabs/plan/:runId", async req => {
@@ -55,12 +58,12 @@ export function registerTabPlanRoutes(server: FastifyInstance, app: App, who: (r
 }
 
 export const submitTabPlanTool = {
-  name: "submit_tab_plan", description: "交标签页整理方案。宿主对照本轮清单核对；有问题时按 problems 修改，两次不过则结束为失败。",
+  name: "submit_tab_plan", available: taskTool("tab-organizer", "tab-plan"), description: "交标签页整理方案。宿主对照本轮清单核对；有问题时按 problems 修改，两次不过则结束为失败。",
   schema: tabPlanSchema,
   async handler(ctx: ToolContext, plan: TabPlan) {
     if (ctx.role !== "tab-organizer" || !ctx.runId) throw new HttpError(403, "只有标签页整理角色能交这份方案");
     const r = await getRun(ctx.app, ctx.runId);
-    if (r.kind !== "tab-plan" || r.status !== "running" || stopRequested(r.id)) throw new HttpError(409, "这次整理已结束");
+    if (await runUser(ctx.app, ctx.runId) !== ctx.userId || r.kind !== "tab-plan" || r.status !== "running" || stopRequested(r.id)) throw new HttpError(409, "这次整理已结束");
     if (r.output.plan) return JSON.stringify({ accepted: true });
     const problems = tabPlanProblems(plan, r.input.snapshot as TabSnapshot);
     const attempts = Number(r.output.attempts ?? 0) + 1;
@@ -72,7 +75,10 @@ export const submitTabPlanTool = {
 
 export async function runTabPlan(ctx: RunContext) {
   const { runRole } = await import("../../../kernel/agent/run/runner.ts");
-  const { userId } = await requireHostRun(ctx.app, ctx.run.id);
+  const userId = await runUser(ctx.app, ctx.run.id);
+  await requirePerm(ctx.app, userId, "browser.view");
+  await requirePerm(ctx.app, userId, "browser.overview");
+  if (ctx.run.spaceId !== personalSpaceId(userId)) throw new HttpError(403, "只能在自己个人空间整理标签页");
   const ai = await quickRoleAI(ctx.app, "tab-organizer", userId);
   const input = ctx.run.input as { snapshot: TabSnapshot; instruction?: string; work: { id: string; title: string }[] };
   const task = ["请整理这次标签页清单，用 submit_tab_plan 交方案。", "", "本人附话：" + JSON.stringify(input.instruction ?? ""),

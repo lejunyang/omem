@@ -3,8 +3,9 @@ import { z } from "zod";
 import { stopRequested } from "../../../kernel/agent/run/runs.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import type { App, AppEvent } from "../../../core/app.ts";
-import { audit } from "../../../kernel/identity/permissions.ts";
-import { OWNER } from "../../../core/users.ts";
+import { audit, can } from "../../../kernel/identity/permissions.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
+import { isToolOwner } from "../../../kernel/identity/tools.ts";
 import { one, dbTurnAtFirstQuery, dbEvent } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { TABS_CAPABILITY } from "../browser/browser-tabs-contract.ts";
@@ -32,7 +33,8 @@ export interface BrowserResult {
   ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string; taskId?: string;
 }
 type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: (deliver?: boolean) => void };
-type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; acknowledged: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => unknown> };
+export type SharedRead = { holder: string; check: () => unknown };
+type Job = { permitted: () => Promise<boolean>; task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; acknowledged: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => unknown> };
 export const offlineMessage = "本人的浏览器没连上，请本人打开 Chrome 并在扩展里允许这个站点";
 const online = (b: Browser) => Date.now() - b.seen <= 90_000;
 const present = (b: Browser) => b.presentAt !== null && Date.now() - b.presentAt <= 30_000;
@@ -74,22 +76,42 @@ function limited(input: BrowserResult, dataLimit = 200_000): BrowserResult {
   return { ok: input.ok, ...(input.result && { result }), ...(error && { error }), ...(truncated.length && { truncated }) };
 }
 
+async function permitted(ctx: ToolContext, holder: string, kind: TaskKind, args: Record<string, unknown>, shared?: SharedRead) {
+  const { app, userId, runId } = ctx;
+  if (!runId || await runUser(app, runId) !== userId) return false;
+  if (userId !== holder) {
+    // Only the saved, approved read-only query can access another person's extension.
+    if (shared?.holder !== holder || !(kind === "tabs" || kind === "login-state" && args.action === "inspect" ||
+        kind === "fetch" && args.method === "GET")) return false;
+    await shared.check();
+    return true;
+  }
+  if (isToolOwner(holder)) return true;
+  if (!await can(app, userId, "browser.view")) return false;
+  switch (kind) {
+    case "tabs": return true;
+    case "tabs-overview": case "tabs-propose": return can(app, userId, "browser.overview");
+    case "read": return can(app, userId, "browser.read");
+    case "act": return can(app, userId, "browser.act");
+    case "fetch": return await can(app, userId, "browser.fetch") &&
+      (["GET", "HEAD"].includes(String(args.method)) || await can(app, userId, "browser.fetch.write"));
+    case "replay": return await can(app, userId, "browser.replay") && await can(app, userId, "browser.read") && await can(app, userId, "browser.act");
+    case "login-state": return await can(app, userId, "browser.login.view") && (args.action === "inspect" || await can(app, userId, "browser.login.manage"));
+  }
+}
+
 export class BrowserBridge {
   private browsers = new Map<string, Browser>();
   private jobs = new Map<string, Job>();
-  private heldResults = new Map<string, { runId: string; result: Promise<BrowserResult> }>();
+  private heldResults = new Map<string, { runId: string; result: Promise<BrowserResult>; permitted: Job["permitted"] }>();
 
-  constructor(app: App) {
-    const onEvent = (event: AppEvent) => dbTurnAtFirstQuery(async () => {
-      if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status)) await this.cancelRun(event.runId);
-    });
-    app.events.on("event", onEvent);
-    app.events.once("close", () => dbTurnAtFirstQuery(async () => {
-      app.events.off("event", onEvent);
-      for (const job of this.jobs.values()) { job.cleanup.clear(); await this.end(job, { ok: false, error: "服务已关闭" }); }
-      this.heldResults.clear();
-      for (const b of this.browsers.values()) b.wake?.(false);
-    }));
+  readonly userId: string;
+  constructor(userId: string) { this.userId = userId; }
+
+  async close() {
+    for (const job of this.jobs.values()) { job.cleanup.clear(); await this.end(job, { ok: false, error: "服务已关闭" }); }
+    this.heldResults.clear();
+    for (const b of this.browsers.values()) b.wake?.(false);
   }
 
   hello(info: BrowserInfo) {
@@ -136,6 +158,7 @@ export class BrowserBridge {
     b.wake?.(false);
     b.seen = Date.now();
     b.presentAt = presence ? b.seen : null;
+    for (const job of this.jobs.values()) if (job.browser === b && !await job.permitted()) await this.cancel(job, "浏览器操作授权已变化");
     const tasks = this.take(b);
     if (tasks.length) return { tasks };
     return new Promise<{ tasks: Packet[] }>(resolve => {
@@ -155,12 +178,14 @@ export class BrowserBridge {
     });
   }
 
-  async send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000, skill?: string, title?: string): Promise<BrowserResult> {
+  async send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000, skill?: string, title?: string, shared?: SharedRead): Promise<BrowserResult> {
     const browser = this.browsers.get(id);
     if (!browser || !online(browser)) return Promise.resolve({ ok: false, error: offlineMessage });
     if (!ctx.runId) return Promise.resolve({ ok: false, error: "请在本人的助手对话里使用浏览器" });
     if (stopRequested(ctx.runId) || !await one(ctx.app.db, "select 1 from runs where id=? and status='running'", ctx.runId))
       return Promise.resolve({ ok: false, error: "运行已结束，请在当前对话重试" });
+    const check = () => permitted(ctx, this.userId, kind, args, shared).catch(() => false);
+    if (!await check()) throw new HttpError(403, "本次运行没有对应浏览器的操作权限");
     const capability = kind === "tabs-overview" || kind === "tabs-propose" ? TABS_CAPABILITY : "bridge-v1:" + kind;
     if (!browser.info.capabilities.includes(capability))
       return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
@@ -175,10 +200,10 @@ export class BrowserBridge {
     const task = { runTitle: source?.runTitle.slice(0, 500), initiator, taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt,
       ...(kind === "replay" ? { skill } : {}), ...(title ? { title: title.slice(0, 300) } : {}) };
     const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
-    await audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
+    await audit(ctx.app, ctx.userId, "browser.task", kind, { holder: this.userId, runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
     return new Promise(resolve => {
       const timer = setTimeout(() => dbEvent(() => this.cancel(job, "浏览器任务超时，请检查扩展连接")), ms);
-      const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false, acknowledged: false };
+      const job = { task, ctx, browser, permitted: check, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false, acknowledged: false };
       this.jobs.set(task.taskId, job);
       queueMicrotask(() => browser.wake?.());
     });
@@ -209,11 +234,15 @@ export class BrowserBridge {
     job.resolve({ ...limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value), askId, taskId });
     // end() now delivers the outcome to browser_wait, even if the extension finishes first.
     const result = new Promise<BrowserResult>(resolve => { job.resolve = resolve; });
-    this.heldResults.set(taskId, { runId, result });
+    this.heldResults.set(taskId, { runId, result, permitted: job.permitted });
+  }
+  waiting(runId: string | null | undefined) {
+    return !!runId && [...this.heldResults.values()].some(h => h.runId === runId);
   }
   async wait(runId: string | null, taskId: string): Promise<BrowserResult | undefined> {
     const held = this.heldResults.get(taskId);
     if (!held || held.runId !== runId) return { ok: false, error: "本轮没有这个待领取结果的浏览器任务" };
+    if (!await held.permitted()) throw new HttpError(403, "原浏览器操作权限已撤回");
     let timer: NodeJS.Timeout | undefined;
     try {
       const result = await Promise.race([held.result, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 15_000); })]);
@@ -224,6 +253,10 @@ export class BrowserBridge {
   async result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
     if (!job?.claimed) throw new HttpError(409, "任务已失效，请丢弃结果");
+    if (!await job.permitted()) {
+      await this.cancel(job, "浏览器操作权限已撤回");
+      throw new HttpError(403, "浏览器操作权限已撤回");
+    }
     // 全部标签页快照最多 300 行，字段上限合计可超过普通结果的 200 KB。
     await this.end(job, limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value, job.task.kind === "tabs-overview" ? 4 * 1024 * 1024 : 200_000));
     return { ok: true };
@@ -248,10 +281,27 @@ export class BrowserBridge {
   }
 }
 
-const bridges = new WeakMap<App, BrowserBridge>();
-export function browserBridge(app: App) {
-  let bridge = bridges.get(app);
-  if (!bridge) { bridge = new BrowserBridge(app); bridges.set(app, bridge); }
+const bridges = new WeakMap<App, Map<string, BrowserBridge>>();
+export function browserBridge(app: App, userId: string) {
+  let accounts = bridges.get(app);
+  if (!accounts) {
+    const registered = new Map<string, BrowserBridge>();
+    accounts = registered;
+    bridges.set(app, registered);
+    const onEvent = (event: AppEvent) => dbTurnAtFirstQuery(async () => {
+      if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status)) await cancelBrowserRun(app, event.runId);
+    });
+    app.events.on("event", onEvent);
+    app.events.once("close", () => dbTurnAtFirstQuery(async () => {
+      app.events.off("event", onEvent);
+      for (const bridge of registered.values()) await bridge.close();
+      bridges.delete(app);
+    }));
+  }
+  let bridge = accounts.get(userId);
+  if (!bridge) { bridge = new BrowserBridge(userId); accounts.set(userId, bridge); }
   return bridge;
 }
-export async function cancelBrowserRun(app: App, id: string) { await bridges.get(app)?.cancelRun(id); }
+export async function cancelBrowserRun(app: App, id: string) {
+  for (const bridge of bridges.get(app)?.values() ?? []) await bridge.cancelRun(id);
+}

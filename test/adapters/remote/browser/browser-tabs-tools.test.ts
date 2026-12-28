@@ -17,7 +17,7 @@ async function fixture() {
   const app = await testApp();
   await run(app.db, "insert into runs(id,kind,status,title,input,created_at,user_id) values('turn','ask','running','','{}',?,'owner')", new Date().toISOString());
   const ctx: ToolContext = { app, runId: "turn", actor: "agent", role: "assistant", userId: "owner", spaceId: "personal", tools: null, spaces: null };
-  const bridge = browserBridge(app);
+  const bridge = browserBridge(app, "owner");
   bridge.hello(info);
   const invoke = (name: string, args: unknown = {}) => callTool(ctx, name, args);
   async function overview(result: Record<string, unknown> = snapshot) {

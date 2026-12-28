@@ -266,6 +266,9 @@ export async function registerRemoteRoutes(server: FastifyInstance, app: App, wh
     }
     const context = b.contextId ? await (await import("../../loops/intake/listen.ts")).requireContext(app, b.contextId) : null;
     const item = b.itemId ? await (await import("../../context/items/store.ts")).getItem(app, b.itemId) : null;
+    if (context && context.userId !== userId || item && item.userId !== userId) throw new HttpError(403, "只能关联自己的关注和事项");
+    if (b.conversationId && (await (await import("../../kernel/agent/session/threads.ts")).findThread(app, b.conversationId))?.userId !== userId)
+      throw new HttpError(403, "只能关联自己的会话");
     const r = await importRecording(app, userId, b);
     if (!b.organize) return { recording: r, conversationId: null };
     const sent = await organize(app, r, userId, b.conversationId ?? context?.conversationId, item ? { item: { id: item.id, title: item.title } } : undefined);

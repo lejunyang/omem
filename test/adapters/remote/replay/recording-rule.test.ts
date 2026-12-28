@@ -28,7 +28,7 @@ async function fixture() {
     ],
   }));
   const input = { recording_id: rec.id, request_id: "req-1", title };
-  return { app, input, draft: (params = {}) => draftOperationRule(app, proposalSchema.parse({ ...input, ...params })) };
+  return { app, input, draft: (params = {}) => draftOperationRule(app, "owner", proposalSchema.parse({ ...input, ...params })) };
 }
 
 it("用所有调用核对接口形状，保存来源和步骤，查询串不入规则", async () => {
@@ -49,7 +49,7 @@ it("用所有调用核对接口形状，保存来源和步骤，查询串不入�
 
 it("直接指定接口时转义固定段、泛化 UUID 和哈希，并明确没有录制核对", async () => {
   const input = { method: "patch", host, path: "/v2/a.b+/123e4567-e89b-12d3-a456-426614174000/abcdefabcdef0123?dry=1", title };
-  const draft = await draftOperationRule(await testApp(), proposalSchema.parse(input));
+  const draft = await draftOperationRule(await testApp(), "owner", proposalSchema.parse(input));
   expect(draft.rule.match).toEqual({ kind: "http", host, methods: ["PATCH"], pathRegex: "^/v2/a\\.b\\+/[^/]+/[^/]+$" });
   expect(draft.check).toBeNull();
   expect(proposalSchema.safeParse({ ...input, recording_id: "r" }).success).toBe(false);
@@ -70,7 +70,7 @@ it("草稿只给本人确认，启用时保留最新规则并排在宽泛放行�
   expect(ask).toMatchObject({ userId: "owner", options: [{ label: "启用" }, { label: "不用" }] });
   const card = JSON.stringify(await askCard(app, ask!));
   for (const text of [host, "POST /api/v1/orders/*/cancel", "要发起人批准", "第 1 步", title, "req-1", "命中 2 次", "读请求 2 个、噪声请求 1 个"]) expect(card).toContain(text);
-  await expect(answerAsk(app, ask!.id, { by: "member", choice: 0 })).rejects.toThrow(/只有本人/);
+  await expect(answerAsk(app, ask!.id, { by: "member", choice: 0 })).rejects.toThrow(/指定决策人/);
   expect(currentRules(app)).toHaveLength(0);
   expect((await httpWatch(app, ctx)).watch).toEqual([]);
 
@@ -94,7 +94,7 @@ it.each([
   { name: "两个不同字段同时满足条件", body: { jsonPath: "$.intent", regex: "^cancel$" } },
 ])("$name 时启用审批后优先于带正文条件的放行规则", async ({ body }) => {
   const { app, input } = await fixture();
-  const ask = await proposeOperationRule(app, null, proposalSchema.parse({ ...input, body }));
+  const ask = await proposeOperationRule(app, "owner", null, proposalSchema.parse({ ...input, body }));
   await saveOperationRules(app, [{
     id: "open-orders", enabled: true, revision: 1, action: "allow",
     match: { kind: "http", host, methods: ["POST"], pathRegex: "^/api/", body: { jsonPath: "$.state", regex: "^open$" } },
@@ -126,7 +126,7 @@ it("选择不用或指定有误时不增加规则；无录制的草稿标出核�
 
 it("按整段录制的命中范围排序，包含同一接口的第二次调用", async () => {
   const { app, input } = await fixture();
-  const ask = await proposeOperationRule(app, null, proposalSchema.parse({ ...input, body: { jsonPath: "$.state", regex: "^(open|closed)$" } }));
+  const ask = await proposeOperationRule(app, "owner", null, proposalSchema.parse({ ...input, body: { jsonPath: "$.state", regex: "^(open|closed)$" } }));
   const allow = (state: string) => ({
     id: state, enabled: true, revision: 1, action: "allow" as const,
     match: { kind: "http" as const, host, pathRegex: "^/api/", body: { jsonPath: "$.state", regex: "^" + state + "$" } },
@@ -140,7 +140,7 @@ it("按整段录制的命中范围排序，包含同一接口的第二次调用"
 
 it("直接指定接口时卡片说明可能重叠时的顺序，启用后按正文决定", async () => {
   const app = await testApp();
-  const ask = await proposeOperationRule(app, null, proposalSchema.parse({
+  const ask = await proposeOperationRule(app, "owner", null, proposalSchema.parse({
     host, method: "POST", path, title, body: { jsonPath: "$.intent", regex: "^cancel$" },
   }));
   expect(ask.question).toContain("可能重叠的放行规则");
@@ -153,4 +153,28 @@ it("直接指定接口时卡片说明可能重叠时的顺序，启用后按正�
   const who = { member: "owner" };
   expect(decide(app, { ...op, body: { state: "open", intent: "cancel" } }, who).action).toBe("approve");
   expect(decide(app, { ...op, body: { state: "open" } }, who)).toMatchObject({ action: "allow", rule: { id: "open" } });
+});
+
+it("成员只能读本人录制，提议网页规则要再由决策人确认，规则限定提议人", async () => {
+  const { app, input } = await fixture();
+  const { saveRole } = await import("../../../../src/kernel/identity/permissions.ts");
+  const { run } = await import("../../../../src/core/db.ts");
+  await saveRole(app, { id: "recorder", name: "录制者", scope: "global", permissions: ["desktop.control"] });
+  await createUser(app, { id: "reader", name: "小李", role: "recorder" });
+  const member: ToolContext = { app, userId: "reader", actor: "agent", runId: null, spaceId: "personal-reader", spaces: null, tools: null };
+  const list = await callTool(member, "list_recordings", {});
+  expect(list.isError, list.text).toBe(false);
+  expect(list.text).not.toContain(input.recording_id);
+  expect((await callTool(member, "read_recording", { id: input.recording_id })).isError).toBe(true);
+  await run(app.db, "update remote_recordings set user_id='reader' where id=?", input.recording_id);
+  expect((await callTool(member, "read_recording", { id: input.recording_id, part: "requests" })).isError).toBe(false);
+  expect((await callTool(member, "read_recording", { id: input.recording_id, part: "requests", bodies: true })).isError).toBe(true);
+  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('reader','browser.rules.suggest','global','','allow',?,'owner')", new Date().toISOString());
+  const proposed = await callTool(member, "propose_operation_rule", input);
+  expect(proposed.isError, proposed.text).toBe(false);
+  expect(currentRules(app)).toHaveLength(0);
+  const [ask] = await listAsks(app, { status: "pending" });
+  await expect(answerAsk(app, ask!.id, { by: "reader", choice: 0 })).rejects.toThrow();
+  await answerAsk(app, ask!.id, { by: "owner", choice: 0 });
+  expect(currentRules(app)[0]?.scope?.members).toEqual(["reader"]);
 });

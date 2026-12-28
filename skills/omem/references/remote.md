@@ -2,7 +2,7 @@
 
 本人在网页“远程”里打开这台机器的浏览器页面或桌面，远程操作；要教你一件事时先说要做什么，再开始录制、自己做一遍。停下后页面在对话里把录制交给你（录制编号和计数）。录制由 ai-auto-desktop（`aad`）完成，设计见 docs/v2/adapters/remote.md。本人也可以用 Chrome 扩展在自己的浏览器里录（侧栏「录制」），文件格式相同，读法一样；这种录制没有 aad 的操作说明和 workflow，可以直接转成固定步骤草稿，也多了本人加的**标记**（“这里看的是……”，可能指着一个元素），有完整 JSON 响应时，omem 会用它查找页面文字和请求参数的来源。
 
-为成员做事时不能用 `list_recordings` 或 `read_recording` 查看本人的录制。
+有 `desktop.control` 可以用 `list_recordings` 和 `read_recording` 查自己的录制。读请求或响应正文还要 `desktop.recordings.bodies`。成员有 `browser.rules.suggest` 可以起草自己的网页操作规则，交给安全设置的决策人确认。
 
 - `list_recordings` 列出最近的录制，包括编号、浏览器 / 桌面 / Chrome 扩展、要做的事、动作数、请求数、是否已成技能。
 - `read_recording(id, part?)`：

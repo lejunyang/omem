@@ -16,7 +16,7 @@ it("keeps the real trial behind owner routes and binds a single-use proof to the
     fetch(app.baseUrl + "/api/queries/" + path, { method: body ? "POST" : "GET", headers: {
       authorization: "Bearer " + token, ...(body && { "content-type": "application/json" }),
     }, body: body && JSON.stringify(body) });
-  const bridge = browserBridge(app);
+  const bridge = browserBridge(app, "owner");
   const origin = "https://shop.example.test", browserId = "test-browser";
   const args = { request: { origin, browserId, path: "/order", params: [{name:"id",mode:"integer"}] }, input: {id:"3245678"} };
   try {
