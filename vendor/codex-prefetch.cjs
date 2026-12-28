@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const { spawn } = require("node:child_process");
 
-const { CODEX_OMEM_EXEC, CODEX_OMEM_ORIGINAL_PATH, CODEX_PATH, ...env } = process.env;
+const { CODEX_OMEM_NODE, CODEX_OMEM_EXEC, CODEX_OMEM_ORIGINAL_PATH, CODEX_PATH, ...env } = process.env;
 const [file, ...prefix] = JSON.parse(CODEX_OMEM_EXEC);
 if (CODEX_OMEM_ORIGINAL_PATH) env.CODEX_PATH = CODEX_OMEM_ORIGINAL_PATH;
 const args = [...prefix, ...process.argv.slice(2)];

@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { codexAcpEnv } from "../../../../src/kernel/agent/backends/codex-launch.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -6,7 +8,7 @@ import { expect, it, vi } from "vitest";
 import { agentToolEnv, backendEnv, backendPath } from "../../../../src/agents/tool-cli.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { backendAvailable, forgetAvailability } from "../../../../src/kernel/agent/backends/availability.ts";
-import { npmShimTarget, resolveCommand } from "../../../../src/kernel/agent/host/spawn.ts";
+import { launch, npmShimTarget, resolveBackendCommand, resolveCommand } from "../../../../src/kernel/agent/host/spawn.ts";
 
 it("前一个目录有同名子目录时，继续查找真正的程序", () => {
   const root = mkdtempSync(join(tmpdir(), "agent-lookup-"));
@@ -18,6 +20,38 @@ it("前一个目录有同名子目录时，继续查找真正的程序", () => {
     writeFileSync(join(next, name), "fixture", { mode: 0o755 });
     expect(resolveCommand(name, { PATH: first })).toBeNull();
     expect(resolveCommand(name, { PATH: [first, next].join(delimiter) })?.file).toBe(join(next, name));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.skipIf(process.platform === "win32")("项目选择另一个 Node 时，适配器和它启动的桥接程序用服务版本，仓库命令仍用项目版本", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agent node-"));
+  try {
+    const service = join(root, "service bin"), project = join(root, "project bin");
+    for (const dir of [service, project]) mkdirSync(dir);
+    const executable = (dir: string, name: string, body: string) => writeFileSync(join(dir, name), body, { mode: 0o755 });
+    const adapter = "codex-acp";
+    executable(project, "node", "#!/bin/sh\necho project\n");
+    executable(project, adapter, "#!/bin/sh\nexit 71\n");
+    executable(service, adapter, `#!/usr/bin/env node
+const { execFileSync } = require("node:child_process");
+console.log(process.version, execFileSync("node", ["--version"], { encoding: "utf8" }).trim(), process.argv.slice(2).join(" "));
+`);
+    const backendPath = [service, process.env.PATH].join(delimiter);
+    const env = { PATH: [project, backendPath].join(delimiter) };
+    expect(resolveCommand(adapter, env)?.file).toBe(join(project, adapter));
+    expect(resolveBackendCommand(adapter, env, backendPath)).toEqual({ file: process.execPath, prefix: [join(service, adapter)] });
+    expect(resolveBackendCommand("node", env, backendPath)?.file).toBe(process.execPath);
+    expect(resolveBackendCommand(join(project, "node"), env, backendPath)?.file).toBe(join(project, "node"));
+    const child = launch(adapter, ["review"], { cwd: root, env, backendPath });
+    let output = "";
+    child.stdout.on("data", buf => { output += buf; });
+    expect((await once(child, "close"))[0]).toBe(0);
+    expect(output.trim()).toBe(`${process.version} project review`);
+    const profile = agentProfileSchema.parse({ id: "codex", transport: "acp", command: adapter });
+    const nested = codexAcpEnv(profile, env, backendPath);
+    const cli = spawnSync(nested.CODEX_PATH!, ["test"], { cwd: root, env: nested, encoding: "utf8" });
+    expect(cli.status, cli.stderr).toBe(0);
+    expect(cli.stdout.trim()).toBe(`${process.version} project cli -c features.plugin_discovery_prefetch=false test`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

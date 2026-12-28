@@ -1,1 +1,1 @@
-@node "%~dp0codex-prefetch.cjs" %*
+@"%CODEX_OMEM_NODE%" "%~dp0codex-prefetch.cjs" %*

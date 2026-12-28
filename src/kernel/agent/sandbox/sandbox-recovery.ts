@@ -23,7 +23,7 @@ export function registerSandboxPlan(work: WorkspaceMounts, scope: Prepared) {
 }
 
 type Probe = {
-  cwd: string; workspace: WorkspaceMounts; env: NodeJS.ProcessEnv;
+  cwd: string; workspace: WorkspaceMounts; env: NodeJS.ProcessEnv; backendPath?: string;
   sandbox?: SandboxAccount; ownSandbox?: OwnSandbox;
 };
 
@@ -150,7 +150,7 @@ function useMinimal(scope: Prepared, input: Probe, minimal: Probe, actual?: OwnS
 }
 
 export type AgentLaunchScope = { app?: App; workspace?: WorkspaceMounts; cwd?: string; ownSandbox?: OwnSandbox; hostLaunch?: object;
-  env?: NodeJS.ProcessEnv; mcp?: { env?: NodeJS.ProcessEnv }; runId?: string | null; signal?: AbortSignal };
+  env?: NodeJS.ProcessEnv; mcp?: { env?: NodeJS.ProcessEnv; backendPath?: string }; runId?: string | null; signal?: AbortSignal };
 
 /** Always decide before calling start(). We never retry a child, replay a prompt or change the account. */
 export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunchScope, sandbox?: SandboxAccount, ownSandbox?: OwnSandbox) {
@@ -159,7 +159,7 @@ export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunc
   if (!app || !scope || !workspace || !cwd || !sandbox && !ownSandbox) return;
   const target = { userId: scope.userId, spaceId: scope.spaceId, profileId: profile.id, cwd };
   const grants = ownSandbox?.grants ?? workspace.grants ?? [];
-  const input: Probe = { sandbox, ownSandbox, workspace, cwd, env: { ...profile.env, ...req.mcp?.env, ...req.env } };
+  const input: Probe = { sandbox, ownSandbox, workspace, cwd, backendPath: req.mcp?.backendPath, env: { ...profile.env, ...req.mcp?.env, ...req.env } };
   const stable = (paths: string[]) => paths.filter(p => p !== ownSandbox?.runDir && p !== ownSandbox?.artifactDir && p !== input.env.OMEM_ARTIFACTS);
   const key = sha256(JSON.stringify([target, profile.command, sandbox?.home, sandbox?.borrowed, sandbox?.ro,
     !!(sandbox?.network || ownSandbox?.network), (sandbox ?? ownSandbox)?.masked, ownSandbox?.hidden,

@@ -296,7 +296,8 @@ export async function prepareRun(
   const local = !selected.peer && baseCapabilities.where === "local";
   const env = local ? backendEnv(selected.env) : selected.env;
   const profile = env === selected.env ? selected : { ...selected, env };
-  const toolPath = local ? backendPath(env) : {};
+  const servicePath = local ? backendPath(env) : {};
+  const toolPath = { ...servicePath };
   const access = input.runId && baseCapabilities.where === "cloud" ? await cloudAccess(app, profile, undefined, userId) : null;
   const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
   // The protected commands through omem (run_protected_command, protected-run.ts): for a backend with this host's
@@ -403,7 +404,7 @@ export async function prepareRun(
   };
   const kind = sandboxKind(input), sandboxReadOnly = guestTurn || !allowWrites || !!input.shadow;
   const isolation = await ownRun(app, profile, cwd, sandboxReadOnly, input.runId,
-    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app), toolPath) });
+    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app), servicePath) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
   // Someone else's browser opens only in a desktop executor, which mounts that person's own profiles and nothing
   // else (desktop-executor.ts). A member's run outside any sandbox runs here as omem's own system user, where a
@@ -604,7 +605,9 @@ export async function prepareRun(
     now: `现在：${localTime(app, input.replay?.view.asOf)}`,
     parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.length - ownSkills.length - roleSkillsBlock.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.length + ownSkills.length + roleSkillsBlock.length },
     token,
-    mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(), env: {
+    mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(),
+      ...(selectedTools?.bin && { backendPath: agentToolEnv(app.home, toolBase, "", gateDir, servicePath)[process.platform === "win32" ? "Path" : "PATH"] }),
+      env: {
       ...agentToolEnv(app.home, toolBase, token, gateDir, toolPath),
       ...(guestSpec ? { OMEM_GUEST_SPEC: guestSpec.name } : {}),
       ...(tmp && !profile.peer ? await sandboxPackageEnv(app, token, toolBase) : {}),

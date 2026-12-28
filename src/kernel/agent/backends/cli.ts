@@ -102,7 +102,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
   const child = await (await import("../egress/egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => {
     // Preflight may have withdrawn optional grants from the workspace and the owner's plan.
     const args = isClaude ? claudeArgs(profile, req) : codexArgs(profile, { ...req, ownSandbox });
-    return launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox,
+    return launch(profile.command, args, { cwd: req.cwd, backendPath: req.mcp?.backendPath, workspace: req.workspace, ownSandbox,
       env: { ...launchSwitches(profile).env, ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox });
   }).catch((error) => {
     relay?.close();

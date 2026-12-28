@@ -138,7 +138,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const launchEnv = { ...memoryOff.env, ...profile.env, ...keyEnv(profile, relay?.token), ...overrides };
     // What omem's sandbox lets this run write, minus the backend's own state: its scratch and artifact folders, the workspace, package caches.
     const writable = extraWritableArgs(profile, backendWriteDirs(ownSandbox, opts.workspace, launchEnv));
-    return launch(profile.command, [...profile.args, ...memoryOff.args, ...writable], { cwd: opts.cwd, env: codexAcpEnv(profile, launchEnv), workspace: opts.workspace, ownSandbox, sandbox, host: hostLaunch ?? undefined });
+    return launch(profile.command, [...profile.args, ...memoryOff.args, ...writable], { cwd: opts.cwd, backendPath: opts.mcp?.backendPath, env: codexAcpEnv(profile, launchEnv, opts.mcp?.backendPath), workspace: opts.workspace, ownSandbox, sandbox, host: hostLaunch ?? undefined });
   }).catch((error) => {
     memberLaunch?.close();relay?.close();
     throw error;

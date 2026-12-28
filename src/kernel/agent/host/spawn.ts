@@ -7,7 +7,7 @@ import { openHomeLayer } from "../sandbox/sandbox-home.ts";
 import { withPinnedBinds } from "../sandbox/bwrap-spawn.ts";
 import { commandMounts, mountTargets } from "../commands/command-mounts.ts";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
 import { withAgentPath } from "../../../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
@@ -46,6 +46,29 @@ export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process
   return null;
 }
 
+/**
+ * The project may pin a much older Node. Resolve the backend in the service's search path and
+ * use this service's interpreter for a Node entry point. The environment of the child (and thus
+ * its project commands) stays unchanged. An explicit absolute interpreter is always respected.
+ */
+export function resolveBackendCommand(command: string, env: NodeJS.ProcessEnv, backendPath?: string) {
+  if (backendPath === undefined) return resolveCommand(command, env);
+  const resolved = resolveCommand(command, { ...env, PATH: backendPath });
+  if (!resolved || resolved.prefix.length) return resolved;
+  if (/^(?:node|nodejs)(?:\.exe)?$/i.test(command)) return { file: process.execPath, prefix: [] };
+  if (process.platform === "win32") return resolved;
+  try {
+    const fd = openSync(resolved.file, "r");
+    try {
+      const bytes = Buffer.alloc(160);
+      const line = bytes.toString("utf8", 0, readSync(fd, bytes, 0, bytes.length, 0)).split("\n", 1)[0].trimEnd();
+      if (/^#!\s*\/(?:usr\/)?bin\/env\s+(?:-S\s+)?node(?:js)?$/.test(line))
+        return { file: process.execPath, prefix: [resolved.file] };
+    } finally { closeSync(fd); }
+  } catch { /* A native command can be executable but not readable. */ }
+  return resolved;
+}
+
 /** Extract what an npm-generated .cmd shim runs: a JavaScript entry, or a native .exe (newer packages ship one). */
 export function npmShimTarget(cmdFile: string): string | null {
   try {
@@ -66,7 +89,7 @@ export function commandExists(command: string) {
 
 /** `sandbox`: run for one user's own account, inside bubblewrap (agents/sandbox.ts); the profile carries it (`accountOf`). */
 /** `host`: start it under an agent host that keeps it running through a restart of omem (agents/hosted.ts). */
-type LaunchOptions = { commandLogin?: Record<string, string>; scriptInputs?: NodeJS.ProcessEnv; cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch; sandboxProbe?: boolean };
+type LaunchOptions = { backendPath?: string; commandLogin?: Record<string, string>; scriptInputs?: NodeJS.ProcessEnv; cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch; sandboxProbe?: boolean };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin: "ignore" | number }): Omit<ChildProcessWithoutNullStreams, "stdin"> & { stdin: null };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" }): ChildProcessWithoutNullStreams;
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" | "ignore" | number }) {
@@ -76,7 +99,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
   const runEnv = guarded ? { ...opts.env, OMEM_COMMAND_GATE: guarded } : opts.env;
   const env = withAgentPath({ ...base, ...runEnv });
   if (guarded) env.PATH = commandPath(env.PATH, { gate: guarded });
-  const resolved = resolveCommand(command, env);
+  const resolved = resolveBackendCommand(command, env, opts.backendPath);
   if (!resolved) throw new MissingProgram(`找不到命令 ${command}。请安装对应 Agent CLI 或在设置中修改命令。`);
   if (opts.directOnly && resolved.prefix.includes("/c")) throw new Error("命令需要经过 shell 才能启动");
   const account = opts.ownSandbox ?? opts.sandbox;
