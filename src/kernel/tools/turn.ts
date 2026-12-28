@@ -62,6 +62,13 @@ export async function spacesFor(ctx: ToolContext, requested?: string | null, all
   return (await spaceFamily(ctx.app, one)).filter((id) => id === one || !ctx.spaces || ctx.spaces.includes(id));
 }
 
+/** Read the server's recorded task, including assignments inherited from a parent run. */
+export async function taskInput(app: ToolContext["app"], userId: string, runId: ToolContext["runId"] | undefined): Promise<Record<string, unknown> | null> {
+  if (!runId) return null;
+  const row = await one<{ input: string }>(app.db, "select input from runs where id=? and status not in ('cancelled','done','failed')", runId);
+  return row && await runUser(app, runId) === userId ? JSON.parse(row.input) : null;
+}
+
 /** Hand-ins belong to the assigned run. Checked both when listing and immediately before dispatch. */
 export function taskTool(role: string, kind?: string): NonNullable<Tool["available"]> {
   return async (app, userId, turn) => {

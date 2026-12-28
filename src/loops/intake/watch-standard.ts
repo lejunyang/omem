@@ -2,11 +2,11 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { HttpError, now, sameJson, truncate } from "../../core/util.ts";
 import type { WatchBrief } from "../../kernel/agent/session/threads.ts";
-import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail, submitHostProposal } from "../../kernel/proposals/service.ts";
 import type { Proposal, ProposalKind } from "../../kernel/proposals/types.ts";
 import { writeWorkFile } from "../../context/sources/work.ts";
-import { playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
+import { playbookLocation, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { getContext, saveContext, type ListenContext } from "./listen.ts";
 
 /**
@@ -76,6 +76,8 @@ export async function proposeStandard(app: App, c: ListenContext, runId: string,
 async function apply(app: App, p: Proposal, undo: boolean) {
   const { contextId, brief, scenes, fileSpace } = changeOf(p), c = await getContext(app, contextId);
   if (!c) throw new HttpError(409, "这个关注已经不在了");
+  if (p.origin.userId !== c.userId || fileSpace !== playbookLocation(c) || !await can(app, c.userId, "listen.own") ||
+      !await can(app, c.userId, "sources.edit", fileSpace)) throw new HttpError(403, "关注归属或授权已变化");
   const from = (x: { before: unknown; after: unknown }) => undo ? x.after : x.before, to = <T>(x: { before: T | null; after: T }) => undo ? x.before : x.after;
   if (brief && !sameJson(briefOf(c), from(brief))) throw new HttpError(409, "关注说明后来又改过，请到关注页直接改");
   let text = await lessonsOf(app, c);
@@ -100,7 +102,7 @@ export const watchStandardProposalKind: ProposalKind = {
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: KIND, id }),
   // 里面有群里的原话，只给决定的人。
   visibleTo: (_app, _userId, entries) => entries.map(() => false),
-  decision: async (app) => ({ action: "resource.decide", ownerId: (await hostAccount(app)).userId }),
+  decision: (_app, p) => p.origin.userId ? { action: "resource.decide", ownerId: p.origin.userId } : null,
   async validate() {},
   async preview(_app, p) {
     const { brief, scenes, skip, remind, why } = changeOf(p), list = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n");

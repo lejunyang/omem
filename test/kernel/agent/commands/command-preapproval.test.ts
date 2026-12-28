@@ -165,6 +165,35 @@ it("审批人名单不对时报错：不是 omem 成员、没关联飞书、@ �
   expect(posted).toHaveLength(0);
 });
 
+it("消息和业务卡分开授权，不能私发、跨群、加急或改别人的卡", async () => {
+  const group = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_duty", settings: { group: true } });
+  const member = async (userId: string) => {
+    const spaceId = "personal-" + userId;
+    const turn = await createRun(app, { userId, spaceId, kind: "ask", title: "说明进度", input: { conversationId: group.id, userId } });
+    return { app, actor: "agent" as const, role: "assistant", userId, runId: turn.id, spaceId, spaces: [spaceId],
+      tools: new Set(["lark_send", "lark_card"]), larkChats: ["oc_duty", "oc_other"] };
+  };
+  const wang = await member("xiaowang"), lin = await member("xiaolin");
+  const give = (user: string, cap: string) => run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow',?,'owner')", user, cap, new Date().toISOString());
+  await give(wang.userId, "lark.send");
+  expect(await contextToolNames(wang)).toEqual(new Set(["lark_send"]));
+  for (const target of [{ user_id: "ou_wang" }, { chat_id: "oc_other" }, { reply_to: "om_elsewhere" }, { urgent: ["xiaolin"] }])
+    expect((await callTool(wang, "lark_send", { ...target, text: "收到" })).isError).toBe(true);
+  expect((await callTool(wang, "lark_send", { chat_id: "oc_duty", text: "收到" })).isError).toBe(false);
+  await give(wang.userId, "lark.card");
+  await give(lin.userId, "lark.card");
+  const card = { chat_id: "oc_duty", title: "核对", blocks: [{ markdown: "第一版" }] };
+  expect((await callTool(wang, "lark_card", card)).isError).toBe(false);
+  const edit = { ...card, message_id: "om_card2", title: "修改版" };
+  expect((await callTool(lin, "lark_card", edit)).isError).toBe(true);
+  expect((await callTool(wang, "lark_card", { ...edit, message_id: "om_card1" })).isError).toBe(true);
+  expect((await callTool(wang, "lark_card", edit)).isError).toBe(false);
+  expect(posted).toHaveLength(2);
+  expect(patched).toHaveLength(1);
+  await run(app.db, "update member_capability_overrides set revoked=1 where user_id=?", wang.userId);
+  expect((await callTool(wang, "lark_card", edit)).isError).toBe(true);
+});
+
 it("不需要审批的命令不发卡片；规则不允许的报错", async () => {
   judge.mockReturnValue({ action: "allow" });
   expect((await request()).text).toContain("不需要审批");

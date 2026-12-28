@@ -20,7 +20,7 @@ const rules = {
   "PUT /api/listen/:id": "self",
   "DELETE /api/listen/:id": "self",
   "GET /api/members/:id/listen": "owner",
-  "POST /api/listen/:id/coach": AGENTS,
+  "POST /api/listen/:id/coach": "self",
   "POST /api/listen/:id/learn": AGENTS,
   "GET /api/lark/chats/:id/detail": AGENTS,
   "POST /api/items/:id/listen": AGENTS,

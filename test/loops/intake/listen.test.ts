@@ -184,7 +184,7 @@ describe("「关注」", () => {
     expect(await coachDue(app)).toBe(1);
     expect(await coachDue(app)).toBe(0);
     const coachRun = (await listRuns(app, { kind: "listen-coach" }))[0];
-    const coach = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: coachRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
+    const coach = (await toolContextForToken(app, issueToolToken({ userId: "owner", role: "listen-coach", runId: coachRun.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
     const out = await callTool(coach, "submit_playbook", {
       scenes: [{ name: "用户报页面打不开", when: "带 UID 说页面打不开", reply: "yes", check: "查 POI 过滤日志", answer: "先给结论再给日志链接", cases: ["rs_s0", "rs_own_om_mine"] }],
       case_scenes: [{ case: "rs_s1", scene: "用户报页面打不开" }],

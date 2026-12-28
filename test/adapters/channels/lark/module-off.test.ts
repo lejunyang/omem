@@ -49,9 +49,9 @@ vi.mock("@larksuiteoapi/node-sdk", async importOriginal => ({
 
 // 搬迁前的工具、分组和能力，独立于新的模块清单。
 const expected: [string, string, string][] = [
-  ["lark_send", "lark-msg", "owner"],
-  ["lark_react", "lark-msg", "owner"],
-  ["lark_card", "lark-msg", "owner"],
+  ["lark_send", "lark-msg", "lark.send"],
+  ["lark_react", "lark-msg", "ask.send"],
+  ["lark_card", "lark-msg", "lark.card"],
   ["request_command_approval", "lark-msg", "ask.send"],
   ["lark_send_file", "lark-msg", "ask.send"],
   ["lark_message_file", "lark-msg", "ask.send"],
@@ -68,7 +68,7 @@ const expected: [string, string, string][] = [
   ["lark_write", "lark-owner", "connector.use"],
   ["lark_invite", "lark-owner", "ask.send"],
   ["list_lark_chats", "lark-capture", "owner"],
-  ["set_chat_watch", "lark-capture", "owner"],
+  ["set_chat_watch", "lark-capture", "listen.own"],
   ["set_lark_backfill", "lark-capture", "owner"],
   ["set_lark_capture_policy", "lark-capture", "owner"],
   ["my_capture", "lark-capture", "ask.send"],

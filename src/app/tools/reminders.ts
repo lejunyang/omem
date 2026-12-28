@@ -197,6 +197,8 @@ export function registerWakeTools() {
 
   moduleDef("intake")({
     name: "track_problem",
+    available: async (app, userId, turn) => isToolOwner(userId) || !!turn?.runId &&
+      await (await import("../../loops/intake/listen-member.ts")).ownWatchRun(app, userId, turn.runId),
     description:
       "关注的处理和“有人找你”的处理用：看完一个群或话题里有人求助的问题后，记下它现在的状态，给你自己之后接着跟用（一个群或话题一条，再记就是更新）。" +
       "state：open 还在查；waiting 在等别人处理、等对方回话或补材料（写 awaiting）；blocked 要本人拍板才能往下走；closed 有了有效结论（写 conclusion：结论和依据，对方照做就能解决），或者不用管了（写为什么）。" +

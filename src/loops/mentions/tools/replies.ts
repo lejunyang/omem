@@ -1,11 +1,16 @@
 import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
+import { taskInput } from "../../../kernel/tools/turn.ts";
+import { mentionStop } from "../subject.ts";
+import type { Tool } from "../../../kernel/tools/registry.ts";
 
 const def = moduleDef("mentions");
+const handling: NonNullable<Tool["available"]> = async (app, userId, turn) =>
+  !!(await taskInput(app, userId, turn?.runId))?.mention && !await mentionStop(app, turn?.runId);
 
 export function registerMentionTools() {
   def({
-    name: "reply_to_asker",
+    name: "reply_to_asker", available: handling,
     description:
       "只在处理“有人找你”的运行里可用：回复这次找本人的那个人（目标固定，不能换）。按本人的设置：变成本人一键发送的草稿卡片，或在本人允许“自动”时直接发出（怎么发由消息所在的渠道决定，任务里写着；飞书：群里机器人在对方那条消息的话题里回复，私聊按设置拉三人群回复或以本人身份带署名回复）。只写要发给对方的话；一次处理只回一次。",
     write: true,
@@ -14,7 +19,7 @@ export function registerMentionTools() {
   });
 
   def({
-    name: "mention_result",
+    name: "mention_result", available: handling,
     description:
       "只在处理“有人找你”的运行里可用：把结果交给本人（宿主做成飞书卡片：标题是“谁在哪儿找你：point”，正文是 body，带“打开原消息”）。要本人拍板时带 decide，选项会做成按钮，本人点了你接着做。交出来的就是给本人看的成稿，写法见角色说明“有人找你：交给本人的提醒”。没有要告诉本人的用 stay_quiet，不交这个。",
     schema: z.object({

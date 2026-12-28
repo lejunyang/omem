@@ -318,8 +318,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   });
 
   server.post("/api/listen/:id/coach", async (req) => {
-    owner(req);
-    if ((await requireContext(app, (req.params as { id: string }).id)).userId !== OWNER) throw new HttpError(403, "成员的关注由他自己的处理和决定来学，本人不替他整理");
+    await writable(req, (req.params as { id: string }).id);
     const { queueCoach } = await import("./listen-coach.ts");
     const r = await queueCoach(app, (req.params as { id: string }).id);
     return r ? { runId: r.id } : { queued: false, message: "已经有一次整理在排队" };

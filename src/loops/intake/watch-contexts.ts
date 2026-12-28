@@ -5,7 +5,7 @@ import { extend } from "../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { watchBatchLimit, watchBatchUsesPrefilter } from "./listen-triage.ts";
 import { listenMeetingHead } from "./listen-meetings.ts";
-import { listenRunInput, mayListen, teamLookPlan } from "./listen-member.ts";
+import { listenRunInput, mayListen, memberKnobs, ownWatchRun, requireObservable, teamLookPlan } from "./listen-member.ts";
 import { followProblemMessages } from "./listen-problems.ts";
 import { prepareWatchBatch, watchDeepLimit, watchRunClaims } from "./watch-trial.ts";
 import { adoptChat, chatListened, contextByIdOrName, contextsOfChat, expireContexts, getContext, itemContext, LISTEN_CHANNEL, listContexts, saveContext } from "./listen.ts";
@@ -25,6 +25,7 @@ async function watchesAnyChat(app: App, userId: string, chats: string[]) {
 }
 
 const watchContexts = {
+  ownWatchRun, requireObservable, memberKnobs,
   teamLookPlan, contextsOfChat, listContexts, getContext, contextByIdOrName, itemContext, saveContext, adoptChat,
   followProblemMessages, expireContexts, watchesAnyChat, chatListened, prepareWatchBatch, watchDeepLimit, watchRunClaims, watchBatchLimit,
   contextName: async (app: App, id: string) => (await one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", id))?.name ?? id,

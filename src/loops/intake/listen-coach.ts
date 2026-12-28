@@ -5,11 +5,16 @@ import { situationCases } from "../situations/instances.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
-import { hostAccount, requireHostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { personalSpaceId } from "../../core/users.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { getRun } from "../../kernel/agent/runs/read.ts";
+import { byHandRunInput } from "../../context/items/members/member-routine.ts";
+import { requireListen, requireObservable } from "./listen-member.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { createRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { writeWorkFile } from "../../context/sources/work.ts";
-import { casesForMessage, casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
+import { casesForMessage, casesText, demoLessonsDir, demoLessonsOf, playbookLocation, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { declinedStandards, proposeStandard, tighterScenes } from "./watch-standard.ts";
@@ -50,14 +55,19 @@ async function problemsMaterial(app: App, c: ListenContext) {
   ].filter(Boolean).join("\n")).join("\n");
 }
 
-// Coaching uses examples from the local inbox. Member-owned watches have their own
-// handling and feedback but cannot use that inbox to generate a playbook.
+// A member's examples and lessons stay with the watch creator. Never learn from the host's inbox.
 async function coachAccount(app: App, c: ListenContext, runId?: string) {
-  const account = await requireHostAccount(app, c.userId);
-  const spaceId = c.spaceId ?? account.spaceId;
-  const fileSpace = c.kind === "situation" ? account.spaceId : spaceId;
+  const spaceId = c.spaceId ?? personalSpaceId(c.userId);
+  const fileSpace = playbookLocation(c);
+  if (c.userId !== (await hostAccount(app)).userId) {
+    await requireListen(app, c.userId);
+    if (c.kind === "default" || !await can(app, c.userId, "sources.view", spaceId) || !await can(app, c.userId, "sources.edit", fileSpace))
+      throw new HttpError(403, "不能整理这个关注的经验");
+    await requireObservable(app, c.userId, c.chats);
+  }
   if (runId) {
-    const { runSpace } = await requireHostRun(app, runId);
+    if (await runUser(app, runId) !== c.userId) throw new HttpError(403, "只能整理自己的关注");
+    const runSpace = (await getRun(app, runId)).spaceId;
     const allowed = await runReadScope(app, runId, [spaceId, fileSpace]);
     if ((runSpace !== null && runSpace !== spaceId) || !allowed.includes(spaceId) || !allowed.includes(fileSpace))
       throw new HttpError(403, "关注的空间已变化，不能沿用上一次整理");
@@ -71,7 +81,7 @@ export async function queueCoach(app: App, contextId: string) {
   const c = await requireContext(app, contextId);
   const { userId, spaceId } = await coachAccount(app, c);
   if (await seqSome(await runsInLane(app, lane(c.id)), async r => r.kind === "listen-coach" && await runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
-  return createRun(app, { kind: "listen-coach", userId, spaceId, lane: lane(c.id), title: `整理关注「${c.name}」的经验`, input: { contextId: c.id } });
+  return createRun(app, { kind: "listen-coach", userId, spaceId, lane: lane(c.id), title: `整理关注「${c.name}」的经验`, input: { contextId: c.id, ...byHandRunInput(app, userId) } });
 }
 
 /** Heartbeat: 关注 with enough new cases and no lessons for a while get their coach run. */
@@ -79,7 +89,7 @@ export async function coachDue(app: App) {
   if (!intakeEnabled()) return;
   await defaultContext(app);
   let n = 0;
-  // The owner's 关注 (and 有人找你): a member's own are not coached yet (listen-member.ts).
+  // The scheduled job uses the local account. Members request their own coaching explicitly.
   for (const c of await listContexts(app, { userId: (await hostAccount(app)).userId })) {
     if (c.status !== "active") continue;
     if (c.playbookAt && Date.now() - Date.parse(c.playbookAt) < COACH_GAP_MS) continue;
@@ -171,7 +181,7 @@ export async function submitPlaybook(app: App, runId: string | null, input: { sc
   );
   const tracking = { app, runId, actor };
   const lessons = { kind: "playbook", id: c.id } as const;
-  const beforeLessons = await beforeBehavior(tracking, lessons);
+  const beforeLessons = c.userId === (await hostAccount(app)).userId ? await beforeBehavior(tracking, lessons) : undefined;
   const scenes = input.scenes.map((s) => ({ name: s.name, text: renderScene(s, known) }));
   const tighter = await tighterScenes(app, c, scenes), held = new Map(tighter.map((x) => [x.name, x.before]));
   // 让它少回的几段先不写进去：原来有的照原来的留着。

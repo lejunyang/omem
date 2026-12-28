@@ -53,12 +53,6 @@ export async function requireMentionRun(app: App, runId: string) {
   return { userId: r.userId, runSpace: r.spaceId };
 }
 
-/** The tools a handling hands in with: the owner's, and a member's in their own handling while it may go on. */
-const HAND_IN = ["mention_result", "reply_to_asker"];
-extend("mentions", "runToolGrants", async (app, userId, runId, tool) => {
-  if (await isOwner(app, userId) || !HAND_IN.includes(tool)) return false;
-  return (await mentionRun(app, runId))?.userId === userId && !await mentionStop(app, runId);
-});
 // What was told but not delivered yet (quiet hours, the day's summary) is held to the same.
 extend("mentions", "noticeStop", (app, n) => mentionStop(app, n.runId));
 

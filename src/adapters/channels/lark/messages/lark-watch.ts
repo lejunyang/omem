@@ -372,7 +372,7 @@ export async function seedContext(app: App, c: ListenContext) {
   let routed = 0;
   for (const chatId of c.chats) {
     const name = await groupName(app, chatId);
-    const rows = (await asSaidTo(app, (await hostAccount(app)).userId, await all<{ message_id: string; sender_id: string | null; sender_name: string; sender_kind: string; content: string; create_ms: number; thread_id: string | null }>(
+    const rows = (await asSaidTo(app, c.userId, await all<{ message_id: string; sender_id: string | null; sender_name: string; sender_kind: string; content: string; create_ms: number; thread_id: string | null }>(
       app.db,
       "select message_id, sender_id, sender_name, sender_kind, content, create_ms, thread_id from lark_messages where chat_id = ? and create_ms >= ? and create_ms < ? and sender_kind != 'system' order by create_ms desc limit 200",
       chatId, from, since,

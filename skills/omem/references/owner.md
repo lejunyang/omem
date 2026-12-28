@@ -31,6 +31,7 @@
   - 报告的顺序：先 `callout` 写结论，再 `metric` 放 2–6 个关键数字，然后图表，最后明细表格；口径、时间范围、来源写在各组件的 `note`。一次 3–6 个组件，不要把同一组数既画图又列表格（网页上图表下面本来就能看数据）。没有的数不写、不估，也不要用文字符号拼图表。
 - `ui_page(title, html | path, page_id?)`：普通成员可以使用。只能更新自己的页面。写一个交互页（单个 HTML 文件：可以点的原型、几种交互方式的对比、参数可调的小计算），存下返回 `page_id`；带 `page_id` 存成新的一版。`path` 是编码工作区或 `$OMEM_ARTIFACTS` 里的 `.html` 文件。页面在沙箱里：不能联网（脚本、样式、图片都写在文件里，图片用 data:），读不到 omem 的数据。颜色用 CSS 变量 `--bg --panel --ink --ink-2 --muted --line --accent`，跟着本人的浅色 / 深色。页面里的 `window.omem`：`submit(value, summary)`（只在页面放进 `ask_user` 的 `view` 时能用，返回 Promise）、`draft(value)`、`onInit(fn)`（草稿、能否提交）、`onTheme(fn)`、`open("#/…")`。显示它：`show` 或 `ask_user` 的 `view` 放 `{type:"page", id}`；同一个提问里不能再有 `fields`。飞书里给“打开交互页”的链接。
 - 规则的动作 `context`（交给关注）：本人说“这类事交给 X 那个关注处理”时用，事件进那个关注的会话，带着它的说明、案例和经验处理。只在本人点名了已有的关注时用。
+- `reply_to_asker`、`mention_result`、`meeting_suggest`、`report_rule_failure` 都要核对这次任务的接收人。普通问答不能替这些任务交结果。
 - `mention_result(point, body, decide?, later?)`：只在处理“有人找你”的运行里有，把结果交给本人；没有要告诉本人的用 `stay_quiet`。这类运行里调 `notify(title, body)` 不会另发通知，宿主把它当作这里的 `point` 和 `body` 收下，以后直接用 `mention_result`。交出来的就是本人读到的成稿，宿主做成一张卡片：标题是“谁 在「哪儿」找你：`point`”，正文是 `body`，带“打开原消息”。
   - `point`：结论或要本人做的事，二十字左右，不带对方名字、群名、引用和链接（带了会被退回）。
   - `body`：先结论，再用一小段连贯的话讲来龙去脉，引用贴在对应的话后面；不写内部流程，不出现事项 id、运行 id（会被退回，改成事项的标题），末尾不放原消息链接。

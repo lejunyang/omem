@@ -16,7 +16,9 @@ import { situationQuestionOfRun, situationOfRun, situationChatScope, situationSe
 import { getContext } from "../../../../loops/intake/listen.ts";
 import { recordSituationMark } from "../../../../loops/situations/marks.ts";
 import { actingFor } from "../../../../loops/rules/acting.ts";
-import { type LarkTargetArgs, larkGuard, larkDelivery, deliveryNote, larkTarget, cardBlock } from "./delivery.ts";
+import { type LarkTargetArgs, inMemberGroup, memberPostScope, larkGuard, larkDelivery, deliveryNote, larkTarget, cardBlock } from "./delivery.ts";
+import { isToolOwner } from "../../../../kernel/identity/tools.ts";
+import { ownTurn, taskInput } from "../../../../kernel/tools/turn.ts";
 import { runSendFile } from "../../../../kernel/tools/files.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../../../../loops/improve/behavior-changes.ts";
 import { getItem } from "../../../../context/items/store.ts";
@@ -195,9 +197,10 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
       await followTopic(ctx.app, { ruleId: input.rule.id, runId: owner.runId, spec: owner.from, chatId: chat, topicId: sent.threadId });
     }
   }
-  if (opts.waitForAction)
+  const memberCard = "card" in content && !isToolOwner(ctx.userId);
+  if (opts.waitForAction || memberCard)
     for (const id of sent.ephemeral ?? [sent.messageId])
-      await send.recordInteraction(ctx.app, { messageId: id, chatId: chat, conversationId: await runThread(ctx), runId: ctx.runId, purpose: "agent", allowed: opts.allowed ?? [], payload: {} });
+      await send.recordInteraction(ctx.app, { messageId: id, chatId: chat, conversationId: await runThread(ctx), runId: ctx.runId, purpose: "agent", allowed: opts.allowed ?? [], payload: memberCard ? { postedBy: ctx.userId, bot: ctx.larkBot ?? "main" } : {} });
   return `已发送 ${sent.messageId}${sent.threadId ? `（话题 ${sent.threadId}）` : ""}${deliveryNote(delivery)}${skippedNote}`;
 }
 
@@ -209,6 +212,9 @@ const written = { output: "lark-message", kind: "message", label: "飞书消息"
 export function registerLarkSendTool() {
   def({
     name: "lark_send",
+    available: async (app, userId, turn) => await inMemberGroup(app, userId, turn) ||
+      !!await extensions("watchContexts")[0]?.ownWatchRun(app, userId, turn?.runId) ||
+      !!(await taskInput(app, userId, turn?.runId))?.ownReply,
     description:
       "用飞书机器人发消息或回复：文本、Markdown（标题、列表、加粗、链接、<font color='red'>颜色</font>）。@ 人或已知机器人用 mentions，不要自己拼 <at>。邮箱查不到时可用明确的群成员姓名，工具会核对目标群，不按姓名合并跨应用身份。reply_to + in_thread=true 可以开话题回复。发之前想清楚是否真的需要发、发给谁。",
     write: true,
@@ -216,6 +222,7 @@ export function registerLarkSendTool() {
     schema: larkTarget.extend({ text: z.string().optional(), markdown: z.string().optional(), title: z.string().optional() }),
     handler: async (ctx, a) => {
       if (!a.text && !a.markdown) throw new HttpError(400, "需要 text 或 markdown");
+      ctx = await memberPostScope(ctx, a, false);
       return larkPost(ctx, a, a.markdown ? { markdown: a.markdown, title: a.title } : { text: a.text! }).catch(async error => {
         if (!await situationOfRun(ctx.app, ctx.runId, ctx.userId)) throw error;
         throw situationSendError(error, !ctx.tools || ctx.tools.has("lark_invite"));
@@ -244,6 +251,7 @@ function cardWords(a: { title?: string; blocks?: z.infer<typeof cardBlock>[]; ra
 export function registerLarkCardTool() {
   def({
     name: "lark_card",
+    available: inMemberGroup,
     description:
       "发一张飞书交互卡片：标题+颜色、Markdown、字段、按钮、表单（输入框、下拉、选人、日期、勾选；字段的 label 写成问题）。按钮和表单的操作回到原会话或发卡的任务，按原账号的权限接着处理。临时借用登录期间发的卡不能用来续办。allowed 限定谁可以操作（open_id 列表，lark_read 查到的也行；'owner' 表示本人），其他人点了会被拒绝；发在群里时卡片开头自动 @ 他们，给了 mentions 就只 @ mentions（几个人都能批、只 @ 其中一位时这样写）。复杂排版可传 raw_card（Card 2.0 JSON，结构见 lark-cli skills read lark-im/references/card/card-2.0-schema.md）。" +
       "传 message_id 时改为原地更新那张机器人发过的卡片（例如处理完后把按钮换成“已处理 by xx”）：传完整的新内容（blocks 或 raw_card），发送目标、allowed 这些不用传。",
@@ -260,9 +268,16 @@ export function registerLarkCardTool() {
     }),
     handler: async (ctx, a) => {
       const { buildCard, updateLarkCard } = await import("../messages/lark-send.ts");
+      ctx = await memberPostScope(ctx, a, true);
       const card = a.raw_card ?? buildCard({ title: a.title, color: a.color, blocks: (a.blocks ?? []) as never, wide: a.wide });
       if (a.message_id) {
         await larkGuard(ctx, { reply_to: a.message_id });
+        if (ctx.larkDraft) throw new HttpError(403, "草稿模式不能更新已发卡片");
+        if (!isToolOwner(ctx.userId)) {
+          const prior = await one<{ payload: string }>(ctx.app.db, "select payload from card_interactions where message_id=? and purpose='agent' order by created_at desc limit 1", a.message_id);
+          const sent = prior && JSON.parse(prior.payload);
+          if (sent?.postedBy !== ctx.userId || sent.bot !== (ctx.larkBot ?? "main")) throw new HttpError(403, "只能更新自己用本机器人发出的业务卡片");
+        }
         const { resolveCardCitations } = await import("../../../../kernel/channels/common.ts");
         await updateLarkCard(a.message_id, await resolveCardCitations(ctx.app, card, { runId: ctx.runId }), ctx.larkBot);
         return "已更新卡片";
@@ -297,7 +312,7 @@ export function registerLarkFileAndWatchTools() {
   });
 
   def({
-    name: "set_chat_watch",
+    name: "set_chat_watch", readsOwnerData: true,
     description:
       "设一个「关注」：之后它的群里的消息按批交给你（spec=assistant，默认）或一个更合适的 Agent 档案，在一个上下文里读，有能回答的、要排查的、要本人知道的再动手，其余不管。本人说“帮我盯一下这个群”“这个群有问题你先帮我排查”“这几个群都是 X 需求的，帮我看着”时用；长期的分工（报警群→告警 Agent）也用它。" +
       "一个关注可以有几个群（chat_id 加 chats），一个群也可以在几个关注里（不同的事分散在几个群）：同一条消息只由最具体的那个关注回复。改已有的关注传 context：关注 id，或本人叫它的名字（“把退款值班的关注改成只看 @ 我的”传 context=退款值班）；只传 chat_id 时改这个群唯一的那个。本人在网页上关注页的“设置”里能调的，这里都能改，本人对你说一句就行。" +
@@ -346,30 +361,39 @@ export function registerLarkFileAndWatchTools() {
     handler: async (ctx, a) => {
       const L = extensions("watchContexts")[0];
       if (!L) throw new HttpError(409, "关注模块已关闭");
-      if (ctx.userId !== "owner") throw new HttpError(403, "只有本人可以设置关注");
+      const member = !isToolOwner(ctx.userId);
+      if (member) {
+        if (!await ownTurn(ctx)) throw new HttpError(403, "只能按本人这一轮的要求调整关注");
+        if (a.spec && a.spec !== "assistant") throw new HttpError(403, "成员的关注由自己的主助手处理");
+        if (a.reply === "auto" || (a.meetings && a.meetings !== "off")) throw new HttpError(403, "成员的关注只能出草稿，不能自动回复或旁听会议");
+      }
       const I = await import("../../../../loops/intake/listen-items.ts");
       // A work item under a line is followed in the line's 关注 (items/tree.ts).
       if (a.item) a = { ...a, item: await (await import("../../../../context/items/tree.ts")).rootOf(ctx.app, a.item) };
       // The owner names a 关注 the way they call it (“退款值班的关注”): its id or its name.
-      let prev = a.context ? await L.contextByIdOrName(ctx.app, a.context) : a.item ? await L.itemContext(ctx.app, a.item) : null;
+      let prev = a.context ? await L.contextByIdOrName(ctx.app, a.context, ctx.userId) : a.item ? await L.itemContext(ctx.app, a.item) : null;
       if (a.item && prev && prev.itemId !== a.item) throw new HttpError(400, `关注 ${prev.id} 不是事项 ${a.item} 的`);
       // A member's own 关注 (channels/listen-member.ts) is his to change: the owner reads it, nothing more.
-      if (prev && prev.kind !== "item" && prev.userId !== "owner") throw new HttpError(403, `「${prev.name}」是成员自己的关注，本人只能看，不能改`);
+      if (prev && (prev.userId !== ctx.userId || (member && !["place", "item"].includes(prev.kind)))) throw new HttpError(403, "只能改自己的关注");
       // A matter's 关注: its groups are the item's linked chats.
       const item = a.item ? await getItem(ctx.app, a.item) : prev?.kind === "item" && prev.itemId ? await getItem(ctx.app, prev.itemId) : null;
-      if (item && item.userId !== "owner") throw new HttpError(403, "只能关注本人自己的事项");
+      if (item) {
+        if (item.userId !== ctx.userId) throw new HttpError(403, "只能关注本人自己的事项");
+        await writeSpace(ctx, item.spaceId, "items.edit");
+      }
       // The owner adds a group to it (chat_id) or says which groups it reads (chats): kept beyond the items' own (listen-items.ts).
       const itemGroups = item && (a.chat_id || a.chats)
         ? await I.itemChatsPatch(ctx.app, item.id, [...(a.chats ?? await I.contextChats(ctx.app, item.id, prev)), ...(a.chat_id ? [a.chat_id] : [])])
         : null;
       if (!prev && !item && a.chat_id) {
-        const mine = (await L.contextsOfChat(ctx.app, a.chat_id, "owner")).filter((c) => c.kind === "place");
+        const mine = (await L.contextsOfChat(ctx.app, a.chat_id, ctx.userId)).filter((c) => c.kind === "place");
         if (mine.length > 1 && (a.remove || !a.chats)) throw new HttpError(400, `这个群在几个关注里，传 context 指明改哪个：${mine.map((c) => `${c.id}「${c.name}」`).join("、")}`);
         prev = mine.length === 1 ? mine[0] : null;
         // A different set of groups is a new 关注 of its own, unless it extends the one this group is in.
         if (prev && a.chats && !a.context && !a.chats.every((x) => prev!.chats.includes(x)) && !prev.chats.every((x) => [a.chat_id, ...a.chats!].includes(x))) prev = null;
       }
-      const oldWatch = await beforeBehavior(ctx, { kind: "watch", id: prev?.id ?? "" });
+      if (member && prev?.spaceId && ctx.spaces && !ctx.spaces.includes(prev.spaceId)) throw new HttpError(403, "原关注超出本次空间范围");
+      const oldWatch = member ? undefined : await beforeBehavior(ctx, { kind: "watch", id: prev?.id ?? "" });
       if (a.remove) {
         if (!prev) return item ? "没有在关注这件事。" : "没有在关注这个群。";
         if (prev.kind === "item" && prev.itemId) await I.setItemListening(ctx.app, prev.itemId, false);
@@ -405,6 +429,8 @@ export function registerLarkFileAndWatchTools() {
         ...(a.prefilter !== undefined ? { prefilter: a.prefilter } : {}),
         ...(a.batch_minutes !== undefined ? { batchMinutes: a.batch_minutes } : {}),
       };
+      const groups = item ? chats : chats.length ? (prev && !a.chats ? [...new Set([...prev.chats, ...chats])] : chats) : undefined;
+      if (member) await L.requireObservable(ctx.app, ctx.userId, groups ?? prev?.chats ?? []);
       const saved = await L.saveContext(
         ctx.app,
         {
@@ -412,12 +438,12 @@ export function registerLarkFileAndWatchTools() {
           userId: item?.userId ?? ctx.userId,
           kind,
           name: a.name ?? (!prev && item ? item.title : undefined),
-          chats: item ? chats : chats.length ? (prev && !a.chats ? [...new Set([...prev.chats, ...chats])] : chats) : undefined,
+          chats: groups,
           spec: a.spec,
           spaceId: a.space ? await writeSpace(ctx, a.space) : !prev && item ? item.spaceId : undefined,
           note: a.note,
           brief,
-          knobs,
+          knobs: member ? L.memberKnobs({ ...knobs, meetings: "off" }) : knobs,
           expiresAt,
           // Set by the owner's word: no longer only there for a flow.
           ...(item ? { itemId: item.id, byFlow: false } : {}),

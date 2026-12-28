@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
+import { taskInput } from "../../../kernel/tools/turn.ts";
 import { HttpError } from "../../../core/util.ts";
 
 export function registerMeetingSuggestTool() {
   def({
     name: "meeting_suggest",
+    available: async (app, userId, turn) => !!((await taskInput(app, userId, turn?.runId))?.meeting as { suggest?: boolean } | undefined)?.suggest,
     description:
       "旁听飞书会议时，把你主动查清楚的一点交给本人（规则打开了“主动查”时才有）：会上提到了什么、你查到了什么和依据、可以发到会里的两三句。本人在卡片上决定要不要以机器人身份发到会中聊天；你自己不在会里说话。每个点交一次。",
     write: true,

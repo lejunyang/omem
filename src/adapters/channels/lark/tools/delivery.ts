@@ -7,6 +7,8 @@ import { getRun } from "../../../../kernel/agent/runs/read.ts";
 import { findThread } from "../../../../kernel/agent/session/threads.ts";
 import { runUser } from "../../../../kernel/identity/run-subjects.ts";
 import { isToolOwner } from "../../../../kernel/identity/tools.ts";
+import { can } from "../../../../kernel/identity/permissions.ts";
+import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { runLarkChat } from "../../../../kernel/tools/turn.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import type { GuestAsk } from "../bot/lark-guest.ts";
@@ -141,7 +143,7 @@ async function memberGroup(app: App, userId: string, runId: string | null | unde
   return thread.key?.split("#")[0] || null;
 }
 
-async function inMemberGroup(app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) {
+export async function inMemberGroup(app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) {
   return !turn || isToolOwner(userId) || !!await memberGroup(app, userId, turn.runId);
 }
 
@@ -151,6 +153,28 @@ export async function currentGroupScope(ctx: ToolContext): Promise<ToolContext> 
   if (!group || !ctx.larkChats?.includes(group) || ctx.role === "guest" || ctx.role === "gatekeeper")
     throw new HttpError(403, "成员只能在本次对话所在的飞书群操作");
   return { ...ctx, larkChats: [group] };
+}
+
+/** A member's ordinary bot post stays in the active group. Watches and rules can only
+ * draft their own replies, even if the member may send in a normal conversation. */
+export async function memberPostScope(ctx: ToolContext, target: LarkTargetArgs, card: boolean) {
+  if (isToolOwner(ctx.userId)) return ctx;
+  if (target.user_id !== undefined || !ctx.runId || await runUser(ctx.app, ctx.runId) !== ctx.userId)
+    throw new HttpError(403, "本次操作只允许在原群发送");
+  if (!card && ctx.larkDraft && ctx.larkChats?.length) {
+    const job = await getRun(ctx.app, ctx.runId);
+    const rule = job.input.rule as { own?: boolean } | undefined;
+    const reply = job.input.ownReply as { chatId: string; messageId: string } | undefined;
+    if (rule?.own && reply && ctx.larkChats.includes(reply.chatId) && (!target.reply_to || target.reply_to === reply.messageId))
+      return { ...ctx, larkChats: [reply.chatId], larkPowers: undefined };
+    if (await extensions("watchContexts")[0]?.ownWatchRun(ctx.app, ctx.userId, ctx.runId))
+      return { ...ctx, larkPowers: undefined };
+  }
+  const current = await currentGroupScope(ctx);
+  return { ...current, larkPowers: {
+    urgent: !!target.urgent?.length && await can(ctx.app, ctx.userId, "lark.urgent"),
+    private: !!target.only_to?.length && await can(ctx.app, ctx.userId, "lark.private"),
+  } };
 }
 
 export function registerRequestCommandApprovalTool() {

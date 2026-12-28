@@ -1,6 +1,7 @@
 import { requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { one, dbTurn } from "../../core/db.ts";
+import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { intakeCards, intakeQuestion, meetingChannel, postIntakeQuestion, registerIntakeHandler } from "./listen-meetings.ts";
@@ -369,7 +370,7 @@ export function meetingAnswerQuestion(userId: string, d: DraftPayload) {
 }
 async function draftCard(app: App, d: DraftPayload) {
   if (!intakeCards()) throw new HttpError(400, "主机器人还不知道你是谁，没法发卡片");
-  const { userId } = await hostAccount(app);
+  const userId = d.kind === "proactive" && d.runId ? await runUser(app, d.runId) : (await hostAccount(app)).userId;
   await postIntakeQuestion(app, meetingAnswerQuestion(userId, d), null);
 }
 

@@ -287,12 +287,19 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
   }, 90000);
 
   it("a handling's tools: what the assistant reads with, without coding, rules or posting", async () => {
-    const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", spaces: null, denyTools: mentionDeniedTools(), addTools: await mentionTools(app, "owner", { reply: "draft" } as MentionInfo), userId: OWNER, runId: null, lark: { chats: [] } });
+    const mention = { chatId: group.id, chatKind: "group", reply: "draft" } as MentionInfo;
+    const task = await createRun(app, { userId: "owner", kind: "agent", title: "答复", lane: "c_mention", input: { mention }, notBefore: new Date(Date.now() + 86400_000).toISOString() });
+    const prepare = (runId: string | null) => mentionTools(app, "owner", mention).then(addTools =>
+      prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", spaces: null, denyTools: mentionDeniedTools(), addTools, userId: OWNER, runId, lark: { chats: [] } }));
+    const ordinary = await toolContextForToken(app, (await prepare(null)).token);
+    for (const name of ["mention_result", "reply_to_asker"]) expect(ordinary!.tools?.has(name)).toBe(false);
+    const prep = await prepare(task.id);
     const tools = [...((await toolContextForToken(app, prep.token))!.tools ?? [])];
     // notify stays (an Agent 档案 may still call it): in a handling it is taken as the hand-in.
     expect(tools).toEqual(expect.arrayContaining(["search", "read_source", "list_items", "upsert_item", "mention_result", "notify", "stay_quiet", "reply_to_asker", "stage_reopen"]));
     for (const t of ["delegate_code", "save_rule", "set_chat_watch", "run_agent", "lark_write"]) expect(tools).not.toContain(t);
     expect(await mentionTools(app, "owner", { reply: "off" } as MentionInfo)).not.toContain("reply_to_asker");
+    await cancelRun(app, task.id);
   });
 
   it.each([

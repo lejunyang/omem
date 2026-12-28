@@ -19,6 +19,10 @@ declare module "../../../kernel/identity/capabilities.ts" {
   interface ModuleCapabilities {
     "lark.recall": true;
     "lark.pin": true;
+    "lark.send": true;
+    "lark.card": true;
+    "lark.urgent": true;
+    "lark.private": true;
     "lark.notifications.edit": true;
     "lark.rename": true;
     "lark.reception": true;
@@ -29,6 +33,10 @@ export const larkModule: ModuleManifest = {
   id: "lark",
   label: "飞书",
   capabilities: {
+    "lark.send": ["global", "在群里主动发消息", "让机器人在当前群发消息或回复。个人关注和规则的草稿仍需确认。", { explicitOnly: true }],
+    "lark.card": ["global", "在群里发交互卡片", "在当前群发业务卡片或更新自己发的卡片。不能用来批准命令。", { explicitOnly: true }],
+    "lark.urgent": ["global", "加急群消息", "已获准发送消息或卡片时，可在当前群对指定成员加急。", { explicitOnly: true }],
+    "lark.private": ["global", "群内指定可见人", "已获准发送时，可选择群内部分成员查看。", { explicitOnly: true }],
     "lark.notifications.edit": ["space", "刷新事项卡片", "重新渲染原来发给自己的飞书事项卡片，不能改收件人。", { explicitOnly: true, denyOnMirror: true }],
     "lark.recall": ["global", "撤回机器人消息", "在自己也在的会话里，用消息快捷操作撤回主机器人发的消息。只有主人能给。"],
     "lark.pin": ["global", "Pin 和取消 Pin", "让机器人在自己也在的群里 Pin 或取消 Pin 消息，普通群要先私聊确认。只有主人能给。"],

@@ -217,13 +217,12 @@ export async function requireContext(app: App, id: string): Promise<ListenContex
  * name, else the one whose name contains it. Several or none: an error naming the candidates, so the
  * caller can ask or pass the id.
  */
-export async function contextByIdOrName(app: App, key: string): Promise<ListenContext> {
+export async function contextByIdOrName(app: App, key: string, userId: string): Promise<ListenContext> {
   const byId = await getContext(app, key.trim());
-  if (byId) return byId;
+  if (byId?.userId === userId) return byId;
   // “「退款值班」的关注”, “退款值班关注”, “退款值班”: the name itself.
   const k = key.trim().replace(/(?<=.)的?关注$/, "").trim().replace(/^「(.*)」$/, "$1").trim();
-  // By name only the owner's own: members' 关注 are theirs (listen-member.ts).
-  const every = await listContexts(app, { userId: OWNER });
+  const every = await listContexts(app, { userId });
   const exact = every.filter((c) => c.name === k);
   if (exact.length === 1) return exact[0];
   const near = every.filter((c) => c.name.toLowerCase().includes(k.toLowerCase()));

@@ -4,6 +4,8 @@
 
 ## 1. 飞书的两种身份和以本人身份写的路径
 
+成员在当前群用机器人主动发消息和发业务卡分别查 `lark.send` 和 `lark.card`。加急和指定可见人另查 `lark.urgent` 和 `lark.private`。更新卡片还要核对原发卡成员和机器人。个人关注和规则仍只出草稿。这些权限都不授予任何人的个人登录。
+
 飞书分两种身份：机器人（node SDK，租户身份，可发消息、卡片、表情）和个人采集（lark-cli，本人身份，默认只读）。以本人身份写飞书只有这几处，都要本人亲自发起：
 
 - 把 omem 自己的机器人（`lark.appId`）拉进群——规则里配置的“拉机器人进群”和“转发到”（本人在规则页选的目标群里没有机器人时；目标是某人的私聊时，建一个本人、对方和机器人的群，只建一次；目标选“回到触发的会话”时，同样对触发的群或私聊对方这样做，`src/loops/rules/forward.ts`；在飞书消息快捷操作选“当前群聊”，或从群聊加号提交“邀请机器人进群并处理”时，用提交的人自己的身份拉（本人或授权了“拉人进群”的成员，`src/adapters/channels/lark/bot/lark-message-action.ts`，写 `audit_events` 和运行事件，打开页面不邀请）；实现是 `src/adapters/channels/lark/identity/lark-invite.ts` 的 `inviteOwnBot`）

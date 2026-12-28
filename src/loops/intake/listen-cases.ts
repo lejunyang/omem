@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { NOT_MEETING } from "../../context/cases/records.ts";
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { readableSourceIds, sourceVisible } from "../../kernel/identity/visibility.ts";
 import { json, truncate } from "../../core/util.ts";
@@ -35,7 +36,7 @@ export function demoLessonsDir(c: Pick<ListenContext, "name" | "id"> & Partial<P
 type BookContext = Pick<ListenContext, "name" | "id" | "kind" | "spaceId" | "userId" | "playbookFile">;
 /** 和写入者使用同一空间。目录名不是身份；情境的教练把主经验写在本人的空间。 */
 export function playbookLocation(c: BookContext, demo = false) {
-  return (!demo && c.kind === "situation" ? null : c.spaceId) ?? personalSpaceId(c.userId);
+  return (!demo && (c.kind === "situation" || !isToolOwner(c.userId)) ? null : c.spaceId) ?? personalSpaceId(c.userId);
 }
 function visibleIn(spaces: readonly string[] | null, space: string) { return spaces === null || spaces.includes(space); }
 

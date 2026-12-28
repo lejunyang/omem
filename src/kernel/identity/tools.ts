@@ -20,6 +20,9 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // Members can request approval in their current group and set a timer for themselves.
   // The handlers check the actual destination and the kind of wake.
   request_command_approval: "ask.send", wake: "ask.send", lark_react: "ask.send", ui_page: "ask.send",
+  lark_send: "lark.send", lark_card: "lark.card", meeting_suggest: "ask.send",
+  set_chat_watch: "listen.own", submit_playbook: "listen.own",
+  reply_to_asker: "ask.send", mention_result: "ask.send", report_rule_failure: "ask.send",
   // Either grant makes the tool visible. The handler checks the specific action again on approval.
   lark_chat_manage: "ask.send",
   // A member's own turn in a Feishu chat: the bot reads that chat's earlier messages and attachments and sends a
@@ -38,7 +41,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   listen_triage: "ask.send", first_look_outcome: "ask.send",
   // Judging where material belongs: the archivist's runs (the owner's) and a 整理 run, a member's too over their own
   // space; the handler keeps it to those roles and the run's sources, and checks where it files to (agents/tools.ts).
-  track_problem: "owner", revise_reply_outcome: "runs.operate", review_reply_outcomes: "runs.operate", classify_source: "sources.edit",
+  track_problem: "listen.own", revise_reply_outcome: "runs.operate", review_reply_outcomes: "runs.operate", classify_source: "sources.edit",
   create_space: "spaces.create", connect_repository: "coding.repositories", propose_archive_rule: "agents.manage",
   digest_sources: "sources.digest", digest_results: "sources.digest", submit_level_check: "memory.write", set_reading_pace: "sources.view", lark_wiki_crawl: "settings.manage",
   // The team's skills with agents.manage, one's own with 建自己的技能 (skills.own): memberToolAccess lets either through, the handler tells them apart.

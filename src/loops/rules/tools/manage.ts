@@ -10,7 +10,7 @@ import { deleteOwnRule, ownContexts, ownRule, ownRuleInput, ownRules, saveOwnRul
 import { beneficiaryFor, readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { ruleScope, ruleSummary } from "../visibility.ts";
 import { currentChatIn } from "../conditions.ts";
-import { runLarkChat } from "../../../kernel/tools/turn.ts";
+import { runLarkChat, taskInput } from "../../../kernel/tools/turn.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -163,6 +163,7 @@ export function registerRuleExecutionTools() {
 
   def({
     name: "report_rule_failure",
+    available: async (app, userId, turn) => !!(await taskInput(app, userId, turn?.runId))?.rule,
     description: "规则任务执行失败或无法完成时报告给宿主。summary 用一两句说明失败原因和已完成的部分；宿主按本人设置发到本人私聊或规则指定群聊，避免最终回答重复发送。仅本次规则运行可用，不能自行指定收件人。",
     write: true,
     schema: z.object({ summary: z.string().min(1).max(3000) }),

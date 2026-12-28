@@ -201,7 +201,7 @@ describe("Agent behavior changes", () => {
     expect((await pending())[0].body.split("\n")[0]).toBe("改了：关注说明 旧说明 → 新版说明；攒几分钟处理一次设为 2。");
     await click((await pending())[0].askId!);
     expect(await getContext(app, watch.id)).toMatchObject({ note: "旧说明", knobs: { batchMinutes: 10 }, conversationId: watch.conversationId });
-    await tool(await ctxFor({ contextId: watch.id }, "listen-coach"), "submit_playbook", { scenes: [{ name: "新场景", when: "查到了原因", reply: "yes" }] });
+    await tool({ ...await ctxFor({ contextId: watch.id }, "listen-coach"), role: "listen-coach" }, "submit_playbook", { scenes: [{ name: "新场景", when: "查到了原因", reply: "yes" }] });
     expect(await playbookOf(app, (await getContext(app, watch.id))!)).toContain("新场景");
     expect((await pending())[0].body).toContain("第一次整理出这个关注的处理经验");
     await click((await pending())[0].askId!);

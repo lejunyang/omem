@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { moduleDef } from "../../kernel/tools/registry.ts";
+import { taskTool } from "../../kernel/tools/turn.ts";
 import { changeWords } from "../../loops/improve/behavior-changes.ts";
 
 export function registerSubmitPlaybookTool() {
   moduleDef("intake")({
-    name: "submit_playbook",
+    name: "submit_playbook", available: taskTool("listen-coach", "listen-coach"),
     description:
       "交一个「关注」整理好的经验（只给 listen-coach 用）：按场景写，每个场景写什么时候算、要不要回、查什么、怎么回、回完怎么跟、别怎样，列出依据的案例 id；整份替换旧的经验。说明本身该改时在 brief 里交完整的新说明。改说明、把要回的改成不回这类会让提醒变少的，宿主放在提议页等本人决定，其余直接生效。",
     write: true,
