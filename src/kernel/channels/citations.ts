@@ -6,6 +6,7 @@ import { json, webBase } from "../../core/util.ts";
 import { citationAccess, prepareShare, type ShareRef } from "../identity/shares.ts";
 import { sourceVisible } from "../identity/visibility.ts";
 import { readingForRun } from "../identity/visibility/private.ts";
+import { liveId, referenceAddress } from "../peers/live-citations.ts";
 import { citationReaderOf } from "./citation-readers.ts";
 
 /**
@@ -99,6 +100,7 @@ function citationFilter(app: App, runId?: string | null) {
     const m = /^(src|msg):([A-Za-z0-9_-]+)/.exec(ref);
     if (!m) return true;
     if (m[1] === "src") {
+      if (liveId(m[2])) return referenceAddress(app, m[2], { readers: [userId], spaces: scope }).then(() => true, () => false);
       const id = await canonicalSourceId(app, m[2]);
       const row = await one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
       return !!row && (!scope || scope.includes(row.space_id)) && await readingForRun(app, runId, () => sourceVisible(app, userId, id)) === true;
@@ -155,6 +157,12 @@ async function target(app: App, ref: string, chatId?: string): Promise<{ url: st
   if (ran) {
     const base = webBase(app);
     return { url: base ? `${base}/#/runs/${encodeURIComponent(ran[1])}` : null, shareable: false };
+  }
+  const online = /^src:(fed_[a-f0-9]{24})(?:#L(\d+)(?:-L(\d+))?)?$/.exec(ref);
+  if (online) {
+    const base = webBase(app);
+    const lines = online[2] ? `&from=${online[2]}&to=${online[3] ?? online[2]}` : "";
+    return { url: base ? `${base}/#/ask?citation=${online[1]}${lines}` : null, shareable: false };
   }
   const lark = await larkTarget(app, ref);
   if (lark) {

@@ -7,7 +7,8 @@ import { HttpError } from "../../core/util.ts";
 import { nodeId, peerJson } from "./peers.ts";
 import { upsertSchedule } from "../runs/scheduler.ts";
 import { fedAnswer, fedAsk, grantsFor, knownCards, nodeCard, refreshCards, setGrants } from "./mesh.ts";
-import { FED_SEARCH_SPACES, fedChanges, fedSearch, fedSource, listShareAccounts, listSubscriptions, revokeShareAccount, setShares, shareInvite, sharesFor, subscribe, syncSubscription, unsubscribe } from "./federation.ts";
+import { readReference } from "./live-citations.ts";
+import { SHARE_MODES, fedCitation, FED_SEARCH_SPACES, fedChanges, fedSearch, fedSource, listShareAccounts, listSubscriptions, revokeShareAccount, setShares, shareInvite, sharesFor, subscribe, syncSubscription, unsubscribe } from "./federation.ts";
 
 /**
  * Routes for sharing between servers (src/kernel/peers/federation.ts). /api/fed/* is what another server calls
@@ -20,15 +21,27 @@ export function registerFederationRoutes(server: FastifyInstance, app: App, who:
     if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
     return r.data;
   };
-  const shareSchema = z.object({ space: z.string(), mode: z.enum(["query", "sync"]).default("query"), kinds: z.array(z.string().regex(/^[a-z-]+$/)).max(20).optional() });
+  const shareSchema = z.object({ space: z.string(), mode: z.enum(SHARE_MODES).default("query"), kinds: z.array(z.string().regex(/^[a-z-]+$/)).max(20).optional() });
 
   // ------------------------------------------------ another server reading
   server.get("/api/fed/info", async (req) => ({ node: nodeId(app), shares: await sharesFor(app, who(req)) }));
-  server.post("/api/fed/search", async (req) => {
+  server.post("/api/fed/search", async (req, reply) => {
+    reply.header("cache-control", "private, no-store");
     const b = parse(z.object({ query: z.string().min(1).max(500), spaces: z.array(z.string()).max(FED_SEARCH_SPACES).optional(), limit: z.number().int().min(1).max(30).optional() }), req.body);
     return fedSearch(app, who(req), b);
   });
   server.get("/api/fed/source/:id", async (req) => fedSource(app, who(req), (req.params as { id: string }).id));
+  const range = z.object({ from: z.coerce.number().int().min(1).max(100_000_000).optional(), to: z.coerce.number().int().min(1).max(100_000_000).optional() });
+  server.post("/api/fed/cite", async (req, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const b = parse(range.extend({ space: z.string().min(1).max(200), id: z.string().min(1).max(1024), type: z.enum(["source", "page", "memory"]), check: z.boolean().optional() }), req.body);
+    return fedCitation(app, who(req), b);
+  });
+  server.get("/api/peer-citations/:id", async (req, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const { id } = req.params as { id: string };
+    return readReference(app, id, { readers: [who(req)], spaces: null }, parse(range, req.query));
+  });
   server.get("/api/fed/changes", async (req) => {
     const o = parse(z.object({ space: z.string(), since: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(500).default(100) }), req.query);
     return fedChanges(app, who(req), o.space, o.since, o.limit);
@@ -93,7 +106,7 @@ export function registerFederationRoutes(server: FastifyInstance, app: App, who:
   // What a paired server shares with this one (to pick from when subscribing).
   server.get("/api/peer/offers/:peer", async (req) => peerJson<{ node: string; shares: unknown[] }>(app, (req.params as { peer: string }).peer, "/api/fed/info", undefined, 15_000));
   server.post("/api/peer/subscriptions", async (req) => {
-    const b = parse(z.object({ peer: z.string().min(1), remoteSpace: z.string().min(1), localSpace: z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/).optional(), mode: z.enum(["query", "sync"]).optional() }), req.body);
+    const b = parse(z.object({ peer: z.string().min(1), remoteSpace: z.string().min(1), localSpace: z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/).optional(), mode: z.enum(SHARE_MODES).optional() }), req.body);
     const s = await subscribe(app, b);
     if (s.mode === "sync") await ensureSyncSchedule(app);
     return s;

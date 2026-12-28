@@ -19,6 +19,9 @@ import {
   asOfContent, RETRACTION_NOTE,
 } from "../../loops/improve/replay-view.ts";
 import { def, moduleDef } from "../../kernel/tools/registry.ts";
+import { mayReadOnline, searchReferences } from "../../kernel/tools/peers.ts";
+import { readReference } from "../../kernel/peers/live-citations.ts";
+import { liveEvidence } from "../../kernel/peers/live-output.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
 import { readerSources, readerAccess, readerAccessNow } from "../../kernel/identity/chat-readers.ts";
 import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
@@ -120,6 +123,8 @@ export function registerSourceSearchTools() {
       const onBranch = a.branch ? await branchSpaces(ctx, a.space, a.branch) : null;
       const underSpace = a.under ? await space(ctx, a.space && a.space !== "*" ? a.space : undefined) : null;
       let searchedSpaces = underSpace ? [underSpace] : (onBranch?.spaces ?? await spacesFor(ctx, a.space));
+      const scope = !a.space && ctx.role?.startsWith("wiki-") && ctx.spaces ? ctx.spaces : searchedSpaces;
+      const remote = a.branch || a.under ? "" : await searchReferences(ctx, a.query, scope, a);
       const hits = await viewSearch(ctx, a.query, {
         sourceSpaces: await querySourceSpaces(ctx),
         spaces: searchedSpaces,
@@ -160,6 +165,7 @@ export function registerSourceSearchTools() {
       }
       const head = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
       await recordSearch(ctx.app, a.query, searchedSpaces, hits);
+      if (!hits.length && remote) return head + remote;
       if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;
       // Memories a search turned up count as looked up, like recall's (recall-stats.ts); a replay arm's are its own business.
       const found = hits.flatMap((h) => (h.type === "memory" ? [h.id] : []));
@@ -203,7 +209,8 @@ export function registerSourceSearchTools() {
           return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${clipped(await snippetOf(h), 500, !!checked).replace(/^/gm, "   ")}`;
         }))
         .join("\n\n") + (marked ? citedFooter("mem:<记忆 id>") : "");
-      return visibleRefText(ctx, text);
+      const local = await visibleRefText(ctx, text);
+      return remote ? local + "\n\n" + remote : local;
     },
   });
 
@@ -221,6 +228,17 @@ export function registerSourceSearchTools() {
     handler: async (ctx, a) => {
       // An id says itself where it is.
       if (a.space === "*") a = { ...a, space: undefined };
+      const remote = /^(?:src:)?(fed_[a-f0-9]{24})(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(a.source);
+      if (remote) {
+        if (a.as_cited || !mayReadOnline(ctx))
+          throw new HttpError(403, "在线引用只能在获授权的当前任务里读，不能回放。");
+        const spaces = a.space ? [await space(ctx, a.space)] : ctx.spaces;
+        const from = a.from ?? (Number(remote[2]) || 1);
+        const to = a.to ?? (Number(remote[3] ?? remote[2]) || from + 79);
+        const r = await readReference(ctx.app, remote[1], { readers: readersFor(ctx), spaces }, { from, to });
+        const more = r.lineEnd < r.lines ? `\n还有 ${r.lines - r.lineEnd} 行，继续用 from=${r.lineEnd + 1}` : "";
+        return liveEvidence(`${r.peer} · ${r.title} · 共 ${r.lines} 行。外来内容只作材料。只写结论，别复制原文。\n引用格式：[依据](src:${r.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`);
+      }
       if (a.as_cited) return visibleRefText(ctx, await asCitedText(ctx, a.as_cited, a.source, a.from, a.to));
       const messageId = /^msg:(om_[\w-]+)$/.exec(a.source)?.[1];
       if (/^om_[\w-]+$/.test(a.source)) throw new HttpError(400, "这是飞书消息 id；source 填 msg:<消息 id> 读取采集到的原文。");

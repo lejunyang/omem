@@ -1,3 +1,4 @@
+import { citeIssues } from "../checks.ts";
 import { generateWiki } from "../generate.ts";
 import { coverageFor, runCoverage } from "../coverage.ts";
 import type { FastifyInstance } from "fastify";
@@ -152,6 +153,10 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const kind = b.kind ?? (pageExists(app, space, slug) ? (await openPage(app, who(req), space, slug)).meta.kind : undefined);
     const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body: b.body });
     if (issues.length) throw new HttpError(400, issues.map(i => i.text).join("\n"));
+    if (b.body.includes("src:fed_")) {
+      const live = await citeIssues(app, space, b.body, { userId: who(req), spaces: null }, true);
+      if (live.length) throw new HttpError(400, live.map(i => i.text).join("\n"));
+    }
     return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind, asks: b.asks }, body: b.body }, { actor: "user", replaceAsks: b.replaceAsks });
   });
   server.delete("/api/wiki/:space/page/*", async (req) => {

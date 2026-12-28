@@ -41,7 +41,8 @@ import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/e
 import type { RoleName } from "../../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, readPage, writePage, appendLog } from "./store.ts";
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
-import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
+import { liveId } from "../../kernel/peers/live-citations.ts";
+import { citeIssues, codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
 import { editTask, reviseTask } from "./local-edit.ts";
 import { writeSection, type gateAI } from "./outline/planning.ts";
@@ -178,6 +179,12 @@ export async function citedExcerpts(app: App, body: string, userId: string, read
   for (const c of extractCites(body)) {
     const key = `${c.ref}#${c.lineStart}-${c.lineEnd}`;
     if (seen.has(key)) continue;
+    if (liveId(c.ref)) {
+      // The checker's task is retained. Give it the address only, so its read checks current permissions.
+      seen.add(key);
+      parts.push(`在线引用 src:${c.ref}，请用 read_source 实时核对${c.lineStart ? `第 ${c.lineStart}–${c.lineEnd} 行` : "原文"}。`);
+      continue;
+    }
     // A share entry: its original's lines, only through the entry.
     const e = await entryCite(app, c.ref);
     const entry = e ? await entryExcerpt(app, e, c, userId, readSpaces) : undefined;
@@ -409,6 +416,10 @@ export async function writeAndVerify(ctx: RunContext) {
   const fixed = status === "open" ? Math.max(0, raised - open.length) : raised;
   await requirePerm(app, userId, "wiki.write", spaceId);
   const draft = (await draftOf(app, ctx.run.id))!;
+  if (draft.body.includes("src:fed_")) {
+    const issues = await citeIssues(app, spaceId, draft.body, { userId, spaces: await runReadScope(app, ctx.run.id, readSpaces) }, true);
+    if (issues.length) throw new Error(issues.map(issue => issue.text).join("\n"));
+  }
   const existed = pageExists(app, spaceId, draft.slug);
   const p = await writePage(app, spaceId, draft.slug, { meta: { title: draft.title, summary: draft.summary, kind: draft.kind, section: draft.section, asks: draft.asks }, body: draft.body }, { replaceAsks: draft.replaceAsks, actor: "agent", runId: ctx.run.id, message: `agent: ${existed ? "update" : "create"} ${spaceId}/${draft.slug}${draft.reason ? " — " + draft.reason : ""} (run ${ctx.run.id}; 核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""})` });
   appendLog(app, spaceId, `${existed ? "更新" : "新建"} [[${p.slug}]]${draft.reason ? "：" + draft.reason : ""}（核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""}）`);

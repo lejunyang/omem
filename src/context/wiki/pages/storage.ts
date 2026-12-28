@@ -17,6 +17,7 @@ import { forgetPageVectors } from "../../search/vectors/page-vectors.ts";
 import { pageOrigin } from "../origin.ts";
 import { isWikiKnowledgePage } from "./kind.ts";
 import { isHiddenPrivate, privateFilter, seesPrivateIn, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
+import { liveId } from "../../../kernel/peers/live-citations.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 
 export type PageMeta = {
@@ -133,6 +134,9 @@ export function extractCites(body: string): { ref: string; lineStart: number | n
   const out: { ref: string; lineStart: number | null; lineEnd: number | null }[] = [];
   for (const m of body.matchAll(/\]\(src:([^)#\s]+)(?:#L(\d+)(?:-L?(\d+))?)?\)/g))
     out.push({ ref: decodeURIComponent(m[1]), lineStart: m[2] ? Number(m[2]) : null, lineEnd: m[3] ? Number(m[3]) : m[2] ? Number(m[2]) : null });
+  // Answers copied into a Wiki can also contain a bare online reference.
+  for (const m of body.matchAll(/(?<!\]\()\bsrc:(fed_[a-f0-9]{24})(?:#L(\d+)(?:-L?(\d+))?)?(?![\w-])/g))
+    out.push({ ref: m[1], lineStart: m[2] ? Number(m[2]) : null, lineEnd: m[2] ? Number(m[3] ?? m[2]) : null });
   return out;
 }
 
@@ -144,6 +148,7 @@ export const pageRefs = (body: string) => [...extractCites(body).map((c) => `src
  * original's hash and lines, the entry's id for who may read it), or a path in this space, then anywhere.
  */
 export async function resolveSourceRef(app: App, spaceId: string, ref: string): Promise<{ id: string; hash: string; entryId?: string } | null> {
+  if (liveId(ref)) return { id: ref, hash: "" }; // No local text or version to index.
   const byId = await one<{ id: string; hash: string }>(app.db, "select id, hash from sources where id = ?", await canonicalSourceId(app, ref));
   if (byId) return byId;
   const entry = await entryCite(app, ref);
@@ -376,7 +381,7 @@ export async function pageContext(app: App, spaceId: string, slugInput: string, 
   const cites = await all<{ source_id: string; entry_id: string | null; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
     app.db,
     `select c.source_id, c.entry_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at, case when ${citeStale(true)} then 1 else 0 end stale
-     from page_cites c join sources s on s.id = c.source_id where c.page_id = ?`,
+     from page_cites c left join sources s on s.id = c.source_id where c.page_id = ? and (s.id is not null or c.source_id like 'fed_%')`,
     id,
   );
   const sources = new Map<string, PageCite>();
@@ -390,7 +395,8 @@ export async function pageContext(app: App, spaceId: string, slugInput: string, 
       if (had.entry === undefined || had.entry === "active") had.stale ||= stale;
       continue;
     }
-    if (c.entry_id) sources.set(key, await entryCited(app, c.entry_id, opts, { lineStart: c.line_start, lineEnd: c.line_end, stale, grew }));
+    if (liveId(c.source_id)) sources.set(key, { sourceId: c.source_id, uri: "在线引用", title: "在线引用 · 打开时核对权限", lineStart: c.line_start, lineEnd: c.line_end, stale: false, deleted: false });
+    else if (c.entry_id) sources.set(key, await entryCited(app, c.entry_id, opts, { lineStart: c.line_start, lineEnd: c.line_end, stale, grew }));
     else sources.set(key, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
   }
   const hidden = opts.history ? await versionsHiddenUntil(app, id) : 0;

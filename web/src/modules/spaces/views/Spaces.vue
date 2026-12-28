@@ -325,7 +325,7 @@ onMounted(() => {
               <MonoLine class="sp-id" :text="editing.id" copy />
             </div>
           </header>
-          <p v-if="editing.settings.mirror" class="sp-sec muted small">这是 {{ editing.settings.mirror.peer }} 的空间的只读镜像，内容由同步写入。</p>
+          <p v-if="editing.settings.mirror" class="sp-sec muted small">来自 {{ editing.settings.mirror.peer }} 的只读空间。{{ editing.settings.mirror.live ? "开放阅读权限后，成员可在线检索和引用，本机只保存引用地址。" : "内容由同步写入。" }}</p>
 
           <div class="sp-sec">
             <div class="grid2">

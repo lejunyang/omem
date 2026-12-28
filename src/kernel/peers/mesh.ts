@@ -158,7 +158,7 @@ async function consultationAllowed(app: App, caller: string, agent: string, spac
   const user = await findUser(app, caller);
   if (!activeUser(user) || user.kind !== "service" || !spaces.length ||
     !(await grantsFor(app, caller)).some(g => g.kind === "agent" && g.name === agent)) return false;
-  const allowed = new Set((await sharesFor(app, caller)).map(s => s.space));
+  const allowed = new Set((await sharesFor(app, caller)).filter(s => s.mode !== "cite").map(s => s.space));
   return spaces.every(space => allowed.has(space));
 }
 
@@ -178,7 +178,7 @@ export async function fedAsk(app: App, caller: string, input: { agent: string; q
   const { findAgentSpec } = await import("../agent/prompt/specs.ts");
   const spec = input.agent === "assistant" ? undefined : findAgentSpec(app, input.agent);
   if (input.agent !== "assistant" && (!spec || spec.status !== "active")) throw new HttpError(404, `没有 Agent 档案 ${input.agent}`);
-  const spaces = (await sharesFor(app, caller)).map((s) => s.space);
+  const spaces = (await sharesFor(app, caller)).filter(s => s.mode !== "cite").map((s) => s.space);
   if (!own && !spaces.length) throw new HttpError(403, "没有共享给你的空间，Agent 没有资料可查");
   const { peerToolNames } = await import("../agent/host/peer-agent.ts");
   const { toolList } = await import("../../agents/tools.ts");

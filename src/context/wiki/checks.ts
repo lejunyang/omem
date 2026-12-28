@@ -10,6 +10,7 @@ import { all, one, dbTurn } from "../../core/db.ts";
 import { headCommit } from "../../core/git.ts";
 import { HttpError } from "../../core/util.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
+import { liveId, readReference } from "../../kernel/peers/live-citations.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { isIndex, isWikiKnowledgePage } from "./pages/kind.ts";
 import { textIndex } from "../search/text-index.ts";
@@ -157,16 +158,35 @@ async function entryIssues(app: App, c: { ref: string; lineStart: number | null;
  * a delegation's temporary branch index, a space a reader of this one has no access to). A share entry
  * is judged as an entry (entryIssues); `writer`: who writes the page, when that is known.
  */
-export async function citeIssues(app: App, spaceId: string, body: string, writer?: PageWriter): Promise<Issue[]> {
+export async function citeIssues(app: App, spaceId: string, body: string, writer?: PageWriter, liveOnly = false): Promise<Issue[]> {
   const page = await findSpace(app, spaceId);
   const shared = !!page && page.kind !== "personal";
   const pageReaders = shared ? await readers(app, spaceId) : [];
   const out: Issue[] = [];
   const seen = new Set<string>();
+  const checked = new Map<string, number>();
   for (const c of extractCites(body)) {
     const key = `${c.ref}#${c.lineStart}-${c.lineEnd}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (liveId(c.ref)) {
+      if (!checked.has(c.ref)) {
+        try {
+          const readers = [...new Set([...(writer ? [writer.userId] : []), ...pageReaders])];
+          const r = await readReference(app, c.ref, { readers, spaces: writer?.spaces ?? null }, { check: true });
+          checked.set(c.ref, r.lines);
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          checked.set(c.ref, -1);
+          out.push({ kind: "cite-unreachable", text: `src:${c.ref} 无法在线核对。检查共享授权、写作范围和所有读者的权限。${error.message}` });
+        }
+      }
+      const lines = checked.get(c.ref)!;
+      if (lines >= 0 && c.lineStart !== null && (c.lineStart < 1 || (c.lineEnd ?? c.lineStart) > lines || (c.lineEnd ?? c.lineStart) < c.lineStart))
+        out.push({ kind: "cite-range", text: `src:${c.ref} 超出共享原文范围（共 ${lines} 行），用 read_source 重新核对。` });
+      continue;
+    }
+    if (liveOnly) continue;
     const entry = await entryCite(app, c.ref);
     if (entry) {
       out.push(...await entryIssues(app, c, entry, shared, pageReaders, writer));

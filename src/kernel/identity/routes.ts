@@ -397,6 +397,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/fed/ask": "self",
   "GET /api/fed/ask/:id": "self",
   "POST /api/fed/search": "self",
+  "POST /api/fed/cite": "self",
+  "GET /api/peer-citations/:id": "self",
   "GET /api/fed/source/:id": "self",
   "GET /api/fed/changes": "self",
 

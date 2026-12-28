@@ -1,3 +1,11 @@
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { createApiToken, addMember, createUser, removeMember } from "../../../src/core/users.ts";
+import { addPeer } from "../../../src/kernel/peers/peers.ts";
+import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
+import { resolveCitationsNow } from "../../../src/kernel/channels/citations.ts";
+import { readTape, recordTool } from "../../../src/loops/improve/evals/tape.ts";
+import { toolOutput } from "../../../src/kernel/agent/acp/updates.ts";
+import { deleteSource, getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
 import { stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,13 +13,13 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { can } from "../../../src/kernel/identity/permissions.ts";
 import { one, run, withinTx } from "../../../src/core/db.ts";
-import { fedSearch, fedSource, peerRead, peerSearch, revokeShareAccount, shareInvite, subscribe, syncSubscription } from "../../../src/kernel/peers/federation.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { fedChanges, setShares, unsubscribe, fedSearch, fedSource, peerRead, peerSearch, revokeShareAccount, shareInvite, subscribe, syncSubscription } from "../../../src/kernel/peers/federation.ts";
+import { createSpace, relateSpaces } from "../../../src/core/spaces.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
-import { readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageContext, readPage, writePage } from "../../../src/context/wiki/store.ts";
 
 /** Two servers (docs/v2/kernel/multi-user.md “多服务连接”): A shares a space with B, B searches and mirrors it. */
 describe("sharing between servers", async () => {
@@ -29,6 +37,7 @@ describe("sharing between servers", async () => {
   const A = a.app;
   const B = b.app;
 
+  await createSpace(B, { id: "project", name: "项目 B" });
   await createSpace(A, { id: "handbook", name: "手册" });
   await createSpace(A, { id: "secret", name: "保密" });
   const doc = await importText(A, "handbook", { title: "报销制度", text: "# 报销制度\n\n差旅报销在出差结束后 30 天内提交。\n住宿标准一线城市每晚 600 元。", kind: "doc" });
@@ -91,6 +100,25 @@ describe("sharing between servers", async () => {
     expect((await readPage(B, "server-a-handbook", "travel")).body).toContain("45 天");
   });
 
+  it("sync propagates changes and tombstones without deleting the other team's writing", async () => {
+    const sub = await subscribe(B, { peer: "server-a", remoteSpace: "handbook", mode: "sync" });
+    const input = { spaceId: "handbook", kind: "doc" as const, title: "归档期限", uri: "archive.md", text: "资料保留六个月。" };
+    const original = await upsertSource(A, input);
+    await syncSubscription(B, sub.id);
+    const copy = (await one<{ local_id: string }>(B.db, "select local_id from peer_aliases where peer=? and remote_id=?", sub.peer, original.id))!.local_id;
+    await writePage(B, "project", "archive", { meta: { title: "归档" }, body: `按[规定](src:${copy}#L1)保留六个月。` });
+    await upsertSource(A, { ...input, text: "资料保留一年。" });
+    await syncSubscription(B, sub.id);
+    expect(await sourceText(B, copy)).toBe("资料保留一年。");
+    expect((await pageContext(B, "project", "archive")).sources[0].stale).toBe(true);
+    await deleteSource(A, original.id);
+    await syncSubscription(B, sub.id);
+    expect((await getSource(B, copy)).deletedAt).toBeTruthy();
+    expect(await sourceText(B, copy)).toBe("");
+    expect((await pageContext(B, "project", "archive")).sources[0].deleted).toBe(true);
+    expect((await readPage(B, "project", "archive")).body).toContain("六个月");
+  });
+
   it("reports a connected service account as online without requiring device diagnostics", async () => {
     const status = await b.server.inject({ method: "GET", url: "/api/peers/server-a/status" });
     expect(status.statusCode).toBe(200);
@@ -122,5 +150,109 @@ describe("sharing between servers", async () => {
     const subscription = (await one<{ id: string }>(B.db, "select id from peer_subscriptions where mode='sync' limit 1"))!;
     await expect(syncSubscription(B, subscription.id)).rejects.toThrow();
     expect(await one(B.db, "select id from incidents where code='subscription-failed'")).toBeTruthy();
+  });
+
+  it("keeps only addresses for live citations, rechecks readers, and restores old links after reauthorization", async () => {
+    await createSpace(A, { id: "rules", name: "规则" });
+    const raw = { spaceId: "rules", kind: "doc" as const, uri: "budget.md", title: "差旅预算", text: "差旅预算\n专用额度为八百元。\n核算由项目负责。" };
+    const source = await upsertSource(A, raw);
+    await writePage(A, "rules", "budget", { meta: { title: "差旅预算" }, body: "差旅预算要提前申请。" });
+    await remember(A, { spaceId: "rules", kind: "fact", content: "差旅预算按月结算。" });
+    const shares = [{ space: "rules", mode: "cite" as const, kinds: ["wiki", "doc", "memory"] }];
+    const pair = async () => {
+      const grant = await shareInvite(A, { label: "server-b", shares, url: A.baseUrl! });
+      if (serviceUser) expect(grant.userId).toBe(serviceUser);
+      serviceUser = grant.userId;
+      await addPeer(B, grant.code);
+    };
+    await pair();
+    const request = { peer: "server-a", remoteSpace: "rules" };
+    await expect(subscribe(B, { ...request, mode: "sync" })).rejects.toThrow(/不能同步/);
+    const sub = await subscribe(B, { ...request, mode: "query" });
+    expect(sub.mode).toBe("cite");
+    await expect(fedChanges(A, serviceUser, "rules", 0)).rejects.toThrow();
+    await expect(syncSubscription(B, sub.id)).rejects.toThrow();
+    await expect(peerRead(B, sub.peer, source.id)).rejects.toThrow(/不能取回/);
+    await relateSpaces(B, "project", sub.localSpace, { origin: "owner" });
+    for (const member of ["editor", "reader"]) {
+      await createUser(B, { id: member, name: member });
+      await addMember(B, "project", member, member);
+    }
+    await addMember(B, sub.localSpace, "editor", "reader");
+    const ctx: ToolContext = { app: B, runId: null, spaceId: "project", userId: "editor", actor: "agent", role: "assistant",
+      spaces: ["project", sub.localSpace], writable: ["project"], tools: new Set(["search", "read_source", "write_page"]) };
+    const query = { query: "差旅预算" };
+    const found = await callTool(ctx, "search", query);
+    expect(found.text).toContain("专用额度");
+    const hits = (await peerSearch(B, query.query)).hits;
+    expect(new Set(hits.map(h => h.type))).toEqual(new Set(["source", "page", "memory"]));
+    const ref = hits.find(h => h.type === "source")!.reference!;
+    expect(found.text).toContain("src:" + ref);
+    expect((await callTool({ ...ctx, role: "guest" }, "search", query)).text).not.toContain(ref);
+    expect((await callTool(ctx, "search", { ...query, scope: "pages" })).text).not.toContain(ref);
+    expect((await callTool({ ...ctx, spaces: ["project"] }, "search", query)).text).not.toContain(ref);
+    const writer = { ...ctx, role: "wiki-writer" };
+    expect((await callTool(writer, "search", query)).text).toContain(ref);
+    const read = await callTool(writer, "read_source", { source: ref, from: 2, to: 2 });
+    expect(read.text).toContain("专用额度");
+    expect(read.text).not.toContain("核算由项目");
+    expect((await callTool({ ...writer, spaces: ["project"] }, "read_source", { source: ref })).isError).toBe(true);
+    expect((await callTool({ ...writer, role: "guest" }, "read_source", { source: ref })).isError).toBe(true);
+    expect((await callTool(writer, "read_source", { source: ref, as_cited: "page:project/budget" })).isError).toBe(true);
+    recordTool(B, "test-live", "search", query, found, 1, false);
+    recordTool(B, "test-live", "read_source", { source: ref }, read, 1, false);
+    expect(JSON.stringify(readTape(B, "test-live"))).not.toContain("专用额度");
+    expect(toolOutput([], read.text)).not.toContain("专用额度");
+    const links = hits.map(h => `[依据](src:${h.reference}#L${h.type === "source" ? 2 : 1})`).join(" ");
+    const page = { page: "budget", title: "出差前的安排", kind: "guide", summary: "安排预算", body: "出差前先预留当月额度。" + links };
+    expect((await callTool(writer, "write_page", page)).isError).toBe(true);
+    const token = await createApiToken(B, "reader", "read");
+    const open = (id = ref) => b.server.inject({ method: "GET", url: `/api/peer-citations/${id}`, headers: { authorization: `Bearer ${token}` } });
+    expect((await open()).statusCode).toBe(404);
+    await addMember(B, sub.localSpace, "reader", "reader");
+    const written = await callTool(writer, "write_page", page);
+    expect(written.isError, written.text).toBe(false);
+    expect((await pageContext(B, "project", page.page)).sources).toHaveLength(3);
+    expect((await callTool(writer, "write_page", { ...page, body: page.body.replace("#L2", "#L100") })).text).toContain("超出");
+    B.config.webUrl = "https://omem.example.com";
+    expect((await resolveCitationsNow(B, [page.body]))[0]).toContain("#/ask?citation=" + ref);
+    for (const h of hits) {
+      const opened = await open(h.reference);
+      expect(opened.statusCode, opened.body).toBe(200);
+      expect(opened.headers["cache-control"]).toContain("no-store");
+      expect(opened.json().text).toContain("差旅预算");
+    }
+    for (const table of ["sources", "pages", "memories", "chunks"])
+      expect(await one(B.db, `select 1 from ${table} where space_id=?`, sub.localSpace)).toBeUndefined();
+    expect(await one(B.db, "select 1 from cite_anchors where source_id=?", ref)).toBeUndefined();
+    await upsertSource(A, { ...raw, text: "差旅预算\n新额度为九百元。" });
+    expect((await open()).json().text).toContain("九百元");
+    await setVisibility(A, source.id, "restricted");
+    expect((await open()).statusCode).toBe(404);
+    await setVisibility(A, source.id, "space");
+    await setShares(A, serviceUser, [{ ...shares[0], kinds: ["wiki"] }]);
+    expect((await open()).statusCode).toBe(404);
+    await setShares(A, serviceUser, []);
+    expect((await open(hits.find(h => h.type === "page")!.reference)).statusCode).toBe(404);
+    expect((await callTool(writer, "read_source", { source: ref })).isError).toBe(true);
+    expect((await callTool(writer, "write_page", page)).isError).toBe(true);
+    const closed = await b.server.inject({ method: "PUT", url: "/api/wiki/project/page/budget", payload: { title: "测试", body: `见 src:${ref}#L1` } });
+    expect(closed.statusCode).toBe(400);
+    await setShares(A, serviceUser, shares);
+    expect((await open()).statusCode).toBe(200);
+    await revokeShareAccount(A, serviceUser);
+    expect((await open()).statusCode).toBe(404);
+    await pair();
+    expect((await open()).statusCode).toBe(200);
+    await removeMember(B, sub.localSpace, "reader");
+    expect((await open()).statusCode).toBe(404);
+    await addMember(B, sub.localSpace, "reader", "reader");
+    await unsubscribe(B, sub.id);
+    expect((await open()).statusCode).toBe(404);
+    await subscribe(B, request);
+    expect((await open()).statusCode).toBe(200);
+    await deleteSource(A, source.id);
+    expect((await open()).statusCode).toBe(410);
+    expect((await readPage(B, "project", page.page)).body).toContain(ref);
   });
 });

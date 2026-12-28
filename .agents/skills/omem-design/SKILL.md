@@ -9,6 +9,7 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 2. 用 `<script setup lang="ts">`，数据走 `web/src/api.ts`，全局状态在 `web/src/store.ts`。实时更新订阅 `onServerEvent`。
 3. 正文用 `Markdown.vue` 渲染（marked + DOMPurify + highlight.js + 懒加载 mermaid）。`src:` / `mem:` / `msg:` 链接和 `path:行号` 会变成引用，点击后由 `CitationDrawer` 逐层展示；`[[slug]]` 是 Wiki 链接。
    文档引用高亮按完整 Markdown 块切分（`lib/cited-document.ts`），不能直接从引用行切开表格、列表、引用块或代码围栏；引用位于块内时高亮整个块，原文行号模式仍定位精确行。
+   跨服务在线引用沿用 `src:fed_…`，抽屉每次打开、翻页都向 `/api/peer-citations/:id` 取当前内容。切换或读取失败时清掉上一段，不能回退到本地材料或引用快照。渠道里的链接先回到登录后的问答页，再打开同一个抽屉。
 4. 阅读区限宽（正文约 760px），标题用衬线体，元信息小号灰色；按钮组用 gap。空状态说明现状并给一个能执行的动作。
 5. 表单控件用 `components/UiSelect`（下拉）、`UiCheckbox`（勾选 / switch）、`UiSegmented`（少量互斥选项）、`UiDateTime`（日期时间）、`WordTags`（一串短词，如写给谁看），确认和输入用 `lib/dialog` 的 `confirmDialog` / `promptDialog`；不用原生 select、checkbox、datetime-local、confirm、prompt。弹层用 Teleport 到 body，自带键盘操作和 Esc。放在标签、胶囊或一句话里的选择（成员的空间角色）用 `UiSelect` 的 `variant="inline"`：没有边框，只有文字和小箭头，和胶囊同高；不要把带边框的下拉塞进 20px 高的 `.badge`。
    空间等可多选的范围也用 `UiSelect`，传 `multiple` 与数组；选项显示名称，ID 放 hint，保存仍用 ID。选中后保持展开，再点取消，Esc 关闭；说明清空后的范围，不让人手写逗号分隔的 ID。

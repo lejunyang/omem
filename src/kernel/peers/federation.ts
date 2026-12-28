@@ -1,33 +1,38 @@
 import { seqFlatMap, seqMap, seqReplace } from "../../core/seq.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
+import { all, dbTurn, one, run, withinTx } from "../../core/db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../../core/spaces.ts";
 import { HttpError, json, newId, now, slugify } from "../../core/util.ts";
 import { accessibleSpaces, createApiToken, findUser, OWNER } from "../../core/users.ts";
+import { citationKey, type RemoteTarget, type RemoteWindow } from "./live-citations.ts";
 import { invite, peerJson } from "./peers.ts";
 import { search, type SearchOptions } from "../../context/search/search.ts";
 import { deleteSource, sourceText, upsertSource } from "../../context/sources/store.ts";
 import { deletePage, readPage, writePage } from "../../context/wiki/store.ts";
 import { getMemory, remember, retract, type MemoryKind } from "../../context/memory/store.ts";
 import { keptHere, keptHereIds } from "../identity/visibility.ts";
+import { contextActive } from "../modules/context-state.ts";
+import { requireOpenClass } from "../modules/context-classes.ts";
 import { privatelyHeld } from "../identity/visibility/private.ts";
 
 /**
  * Sharing between omem servers (docs/v2/kernel/multi-user.md, “多服务连接”).
  *
  * Serving: another server pairs as a *service account* (users.kind = service, no personal space, no
- * login), with grants per space (`peer_shares`): `query` lets it search and read, `sync` also lets it
+ * login), with grants per space (`peer_shares`): `cite` checks every read online, `query` permits copies, `sync` lets it
  * follow the change log; `kinds` says what: `wiki`, `memory`, and source kinds (`doc`, `chat`, `web`,
  * `note`, `code`…, or `source` for all). Restricted things never leave: other kinds, other spaces.
  *
  * Subscribing: this server keeps `peer_subscriptions` to the other's spaces. Search reaches them live
- * (`peerSearch`); citing a result brings that source into a local, read-only mirror space first
- * (`peerRead`), so citations stay `src:<local id>`. `sync` subscriptions copy sources, pages and
+ * (`peerSearch`). For `cite`, only a stable address is recorded, each read contacts the sharing service.
+ * For `query`, `peerRead` stores that one original. `sync` subscriptions copy sources, pages and
  * memories into the mirror on a schedule. Mirrored material is not digested again (its memories came
  * along). Tokens never travel: only content does.
  */
-export type ShareMode = "query" | "sync";
+export const SHARE_MODES = ["query", "cite", "sync"] as const;
+export type ShareMode = typeof SHARE_MODES[number];
+const shareMode = (value: string): ShareMode => value === "sync" || value === "cite" ? value : "query";
 export type Share = { space: string; name: string; mode: ShareMode; kinds: string[] };
 export const DEFAULT_KINDS = ["wiki", "memory", "doc"];
 const MAX_TEXT = 400_000;
@@ -37,8 +42,11 @@ export const FED_SEARCH_SPACES = 50;
 
 /** A service account for another server: created once per label, never able to log in. */
 export async function serviceAccount(app: App, label: string) {
-  const id = `svc-${slugify(label).replace(/[^a-z0-9-]/g, "") || newId("").slice(0, 8)}`;
-  if (!await findUser(app, id)) await run(app.db, "insert into users(id,name,role,kind,status,created_at) values(?,?,'viewer','service','active',?)", id, label, now());
+  const existing = await one<{ id: string }>(app.db, "select id from users where name = ? and kind = 'service' order by created_at desc limit 1", label);
+  if (existing) return existing.id;
+  const base = `svc-${slugify(label).replace(/[^a-z0-9-]/g, "") || newId("").slice(0, 8)}`;
+  const id = await findUser(app, base) ? `${base}-${newId("")}` : base;
+  await run(app.db, "insert into users(id,name,role,kind,status,created_at) values(?,?,'viewer','service','active',?)", id, label, now());
   return id;
 }
 
@@ -49,6 +57,7 @@ export async function setShares(app: App, userId: string, shares: { space: strin
     if (!u || u.kind !== "service") throw new HttpError(400, "只能给设备的服务账号设共享");
     for (const s of shares) {
       const sp = await getSpace(app, s.space);
+      if (s.mode === "cite" && s.kinds && !s.kinds.length) throw new HttpError(400, "每个共享空间至少选择一种内容");
       if (sp.kind === "personal" || sp.kind === "worktree") throw new HttpError(400, `个人空间和临时空间不能共享：${s.space}`);
       if ((sp.settings as { local?: boolean }).local) throw new HttpError(400, `空间 ${sp.name} 设了“仅本机”，不能共享`);
     }
@@ -70,7 +79,7 @@ export async function sharesFor(app: App, userId: string): Promise<Share[]> {
     const s = await findSpace(app, r.space_id);
     // A shared space can be marked local after the invitation.
     if (!s || s.kind === "personal" || s.kind === "worktree" || s.settings.local) return [];
-    return [{ space: r.space_id, name: s.name, mode: r.mode === "sync" ? "sync" : "query", kinds: json<string[]>(r.kinds, DEFAULT_KINDS) } as Share];
+    return [{ space: r.space_id, name: s.name, mode: shareMode(r.mode), kinds: json<string[]>(r.kinds, DEFAULT_KINDS) } as Share];
   });
 }
 
@@ -78,10 +87,18 @@ const allowsSource = (kinds: string[], kind: string) => kinds.includes("source")
 
 /** A pairing code for another server: a service account of its own, with these grants. */
 export async function shareInvite(app: App, input: { label: string; shares: { space: string; mode?: ShareMode; kinds?: string[] }[]; url?: string }) {
-  const userId = await serviceAccount(app, input.label);
-  await setShares(app, userId, input.shares);
-  const code = await invite(app, { url: input.url, label: input.label, userId });
-  return { ...code, userId };
+  return withinTx(app.db, async () => {
+    const userId = await serviceAccount(app, input.label);
+    // A fresh pairing replaces a revoked grant. Never reactivate old tokens or unrelated privileges.
+    if ((await findUser(app, userId))?.disabledAt) {
+      await run(app.db, "delete from api_tokens where user_id = ?", userId);
+      await run(app.db, "delete from peer_grants where user_id = ?", userId);
+      await run(app.db, "update users set disabled_at = null where id = ? and kind = 'service'", userId);
+    }
+    await setShares(app, userId, input.shares);
+    const code = await invite(app, { url: input.url, label: input.label, userId });
+    return { ...code, userId };
+  });
 }
 
 export async function listShareAccounts(app: App) {
@@ -112,7 +129,7 @@ async function grant(app: App, userId: string, space: string, mode?: ShareMode) 
   return g;
 }
 
-export type FedHit = { type: "source" | "page" | "memory"; id: string; space: string; title: string; snippet: string; sourceId?: string; lineStart?: number; lineEnd?: number; originKey?: string | null; kind?: string };
+export type FedHit = { type: "source" | "page" | "memory"; id: string; space: string; title: string; snippet: string; sourceId?: string; lineStart?: number; lineEnd?: number; originKey?: string | null; kind?: string; live?: true };
 
 /** Search within what is shared with the caller. */
 export async function fedSearch(app: App, userId: string, input: { query: string; spaces?: string[]; limit?: number }): Promise<FedHit[]> {
@@ -149,7 +166,9 @@ export async function fedSearch(app: App, userId: string, input: { query: string
       out.push({ type: "source", id: h.sourceId!, space: h.spaceId, title: h.title, snippet: h.snippet, sourceId: h.sourceId, lineStart: h.lineStart, lineEnd: h.lineEnd, originKey: origin, kind: h.sourceKind });
     }
   }
-  return out.slice(0, input.limit ?? 10);
+  const live = new Set(shares.filter(s => s.mode === "cite").map(s => s.space));
+  return out.slice(0, input.limit ?? 10).map(h => live.has(h.space)
+    ? { ...h, live: true as const, snippet: h.snippet.slice(0, 300), originKey: undefined } : h);
 }
 
 /** One shared source, whole (up to a size). */
@@ -157,9 +176,51 @@ export async function fedSource(app: App, userId: string, id: string) {
   const s = await one<{ id: string; space_id: string; kind: string; uri: string; title: string; origin_key: string | null; updated_at: string; deleted_at: string | null }>(app.db, "select id, space_id, kind, uri, title, origin_key, updated_at, deleted_at from sources where id = ?", id);
   if (!s || s.deleted_at) throw new HttpError(404, "材料不存在");
   const g = await grant(app, userId, s.space_id);
+  if (g.mode === "cite") throw new HttpError(403, "这个空间只允许检索和在线引用，不能取回副本");
   if (!allowsSource(g.kinds, s.kind) || await keptHere(app, s.id)) throw new HttpError(403, "这类材料没有共享");
   const text = await sourceText(app, s.id);
   return { id: s.id, space: s.space_id, kind: s.kind, uri: s.uri, title: s.title, originKey: s.origin_key, updatedAt: s.updated_at, text: text.slice(0, MAX_TEXT), truncated: text.length > MAX_TEXT };
+}
+
+/** A live read is addressed to one space and object. Never use the mirror/export route for this grant. */
+export async function fedCitation(app: App, userId: string, input: RemoteTarget & RemoteWindow) {
+  const { space, type, id } = input;
+  const g = await grant(app, userId, space);
+  const denied = () => new HttpError(403, "未授权在线引用这份内容");
+  const gone = () => new HttpError(410, "内容已删除或撤回");
+  if (g.mode !== "cite" || (await privatelyHeld(app, type, [id])).size) throw denied();
+  let text: string, title: string, updatedAt: string;
+  if (type === "source") {
+    const s = await one<{ space_id: string; kind: string; title: string; uri: string; updated_at: string; deleted_at: string | null }>(app.db,
+      "select space_id,kind,title,uri,updated_at,deleted_at from sources where id=?", id);
+    if (!s || s.space_id !== space || !allowsSource(g.kinds, s.kind) || await keptHere(app, id)) throw denied();
+    if (s.deleted_at) throw gone();
+    requireOpenClass("sources", s, "在线引用材料");
+    text = await sourceText(app, id);
+    title = s.title;
+    updatedAt = s.updated_at;
+  } else if (type === "page") {
+    if (!g.kinds.includes("wiki") || !contextActive("pages") || !id.startsWith(space + "/")) throw denied();
+    const page = await readPage(app, space, id.slice(space.length + 1)).catch(() => { throw gone(); });
+    if (page.spaceId !== space || page.meta.visibility === "private" || (await privatelyHeld(app, "page", [page.id])).size) throw denied();
+    requireOpenClass("pages", { slug: page.slug, kind: page.meta.kind ?? "page" }, "在线引用 Wiki");
+    text = page.body;
+    title = page.meta.title;
+    updatedAt = page.updatedAt;
+  } else {
+    if (!g.kinds.includes("memory") || !contextActive("memory")) throw denied();
+    const memory = await getMemory(app, id);
+    if (memory.spaceId !== space) throw denied();
+    if (memory.status !== "active") throw gone();
+    text = memory.content;
+    title = memory.subject || "记忆";
+    updatedAt = memory.updatedAt;
+  }
+  const lines = text.split("\n");
+  const lineStart = input.from ?? 1;
+  const lineEnd = Math.min(lines.length, input.to ?? lineStart + 99, lineStart + 199);
+  if (!input.check && lineEnd < lineStart) throw new HttpError(416, "引用行已超出原文范围");
+  return { title, updatedAt, lines: lines.length, lineStart, lineEnd, text: input.check ? "" : lines.slice(lineStart - 1, lineEnd).join("\n") };
 }
 
 export type Change = { seq: number; entity: "source" | "page" | "memory"; op: "upsert" | "delete"; id: string; data?: Record<string, unknown> };
@@ -212,7 +273,7 @@ export async function fedChanges(app: App, userId: string, space: string, since:
 
 export type Subscription = { id: string; peer: string; remoteSpace: string; remoteName: string; localSpace: string; mode: ShareMode; lastSeq: number; syncedAt: string | null; error: string | null };
 type SubRow = { id: string; peer: string; remote_space: string; remote_name: string; local_space: string; mode: string; last_seq: number; synced_at: string | null; error: string | null };
-const toSub = (r: SubRow): Subscription => ({ id: r.id, peer: r.peer, remoteSpace: r.remote_space, remoteName: r.remote_name, localSpace: r.local_space, mode: r.mode === "sync" ? "sync" : "query", lastSeq: r.last_seq, syncedAt: r.synced_at, error: r.error });
+const toSub = (r: SubRow): Subscription => ({ id: r.id, peer: r.peer, remoteSpace: r.remote_space, remoteName: r.remote_name, localSpace: r.local_space, mode: shareMode(r.mode), lastSeq: r.last_seq, syncedAt: r.synced_at, error: r.error });
 export const listSubscriptions = async (app: App) => (await all<SubRow>(app.db, "select * from peer_subscriptions order by created_at")).map(toSub);
 
 type Mirror = { peer: string; remoteSpace: string };
@@ -235,11 +296,13 @@ export async function subscribe(app: App, input: { peer: string; remoteSpace: st
   const info = await peerJson<{ node: string; shares: Share[] }>(app, input.peer, "/api/fed/info", undefined, 15_000);
   const share = info.shares.find((s) => s.space === input.remoteSpace);
   if (!share) throw new HttpError(404, `${input.peer} 没有向这里共享空间 ${input.remoteSpace}`);
-  const mode = input.mode ?? share.mode;
-  if (mode === "sync" && share.mode !== "sync") throw new HttpError(403, `${input.peer} 只允许检索 ${input.remoteSpace}，不能同步`);
+  // Older clients request query when the sync checkbox is off. The producer's restriction wins.
+  if (input.mode === "cite" && share.mode !== "cite") throw new HttpError(403, "对方没有开放检索和在线引用");
+  if (input.mode === "sync" && share.mode !== "sync") throw new HttpError(403, `${input.peer} 的空间 ${input.remoteSpace} 不能同步`);
+  const mode = share.mode === "cite" ? "cite" : input.mode ?? share.mode;
   const previous = await one<SubRow>(app.db, "select * from peer_subscriptions where peer = ? and remote_space = ?", input.peer, input.remoteSpace);
   const localSpace = input.localSpace ?? previous?.local_space ?? slugify(`${input.peer}-${input.remoteSpace}`);
-  const sp = await findSpace(app, localSpace) ?? await createSpace(app, { id: localSpace, name: `${share.name}（${input.peer}）`, kind: "topic", description: `镜像 ${input.peer} 的空间 ${share.name}，只读。` });
+  const sp = await findSpace(app, localSpace) ?? await createSpace(app, { id: localSpace, name: `${share.name}（${input.peer}）`, kind: "topic", description: mode === "cite" ? `在线引用 ${input.peer} 的「${share.name}」，打开时核对权限。` : `镜像 ${input.peer} 的空间 ${share.name}，只读。` });
   const mirror = sp.settings.mirror as Mirror | undefined;
   if (mirror && (mirror.peer !== input.peer || mirror.remoteSpace !== input.remoteSpace))
     throw new HttpError(409, `空间 ${localSpace} 已经是其他空间的镜像，换一个空间名`);
@@ -251,7 +314,7 @@ export async function subscribe(app: App, input: { peer: string; remoteSpace: st
       await releaseMirror(app, previous);
       await run(app.db, "update peer_subscriptions set last_seq = 0, synced_at = null, error = null where id = ?", previous.id);
     }
-    await updateSpace(app, localSpace, { settings: { ...sp.settings, mirror: { peer: input.peer, remoteSpace: input.remoteSpace }, autoOrganize: false } });
+    await updateSpace(app, localSpace, { settings: { ...sp.settings, mirror: { peer: input.peer, remoteSpace: input.remoteSpace, ...(mode === "cite" && { live: true }) }, autoOrganize: false } });
     await run(
       app.db,
       `insert into peer_subscriptions(id,peer,remote_space,remote_name,local_space,mode,created_at) values(?,?,?,?,?,?,?)
@@ -271,12 +334,13 @@ export async function unsubscribe(app: App, id: string) {
   });
 }
 
-export type PeerHit = FedHit & { peer: string };
+export type PeerHit = FedHit & { peer: string; reference?: string; localSpace: string };
 
 /** Search the spaces subscribed to on other servers, live; a server that does not answer in time is left out. */
-export async function peerSearch(app: App, query: string, opts: { peer?: string; limit?: number; timeoutMs?: number } = {}) {
+export async function peerSearch(app: App, query: string, opts: { peer?: string; limit?: number; timeoutMs?: number; subscriptions?: Subscription[] } = {}) {
   const byPeer = new Map<string, string[]>();
-  for (const s of await listSubscriptions(app)) {
+  const subscriptions = opts.subscriptions ?? await listSubscriptions(app);
+  for (const s of subscriptions) {
     if (opts.peer && s.peer !== opts.peer) continue;
     const spaces = byPeer.get(s.peer) ?? [];
     spaces.push(s.remoteSpace);
@@ -295,7 +359,14 @@ export async function peerSearch(app: App, query: string, opts: { peer?: string;
           if (remaining <= 0) { missed.push(peer); break; }
           const batch = spaces.slice(i, i + FED_SEARCH_SPACES);
           const found = await peerJson<FedHit[]>(app, peer, "/api/fed/search", { query, spaces: batch, limit: limit - hits.length }, remaining);
-          hits.push(...found.map(h => ({ ...h, peer })));
+          for (const h of found) {
+            const sub = subscriptions.find(s => s.peer === peer && s.remoteSpace === h.space);
+            if (!sub || !batch.includes(h.space) || (sub.mode === "cite") !== !!h.live) continue;
+            const cite = h.live && citationKey(peer, h);
+            if (cite && !await aliasOf(app, peer, "cite", cite.address))
+              await dbTurn(() => setAlias(app, peer, "cite", cite.address, cite.ref));
+            hits.push({ ...h, peer, localSpace: sub.localSpace, reference: cite?.ref });
+          }
         }
       } catch {
         missed.push(peer);
@@ -333,6 +404,7 @@ export async function peerRead(app: App, peer: string, remoteId: string) {
   const d = await peerJson<{ id: string; space: string; kind: string; uri: string; title: string; originKey: string | null; text: string; truncated: boolean }>(app, peer, `/api/fed/source/${encodeURIComponent(remoteId)}`, undefined, 30_000);
   const sub = (await listSubscriptions(app)).find((s) => s.peer === peer && s.remoteSpace === d.space);
   if (!sub) throw new HttpError(404, `没有订阅 ${peer} 的空间 ${d.space}`);
+  if (sub.mode === "cite") throw new HttpError(403, "这个空间只允许在线引用，不能取回副本");
   const id = await storeMirrorSource(app, peer, sub.localSpace, remoteId, d);
   return { id, title: d.title, space: sub.localSpace, lines: d.text.split("\n").length, truncated: d.truncated, existed: known === id };
 }

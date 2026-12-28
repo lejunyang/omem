@@ -182,15 +182,15 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
     });
   peer
     .command("share <label>")
-    .description("给另一台 omem 服务（别人的）一个配对码：只能检索或同步这里指定的空间，用它自己的服务账号")
-    .requiredOption("--space <specs...>", "空间:模式[:内容]，如 project-a:query  handbook:sync:wiki,memory,doc（模式 query 或 sync；内容 wiki、memory、doc、chat、web、note、code、source）")
+    .description("给另一台 omem 服务（别人的）一个配对码：按空间授权检索、在线引用或同步，用它自己的服务账号")
+    .requiredOption("--space <specs...>", "空间:模式[:内容]，如 project-a:query  handbook:sync:wiki,memory,doc（模式 query、cite（检索+引用，不保存原文）或 sync；内容 wiki、memory、doc、chat、web、note、code、source）")
     .option("--url <url>", "对方访问本机 omem 的地址")
     .action(async (label: string, o) => {
       const { shareInvite } = await import("../federation.ts");
       const shares = (o.space as string[]).map((spec) => {
         const [space, mode = "query", kinds] = spec.split(":");
-        if (mode !== "query" && mode !== "sync") throw new Error(`模式只能是 query 或 sync：${spec}`);
-        return { space, mode: mode as "query" | "sync", kinds: kinds ? kinds.split(",") : undefined };
+        if (mode !== "query" && mode !== "cite" && mode !== "sync") throw new Error(`模式只能是 query、cite 或 sync：${spec}`);
+        return { space, mode: mode as "query" | "cite" | "sync", kinds: kinds ? kinds.split(",") : undefined };
       });
       const r = await shareInvite(await open(), { label, shares, url: o.url });
       console.log(`服务账号：${r.userId}\n在对方的 omem 上运行：\n\n  omem peer add ${r.code}\n  omem peer subscribe <本机名> <空间> [--sync]\n\n撤销：设置 → 设备 → 对外共享`);
@@ -206,7 +206,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
       const app = await open();
       const s = await subscribe(app, { peer: peerId, remoteSpace: space, localSpace: o.local, mode: o.sync ? "sync" : "query" });
       if (s.mode === "sync") await ensureSyncSchedule(app);
-      console.log(`已关注 ${peerId} 的 ${s.remoteName}（${s.mode === "sync" ? "同步" : "只检索"}），本机空间 ${s.localSpace}${s.mode === "sync" ? "；omem peer sync 立即同步一次" : ""}`);
+      console.log(`已关注 ${peerId} 的 ${s.remoteName}（${s.mode === "sync" ? "同步" : s.mode === "cite" ? "检索+引用" : "只检索"}），本机空间 ${s.localSpace}${s.mode === "sync" ? "；omem peer sync 立即同步一次" : ""}`);
     });
   peer
     .command("subscriptions")

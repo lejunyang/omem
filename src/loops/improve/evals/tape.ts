@@ -1,3 +1,4 @@
+import { withoutLiveEvidence } from "../../../kernel/peers/live-output.ts";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -108,7 +109,7 @@ export function recordTool(app: App, runId: string, name: string, args: unknown,
   const live = LIVE_TOOLS.has(name);
   append(app, runId, {
     at: now(), t: "tool", name, args: args ?? {},
-    ...head(String(result.text ?? ""), live || write ? HEAD_KEEP : ENTRY_MAX),
+    ...head(withoutLiveEvidence(String(result.text ?? "")), live || write ? HEAD_KEEP : ENTRY_MAX),
     ...(result.isError ? { isError: true } : {}),
     ms,
     ...(live ? { live: true as const } : {}),
@@ -119,7 +120,7 @@ export function recordTool(app: App, runId: string, name: string, args: unknown,
 /** A command that went through the command gate, as its wrapper reports it when it ends. */
 export function recordCommand(app: App, runId: string, c: { command: string; args: string[]; code: number; stdout: string; stderr: string; files?: TapeFile[]; cut?: boolean; ms?: number }) {
   // Inspect before truncating. A secret-bearing call has no usable recording, including its files.
-  const containsJwt = (s: string) => s !== redactRecordedJwts(s);
+  const containsJwt = (s: string) => s !== redactRecordedJwts(s) || s !== withoutLiveEvidence(s);
   if ([...c.args, c.stdout, c.stderr].some(containsJwt) || c.files?.some(f => containsJwt(f.path) || containsJwt(f.encoding === "utf8" ? f.data : Buffer.from(f.data, "base64").toString("latin1")))) {
     append(app, runId, { at: now(), t: "command", name: basename(c.command), args: c.args.map(redactRecordedJwts),
       text: "", code: c.code, partial: true, cut: 1 });

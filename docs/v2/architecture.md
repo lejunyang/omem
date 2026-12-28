@@ -414,7 +414,7 @@ ACP 优先从会话的 config options 读取模型和思考强度，旧接口用
 | --- | --- | --- |
 | 在另一台电脑用同一个服务 | `omem login` 后用 `omem tool` 或 `omem mcp`。可用 `--url` 指定地址或 `--remote` 选已保存的服务 | 按登录账号和空间授权，成员需要 `tools.external`。见[远程客户端](app/remote-clients.md) |
 | 让自己的两台服务互相调用 | 用配对码保存对方地址和令牌。完整版支持 `omem peer call` 和 `--peer` | 配对令牌代表对方服务的主人。经中间节点转发时，节点换用自己保存的令牌，并用 `x-omem-hops` 限制转发层数 |
-| 查别人开放的资料 | 对方授权指定空间，本机用服务账号查询或订阅镜像 | 共享按授权范围只读。变更从对方同步到本机，见 `src/kernel/peers/federation.ts` |
+| 查别人开放的资料 | 对方按空间授权，本机用服务账号在线引用、取回单份材料或订阅镜像 | 在线引用只保存地址，每次打开向对方核对权限。同步订阅按变更更新镜像，见 `src/kernel/peers/federation.ts` |
 
 远程命令登记在 `src/kernel/peers/peer-exec.ts` 的 `peerCommands`。模块也可以登记命令。每条命令校验参数，调用方不能传入任意 shell 脚本。
 

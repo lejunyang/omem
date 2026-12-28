@@ -1,3 +1,4 @@
+import { withoutLiveEvidence } from "../../peers/live-output.ts";
 import { dbTurn } from "../../../core/db.ts";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
@@ -127,7 +128,7 @@ export function toolOutput(content: unknown, raw: unknown): string {
     const r = raw as { stdout?: unknown; output?: unknown; formatted_output?: unknown };
     text = typeof raw === "string" ? raw : String(r.formatted_output ?? r.output ?? r.stdout ?? "") || JSON.stringify(raw);
   }
-  text = text.trim();
+  text = withoutLiveEvidence(text.trim());
   return text.length > OUTPUT_KEEP ? `…${text.slice(-OUTPUT_KEEP)}` : text;
 }
 

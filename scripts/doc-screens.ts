@@ -3211,6 +3211,22 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "wiki-shelved", path: "/wiki/shop/refund/old-flow", prepare: async (p) => { await p.getByRole("button", { name: /收起的 \d+ 页/ }).click(); await p.waitForTimeout(500); } },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },
   { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
+  { name: "wiki-peer-citation", path: "/wiki/shop/refund/amount", before: async p => {
+    const id = "fed_0123456789abcdef01234567";
+    await p.route("**/api/wiki/shop/page/refund/amount*", async route => {
+      const data = await (await route.fetch()).json();
+      data.body = data.body.replace(/\[需求第 8–9 行\]\(src:[^)]+\)/, `[结算组的分摊规则](src:${id}#L3-L4)`);
+      await route.fulfill({ json: data });
+    });
+    await p.route("**/api/peer-citations/*", route => route.fulfill({ json: {
+      id, peer: "billing", title: "订单优惠分摊规则", updatedAt: "2026-11-20T02:00:00Z", lineStart: 1, lineEnd: 6, lines: 6,
+      text: "订单优惠分摊规则\n\n订单级优惠按各行实付金额的比例分摊。\n最后一行承担尾差，保证分摊之和等于优惠总额。\n\n金额以分为单位计算。",
+    } }));
+  }, prepare: async p => {
+    await p.getByText("结算组的分摊规则").first().click();
+    await p.getByText("在线引用", { exact: true }).waitFor();
+    await p.waitForTimeout(400);
+  } },
   { name: "wiki-citations", path: "/wiki/shop/refund/amount", prepare: async (p) => { await p.getByText("refund.js 第 10–21 行").first().click(); await p.waitForTimeout(1000); } },
   { name: "citations-table", path: "/wiki/shop/refund/confirmation", prepare: async (p) => {
     await p.getByText("第 7—29 项确认表").click();
@@ -3446,6 +3462,32 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     const card = p.locator("#set-node-mode");
     await card.getByRole("radio", { name: "纯中继" }).waitFor();
     await card.evaluate(el => el.scrollIntoView({ block: "start" }));
+  } },
+  { name: "settings-peer-space", path: "/settings?tab=spaces&space=billing-rules", before: async p => {
+    await deviceSettings(p);
+    const subscription = { id: "billing-rules", name: "订单结算规则（billing）", kind: "topic", description: "在线引用 billing 的「订单结算规则」，打开时核对权限。", rootPath: null,
+      settings: { mirror: { peer: "billing", remoteSpace: "rules", live: true } }, sources: 0, pages: 0,
+      related: [{ space: "shop", name: "示例商城", kind: "repo", note: "计算退款金额时查结算组的分摊规则", origin: "owner" }] };
+    await p.route("**/api/spaces", async route => route.fulfill({ json: [subscription, ...(await (await route.fetch()).json())] }));
+    await p.route("**/api/spaces/billing-rules", route => route.fulfill({ json: { ...subscription, guide: "", content: [] } }));
+    await p.route("**/api/spaces/billing-rules/repo-suggestions", route => route.fulfill({ json: [] }));
+  }, prepare: async p => {
+    await p.getByText("成员可在线检索和引用", { exact: false }).waitFor();
+  } },
+  { name: "settings-peer-share", path: "/settings?card=peer-share", before: async p => {
+    await deviceSettings(p);
+    await p.route("**/api/desktop", route => route.fulfill({ json: { installed: false } }));
+    await p.route("**/api/device", route => route.fulfill({ json: { installed: false } }));
+    await p.route("**/api/peer/subscriptions", route => route.fulfill({ json: [
+      { id: "demo", peer: "billing", remoteSpace: "rules", remoteName: "订单结算规则", localSpace: "billing-rules", mode: "cite" },
+    ] }));
+  }, prepare: async p => {
+    await p.getByPlaceholder("对方的名字（如：项目 A 的服务器）").fill("项目 B");
+    await p.getByRole("combobox", { name: "共享的空间", exact: true }).click();
+    await p.getByRole("option", { name: "示例商城", exact: true }).click();
+    await p.getByRole("radio", { name: "检索＋引用" }).click();
+    await p.locator("#set-peer-share").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(400);
   } },
   { name: "settings-devices-work", path: "/settings?card=accept-work", before: deviceSettings, prepare: async (p) => {
     const card = p.locator("#set-accept-work");

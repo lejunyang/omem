@@ -1,3 +1,4 @@
+import { withoutLiveEvidence } from "../../peers/live-output.ts";
 import { telemetryRunEvent } from "../../modules/plugins/telemetry/telemetry-runs.ts";
 import { redactRecordedJwts } from "../../../adapters/remote/recording/redact.ts";
 import { noteRunEvent } from "../run/run-trouble.ts";
@@ -102,6 +103,8 @@ export async function addRunEvent(app: App, runId: string, type: string, data: u
     data = total;
   }
   if (type === "status" || type.startsWith("tool")) {
+    if (data && typeof data === "object" && "output" in data && typeof data.output === "string")
+      data = { ...data, output: withoutLiveEvidence(data.output) };
     const raw = JSON.stringify(data);
     if (raw?.includes("eyJ")) {
       const safe = redactRecordedJwts(raw);

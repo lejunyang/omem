@@ -13,12 +13,13 @@ import { confirmDialog } from "../../../lib/dialog";
  * shares (a service account per server, its spaces and what of them), and the other servers' spaces
  * this one follows — searched live, or mirrored here read-only on a schedule.
  */
-type Share = { space: string; name: string; mode: "query" | "sync"; kinds: string[] };
+type Mode = "query" | "cite" | "sync";
+type Share = { space: string; name: string; mode: Mode; kinds: string[] };
 type Grant = { kind: "agent" | "ai" | "card"; name: string; daily: number | null };
 type Account = { id: string; name: string; createdAt: string; disabled: boolean; lastUsedAt: string | null; shares: Share[]; grants?: Grant[] };
 /** What a paired node says about itself (src/kernel/peers/mesh.ts): its assistants, the Agents it lets this one ask, the spaces it shares. */
 type Card = { peer: string; at: string; error?: string; card: { assistants?: { name: string; owner: string; description: string }[]; agents?: { name: string; description: string; daily: number | null }[]; spaces?: { id: string; name: string; description: string; mode: string }[]; ai?: { id: string }[] } | null };
-type Sub = { id: string; peer: string; remoteSpace: string; remoteName: string; localSpace: string; mode: "query" | "sync"; lastSeq: number; syncedAt: string | null; error: string | null };
+type Sub = { id: string; peer: string; remoteSpace: string; remoteName: string; localSpace: string; mode: Mode; lastSeq: number; syncedAt: string | null; error: string | null };
 
 const KINDS = [
   { value: "wiki", label: "Wiki" },
@@ -31,16 +32,20 @@ const KINDS = [
 ];
 const MODES = [
   { value: "query", label: "只检索" },
+  { value: "cite", label: "检索＋引用" },
   { value: "sync", label: "可同步" },
 ];
+const modeLabel = (mode: Mode) => MODES.find(m => m.value === mode)?.label;
+const editing = ref<Account | null>(null);
+const shareForm = ref<HTMLElement>();
 const accounts = ref<Account[]>([]);
 const subs = ref<Sub[]>([]);
 const peers = ref<{ id: string }[]>([]);
-const form = ref({ label: "", url: "", shares: [] as { space: string; mode: "query" | "sync"; kinds: string[] }[] });
+const form = ref({ label: "", url: "", shares: [] as { space: string; mode: Mode; kinds: string[] }[] });
 const code = ref("");
 const subForm = ref({ peer: "", space: "", sync: false });
 const offers = ref<Share[] | null>(null);
-const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "personal" && !(s.settings as { mirror?: unknown })?.mirror).map((s) => ({ value: s.id, label: s.name })));
+const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "personal" && s.kind !== "worktree" && !s.settings?.local && !s.settings?.mirror).map((s) => ({ value: s.id, label: s.name })));
 const fail = (e: unknown) => toast((e as Error).message, "error");
 // Writes into mirror spaces waiting for their home (src/kernel/peers/mesh-write.ts).
 type Outgoing = { id: string; peer: string; space: string; tool: string; summary: string; createdAt: string; tries: number; status: "waiting" | "rejected"; error: string | null };
@@ -108,10 +113,23 @@ async function load() {
   void get<{ agents?: { id: string; name?: string; transport: string; installed?: boolean; peer?: unknown }[] }>("/api/settings").then((s) => (lendable.value = (s.agents ?? []).filter((x) => x.transport === "acp" && x.installed && !x.peer).map((x) => ({ value: x.id, label: x.name ?? x.id })))).catch(() => {});
   void get<{ name: string; description?: string }[]>("/api/agents").then((list) => (agentNames.value = [agentNames.value[0], ...list.map((x) => ({ value: x.name, label: x.name, hint: x.description }))])).catch(() => {});
 }
+function editAccount(a: Account | null) {
+  code.value = "";
+  editing.value = a;
+  form.value = { label: a?.name ?? "", url: "", shares: (a?.shares ?? []).map(s => ({ space: s.space, mode: s.mode, kinds: [...s.kinds] })) };
+  shareForm.value?.scrollIntoView({ block: "center" });
+}
 async function makeShare() {
   if (!form.value.label.trim() || !form.value.shares.length) return toast("填对方的名字，至少选一个空间", "error");
+  if (form.value.shares.some(s => !s.kinds.length)) return toast("每个空间至少选一种内容", "error");
+  if (editing.value && !editing.value.disabled) {
+    if (await saveShares(editing.value, form.value.shares)) editAccount(null);
+    return;
+  }
+  if (!editing.value && accounts.value.some(a => a.name === form.value.label.trim())) return toast("已有同名共享，请在对应的共享里修改或恢复", "error");
   try {
     const r = await post<{ code: string }>("/api/peer/shares", { label: form.value.label.trim(), url: form.value.url.trim() || undefined, shares: form.value.shares });
+    editing.value = null;
     code.value = r.code;
     form.value = { label: "", url: "", shares: [] };
     await load();
@@ -119,18 +137,22 @@ async function makeShare() {
     fail(e);
   }
 }
-async function saveShares(a: Account, shares: Share[]) {
+async function saveShares(a: Account, shares: Pick<Share, "space" | "mode" | "kinds">[]) {
   try {
     await put(`/api/peer/shares/${a.id}`, { shares: shares.map((s) => ({ space: s.space, mode: s.mode, kinds: s.kinds })) });
     await load();
+    return true;
   } catch (e) {
     fail(e);
+    return false;
   }
 }
 async function revoke(a: Account) {
-  if (!(await confirmDialog(`不再和 ${a.name} 共享？`, { message: "它的令牌立刻失效，检索和同步都停下。它已经同步过去的内容留在它那里。", okText: "停止共享", danger: true }))) return;
+  if (!(await confirmDialog(`不再和 ${a.name} 共享？`, { message: "令牌立刻失效，在线引用无法再打开。对方已取回的副本仍保留。恢复共享时需重新配对。", okText: "停止共享", danger: true }))) return;
   try {
     await del(`/api/peer/shares/${a.id}`);
+    if (editing.value?.id === a.id) editAccount(null);
+    code.value = "";
     await load();
   } catch (e) {
     fail(e);
@@ -149,7 +171,7 @@ async function pickPeer(peer: string) {
 }
 async function subscribe() {
   try {
-    await post("/api/peer/subscriptions", { peer: subForm.value.peer, remoteSpace: subForm.value.space, mode: subForm.value.sync ? "sync" : "query" });
+    await post("/api/peer/subscriptions", { peer: subForm.value.peer, remoteSpace: subForm.value.space, mode: chosen.value?.mode === "cite" ? "cite" : subForm.value.sync ? "sync" : "query" });
     subForm.value = { peer: "", space: "", sync: false };
     offers.value = null;
     await load();
@@ -168,7 +190,7 @@ async function syncNow(s: Sub) {
   }
 }
 async function unsubscribe(s: Sub) {
-  if (!(await confirmDialog(`不再关注 ${s.peer} 的 ${s.remoteName}？`, { message: "已经同步到本机的内容留着（不再更新）。", okText: "取消关注", danger: true }))) return;
+  if (!(await confirmDialog(`不再关注 ${s.peer} 的 ${s.remoteName}？`, { message: s.mode === "cite" ? "在线引用将无法打开。重新关注同一空间后可以恢复。" : "已经同步到本机的内容留着（不再更新）。", okText: "取消关注", danger: true }))) return;
   try {
     await del(`/api/peer/subscriptions/${s.id}`);
     await load();
@@ -207,14 +229,14 @@ onMounted(() => load().catch(fail));
       </div>
     </template>
 
-    <h2 class="section-title">和别人的 omem 共享</h2>
+    <h2 id="set-peer-share" class="section-title">和别人的 omem 共享</h2>
     <HelpText>给别人的 omem 服务开放几个空间：对方只能检索、读这些空间里你选的内容，或者把它们同步过去。它用自己的服务账号，看不到别的空间和你的个人空间；随时可以停止。</HelpText>
 
-    <div class="card pad stack">
-      <div class="section-title">新的共享</div>
+    <div ref="shareForm" class="card pad stack">
+      <div class="section-title">{{ editing ? (editing.disabled ? "恢复共享" : "修改共享") : "新的共享" }}</div>
       <div class="row wrap">
-        <input v-model="form.label" class="input half" placeholder="对方的名字（如：项目 A 的服务器）" aria-label="对方的名字" />
-        <input v-model="form.url" class="input half" placeholder="对方访问本机的地址（可选）" aria-label="对方访问本机的地址" />
+        <input v-model="form.label" :disabled="!!editing" class="input half" placeholder="对方的名字（如：项目 A 的服务器）" aria-label="对方的名字" />
+        <input v-if="!editing || editing.disabled" v-model="form.url" class="input half" placeholder="对方访问本机的地址（可选）" aria-label="对方访问本机的地址" />
       </div>
       <UiSelect :model-value="''" size="sm" width="200px" placeholder="加一个空间…" aria-label="共享的空间" :options="spaceOptions.filter((o) => !form.shares.some((s) => s.space === o.value))" @change="(v) => form.shares.push({ space: v, mode: 'query', kinds: ['wiki', 'memory', 'doc'] })" />
       <div v-for="s in form.shares" :key="s.space" class="share-row stack">
@@ -224,9 +246,14 @@ onMounted(() => load().catch(fail));
           <span class="spacer" />
           <button class="btn ghost sm" @click="form.shares = form.shares.filter((x) => x.space !== s.space)">去掉</button>
         </div>
+        <span class="muted small">{{ s.mode === "cite" ? "对方用问答和 Wiki 在线引用，不保存原文副本。每次打开都核对权限，撤销后已有回答和 Wiki 正文仍保留。" : s.mode === "query" ? "引用时对方会保存整份材料的副本，最多 40 万字。停止共享不会收回副本。" : "对方可定时同步所选内容。停止共享不会收回已有副本。" }}</span>
         <div class="row wrap kinds"><UiCheckbox v-for="k in KINDS" :key="k.value" v-model="s.kinds" :value="k.value" size="sm">{{ k.label }}</UiCheckbox></div>
       </div>
-      <div class="row"><button class="btn sm primary" @click="makeShare">生成配对码</button></div>
+      <span v-if="editing" class="muted small">{{ editing.disabled ? "重新选择原空间和授权模式，生成新码交给对方重新配对，原有在线引用就能恢复。" : "改了共享模式，请对方重新关注这个空间。以前保存的副本不会被清除。" }}</span>
+      <div class="row">
+        <button class="btn sm primary" @click="makeShare">{{ editing && !editing.disabled ? "保存共享" : "生成配对码" }}</button>
+        <button v-if="editing" class="btn sm ghost" @click="editAccount(null)">取消</button>
+      </div>
       <div v-if="code" class="stack code-box">
         <div class="row"><span class="small grow">在对方的“设备”页粘贴，再关注这些空间</span><button class="btn ghost sm" @click="copy(code)">复制</button></div>
         <div class="mono small code">{{ code }}</div>
@@ -239,18 +266,19 @@ onMounted(() => load().catch(fail));
         <span class="muted small mono">{{ a.id }}</span>
         <span class="muted small">{{ a.disabled ? "已停止" : a.lastUsedAt ? `最近访问 ${fmtTime(a.lastUsedAt)}` : "还没访问过" }}</span>
         <span class="spacer" />
+        <button class="btn ghost sm" @click="editAccount(a)">{{ a.disabled ? "恢复共享" : "修改共享" }}</button>
         <button v-if="!a.disabled" class="btn ghost sm danger" @click="revoke(a)">停止共享</button>
       </div>
       <div v-for="s in a.shares" :key="s.space" class="row wrap small">
         <span>{{ s.name }}</span>
-        <span class="badge">{{ s.mode === "sync" ? "可同步" : "只检索" }}</span>
+        <span class="badge">{{ modeLabel(s.mode) }}</span>
         <span class="muted">{{ s.kinds.map(kindLabel).join("、") }}</span>
         <span class="spacer" />
         <button v-if="!a.disabled" class="btn ghost sm" @click="saveShares(a, a.shares.filter((x) => x.space !== s.space))">不共享这个空间</button>
       </div>
       <template v-if="!a.disabled">
         <div class="row wrap small grant">
-          <span title="对方的助手可以用 ask_agent 向这里的 Agent 提问：它在这台上运行、用这台的 AI，只读共享给对方的空间（空间里的全部内容，不按上面的内容类型过滤），回答里带引用">可以请教的 Agent</span>
+          <span title="对方的助手可以用 ask_agent 向这里的 Agent 提问：它在这台上运行、用这台的 AI，只读共享给对方的空间（检索＋引用的空间不参与，其他共享空间不按上面的内容类型过滤），回答里带引用">可以请教的 Agent</span>
           <UiSelect multiple :model-value="askable(a)" size="sm" width="240px" placeholder="不开放" aria-label="可以请教的 Agent" :options="agentNames" @change="(v) => saveGrants(a, { agents: v as string[] })" />
           <label v-if="askable(a).length" class="row muted">每个每天最多<input class="input sm num" type="number" inputmode="numeric" min="1" :value="askDaily(a) ?? ''" placeholder="不限" aria-label="每个 Agent 每天最多被请教几次" @change="saveGrants(a, { daily: Number(($event.target as HTMLInputElement).value) > 0 ? Math.round(Number(($event.target as HTMLInputElement).value)) : null })" />次</label>
         </div>
@@ -278,11 +306,11 @@ onMounted(() => load().catch(fail));
     </template>
 
     <h2 class="section-title">关注别人共享的空间</h2>
-    <HelpText>先把对方给的配对码加到上面的设备里。关注后，检索和助手能查到这些空间（助手引用时先把材料取到本机）；“同步”的空间每半小时同步到本机一个只读空间。</HelpText>
+    <HelpText>先添加设备，再关注对方共享的空间。“检索＋引用”只保存引用地址。给成员开放这个空间，并在项目的“相关空间”里添加它，问答和 Wiki 写作就会在线检索。</HelpText>
     <div class="card pad stack">
       <div class="row wrap">
         <UiSelect :model-value="subForm.peer" size="sm" width="180px" placeholder="选设备…" aria-label="设备" :options="peers.map((p) => ({ value: p.id, label: p.id }))" @change="pickPeer" />
-        <UiSelect v-if="offers?.length" v-model="subForm.space" size="sm" width="200px" placeholder="选它共享的空间…" aria-label="对方的空间" :options="offers.map((o) => ({ value: o.space, label: o.name, hint: o.mode === 'sync' ? '可同步' : '只检索' }))" />
+        <UiSelect v-if="offers?.length" v-model="subForm.space" size="sm" width="200px" placeholder="选它共享的空间…" aria-label="对方的空间" :options="offers.map((o) => ({ value: o.space, label: o.name, hint: modeLabel(o.mode) }))" />
         <span v-else-if="offers" class="muted small">它没有向这里共享空间</span>
         <UiCheckbox v-if="chosen?.mode === 'sync'" v-model="subForm.sync" size="sm">同步到本机</UiCheckbox>
         <button class="btn sm primary" :disabled="!subForm.space" @click="subscribe">关注</button>
@@ -291,7 +319,7 @@ onMounted(() => load().catch(fail));
     <div v-for="s in subs" :key="s.id" class="card pad row wrap">
       <div class="stack tight">
         <strong>{{ s.remoteName }} <span class="muted small">· {{ s.peer }}</span></strong>
-        <span class="muted small">{{ s.mode === "sync" ? `同步到 ${s.localSpace}` : "只检索" }}{{ s.syncedAt ? ` · 同步于 ${fmtTime(s.syncedAt)}` : "" }}</span>
+        <span class="muted small">{{ s.mode === "sync" ? `同步到 ${s.localSpace}` : s.mode === "cite" ? `检索＋引用 · ${s.localSpace}` : "只检索" }}{{ s.syncedAt ? ` · 同步于 ${fmtTime(s.syncedAt)}` : "" }}</span>
         <span v-if="s.error" class="small warn-text">{{ s.error }}</span>
       </div>
       <span class="spacer" />

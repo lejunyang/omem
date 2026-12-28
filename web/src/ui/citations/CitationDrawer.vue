@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { authUrl, get, type Memory } from "../../api";
 import { fmtTime, memoryKindLabel, openCitation, state, statusLabel, toast, type CitationTarget } from "../../store";
 import ChatView from "../../modules/sources/components/ChatView.vue";
@@ -17,6 +17,16 @@ import { refWords } from "../../lib/refs";
 import { proposalQuery } from "../../modules/improve/lib/proposals";
 
 const router = useRouter();
+const route = useRoute();
+const LIVE_ID = /^fed_[a-f0-9]{24}$/;
+type Online = { id: string; peer: string; title: string; lines: number; text: string; lineStart: number; lineEnd: number; updatedAt: string };
+const online = ref<Online | null>(null);
+// Channel links come back to this service for login and a fresh read. No public share or cached text.
+watch([() => route.query.citation, () => state.me?.id], ([id, user]) => {
+  if (!user || typeof id !== "string" || !LIVE_ID.test(id)) return;
+  const from = Number(route.query.from) || undefined, to = Number(route.query.to) || from;
+  openCitation({ kind: "source", id, from, to }, true);
+}, { immediate: true });
 const top = computed<CitationTarget | undefined>(() => state.trail[state.trail.length - 1]);
 const loading = ref(false);
 const expanding = ref(false);
@@ -91,9 +101,10 @@ function beginRead() {
   const seq = ++request, target = top.value;
   return () => seq === request && target === top.value;
 }
-async function load() {
+async function load(start?: number) {
   const t = top.value, current = beginRead();
   error.value = "";
+  online.value = null;
   source.value = memory.value = message.value = page.value = file.value = cite.value = entry.value = null;
   expanding.value = raw.value = purged.value = false;
   citeShown.value = "cited";
@@ -104,6 +115,10 @@ async function load() {
     if (current()) target.value = result;
   }
   try {
+    if (t.kind === "source" && t.id && LIVE_ID.test(t.id)) {
+      const from = start ?? Math.max(1, (t.from ?? 1) - 25);
+      return await readInto(online, `/api/peer-citations/${t.id}?from=${from}&to=${from + 99}`);
+    }
     if (t.kind === "source" && t.id && ENTRY_ID.test(t.id)) {
       const r = await readEntry(t.id, t.from ? Math.max(1, t.from - 30) : 1, t.to ? t.to + 30 : 200).catch((e: { status?: number }) => (e.status === 404 ? null : Promise.reject(e)));
       if (!current()) return;
@@ -139,7 +154,7 @@ async function load() {
     if (current()) loading.value = false;
   }
 }
-watch(top, load, { immediate: true });
+watch(top, () => load(), { immediate: true });
 watch(
   () => state.trail.length > 0,
   (open) => {
@@ -206,6 +221,8 @@ const withHolder = (t: CitationTarget, holder: string): CitationTarget => (t.kin
 const title = computed(() => {
   const t = top.value;
   if (!t) return "";
+  if (online.value) return online.value.title;
+  if (t.kind === "source" && t.id && LIVE_ID.test(t.id)) return "在线引用";
   if (t.kind === "source") return entry.value ? entry.value.entry.title ?? "分享的材料" : source.value?.source?.uri ?? t.uri ?? t.label ?? "材料";
   if (t.kind === "memory") return "记忆";
   if (t.kind === "message") return "对话消息";
@@ -246,7 +263,23 @@ const title = computed(() => {
         </template>
 
         <Skeleton v-if="loading" variant="lines" :rows="8" />
-        <div v-else-if="error" class="err"><Icon name="alert" /> {{ error }}</div>
+        <div v-else-if="error" class="err">
+          <Icon name="alert" /> {{ error }}
+          <button v-if="top.kind === 'source' && top.id && LIVE_ID.test(top.id)" class="btn sm ghost" @click="load()">重新读取</button>
+        </div>
+        <template v-else-if="online">
+          <div class="meta row wrap">
+            <span class="badge accent">在线引用</span>
+            <span class="badge">{{ online.peer }}</span>
+            <span class="muted small">更新于 {{ fmtTime(online.updatedAt) }} · 共 {{ online.lines }} 行</span>
+            <button class="btn ghost sm" @click="load(online.lineStart)">重新读取</button>
+          </div>
+          <p class="muted small entry-note">这里显示共享方当前的原文。每次打开都会重新核对阅读权限。</p>
+          <p v-if="hl.from && hl.from > online.lines" class="err">原文已变化，引用的行已超出范围。</p>
+          <button v-if="online.lineStart > 1" class="btn ghost sm more" @click="load(Math.max(1, online.lineStart - 100))">上一段</button>
+          <CodeView :text="online.text" :start="online.lineStart" :path="online.title" :from="hl.from" :to="hl.to" wrap />
+          <button v-if="online.lineEnd < online.lines" class="btn ghost sm more" @click="load(online.lineEnd + 1)">下一段</button>
+        </template>
         <template v-else-if="source && !showCited">
           <div class="meta row wrap">
             <span class="badge">{{ source.source.kind }}</span>

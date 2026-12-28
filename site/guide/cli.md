@@ -236,6 +236,7 @@ omem tool --peer <设备> <工具名> [参数…]                  # 用本机�
 
 # 跨服务空间共享与单向数据拉取
 omem peer share <名字> --space shop:query               # 开放指定空间供另一台服务检索
+omem peer share <名字> --space shop:cite:wiki,doc        # 在线引用，打开时核对权限，不保存原文副本
 omem peer share <名字> --space shop:sync:wiki,doc        # 允许同步该空间的 Wiki 和文档
 omem peer subscribe <设备> <空间> [--sync]               # 订阅别人共享的空间（--sync 每半小时同步到本机只读镜像）
 omem peer subscriptions | sync [<id>]                   # 列出订阅；马上同步一次

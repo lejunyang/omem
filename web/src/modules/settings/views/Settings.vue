@@ -115,7 +115,7 @@ const CARDS: Record<string, Tab> = {
   audit: "review", replay: "review", pairing: "review", "output-check": "review",
   backends: "agents", "default-ai": "agents", fallback: "agents", "ai-say": "agents", "decision-plan": "agents", "ai-rules": "agents", "ai-groups": "agents",
   "memory-quality": "search", rerank: "search", embeddings: "search", "passive-memory": "search", "opening-leads": "search", "search-uses": "search", "run-context": "search", "search-providers": "search", "asks-backfill": "search", "distill-limits": "search", citations: "search",
-  "agent-accounts": "members", "credential-holds": "members", "member-assist": "members", "member-privacy": "members", "member-library": "members", "member-space-work": "members", desktop: "peers", device: "peers", "web-url": "peers", "preview-share": "peers", "accept-work": "peers", "node-mode": "peers",
+  "agent-accounts": "members", "credential-holds": "members", "member-assist": "members", "member-privacy": "members", "member-library": "members", "member-space-work": "members", desktop: "peers", device: "peers", "web-url": "peers", "preview-share": "peers", "accept-work": "peers", "peer-share": "peers", "node-mode": "peers",
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", "capture-rules": "connect", platforms: "connect", "source-parsers": "connect", "capture-judge": "connect",
   timezone: "schedules", "chat-ingest": "schedules", "reading-tiers": "schedules",
   shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands", "command-match": "commands", "command-conflicts": "commands",
