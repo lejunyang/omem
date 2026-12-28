@@ -4,12 +4,16 @@ import * as vscode from "vscode";
 import type { Api } from "./api";
 import type { Current } from "./current";
 import { type Options, editorInfo, fileItem, pickAi, pickSkill, projectFiles, readFileItem, snippet } from "./chat-input";
+import { ChatTree } from "./chat-tree";
 import { ChatSession } from "./chat-session";
 import { inProject } from "./project";
 
 export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   private view?: vscode.WebviewView;
   private epoch = 0;
+  private simple = false;
+  private timer?: NodeJS.Timeout;
+  readonly tree: ChatTree = new ChatTree((type, data) => this.receive({ type, epoch: this.epoch, ...data }));
   private readonly listeners: vscode.Disposable[];
   private readonly sessions = new Map<string, ChatSession>();
   private readonly api: Api;
@@ -31,6 +35,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   dispose() {
+    clearTimeout(this.timer);
+    this.tree.dispose();
     this.clearSessions();
     for (const d of this.listeners) d.dispose();
   }
@@ -48,15 +54,32 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     web.options = { enableScripts: true, localResourceRoots: [media] };
     const nonce = randomBytes(18).toString("base64");
     const resource = (name: string) => web.asWebviewUri(vscode.Uri.joinPath(media, name)).toString();
+    // A blocked webview never sends ready, even though the extension host activated.
+    const watch = () => {
+      clearTimeout(this.timer);
+      if (vscode.env.uiKind !== vscode.UIKind.Web || !view.visible) return;
+      view.description = "正在加载对话…";
+      this.timer = setTimeout(() => {
+        if (this.view === view && view.visible) void this.simpleMode(true);
+      }, 5000);
+    };
+    watch();
     const listen = web.onDidReceiveMessage(message => {
+      if (this.view !== view || this.simple) return;
+      if (message?.type === "ready") {
+        clearTimeout(this.timer);
+        view.description = undefined;
+      }
       const before = this.session;
       void this.receive(message).catch(e => { if (before === this.session) this.error(e); });
     });
     view.onDidDispose(() => {
       listen.dispose();
-      if (this.view === view) this.view = undefined;
+      if (this.view === view) { clearTimeout(this.timer); this.view = undefined; }
     });
     view.onDidChangeVisibility(() => {
+      if (this.view !== view || this.simple) return;
+      watch();
       if (view.visible) this.sync();
     });
     web.html = readFileSync(vscode.Uri.joinPath(media, "chat.html").fsPath, "utf8")
@@ -74,7 +97,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.session = project ? this.sessions.get(project.key) : undefined;
     }
     if (project && this.session) this.session.project = project;
-    if (project && !this.session && (requested || this.view)) {
+    if (project && !this.session && (requested || this.view || this.simple)) {
       const session = this.session = new ChatSession(this.api, project, this.context.workspaceState, part => {
         if (this.session === session) this.render(part);
       });
@@ -89,6 +112,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   private render(part?: "live" | "draft" | "history" | "editor") {
+    if (this.simple) return this.tree.refresh(this.session);
     if (!this.view?.visible) return;
     const s = this.session;
     if (!s) return this.post({ type: "offline" });
@@ -115,10 +139,18 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
   }
 
+  async simpleMode(on: boolean) {
+    clearTimeout(this.timer);
+    this.simple = on;
+    if (!on) this.tree.refresh();
+    await vscode.commands.executeCommand("setContext", "omem.simpleChat", on);
+    this.sync(true);
+  }
+
   async show() {
     this.sync(true);
     await vscode.commands.executeCommand("setContext", "omem.inWork", false);
-    await vscode.commands.executeCommand("omem.chat.focus");
+    await vscode.commands.executeCommand(this.simple ? "omem.chatTree.focus" : "omem.chat.focus");
     this.sync();
     this.post({ type: "focus" });
   }

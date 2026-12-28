@@ -68,7 +68,8 @@
     },
     "views": {
       "omem": [
-        { "id": "omem.chat", "name": "项目对话", "type": "webview", "when": "!omem.inWork" },
+        { "id": "omem.chat", "name": "项目对话", "type": "webview", "when": "!omem.inWork && !omem.simpleChat" },
+        { "id": "omem.chatTree", "name": "项目对话", "when": "!omem.inWork && omem.simpleChat" },
         { "id": "omem.runs", "name": "项目交办", "when": "omem.inWork" },
         { "id": "omem.tasks", "name": "修改项", "when": "omem.inWork && omem.taskMode" },
         { "id": "omem.design", "name": "方案", "when": "omem.inWork && omem.hasDesign" },
@@ -86,6 +87,7 @@
     "commands": [
       { "command": "omem.showChat", "title": "返回项目对话", "category": "omem", "icon": "$(arrow-left)" },
       { "command": "omem.showWork", "title": "查看项目交办", "category": "omem", "icon": "$(git-pull-request)" },
+      { "command": "omem.retryChat", "title": "重试完整对话", "category": "omem", "icon": "$(refresh)" },
       { "command": "omem.newChat", "title": "新建项目对话", "category": "omem", "icon": "$(add)" },
       { "command": "omem.history", "title": "项目对话记录", "category": "omem", "icon": "$(history)" },
       { "command": "omem.addSelection", "title": "将选区加入 omem 对话", "category": "omem" },
@@ -134,6 +136,7 @@
     ],
     "menus": {
       "commandPalette": [
+        { "command": "omem.retryChat", "when": "omem.simpleChat" },
         { "command": "omem.submitTask", "when": "false" },
         { "command": "omem.showRun", "when": "false" },
         { "command": "omem.openRunFolder", "when": "false" },
@@ -189,6 +192,8 @@
         { "command": "omem.thread.delete", "when": "commentController == omem && commentThread =~ /^(asked|fixpoint)$/", "group": "inline@9" }
       ],
       "view/title": [
+        { "command": "omem.newChat", "when": "view == omem.chatTree", "group": "navigation@1" },
+        { "command": "omem.retryChat", "when": "view == omem.chatTree", "group": "navigation@2" },
         { "command": "omem.showChat", "when": "view == omem.runs", "group": "navigation@0" },
         { "command": "omem.connect", "when": "view == omem.chat", "group": "omem@1" },
         { "command": "omem.refresh", "when": "view == omem.chat", "group": "omem@2" },

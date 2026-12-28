@@ -69,6 +69,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     status,
     chat,
+    vscode.window.registerTreeDataProvider("omem.chatTree", chat.tree),
     vscode.window.registerWebviewViewProvider("omem.chat", chat),
     bench,
     progress,
@@ -113,6 +114,7 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   cmd("omem.showWork", () => showWork());
   cmd("omem.showChat", () => chat.show());
+  cmd("omem.retryChat", () => chat.simpleMode(false));
   cmd("omem.newChat", async () => { await chat.show(); await chat.session?.open(); });
   cmd("omem.history", async () => { await chat.show(); await chat.history(); });
   cmd("omem.addSelection", () => chat.addSelection());

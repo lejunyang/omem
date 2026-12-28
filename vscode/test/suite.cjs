@@ -183,8 +183,16 @@ exports.run = async function run() {
   assert.ok(session.history.some(c => c.id === cid));
   assert.ok(session.history.every(c => c.space_id === "shop-web"));
   session.draft.text = "还没有发送的草稿";
+  step("简版侧栏沿用同一段对话和草稿，能往返交办并重试完整面板");
+  await chat.simpleMode(true);
+  const chatRows = chat.tree.getChildren();
+  assert.ok(chatRows.some(row => row.label === "查看项目交办"));
+  assert.ok(chatRows.some(row => row.label === "提问…" && row.description === session.draft.text));
   await vscode.commands.executeCommand("omem.showWork");
   await vscode.commands.executeCommand("omem.showChat");
+  assert.equal(chat.session.draft.text, "还没有发送的草稿");
+  await vscode.commands.executeCommand("omem.retryChat");
+  assert.equal(chat.session, session);
   assert.equal(chat.session.draft.text, "还没有发送的草稿");
   await session.open(cid);
   assert.equal(session.messages.length, 4);

@@ -107,8 +107,10 @@ export function ensureIdeWeb(app: App): Promise<number> {
     if (kept) {
       const ours = isRecordedServeWeb(kept);
       if (ours && kept.commit === commit && kept.cli === command.path && kept.env === envDigest && (await reachable(kept.port))) {
+        // The old server can outlive a package update. Refresh just our extension for new windows.
+        const refreshed = await prepareIde(app, true).catch((e: Error) => ({ error: e.message }));
         use(app, kept);
-        prepared = { at: new Date().toISOString(), kept: { pid: kept.pid, startedAt: kept.startedAt } };
+        prepared = { ...refreshed, kept: { pid: kept.pid, startedAt: kept.startedAt } };
         scheduleUpdate(app);
         return kept.port;
       }
@@ -245,13 +247,14 @@ export function ideDownloadState(app: App) {
 }
 
 /** Before serve-web starts: omem's extension, settings and (when asked) extensions from this machine. */
-async function prepareIde(app: App) {
+async function prepareIde(app: App, extensionOnly = false) {
   const root = join(app.home, "ide");
   const serverData = join(root, "server");
   const extDir = join(serverData, "extensions");
   const web = app.config.ide.web;
   const out: Record<string, unknown> = { at: new Date().toISOString() };
   if (web.omemExtension !== false) out.omemExtension = installOmemExtension({ source: findExtensionSource(), extDir, serverData, transpile: await typescriptTranspiler() });
+  if (extensionOnly) return out;
   const sources = reuseSources();
   if (web.reuseSettings !== false) out.seededSettings = seedMachineSettings(serverData, sources);
   if (web.reuseExtensions) out.reusedExtensions = reuseExtensions({ extDir, serverData, record: join(root, "reused-extensions.json"), sources, serverVersion: newestServer(root)?.version ?? null });

@@ -560,10 +560,15 @@ describe("serve-web across omem restarts", () => {
     // The token is only in this file, readable by the owner alone.
     if (process.platform !== "win32") expect(statSync(ideProcessFile(app.home)).mode & 0o777).toBe(0o600);
 
+    // A package upgrade while the server stays alive must reach new extension hosts.
+    const stamp = join(app.home, "ide", "server", "extensions", "omem.omem-vscode-0.1.0", ".omem-source.json");
+    const digest = JSON.parse(readFileSync(stamp, "utf8")).digest;
+    writeFileSync(stamp, JSON.stringify({ digest: "previous" }));
     // omem goes away (its close only lets go) and the next one takes the same serve-web.
     detachIdeWeb();
     expect(alive(first.recorded.pid)).toBe(true);
     const again = await open();
+    expect(JSON.parse(readFileSync(stamp, "utf8")).digest).toBe(digest);
     expect(again.token).toBe(first.token);
     expect(again.recorded).toEqual(first.recorded);
 
