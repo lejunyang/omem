@@ -63,12 +63,10 @@ onMounted(load);
               <span class="badge" :class="{ warn: e.kind === 'denied' }">{{ KIND[e.kind] }}</span>
               <span v-if="e.covered" class="badge" title="插件的代码现在自己认得出这种输出">插件已认得</span>
               <span class="lt-use muted small">{{ e.hits ? `认出 ${e.hits} 次 · ${when(e.lastHitAt)}` : `记于 ${when(e.confirmedAt)}` }}</span>
-              <button class="btn ghost sm danger" :aria-label="`删掉 ${e.program} 的这个例子`" @click="remove(e)">删除</button>
             </div>
-            <div class="lt-body">
-              <span class="lt-excerpt" :class="{ full: open[e.id] }" :title="open[e.id] ? undefined : e.excerpt">{{ e.excerpt }}</span>
-              <button class="lnk small" :aria-expanded="!!open[e.id]" @click="open[e.id] = !open[e.id]">{{ open[e.id] ? "收起" : "展开" }}</button>
-            </div>
+            <button class="btn ghost sm danger lt-remove" :aria-label="`删掉 ${e.program} 的这个例子`" @click="remove(e)">删除</button>
+            <span class="lt-excerpt" :class="{ full: open[e.id] }" :title="open[e.id] ? undefined : e.excerpt">{{ e.excerpt }}</span>
+            <button class="btn ghost sm lt-toggle" :aria-expanded="!!open[e.id]" @click="open[e.id] = !open[e.id]">{{ open[e.id] ? "收起" : "展开" }}</button>
             <p v-if="open[e.id]" class="muted small lt-evidence">
               {{ e.evidence }}<template v-if="e.applyPrefix">；申请链接取输出里以 {{ e.applyPrefix }} 开头的那个</template>
             </p>
@@ -109,6 +107,10 @@ section.learned h4 {
   min-width: 0;
 }
 .lt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 4px 8px;
+  align-items: center;
   padding: 8px 0;
   border-top: 1px solid var(--line);
   min-width: 0;
@@ -133,18 +135,14 @@ section.learned h4 {
 .lt-use {
   margin-left: auto;
 }
-.lt-body .lnk {
-  flex: none;
+.lt-remove {
+  align-self: end;
 }
-.lt-body {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-top: 4px;
-  min-width: 0;
+.lt-toggle {
+  color: var(--accent);
+  align-self: start;
 }
 .lt-excerpt {
-  flex: 1;
   min-width: 0;
   font-family: var(--mono);
   font-size: 12.5px;
@@ -158,7 +156,8 @@ section.learned h4 {
   overflow-wrap: anywhere;
 }
 .lt-evidence {
-  margin-top: 4px;
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .lt-proposal {
   margin-top: 6px;

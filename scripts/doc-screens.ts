@@ -3374,6 +3374,17 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "insights-pairing", path: "/insights?tab=omem&section=pairing", space: "personal", prepare: async (p) => { const h = p.getByRole("heading", { name: "Pair", exact: true }); await h.scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await h.evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
   { name: "ask-view", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.locator(".ui-view").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-page", path: `/ask/${proto.id}`, prepare: async (p) => { await p.waitForTimeout(1500); await p.locator(".ui-page").scrollIntoViewIfNeeded(); await p.waitForTimeout(500); } },
+  { name: "plugin-learned", path: "/settings?tab=plugins&plugin=acmeauth", before: async p => {
+    await p.route("**/api/plugins", async route => {
+      const response = await route.fetch();
+      const list = await response.json();
+      for (const plugin of list) if (plugin.id === "acmeauth") plugin.dir = "~/.omem/plugins/acmeauth";
+      await route.fulfill({ response, json: list });
+    });
+  }, prepare: async p => {
+    await p.locator("#plugin-acmeauth .lt-toggle").first().waitFor();
+    await p.locator("#plugin-acmeauth").evaluate(el => el.scrollIntoView({ block: "center" }));
+  } },
   { name: "plugin-loans", path: "/settings?tab=plugins", prepare: async p => {
     await p.locator("#plugin-acmeauth").getByRole("button", { name: /借用权限/ }).click();
     await p.getByRole("dialog", { name: "借用权限" }).getByLabel("关键词", { exact: true }).waitFor();
