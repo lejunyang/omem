@@ -342,8 +342,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   if (plan.kind === "ready") {
     const choice = selectedMemberAccount(plan.profile);
     if (choice && o.pinned && choice.ownerPressure && !waiting && !o.revising) {
-      const text = raw.name ?? raw.id;
-      await sendAiLoginStatus(app, where, text + " 的" + choice.reason + "。").catch(() => {});
+      await sendAiLoginStatus(app, where, `${choice.ownerPressure}，这次用你自己的账号。`).catch(() => {});
     }
     if (waiting && !o.revising) await event("成员已完成 " + waiting.name + " 登录，继续原运行", { account: { holder: userId, profile: raw.id, reason: "成员授权完成" } });
     return plan.profile;
@@ -370,7 +369,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
           if (reply.done || await loggedIn(app, userId, entry.id)) await backendLoginReady(app, userId, entry.id);
           // omem's own renewal continues the run when it succeeds; nobody has to log in.
           else if (reply.renewing) await event(entry.name + " 正在自动续签，续好后接着运行", {});
-          else await sendAiLoginCard(app, where, entry.name, plan.reason + "。请用自己的账号授权，完成后这次运行会继续。", reply);
+          else await sendAiLoginCard(app, where, entry.name, "请用自己的账号授权，完成后这次运行会继续。", reply);
         } catch {
           o.signal?.throwIfAborted();
           if (!o.waitForLogin) throw new Error("无法在飞书发起 " + entry.name + " 登录，请重发请求再试");
@@ -396,7 +395,9 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       }
     }
   }
-  if (plan.kind === "login" && !meanwhile && !thread && await mayAsk(plan.entry)) await notify(app, { userId, title: "请登录 " + plan.entry.name, body: plan.reason, link: "#/account" });
+  if (plan.kind === "login" && !meanwhile && !thread && await mayAsk(plan.entry))
+    await notify(app, { userId, title: "请登录 " + plan.entry.name,
+      body: `请在 ${MY_AI_ACCOUNTS} 登录你自己的 ${plan.entry.name} 账号，然后重发请求。`, link: "#/account" });
   throw await loginFailure(new Error(plan.reason), plan.kind === "login" ? plan.entry : undefined);
 }
 

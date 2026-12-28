@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
-import { activeUser, findUser, nameForOthers, OWNER } from "../../../core/users.ts";
+import { activeUser, findUser, nameForOthers, OWNER, wordingForOthers } from "../../../core/users.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { outOfQuotaUntil, sourceOf } from "../backends/capacity.ts";
 import { quotaless, quotaOf, quotaPressure } from "./quota.ts";
@@ -201,11 +201,6 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
   // An explicitly selected source (notably the ones allowed for unattended work) always wins.
   const ownOnly = ownLogin === true;
   if (ownLogin === "prefer" && own && !use && !isLent(app, p)) use = "own";
-  const pressure = await quotaPressure(app, p);
-  const spent = await outOfQuotaUntil(app, p);
-  const tight = spent ? "额度已用完" : pressure.plan;
-  const ownerReason = spent ? "本人的额度已用完" : `本人额度紧张（${tight}）`;
-  const ample = quotaless(p) ? "不报额度" : "额度充足";
   const selected = (profile: P, holder: string, reason: string, ownerPressure?: string): AccountPlan<P> => ({
     kind: "ready", reason, profile: { ...profile, [memberAccountChoice]: { holder, reason, ownerPressure, use } },
   });
@@ -224,6 +219,30 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
     if (!entry) return { kind: "blocked", reason: "这个后端不支持按人登录" };
     if (policy !== "owner") return { kind: "blocked", reason: "账号设置不允许借用本人的登录" };
     if (app.config.agents.accountIsolation === "require") return { kind: "blocked", reason: "严格隔离下不能借用本人的登录" };
+  }
+  if (ownOnly) {
+    if (!own) return { kind: "blocked", reason: "这次运行只用成员自己的账号，没有可用的成员登录" };
+    return selected(await accountFor(app, userId, p), userId, "使用成员自己的登录");
+  }
+  // A named model still follows the member's login order. An account we would not borrow
+  // cannot be the reason a member uses their own login.
+  if (!use && entry && supported) {
+    const canBorrow = policy === "owner" && app.config.agents.accountIsolation !== "require" && app.config.credentials.lending === "auto";
+    if (own && app.config.agents.members.order.find(item => item.profile === p.id && item.use !== "shared")?.use === "own")
+      return selected(await accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，按成员 AI 顺序先用自己的账号");
+    if (own && (!canBorrow || accountOf(p)?.userId === userId))
+      return selected(await accountFor(app, userId, p), userId, "按账号设置，使用成员自己的登录");
+    if (!own && !canBorrow && waitForLogin) {
+      const blocked = await accountBlocked(app, userId, p);
+      if (blocked) return { kind: "login", entry, reason: blocked };
+    }
+  }
+  const pressure = await quotaPressure(app, p);
+  const spent = await outOfQuotaUntil(app, p);
+  const tight = spent ? "额度已用完" : pressure.plan;
+  const ownerReason = spent ? "本人的额度已用完" : `本人额度紧张（${tight}）`;
+  const ample = quotaless(p) ? "不报额度" : "额度充足";
+  if (use === "owner" && entry) {
     if (tight) return { kind: "blocked", ownerQuota: true, reason: ownerReason };
     if (!pressure.known) return { kind: "blocked", reason: "本人额度未知，跳过借用" };
     if (!quotaless(p) && (await quotaOf(app, p))?.error) return { kind: "blocked", reason: "本人额度读取失败，跳过借用" };
@@ -234,16 +253,18 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
       return { kind: "blocked", reason: "凭据出借设置不允许借用本人登录" };
     return selected(p, OWNER, reason);
   }
-  if (ownOnly || tight) {
-    const why = ownOnly ? "这次运行只用成员自己的账号" : ownerReason;
-    if (own) return selected(await accountFor(app, userId, p), userId, `${why}，使用成员自己的登录`, tight ?? undefined);
-    return entry && supported && !ownOnly
-      ? { kind: "login", entry, reason: `${why}，等待成员登录自己的 ${entry.name}` }
-      : { kind: "blocked", reason: `${why}，没有可用的成员登录`, ...(!ownOnly && { ownerQuota: true }) };
+  if (tight) {
+    if (own) {
+      const profile = await accountFor(app, userId, p);
+      if (credentialKindsForBackend(entry.id).length && !await selectCredential(app, userId, entry.id, true, supported, true))
+        return selected(profile, userId, "没有可借用的登录，使用成员自己的登录");
+      const why = await wordingForOthers(app, `本人的 ${entry.name} ${spent ? "额度已用完" : "额度紧张"}`);
+      return selected(profile, userId, `${why}，使用成员自己的登录`, why);
+    }
+    return entry && supported
+      ? { kind: "login", entry, reason: `${ownerReason}，等待成员登录自己的 ${entry.name}` }
+      : { kind: "blocked", reason: `${ownerReason}，没有可用的成员登录`, ownerQuota: true };
   }
-  // A named backend has no explicit account source. Honour its first login source in the member order.
-  if (own && app.config.agents.members.order.find(item => item.profile === p.id && item.use !== "shared")?.use === "own")
-    return selected(await accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，按成员 AI 顺序先用自己的账号");
   if (entry && pressure.known && policy === "owner" && app.config.agents.accountIsolation !== "require") {
     const use = await selectCredential(app, userId, entry.id, true, supported, true);
     if (use) return selected({ ...p, [credentialUse]: use }, OWNER, `本人${ample}，借用本人登录`);

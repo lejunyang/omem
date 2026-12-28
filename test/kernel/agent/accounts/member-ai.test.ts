@@ -525,12 +525,12 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     await ask("room", "/agent codex");
     const second = await ask("room", "第二条");
     await answer(second.runId!);
-    await account(second.runId!, "ann", "本人额度紧张");
+    await account(second.runId!, "ann", "Codex 额度紧张");
     const own = (await getRun(app, second.runId!))!.ai!;
     expect(own.account).toMatchObject({ holder: "ann", login: "ann@example.test" });
     expect(own.account?.borrowed).toBeUndefined();
     expect((await getThread(app, second.thread.id)).agentProfile).not.toBe(machineSession);
-    expect(card.mock.calls.map(c => JSON.stringify(c[0])).join()).toContain("本人额度紧张");
+    expect(card.mock.calls.map(c => JSON.stringify(c[0])).join()).toContain("主人的 Codex 额度紧张，这次用你自己的账号。");
     expect((await runEvents(app, second.runId!)).map(e => e.data)).toContainEqual(expect.objectContaining({
       choice: expect.objectContaining({ reason: "成员指定了 AI" }),
     }));
