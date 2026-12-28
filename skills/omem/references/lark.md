@@ -114,7 +114,7 @@ omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属
 
 `list_lark_chats` 列自己连接里的会话。`set_lark_subscription`、`set_lark_capture_policy` 只按使用者要求更改自己的采集。成员指定团队空间时，只能选有关联且获准采集的空间。
 
-成员补采要另有 `lark.backfill`。`set_lark_backfill` 每次选 1 至 5 个已开启的会话，`days` 为 1 至 31 天。每个会话超过 20 页就缩短时间，不调整全局速度，不补附件。
+成员补采要同时有 `connector.use` 和 `lark.backfill`。前者允许使用自己的连接，后者才允许补采。`set_lark_backfill` 每次选 1 至 5 个已开启的会话，`days` 为 1 至 31 天。每个会话超过 20 页就缩短时间，不调整全局速度，不补附件。
 
 `my_capture` 看和改这位用户自己的：哪些会话和文档采不采集、整不整理（`collect`），谁能看到（`scope`）。本人和成员都用它，只影响他自己那一份。
 

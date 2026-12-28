@@ -2,7 +2,7 @@ import { capabilityAccess, capabilityLabel, globalCapability, isCapability } fro
 import { nameForOthers, OWNER, scopeFor } from "../../core/users.ts";
 import type { App } from "../../core/app.ts";
 import { TOOL_GROUPS, type ToolCapability } from "../../agents/tool-help.ts";
-import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.ts";
+import { can, delegateSpaces, GLOBAL_PERMS, SPACE_PERMS, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
@@ -141,10 +141,18 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
   const ownerName = async () => (owner ??= await nameForOthers(app, OWNER));
   return async (name: string): Promise<ToolScope | { deniedCapability: ToolCapability; reason: string }> => {
     const cap = toolCapability(name);
-    // A capability granted per person (not per space): say where it is switched on (read only when refused).
-    const denied = async () => ({ deniedCapability: cap, reason: cap === "code.delegate"
-      ? "本次能写的空间里，没有你能交办编码的仓库：要在仓库或它所属的空间里是“编辑”或“管理”，或有带“交办编码”的角色"
-      : `在本次范围内没有这项权限${isCapability(cap) && globalCapability(cap) ? `：要${await ownerName()}在 设置 → 成员 打开“${capabilityLabel(cap)}”` : ""}` });
+    // Report the missing prerequisite, even when the tool's primary permission is already granted.
+    const denied = async (required: ToolCapability = cap) => {
+      const refusal = (reason: string) => ({ deniedCapability: required, reason });
+      if (required === "code.delegate") return refusal("本次能写的空间里，没有你能交办编码的仓库：要在仓库或它所属的空间里是“编辑”或“管理”，或有带“交办编码”的角色");
+      if (required === "owner") return refusal(`这项操作仅限${await ownerName()}`);
+      const inSpace = (label: string) => refusal(`在本次范围内没有这项权限。请核对目标空间的“${label}”和本次任务的空间范围`);
+      if (isCapability(required)) return globalCapability(required)
+        ? refusal(`在本次范围内没有这项权限：要${await ownerName()}在 设置 → 成员 打开“${capabilityLabel(required)}”`)
+        : inSpace(capabilityLabel(required));
+      if (required === "memory.write" || required === "wiki.write" || required === "space.manage") return inSpace(SPACE_PERMS[required]);
+      return refusal(GLOBAL_PERMS[required] ? `在本次范围内没有这项权限。请核对角色中的“${GLOBAL_PERMS[required]}”` : "当前模块未启用这项权限");
+    };
     if (!access.active) return { deniedCapability: cap, reason: "成员账号未启用" };
     if (name.startsWith("web_") && userId !== OWNER && (app.config.web.search.members === "off" || (name === "web_research" && app.config.web.search.members !== "all")))
       return { deniedCapability: cap, reason: "外部搜索已对成员关闭" };
@@ -161,17 +169,18 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
         : { deniedCapability: cap, reason: "起草空间流程需要该空间的“改流程”，未指定空间需要“改通用流程”" };
     }
     if (name === "attention_rules" && access.source("sources.levels.manage")) return allowedScope;
-    if (name === "set_lark_backfill" && !await can(app, userId, "connector.use")) return denied();
-    if (cap === "owner") return isToolOwner(userId) && access.preset === "owner"
-      ? allowedScope : { deniedCapability: cap, reason: `这项操作仅限${await nameForOthers(app, OWNER)}` };
+    if (name === "set_lark_backfill" && !await can(app, userId, "connector.use")) return denied("connector.use");
+    if (cap === "owner") return isToolOwner(userId) && access.preset === "owner" ? allowedScope : await denied();
     if (memberBasics.has(name) &&
-        (access.kind !== "person" || access.preset === "viewer" || access.preset === "observer")) return denied();
+        (access.kind !== "person" || access.preset === "viewer" || access.preset === "observer"))
+      return { deniedCapability: cap, reason: "这项操作需要可使用个人助手的成员账号，访客、只读观察者和服务账号不能使用" };
     if (access.preset === "owner") return allowedScope;
     if (name.startsWith("browser_") || name === "submit_tab_plan") {
       if (!access.source("browser.view")) return { deniedCapability: "browser.view", reason: "请先授权连接自己的浏览器" };
-      if (name === "browser_tabs_propose" && !access.source("browser.overview")) return denied();
-      if (name === "browser_replay" && (!access.source("browser.read") || !access.source("browser.act"))) return denied();
-      if ((name === "browser_login_propose" || name === "browser_login_switch") && !access.source("browser.login.view")) return denied();
+      if (name === "browser_tabs_propose" && !access.source("browser.overview")) return denied("browser.overview");
+      if (name === "browser_replay" && !access.source("browser.read")) return denied("browser.read");
+      if (name === "browser_replay" && !access.source("browser.act")) return denied("browser.act");
+      if ((name === "browser_login_propose" || name === "browser_login_switch") && !access.source("browser.login.view")) return denied("browser.login.view");
     }
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
@@ -182,8 +191,11 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     // the handler without filtering away the separately authorized repository and evidence.
     if (cap === "studies.view" || cap === "studies.findings.edit" || cap === "studies.directions.edit") {
       const range = cap === "studies.view" ? spaces : scope.writable ?? spaces;
-      return access.spaces.some(s => (!range || range.includes(s.id)) && (access.source(cap, s.id) ||
-        name === "revise_study_finding" && access.source("studies.findings.decide", s.id))) ? allowedScope : await denied();
+      if (access.spaces.some(s => (!range || range.includes(s.id)) && (access.source(cap, s.id) ||
+        name === "revise_study_finding" && access.source("studies.findings.decide", s.id)))) return allowedScope;
+      return name === "revise_study_finding"
+        ? { deniedCapability: cap, reason: "请核对研究所在空间和本次可写范围。改内容需要“维护研究发现”，改状态需要“判定研究发现”" }
+        : await denied();
     }
     if (["code_branch", "code_git_status", "code_git_action", "apply_code_run"].includes(name)) {
       const read = name === "code_branch" || name === "code_git_status";
@@ -191,9 +203,11 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
         access.source("code.work.view", s.id) && access.source("sources.view", s.id) &&
         (read || access.source(name === "code_git_action" ? "coding.commit" : "coding.apply", s.id) || access.source("coding.push", s.id))
       ).map(s => s.id);
-      if (read) return capable.length ? { ...allowedScope, spaces: capable } : await denied();
+      const required = "请核对本次交办的仓库范围，每个仓库都要能“看材料”和“看编码”";
+      if (read) return capable.length ? { ...allowedScope, spaces: capable } : { deniedCapability: cap, reason: required };
       const writable = writableInRun(capable);
-      return writable.length ? { ...allowedScope, writable } : await denied();
+      return writable.length ? { ...allowedScope, writable } : { deniedCapability: cap,
+        reason: `${required}。在本次可写仓库中，按操作还需“${name === "code_git_action" ? "提交代码" : "应用交办改动"}”或“推送代码”` };
     }
     if (name === "save_situation") {
       if (!access.source("rules.own.ai")) return { deniedCapability: "rules.own.ai", reason: "设置持续跟进还需自己的规则里用 AI" };
@@ -201,12 +215,14 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
         (s.kind === "personal" ? s.owner_id === userId && access.source("rules.own")
           : access.source("rules.space.edit", s.id) || access.source("rules.edit"))).map(s => s.id);
       const writable = writableInRun(eligible);
-      return writable.length ? { ...allowedScope, writable } : await denied();
+      return writable.length ? { ...allowedScope, writable } : { deniedCapability: cap,
+        reason: "本次可写空间需要“改事项”。个人空间还需“管自己的规则”，项目空间还需“改空间规则”或“改所有规则”" };
     }
     if (cap === "peers.search" || cap === "peers.pull") {
       const permitted = access.spaces.filter(s => s.mirror && (!spaces || spaces.includes(s.id)) && access.source(cap, s.id)
         && access.source(cap === "peers.search" ? "search.use" : "sources.view", s.id)).map(s => s.id);
-      return permitted.length ? { ...allowedScope, spaces: permitted } : await denied();
+      return permitted.length ? { ...allowedScope, spaces: permitted } : { deniedCapability: cap,
+        reason: `请在本次范围内的镜像空间核对“${capabilityLabel(cap)}”和“${capabilityLabel(cap === "peers.search" ? "search.use" : "sources.view")}”` };
     }
     if (name === "list_rules" || name === "save_rule") {
       // A global grant retains its existing scope; a space grant is only for shared

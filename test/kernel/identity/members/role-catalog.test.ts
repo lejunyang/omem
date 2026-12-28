@@ -183,6 +183,33 @@ it("独立授权的业务权限逐项保存、替换和收回，不连带其他�
   expect(await held(id, target)).toEqual([]);
 });
 
+it("工具拒绝时指出缺的前置权限和目标范围，不让成员重复申请已有权限", async () => {
+  const id = "grant-hints";
+  await createUser(app, { id, name: "成员" });
+  const check = async (permissions: string[]) => {
+    const role = await saveRole(app, { id: "hint-role", name: "查看权限提示", scope: "global", permissions });
+    expect((await request("PUT", `/api/members/${id}/capabilities`, { preset: role.id, overrides: [] })).statusCode).toBe(200);
+    return memberToolAccess(app, id);
+  };
+  const given = ["ask.send", "browser.view", "browser.replay", "browser.login.manage", "lark.backfill"];
+  const access = await check(given);
+  for (const [name, key, label] of [
+    ["browser_tabs_propose", "browser.overview", "查看全部标签页"],
+    ["browser_replay", "browser.read", "读取网页"],
+    ["browser_login_propose", "browser.login.view", "查看浏览器登录档案"],
+    ["browser_login_switch", "browser.login.view", "查看浏览器登录档案"],
+    ["set_lark_backfill", "connector.use", "连接飞书等平台"],
+    ["peer_read", "peers.pull", "镜像空间"],
+    ["code_git_action", "coding.commit", "推送代码"],
+    ["read_ledger", "studies.view", "查看研究"],
+  ]) expect(await access(name), name).toMatchObject({ deniedCapability: key, reason: expect.stringContaining(label) });
+  const read = await check([...given, "browser.read"]);
+  expect(await read("browser_replay")).toMatchObject({ deniedCapability: "browser.act", reason: expect.stringContaining("操作网页") });
+  const ready = await check([...given, "browser.read", "browser.act", "browser.overview", "browser.login.view", "connector.use"]);
+  for (const name of ["browser_tabs_propose", "browser_replay", "browser_login_switch", "set_lark_backfill"])
+    expect(await ready(name)).not.toHaveProperty("deniedCapability");
+});
+
 it("给普通成员逐项配置业务权限后，所有内置工具都有可用的授权路径", async () => {
   const catalog = await capabilityCatalog(app);
   const grants = [...Object.keys(GLOBAL_PERMS), ...Object.keys(SPACE_PERMS).map(p => p + "@*"),
