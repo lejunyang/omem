@@ -9,6 +9,7 @@ import { recordAccess } from "../../../../src/kernel/agent/credentials/credentia
 import * as credentials from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { assignRun, readersFor, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
+import { toolCapability } from "../../../../src/kernel/identity/tools.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import * as access from "../../../../src/kernel/identity/visibility/doc-access.ts";
 import {
@@ -150,7 +151,7 @@ it("为成员做时不调用仅限本人的数据工具，借登录和切回本�
 
     await assignRun(app, id, member, true);
     for (const [name, args] of Object.entries(calls))
-      expect(await callTool(ctx, name, args), name).toMatchObject({ isError: true, deniedCapability: "owner" });
+      expect(await callTool(ctx, name, args), name).toMatchObject({ isError: true, deniedCapability: toolCapability(name) });
     for (const handler of handlers) expect(handler).not.toHaveBeenCalled();
     expect(await contextToolNames(ctx)).toEqual(new Set(["act_as", "list_lark_chats"]));
     expect(await callTool(ctx, "act_as", { user: null })).toMatchObject({ isError: false });

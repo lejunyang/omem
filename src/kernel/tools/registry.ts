@@ -37,7 +37,7 @@ export type Tool = {
    * which Codex and Claude Code run several of them called in one answer at the same time, and any other tool on its own.
    */
   write?: boolean;
-  /** Reads owner-only data even though the call may have effects (e.g. importing a remote source). */
+  /** Uses personal data of the calling account. Cannot run for a second reader. */
   readsOwnerData?: boolean;
   writes?: Writes;
   /** The built-in module the tool belongs to (kernel/modules/switch.ts); none for the ones still in agents/tools.ts and for plugins'. */

@@ -50,15 +50,14 @@ export async function contextToolNames(ctx: ToolContext) {
   return withConsultationTool(ctx, () => namesForCaller(ctx));
 }
 
-/** A member's login has its own channel checks. Other owner-only reads cannot serve a second reader. */
-export function ownerOnlyRead(tool: Tool) {
-  return toolCapability(tool.name) === "owner" &&
-    (tool.readsOwnerData || (tool.write === false && !toolChannelIdentity(tool.name, {})));
+/** Personal data still belongs to the caller when a rule switches to working for another reader. */
+export function singleReaderTool(tool: Tool) {
+  return tool.readsOwnerData || (toolCapability(tool.name) === "owner" && tool.write === false && !toolChannelIdentity(tool.name, {}));
 }
 
 async function namesForCaller(ctx: ToolContext) {
   const shared = readersFor(ctx).length > 1;
-  const names = new Set(toolList(ctx.tools).filter(tool => !shared || !ownerOnlyRead(tool)).map(tool => tool.name));
+  const names = new Set(toolList(ctx.tools).filter(tool => !shared || !singleReaderTool(tool)).map(tool => tool.name));
   // Modules may preserve hand-in tools for a member's specialized run.
   const fixKept = ctx.userId !== OWNER ? await seqFilter([...names], (t) => seqSome(extensions("runToolGrants"), async (grant) => await grant(ctx.app, ctx.userId, ctx.runId, t))) : [];
   await trimTools(ctx.app, ctx.userId, names, ctx);

@@ -18,7 +18,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   lark_chat_create: "ask.send",
   // Members can request approval in their current group and set a timer for themselves.
   // The handlers check the actual destination and the kind of wake.
-  request_command_approval: "ask.send", wake: "ask.send",
+  request_command_approval: "ask.send", wake: "ask.send", lark_react: "ask.send", ui_page: "ask.send",
   // Either grant makes the tool visible. The handler checks the specific action again on approval.
   lark_chat_manage: "ask.send",
   // A member's own turn in a Feishu chat: the bot reads that chat's earlier messages and attachments and sends a
@@ -97,6 +97,9 @@ export function forgetPluginToolCapabilities(names: string[]) {
 type ToolScope = { spaces: string[] | null; writable?: string[] };
 const unrestricted: ToolScope = { spaces: null };
 
+// These actions are part of a person's own assistant. The viewer presets can ask questions too.
+const memberBasics = new Set(["request_command_approval", "wake", "lark_react", "ui_page", "learning_progress", "set_learning_goal", "create_card"]);
+
 export function toolCapability(name: string): ToolCapability {
   if (Object.hasOwn(toolCapabilities, name)) return toolCapabilities[name];
   const plugin = pluginTools.get(name);
@@ -135,7 +138,7 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     }
     if (cap === "owner") return isToolOwner(userId) && access.preset === "owner"
       ? allowedScope : { deniedCapability: cap, reason: `这项操作仅限${await nameForOthers(app, OWNER)}` };
-    if ((name === "request_command_approval" || name === "wake") &&
+    if (memberBasics.has(name) &&
         (access.kind !== "person" || access.preset === "viewer" || access.preset === "observer")) return denied();
     if (access.preset === "owner") return allowedScope;
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))

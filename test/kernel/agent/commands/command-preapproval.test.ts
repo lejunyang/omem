@@ -61,7 +61,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2), login: fs.existsSync(l
   mkdirSync(join(ownerHome, ".sample"));
   writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
   posted = []; patched = [];
-  setLarkClient({ im: { message: {
+  setLarkClient({ im: { messageReaction: { create: async () => ({ code: 0, data: { reaction_id: "reaction" } }) }, message: {
     create: async (a: any) => (posted.push({ kind: "create", to: a.data.receive_id, card: JSON.parse(a.data.content) }), { code: 0, data: { message_id: `om_card${posted.length}` } }),
     reply: async (a: any) => (posted.push({ kind: "reply", to: a.path.message_id, card: JSON.parse(a.data.content) }), { code: 0, data: { message_id: `om_card${posted.length}` } }),
     patch: async (a: any) => (patched.push(JSON.parse(a.data.content)), { code: 0 }),
@@ -132,8 +132,13 @@ it("群里只有名单上的人能批，成员只能在当前群发卡，同一�
   };
   const wang = await member("xiaowang"), lin = await member("xiaolin"), dm = await member("xiaowang", direct.id);
   const card = { command: name, args, cwd, approvers: ["xiaowang"], title: "项目 A", summary: "保存设置" };
-  expect(await contextToolNames(wang)).toEqual(new Set([tool]));
+  expect(await contextToolNames(wang)).toEqual(new Set([tool, "lark_react"]));
   expect(await contextToolNames(dm)).not.toContain(tool);
+  expect(await contextToolNames(dm)).not.toContain("lark_react");
+  expect((await callTool(wang, "lark_react", { message_id: "om_topic" })).text).toBe("已加表情");
+  expect((await callTool(wang, "lark_react", { message_id: "om_elsewhere" })).isError).toBe(true);
+  expect((await callTool(dm, "lark_react", { message_id: "om_topic" })).isError).toBe(true);
+  expect((await callTool({ ...wang, larkDraft: true }, "lark_react", { message_id: "om_topic" })).text).toContain("不加表情");
   const blocked: [typeof wang & { larkDraft?: boolean }, Record<string, string>][] = [
     [dm, { chat_id: "oc_direct" }], [wang, { chat_id: "oc_other" }], [wang, { reply_to: "om_elsewhere" }],
     [{ ...wang, larkDraft: true }, { chat_id: "oc_duty" }], [{ ...wang, larkChats: [] }, { chat_id: "oc_duty" }],

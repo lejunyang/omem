@@ -17,7 +17,7 @@ import { getGoal, listGoals, upsertGoal } from "../../../src/loops/learn/goals.t
 import { testApp } from "../../helpers.ts";
 
 describe("learning goals", () => {
-  it("restricts learning tools to the owner and to goals inside the run scope", async () => {
+  it("成员默认能用自己的学习工具，目标、材料和写入空间仍逐项核对", async () => {
     const app = await testApp();
     try {
       const userId = (await createUser(app, { id: "learner", name: "学员" })).id;
@@ -30,12 +30,27 @@ describe("learning goals", () => {
         learning_progress: { goal: goal.id },
       };
       for (const [tool, args] of Object.entries(actions)) {
-        expect(await contextToolNames(member)).not.toContain(tool);
+        expect(await contextToolNames(member)).toContain(tool);
         expect((await callTool(member, tool, args)).isError).toBe(true);
         expect((await callTool({ ...owner, spaces: ["personal-learner"] }, tool, args)).isError).toBe(true);
       }
       expect((await getGoal(app, goal.id)).status).toBe("active");
       expect((await one(app.db, "select count(*) n from cards"))?.n).toBe(0);
+      const space = "personal-learner";
+      expect(await callTool(member, "set_learning_goal", { title: "项目 A", space })).toMatchObject({ isError: false });
+      const [own] = await listGoals(app, userId);
+      const card = { ...actions.create_card, goal: own.id };
+      expect(await callTool(member, "create_card", { ...card, source_refs: ["src:missing"] })).toMatchObject({ isError: true });
+      expect(await callTool({ ...member, writable: [] }, "create_card", card)).toMatchObject({ isError: true });
+      expect(await callTool(member, "create_card", card)).toMatchObject({ isError: false });
+      expect((await callTool(member, "learning_progress", {})).text).toContain("1 张卡");
+      expect(await callTool(owner, "learning_progress", { goal: own.id })).toMatchObject({ isError: true });
+      for (const role of ["viewer", "observer"]) {
+        const account = await createUser(app, { id: "learn-" + role, name: "读者", role });
+        const denied = { ...member, userId: account.id };
+        for (const name of Object.keys(actions)) expect(await contextToolNames(denied)).not.toContain(name);
+        expect(await callTool(denied, "create_card", card)).toMatchObject({ isError: true });
+      }
     } finally { app.db.close(); }
   });
 

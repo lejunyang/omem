@@ -7,6 +7,7 @@ import { PAGE_CSP, pageDocument } from "../../../src/kernel/asks/ui-pages.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { run } from "../../../src/core/db.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
@@ -26,6 +27,21 @@ const pageId = (text: string) => /交互页 (pg\w+)/.exec(text)![1];
 const proto = `<!DOCTYPE html><html><head><title>x</title><style>.a{color:var(--ink)}</style></head><body><button id="b">选 B</button><script>document.getElementById("b").onclick=()=>omem.submit({plan:"b"},"选了 B")</script></body></html>`;
 
 describe("interactive pages", () => {
+  it("成员默认能生成交互页，版本和读取都按本人隔离", async () => {
+    const { app, ctx } = await working();
+    try {
+      const { id: userId } = await createUser(app, { id: "designer", name: "小林" });
+      const member = { ...ctx, userId, runId: null, spaceId: personalSpaceId(userId) };
+      const page = { title: "设置", html: proto };
+      const first = await callTool(member, "ui_page", page);
+      expect(first.isError).toBe(false);
+      const page_id = pageId(first.text);
+      expect((await callTool(member, "ui_page", { ...page, page_id })).text).toContain("第 2 版");
+      expect((await callTool(ctx, "ui_page", { ...page, page_id })).isError).toBe(true);
+      expect((await callTool(ctx, "show", { components: [{ type: "page", id: page_id }] })).isError).toBe(true);
+    } finally { app.db.close(); }
+  });
+
   it("the document puts the host's policy, look and bridge first and lets nothing in from the network", () => {
     const doc = pageDocument(proto);
     expect(doc.startsWith("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\"")).toBe(true);

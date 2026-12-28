@@ -94,11 +94,12 @@ export const deliveryNote = (d: import("../messages/lark-send.ts").Delivery) =>
 export function registerLarkReactTool() {
   def({
     name: "lark_react",
+    available: inMemberGroup,
     description: "给一条飞书消息加表情回应（表示收到/处理中/完成）。常用：OnIt（处理中）、DONE、OK、THUMBSUP、Get、CheckMark、CrossMark。",
     write: true,
     schema: z.object({ message_id: z.string(), emoji: z.string().optional() }),
     handler: async (ctx, a) => {
-      await larkGuard(ctx, { reply_to: a.message_id });
+      await larkGuard(await currentGroupScope(ctx), { reply_to: a.message_id });
       if (ctx.larkDraft) return "草稿模式下不加表情。";
       const { reactLark } = await import("../messages/lark-send.ts");
       await reactLark(a.message_id, a.emoji ?? "OnIt", ctx.larkBot);
@@ -130,7 +131,7 @@ const approvalCall = z.object({
 });
 
 /** A shared thread belongs to its creator, but each turn belongs to its sender. */
-async function memberApprovalGroup(app: App, userId: string, runId: string | null | undefined) {
+async function memberGroup(app: App, userId: string, runId: string | null | undefined) {
   if (!runId || await runUser(app, runId) !== userId) return null;
   const { conversationId, threadId } = (await getRun(app, runId)).input;
   const id = conversationId ?? threadId;
@@ -140,10 +141,22 @@ async function memberApprovalGroup(app: App, userId: string, runId: string | nul
   return thread.key?.split("#")[0] || null;
 }
 
+async function inMemberGroup(app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) {
+  return !turn || isToolOwner(userId) || !!await memberGroup(app, userId, turn.runId);
+}
+
+export async function currentGroupScope(ctx: ToolContext): Promise<ToolContext> {
+  if (isToolOwner(ctx.userId)) return ctx;
+  const group = await memberGroup(ctx.app, ctx.userId, ctx.runId);
+  if (!group || !ctx.larkChats?.includes(group) || ctx.role === "guest" || ctx.role === "gatekeeper")
+    throw new HttpError(403, "成员只能在本次对话所在的飞书群操作");
+  return { ...ctx, larkChats: [group] };
+}
+
 export function registerRequestCommandApprovalTool() {
   def({
     name: "request_command_approval",
-    available: async (app, userId, turn) => !turn || isToolOwner(userId) || !!await memberApprovalGroup(app, userId, turn.runId),
+    available: inMemberGroup,
     description:
       "受命令规则保护的写操作可以先请业务群里的人批准。成员只能在当前飞书群或其中的话题发起。宿主逐条核对规则，发出带说明和命令原文的审批卡片，只有 approvers 里的人点了才算。不要自己用 lark_card 做审批卡片。" +
       "一件事要执行几条写命令（例如脚本先后改两次状态）时，用 commands 一次列全（最多 5 条，按执行顺序），一张卡片一次批准；之后由你直接执行或由脚本执行都行，每条只放行一次，没列上的命令不算。先用脚本的预演模式打印出它会执行的确切参数，照抄进来。" +
@@ -167,12 +180,8 @@ export function registerRequestCommandApprovalTool() {
     handler: async (ctx, a) => {
       if (ctx.larkDraft) throw new HttpError(400, "这次任务的飞书消息是草稿模式，不能发审批卡片");
       if (!isToolOwner(ctx.userId)) {
-        const group = await memberApprovalGroup(ctx.app, ctx.userId, ctx.runId);
-        if (!group || !ctx.larkChats?.includes(group) || ctx.role === "guest" || ctx.role === "gatekeeper")
-          throw new HttpError(403, "成员只能在本次对话所在的飞书群发起命令审批");
-        // larkGuard also resolves reply_to to the actual destination before sending.
-        ctx = { ...ctx, larkChats: [group] };
-        if (!a.chat_id && !a.reply_to) a = { ...a, chat_id: group };
+        ctx = await currentGroupScope(ctx);
+        if (!a.chat_id && !a.reply_to) a = { ...a, chat_id: ctx.larkChats![0] };
       }
       // Only this card may go to the guest's chat. Other tools keep the token's empty chat list.
       const guest = ctx.role === "guest" && ctx.runId ? (await getRun(ctx.app, ctx.runId)).input as GuestAsk : undefined;

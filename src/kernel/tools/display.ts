@@ -71,6 +71,7 @@ export function registerDisplayTools() {
 
   def({
     name: "ui_page",
+    readsOwnerData: true,
     description:
       "写一个交互页（单个 HTML 文件）：可以点的界面原型、几种交互方式的对比、参数可调的小计算或模拟、定制的可视化。宿主在沙箱里显示它：不能联网（脚本、样式、图片都要写在文件里，图片用 data:），读不到 omem 的数据，也调不了接口；页面的颜色用 CSS 变量 --bg --panel --ink --ink-2 --muted --line --accent，跟着本人的浅色 / 深色主题。页面里可用 window.omem：omem.submit(value, summary) 把本人的选择交回（只在这个页面放进 ask_user 的 view 时有效，返回 Promise），omem.draft(value) 存草稿，omem.onInit(fn) 拿到草稿和能否提交，omem.onTheme(fn)。要在 390 像素宽也能用。写好后不会自动显示：用 show 或 ask_user 的 view 放 {type:\"page\", id}。改页面时带上 page_id，会存成新的一版。表格、图表、方案对比这类用组件块就够的，不要做页面。",
     write: true,

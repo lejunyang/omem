@@ -8,6 +8,7 @@ import "../module/bind.ts";
 import { z } from "zod";
 import { refs } from "../../../kernel/tools/refs.ts";
 import { createCard } from "../cards.ts";
+import { refExcerpt, validateItemRefs } from "../../../context/items/work/evidence.ts";
 
 const def = moduleDef("learn");
 
@@ -20,18 +21,25 @@ async function learningGoal(ctx: ToolContext, id: string) {
 function registerLearningTools() {
   def({
     name: "create_card",
+    readsOwnerData: true,
     description: "创建一张复习卡片（间隔重复）。正面是问题/提示，背面是答案/解释；一卡一知识点。属于某个学习目标时带上 goal。",
     write: true,
     schema: z.object({ front: z.string(), back: z.string(), source_refs: refs, space: z.string().optional(), goal: z.string().optional().describe("学习目标 id") }),
     handler: async (ctx, a) => {
       const goal = a.goal ? await learningGoal(ctx, a.goal) : null;
-      const r = await createCard(ctx.app, { spaceId: await writeSpace(ctx, goal?.spaceId ?? a.space), front: a.front, back: a.back, sourceRefs: a.source_refs, userId: goal?.userId ?? ctx.userId, goalId: goal?.id ?? null });
+      const spaceId = await writeSpace(ctx, goal?.spaceId ?? a.space);
+      if (a.source_refs?.length) {
+        await validateItemRefs(ctx.app, a.source_refs, ctx.userId, ctx.spaces);
+        for (const ref of a.source_refs) if (!await refExcerpt(ctx.app, ref, 1, ctx.userId)) throw new HttpError(403, "学习材料不存在或不可读");
+      }
+      const r = await createCard(ctx.app, { spaceId, front: a.front, back: a.back, sourceRefs: a.source_refs, userId: ctx.userId, goalId: goal?.id ?? null });
       return r.created ? `已创建卡片 ${r.card.id}` : `已有相同卡片 ${r.card.id}`;
     },
   });
 
   def({
     name: "set_learning_goal",
+    readsOwnerData: true,
     description:
       "新建或修改学习目标（本人说“我想学/想练 X”时）：学什么、材料放在哪个空间、每天几张新卡、几点提醒复习。之后每天会从该空间的新材料出卡，到点提醒复习，复习也能在聊天里用 /review 进行。",
     write: true,

@@ -21,7 +21,7 @@ import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
 import { CORE_TOOLS, DIRECT_ALL, TOOL_GROUPS, helpText, MERGED_TOOLS, OTHER_NAMES, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
-import { toolList, contextToolNames, toolSchemas, alwaysApprove, ownerOnlyRead } from "../kernel/tools/catalog.ts";
+import { toolList, contextToolNames, toolSchemas, alwaysApprove, singleReaderTool } from "../kernel/tools/catalog.ts";
 import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
@@ -261,8 +261,9 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   // Intersect the rule's and beneficiary's permissions. A new assignment also uses the beneficiary's account.
   const member = readersFor(ctx)[1];
   if (member && member !== caller) {
+    if (singleReaderTool(tool)) return { text: `工具 ${name} 涉及个人数据，不能在为其他人办事时使用。`, deniedCapability: toolCapability(name), isError: true };
     const as = await (await memberToolAccess(ctx.app, member, ctx))(name);
-    if ("deniedCapability" in as && (as.deniedCapability !== "owner" || ownerOnlyRead(tool))) return {
+    if ("deniedCapability" in as && as.deniedCapability !== "owner") return {
       text: `工具 ${name} 不可用：以${await userName(ctx.app, member)}的身份${as.reason}（${as.deniedCapability}）。请勿重试。`,
       deniedCapability: as.deniedCapability, isError: true,
     };
