@@ -125,7 +125,7 @@ export function registerCodeWorkspaceTools() {
   moduleDef("coding")({
     name: "set_code_workspaces",
     description:
-      "本人要求时设置仓库空间交办用的准备命令（在新工作区或锁文件变了时运行，如 pnpm install；不设时按锁文件自动选 pnpm / yarn / npm / bun，传 none 表示不准备），并列出 omem 自建工作区的状态。工作区的个数和借还由 omem 自动管，不用设。",
+      "本人要求时设置仓库空间交办用的准备命令（在新工作区或锁文件变了时运行，如 pnpm install；不设时先识别仓库规范和专用管理器，再看清单与锁文件，传 none 表示不准备），并列出 omem 自建工作区的状态。工作区的个数和借还由 omem 自动管，不用设。",
     write: true,
     schema: z.object({
       space: z.string().describe("仓库空间 id"),
@@ -143,7 +143,10 @@ export function registerCodeWorkspaceTools() {
       const { listWorkspaces, setupCommandFor } = await import("../branch/workspaces.ts");
       const state = { free: "空闲", leased: "借出", invalid: "不能用", dirty: "有上次留下的改动，下次借出时清掉" } as const;
       const slots = listWorkspaces(ctx.app, next).map((w) => `- ${w.path}：${state[w.state]}${w.run ? `（${w.run}）` : ""}${w.reason && w.state === "invalid" ? `，${w.reason}` : ""}`);
-      const command = setupCommandFor(next, next.rootPath!);
+      const automatic = !String(next.settings.setupCommand ?? "").trim();
+      const { readProject } = await import("../environment/project.ts");
+      const fallback = setupCommandFor(next, next.rootPath!);
+      const command = automatic && readProject(next.rootPath!, "", fallback).inspect ? "交办时按项目说明识别" : fallback;
       return `${id} 的准备命令：${command ?? "不准备"}${(next.settings as { setupCommand?: string }).setupCommand ? "" : "（自动）"}。\n${slots.join("\n") || "（还没有建工作区，第一次交办时建）"}`;
     },
   });

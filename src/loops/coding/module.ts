@@ -2,7 +2,7 @@ import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { codingRouteRules } from "./http/rules.ts";
 import { consumers } from "./consumers.ts";
 
-const roles = ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] as const;
+const roles = ["req-splitter", "business-analyst", "coding-environment", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] as const;
 type CodingRole = (typeof roles)[number];
 
 declare module "../../kernel/agent/role-catalog.ts" {
@@ -18,6 +18,7 @@ export const codingModule: ModuleManifest = {
   description: "编码交办、需求拆分、评审、工作区和 CI；关闭后保留历史、材料和需求读取",
   modelTasks: () => [
     { id: "req-split:req-splitter", label: "需求拆分", lane: "P0" },
+    ...["code", "review", "coding-check"].map(kind => ({ id: `${kind}:coding-environment`, label: "仓库环境识别", lane: "P0" as const })),
     { id: "code:business-analyst", label: "编码需求预判", lane: "P0" },
     { id: "code:coder", label: "交办编码", lane: "P0" },
     { id: "agent:coder", label: "并行编码", lane: "P0" },
@@ -27,8 +28,11 @@ export const codingModule: ModuleManifest = {
   ],
   adopts: { roles, runKinds: ["code", "review", "req-split"], schedules: ["review-thread-sync"] },
   roles: roles.map(name => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "code", upkeep: name === "req-splitter" })),
-  toolGroups: [{ id: "code-environment", label: "编码环境与检查", capability: "code.delegate", doc: "code", tools: ["code_environment"] }],
-  toolMarks: { startsCode: ["code_environment"] },
+  toolGroups: [
+    { id: "code-environment", label: "编码环境与检查", capability: "code.delegate", doc: "code", tools: ["code_environment"] },
+    { id: "code-toolchain", label: "项目工具与依赖", capability: "code.delegate", doc: "code", tools: ["submit_environment", "request_install"] },
+  ],
+  toolMarks: { startsCode: ["code_environment"], handIn: ["submit_environment", "request_install"] },
   runKinds: {
     "coding-check": async ctx => (await import("./checks/recheck.ts")).runRecheck(ctx),
     code: async ctx => (await import("./code.ts")).runCodeTask(ctx),
@@ -46,10 +50,14 @@ export const codingModule: ModuleManifest = {
   // 旧并行编码助手和第二意见都是通用 agent 运行，分别靠这两个专用输入恢复。
   runInputKeys: ["helperOf", "secondLookOf"],
   askHandlers: [
-    "code-question", "code-stop-retry", "code-ci", "code-sync", "work-deliver", "code-task",
+    "coding-install", "code-question", "code-stop-retry", "code-ci", "code-sync", "work-deliver", "code-task",
     "review-plan", "review-retry", "review-done", "review-escalation", "review-publish", "review-resolve",
   ],
   consumers,
+  extends: {
+    previewPreparation: [async (app, root, space, folder) => (await import("./environment/prepare.ts")).previewPreparation(app, root, space, folder)],
+    worktreeTools: [async (app, id, user, trees) => (await import("./environment/bindings.ts")).selectedTools(app, id, user, trees)],
+  },
   routes: {
     rules: codingRouteRules, legacy: Object.keys(codingRouteRules),
     async register(server, app) {

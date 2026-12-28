@@ -459,7 +459,7 @@ export function setupKey(path: string, command: string, force = false): string |
   const key = sha256(`${command}\n${locks}`);
   try {
     if (!force && readFileSync(join(dir, SETUP), "utf8") === key) return null;
-    rmSync(join(dir, SETUP), { force: true });
+    if (force) rmSync(join(dir, SETUP), { force: true });
   } catch {}
   return key;
 }

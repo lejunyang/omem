@@ -306,6 +306,8 @@ const checks: PluginSlotBlock<Checks> = {
 
 需要在飞书卡片里直接打开官方登录页时，提供 `prepareLogin(ctx)`，只签发短时链接。成员同意后，宿主用新上下文调用返回的 `complete(ctx)`。不要在准备链接时完成登录、轮询或交出会话。授权和出借分开，详见 `site/develop/extensions.md`。
 
+**给交办提供专用工具**。宿主支持 `api.supportsCodingTools` 时，私有凭据插件可在 `provides.codingTools` 中登记 `{ name, install }`。来源标识为 `插件名:凭据名`。主人批准后，`install({ directory, version, signal })` 把指定版本的可执行文件放到 `directory/bin/<name>`，用 `--version` 能查到版本。只写本次工具的文件，不创建链接，不复制登录状态。停用插件会中止安装，旧产物也不再加载。
+
 **给成员提供下载源**。在 `api.supportsDownloads` 为真时，凭据可在 `provides.downloads` 里登记多个 `CredentialDownload`。下面的例子只允许读取一个包的索引和安装包，登录过程已经把这名成员的令牌存入 `ctx.secret`。
 
 ```ts

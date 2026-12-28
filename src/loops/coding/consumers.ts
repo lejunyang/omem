@@ -3,6 +3,13 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
+  {
+    id: "coding.environment",
+    roles: ["coding-environment"],
+    runs: ["code", "review", "coding-check"],
+    reads: [{ kind: "asks", required: false }], writes: [{ kind: "asks", required: false }],
+    files: ["environment/discovery.ts", "environment/approvals.ts", "tools/environment.ts"],
+  },
   // coder.md / checks/pre-check.ts + code.ts：预查与编码共用 code 运行；交需求测试、待决和任务结果。
   {
     id: "code",
@@ -13,7 +20,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false }, { kind: "repo-lessons", required: false },
+      { kind: "skills", required: false }, { kind: "repo-lessons", required: false }, { kind: "asks", required: false },
     ],
     writes: [{ kind: "requirements", required: false }, { kind: "asks", required: false }],
     files: [

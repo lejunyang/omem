@@ -1,6 +1,6 @@
 import { dbTurn } from "../../../core/db.ts";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
@@ -84,8 +84,9 @@ export async function startSandboxed(scope: SandboxedCommand, command: string, c
   const { app, runId, userId, spaceId } = scope;
   const profile = scope.member ? { ...COMMAND, memberCommand: true } : COMMAND;
   const gate = commandGateDir(app, true), inbox = artifactInbox(app, runId);
+  const tools = scope.workspace.toolBin ? { PATH: [scope.workspace.toolBin, process.env.PATH].filter(Boolean).join(delimiter) } : undefined;
   const { box, note } = await ownRun(app, profile, cwd, false, runId, { userId, spaceId, kind: null, workspace: () => scope.workspace,
-    inbox, repositoryCommand: true, env: agentToolEnv(app.home, "", "", gate) });
+    inbox, repositoryCommand: true, env: agentToolEnv(app.home, "", "", gate, tools) });
   if (!box) throw new SandboxStartError(note);
   const base = new URL(app.baseUrl!);
   if (box.isolatedNetwork) base.hostname = "127.0.0.1";
@@ -96,7 +97,7 @@ export async function startSandboxed(scope: SandboxedCommand, command: string, c
       const packages = await sandboxPackageEnv(app, token, base.origin);
       signal.throwIfAborted();
       const child = launch("sh", ["-c", command], { cwd, stdin: "ignore", ownSandbox, baseEnv: publicEnv(process.env),
-        env: { ...agentToolEnv(app.home, base.origin, token, gate), ...packages, GIT_TERMINAL_PROMPT: "0",
+        env: { ...agentToolEnv(app.home, base.origin, token, gate, tools), ...packages, GIT_TERMINAL_PROMPT: "0",
           GIT_ASKPASS: join(app.home, "bin", "sandbox", "bin", "git-askpass"), ...env, OMEM_ARTIFACTS: inbox } });
       child.once("close", release);
       child.once("error", release);

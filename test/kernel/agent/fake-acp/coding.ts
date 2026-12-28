@@ -25,6 +25,31 @@ export async function runTasks({ p, prompt, say, sessions, cwds }: Scenario): Pr
   };
   try {
     if (prompt.includes("只输出一个 JSON")) { await say("{}"); return { stopReason: "end_turn" as const }; }
+    if (prompt.includes("的编码环境，调用 submit_environment") && process.env.FAKE_ENVIRONMENT) {
+      const cwd = cwds.get(p.sessionId)!;
+      const guide = readFileSync(join(cwd, "AGENTS.md"), "utf8");
+      if (!guide.includes("workkit install")) throw new Error("missing project instructions");
+      const report = JSON.parse(process.env.FAKE_ENVIRONMENT);
+      const result = await call("submit_environment", report);
+      if (result.isError) throw new Error(JSON.stringify(result.content));
+      await say("已确认项目安装方式。");
+      return { stopReason: "end_turn" };
+    }
+    if (process.env.FAKE_REQUEST_INSTALL && prompt.includes("独立")) {
+      const cwd = cwds.get(p.sessionId)!;
+      const mark = join(cwd, ".interrupted");
+      if (!existsSync(mark)) {
+        writeFileSync(mark, "first");
+        const result = await call("request_install", JSON.parse(process.env.FAKE_REQUEST_INSTALL));
+        if (result.isError) throw new Error(JSON.stringify(result.content));
+        await say("已申请工具，等待恢复。");
+      } else {
+        const output = execFileSync("go", ["version"], { cwd, encoding: "utf8" }).trim();
+        appendFileSync(mark, output);
+        await say("恢复后已核对环境。");
+      }
+      return { stopReason: "end_turn" };
+    }
     // FAKE_DESIGN_NEEDED: the designer before coding (designs/work.ts). A first version with a question
     // for the owner; asked again with what the owner said, the next version under the same id.
     if (prompt.includes("# 写方案")) {

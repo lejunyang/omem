@@ -107,11 +107,10 @@ async function checkNow(ctx: RunContext) {
   await setRunOutput(app, latest.id, { repositoryCheckEvidence: [
     ...pending, ...previous.filter(p => !pending.some(c => p.space === c.space && p.full === c.full && p.head === c.head)),
   ] });
-  if (run.input.repair || waitingForEnvironment(run)?.repair) {
-    const trees = await worktreesOf(app, run.parentId!);
-    await prepareRepositories({ ...ctx, run: latest, worktrees: trees.filter(w => spaces.includes(w.space)), phase: "recheck", force: true });
-    await validate();
-  }
+  const trees = await worktreesOf(app, run.parentId!);
+  await prepareRepositories({ ...ctx, job: run, run: latest, worktrees: trees.filter(w => spaces.includes(w.space)),
+    phase: "recheck", checkOnly: true, force: !!run.input.repair || waitingForEnvironment(run)?.repair });
+  await validate();
   await addRunEvent(app, latest.id, "status", { text: "开始重新检查当前提交，不改代码、不推送。", checkRunId: run.id });
   const writes: Promise<unknown>[] = [];
   const event = (type: string, data: unknown) => {

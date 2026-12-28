@@ -7,6 +7,7 @@ export type EnvironmentIssue = {
   tool?: string;
   version?: string;
   approval?: string;
+  automatic?: boolean;
 };
 export type EnvironmentWait = EnvironmentIssue & {
   phase: EnvironmentPhase; space: string; since: string; key: string; attempts: number;

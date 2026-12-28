@@ -358,6 +358,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
   supportsCommandQueries?: true;
   supportsCommandLead?: true;
   supportsDottedCommandLead?: true;
+  supportsCodingTools?: true;
   supportsDownloads?: true;
   supportsOutcomeCredential?: true;
   supportsBrowserLogin?: true;

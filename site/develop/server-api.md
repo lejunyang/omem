@@ -125,7 +125,7 @@ export default function register(api) {
 | --- | --- |
 | 命令环境、模型来源和安装信息 | `supportsMemberCommandEnv`、`supportsOwnerCommandEnv`、`supportsMemberModelSources`、`supportsMemberInstallView` |
 | 命令描述、分组、参数和查询 | `supportsDynamicCommandDescription`、`supportsDynamicGroup`、`supportsCommandInputs`、`supportsCommandDescribe`、`supportsCommandQueries`、`supportsCommandLead`、`supportsDottedCommandLead` |
-| 下载、执行结果、浏览器登录和 Git 主机 | `supportsDownloads`、`supportsOutcomeCredential`、`supportsBrowserLogin`、`supportsGitHosts` |
+| 交办工具、下载、执行结果、浏览器登录和 Git 主机 | `supportsCodingTools`、`supportsDownloads`、`supportsOutcomeCredential`、`supportsBrowserLogin`、`supportsGitHosts` |
 
 `api.acceptsCommandLoginEnv(key)` 检查某个环境变量能否用于命令登录。宿主提供 `api.resolveCommand` 时，`show` 可以写 `expiresInSec`。
 

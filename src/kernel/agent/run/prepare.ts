@@ -1,3 +1,4 @@
+import { delimiter } from "node:path";
 import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../../core/seq.ts";
 import { memberGitEnv } from "../git/owner-git.ts";
 import { ownModelProfile } from "../credentials/member-model-launch.ts";
@@ -383,14 +384,22 @@ export async function prepareRun(
   const legacyFull = !readOnly && !input.shadow && (input.fullAccess ?? ownDefault);
   const allowWrites = !readOnly && (spec ? spec.writes : role!.writes);
   const guestTurn = !!input.guestTurn || guest;
+  const assigned = input.worktrees ?? input.reviewTrees;
+  const selectedTools = local && input.runId && assigned?.length && !guestTurn && !input.shadow && !input.replay && !input.boardAccess
+    ? await extensions("worktreeTools")[0]?.(app, input.runId, userId, assigned) : undefined;
+  if (selectedTools?.bin) {
+    const key = process.platform === "win32" ? "Path" : "PATH";
+    Object.assign(toolPath, selectedTools.env, { [key]: [selectedTools.bin, toolPath[key] ?? process.env[key]].filter(Boolean).join(delimiter) });
+  }
   const mounts = async (readOnly: boolean) => {
     // The evaluation creates this private cwd just for this arm, so restoring relative outputs need
     // not make the library or a repository writable.
     if (input.replay?.view.commandReplay?.root === cwd) return { ro: [], rw: [canonical(cwd)] };
     const trees = input.worktrees ?? (readOnly ? input.reviewTrees : undefined);
-    return trees && (trees.length || input.worktreeAccess === "read") ? await workspaceMounts(app, trees,
+    const mount = trees && (trees.length || input.worktreeAccess === "read") ? await workspaceMounts(app, trees,
       input.worktreeAccess === "commit" ? input.runId ?? undefined : undefined,
       input.worktreeAccess === "read" || readOnly ? "read" : "write", await delegationInSandbox(app, input.runId)) : undefined;
+    return mount && selectedTools?.bin ? { ...mount, ro: [...new Set([...mount.ro, ...selectedTools.ro])], toolBin: selectedTools.bin } : mount;
   };
   const kind = sandboxKind(input), sandboxReadOnly = guestTurn || !allowWrites || !!input.shadow;
   const isolation = await ownRun(app, profile, cwd, sandboxReadOnly, input.runId,

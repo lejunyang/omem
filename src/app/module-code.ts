@@ -57,6 +57,7 @@ import "../adapters/remote/emulator/tools/index.ts";
 import "../adapters/remote/queries/tools/index.ts";
 import "../adapters/channels/lark/hooks/index.ts";
 import "../loops/designs/hooks/coding.ts";
+import "../loops/coding/environment/approvals.ts";
 import "../loops/designs/tools/read.ts";
 import "./tools/coding/design.ts";
 import "../context/memory/tools/notes.ts";

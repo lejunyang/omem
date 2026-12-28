@@ -171,11 +171,13 @@ async function runThrough(user: string) {
 it("进不了沙箱就停下，准备命令和检查命令不退到宿主机上跑", async () => {
   // The machine says it can, but there is no bubblewrap to start: no command and no backend goes on without it.
   const { id, error, events, left } = await runThrough("wang");
-  expect(error).toContain("没进沙箱");
+  expect(error).toContain("沙箱");
+  expect((await getRun(app, id)).output.environmentWait).toMatchObject({ reason: "sandbox", phase: "prepare" });
   expect(left).toEqual([]);
   expect(events.find(e => e.executor)).toMatchObject({ executor: "sandbox", text: expect.stringContaining("在沙箱里") });
-  expect(events.some(e => /准备命令失败，退出码 -1/.test(e.text))).toBe(true);
-  expect(await auditLog(app)).toContainEqual(expect.objectContaining({ action: "code.setup", target: id, detail: expect.objectContaining({ executor: "sandbox", userId: "wang" }) }));
+  expect(events.some(e => /准备依赖/.test(e.text))).toBe(false);
+  expect(await auditLog(app)).toContainEqual(expect.objectContaining({ action: "code.environment.preflight", target: id, detail: expect.objectContaining({ executor: "sandbox", userId: "wang" }) }));
+  expect((await auditLog(app)).some(a => a.target === id && ["code.setup", "code.check"].includes(a.action))).toBe(false);
   // Lost after it was started: nothing runs at all, and it says what to do.
   setSandboxSupportForTests({ ok: false, reason: "测试机没有沙箱" });
   const again = await round("wang", { continueFrom: id, round: 2 });
@@ -189,7 +191,7 @@ it("同样的命令由有全局权限的成员交办，照旧在宿主机上跑"
   expect(error).toBe("");
   expect(out).toMatchObject({ verdict: expect.any(String) });
   expect(left).toEqual(["setup", "check"]);
-  expect(events.filter(e => e.executor).map(e => e.executor)).toEqual(["host", "host"]);
+  expect(events.filter(e => e.executor).map(e => e.executor)).toEqual(["host", "host", "host"]);
 }, 240_000);
 
 const lease = async (runId: string) => {

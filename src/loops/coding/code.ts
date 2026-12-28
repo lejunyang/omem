@@ -34,6 +34,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 import { prepareRepositories } from "./environment/prepare.ts";
 import { waitingForEnvironment, withEnvironmentWait } from "./environment/wait.ts";
 import { EnvironmentBlocked, environmentIssue } from "./environment/issues.ts";
+import { interruptForRequests } from "./environment/requests.ts";
 import { activeRecheck } from "./checks/recheck-guard.ts";
 import { type Check, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
 import { type CodeInput, authoredByOthers, reviewerEmail } from "./run/request.ts";
@@ -225,7 +226,7 @@ ${input.task}
   const savedLessonBases = (retried?.output.lessonBases ?? run.output.lessonBases ?? (input.peerFinished ? run.input.lessonBases : undefined)) as Record<string, string> | undefined;
   const lessonBases = savedLessonBases ?? Object.fromEntries(worktrees.map(w => [w.space, git(workDirOf(w), ["rev-parse", "HEAD"]).stdout.trim()]));
   await ctx.output({ lessonBases });
-  if (!skipCoder || taskWork && repos.some(commandFor)) await prepareRepositories({ ...ctx, worktrees, force: wait?.repair });
+  if (!skipCoder || taskWork && repos.some(commandFor)) await prepareRepositories({ ...ctx, worktrees, force: wait?.repair, phase: wait?.phase });
   // A task-driven delegation: what to revert first, then the tasks this round codes (code-tasks.ts).
   const taskMode = !!(await getRun(app, rootRunId)).input.taskMode && !input.branches && !skipCoder && !input.peerCoder;
   // A round that only takes things back (the owner reverted, nothing to code): no coding Agent.
@@ -329,6 +330,7 @@ ${input.task}
     coderReply = input.branches ? branchSummary(worktrees) : skipCoder ? synced?.summary ?? "" : gitOnly ?? (input.peerFinished ? input.task : coded ? String(coded.coderSummary) : await code());
   } catch (error) {
     if ((await activeBranchSync(app, rootRunId))?.stopped) return pauseBranchSync();
+    if (error instanceof EnvironmentBlocked) throw error;
     if (!ctx.signal.aborted && !(error instanceof ResumeRunAt) && error instanceof Error && error.message !== "CANCELLED") {
       const stops = await import("./code-stops.ts");
       // A spent quota, by the owner's setting: the round goes back to the queue until it resets and goes
@@ -518,7 +520,7 @@ ${input.task}
       };
       const result = await runRole(app, {
       role: "coder",
-      addTools: ["sync_branch", ...(nameable.size ? ["name_work_branch"] : []), ...(taskMode ? ["plan_tasks", "finish_task", "report_task", "ask_reviewer", ...(app.config.agents.autoAdvance.parallelCoders ? ["dispatch_tasks"] : [])] : []), "attach_artifact", "report_tests", ...(describes ? ["submit_design"] : [])],
+      addTools: ["sync_branch", "request_install", ...(nameable.size ? ["name_work_branch"] : []), ...(taskMode ? ["plan_tasks", "finish_task", "report_task", "ask_reviewer", ...(app.config.agents.autoAdvance.parallelCoders ? ["dispatch_tasks"] : [])] : []), "attach_artifact", "report_tests", ...(describes ? ["submit_design"] : [])],
       execution: input.execution,
       spaceId: run.spaceId!,
       spaces,
@@ -537,6 +539,7 @@ ${input.task}
       ...(guards.some((g) => g.memberSandbox) && owner !== OWNER ? { requireSandbox: true } : {}),
       });
       await goingAgain();
+      await interruptForRequests(app, run.id);
       await ctx.output({ coderProgress: truncate(replyOf(result), 3500), ...(result.sessionId ? { coderAttempt: { ai: result.ai, sessionId: result.sessionId } } : {}) });
       return result;
     };

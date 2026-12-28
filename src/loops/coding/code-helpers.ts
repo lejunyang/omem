@@ -8,7 +8,7 @@ import { git, gitAsync } from "../../core/git.ts";
 import { all, run as sql, dbTurn, dbLater } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
-import { addWorktree, prepareTree } from "./code.ts";
+import { addWorktree } from "./code.ts";
 import { unmerged, resolveConflicts } from "./branch/code-sync.ts";
 import { identity } from "./branch/code-branch.ts";
 import { commitsByTask, commitTaskNumbers, getTask, taskLabel, taskText, updateTask, workRootOf, type CodeTask } from "./tasks/code-tasks.ts";
@@ -18,7 +18,7 @@ import { getSpace, type Space } from "../../core/spaces.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
 import { retireRecordedSession } from "../../kernel/agent/session/session-cleanup.ts";
 import type { WorktreeRef } from "./branch/worktree-index.ts";
-import { listWorkspaces, releaseWorkspace, setupCommandFor, setupDone, setupKey } from "./branch/workspaces.ts";
+import { listWorkspaces, releaseWorkspace } from "./branch/workspaces.ts";
 
 /**
  * Parallel coding inside a round (docs/v2/loops/coding/coding-loop.md §4.2). The round's coder (the lead) hands
@@ -208,14 +208,8 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
       const wt = { ...round.worktrees.find((w) => w.space === repo.id)!, path, start: heads[repo.id], ...(slot ? { slot } : { slot: undefined }), inPlace: undefined };
       h.worktrees.push(wt);
       await setRunOutput(app, h.runId, { worktrees: h.worktrees });
-      const dir = slot ?? path;
-      const command = setupCommandFor(repo, dir);
-      const key = command ? setupKey(dir, command) : null;
-      if (command && key) {
-        const r = await prepareTree(app, await getRun(app, roundRunId), wt, command, round.signal, h.runId);
-        if (r.code === 0) setupDone(dir, key);
-        else await log(`准备命令失败，退出码 ${r.code}`);
-      }
+      const { prepareHelper } = await import("./environment/prepare.ts");
+      await prepareHelper(app, await getRun(app, roundRunId), wt, h.runId, round.signal);
     }
     await setRunOutput(app, h.runId, { worktrees: h.worktrees });
     const cwd = h.worktrees.length > 1 ? base : h.worktrees[0].slot ?? h.worktrees[0].path;

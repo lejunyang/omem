@@ -15,6 +15,7 @@ import type { StartedCommand } from "../../../kernel/agent/sandbox/sandbox-comma
 import { logCleanupError } from "../../../kernel/agent/sandbox/sandbox-tmp.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { repositoryMounts, repositorySandbox, workDirOf } from "../branch/workspaces.ts";
+import { pathFor, selectedTools, type ToolView } from "../environment/bindings.ts";
 import { changeBase } from "../branch/code-branch.ts";
 
 /** A round of a delegation that stays in the sandbox stops before anything runs where there is none, as after an update that lost it. */
@@ -33,7 +34,7 @@ export type CommandPlace = { start(command: string, cwd: string, env: Record<str
  * It commits into a Git directory of its own, whose commits the host takes over afterwards; that directory only
  * borrows the repository's objects, so its configuration and remotes stay outside.
  */
-export async function commandPlace(app: App, runId: string, wt: WorktreeRef): Promise<CommandPlace | undefined> {
+export async function commandPlace(app: App, runId: string, wt: WorktreeRef, view?: ToolView): Promise<CommandPlace | undefined> {
   const scope = await repositorySandbox(app, runId);
   if (!scope) return;
   const actor = join(runId, "commands", randomUUID());
@@ -42,6 +43,12 @@ export async function commandPlace(app: App, runId: string, wt: WorktreeRef): Pr
     async start(command, cwd, env, signal, watch) {
       const workspace = await repositoryMounts(app, actor, scope.userId, wt);
       mounted = true;
+      const tools = view ?? await selectedTools(app, runId, scope.userId, [wt]);
+      if (tools.bin) {
+        workspace.ro = [...new Set([...workspace.ro, ...tools.ro])];
+        workspace.toolBin = tools.bin;
+        env = { ...env, ...tools.env };
+      }
       const { startSandboxed } = await import("../../../kernel/agent/sandbox/sandbox-command.ts");
       await startSandboxed({ app, runId, ...scope, spaceId: wt.space, workspace }, command, cwd, env, signal, watch);
     },
@@ -138,18 +145,19 @@ async function planHostCommand(app: App, run: Run, wt: WorktreeRef, operation: "
   const userId = await runUser(app, run.id);
   const workId = String(run.input.continueFrom ?? run.id);
   const runId = helperRunId ?? run.id;
-  const place = await commandPlace(app, runId, wt);
+  const view = await selectedTools(app, runId, userId, [wt]);
+  const place = await commandPlace(app, runId, wt, view);
   const boxed = !!place;
   const detail = { executor: boxed ? "sandbox" : "host", userId, workId, runId, ...(helperRunId && { roundId: run.id }), space, operation };
   await audit(app, "host", `code.${operation}`, runId, detail);
   await addRunEvent(app, runId, "status", { ...detail, text: `宿主${boxed ? "在沙箱里" : ""}为 ${userId} 的交办 ${workId} 在 ${space} ${operation === "setup" ? "准备依赖" : "执行仓库检查"}` });
-  return { userId, place };
+  return { userId, place, tools: place ? {} : pathFor(view) };
 }
 
 /** Prepare a worktree's dependencies; `helperRunId`: the coding helper whose worktree it is. */
 export async function prepareTree(app: App, run: Run, wt: WorktreeRef, command: string, signal: AbortSignal, helperRunId?: string) {
-  const { place } = await planHostCommand(app, run, wt, "setup", helperRunId);
-  return shell(command, workDirOf(wt), signal, undefined, undefined, place);
+  const { place, tools } = await planHostCommand(app, run, wt, "setup", helperRunId);
+  return shell(command, workDirOf(wt), signal, undefined, tools, place);
 }
 
 /** One execution path for repository checks and improvement measurements, including command rules. */
@@ -158,12 +166,12 @@ export async function repositoryCommand(app: App, run: Run, wt: WorktreeRef, com
   const { artifactInbox, collectInbox, takenText } = await import("../../../kernel/agent/run/artifacts.ts");
   const { commandGateDir, withGatePath } = await import("../../../kernel/agent/commands/command-gate.ts");
   const { issueToolToken, revokeToolToken } = await import("../../../agents/tools.ts");
-  const { userId, place } = await planHostCommand(app, run, wt, "check");
+  const { userId, place, tools } = await planHostCommand(app, run, wt, "check");
   const given = { ...(base ? { OMEM_BASE: base } : {}), OMEM_ARTIFACTS: artifactInbox(app, run.id) };
   // The sandbox brings its own gate, token and environment (sandbox-command.ts).
   const gate = place ? null : commandGateDir(app);
   const token = gate ? issueToolToken({ runId: run.id, spaceId: wt.space, spaces: [wt.space], tools: new Set(), actor: "agent", userId }) : null;
-  const env = place ? given : withGatePath({ ...process.env, ...given, ...(token ? { OMEM_URL: app.baseUrl, OMEM_TOKEN: token } : {}) }, gate);
+  const env = place ? given : withGatePath({ ...process.env, ...tools, ...given, ...(token ? { OMEM_URL: app.baseUrl, OMEM_TOKEN: token } : {}) }, gate);
   try {
     const result = await shell(command, workDirOf(wt), signal, timeoutMs, Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)), place);
     const taken = await collectInbox(app, run.id, { source: "check", by: "host", caption: `检查：${command}` });

@@ -12,6 +12,7 @@ import { findSpace } from "../../core/spaces.ts";
 import { HttpError, now as isoNow, stripAnsi } from "../../core/util.ts";
 import { codeFolders, worktreesOf } from "../../loops/coding/code.ts";
 import { getRun } from "../agent/run/runs.ts";
+import { extensions } from "../modules/extension-points.ts";
 import { setupCommandFor, setupDone, setupKey, workDirOf } from "../../loops/coding/branch/workspaces.ts";
 
 /**
@@ -224,7 +225,8 @@ export async function startPreview(app: App, b: { run: string; space: string; na
   for (const p of previews.values()) if (p.space === b.space && live(p)) await end(app, p, "stopped", "同一个仓库开了另一个预览", "replaced");
   // Dependencies first, by the same rule as coding: when this folder never ran the setup command, or its lockfiles changed.
   const repo = await findSpace(app, b.space);
-  const setup = repo ? setupCommandFor(repo, target.folder) : null;
+  const prepared = repo ? await extensions("previewPreparation")[0]?.(app, root, b.space, target.folder) : undefined;
+  const setup = repo && !prepared?.prepared ? setupCommandFor(repo, target.folder) : null;
   const setupAs = setup ? setupKey(target.folder, setup) : null;
   const now = Date.now();
   const base = pathPreviews(app) && usesPreviewBase(cmd.command) ? previewBasePath(id) : "/";
@@ -247,14 +249,14 @@ export async function startPreview(app: App, b: { run: string; space: string; na
   changed(app);
   const go = async () => {
     Object.assign(p, { status: "starting", commandAt: Date.now() });
-    await launch(app, p, cmd.command, async (code) => {
+    await launch(app, p, cmd.command, prepared?.env, async (code) => {
       const ports = p.everPorts ? "" : "，没有开出端口（看输出）";
       await end(app, p, "exited", code === 0 ? `命令结束了${ports}` : `命令退出（${code ?? "被终止"}）${ports}`, "exited", code);
     });
   };
   if (setup && setupAs) {
     const started = Date.now();
-    await launch(app, p, setup, async (code) => {
+    await launch(app, p, setup, undefined, async (code) => {
       if (p.status !== "preparing") return;
       if (code !== 0) return end(app, p, "exited", `准备命令失败（退出码 ${code ?? "被终止"}）`, "exited", code);
       setupDone(target.folder, setupAs);
@@ -288,7 +290,7 @@ export function previewEnv(base: NodeJS.ProcessEnv = process.env, p?: { id: stri
 }
 
 /** Run one command of the preview in its folder (its own process group), output into its log. */
-async function launch(app: App, p: Preview, command: string, exited: (code: number | null) => unknown) {
+async function launch(app: App, p: Preview, command: string, tools: Record<string, string> | undefined, exited: (code: number | null) => unknown) {
   const isWin = process.platform === "win32";
   p.log = `${p.log}$ ${command}\n`.slice(-LOG_MAX);
   let child: ChildProcess;
@@ -300,7 +302,7 @@ async function launch(app: App, p: Preview, command: string, exited: (code: numb
       windowsHide: true,
       windowsVerbatimArguments: isWin,
       stdio: ["ignore", "pipe", "pipe"],
-      env: previewEnv(process.env, p, app.config.preview),
+      env: previewEnv({ ...process.env, ...tools }, p, app.config.preview),
     });
   } catch (e) {
     p.log = `${p.log}${(e as Error).message}\n`.slice(-LOG_MAX);

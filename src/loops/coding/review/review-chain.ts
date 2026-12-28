@@ -476,9 +476,9 @@ async function runReview(ctx: RunContext) {
   await (await import("../checks/recheck-guard.ts")).requireRecheckIdle(ctx.app, String(target.input.continueFrom ?? target.id));
   const { waitingForEnvironment } = await import("../environment/wait.ts");
   const wait = waitingForEnvironment(ctx.run);
-  if (wait?.repair) {
+  if (wait) {
     const { prepareRepositories } = await import("../environment/prepare.ts");
-    await prepareRepositories({ ...ctx, run: target, worktrees: await worktreesOf(ctx.app, String(target.input.continueFrom ?? target.id)), phase: wait.phase, force: true });
+    await prepareRepositories({ ...ctx, job: ctx.run, run: target, worktrees: await worktreesOf(ctx.app, String(target.input.continueFrom ?? target.id)), phase: wait.phase, force: wait.repair, checkOnly: true });
   }
   if (splitOnly) {
     await splitChangePoints(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, revise, execution });

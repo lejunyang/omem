@@ -29,7 +29,7 @@ export async function environmentAction(app: App, actor: string, id: string, req
     const recent = await one<{ id: string; status: string }>(app.db,
       "select id,status from runs where parent_id=? and kind='coding-check' order by created_at desc limit 1", first.id);
     const check = recent ? await getRun(app, recent.id) : null;
-    return { runId: latest.id, wait: wait ?? null, waitingRun: wait ? current.id : null,
+    return { runId: latest.id, environments: latest.output.environments ?? [], wait: wait ?? null, waitingRun: wait ? current.id : null,
       active: active ?? null, check: check && check.input.codeRunId === latest.id ?
         { ...recent, passed: check.output.passed, results: check.output.results, error: check.error } : null,
       canCheck: !!first.input.taskMode && !first.input.branches && latest.status === "done" && !active && current === latest && Array.isArray(latest.output.repos),

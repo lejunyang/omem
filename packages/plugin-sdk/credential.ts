@@ -295,6 +295,14 @@ export type CredentialBrowser = {
     cookies: { name: string; value: string; path?: string; sameSite?: "Lax" | "Strict" | "None"; expiresAt?: number }[];
   } | null>;
 };
+/** A trusted private installer for one versioned coding tool. Write only immutable files under
+ * directory, with one executable at bin/<name>. Never copy a login, token or cache into the output.
+ * The host obtains permission before calling. Project documents and command lines are never passed. */
+export type CodingToolInstaller = {
+  name: string;
+  install(input: { directory: string; version: string; signal: AbortSignal }): Promise<void>;
+};
+
 export type CredentialDef = {
   modelSource?: MemberModelSource;
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */
@@ -331,7 +339,7 @@ export type CredentialDef = {
   logout?(ctx: CredentialContext): Promise<void>;
   /** After a login or a refresh: write the credential where this person's tools look for it. */
   provide?(ctx: CredentialContext): Promise<void>;
-  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[]; browser?: CredentialBrowser };
+  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[]; codingTools?: CodingToolInstaller[]; browser?: CredentialBrowser };
   /** Query access for req.user (the subject), using ctx only to authenticate the query.
    * For command lending, req.user is the requester if only a login is missing, or the consenting
    * holder if the requester lacks access and is borrowing the holder's read permission.
@@ -363,6 +371,7 @@ export type CredentialApi = {
   supportsCommandLead?: true;
   /** The host accepts dotted option names such as "--output.format=" in lead. */
   supportsDottedCommandLead?: true;
+  supportsCodingTools?: true;
   supportsDownloads?: true;
   /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
   supportsOutcomeCredential?: true;

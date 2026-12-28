@@ -169,6 +169,8 @@ export type SandboxPlan = {
 };
 
 export type WorkspaceMounts = Pick<SandboxPlan, "ro" | "rw" | "links" | "pointers" | "privateTmp"> & {
+  /** Selected SDKs for this worktree precede the backend runtime in child commands. */
+  toolBin?: string;
   /** Host-selected directories actually opened for this turn; dropped with a one-off borrowed workspace. */
   runDirs?: import("./mount-plan.ts").RunDirectories;
   /**
@@ -257,9 +259,14 @@ export function sandboxCommand(resolved: { file: string; prefix: string[] }, arg
     ...(plan.links ?? []).map(l => l.path), ...(plan.pointers ?? []).map(p => p.path)];
   if (hide.some(p => p !== "/tmp" && inside(plan.cwd, p)) && !shownIn(plan)(plan.cwd) && !created.some(p => inside(p, plan.cwd)))
     throw new SandboxStartError("成员沙箱没有挂载工作目录，请检查空间目录和工作区挂载");
+  const env = sandboxEnv(baseEnv, runEnv, acct, hide, nodeBin);
+  if (workspace?.toolBin) {
+    const bins = workspace.toolBin.split(delimiter).filter(dir => env.PATH.split(delimiter).includes(dir));
+    env.PATH = [...new Set([...(acct.guarded ? [acct.guarded] : []), ...bins, ...env.PATH.split(delimiter)])].join(delimiter);
+  }
   return {
     file: s.bwrap,
     ...bwrapArgs(plan, ...configFiles),
-    env: sandboxEnv(baseEnv, runEnv, acct, hide, nodeBin),
+    env,
   };
 }

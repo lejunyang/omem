@@ -33,6 +33,10 @@ const outcome = z.union([
 ]);
 const hostPattern = (message: string) => z.string().max(253).regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i, message);
 const providesSchema = z.object({
+  codingTools: z.array(z.object({
+    name: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/),
+    install: z.custom<NonNullable<CredentialDef["provides"]["codingTools"]>[number]["install"]>(v => typeof v === "function"),
+  }).strict()).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "工具不能重复声明").optional(),
   browser: z.object({
     origin: z.string().url().refine(value => {
       if (!URL.canParse(value)) return false;
