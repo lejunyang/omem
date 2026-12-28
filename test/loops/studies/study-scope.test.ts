@@ -51,6 +51,52 @@ describe("研究范围", () => {
       expect((await studyView(a, item.id)).scope).not.toHaveProperty("candidates");
     }
   });
+  it("研究按空间给查看、维护、判定和结束权限，规划只接受分配的阶段", async () => {
+    const app = await fixture();
+    const { callTool } = await import("../../../src/agents/tools.ts");
+    const userId = "reader";
+    await createUser(app, { id: userId, name: "小林" });
+    await createSpace(app, { id: "project", name: "项目 A" });
+    await addMember(app, "project", userId, "editor");
+    const item = await upsertItem(app, undefined, { spaceId: "project", userId, kind: "watch", title: "示例研究" }, "user");
+    const runTool = (tool: string, args: object, runId: string | null = null) => callTool({
+      app, userId, runId, actor: "agent", tools: null, spaces: ["project"], spaceId: "project",
+    }, tool, args);
+    const grant = (cap: string) => run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'space','project','allow',?,'owner')", userId, cap, new Date().toISOString());
+    expect((await runTool("read_ledger", { item: item.id })).deniedCapability).toBe("studies.view");
+    await grant("studies.view");
+    await saveFlow(app, JSON.stringify({ id: "my-study", name: "示例研究", space: "project", stages: [
+      { id: "plan", name: "定方向", by: { run: {} }, tools: ["propose_directions"] },
+      { id: "try", name: "试验", by: { object: "trials" } },
+    ] }), "user");
+    await startFlow(app, item.id, "my-study", { actor: "owner", userId });
+    const args = { item: item.id, directions: [plan()] };
+    expect((await runTool("propose_directions", args)).isError).toBe(true);
+    const planner = (await getStage(app, item.id, "plan")).control.runId!;
+    const planned = await runTool("propose_directions", args, planner);
+    expect(planned.isError, planned.text).toBe(false);
+    expect((await runTool("read_ledger", { item: item.id }, planner)).isError).toBe(true);
+    const [d] = await directions(app, item.id);
+    await confirmDirection(app, d.id, "", {}, false);
+    const [t] = await trials(app, item.id);
+    await run(app.db, "update study_trials set state='reported',result='failed' where id=?", t.id);
+    const finding = { item: item.id, kind: "defect", title: "退出码异常", trials: [t.id], repro: "缺少参数" };
+    expect((await runTool("record_finding", finding)).isError).toBe(true);
+    await grant("studies.findings.edit");
+    const filed = await runTool("record_finding", finding);
+    expect(filed.isError, filed.text).toBe(false);
+    expect((await runTool("read_ledger", { item: item.id })).text).toContain("退出码异常");
+    const decision = { item: item.id, finding: (await findings(app, item.id))[0].id, state: "confirmed" };
+    expect((await runTool("revise_study_finding", decision)).isError).toBe(true);
+    await grant("studies.findings.decide");
+    expect((await runTool("revise_study_finding", decision)).isError).toBe(false);
+    const end = { direction: d.id, state: "done", conclusion: "已记录退出码问题" };
+    expect((await runTool("close_direction", end)).isError).toBe(true);
+    await grant("studies.directions.edit");
+    expect((await runTool("close_direction", end)).isError).toBe(false);
+    await run(app.db, "update study_trials set evidence=? where id=?", JSON.stringify(["src:unavailable"]), t.id);
+    expect((await runTool("read_ledger", { item: item.id })).isError).toBe(true);
+  });
   it("排队后失去仓库交办权限，不再启动编码，发现里保留原因", async () => {
     const app = await fixture();
     const member = await createUser(app, { name: "小林" });

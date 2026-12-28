@@ -46,6 +46,26 @@ describe("研究登记范围内推送", () => {
     await putScope(f.app, f.item.id, { pushPrefix: "" }, "owner"); await invoke(await getRun(f.app, (await f.stage()).control.runId!)); expect(observed.at(-1)).not.toContain("study_push");
     await ownerAction(f.app, f.item.id, "fix", "skip", "本轮先停", "owner"); expect((await f.stage()).note).toContain(`study/${f.item.id}/rerun`);
   });
+  it("研究成员只在自己的试验里按仓库推送，登记分支不能代替推送权限", async () => {
+    const f = await setup();
+    await f.authorize();
+    const member = await createUser(f.app, { id: "researcher", name: "小林" });
+    await addMember(f.app, "project", member.id, "editor");
+    await run(f.app.db, "update items set user_id=? where id=?", member.id, f.item.id);
+    await run(f.app.db, "update runs set user_id=? where id=?", member.id, f.r.id);
+    try {
+      const send = (runId: string | null) => callTool({ app: f.app, actor: "agent", role: "assistant", userId: member.id, runId,
+        spaceId: "project", spaces: ["project", "repo"], tools: new Set(["study_push"]) }, "study_push", { trial: f.trial, name: "sample", note: "交试验结果" });
+      expect((await send(f.r.id)).isError).toBe(true);
+      await run(f.app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'coding.push','space','repo','allow',?,'owner')", member.id, new Date().toISOString());
+      expect((await send(null)).isError).toBe(true);
+      const result = await send(f.r.id);
+      expect(result.isError, result.text).toBe(false);
+      expect(result.text).toContain(`study/${f.item.id}/sample`);
+    } finally {
+      await run(f.app.db, "update items set user_id='owner' where id=?", f.item.id);
+    }
+  });
   it("只能推固定远端和前缀，成功有审计与视图，原仓库和别的分支保持原样", async () => {
     const f = await setup(); await f.authorize();
     const original = await git(f.root, "rev-parse", "HEAD"), branch = `study/${f.item.id}/sample`;

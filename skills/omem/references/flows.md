@@ -48,6 +48,8 @@
 ## 研究（study 分组）
 <!-- groups: study -->
 
+成员在自己的研究里按空间授权。`studies.view` 查台账，`studies.findings.edit` 写发现和交给改，判定状态要 `studies.findings.decide`，结束方向要 `studies.directions.edit`。编码和推送另查对应仓库。规划与试验只收各自任务的结果。
+
 这组工具由流程阶段的 `tools` 或试验运行临时带上，主助手也带着（除了只给阶段交结果的两个）；阶段 `tools` 只能填本组的名字，`study_push` 例外，只能由宿主按推送授权临时授予。coach 的精确工具清单另含只读的 `read_ledger`，复盘研究技能时可在本次空间范围内读记录，不替本人判定发现；其他内置角色不因此获得 study 分组。
 
 | 工具 | 参数与用法 |

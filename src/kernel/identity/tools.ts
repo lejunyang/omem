@@ -7,6 +7,9 @@ import { can, delegateSpaces, spacesWith, type GlobalPerm, type SpacePerm } from
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
   propose_ai_policy: "settings.ai.edit",
+  propose_directions: "items.edit", trial_report: "items.edit", study_push: "items.edit",
+  record_finding: "studies.findings.edit", revise_study_finding: "studies.findings.edit",
+  queue_study_fixes: "studies.findings.edit", close_direction: "studies.directions.edit",
   list_recordings: "desktop.control", read_recording: "desktop.control", propose_operation_rule: "browser.rules.suggest",
   browser_tabs: "browser.view", browser_tabs_overview: "browser.overview", browser_tabs_propose: "ask.send", submit_tab_plan: "browser.overview",
   browser_read: "browser.read", browser_act: "browser.act", browser_fetch: "browser.fetch", browser_replay: "browser.replay",
@@ -167,6 +170,13 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
     if (name === "save_skill") return access.source("skills.own") || await can(app, userId, "agents.manage") ? allowedScope : await denied();
+    // Research may reference materials in other readable spaces. Check the item grant in
+    // the handler without filtering away the separately authorized repository and evidence.
+    if (cap === "studies.view" || cap === "studies.findings.edit" || cap === "studies.directions.edit") {
+      const range = cap === "studies.view" ? spaces : scope.writable ?? spaces;
+      return access.spaces.some(s => (!range || range.includes(s.id)) && (access.source(cap, s.id) ||
+        name === "revise_study_finding" && access.source("studies.findings.decide", s.id))) ? allowedScope : await denied();
+    }
     if (["code_branch", "code_git_status", "code_git_action", "apply_code_run"].includes(name)) {
       const read = name === "code_branch" || name === "code_git_status";
       const capable = access.spaces.filter(s => s.kind === "repo" && (!spaces || spaces.includes(s.id)) &&

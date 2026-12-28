@@ -5,7 +5,9 @@ import { all, run } from "../../core/db.ts";
 import { gitAsync } from "../../core/git.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { getRun } from "../../kernel/agent/run/runs.ts";
+import { requirePerm } from "../../kernel/identity/permissions.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
+import { getRun, runUser } from "../../kernel/agent/run/runs.ts";
 import { remoteOf, worktreesOf } from "../coding/code.ts";
 import { workDirOf } from "../coding/branch/workspaces.ts";
 import { getStage, itemFlow, type ItemFlow } from "../flows/store.ts";
@@ -34,7 +36,8 @@ async function checked(cwd: string, args: string[]) {
   return r.stdout.trim();
 }
 /** Called under the item's serial lock; caller cannot supply a repository or a full ref. */
-export async function studyPush(app: App, input: z.infer<typeof studyPushSchema>, runId: string | null, user: string) {
+export async function studyPush(app: App, input: z.infer<typeof studyPushSchema>, runId: string | null, user: string,
+  beforePush?: (target: { repo: string; path: string; remote: string; branch: string; commit: string }) => Promise<boolean>) {
   const t = await trial(app, input.trial), item = await getItem(app, t.item_id), scope = await studyScope(app, item.id);
   let repo = "", commit = "", branch = `${scope.pushPrefix}${item.id}/${input.name}`;
   try {
@@ -63,7 +66,12 @@ export async function studyPush(app: App, input: z.infer<typeof studyPushSchema>
     if (!(await checked(cwd, ["remote"])).split(/\r?\n/).includes(scope.pushRemote)) throw new HttpError(403, "登记的远端已不在仓库里");
     if (!scope.pushPrefix.endsWith("/") || /\.\.|\s|:/.test(scope.pushPrefix) || scope.pushRemote.startsWith("-")) throw new HttpError(403, "登记的推送范围不合法");
     await checked(cwd, ["check-ref-format", `refs/heads/${branch}`]);
-    const remote = await remoteOf(app, t.work_id ?? runId);
+    if (await runUser(app, runId) !== user || t.work_id && await runUser(app, t.work_id) !== user)
+      throw new HttpError(403, "试验与交办的账号不一致");
+    await requirePerm(app, user, "coding.push", repo);
+    await requirePerm(app, user, "sources.view", repo);
+    if (beforePush && !await beforePush({ repo, path: cwd, remote: scope.pushRemote, branch, commit })) return "";
+    const remote = await remoteOf(app, t.work_id ?? runId, !isToolOwner(user));
     if (remote.own) {
       // Work delegated with a space role only goes out on its person's own Git login.
       const sent = await remote.push(cwd, { space: repo, branch, commit, lease: [], remote: scope.pushRemote });
