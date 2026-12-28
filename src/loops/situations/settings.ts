@@ -10,7 +10,7 @@ import { HttpError, newId, now, sha256, sameJson, stableJson } from "../../core/
 import { cancelAsk, createAsk, registerAskAction } from "../../kernel/asks/asks.ts";
 import { getContext, removeContext, saveContext, type ContextInput, type ListenContext, type ListenKnobs } from "../intake/listen.ts";
 import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES } from "./limits.ts";
-import { checkFollowUpTrigger, deleteRule, maySetFollowUp, ruleById, saveRule } from "../rules/store.ts";
+import { checkFollowUpTrigger, deleteRule, maySetFollowUp, requireRuleSlot, ruleById, saveRule } from "../rules/store.ts";
 import { currentChatIn } from "../rules/conditions.ts";
 import { ruleInputSchema, type Rule } from "../rules/types.ts";
 import { consented, forgetRunAs, ruleGrant, syncSituationMember } from "../rules/run-as.ts";
@@ -136,6 +136,7 @@ export async function saveSituation(app: App, userId: string, input: SituationIn
   const c = await withinTx(app.db, async () => {
     if (before && revision(await requireSituation(app, userId, id)) !== revision(before)) throw new HttpError(409, "这条规则刚被改过，请重读再保存");
     if (before && confirm) return before;
+    if (!before && !isToolOwner(userId)) await requireRuleSlot(app, userId);
     return persist(app, userId, confirm ? { ...desired, status: "paused", knobs: { ...desired.knobs, reply: "none" } } : desired, compiled, manual);
   });
   for (const { id: askId } of await all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) await cancelAsk(app, askId);
@@ -188,14 +189,15 @@ export async function saveSituationAsRule(app: App, userId: string, contextId: s
   const text = (k: string) => (typeof body[k] === "string" ? (body[k] as string).trim() : undefined);
   const description = text("description");
   const start = body.trigger !== undefined || body.conditions !== undefined || body.judge !== undefined || body.judgeWith !== undefined;
-  await saveSituation(app, userId, {
+  const { confirmation } = await saveSituation(app, userId, {
     id: c.id, ...(text("name") ? { name: text("name") } : {}),
     ...(typeof body.enabled === "boolean" ? { status: body.enabled ? "active" : "paused", ...(body.enabled && c.expiresAt && c.expiresAt <= now() ? { expiresAt: null } : {}) } : {}),
     // The list sends the description back as it got it: only a changed one is a new sentence.
     ...(description !== undefined && description !== rule?.description ? { recognize: description } : {}),
     ...(start ? { rule: { trigger: body.trigger ?? rule?.trigger, conditions: body.conditions === undefined ? rule?.conditions ?? null : body.conditions, judge: body.judge ?? rule?.judge, judgeWith: body.judgeWith ?? rule?.judgeWith } as Partial<StartRule> } : {}),
   });
-  return (await ruleById(app, situationRuleId(c.id)))!;
+  const saved = (await ruleById(app, situationRuleId(c.id)))!;
+  return confirmation ? { ...saved, pendingApproval: true } : saved;
 }
 
 /**
@@ -260,6 +262,7 @@ registerAskAction("situation-enable", async (app, ask, ctx) => {
 
 export async function deleteSituation(app: App, userId: string, id: string) {
   const c = await requireSituation(app, userId, id);
+  if (!await maySetFollowUp(app, userId, c.spaceId ?? personalSpaceId(userId))) throw new HttpError(403, "没有权限删除这个空间的持续跟进");
   const { finishSituation, listSituations } = await import("./instances.ts");
   await withinTx(app.db, async () => {
     for (const i of await listSituations(app, userId, { contextId: c.id, status: "active" })) await finishSituation(app, userId, i.id);

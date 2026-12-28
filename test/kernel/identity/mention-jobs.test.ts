@@ -130,11 +130,12 @@ it("收到新消息和定时回查沿用问题原来的账号和空间，原运�
 it("成员的关注不能从本人的历史消息采样，也不能借用整理经验的运行", async () => {
   const { app, place, model, handle } = await setup();
   const c = await place();
-  await expect(() => queueCoach(app, c.id)).rejects.toThrow("主人");
+  await expect(() => queueCoach(app, c.id)).rejects.toThrow("观察自己的群");
+  await setAssist(app, { people: { [member]: { listen: true } } });
   await expect(() => learnFromHistory(app, c.id, { chats: [chat.id], days: 1 })).rejects.toThrow("主人");
   const forged = await createRun(app, { kind: "listen-coach", title: "整理", spaceId: "personal", userId: "owner", input: { contextId: c.id } });
-  await expect(handle(forged)).rejects.toThrow("主人");
-  await expect(submitPlaybook(app, forged.id, { scenes: [] })).rejects.toThrow("主人");
+  await expect(handle(forged)).rejects.toThrow("只能整理自己的关注");
+  await expect(submitPlaybook(app, forged.id, { scenes: [] })).rejects.toThrow("只能整理自己的关注");
   expect((await getContext(app, c.id))?.playbookFile).toBeFalsy();
   expect(model).not.toHaveBeenCalled();
 });
@@ -143,7 +144,7 @@ it("整理经验时核对排队、调用和交卷的账号与空间，旧任务�
   const { app, model, stored, handle } = await setup();
   const c = await defaultContext(app);
   const old = await createRun(app, { kind: "listen-coach", userId: member, spaceId: own, lane: `listen-coach:${c.id}`, title: "整理", input: { contextId: c.id } });
-  await expect(submitPlaybook(app, old.id, { scenes: [] })).rejects.toThrow("主人");
+  await expect(submitPlaybook(app, old.id, { scenes: [] })).rejects.toThrow("只能整理自己的关注");
   const job = (await queueCoach(app, c.id))!;
   expect(await stored(job)).toEqual({ user_id: "owner", space_id: "personal" });
   expect(await queueCoach(app, c.id)).toBeNull();

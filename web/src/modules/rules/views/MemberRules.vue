@@ -9,12 +9,13 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import RuleScopes from "../components/RuleScopes.vue";
 import RuleSummary from "../components/RuleSummary.vue";
+import RuleFirings from "../components/RuleFirings.vue";
 import MemberRuleFields from "../components/MemberRuleFields.vue";
 import OwnRuleDetail from "../components/OwnRuleDetail.vue";
 import WakeList from "../components/WakeList.vue";
 import WakeDetail from "../components/WakeDetail.vue";
 import { eventOf, ruleAccess, spaceName, type Scope, type SharedRule, type Wake } from "../lib/rule-access";
-import { quietLine, TRIGGERS, type Rule } from "../lib/rule-model";
+import { followOf, quietLine, TRIGGERS, type Rule } from "../lib/rule-model";
 import { blankRule, canEditSpaceRule, spaceBody } from "../lib/space-rule";
 import { blankOwnRule, ownBody, type OwnRule, type OwnRules } from "../lib/own-rule";
 
@@ -44,6 +45,9 @@ function pick(id?: string, create = false) {
 
 const labelOf = (row: SharedRule | OwnRule) => TRIGGERS.find(t => t.value === eventOf(row))?.label ?? eventOf(row);
 const mine = computed(() => own.value?.rules ?? []);
+const canChange = (r: Rule) => !personal || (followOf(r) ? r.canEdit === true : !!own.value?.edit);
+const follow = (id?: string) => personal && followOf(mine.value.find(r => r.id === id));
+const urlFor = (id: string) => `${follow(id) ? "/api/rules" : endpoint}/${encodeURIComponent(id)}`;
 const rules = ref<SharedRule[]>([]);
 const wakes = ref<Wake[]>([]);
 const wake = computed(() => !loading.value && !error.value ? wakes.value.find(w => w.id === selected.value) : undefined);
@@ -124,7 +128,7 @@ watch([selected, creating, loading, retry], async ([id, create], _, cleanup) => 
 function mayWrite(id?: string) {
   if (!current() || busy.value || loading.value || error.value) return false;
   if (!id) return creating.value;
-  if (personal) return mine.value.some(r => r.id === id);
+  if (personal) return mine.value.some(r => r.id === id && (!followOf(r) || canChange(r)));
   if (shared) return id === selected.value && row.value && editable(row.value) && form.value?.id === id && form.value.canEdit === true;
   return wakes.value.some(w => w.id === id);
 }
@@ -133,12 +137,14 @@ async function save(toggle?: OwnRule) {
   if (!f || !mayWrite(f.id)) return;
   busy.value = true;
   try {
-    const body = personal ? ownBody(toggle ? { ...f, enabled: !f.enabled } : f) : spaceBody(f, space);
-    type Result = { id?: string; enabled?: boolean };
-    const result = f.id ? await put<Result>(`${endpoint}/${encodeURIComponent(f.id)}`, body) : await post<Result>(endpoint, body);
+    const next = toggle ? { ...f, enabled: !f.enabled } : f;
+    const body = follow(f.id) ? { name: next.name.trim(), enabled: next.enabled } : personal ? ownBody(next) : spaceBody(f, space);
+    if (!body.name) return void toast("写一个名字", "error");
+    type Result = { id?: string; enabled?: boolean; pendingApproval?: boolean };
+    const result = f.id ? await put<Result>(urlFor(f.id), body) : await post<Result>(endpoint, body);
     if (!current()) return;
     saved.value = JSON.stringify(form.value ?? null);
-    toast(shared && body.enabled && !result?.enabled ? "已保存，等待主人确认启用" : "已保存", "ok");
+    toast(result?.pendingApproval ? "已提交，等待本机账号持有人确认" : shared && body.enabled && !result?.enabled ? "已保存，等待主人确认启用" : "已保存", "ok");
     if (!toggle && !f.id) await pick(result?.id);
     await load();
   } catch (e) {
@@ -151,13 +157,13 @@ async function remove(item: Rule | Wake) {
   const id = item.id;
   if (!id || !mayWrite(id)) return;
   const cancel = "note" in item;
-  const ok = await confirmDialog(cancel ? "取消这个唤醒？" : "删除这条规则？", {
+  const ok = await confirmDialog(cancel ? "取消这个唤醒？" : follow(id) ? "删除规则并结束进行中的跟进？" : "删除这条规则？", {
     message: cancel ? item.note : item.name, danger: true, okText: cancel ? "取消唤醒" : "删除",
   });
   if (!ok || !mayWrite(id)) return;
   busy.value = true;
   try {
-    await del(`${endpoint}/${encodeURIComponent(id)}`);
+    await del(urlFor(id));
     if (!current()) return;
     saved.value = JSON.stringify(form.value ?? null);
     if (id === selected.value) await pick();
@@ -195,9 +201,9 @@ async function remove(item: Rule | Wake) {
               <div class="ellipsis">{{ r.name }}</div>
               <div v-if="r.description !== r.name" class="muted small clamp">{{ r.description }}</div>
               <div v-if="r.enabled && r.stopped" class="warn-text small">不触发：{{ r.stopped }}</div>
-              <div class="small muted">{{ labelOf(r) }} · {{ r.lastFiredAt ? `上次触发 ${fmtTime(r.lastFiredAt)}` : "还没有触发过" }}</div>
+              <div class="small muted"><template v-if="followOf(r)">持续跟进 · </template>{{ labelOf(r) }} · {{ r.lastFiredAt ? `上次触发 ${fmtTime(r.lastFiredAt)}` : "还没有触发过" }}</div>
             </button>
-            <UiCheckbox v-if="own?.edit" :model-value="r.enabled" switch size="sm" :disabled="busy || dirty" :aria-label="`启用 ${r.name}`" @change="save(r)" />
+            <UiCheckbox v-if="canChange(r)" :model-value="r.enabled" switch size="sm" :disabled="busy || dirty" :aria-label="`启用 ${r.name}`" @change="save(r)" />
           </div>
           <WakeList :wakes="wakes" :selected="selected" @pick="pick" @cancel="remove" />
           <p v-if="!count" class="muted small hint">还没有{{ personal ? "自己的规则" : title }}。{{ mayCreate ? "点“新建”添加一条。" : "" }}</p>
@@ -211,14 +217,27 @@ async function remove(item: Rule | Wake) {
       <RuleSummary v-else-if="summary" :rule="summary" />
       <div v-else-if="form" :key="selected" class="page" :inert="busy || undefined">
         <header class="dh row">
-          <input v-model="form.name" class="input title" :readonly="personal && !own?.edit" maxlength="60" aria-label="规则名" placeholder="规则名" />
-          <template v-if="!personal || own?.edit">
+          <input v-model="form.name" class="input title" :readonly="!canChange(form)" maxlength="60" aria-label="规则名" placeholder="规则名" />
+          <template v-if="canChange(form)">
             <UiCheckbox v-model="form.enabled" switch>启用</UiCheckbox>
             <button class="btn sm primary" :disabled="busy || !dirty" @click="save()">保存</button>
           </template>
-          <button v-if="form.id" class="btn ghost sm danger" @click="remove(form)">删除</button>
+          <button v-if="form.id && (!follow(form.id) || canChange(form))" class="btn ghost sm danger" @click="remove(form)">删除</button>
         </header>
-        <OwnRuleDetail v-if="personal && own" v-model="form" :own="own" :dirty="dirty" />
+        <template v-if="personal && followOf(form)">
+          <section class="block">
+            <strong>持续跟进</strong>
+            <p v-if="!form.follow" class="muted small">这条跟进的权限已变化，当前只能查看规则摘要。</p>
+            <dl v-else class="ro-facts">
+              <dt>空间</dt><dd>{{ spaceName(form.follow.spaceId) }}</dd>
+              <dt>开始时机</dt><dd>{{ form.description }}</dd>
+              <dt v-if="form.conditionText">条件</dt><dd v-if="form.conditionText">{{ form.conditionText }}</dd>
+              <dt>跟进内容</dt><dd class="note">{{ form.follow.note }}</dd>
+            </dl>
+          </section>
+          <RuleFirings v-if="form.follow" :firings="mine.find(r => r.id === form?.id)?.firings ?? []" :hits="form.hits ?? 0" follow />
+        </template>
+        <OwnRuleDetail v-else-if="personal && own" v-model="form" :own="own" :dirty="dirty" />
         <MemberRuleFields v-else v-model="form" />
       </div>
       <div v-else-if="!loading && !error" class="empty">

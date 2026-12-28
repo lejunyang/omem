@@ -122,8 +122,7 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     return myRunAs(app, who(req));
   });
   const saveWebRule = async (req: FastifyRequest<{ Body: import("../../loops/rules/store.ts").RuleSaveInput; Params: { id?: string } }>) => {
-    // A 持续跟进 rule (situations/settings.ts): its name, on / off, sentence and start rule; owner only.
-    if (req.params.id?.startsWith("situation:") && !await can(app, who(req), "rules.edit")) throw new HttpError(403, "需要实例规则编辑权");
+    // The template checks the creator, its target space and rule permissions, including for this switch.
     if (req.params.id?.startsWith("situation:")) return (await import("../../loops/situations/settings.ts")).saveSituationAsRule(app, who(req), req.params.id.slice(10), (req.body ?? {}) as Record<string, unknown>);
     const { saveRuleWithConfirmation } = await import("../../loops/rules/confirmation.ts");
     const input = req.params.id ? { ...req.body, id: req.params.id } : req.body;
@@ -135,7 +134,6 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
   server.delete("/api/rules/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     if (id.startsWith("situation:")) {
-      if (!await can(app, who(req), "rules.edit")) throw new HttpError(403, "需要实例规则编辑权");
       await (await import("../../loops/situations/settings.ts")).deleteSituation(app, who(req), id.slice(10));
       return { ok: true };
     }

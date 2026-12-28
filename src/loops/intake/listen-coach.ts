@@ -5,7 +5,7 @@ import { situationCases } from "../situations/instances.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
-import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { hostAccount, requireHostAccount } from "../../kernel/identity/space-jobs.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { getRun } from "../../kernel/agent/runs/read.ts";
@@ -59,6 +59,7 @@ async function problemsMaterial(app: App, c: ListenContext) {
 async function coachAccount(app: App, c: ListenContext, runId?: string) {
   const spaceId = c.spaceId ?? personalSpaceId(c.userId);
   const fileSpace = playbookLocation(c);
+  if (runId && await runUser(app, runId) !== c.userId) throw new HttpError(403, "只能整理自己的关注");
   if (c.userId !== (await hostAccount(app)).userId) {
     await requireListen(app, c.userId);
     if (c.kind === "default" || !await can(app, c.userId, "sources.view", spaceId) || !await can(app, c.userId, "sources.edit", fileSpace))
@@ -66,7 +67,6 @@ async function coachAccount(app: App, c: ListenContext, runId?: string) {
     await requireObservable(app, c.userId, c.chats);
   }
   if (runId) {
-    if (await runUser(app, runId) !== c.userId) throw new HttpError(403, "只能整理自己的关注");
     const runSpace = (await getRun(app, runId)).spaceId;
     const allowed = await runReadScope(app, runId, [spaceId, fileSpace]);
     if ((runSpace !== null && runSpace !== spaceId) || !allowed.includes(spaceId) || !allowed.includes(fileSpace))
@@ -223,7 +223,8 @@ async function ownCaseId(app: App, messageId: string, contextId: string) {
 export async function learnFromHistory(app: App, contextId: string, opts: { chats: string[]; days: number }) {
   requireIntake();
   const c = await requireContext(app, contextId);
-  await coachAccount(app, c);
+  // This historical source is the machine holder's replies, even in a group the member also reads.
+  await requireHostAccount(app, c.userId);
   const since = Date.now() - Math.min(Math.max(opts.days, 1), 60) * 86400_000;
   const chats = [...new Set(opts.chats)].slice(0, 300);
   let added = 0, seen = 0;

@@ -20,6 +20,7 @@ import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { createApiToken, createUser, linkIdentity, OWNER, personalSpaceId } from "../../../src/core/users.ts";
 import { routineToday } from "../../../src/context/items/members/member-routine.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
+import { grant } from "../rules/members/own-fixture.ts";
 
 /**
  * Team work, phase 2 (docs/v2/context/team-work.md 第 3、6 节): a member's own 关注 — who may have one, which
@@ -141,6 +142,39 @@ describe("成员的观察，同一个群只分诊一次", async () => {
       expect(members).toMatchObject({ allowed: true });
       expect(members.contexts.map((c: { id: string; readonly: boolean }) => [c.id, c.readonly])).toEqual([[id, true]]);
       expect((await as("ann", "GET", "/api/members/ann/listen")).statusCode).toBe(403);
+      expect((await as("ann", "POST", `/api/listen/${id}/learn`, { chats: ["oc_cap"], days: 2 })).statusCode).toBe(403);
+      // Follow-ups kept by this person can also be edited through the watch endpoint.
+      const follow = { kind: "situation", name: "演练", note: "跟进下一次演练", trigger: { event: "message" },
+        conditions: { field: "message.text", op: "contains", value: "演练开始" }, judge: "code" };
+      expect((await as("ann", "POST", "/api/listen", follow)).statusCode).toBe(403);
+      await grant(app, "ann", "rules.own");
+      await grant(app, "ann", "rules.own.ai");
+      expect((await as("ann", "POST", "/api/listen", { ...follow, chats: ["oc_out"] })).statusCode).toBe(403);
+      expect((await as("ann", "POST", "/api/listen", { ...follow, knobs: { reply: "auto" } })).statusCode).toBe(400);
+      const draft = await as("ann", "POST", "/api/listen", follow);
+      expect(draft.statusCode, draft.body).toBe(200);
+      expect(draft.json()).toMatchObject({ userId: "ann", kind: "situation", spaceId: personalSpaceId("ann") });
+      const url = `/api/listen/${draft.json().id}`, rule = `/api/rules/${encodeURIComponent(draft.json().ruleId)}`;
+      const mineRules = async () => (await as("ann", "GET", "/api/rules/personal")).json().rules;
+      expect(await mineRules()).toMatchObject([{ canEdit: true, follow: { spaceId: personalSpaceId("ann"), note: follow.note } }]);
+      expect((await as("bob", "PUT", rule, { enabled: false })).statusCode).toBe(404);
+      expect((await as("ann", "PUT", rule, { name: "季度演练", enabled: false })).json()).toMatchObject({ name: "季度演练", enabled: false });
+      expect((await as("bob", "PUT", url, { status: "paused" })).statusCode).toBe(404);
+      expect((await as(null, "DELETE", url)).statusCode).toBe(403);
+      expect((await as("ann", "PUT", url, { status: "paused" })).json()).toMatchObject({ userId: "ann", status: "paused" });
+      await grant(app, "ann", "rules.own.ai", null);
+      expect(await mineRules()).toMatchObject([{ canEdit: false, firings: [] }]);
+      expect((await as("ann", "DELETE", rule)).statusCode).toBe(403);
+      expect((await as("ann", "PUT", rule, { enabled: true })).statusCode).toBe(403);
+      expect((await as("ann", "PUT", url, { status: "active" })).statusCode).toBe(403);
+      expect((await as("ann", "DELETE", url)).statusCode).toBe(403);
+      await grant(app, "ann", "rules.own.ai");
+      expect((await as("ann", "DELETE", rule)).json()).toEqual({ ok: true });
+      expect((await as("ann", "GET", url)).statusCode).toBe(404);
+      const second = await as("ann", "POST", "/api/listen", follow);
+      expect((await as("ann", "DELETE", `/api/listen/${second.json().id}`)).json()).toEqual({ ok: true });
+      await grant(app, "ann", "rules.own.ai", null);
+      await grant(app, "ann", "rules.own", null);
       // Taken back: his page closes again.
       await setAssist(app, { people: { ann: { listen: false } } });
       expect((await as("ann", "GET", "/api/listen")).statusCode).toBe(403);

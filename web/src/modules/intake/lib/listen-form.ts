@@ -93,7 +93,7 @@ export function useListenForm(c: ComputedRef<ListenView | null>, detail: Ref<Lis
         detail.value = { ...detail.value, context: next };
         resetForm(next);
       }
-      toast("已保存", "ok");
+      toast(next.pendingApproval ? "已提交，等待本机账号持有人确认" : "已保存", "ok");
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {

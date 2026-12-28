@@ -199,6 +199,11 @@ it("每人最多 32 条；收回权限以后仍看得到、删得掉，改不了
   const over = await as("lin", "POST", "/api/rules/personal", base);
   expect(over.statusCode).toBe(400);
   expect(over.body).toContain("32");
+  const { saveSituation } = await import("../../../../src/loops/situations/settings.ts");
+  await expect(saveSituation(app, "lin", { name: "售后跟进", note: "跟进到处理完毕", rule: {
+    trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] },
+    conditions: { field: "message.text", op: "contains", value: "售后" }, judge: "code",
+  } })).rejects.toThrow("32");
   expect((await as("zhao", "POST", "/api/rules/personal", base)).statusCode).toBe(200);
   await grant(app, "lin", "rules.own", null);
   const list = (await as("lin", "GET", "/api/rules/personal")).json();

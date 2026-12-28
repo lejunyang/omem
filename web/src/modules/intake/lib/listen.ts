@@ -41,6 +41,7 @@ export type ListenKnobs = {
 export type ListenBrief = { handle: string[]; skip: string[]; valid: string; at?: string; confirmedAt?: string };
 export type ListenView = {
   id: string;
+  pendingApproval?: boolean;
   kind: ListenKind;
   name: string;
   chats: string[];

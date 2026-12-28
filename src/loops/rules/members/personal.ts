@@ -159,8 +159,22 @@ export async function ownRules(app: App, userId: string) {
   if (!rules.length) await requireOwnRules(app, userId);
   return {
     edit: await mayOwnRules(app, userId), ai: await mayOwnAiRules(app, userId), max: MAX_RULES,
-    rules: await seqMap(rules, async (r) => ({ ...r, conditionText: describe(r.conditions), stopped: await ownRuleStop(app, r), firings: await listFirings(app, r.id, 5) })),
+    rules: await seqMap(rules, async (r) => {
+      const stopped = await ownRuleStop(app, r);
+      const linked = r.origin && "kind" in r.origin && r.origin.kind === "situation" ? r.origin.contextId : null;
+      const c = linked && !stopped ? await extensions("watchContexts")[0]?.getContext(app, linked) : null;
+      const follow = c?.kind === "situation" && c.userId === userId && c.spaceId
+        ? { spaceId: c.spaceId, note: c.note ?? "", spec: c.spec, status: c.status } : undefined;
+      return { ...r, ...(linked && { canEdit: !!follow, follow }), conditionText: describe(r.conditions), stopped,
+        firings: linked && !follow ? [] : await listFirings(app, r.id, 5) };
+    }),
   };
+}
+
+/** A follow-up also takes a slot in the creator's personal rule list. */
+export async function requireRuleSlot(app: App, userId: string) {
+  if ((await one<{ n: number }>(app.db, "select count(*) n from rules where user_id = ?", userId))!.n >= MAX_RULES)
+    throw new HttpError(400, `每人最多 ${MAX_RULES} 条自己的规则`);
 }
 
 /** What a rule of theirs would be if saved now, checked: for saving it, and for trying it on recent messages. */
@@ -175,7 +189,7 @@ export async function saveOwnRule(app: App, userId: string, id: string | undefin
   const rule = await ownRuleInput(app, userId, value);
   return withinTx(app.db, async () => {
     if (id) await ownRule(app, userId, id);
-    else if ((await one<{ n: number }>(app.db, "select count(*) n from rules where user_id = ?", userId))!.n >= MAX_RULES) throw new HttpError(400, `每人最多 ${MAX_RULES} 条自己的规则`);
+    else await requireRuleSlot(app, userId);
     const saved = (await persistRule(app, { ...rule, id }, by, userId, { forUser: userId })).rule;
     await audit(app, userId, id ? "rule.own.update" : "rule.own.create", saved.id, { enabled: saved.enabled });
     return saved;

@@ -280,8 +280,10 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const b = parse(z.object({ kind: z.enum(["place", "situation"]).optional(), recognize: z.string().max(1000).optional(), status: z.enum(["active", "paused"]).optional(), name: z.string().trim().min(1).max(80).optional(), chats: z.array(z.string()).max(200).optional(), note: z.string().max(2000).optional(), spec: z.string().optional(), spaceId: z.string().optional(), brief: briefSchema.optional(), knobs: knobsSchema.optional(), expiresAt: z.string().nullable().optional() }), req.body);
     const knobs = cleanKnobs(b.knobs);
     if (b.kind === "situation") {
-      if (userId !== OWNER) throw new HttpError(403, "持续跟进规则只有本人能建");
-      return view(app, (await saveSituation(app, OWNER, { ...b, ...startRule(req.body), knobs })).context, who(req));
+      const input = { ...b, ...startRule(req.body), knobs };
+      await memberInput(userId, input);
+      const r = await saveSituation(app, userId, input);
+      return { ...await view(app, r.context, userId), ...(r.confirmation && { pendingApproval: true }) };
     }
     if ((knobs.reply ?? "draft") !== "none" && !b.brief?.handle.length) throw new HttpError(400, "要在群里回复的关注先写要处理哪些消息（或回复方式选“只看不回”）");
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs };
@@ -296,8 +298,11 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const { userId, c } = await writable(req, (req.params as { id: string }).id);
     const b = parse(z.object({ recognize: z.string().max(1000).optional(), name: z.string().trim().min(1).max(80).optional(), chats: z.array(z.string()).max(200).optional(), note: z.string().max(2000).optional(), spec: z.string().optional(), spaceId: z.string().nullable().optional(), brief: briefSchema.optional(), knobs: knobsSchema.optional(), status: z.enum(["active", "paused"]).optional(), expiresAt: z.string().nullable().optional() }), req.body);
     if (c.kind === "situation") {
-      const r = await saveSituation(app, OWNER, { ...b, ...startRule(req.body), id: c.id, knobs: cleanKnobs(b.knobs) });
-      return { ...await view(app, r.context, who(req)), ...(r.conditionsKept ? { conditionsKept: true } : {}) };
+      const input = { ...b, ...startRule(req.body), id: c.id, knobs: cleanKnobs(b.knobs) };
+      await memberInput(userId, input, c.chats);
+      const r = await saveSituation(app, userId, input);
+      return { ...await view(app, r.context, userId), ...(r.confirmation && { pendingApproval: true }),
+        ...(r.conditionsKept && { conditionsKept: true }) };
     }
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs: cleanKnobs(b.knobs) };
     await memberInput(userId, input, c.chats);
@@ -310,8 +315,8 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   });
 
   server.delete("/api/listen/:id", async (req) => {
-    const { c } = await writable(req, (req.params as { id: string }).id);
-    if (c.kind === "situation") await deleteSituation(app, OWNER, c.id);
+    const { userId, c } = await writable(req, (req.params as { id: string }).id);
+    if (c.kind === "situation") await deleteSituation(app, userId, c.id);
     else if (c.kind === "item" && c.userId !== OWNER) throw new HttpError(400, "事项的关注跟着这条线：在事项页里关");
     else await removeContext(app, c.id);
     return { ok: true };

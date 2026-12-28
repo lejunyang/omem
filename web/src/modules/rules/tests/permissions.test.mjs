@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRenderer, h, nextTick } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { followMe, setSettingsSections } from "../../../lib/caps";
-import { state } from "../../../store";
+import { state, toast } from "../../../store";
 import App from "../../../App.vue";
 import Settings from "../../settings/views/Settings.vue";
 import Sources from "../../sources/views/Sources.vue";
@@ -162,6 +162,35 @@ it("edits a person's own rules in the shared editor and offers nothing they cann
   await click(button("保存"));
   expect(api.post).toHaveBeenLastCalledWith("/api/rules/personal", expect.objectContaining({ name: "提醒", enabled: true, actions: [{ type: "notify", urgent: false }] }));
   expect(api.get.mock.calls.every(([url]) => url === "/api/rules/personal")).toBe(true);
+});
+
+it("uses the follow-up's own endpoint without resubmitting its action or changing its account", async () => {
+  state.me.ownRules = true;
+  const follow = ownRow({ id: "situation:ctx", name: "交接", canEdit: true, origin: { kind: "situation", contextId: "ctx", name: "交接" },
+    follow: { note: "核对未完事项", spaceId: state.space, status: "active" }, actions: [{ type: "context", context: "ctx" }] });
+  api.get.mockResolvedValue(own({ edit: false }, follow));
+  await mount(Rules, "/rules?scope=personal&id=situation%3Actx");
+  expect(root.content).toContain("核对未完事项");
+  expect(root.content).not.toContain("用最近的消息试一试");
+  await type(named("规则名"), "交接计划");
+  api.put.mockResolvedValueOnce({ pendingApproval: true });
+  await click(button("保存"));
+  expect(api.put).toHaveBeenCalledWith("/api/rules/situation%3Actx", { name: "交接计划", enabled: true });
+  expect(toast).toHaveBeenCalledWith("已提交，等待本机账号持有人确认", "ok");
+  await click(named("启用 交接").parent);
+  expect(api.put.mock.calls.at(-1)[1]).toEqual({ name: "交接", enabled: false });
+  await click(button("删除"));
+  expect(api.del).toHaveBeenCalledWith("/api/rules/situation%3Actx");
+});
+
+it("keeps a revoked follow-up read-only even when the member retains ordinary personal rules", async () => {
+  state.me.caps = ["rules.own"];
+  api.get.mockResolvedValue(own({}, ownRow({ canEdit: false, stopped: "权限已变化", origin: { kind: "situation", contextId: "c" } })));
+  await mount(Rules, "/rules?scope=personal&id=p");
+  expect(root.content).toContain("只能查看规则摘要");
+  expect(named("启用 进度")).toBeUndefined();
+  expect(button("保存")).toBeUndefined();
+  expect(button("删除")).toBeUndefined();
 });
 
 it("writes an own rule from one sentence when they may use AI", async () => {

@@ -1527,6 +1527,14 @@ const seedMyMaterial = async () => { if (!materialDemo) await seedMaterial(app, 
 // 规则 → 我的规则 as 小林 (scripts/doc-screens-own-rules.ts).
 let ownRulesDemo: Promise<string> | undefined;
 const seedMyRules = () => (ownRulesDemo ??= seedOwnRules(app, "xiaolin"));
+async function seedMyFollow() {
+  await seedMyRules();
+  const { saveSituation } = await import("../src/loops/situations/settings.ts");
+  const { context } = await saveSituation(app, "xiaolin", { name: "跟进季度演练", note: "核对值班表和演练时间，结束后整理未完成的事项。",
+    recognize: "群里有人宣布季度演练开始", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] },
+      conditions: { field: "message.text", op: "contains", value: "演练开始" }, judge: "code" } });
+  return context.id;
+}
 // 主动删除 (scripts/doc-screens-erase.ts), after 采集设置.
 let eraseDemo: Promise<EraseDemo> | undefined;
 const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
@@ -2990,6 +2998,7 @@ if (serveOnly) {
   console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
   await seedMyMaterial();
   console.log(`我的规则：小林 ${url}/?token=${xiaolinToken}#/rules?scope=personal&id=${await seedMyRules()}、主人看他有几条 ${url}/#/settings?tab=members`);
+  console.log(`我的跟进：小林 ${url}/?token=${xiaolinToken}#/rules?scope=personal&id=situation:${await seedMyFollow()}`);
   console.log(`采集设置：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   const erase = await seedDeleting();
   console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
@@ -3330,6 +3339,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "rules-own", path: "/rules?scope=personal", init: { "omem-token": xiaolinToken }, before: async () => void (await seedMyRules()), prepare: async (p) => {
     await p.getByText("有人问退款先查一下").first().click();
     await p.getByText("触发记录").waitFor();
+  } },
+  { name: "rules-own-follow", path: "/rules?scope=personal", init: { "omem-token": xiaolinToken }, before: async () => void (await seedMyFollow()), prepare: async (p) => {
+    await p.getByText("跟进季度演练", { exact: true }).first().click();
+    await p.getByText("跟进内容", { exact: true }).waitFor();
+    await p.mouse.move(4, 4);
   } },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
   { name: "agents", path: "/agents?tab=agents&name=weekly-writer" },

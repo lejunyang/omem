@@ -132,7 +132,7 @@ export function useRuleEditor(follow: SituationFormValue) {
     try {
       const v = ctx ? await put<ListenView & { conditionsKept?: boolean }>(`/api/listen/${encodeURIComponent(ctx)}`, body) : await post<ListenView>("/api/listen", { kind: "situation", ...body });
       dirty.value = false;
-      toast("conditionsKept" in v && v.conditionsKept ? "已保存。条件是你改过的，没有跟着这句话重新生成" : sentenceChanged && !startChanged && body.recognize ? "已保存，条件已按新的说法重新生成" : "已保存", "ok");
+      toast(v.pendingApproval ? "已提交，等待本机账号持有人确认" : "conditionsKept" in v && v.conditionsKept ? "已保存。条件是你改过的，没有跟着这句话重新生成" : sentenceChanged && !startChanged && body.recognize ? "已保存，条件已按新的说法重新生成" : "已保存", "ok");
       await loadList();
       if (!ctx) await router.replace({ query: { id: `situation:${v.id}` } });
       else await loadCurrent();
