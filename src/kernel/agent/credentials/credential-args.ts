@@ -16,7 +16,7 @@ export function credentialArgs(args: readonly string[], command: Pick<Credential
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === "--") { prefix.push(...args.slice(i)); break; }
-    const flag = /^(--?)([\w-]+)(?:=([\s\S]*))?$/.exec(arg);
+    const flag = /^(--?)([\w-]+(?:\.[\w-]+)*)(?:=([\s\S]*))?$/.exec(arg);
     if (!flag) {
       if (!arg.startsWith("-") || arg === "-") leading = false;
       prefix.push(arg);

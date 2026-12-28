@@ -21,7 +21,16 @@ it("两种凭据共用一个命令名时，按子命令前缀分流，最长的�
   expect(credentialCommand("toolcli", ["log", "--grep", "tracker"])?.method.kind).toBe("fixture:cloud");
   expect(credentialCommand("toolcli")?.method.kind).toBe("fixture:cloud");
   expect(credentialCommand("other", ["tracker"])).toBeUndefined();
-  for (const lead of [["--"], ["site"], ["--site", "--site="], ["--json", "--json"]]) {
+  drops.push(await registerCredential("fixture", { id: "formats", name: "格式", login,
+    provides: { commands: [{ name: "demo", lead: ["--format.v2", "--output.format="] }] } }, () => ({}), app));
+  const command = credentialCommand("demo")!.command;
+  for (const prefix of [["--format.v2"], ["--output.format", "text"], ["--output.format=text", "--format.v2"]]) {
+    const argv = [...prefix, "list"];
+    expect(credentialArgs(argv, command).matches({ subcommand: ["list"] })).toBe(true);
+    expect(credentialArgs(argv).matches({ subcommand: ["list"] })).toBe(false);
+  }
+  expect(credentialArgs(["--output.format", "list"], command).matches({ subcommand: ["list"] })).toBe(false);
+  for (const lead of [["--"], ["site"], ["--a."], ["--a..b"], ["--.b"], ["--site", "--site="], ["--json", "--json"]]) {
     await expect(registerCredential("fixture", { id: "invalid", name: "错误声明", login,
       provides: { commands: [{ name: "checkcli", lead }] } }, () => ({}), app)).rejects.toThrow(/全局选项/);
   }

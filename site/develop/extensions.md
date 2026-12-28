@@ -739,7 +739,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | 字段 | 说明 |
 | --- | --- |
 | `name`、`subcommand` | 命令名。两份凭据共用一个程序时，用子命令前缀区分，长的优先 |
-| `lead` | 宿主支持 `api.supportsCommandLead` 时声明全局选项。例子里的 `--site=` 带值，`--json` 是开关 |
+| `lead` | 宿主支持 `api.supportsCommandLead` 时声明全局选项。例子里的 `--site=` 带值，`--json` 是开关。带点的选项名（如 `--output.format=`）还需 `api.supportsDottedCommandLead` |
 | `install` | 安装目录，只读挂进成员沙箱 |
 | `state`、`stateFiles` | 它会写的目录和文件，相对主目录。登录文件写在 `stateFiles` |
 | `loginEnv` | 登录用的环境变量名 |

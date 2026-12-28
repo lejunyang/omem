@@ -361,6 +361,8 @@ export type CredentialApi = {
   supportsCommandQueries?: true;
   /** Older hosts reject a command's `lead`. */
   supportsCommandLead?: true;
+  /** The host accepts dotted option names such as "--output.format=" in lead. */
+  supportsDottedCommandLead?: true;
   supportsDownloads?: true;
   /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
   supportsOutcomeCredential?: true;
