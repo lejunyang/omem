@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { HTTPMethods } from "fastify";
 import { modules, setModulesForTests, syncModules } from "../../../../src/kernel/modules/host.ts";
-import { capabilityAccess, capabilityCatalog, declaredCapability, type Capability } from "../../../../src/kernel/identity/capabilities.ts";
+import { capabilityAccess, capabilityCatalog, declaredCapability, type Capability, type Override } from "../../../../src/kernel/identity/capabilities.ts";
 import { can, GLOBAL_PERMS, SPACE_PERMS, saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { createApiToken, addMember, createUser } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -144,6 +144,43 @@ it("每条启用的接口权限和工具分组都引用目录里声明的权限"
   }
   for (const mod of modules()) for (const group of mod.toolGroups ?? [])
     expect(group.capability === "owner" || known(group.capability), group.id + ": " + group.capability).toBe(true);
+});
+
+it("独立授权的业务权限逐项保存、替换和收回，不连带其他操作、成员或空间", async () => {
+  const entries = (await capabilityCatalog(app)).filter(c => c.explicitOnly && !c.includedIn.length);
+  const id = "grant-member", other = "grant-other", admin = "grant-admin";
+  for (const user of [id, other, admin])
+    await createUser(app, { id: user, name: user, role: user === admin ? "admin" : "member" });
+  const target = "grant-space", neighbor = "grant-neighbor";
+  for (const space of [target, neighbor]) {
+    await createSpace(app, { id: space, name: space });
+    for (const user of [id, other, admin]) await addMember(app, space, user, "reader");
+  }
+  const held = async (user: string, space: string) => {
+    const access = await capabilityAccess(app, user);
+    return entries.filter(c => access.source(c.key, c.scope === "space" ? space : undefined)).map(c => c.key);
+  };
+  const save = async (overrides: Override[], preset = "member") => {
+    const result = await request("PUT", `/api/members/${id}/capabilities`, { preset, overrides });
+    expect(result.statusCode, result.body.slice(0, 200)).toBe(200);
+  };
+  expect(entries.some(c => c.scope === "space")).toBe(true);
+  expect(entries.some(c => c.scope === "global")).toBe(true);
+  for (const user of [id, other, admin]) expect(await held(user, target)).toEqual([]);
+  for (const { key, scope } of entries) {
+    await save([{ capability: key, effect: "allow", scope_kind: scope, scope_id: scope === "space" ? target : "" }]);
+    expect(await held(id, target), key).toEqual([key]);
+    expect(await held(id, neighbor), key).toEqual(scope === "space" ? [] : [key]);
+    expect(await held(other, target), key).toEqual([]);
+  }
+  await save([]);
+  expect(await held(id, target)).toEqual([]);
+  const keys = entries.map(c => c.key);
+  const role = await saveRole(app, { id: "grant-role", name: "业务授权", scope: "global", permissions: keys });
+  await save([], role.id);
+  expect(await held(id, target)).toEqual(keys);
+  await save(keys.map(capability => ({ capability, scope_kind: "global", scope_id: "", effect: "deny" })), role.id);
+  expect(await held(id, target)).toEqual([]);
 });
 
 it("给普通成员逐项配置业务权限后，所有内置工具都有可用的授权路径", async () => {
