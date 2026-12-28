@@ -3617,6 +3617,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: "小林能做什么" }).click();
     await p.locator(".mc-cap").first().waitFor();
     await p.locator(".mc-cap", { hasText: "看别人的事项" }).getByRole("button", { name: /空间另设/ }).click();
+    await p.locator(".mc-group[aria-label=工作与事项]").evaluate(el => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(300);
   } },
   // 设置 → 成员 → 成员的助手: the defaults every member gets, the order the routine runs take an AI in, and
@@ -3983,6 +3984,24 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByText(pendingReviewTitle, { exact: true }).click();
     await p.getByRole("button", { name: "本轮放行未完成项" }).waitFor();
     await p.mouse.move(4, 4);
+  } },
+  { name: "member-profile-draft", path: "/evolution?view=mine", init: { "omem-token": xiaolinToken }, before: async () => {
+    // Keep this last. The other member shots show the original role.
+    const { saveRole } = await import("../src/kernel/identity/permissions.ts");
+    const { setUserRole } = await import("../src/core/users.ts");
+    const { createProposal } = await import("../src/context/profiles/proposals/store.ts");
+    const role = await saveRole(app, { id: "profile-writer", scope: "global", name: "档案编辑",
+      permissions: ["agents.manage", "profiles.changes.view", "profiles.proposals.edit"] });
+    await setUserRole(app, xiaolin.id, role.id);
+    const job = await createRun(app, { kind: "ask", userId: xiaolin.id, spaceId: "shop", title: "整理退款核对步骤" });
+    await run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), job.id);
+    await createProposal(app, { runId: job.id, target: "assistant", kind: "prompt", title: "退款答复里写清优惠分摊",
+      reason: "核对退款时，客服经常还要再问一次优惠券退多少。",
+      content: { prompt: "核对退款时，先按订单列出实付金额、优惠券和运费。\n\n只退部分商品时，逐项说明优惠怎么分摊，最后给出应退总额和依据。" } });
+  }, prepare: async p => {
+    await p.getByText("退款答复里写清优惠分摊", { exact: true }).first().click();
+    await p.getByRole("link", { name: "接着改" }).waitFor();
+    await p.waitForTimeout(300);
   } },
 ];
 let failed = 0;

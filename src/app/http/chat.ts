@@ -29,7 +29,7 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
   server.post("/api/ask", async (req) => {
     const b = q(z.object({
       text: z.string(), space: z.string().optional(), conversationId: z.string().optional(),
-      itemId: z.string().min(1).optional(), evolution: z.string().min(3).max(200).optional(),
+      itemId: z.string().min(1).optional(), evolution: z.string().min(3).max(200).optional(), evolutionVersion: z.string().min(1).max(200).optional(),
       attachments: z.array(attachmentSchema).optional(), editor: editor.optional(),
     }), req.body);
     const userId = who(req);
@@ -39,7 +39,7 @@ export function registerChatRoutes(server: FastifyInstance, app: App) {
     const text = b.text.trim() || attachments.map((a) => `[${a.label}]`).join(" ");
     if (!text) throw new HttpError(400, "消息是空的");
     // 接着改 (进化页): the entry rides with the message, with a few lines about it for the assistant (agents/evolution.ts reviseNote).
-    const evolution = b.evolution ? { id: b.evolution, ...await (await import("../../loops/improve/evolution.ts")).reviseTopic(app, b.evolution, userId) } : null;
+    const evolution = b.evolution ? { id: b.evolution, ...await (await import("../../loops/improve/evolution.ts")).reviseTopic(app, b.evolution, userId, b.evolutionVersion) } : null;
     const meta = { ...(attachments.length ? { attachments } : {}), ...(evolution ? { evolution } : {}) };
     if ((b.editor || evolution) && b.conversationId) {
       const { getThread } = await import("../../kernel/agent/session/threads.ts");

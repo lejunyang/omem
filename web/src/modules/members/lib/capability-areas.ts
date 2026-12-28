@@ -31,18 +31,30 @@ export type Point = {
 export const POINT_GROUPS = [
   { id: "knowledge", label: "材料与知识", areas: ["sources", "search", "wiki", "memories", "requirements", "designs"], keys: [
     "space.read", "search.use", "sources.view", "wiki.view", "memories.view", "requirements.view", "designs.view", "wiki.review.view",
-    "source.write", "sources.edit", "sources.digest", "capture.route", "memory.write", "wiki.write"] },
+    "source.write", "sources.edit", "sources.digest", "sources.levels.edit", "sources.levels.manage", "capture.route", "memory.write", "wiki.write"] },
   { id: "work", label: "工作与事项", areas: ["work", "items", "tracking", "metrics"], keys: [
-    "work.view", "items.view", "items.edit", "items.operate", "tracking.manage", "metrics.view", "metrics.edit"] },
-  { id: "flows", label: "规则与流程", areas: ["rules", "flows", "schedules"], keys: [
-    "rules.view", "rules.edit", "rules.space.view", "rules.space.edit", "rules.own", "rules.own.ai", "schedules.run", "flows.view", "flows.operate", "flows.edit"] },
+    "work.view", "items.view", "items.edit", "items.operate", "items.progress.ask", "items.notifications.view", "lark.notifications.edit",
+    "items.repairs.view", "items.repairs.edit", "tracking.manage", "metrics.view", "metrics.edit"] },
+  { id: "flows", label: "规则与流程", areas: ["rules", "flows", "schedules", "situations"], keys: [
+    "rules.view", "rules.edit", "rules.space.view", "rules.space.edit", "rules.own", "rules.own.ai", "rules.delegation.use", "rules.probes.suggest",
+    "situations.start", "schedules.run", "flows.view", "flows.operate", "flows.edit", "flows.templates"] },
   { id: "runs", label: "运行与用量", areas: ["runs", "insights"], keys: [
     "runs.operate", "runs.view", "runs.read.all", "insights.team.view", "insights.all.view"] },
-  { id: "coding", label: "编码与设计", areas: ["code", "uidesign"], keys: ["code.work.view", "code.review.view", "code.delegate"] },
-  { id: "assistant", label: "助手与对话", areas: ["ask", "conversations", "notifications", "agents", "profiles", "skills", "listen"], keys: [
-    "ask.send", "conversations.view", "notifications.view", "agents.view", "agents.manage", "profiles.proposals.decide"] },
-  { id: "outside", label: "飞书与外部", areas: ["lark"], keys: ["connector.use", "tools.external", "share.external"] },
-  { id: "remote", label: "远程与设备", areas: ["remote", "emulator"], keys: ["remote.view", "remote.operate", "remote.browser", "desktop.control", "remote.devices"] },
+  { id: "coding", label: "编码与设计", areas: ["code", "coding", "uidesign"], keys: [
+    "code.work.view", "code.review.view", "code.delegate", "coding.repositories", "coding.apply", "coding.commit",
+    "coding.push", "coding.branches.edit", "coding.merge", "coding.rewrite"] },
+  { id: "studies", label: "研究", areas: ["studies"], keys: [
+    "studies.view", "studies.findings.edit", "studies.findings.decide", "studies.directions.edit"] },
+  { id: "assistant", label: "助手与对话", areas: ["ask", "conversations", "notifications", "agents", "profiles", "skills", "listen", "media", "improve"], keys: [
+    "ask.send", "conversations.view", "notifications.view", "agents.view", "agents.manage", "profiles.changes.view",
+    "profiles.proposals.edit", "profiles.proposals.decide", "improve.cases.edit", "media.images.generate"] },
+  { id: "outside", label: "飞书与外部", areas: ["lark"], keys: [
+    "connector.use", "lark.send", "lark.card", "lark.urgent", "lark.private", "lark.backfill", "lark.knowledge.suggest", "tools.external", "share.external"] },
+  { id: "browser", label: "浏览器", areas: ["browser"], keys: [
+    "browser.view", "browser.overview", "browser.read", "browser.act", "browser.fetch", "browser.fetch.write", "browser.replay",
+    "browser.login.view", "browser.login.manage", "browser.rules.suggest"] },
+  { id: "remote", label: "远程与设备", areas: ["remote", "emulator", "desktop", "peers"], keys: [
+    "remote.view", "remote.operate", "remote.browser", "desktop.control", "desktop.recordings.bodies", "remote.devices", "peers.search", "peers.pull"] },
   { id: "members", label: "空间与成员", areas: [], keys: ["spaces.create", "space.manage", "settings.members", "users.manage"] },
   { id: "settings", label: "设置", areas: ["settings"], keys: ["settings.manage"] },
 ];

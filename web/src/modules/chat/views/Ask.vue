@@ -204,14 +204,15 @@ onMounted(() => {
   if (typeof draft === "string" && draft && !id.value) {
     text.value = draft;
     // 接着改 (进化页): the entry rides with the first message, so what is changed here is linked to it.
-    if (typeof route.query.evolution === "string") evolution.value = route.query.evolution;
+    if (typeof route.query.evolution === "string") evolution.value = { evolution: route.query.evolution,
+      ...(typeof route.query.evolutionVersion === "string" && { evolutionVersion: route.query.evolutionVersion }) };
     if (typeof route.query.space === "string" && state.spaces.some((s) => s.id === route.query.space)) state.space = route.query.space;
     void router.replace({ query: {} });
   }
   input.value?.focus();
 });
 watch(id, () => {
-  evolution.value = "";
+  evolution.value = null;
   reviewing.value = null;
   conversationSpace.value = null;
   messages.value = [];
@@ -263,10 +264,10 @@ async function send() {
   if ((!t && !files.length) || sending.value || uploading.value) return;
   sending.value = true;
   try {
-    const r = await post<{ conversationId: string; messageId: string | null; runId: string | null; reply: string | null }>("/api/ask", { text: t, space: state.space, conversationId: id.value, ...(files.length ? { attachments: files } : {}), ...(evolution.value && !id.value ? { evolution: evolution.value } : {}) });
+    const r = await post<{ conversationId: string; messageId: string | null; runId: string | null; reply: string | null }>("/api/ask", { text: t, space: state.space, conversationId: id.value, ...(files.length ? { attachments: files } : {}), ...(evolution.value && !id.value ? evolution.value : {}) });
     text.value = "";
     attachments.value = [];
-    evolution.value = "";
+    evolution.value = null;
     if (r.conversationId !== id.value) await router.push(`/ask/${r.conversationId}`);
     else if (r.reply !== null) await loadConversation();
     else messages.value.push({ id: r.messageId!, role: "user", text: t || files.map((a) => `[${a.label}]`).join(" "), runId: r.runId, createdAt: new Date().toISOString(), meta: files.length ? { attachments: files } : undefined });
@@ -356,7 +357,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
                     <span class="small">[{{ a.label }}] {{ a.kind === "image" ? "" : a.filename }}</span>
                   </a>
                 </div>
-                <router-link v-if="m.meta?.evolution" class="sent-evo small" :to="{ path: '/evolution', query: { entry: m.meta.evolution.id } }"><Icon name="trend" :size="13" />带着进化页的记录{{ m.meta.evolution.label ? `：${m.meta.evolution.label}` : "" }}</router-link>
+                <router-link v-if="m.meta?.evolution" class="sent-evo small" :to="{ path: '/evolution', query: m.meta.evolution.id.startsWith('proposal:') ? { proposal: 'profile.change:' + m.meta.evolution.id.slice(9) } : { entry: m.meta.evolution.id } }"><Icon name="trend" :size="13" />带着进化页的记录{{ m.meta.evolution.label ? `：${m.meta.evolution.label}` : "" }}</router-link>
               </div>
             </div>
             <div v-else-if="folded(m)" class="msg bot">
@@ -406,7 +407,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
         <div v-if="evolution" class="attachments">
           <div class="chip evo small" title="这条消息会带上进化页那条记录，助手读得到它改了什么、为什么改">
             <Icon name="trend" :size="14" /><span>带着进化页的那条记录</span>
-            <button type="button" class="chip-x" aria-label="不带这条记录" @click="evolution = ''"><Icon name="x" :size="12" /></button>
+            <button type="button" class="chip-x" aria-label="不带这条记录" @click="evolution = null"><Icon name="x" :size="12" /></button>
           </div>
         </div>
         <div v-if="attachments.length || uploading" class="attachments" aria-label="附件">

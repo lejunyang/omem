@@ -11,7 +11,7 @@ export function useMessageAttachments(input: Ref<HTMLTextAreaElement | undefined
   // ---- attachments: paste, drop or pick files; each shows above the box and is referenced in the text as [图片1] / [文件1]
   const attachments = ref<Attachment[]>([]);
   /** The entry of 进化 the next message of a new conversation carries (接着改); dropped with its chip. */
-  const evolution = ref("");
+  const evolution = ref<{ evolution: string; evolutionVersion?: string } | null>(null);
   const uploading = ref(0);
   const picker = ref<HTMLInputElement>();
   const dragging = ref(false);

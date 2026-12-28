@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { activeContextIds, capIn, followMe, hasCap, settingsArea, type Me } from "../../web/src/lib/caps.ts";
-import { groupPoints, lockedBy, pointTip, rolePermissions, rolePoints, type Capability, type RoleBook } from "../../web/src/modules/members/lib/capability-areas.ts";
+import { groupPoints, lockedBy, memberPoints, pointTip, rolePermissions, rolePoints, type Capability, type RoleBook } from "../../web/src/modules/members/lib/capability-areas.ts";
 import { pageOn } from "../../web/src/modules/pages.ts";
 import { editableMetric } from "../../web/src/modules/insights/lib/metric-access.ts";
 
@@ -48,6 +48,25 @@ it("groups nested permissions without truncation and preserves legacy grants onl
   expect(groups.flatMap(g => g.points)).toHaveLength(75);
   expect(rolePermissions(keys, [], true)).toEqual(keys);
   expect(rolePermissions(keys, [], false)).toEqual(keys.slice(0, -2));
+});
+
+it("成员和角色按业务找到工具权限，空间角色不列个人账号权限", () => {
+  const keys = {
+    knowledge: ["sources.levels.edit"], work: ["items.repairs.view", "lark.notifications.edit"],
+    flows: ["rules.delegation.use", "situations.start", "flows.templates"], coding: ["coding.repositories", "coding.push"],
+    studies: ["studies.findings.decide"], assistant: ["media.images.generate", "improve.cases.edit", "profiles.proposals.edit"],
+    outside: ["lark.send"], browser: ["browser.login.view", "browser.fetch.write"], remote: ["peers.pull", "desktop.recordings.bodies"],
+  };
+  const personal = new Set(["browser.login.view", "browser.fetch.write", "rules.delegation.use", "lark.send", "coding.repositories",
+    "desktop.recordings.bodies", "profiles.proposals.edit", "media.images.generate", "improve.cases.edit", "flows.templates"]);
+  const catalog = Object.values(keys).flat().map(k => cap(k, { scope: personal.has(k) ? "global" : "space" }));
+  const book = { roles: [], global: {}, space: {} };
+  for (const points of [memberPoints(catalog, book), rolePoints(catalog, book, "global")]) {
+    const groups = groupPoints(points);
+    expect(groups.flatMap(g => g.points)).toHaveLength(catalog.length);
+    for (const [id, list] of Object.entries(keys)) expect(groups.find(g => g.id === id)?.points.map(p => p.key).sort()).toEqual([...list].sort());
+  }
+  expect(rolePoints(catalog, book, "space").map(p => p.key)).toEqual(catalog.filter(c => !personal.has(c.key)).map(c => c.key));
 });
 
 it("shows what a wider permission already gives, one group for each point, and explains it in the tooltip", () => {

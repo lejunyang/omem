@@ -8,7 +8,7 @@ import { hostAccount, requireHostAccount } from "../../kernel/identity/space-job
 import { canReadReplay } from "./replay/views.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { profileProposalKind, reviseProfileDraft } from "../../context/profiles/proposals/provider.ts";
-import { canReadRun, requirePerm, runAudience } from "../../kernel/identity/permissions.ts";
+import { can, canReadRun, requirePerm, runAudience } from "../../kernel/identity/permissions.ts";
 import { runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
 import { visibleRuns, type RunAudience } from "../../kernel/identity/run-scope.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
@@ -382,19 +382,23 @@ export async function reviseNote(app: App, id: string) {
   ].join("\n");
 }
 /** What the message that opens such a conversation keeps (`meta.evolution`, beside the entry's id): the note for the assistant, and a few words for the person reading the conversation later. */
-export async function reviseTopic(app: App, id: string, userId: string) {
+export async function reviseTopic(app: App, id: string, userId: string, version?: string) {
   await requirePerm(app, userId, "profiles.proposals.edit");
   await requirePerm(app, userId, "agents.manage");
-  if (!canReadProfileDetails(userId)) {
+  if (version || !canReadProfileDetails(userId)) {
     if (!id.startsWith("proposal:")) throw new HttpError(403, "只能接着改获准的档案提议");
     const { proposal } = await profileProposalKind.read(app, id.slice(9), { userId, runId: null });
     const { target, kind } = proposal.change as { target: string; kind: string };
     if (!["prompt", "settings"].includes(kind) || proposal.state !== "pending") throw new HttpError(409, "只能修改待定的提示词或设置提议");
-    return { version: proposal.version, label: `档案「${target}」`,
-      note: `提问人要修改档案「${target}」的待定提议。用 read_change("${id}") 了解改动，按这次要求用 revise_proposal 保存草稿，确认采纳后才生效。` };
+    if (version && version !== proposal.version) throw new HttpError(409, "提议有变化，请重新打开");
+    if (!canReadProfileDetails(userId)) {
+      const read = await can(app, userId, "profiles.changes.view") ? `用 read_change("${id}") 了解改动。` : "需要原稿时请提问人提供。";
+      return { version: proposal.version, label: `档案「${target}」`,
+        note: `提问人要修改档案「${target}」的待定提议。${read}按这次要求用 revise_proposal("${proposal.ref.id}", …) 保存草稿，确认采纳后才生效。` };
+    }
   }
   const { entry } = await entryOf(app, id);
-  return { note: await reviseNote(app, id), label: `${entry.object.label}「${entry.object.name}」` };
+  return { ...(version && { version }), note: await reviseNote(app, id), label: `${entry.object.label}「${entry.object.name}」` };
 }
 
 /** Paragraphs of one compared file for an agent to read: `-` went, `+` came, unchanged runs are counted, not repeated. */
@@ -469,6 +473,10 @@ export async function reviseProposal(ctx: Pick<ToolContext, "app" | "runId" | "a
   if (!canReadProfileDetails(userId)) {
     if (!follow.version) throw new HttpError(409, "请重新打开待定提议");
     return reviseProfileDraft(app, id, { userId, runId }, follow.version, prompt === undefined ? settings : { prompt }, change_reason);
+  }
+  if (follow.version) {
+    const { proposal } = await profileProposalKind.read(app, id, { userId, runId });
+    if (proposal.version !== follow.version) throw new HttpError(409, "提议有变化，请重新打开");
   }
   const p = await one<{ target: string; kind: ProposalKind; status: string; run_id: string | null }>(app.db, "select target, kind, status, run_id from profile_proposals where id = ?", id);
   if (!p || (p.run_id && !await canReadRun(app, userId, p.run_id))) throw new HttpError(404, "没有这条提议");

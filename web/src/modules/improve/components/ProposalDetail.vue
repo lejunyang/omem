@@ -82,11 +82,18 @@ const sideable = computed(() => !erases.value && splitFits.value && files.value.
 const width = computed(() => (props.target.kind === BREAKDOWN_KIND ? 1080 : erases.value ? 640 : diffLayout.value === "split" && sideable.value ? 1180 : 860));
 const due = computed(() => (p.value ? deadline(p.value, Date.now(), !!detail.value?.actions.includes("undo")) : null));
 const draft = computed(() => p.value?.state === "draft");
+const revision = computed(() => {
+  const d = detail.value, mode = (d?.originView as { revision?: unknown } | null)?.revision;
+  if (!d || d.proposal.ref.kind !== "profile.change" || d.proposal.state !== "pending" || (mode !== "draft" && mode !== "apply")) return null;
+  const { ref, version } = d.proposal;
+  return { mode, to: { path: "/ask", query: { evolution: "proposal:" + ref.id, evolutionVersion: version,
+    draft: mode === "draft" ? "接着改这条档案提议，先保存草稿。\n\n" : "接着改这条档案提议。\n\n" } } };
+});
 const own = computed(() => !!p.value && p.value.origin.userId === me.value);
 /** An open record this person does not decide: say who does, so a view without those buttons does not look broken. */
 const readonly = computed(() => {
   const d = detail.value;
-  if (!d || draft.value || !open(d.proposal.state) || d.actions.some((a) => a === "adopt" || a === "reject")) return "";
+  if (!d || revision.value || draft.value || !open(d.proposal.state) || d.actions.some((a) => a === "adopt" || a === "reject")) return "";
   if (own.value) return d.actions.includes("withdraw") ? "等有权决定的人处理；不想提了可以撤回。" : "等有权决定的人处理。";
   return "你只能查看这条提议：决定权不在你这里，或者你已经不在当时的决定名单里。";
 });
@@ -295,7 +302,9 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
 
       <div class="row acts">
         <button v-for="a in detail.actions" :key="a" type="button" class="btn sm" :class="a === 'adopt' ? 'primary' : a === 'undo' ? 'danger' : 'ghost'" :disabled="!!busy" @click="act(a)">{{ busy === a ? "处理中…" : actionText(a) }}</button>
-        <span v-if="readonly" class="muted small">{{ readonly }}</span>
+        <router-link v-if="revision && !busy" class="btn sm ghost" :to="revision.to">接着改</router-link>
+        <span v-if="revision?.mode === 'draft'" class="muted small">修改后仍需采纳才生效。</span>
+        <span v-else-if="readonly" class="muted small">{{ readonly }}</span>
         <span class="spacer" />
         <UiSegmented v-if="sideable" v-model="diffLayout" size="sm" :options="diffLayoutOptions" aria-label="对照的排列" />
       </div>
@@ -304,7 +313,7 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
       <RequestBody v-else-if="erases" :rows="detail.diff" />
       <BreakdownProposal v-else-if="breakdown" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
       <ChangeBlocks v-else-if="files.length" :files="files" :sides="['现在的', '提议的']" />
-      <p v-else class="muted small">这条提议没有可以对照的正文{{ p.ref.kind === "profile.change" ? "：档案的正文只给本人看" : "" }}。</p>
+      <p v-else class="muted small">这条提议没有你可以查看的正文对照。</p>
 
       <section v-if="published.length" class="part">
         <h2 class="section-title">公开摘录</h2>

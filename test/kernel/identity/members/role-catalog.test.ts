@@ -8,6 +8,9 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { run } from "../../../../src/core/db.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { ROUTE_RULES } from "../../../../src/kernel/identity/routes.ts";
+import { setAssist } from "../../../../src/kernel/identity/member-assist.ts";
+import { memberToolAccess } from "../../../../src/kernel/identity/tools.ts";
+import { toolList } from "../../../../src/kernel/tools/catalog.ts";
 import { testApp } from "../../../helpers.ts";
 
 declare module "../../../../src/kernel/identity/capabilities.ts" {
@@ -141,4 +144,28 @@ it("每条启用的接口权限和工具分组都引用目录里声明的权限"
   }
   for (const mod of modules()) for (const group of mod.toolGroups ?? [])
     expect(group.capability === "owner" || known(group.capability), group.id + ": " + group.capability).toBe(true);
+});
+
+it("给普通成员逐项配置业务权限后，所有内置工具都有可用的授权路径", async () => {
+  const catalog = await capabilityCatalog(app);
+  const grants = [...Object.keys(GLOBAL_PERMS), ...Object.keys(SPACE_PERMS).map(p => p + "@*"),
+    ...catalog.filter(c => c.assignment === "role").map(c => c.key)];
+  const role = await saveRole(app, { id: "tool-access", name: "工具验证", scope: "global", permissions: [...new Set(grants)] });
+  const { id } = await createUser(app, { id: "tool-member", name: "小林", role: role.id });
+  await createSpace(app, { id: "tool-repo", name: "示例代码库", kind: "repo" });
+  await createSpace(app, { id: "tool-mirror", name: "示例镜像" });
+  await run(app.db, "update spaces set settings=? where id=?", JSON.stringify({ mirror: { peer: "demo" } }), "tool-mirror");
+  await setAssist(app, { people: { [id]: { listen: true, skills: true } } });
+  const previous = app.config.web.search.members;
+  try {
+    app.config.web.search.members = "all";
+    const check = await memberToolAccess(app, id);
+    const refused: string[] = [];
+    const tools = toolList();
+    expect(tools.length).toBeGreaterThan(0);
+    for (const tool of tools) if ("deniedCapability" in await check(tool.name)) refused.push(tool.name);
+    expect(refused).toEqual([]);
+  } finally {
+    app.config.web.search.members = previous;
+  }
 });

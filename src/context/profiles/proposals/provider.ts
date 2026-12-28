@@ -1,7 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { profileChanges, profileChangeKind as kindId, type ProfileChangeRow as Row } from "./list.ts";
 import { run, withinTx } from "../../../core/db.ts";
-import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
+import { audit, can, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import type { Proposal, ProposalCaller, ProposalDiff, ProposalKind, ProposalQuery } from "../../../kernel/proposals/types.ts";
 import { decidedByCapability, decidesProfileChanges, decidesProfileKind, profileDecision } from "./deciders.ts";
@@ -111,9 +112,16 @@ export const profileProposalKind: ProposalKind = {
     const row = await readRow(app, id, caller), entry = proposal(row, caller);
     // Who decides a prompt or settings change sees its diff; the profile's other text stays the owner's.
     const diff = canReadProfileDetails(caller.userId) || (decidedByCapability(row.kind) && await decidesProfileChanges(app, caller.userId));
-    return { proposal: entry, diff: diff ? await preview(app, entry) : [],
+    const canRevise = moduleEnabled("improve") && entry.state === "pending" && decidedByCapability(row.kind) &&
+      await can(app, caller.userId, "profiles.proposals.edit") && await can(app, caller.userId, "agents.manage") &&
+      await can(app, caller.userId, "ask.send");
+    // Authors can inspect what they have proposed without revealing the current role's private prompt.
+    const proposed = () => row.kind === "prompt" ? { label: "提议的提示词", before: null, after: proposalContent.prompt.parse(JSON.parse(row.body)).prompt }
+      : { label: "提议的设置", before: null, after: row.body };
+    return { proposal: entry, diff: diff ? await preview(app, entry) : canRevise ? [proposed()] : [],
       actions: entry.state === "pending" && await decidesProfileKind(app, caller.userId, row.kind) ? ["adopt", "reject"] : [],
-      originView: { target: row.target, kind: row.kind, reason: row.reason, resolution: row.resolved_by } };
+      originView: { target: row.target, kind: row.kind, reason: row.reason, resolution: row.resolved_by,
+        ...(canRevise && { revision: canReadProfileDetails(caller.userId) ? "apply" : "draft" }) } };
   },
   decision: (_app, entry) => entry.decision, validate, preview,
   async adopt(app, entry, caller) {
