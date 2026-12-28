@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { moduleDef } from "../../kernel/tools/registry.ts";
-import { OWNER } from "../../core/users.ts";
+import { runSubjects } from "../../kernel/identity/run-subjects.ts";
+import { isToolOwner } from "../../kernel/identity/tools.ts";
 import { actingMember } from "../../loops/rules/acting.ts";
 import { runUser, getRun } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
@@ -12,7 +13,7 @@ const def = moduleDef("improve");
 
 export function registerCollectEvalCaseTool() {
   def({
-    name: "collect_eval_case",
+    name: "collect_eval_case", readsOwnerData: true,
     description: "把一次问答或它所在的整段对话收进本人的评测集。本人确认后调用；参考答案和评分要点写纠正后的结论和查法。",
     write: true,
     schema: z.object({
@@ -25,8 +26,10 @@ export function registerCollectEvalCaseTool() {
       tags: z.array(z.string().trim().min(1).max(30)).max(12).optional(),
     }),
     handler: async (ctx, a) => {
-      if (!ctx.runId || ctx.userId !== OWNER || ctx.commandHomeUser === null || actingMember(ctx) || await runUser(ctx.app, (await getRun(ctx.app, ctx.runId)).id) !== OWNER)
-        throw new HttpError(403, "只有本人的运行可以收进评测集");
+      const subjects = ctx.runId && await runSubjects(ctx.app, ctx.runId);
+      if (!ctx.runId || !subjects || subjects.beneficiaryId !== ctx.userId || subjects.identityId !== ctx.userId ||
+          actingMember(ctx) || (isToolOwner(ctx.userId) && ctx.commandHomeUser === null) || await runUser(ctx.app, ctx.runId) !== ctx.userId)
+        throw new HttpError(403, "只能在自己的运行里收进个人评测集");
       const id = a.run.replace(/^run:/, "");
       const original = await getRun(ctx.app, id);
       if (original.spaceId) await space(ctx, original.spaceId);
@@ -38,11 +41,13 @@ export function registerCollectEvalCaseTool() {
         if (review?.conversationId === original.input.conversationId && review.runIds.includes(id))
           bounds = { from: review.runIds[0], to: review.runIds.at(-1) };
         if (a.from || a.to) bounds = { ...(a.from && { from: a.from.replace(/^run:/, "") }), ...(a.to && { to: a.to.replace(/^run:/, "") }) };
-        const turns = await conversationReviewSegment(ctx.app, original.input.conversationId, { runId: id, ...bounds });
-        for (const t of turns) await space(ctx, t.spaceId);
+        if (isToolOwner(ctx.userId)) {
+          const turns = await conversationReviewSegment(ctx.app, original.input.conversationId, { runId: id, ...bounds });
+          for (const t of turns) await space(ctx, t.spaceId);
+        }
       }
       const { collectCase } = await import("../../loops/improve/evals/cases.ts");
-      const options = { by: "assistant" as const, userId: ctx.userId, reference: a.reference, rubric: a.rubric, tags: a.tags, scope: a.scope, ...bounds };
+      const options = { by: "assistant" as const, userId: ctx.userId, spaces: ctx.spaces, reference: a.reference, rubric: a.rubric, tags: a.tags, scope: a.scope, ...bounds };
       const c = await collectCase(ctx.app, id, options);
       return `已收进评测集：${c.id}${c.missing.length ? `（有材料缺失：${c.missing.join("；")}）` : ""}。`;
     },

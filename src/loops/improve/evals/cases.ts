@@ -1,4 +1,8 @@
-import { seqMap } from "../../../core/seq.ts";
+import { seqEvery, seqFilter, seqMap } from "../../../core/seq.ts";
+import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { runSubjects } from "../../../kernel/identity/run-subjects.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { isToolOwner } from "../../../kernel/identity/tools.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +13,7 @@ import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts"
 import { sourceText } from "../../../context/sources/store.ts";
 import { gatePaths } from "../../../kernel/agent/commands/command-gate.ts";
 import { questionOf, signalOf, SIGNAL_LABEL } from "../replay.ts";
-import { exampleReader, privateStudyUser, type HistoryRow } from "../study-user.ts";
+import { exampleReader, exampleRun, type HistoryRow } from "../study-user.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../replay-view.ts";
 import { toolList } from "../../../agents/tools.ts";
 import { pageAsOf, readPage } from "../../../context/wiki/store.ts";
@@ -36,7 +40,10 @@ import { privatelyHeld } from "../../../kernel/identity/visibility/private.ts";
  */
 
 export type RubricPoint = { id: number; text: string };
+type Evidence = { kind: "source" | "memory" | "page"; id: string; space: string };
 export type Materials = {
+  /** Recheck saved copies against the live permissions before showing any part of a member's case. */
+  access?: Evidence[];
   /** Where the recording came from: the run's own (`recorded`), rebuilt from its events (`events`), or nothing was left. */
   tape: "recorded" | "events" | "none";
   calls: { live: number; outside: number; commands: number; writes: number; lost: number };
@@ -236,7 +243,7 @@ function guardedNames(app: App): Set<string> {
 
 // ------------------------------------------------------------------ collecting
 
-export type CollectInput = CaseRange & { by: "owner" | "assistant"; userId: string; reference?: string; rubric?: string[]; tags?: string[]; replayId?: string; evolutionId?: string; signal?: string };
+export type CollectInput = CaseRange & { spaces?: string[] | null; by: "owner" | "assistant"; userId: string; reference?: string; rubric?: string[]; tags?: string[]; replayId?: string; evolutionId?: string; signal?: string };
 
 export class CaseAlreadyCollected extends HttpError {
   readonly caseId: string;
@@ -252,8 +259,12 @@ export async function collectCase(app: App, runId: string, input: CollectInput):
 
 /** Save the original turns, evidence and recordings before asking the judge. */
 async function saveCase(app: App, runId: string, input: CollectInput): Promise<EvalCase> {
-  const userId = privateStudyUser(input.userId);
+  const userId = input.userId, member = !isToolOwner(userId);
+  await requirePerm(app, userId, "improve.cases.edit");
+  if (member && (input.replayId || input.evolutionId)) throw new HttpError(403, "个人题库不能关联实例复盘");
+  const inScope = (id: string) => !input.spaces || input.spaces.includes(id);
   const { anchor, questions } = await caseQuestions(app, runId, input, userId);
+  if (questions.some(turn => !inScope(turn.spaceId))) throw new HttpError(403, "原问答超出本次范围");
   const q = questions[0];
   const turns = await seqMap(questions, (turn) => originalTurn(app, turn));
   const session = turns.length > 1;
@@ -286,6 +297,14 @@ async function saveCase(app: App, runId: string, input: CollectInput): Promise<E
   const guarded = guardedNames(app);
   for (const [i, turn] of questions.entries()) {
     const id = turn.run.id;
+    if (member) {
+      // A personal exercise needs the cited material. It never inherits command output,
+      // tool recordings, or the instance's ability to replay another person's calls.
+      merge(cited, await citedIn(app, turn.answer, turn.spaceId), turn.asOf);
+      delete turns[i].original.said;
+      delete turns[i].original.emoji;
+      continue;
+    }
     const recorded = readTape(app, id);
     const entries = recorded ?? await tapeFromEvents(app, id, guarded, (name) => writes.get(name));
     if (!recorded && entries.length) tapeFrom = "events";
@@ -313,6 +332,13 @@ async function saveCase(app: App, runId: string, input: CollectInput): Promise<E
       if (role === "cited") missing.push(`引用的材料太多，${id} 没有冻结`);
       return;
     }
+    if (member) {
+      const src = await one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
+      if (!src || !inScope(src.space_id) || !await availableEvidence(app, userId, { kind: "source", id, space: src.space_id })) {
+        if (role === "cited") missing.push("有引用的材料不在可读范围内，没有冻结");
+        return;
+      }
+    }
     const f = await freezeSource(app, id, ranges, role, lastAsOf, firstCited.get(id) ?? lastAsOf, cuts, hideMessages);
     if (typeof f === "string") {
       // A source the run read and then did not use is not worth a note.
@@ -331,7 +357,7 @@ async function saveCase(app: App, runId: string, input: CollectInput): Promise<E
   const memIds = [...new Set([...cited.memories, ...read.memories])];
   if (memIds.length)
     for (const m of await all<{ id: string; space_id: string; kind: string; subject: string | null; content: string; created_at: string }>(app.db, "select id, space_id, kind, subject, content, created_at from memories where visibility <> 'private' and id in (select value from json_each(?))", JSON.stringify(memIds))) {
-      if (m.created_at > lastAsOf) continue;
+      if (m.created_at > lastAsOf || member && (!inScope(m.space_id) || !await can(app, userId, "memories.view", m.space_id))) continue;
       memories.push({ id: m.id, spaceId: m.space_id, kind: m.kind, subject: m.subject ?? "", content: m.content.replace(/\n（撤回原因：[\s\S]*$/, ""), createdAt: m.created_at, role: cited.memories.has(m.id) ? "cited" : "read" });
     }
   for (const id of cited.memories) if (!memories.some((m) => m.id === id)) missing.push(`引用的记忆 ${id} 已经找不到了`);
@@ -339,6 +365,11 @@ async function saveCase(app: App, runId: string, input: CollectInput): Promise<E
   const pages: FrozenPage[] = [];
   for (const id of new Set([...cited.pages, ...read.pages])) {
     const role = cited.pages.has(id) ? "cited" : "read";
+    const spaceId = id.split("/")[0];
+    if (member && (!inScope(spaceId) || !await can(app, userId, "wiki.view", spaceId))) {
+      if (role === "cited") missing.push("有引用的知识页不在可读范围内，没有冻结");
+      continue;
+    }
     const f = await freezePage(app, id, role, firstCited.get(id) ?? lastAsOf);
     if (typeof f === "string") {
       if (role === "cited" && await one(app.db, "select 1 from spaces where id = ?", id.split("/")[0])) missing.push(f);
@@ -349,6 +380,11 @@ async function saveCase(app: App, runId: string, input: CollectInput): Promise<E
   }
 
   const materials: Materials = {
+    ...(member && { access: [
+      ...sources.map(s => ({ kind: "source" as const, id: s.id, space: s.spaceId })),
+      ...memories.map(m => ({ kind: "memory" as const, id: m.id, space: m.spaceId })),
+      ...pages.map(p => ({ kind: "page" as const, id: p.id, space: p.spaceId })),
+    ] }),
     tape: tapeFrom,
     calls: {
       live: tape.filter((e) => e.live).length,
@@ -399,9 +435,35 @@ const cleanTags = (tags?: string[]) => [...new Set((tags ?? []).map((t) => t.tri
 
 // ------------------------------------------------------------------ reading and editing
 
+async function availableEvidence(app: App, userId: string, ref: Evidence) {
+  const { id, space } = ref;
+  if ((await privatelyHeld(app, ref.kind, [id])).size) return false;
+  if (ref.kind === "source") return await can(app, userId, "sources.view", space) && await sourceVisible(app, userId, id) === true &&
+    !!await one(app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, space);
+  if (ref.kind === "page") return await can(app, userId, "wiki.view", space) &&
+    !!await one(app.db, "select 1 from pages where id=? and space_id=?", id, space);
+  return await can(app, userId, "memories.view", space) && !!await one(app.db, "select 1 from memories where id=? and space_id=?", id, space);
+}
+
+async function visibleCase(app: App, c: EvalCase) {
+  if (isToolOwner(c.userId)) return true;
+  if (!c.materials.access || !await can(app, c.userId, "improve.cases.edit") || !await can(app, c.userId, "space.read", c.spaceId)) return false;
+  for (const id of new Set([c.baseRunId, ...c.turns.map(t => t.runId)])) {
+    if (!id) return false;
+    try {
+      await exampleRun(app, id, c.userId);
+      if ((await runSubjects(app, id)).identityId !== c.userId) return false;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return false;
+      throw e;
+    }
+  }
+  return seqEvery(c.materials.access, ref => availableEvidence(app, c.userId, ref));
+}
+
 export async function getCase(app: App, id: string, userId: string): Promise<EvalCase> {
   const r = await one<Row>(app.db, "select * from eval_cases where id = ? and user_id = ?", id, userId);
-  if (!r || r.status === "deleted") throw new HttpError(404, `没有这道评测题：${id}`);
+  if (!r || r.status === "deleted" || !await visibleCase(app, toCase(r))) throw new HttpError(404, `没有这道评测题：${id}`);
   return toCase(r);
 }
 
@@ -433,7 +495,8 @@ export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
     const like = `%${f.q.trim().replace(/[%_]/g, " ")}%`;
     params.push(like, like, like);
   }
-  return (await all<Row>(app.db, `select * from eval_cases where ${where.join(" and ")} order by created_at desc limit ?`, ...params, Math.min(f.limit ?? 2000, 5000))).map(toCase);
+  const rows = (await all<Row>(app.db, `select * from eval_cases where ${where.join(" and ")} order by created_at desc limit ?`, ...params, Math.min(f.limit ?? 2000, 5000))).map(toCase);
+  return isToolOwner(f.userId) ? rows : seqFilter(rows, c => visibleCase(app, c));
 }
 
 /** The cases an evaluation runs when nothing else is said: active ones (stale ones only when pinned). */
@@ -490,7 +553,7 @@ function writeCaseFile(app: App, c: EvalCase) {
 }
 
 async function judgeOriginal(app: App, c: EvalCase): Promise<EvalCase> {
-  if (c.kind !== "session" || !c.reference || c.original.resolvedAt !== undefined) return c;
+  if (!isToolOwner(c.userId) || c.kind !== "session" || !c.reference || c.original.resolvedAt !== undefined) return c;
   const { originalResolution } = await import("./run.ts");
   const resolvedAt = await originalResolution(app, c);
   if (resolvedAt === undefined) return getCase(app, c.id, c.userId);
@@ -504,8 +567,9 @@ async function judgeOriginal(app: App, c: EvalCase): Promise<EvalCase> {
 
 /** Removes a case: its frozen files go, the row stays (as deleted) so earlier results still name it. */
 export async function deleteCase(app: App, id: string, userId: string) {
-  await getCase(app, id, userId);
-  await run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ?", now(), id);
+  await requirePerm(app, userId, "improve.cases.edit");
+  const result = await run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ? and user_id = ? and status != 'deleted'", now(), id, userId);
+  if (!result.changes) throw new HttpError(404, "没有这道评测题");
   rmSync(caseDir(app, id), { recursive: true, force: true });
 }
 
@@ -666,9 +730,9 @@ export async function collectNightly(app: App, opts: { now?: Date; max?: number 
   }
   const extra = await all<{ id: string }>(
     app.db,
-    `select id from eval_cases where added_by = 'assistant' and status in ('active', 'stale') and pinned = 0 and reference = '' and rubric = '[]'
+    `select id from eval_cases where user_id=? and added_by = 'assistant' and status in ('active', 'stale') and pinned = 0 and reference = '' and rubric = '[]'
       order by created_at desc limit -1 offset ?`,
-    AUTO_KEEP,
+    userId, AUTO_KEEP,
   );
   for (const e of extra) {
     await run(app.db, "update eval_cases set status = 'retired', updated_at = ? where id = ?", now(), e.id);

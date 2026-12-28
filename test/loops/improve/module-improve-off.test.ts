@@ -28,13 +28,14 @@ import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["improve"] } };
 const owner = "owner";
+const ownCases = { cap: "improve.cases.edit", at: "global" } as const;
 const rules = {
   "GET /api/replays": { cap: "settings.assistant.view", at: "global" },
   "POST /api/replays/run": { g: "agents.manage" },
   "POST /api/replay-effects/:id/:action": { g: "agents.manage" },
-  "GET /api/evals/status": owner, "GET /api/evals/options": owner, "GET /api/evals/cases": owner, "POST /api/evals/cases": owner,
-  "GET /api/evals/cases/preview": owner, "GET /api/evals/cases/:id": owner, "GET /api/evals/cases/:id/frozen": owner,
-  "PATCH /api/evals/cases/:id": owner, "DELETE /api/evals/cases/:id": owner, "GET /api/evals/runs": owner, "POST /api/evals/runs": owner,
+  "GET /api/evals/status": owner, "GET /api/evals/options": owner, "GET /api/evals/cases": ownCases, "POST /api/evals/cases": ownCases,
+  "GET /api/evals/cases/preview": ownCases, "GET /api/evals/cases/:id": ownCases, "GET /api/evals/cases/:id/frozen": ownCases,
+  "PATCH /api/evals/cases/:id": ownCases, "DELETE /api/evals/cases/:id": ownCases, "GET /api/evals/runs": owner, "POST /api/evals/runs": owner,
   "GET /api/evals/runs/:id": owner, "GET /api/evals/runs/:id/compare": owner, "POST /api/evals/retrieval": owner,
   "GET /api/evals/results": owner, "GET /api/evals/results/:id": owner, "GET /api/evals/results/:id/file": owner, "DELETE /api/evals/results/:id": owner,
 };
@@ -101,7 +102,7 @@ it("全开沿用原规则、定时、角色、工具组、命令和拉取表顺�
       expect(upkeepRoles.has(role)).toBe(true);
       expect(roleFile(role).pathname).toMatch(new RegExp(`loops/improve/roles/${role}\\.md$`));
     }
-    expect(TOOL_GROUPS.find(g => g.id === "evals")).toEqual({ id: "evals", capability: "owner", label: "评测集：收录原问答和评分要点", doc: "agents", names: true, tools: ["collect_eval_case"] });
+    expect(TOOL_GROUPS.find(g => g.id === "evals")).toEqual({ id: "evals", capability: "improve.cases.edit", label: "评测集：收录原问答和评分要点", doc: "agents", names: true, tools: ["collect_eval_case"] });
     expect(toolList().find(t => t.name === "collect_eval_case")?.module).toBe("improve");
     expect(loadRole("assistant", app).tools).toContain("collect_eval_case");
     for (const kind of kinds) expect(__testHandlers.has(kind)).toBe(true);

@@ -7,9 +7,9 @@ const rules: Record<string, RouteRule> = {
   "POST /api/replays/run": AGENTS,
   "POST /api/replay-effects/:id/:action": AGENTS,
   // The evaluation set (evals/): the owner's cases, their frozen material, evaluations and the retrieval measure.
-  "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": "owner", "POST /api/evals/cases": "owner",
-  "GET /api/evals/cases/preview": "owner", "GET /api/evals/cases/:id": "owner", "GET /api/evals/cases/:id/frozen": "owner",
-  "PATCH /api/evals/cases/:id": "owner", "DELETE /api/evals/cases/:id": "owner", "GET /api/evals/runs": "owner", "POST /api/evals/runs": "owner",
+  "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": cap("improve.cases.edit"), "POST /api/evals/cases": cap("improve.cases.edit"),
+  "GET /api/evals/cases/preview": cap("improve.cases.edit"), "GET /api/evals/cases/:id": cap("improve.cases.edit"), "GET /api/evals/cases/:id/frozen": cap("improve.cases.edit"),
+  "PATCH /api/evals/cases/:id": cap("improve.cases.edit"), "DELETE /api/evals/cases/:id": cap("improve.cases.edit"), "GET /api/evals/runs": "owner", "POST /api/evals/runs": "owner",
   "GET /api/evals/runs/:id": "owner", "GET /api/evals/runs/:id/compare": "owner", "POST /api/evals/retrieval": "owner",
   // What was measured on frozen libraries (worlds/): it quotes the owner's materials.
   "GET /api/evals/results": "owner", "GET /api/evals/results/:id": "owner", "GET /api/evals/results/:id/file": "owner", "DELETE /api/evals/results/:id": "owner",

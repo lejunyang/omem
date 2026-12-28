@@ -274,13 +274,16 @@ export function registerEvalReplay() {
       expect(edited.original.resolvedAt).toBeUndefined();
     }, 30000);
 
-    it("refuses to start without a judge, and keeps the routes to the owner", async () => {
+    it("keeps instance evaluations private and separates the personal case permission", async () => {
       const roles = app.config.agents.roles;
       app.config.agents.roles = {};
       await expect(api("POST", "/api/evals/runs", { caseIds: [caseId], configs: [{ label: "" }] })).rejects.toThrow(/先给评判选模型/);
       app.config.agents.roles = roles;
       const { ROUTE_RULES } = await import("../../../src/kernel/identity/routes.ts");
-      for (const [route, rule] of Object.entries(ROUTE_RULES)) if (route.includes("/api/evals")) expect(rule, route).toBe("owner");
+      for (const [route, rule] of Object.entries(ROUTE_RULES)) if (route.includes("/api/evals")) {
+        if (route.includes("/api/evals/cases")) expect(rule, route).toMatchObject({ cap: "improve.cases.edit" });
+        else expect(rule, route).toBe("owner");
+      }
       expect(Object.keys(ROUTE_RULES).filter((r) => r.includes("/api/evals")).length).toBe(18);
     });
   });

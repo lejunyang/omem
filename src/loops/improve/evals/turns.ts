@@ -1,6 +1,9 @@
 import { seqFindIndex } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
+import { runSubjects } from "../../../kernel/identity/run-subjects.ts";
+import { isToolOwner } from "../../../kernel/identity/tools.ts";
+import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { scopeFor } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { questionOf, type Question, type RunRow } from "../replay.ts";
@@ -44,6 +47,10 @@ export async function answerMessageIds(app: App, runIds: string[]): Promise<Set<
 /** Walk in run order, skipping absorbed messages. Any other non-question run is a boundary. */
 export async function caseQuestions(app: App, id: string, opts: CaseRange = {}, userId: string): Promise<{ anchor: Question; questions: Question[]; segment: Question[]; suggested: [number, number] }> {
   const r = await resolveCaseRun(app, id, userId);
+  const conversationId = json<{ conversationId?: string }>(r.input, {}).conversationId;
+  const host = isToolOwner(userId);
+  if (!host && (!conversationId || (await findThread(app, conversationId))?.userId !== userId ||
+      (await runSubjects(app, r.id)).identityId !== userId)) throw new HttpError(404, "没有这次问答");
   const spaces = await scopeFor(app, userId, null);
   if (spaces && !spaces.includes(r.space_id ?? "personal")) throw new HttpError(404, `没有这次运行：${id}`);
   const anchor = r.kind === "ask" ? await questionOf(app, r, userId) : null;
@@ -67,7 +74,7 @@ export async function caseQuestions(app: App, id: string, opts: CaseRange = {}, 
       const row = rows[i];
       // Wakes, coordination, front-desk replies and turns folded into another are not questions: step over them.
       if (joinedInto(row) || row.kind !== "ask" || !ended(row)) continue;
-      if (!await readable(row) || (row.space_id ?? "personal") !== anchor.spaceId) break;
+      if (!await readable(row) || !host && (await runSubjects(app, row.id)).identityId !== userId || (row.space_id ?? "personal") !== anchor.spaceId) break;
       const q = await questionOf(app, row, userId);
       if (!q) continue;
       if (step < 0 ? separated(q, last) : separated(last, q)) break;

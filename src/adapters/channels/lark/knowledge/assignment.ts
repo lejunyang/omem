@@ -48,13 +48,13 @@ registerAskAction(handler, async (app, ask, context) => {
 });
 
 export async function assignedScout(app: App, runId: string, userId: string) {
-  const row = await one<{ space_id: string; input: string; context: string }>(app.db,
-    `select r.space_id,r.input,a.context from runs r join asks a on a.id=json_extract(r.input,'$.assignment')
-     where r.id=? and r.kind='kb-scout' and r.user_id=? and a.user_id=r.user_id and a.answered_by=a.user_id
-     and a.status='answered' and a.choice=0 and json_extract(a.context,'$.handler')=?`, runId, userId, handler);
-  const ids = row && JSON.parse(row.input).kbIds;
-  const grant = row && JSON.parse(row.context);
-  if (!row || !Array.isArray(ids) || ids.length !== 1 || grant.kbId !== ids[0] || grant.space !== row.space_id ||
+  const row = await one<{ space_id: string; input: string }>(app.db,
+    "select space_id,input from runs where id=? and kind='kb-scout' and user_id=?", runId, userId);
+  const { kbIds: ids, assignment } = row ? JSON.parse(row.input) : {};
+  const accepted = typeof assignment === "string" && await one<{ context: string }>(app.db,
+    "select context from asks where id=? and user_id=? and answered_by=user_id and status='answered' and choice=0", assignment, userId);
+  const grant = accepted && JSON.parse(accepted.context);
+  if (!row || grant?.handler !== handler || !Array.isArray(ids) || ids.length !== 1 || grant.kbId !== ids[0] || grant.space !== row.space_id ||
       grant.issuer !== (await hostAccount(app)).userId || !(await runReadScope(app, runId, [row.space_id])).length)
     throw new HttpError(403, "只有本机账号的全库任务或本人接受的指定知识库任务可用");
   const { kb, target } = await check(app, userId, ids[0], row.space_id);
