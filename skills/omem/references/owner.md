@@ -165,6 +165,7 @@
 <!-- tools: propose_probe -->
 
 - 预查是本人存好的只读脚本（名字、一句话说明、可选的匹配正则、node / python / bash、代码、超时、`direct`）。规则、关注、持续跟进和“有人找你”都可以在帮你回复前跑预查，见 docs/v2/loops/first-look.md。只有本人能存、改、删。
+- 有“提议预查脚本”权限的成员可以交草稿。本机账号持有人看过代码后决定保存。改自己提交的脚本要用原名，不能覆盖其他人的同名脚本。获准提议不能直接执行或设脚本唤醒。
 - `propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?, replace?)`：同一类消息你每次都要先跑同样几条只读查询（同一个命令、同一个接口、同一段 SQL），或者要隔一阵就查同样几项时，提议存成预查。宿主把完整代码发给本人，本人点“保存”才进预查库，点“不要”以后不再提同名的；已有同名的，改代码要传 `replace: true`，保存前照旧代码跑，没写的字段沿用原来的。
 - 代码写法：只读，不改任何东西；从标准输入读事件 JSON（也在环境变量 `OMEM_EVENT`），正则取到的值在 `captures` 里（`"0"` 是整段匹配，`"1"` 起是分组，命名组按名字；也在 `OMEM_CAPTURES`），唤醒给的参数在 `args`（也在 `OMEM_ARGS`）。给唤醒用的，对象和时间窗做成参数，在 `description` 里写清，输出 JSON。node 按 ES 模块运行，用 `import`。不要把消息内容拼进命令行或 SQL。输出写清楚、短，后面的模型直接读它；`direct: true` 只给输出本身就是答案的预查（结果会原样发出，不经模型）。
 - 规则里：`agent` 动作可写 `firstLook: true`、`probes: ["名字"]`、`firstTo`（`chat` / `dm` / `ephemeral`）；单独的 `{"type": "probe", "name": …}` 动作当场跑一个预查，输出交给后面的动作。

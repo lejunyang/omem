@@ -135,7 +135,7 @@ export function registerProposeProbeTool() {
   // ---- 快速通道 (docs/v2/loops/first-look.md): probes and the first look's hand-in --------------------------
 
   coreDef({
-    name: "propose_probe",
+    name: "propose_probe", readsOwnerData: true,
     description:
       "提议把一组只读查询存成预查脚本：同一类消息每次都要先跑同样几条查询，或者要隔一阵就查同样几项（wake 的 on_script）时用。宿主把完整代码发给本人，本人点“保存”才进预查库（以本人名义），点“不要”以后不再提同名的；已有的要改代码传 replace: true。代码只读；事件 JSON 从标准输入或环境变量 OMEM_EVENT 读，正则取到的值在其中的 captures（也在 OMEM_CAPTURES），唤醒给的参数在 args（也在 OMEM_ARGS），不要把它们拼进命令。给唤醒用的输出 JSON，会变的（对象、时间窗、阈值以外的条件）做成参数，参数写进 description，以后换对象不用再提一次。",
     write: true,
@@ -151,7 +151,7 @@ export function registerProposeProbeTool() {
       replace: z.boolean().optional().describe("改库里已有的同名脚本：本人保存前照旧代码跑"),
     }),
     handler: async (ctx, a) => {
-      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的助手可以提议预查");
+      if (ctx.shadow || ctx.view || await runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只能在自己的运行里提议预查");
       const { conversationOfRun } = await import("../../../kernel/asks/asks.ts");
       return (await import("../probes/probes.ts")).proposeProbe(ctx.app, { runId: ctx.runId, conversationId: ctx.runId ? await conversationOfRun(ctx.app, ctx.runId) : null }, a);
     },

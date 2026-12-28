@@ -3,7 +3,7 @@ import { getRun } from "../../../../../kernel/agent/run/runs.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
 import { decideScript, decideProposal, decideCard, continueFromCard, DIRECTION_FIELD } from "../../hooks/rules-cards.ts";
 import { proposalCard, scriptDecisionCard, firstLookDecisionCard } from "../../cards/renderers/rules-cards.ts";
-import { buildCard, closeInteraction, getInteraction } from "../../messages/lark-send.ts";
+import { buildCard, closeInteraction, getInteraction, larkOwnerOpenId } from "../../messages/lark-send.ts";
 
 export const actionHandlers = {
   "rule-script": handleRuleScript,
@@ -36,12 +36,15 @@ export async function handleFirstLook(context: CardActionContext) {
     if (act === "continue" && !inter.allowed.length) return { toast: { type: "error", content: "无法确认卡片的主人" } };
     if (!(await run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", new Date().toISOString(), operator, inter.id)).changes) return { toast: { type: "info", content: "已经处理过了" } };
     inter = (await getInteraction(app, inter.id))!;
-  } else await closeInteraction(app, inter.id, operator);
+  } else {
+    if (!operator || operator !== larkOwnerOpenId(app, "main")) return { toast: { type: "error", content: "只有当前本机账号持有人可以处理" } };
+    await closeInteraction(app, inter.id, operator);
+  }
   try {
     if (inter.purpose === "probe-proposal") {
       const decision = await decideProposal(app, inter.payload as never, act, opName);
       const card = proposalCard(inter.payload.proposal as never, decision, app.config.timezone);
-      return { toast: { type: "success", content: act === "save" ? "已保存" : "不要了" }, card: rawCard(buildCard(card as never)) };
+      return { toast: { type: "success", content: decision.saved ? "已保存" : act === "save" ? decision.note : "不要了" }, card: rawCard(buildCard(card as never)) };
     }
     // Keep the original reminder and its answer buttons open.
     if (mention) {

@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, dbTurn } from "../../../core/db.ts";
-import { OWNER } from "../../../core/users.ts";
+import { OWNER, userName } from "../../../core/users.ts";
+import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
-import { runUser } from "../../../kernel/identity/run-subjects.ts";
-import { COMMAND_OUTPUT_LIMIT, HttpError, now, truncate } from "../../../core/util.ts";
+import { runSubjects, runUser } from "../../../kernel/identity/run-subjects.ts";
+import { COMMAND_OUTPUT_LIMIT, HttpError, now, sha256, truncate } from "../../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
 import { fenced, type ScriptArgs, type ScriptRun, type ScriptTry } from "../../../kernel/runs/script-watch.ts";
 import { execScript, runtimeCommand } from "../script.ts";
@@ -57,7 +58,7 @@ export const probeInputSchema = z.object({
   direct: z.boolean().default(false),
 });
 export type ProbeInput = z.input<typeof probeInputSchema>;
-export type Probe = z.infer<typeof probeInputSchema> & { createdBy: string; createdAt: string; updatedAt: string; via?: string };
+export type Probe = z.infer<typeof probeInputSchema> & { createdBy: string; createdAt: string; updatedAt: string; via?: string; proposedBy?: string };
 
 export async function listProbes(app: App): Promise<Probe[]> {
   return (await all<{ value: string }>(app.db, "select value from kv where key like ? order by key", `${KEY}%`)).flatMap((r) => {
@@ -85,12 +86,12 @@ export async function requireProbe(app: App, probeName: string) {
 }
 
 /** Only the owner saves or changes a probe: its code runs on this machine. `via`: how it came (an accepted proposal). */
-export async function saveProbe(app: App, input: ProbeInput, actor: string, via?: string): Promise<Probe> {
+export async function saveProbe(app: App, input: ProbeInput, actor: string, via?: string, proposedBy?: string): Promise<Probe> {
   if (actor !== OWNER) throw new HttpError(403, "预查只能由本人保存或修改：它的代码在这台机器上执行");
   const p = probeInputSchema.parse(input);
   runtimeCommand(p.runtime);
   const before = await getProbe(app, p.name);
-  const saved: Probe = { ...p, createdBy: before?.createdBy ?? actor, createdAt: before?.createdAt ?? now(), updatedAt: now(), ...(via ?? before?.via ? { via: via ?? before?.via } : {}) };
+  const saved: Probe = { ...p, ...((proposedBy ?? before?.proposedBy) && { proposedBy: proposedBy ?? before?.proposedBy }), createdBy: before?.createdBy ?? actor, createdAt: before?.createdAt ?? now(), updatedAt: now(), ...(via ?? before?.via ? { via: via ?? before?.via } : {}) };
   await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY + p.name, JSON.stringify(saved));
   return saved;
 }
@@ -166,6 +167,11 @@ const reasonOf = (text: string) => text.split("\n").findLast((l) => /^\s*[\w.]*(
 
 /** The code itself, inside a run that is already there. */
 async function runCode(app: App, at: { runId: string; spaceId: string; signal?: AbortSignal; outputLimit?: number }, p: Probe, event: Record<string, unknown>) {
+  if (p.proposedBy) {
+    const requester = await runUser(app, at.runId);
+    if (requester !== p.proposedBy && requester !== (await hostAccount(app)).userId)
+      throw new HttpError(403, "这项预查由其他成员提议，不能在你的账号里执行");
+  }
   const stdin = JSON.stringify(event);
   const out = await execScript(app, {
     ...at, runtime: p.runtime, code: p.code, timeoutSec: p.timeoutSec, stdin,
@@ -272,7 +278,7 @@ export const proposalSchema = z.object({
   replace: z.boolean().optional(),
   base: z.string().optional(),
 });
-export type Proposal = z.infer<typeof proposalSchema>;
+export type Proposal = z.infer<typeof proposalSchema> & { proposedBy?: string };
 
 export type ProposalDecision = { saved: boolean; by: string; at: string; note: string };
 export type ProbeProposalChannel = {
@@ -289,7 +295,19 @@ export function registerProbeProposalChannel(module: string, channel: ProbePropo
 /** `propose_probe`: the assistant suggests a probe; the owner gets a card with all its code. */
 export async function proposeProbe(app: App, from: { runId: string | null; conversationId?: string | null }, raw: unknown) {
   const { base: _, ...asked } = proposalSchema.parse(raw);
+  const requester = await runUser(app, from.runId);
+  await requirePerm(app, requester, "rules.probes.suggest");
+  const member = requester !== (await hostAccount(app)).userId;
+  if (member) {
+    const subjects = from.runId && await runSubjects(app, from.runId);
+    if (!subjects || subjects.identityId !== requester || subjects.beneficiaryId !== requester)
+      throw new HttpError(403, "代办任务不能提议预查");
+    // Separate members' names even when the visible part must be shortened.
+    asked.name = asked.name.slice(0, 23) + "-" + sha256(JSON.stringify([requester, asked.name])).slice(0, 16);
+    asked.why = `提议人 ${(await userName(app, requester)).slice(0, 60)}。保存不代表同意执行。${asked.why}`.slice(0, 600);
+  }
   const known = await getProbe(app, asked.name);
+  if (member && known && known.proposedBy !== requester) throw new HttpError(403, "只能提议修改自己提交的脚本");
   // What a change does not mention stays as it was saved.
   const p: Proposal = known && asked.replace ? { ...asked, match: asked.match ?? known.match, timeout_sec: asked.timeout_sec ?? known.timeoutSec, direct: asked.direct ?? known.direct, base: known.updatedAt } : asked;
   if (known && !p.replace) throw new HttpError(409, `预查库里已经有「${p.name}」：换个名字；要改它的代码，传 replace: true`);
@@ -302,21 +320,29 @@ export async function proposeProbe(app: App, from: { runId: string | null; conve
   runtimeCommand(p.runtime);
   const channel = probeProposalChannel();
   if (!channel) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
+  if (member) p.proposedBy = requester;
   const sent = await channel.send(app, from, p);
+  await audit(app, requester, "probe.propose", p.name, { runId: from.runId, replace: !!known });
   if (!known) await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", PROPOSED + p.name, now());
   if (from.runId) await addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });
+  if (member) return `已将预查「${p.name}」的完整代码交给本机账号持有人确认。仅提交草稿，没有执行。`;
   return `已把预查「${p.name}」连同完整代码发给本人（${sent.inGroup ? "群里只有本人看得到的卡片" : "私聊卡片"}）。本人点“保存”后${known ? "才换成新代码，之前照旧代码跑；点“不要”就保留旧的" : "它才进预查库；点“不要”以后不再提同名的。要靠它定时查的，现在就可以用 wake 的 on_script 设上，保存以后开始查"}。`;
 }
 
 /** The owner pressed 保存 or 不要 on a proposal card (lark-actions.ts). Returns the card to show instead. */
 export async function decideProposal(app: App, payload: { proposal: Proposal }, act: string, by: string): Promise<ProposalDecision> {
   const p = proposalSchema.parse(payload.proposal);
+  const { proposedBy } = payload.proposal;
+  const holder = (await hostAccount(app)).userId;
+  if (act === "save" && proposedBy) await requirePerm(app, proposedBy, "rules.probes.suggest");
   const at = now();
   await run(app.db, "delete from kv where key = ?", PROPOSED + p.name);
-  if (act === "save" && p.base && (await getProbe(app, p.name))?.updatedAt !== p.base)
+  const current = await getProbe(app, p.name);
+  if (act === "save" && (current?.updatedAt !== p.base || (proposedBy && current && current.proposedBy !== proposedBy)))
     return { saved: false, by, at, note: "提出以后这个脚本又改过或删了，没有覆盖；要用这版就让助手重新提" };
   if (act === "save") {
-    await saveProbe(app, { name: p.name, description: p.description, match: p.match, runtime: p.runtime, code: p.code, timeoutSec: p.timeout_sec, direct: p.direct }, OWNER, "proposal");
+    await saveProbe(app, { name: p.name, description: p.description, match: p.match, runtime: p.runtime, code: p.code, timeoutSec: p.timeout_sec, direct: p.direct }, holder, "proposal", proposedBy);
+    await audit(app, holder, "probe.save", p.name, { proposedBy });
     return { saved: true, by, at, note: p.replace ? "已换成新代码" : "已进预查库" };
   }
   if (p.replace) return { saved: false, by, at, note: "保留原来的代码" };

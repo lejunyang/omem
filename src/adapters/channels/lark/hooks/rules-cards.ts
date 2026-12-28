@@ -79,7 +79,7 @@ registerRuleScriptChannel("lark", {
 async function probeTarget(app: App) {
   const owner = larkOwnerOpenId(app, "main");
   const dm = (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'"))?.value;
-  if (!dm && !owner) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
+  if (!owner) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
   return { owner, dm };
 }
 registerProbeProposalChannel("lark", {
@@ -88,7 +88,7 @@ registerProbeProposalChannel("lark", {
     const card = buildCard(proposalCard(proposal) as never);
     const sent = await sendLark(dm ? { chatId: dm, bot: "main", runId: from.runId, purpose: "card" } : { userId: owner!, bot: "main", runId: from.runId, purpose: "card" }, { card });
     await recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: from.conversationId ?? null, runId: from.runId,
-      purpose: "probe-proposal", allowed: owner ? [owner] : [], payload: { proposal, at: new Date().toISOString() }, bot: "main" });
+      purpose: "probe-proposal", allowed: [owner], payload: { proposal, at: new Date().toISOString() }, bot: "main" });
     return { inGroup: false };
   },
 });

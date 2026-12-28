@@ -43,6 +43,7 @@ const coreDefinitions = {
   "memories.view": ["space", "看记忆", "看空间里记下来的事实、偏好和决定。"],
   "requirements.view": ["space", "看需求", "看需求和测试结果。"],
   "designs.view": ["space", "看方案", "看方案和已经定下的决定。"],
+  "rules.probes.suggest": ["global", "提议预查脚本", "提交只读查询草稿，完整代码由本机账号持有人确认。不能直接保存或执行。", { explicitOnly: true }],
   "rules.view": ["global", "看所有规则", "看全局规则和能读的空间的规则。"],
   "rules.edit": ["global", "改所有规则", "新建、编辑和删除规则，不限某个空间。只想让人改一个空间的规则，用“改空间规则”。"],
   "flows.view": ["space", "看流程", "看流程定义、进行中的流程和看板。"],

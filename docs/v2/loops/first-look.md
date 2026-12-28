@@ -33,7 +33,9 @@
 - 失败、超时或跳过不挡后面：结果里写“失败 / 超时 / 不匹配”和报错那一行，后面的模型当作没有这条信息。
 - 输出交给后面时截短（单条 4000 字，帮你回复里 3000 字），放进 ```` ```text ```` 代码块（输出里的三个反引号换掉），所以在卡片、通知、模型材料里都不会被当成 Markdown 或 HTML。
 
-**提议**：`propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?, replace?)`，只有本人的助手能用。宿主私聊本人一张卡片（完整代码、为什么提），点“保存”以本人名义存入（`via: "proposal"`），点“不要”记进 `items/choices.ts`（种类 `probe`，按名字），以后同名的不再提。库里已有同名的，要传 `replace: true` 才能提，卡片写明是换掉哪个；提出以后本人又改过的，保存时不覆盖。主助手的角色说明里写了什么时候提（`src/loops/chat/roles/assistant.md`「一类会反复发生的事」）。
+**提议**：`propose_probe(name, description, match?, runtime, code, why, timeout_sec?, direct?, replace?)`。有“提议预查脚本”权限的成员也能提交，名字按发起人区分。提议不会启动脚本。保存前复查提议人权限、持有人身份和脚本版本。
+
+宿主私聊本人一张卡片（完整代码、为什么提），点“保存”以本人名义存入（`via: "proposal"`），点“不要”记进 `items/choices.ts`（种类 `probe`，按名字），以后同名的不再提。库里已有同名的，要传 `replace: true` 才能提，卡片写明是换掉哪个；提出以后本人又改过的，保存时不覆盖。主助手的角色说明里写了什么时候提（`src/loops/chat/roles/assistant.md`「一类会反复发生的事」）。
 
 ## 帮你回复
 

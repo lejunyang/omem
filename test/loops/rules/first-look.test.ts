@@ -18,7 +18,7 @@ import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { handlingOf } from "../../../src/kernel/runs/handling.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
-import { OWNER } from "../../../src/core/users.ts";
+import { OWNER, createUser } from "../../../src/core/users.ts";
 import { runActions } from "../../../src/loops/rules/actions.ts";
 import { sandboxSupport } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudgetForTests, type Delivered, type FirstLookInput } from "../../../src/kernel/agent/first-look/first-look.ts";
@@ -160,6 +160,33 @@ describe("预查库", () => {
     const skipped = await runProbes(app, { names: ["uid"], event: {}, texts: ["没有编号"], spaceId: "personal" });
     expect(skipped[0].skipped).toMatch(/不匹配/);
     expect((await listRuns(app, { kind: "probe" })).length - before).toBe(3);
+  });
+
+  it("成员按权限交预查草稿，不能替换共享脚本或自行保存，持有人审批前重新核权", async () => {
+    useClient();
+    const userId = "author", spaceId = "personal-author";
+    await createUser(app, { id: userId, name: "小王" });
+    const hold = await createRun(app, { userId, spaceId, kind: "ask", title: "预查", notBefore: "2999-01-01T00:00:00Z" });
+    const ctx = { app, userId, runId: hold.id, spaceId, spaces: [spaceId], tools: null, actor: "agent" as const };
+    const draft = { name: "uid", description: "查编号", runtime: "node", code: "console.log(1)", why: "反复查询" };
+    const send = () => callTool(ctx, "propose_probe", draft);
+    expect((await send()).isError).toBe(true);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?, 'rules.probes.suggest', 'global','','allow',?, 'owner')", userId, new Date().toISOString());
+    expect((await callTool(ctx, "propose_probe", { ...draft, replace: true })).isError).toBe(true);
+    const sent = await send();
+    expect(sent.isError, sent.text).toBe(false);
+    expect(client.sent()).toContain("小王");
+    const card = await cardOf("probe-proposal");
+    expect((await click(card, "save", "ou_other")).toast.type).toBe("error");
+    expect((await listProbes(app)).some(p => p.proposedBy === userId)).toBe(false);
+    await run(app.db, "update member_capability_overrides set effect='deny' where user_id=?", userId);
+    expect((await click(card, "save")).toast.type).toBe("error");
+    await run(app.db, "update member_capability_overrides set effect='allow' where user_id=?", userId);
+    expect((await click(card, "save")).toast.type).toBe("success");
+    const saved = (await listProbes(app)).find(p => p.proposedBy === userId)!;
+    expect(saved.createdBy).toBe("owner");
+    expect(saved.name).not.toBe(draft.name);
+    expect((await getProbe(app, "uid"))?.code).toBe(UID_PROBE.code);
   });
 
   it("proposes a probe on a card with its code; 保存 keeps it in the owner's name, 不要 is not proposed again", async () => {
