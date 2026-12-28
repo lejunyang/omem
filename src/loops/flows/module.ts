@@ -55,7 +55,7 @@ const rules: Record<string, RouteRule> = {
 export const flowsModule: ModuleManifest = {
   id: "flows",
   label: "流程",
-  description: "流程模板、阶段、关卡和对账；关闭后保留已有数据和普通事项",
+  description: "流程模板、阶段、关卡和进展核对；关闭后保留已有数据和普通事项",
   modelTasks: roles => [
     { id: "follow", label: "事项有新动静要不要跟进", lane: "P1", onNoJudge: "run" },
     { id: "follow-replay", label: "事项有新动静要不要跟进（回放）", lane: "P3" },
@@ -65,7 +65,7 @@ export const flowsModule: ModuleManifest = {
     { id: "item-takeover:assistant", label: "流程接手", lane: "P1" },
     { id: "commit-claim:commit-claim", label: "认领代码提交", lane: "P1" },
     { id: "flow-blocker", label: "流程卡点复核", lane: "P1", onNoJudge: "run" },
-    { id: "flow-reconcile:flow-reconcile", label: "流程对账", lane: "P1", onNoJudge: "run" },
+    { id: "flow-reconcile:flow-reconcile", label: "核对流程进展", lane: "P1", onNoJudge: "run" },
     { id: "flow-done", label: "流程完成判断", lane: "P1", onNoJudge: "run" },
     { id: "flow-when", label: "流程条件判断", lane: "P1", onNoJudge: "run" },
     { id: "flow-review:coach", label: "流程复盘", lane: "P3" },

@@ -86,7 +86,7 @@ export async function answerBlockerNow(app: App, f: ItemFlow, d: FlowStage, s: S
 }
 
 export async function advanceFlowNow(app: App, id: string) {
-  await advanceNow(app, id, "对账安排下一步");
+  await advanceNow(app, id, "核对进展后安排下一步");
 }
 
 /** `note`: what the owner wants this round to look at; the stages of the round read it as the owner's words. */
@@ -295,8 +295,8 @@ export function reopenStage(app: App, itemId: string, stageId: string, reason: s
       const s = await getStage(app, itemId, stageId);
       const d = definition(f, stageId);
       const unblocked = s.state === "blocked" && !s.control.question && !s.control.gateReview && !s.control.budgetExceeded && typeof d.by === "object" && "run" in d.by;
-      if (s.state !== "done" && s.state !== "skipped" && !unblocked) throw new HttpError(409, "对账只重开已有新依据的已完成、已跳过或已解除阻塞的助手阶段");
-      if (await seqSome(refs, async ref => !await validEvidence(app, ref))) throw new HttpError(400, "对账重开需要可复核的依据");
+      if (s.state !== "done" && s.state !== "skipped" && !unblocked) throw new HttpError(409, "核对进展时只重开已有新依据的已完成、已跳过或已解除阻塞的助手阶段");
+      if (await seqSome(refs, async ref => !await validEvidence(app, ref))) throw new HttpError(400, "核对进展后重开阶段需要可复核的依据");
     }
     await reopenNow(app, itemId, stageId, reason, refs, by, opts.feedback ? reason : undefined);
     if (by.actor === "owner") await resetStreak(app, itemId);

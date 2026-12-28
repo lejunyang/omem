@@ -17,7 +17,7 @@ import { mayPropose } from "../../context/items/choices.ts";
 
 /**
  * After a meeting: its decisions, to-dos and open questions as changes of the item it is about
- * (docs/v2/architecture.md “变化台账”). The meeting's summary run (lark-meetings.ts startAgent, final)
+ * (docs/v2/architecture.md “变化记录”). The meeting's summary run (lark-meetings.ts startAgent, final)
  * reads the meeting and hands them in with `meeting_outcomes`; the host checks the run, the item and
  * that each entry cites the meeting's own record, then writes them through the change ledger
  * (items/changes.ts recordChange), keyed by the meeting and the lines cited, so handling the same

@@ -520,7 +520,7 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
       if (o.outcome !== "quiet") await (await lookParts().marks()).recordSituationMark(app, i, "shadow", { content: o.text, evidence: o.evidence ?? "", source: "first-look" }, r.id);
       const member = app.config.firstLook.ladder === "shared" && await (await lookParts().settings()).situationMember(app, context.id);
       await recordOnly(!member && await sharedLadder(app, input.userId) ? o.outcome : null);
-      return { to: "none", why: ["影子档不发第一条"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
+      return { to: "none", why: ["已选“只记不发”，不发第一条回复"], messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
     }
   }
   // Nothing to answer and nothing the user needs to see: no card, only the run and the handling ledger say so

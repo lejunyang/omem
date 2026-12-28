@@ -20,7 +20,7 @@ export function registerSituationTools() {
     handler: async (ctx, a) => startFromChat(ctx, a, await ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "items.edit")) });
 
   def({ name: "read_situation_review", write: false, schema: readSituationReviewArgs,
-    description: "分页读本次跟进的影子回复或后来真人答复；after用next，真人分页另带message，more=false才读完。",
+    description: "分页读本次跟进的只记不发的回复或后来的真人答复；after用next，真人分页另带message，more=false才读完。",
     handler: async (ctx, a) => {
       const i = await situationOfRun(ctx.app, ctx.runId, ctx.userId);
       if (!i) throw new HttpError(403, "只能读取本次持续跟进的复查材料");
@@ -29,7 +29,7 @@ export function registerSituationTools() {
     } });
 
   def({ name: "mark_situation", write: true, schema: markSituationArgs,
-    description: "这一次跟进记录业务归属、结局或影子回复判定；判断必须带依据，shadow填本次影子编号。",
+    description: "记录这次跟进的业务归属、结局，或判断只记不发的回复是否正确。判断必须带依据，shadow 填本次保存的回复编号。",
     handler: async (ctx, a) => {
       const i = await situationOfRun(ctx.app, ctx.runId, ctx.userId);
       if (!ctx.runId || !i) throw new HttpError(403, "只能记录本次持续跟进的判断");

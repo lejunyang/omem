@@ -5,7 +5,7 @@ import { now, truncate } from "../../core/util.ts";
 
 /**
  * What a person kept, dropped, put off or merged among the proposals put to them (docs/v2/architecture.md
- * “变化台账”), one record whatever the place they answered in: the web, a Feishu card, 今天, the work
+ * “变化记录”), one record whatever the place they answered in: the web, a Feishu card, 今天, the work
  * page's 等你处理. Each domain asks before it proposes (mayPropose): what they said no to is not put to
  * them again until it changed. One row per person, kind and object (`owner_choices`); the latest answer wins.
  *

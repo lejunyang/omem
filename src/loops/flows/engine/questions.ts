@@ -101,10 +101,14 @@ export async function question(app: App, f: ItemFlow, d: FlowStage, s: StageRow,
   const via = person ? null : follow;
   return (via ? await requireLedger().gate(app, via, input) : await createAsk(app, input)).id;
 }
+// 旧卡补充依据的标题也要识别，更新时只保留最新一份。
+export const evidenceHeading = "**核对时查到的依据**";
+export const evidenceSeparator = /(?:^|\n\n)\*\*(?:核对时|对账)查到的依据\*\*\n/;
+
 export async function reviseCompletionAsk(app: App, askId: string, card: StageCard) {
-  const old = (await getAsk(app, askId)).question;
-  const supplement = old.indexOf("\n\n**对账查到的依据**\n");
-  return reviseAsk(app, askId, stageCardText(card) + (supplement < 0 ? "" : old.slice(supplement)), undefined, supplement < 0 ? card : appendCardEvidence(card, old.slice(supplement).trim()));
+  const [, extra] = (await getAsk(app, askId)).question.split(evidenceSeparator);
+  const supplement = extra ? `${evidenceHeading}\n${extra}` : "";
+  return reviseAsk(app, askId, stageCardText(card) + (supplement ? `\n\n${supplement}` : ""), undefined, supplement ? appendCardEvidence(card, supplement) : card);
 }
 
 function stageLinks(stage: StageRow) {

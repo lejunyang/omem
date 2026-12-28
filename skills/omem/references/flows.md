@@ -163,13 +163,13 @@
 
 有站得住的修改，就用 `save_flow` 交一份完整的 YAML：`id` 不变，只改要改的地方，其余原样保留。它只是一条提议，不发卡，本人在提议页采纳才生效，所以 `why` 里要写清改了哪几处、依据是哪几件事（事项 id）的哪几项数字；本人没采纳过的同样改法不会再提。一次最多交一份。没有就 `stay_quiet` 写一句原因。复盘流程时不写记忆、不提档案或仓库约定的建议。
 
-## 对账时
+## 核对流程进展时
 <!-- groups: none -->
 <!-- tools: submit_flow_reconcile -->
 
 普通本人阶段轮到时只进事项进展，不用本人找卡报完成。用 `read_flow_object`、只读工具或技能核对相关对象、群里的通知和本人的原话；核实是本事项本次结果时，用 `stage_report(state="done", note, evidence)` 带可核实的时间和材料、对象、`msg:` 原话或运行引用。显式结果确认仍须本人答。到计划时间只看目标阶段，不收口整条流程；查到预计时间用 `submit_flow_reconcile` 的 `kind: external` 和 `retry_at` 记录下次核对。确实查不到且已晚至少一小时，用 `kind: owner` 写一句具体问题进事项进展，不附草稿，也不重复问。
 
-定向对账只有重读到本人明确说本事项这次不做哪一段时，才用 `stage_report(state="skip", note, evidence)` 带原话补记普通本人阶段；显式确认不代过。
+核对指定阶段时，只有查到本人明确说这次不做这一段，才用 `stage_report(state="skip", note, evidence)` 带原话补记普通本人阶段；显式确认不代过。
 
 跳过不是替上游报完成：有 `needs` 的阶段被跳过后，它的前提仍要满足，下游才能开始。
 
@@ -177,14 +177,14 @@
 - 承担者有权限能自己做：`steps: [{ kind: "assistant", stage, action, evidence? }]`，把写文档、补字段、回填结果的具体指示交回原阶段，不发提问。
 - 确实要本人做或拍板：`steps: [{ kind: "owner", stage, action, why_owner, evidence?, person?, draft?, chat? }]`。`why_owner` 解释为什么原助手做不了；联系别人时才加群和草稿。本人可从网页或飞书回复文字让阶段按指示继续。下文旧示例的 `steps` 参数以这三种为准。
 
-新交付可能提前排对账，仍受六小时节流和每日限额约束。已有可复核的依据表明卡住或等开始的助手阶段已完成或不需要补做，用 `stage_report(state="done" 或 "skip", already_resolved=true, note, evidence)` 补记，写出谁做了什么，原卡撤回；不代答已发出的结果确认，不绕过预算、插件检查或本人要拍板的决定。卡住的助手运行所需材料后来给齐时，用 `stage_reopen` 带新依据（`refs`）重做。编码返工如果已交给正在跑的一轮，就跟着那一轮，不要求再起新轮，不报卡住；下文所说的「新交办或续轮」也包括这种情况。
+有新交付时，助手可能提前核对进展，仍受六小时节流和每日限额约束。已有可复核的依据表明卡住或等开始的助手阶段已完成或不需要补做，用 `stage_report(state="done" 或 "skip", already_resolved=true, note, evidence)` 补记，写出谁做了什么，原卡撤回；不代答已发出的结果确认，不绕过预算、插件检查或本人要拍板的决定。卡住的助手运行所需材料后来给齐时，用 `stage_reopen` 带新依据（`refs`）重做。编码返工如果已交给正在跑的一轮，就跟着那一轮，不要求再起新轮，不报卡住；下文所说的「新交办或续轮」也包括这种情况。
 
-**收口与草稿（2026-11-25 更新）**：`submit_flow_reconcile(item, summary, steps?, finish?)` 只给对账角色。目的已达到或不再成立时传 `finish: { reason, evidence, close_item? }`。`evidence` 至少一项：材料行引用、这次重读的关联对象或可读运行。收口不交 `steps`，不用完成或跳过最后一段来结束循环；事项也已完成时才填 `close_item: true`。草稿用 `steps: [{ stage, action, person, draft, chat }]`，`chat` 写要发到的关联群。机器人在群且能发时，本人在卡片上点发送即可，不依赖关注回复档；`auto` 仍然直发。下面关于旧草稿档的说明以这段为准。
+**收口与草稿（2026-11-25 更新）**：`submit_flow_reconcile(item, summary, steps?, finish?)` 只给核对流程进展的助手。目的已达到或不再成立时传 `finish: { reason, evidence, close_item? }`。`evidence` 至少一项：材料行引用、这次重读的关联对象或可读运行。收口不交 `steps`，不用完成或跳过最后一段来结束循环；事项也已完成时才填 `close_item: true`。草稿用 `steps: [{ stage, action, person, draft, chat }]`，`chat` 写要发到的关联群。机器人在群且能发时，本人在卡片上点发送即可，不依赖关注回复档；`auto` 仍然直发。下面关于旧草稿档的说明以这段为准。
 
 `stage_reopen` 带依据重开已批准或完成过的助手阶段，按定义接着开始；显式开始确认和本人阶段不变。正在做的下游助手段会先停下再重做，不再问“停下 / 继续做”；本人的段只标待复核。编码返工只跟新的交办或续轮，不用旧交办结果代替。
 
-`read_flow_object(item, object)` 与 `submit_flow_reconcile(item, summary, steps?)` 只给对账角色。前者用事项自己的连接重读挂接的 `object:<id>`，`read: false` 表示没核对，不引用缓存当现状。用 `stage_report` 和 `stage_reopen` 时每次附可复核的依据；若已在等本人过开始关卡或确认结果，`stage_report(state="done")` 只补原卡片的依据和结论。正在由另一个运行处理的阶段不要代交，也不能跳过本人关卡。
+`read_flow_object(item, object)` 与 `submit_flow_reconcile(item, summary, steps?)` 只给核对流程进展的助手。前者用事项自己的连接重读挂接的 `object:<id>`，`read: false` 表示没核对，不引用缓存当现状。用 `stage_report` 和 `stage_reopen` 时每次附可复核的依据；若已在等本人过开始关卡或确认结果，`stage_report(state="done")` 只补原卡片的依据和结论。正在由另一个运行处理的阶段不要代交，也不能跳过本人关卡。
 
-本人承担的推送段若已有交办的“确认并推送”卡，等卡上的推送操作和 `git.pushed` 信号。对账填了下一步或报告做完时，宿主沿用这张交办卡。
+本人承担的推送段若已有交办的“确认并推送”卡，等卡上的推送操作和 `git.pushed` 信号。核对进展后填了下一步或报告做完时，宿主沿用这张交办卡。
 
 `steps` 每段最多一条、总共最多五条：`{stage, action}` 写只有本人能做的最小一步；找别人配合另填 `person, draft`，确认知道关联群时可加 `chat`（群 id）。能直接发的按事项关注档发，其他情况由宿主留在待处理。没有动作时只交 `summary`，不上卡片。不要另用发消息或通知工具。

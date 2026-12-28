@@ -233,7 +233,7 @@ it("第一次还没答完成员就开口：停掉那一轮，不再往群里发"
   expect((await toMain())[0].text).toContain("还没有答过");
 });
 
-it("影子只记下来，草稿先给本人确认，确认的卡片能发出去", async () => {
+it("只记不发时只保存回复，草稿先给本人确认，确认的卡片能发出去", async () => {
   await saveContext(app, { id: contextId, kind: "situation", knobs: { reply: "shadow" } });
   await say(0, "小李", "导出失败，编号 1001");
   await tick(2);

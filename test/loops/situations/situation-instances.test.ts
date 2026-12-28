@@ -20,8 +20,8 @@ const make = async (app: Awaited<ReturnType<typeof testApp>>, knobs = {}) => (aw
 
 describe("持续跟进每条规则的窗口和按群分次", () => {
   it.each([
-    ["旧做法单列影子档", "legacy", null],
-    ["共用阶梯记录影子档结论", "shared", "answered"],
+    ["旧做法单列“只记不发”", "legacy", null],
+    ["共用阶梯记录“只记不发”结论", "shared", "answered"],
   ] as const)("%s，持续跟进的快看按最后的判断记账", async (_, ladder, shadowVerdict) => {
     const app = await testApp();
     app.config.firstLook.ladder = ladder;

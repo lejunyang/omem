@@ -32,7 +32,7 @@ export async function runStage(app: App, runId: string) {
 export async function assertLedgerReader(app: App, runId: string | null) {
   if (!runId) return;
   const { r, d } = await runStage(app, runId);
-  if (d?.tools?.includes("propose_directions") || Array.isArray(r.input.stageTools) && r.input.stageTools.includes("propose_directions")) throw new HttpError(403, "定方向阶段不能读取记录；提交以后由宿主对账");
+  if (d?.tools?.includes("propose_directions") || Array.isArray(r.input.stageTools) && r.input.stageTools.includes("propose_directions")) throw new HttpError(403, "定方向阶段不能读取记录；提交以后由宿主核对已有记录");
 }
 export function proposeDirections(app: App, p: Proposal, by: FlowActor & { userId: string }) {
   return studyOperation(app, p.item, async () => {

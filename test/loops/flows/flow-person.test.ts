@@ -148,7 +148,7 @@ describe("by: person", () => {
     expect(await s("a")).toMatchObject({ state: "doing", assignee: "xw" });
     expect((await getAsk(app, (await s("a")).askId!)).userId).toBe("xw");
   });
-  it("对账不能替指定的人确认完成", async () => {
+  it("核对进展时不能替指定的人确认完成", async () => {
     const { app, item, s } = await started([{ id: "a", name: "联调", by: { person: "小王" } }]);
     const card = (await s("a")).askId;
     const r = (await queueReconcile(app, item.id, new Date(Date.now() + 7 * 3600_000)))!;

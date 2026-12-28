@@ -51,7 +51,7 @@ const teamUnavailable = computed(() => {
   if (!state.spaces.some(s => s.id === f.spaceId && s.kind === "project")) return "先选择项目空间。";
   if (f.delegated) return "这条规则已指定代办成员。";
   if (f.handlesOthers) return "这条规则已设为由你接手别人的问题。";
-  if (f.reply === "shadow") return "影子档不发卡。";
+  if (f.reply === "shadow") return "选了“只记不发”时不能发团队私卡。";
   return "";
 });
 watch(() => [model.value.byChat, model.value.fast.firstLook], ([byChat, fast]) => {

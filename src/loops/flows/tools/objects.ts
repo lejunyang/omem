@@ -109,10 +109,10 @@ export function registerChangeFlowStepTool() {
 
 export function registerReadFlowObjectTool() {
   moduleDef("flows")({
-    name: "read_flow_object", description: "对账时重读这件事项已挂对象的真实状态（只读平台）；读不到就返回原因，不把缓存说成现状。object 填 object:<id>。",
+    name: "read_flow_object", description: "核对进展时重读这件事项已挂对象的真实状态（只读平台）；读不到就返回原因，不把缓存说成现状。object 填 object:<id>。",
     write: true, schema: z.object({ item: z.string(), object: z.string() }),
     handler: async (ctx, a) => {
-      if (ctx.role !== "flow-reconcile" || !ctx.runId) throw new HttpError(403, "只有对账运行可以重读对象");
+      if (ctx.role !== "flow-reconcile" || !ctx.runId) throw new HttpError(403, "只有核对流程进展的运行可以重读对象");
       await flowItem(ctx, a.item, "flow");
       return JSON.stringify(await (await import("../reconcile.ts")).readReconcileObject(ctx.app, await getRun(ctx.app, ctx.runId), a.item, a.object));
     },

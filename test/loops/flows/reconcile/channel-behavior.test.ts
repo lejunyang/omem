@@ -74,7 +74,7 @@ async function reconcile(app: App, itemId: string) {
   return { queued, card: (await listAsks(app)).find(ask => ask.status === "pending")! };
 }
 
-it.each([true, false, null] as const)("对账保留成员查询三态，机器人在群=%s", async member => {
+it.each([true, false, null] as const)("核对进展时保留成员查询三态，机器人在群=%s", async member => {
   const { app, item, membership } = await setup(false, member);
   const { inst, send, chat } = instance();
   undo.push(registerChannel(app, larkChannelInstance(app, "main")));
@@ -119,7 +119,7 @@ it("成员查询失败时保留草稿并提示无法确认", async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
-it("关闭飞书后对账继续，草稿留在原阶段卡片供本人处理", async () => {
+it("关闭飞书后照常核对进展，草稿留在原阶段卡片供本人处理", async () => {
   const { app, item } = await setup(true);
   expect(channelOf(app, "lark")).toBeNull();
   const { queued, card } = await reconcile(app, item.id);

@@ -192,7 +192,7 @@ export const runKindLabel: Record<string, string> = {
   probe: "预查",
   "queries-preview": "试查共享查询",
   "item-takeover": "接手下一步",
-  "flow-reconcile": "流程对账",
+  "flow-reconcile": "核对流程进展",
   "flow-blocker-check": "卡点复核",
   "item-deadline-check": "临期预查",
   "skill-organize": "整理技能",

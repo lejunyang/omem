@@ -6,7 +6,7 @@ import YAML from "yaml";
 import type { App } from "../../../src/core/app.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { createRun, getRun, listRuns, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
-import { answerAsk, createAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { answerAsk, createAsk, getAsk, listAsks, reviseAsk } from "../../../src/kernel/asks/asks.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { getItem, upsertItem } from "../../../src/context/items/store.ts";
 import { addMaterials, addLocalMaterials } from "../../../src/context/items/work/materials.ts";
@@ -112,7 +112,7 @@ it("仅阶段停满六小时也排队；和上下文跟进共用当日上限", a
   expect((await queueReconcile(app, item.id, new Date(at.getTime() + 26 * HOUR)))?.kind).toBe("flow-reconcile");
 });
 
-it.each(["stage", "approved", "push"])("新交付 %s 触发卡住事项对账，节流且没有新交付不重复排", async type => {
+it.each(["stage", "approved", "push"])("新交付 %s 触发卡住事项核对，节流且没有新交付不重复排", async type => {
   const { app, item, clock } = await setup([wait(), wait("delivery", { needs: [] })]);
   await reportStage(app, item.id, "verify", { state: "blocked", note: "等复测" }, owner);
   const old = clock(-8).toISOString(), fresh = clock(0.01).toISOString();
@@ -149,7 +149,7 @@ it.each(["stage", "approved", "push"])("新交付 %s 触发卡住事项对账，
   expect(await queueReconcile(app, item.id, clock(14), true)).toBeUndefined();
 });
 
-it("对账补记已做完和已越过的阶段，收回原卡，不代答结果确认", async () => {
+it("核对后补记已做完和已越过的阶段，收回原卡，不代答结果确认", async () => {
   const { app, item, s, clock } = await setup([wait("verify", { by: { run: {} }, effect: "read", done: "confirm" }), wait("accept", { gate: "confirm", needs: [] }), wait("later", { needs: [] })]);
   await reportStage(app, item.id, "verify", { state: "blocked", waitingOn: "owner", note: "等核对表" }, owner);
   const carrier = (await s("verify")).control.runId!;
@@ -173,7 +173,7 @@ it("对账补记已做完和已越过的阶段，收回原卡，不代答结果�
   expect(await one(app.db, "select 1 from notifications where body like '%小王的交付%' and json_extract(context,'$.urgency')='later'")).toBeDefined();
 });
 
-it("对账用后来给到的材料重开助手阶段，保留结果确认", async () => {
+it("核对进展时根据新材料重开助手阶段，保留结果确认", async () => {
   const { app, item, s, clock } = await setup([wait("verify", { by: { run: {} }, effect: "read", done: "confirm" })]);
   await reportStage(app, item.id, "verify", { state: "blocked", waitingOn: "owner", note: "等核对表" }, owner);
   await run(app.db, "update runs set status='done' where id=?", (await s()).control.runId!);
@@ -202,7 +202,7 @@ it.each(["stage", "git-push", "note"])("当天本人有动作 %s，停留提醒�
   expect((await s()).control.reminders).toBe(1);
 });
 
-it("核对回归后推进普通阶段，完成确认卡补证据仍等本人，开始关卡也不由对账通过", async () => {
+it("核对后推进普通阶段，补充证据后仍须本人确认完成或同意开始", async () => {
   const { app, item, s, clock } = await setup([wait(), wait("accept", { done: "confirm", needs: [] }), wait("publish", { effect: "external", needs: ["verify"] })]);
   const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "demo:result", title: "验证记录", text: "小王复测通过" });
   const evidence = [`src:${src.id}#L1`];
@@ -221,6 +221,11 @@ it("核对回归后推进普通阶段，完成确认卡补证据仍等本人，�
   expect((await getAsk(app, (await s("accept")).askId!)).question).toContain("小王复测通过");
   expect((await s("publish")).state).toBe("gated");
   const gateAsk = (await s("publish")).askId!;
+  const original = await getAsk(app, gateAsk);
+  const legacy = "**对账查到的依据**\n旧的试发记录";
+  await reviseAsk(app, gateAsk, `${original.question}\n\n${legacy}`, undefined, {
+    ...original.stageCard!, sections: [...original.stageCard!.sections.filter(section => section.label !== "依据"), { label: "依据", text: legacy }],
+  });
   await execute(app, (await queueReconcile(app, item.id, clock(14)))!, async (ctx) => {
     expect((await call(ctx, "stage_report", { item: item.id, stage: "publish", state: "skip", note: "已经发布", evidence })).isError).toBe(true);
     expect((await call(ctx, "stage_report", { item: item.id, stage: "publish", state: "done", note: "发现试发记录，需本人确认", evidence })).isError).not.toBe(true);
@@ -228,7 +233,11 @@ it("核对回归后推进普通阶段，完成确认卡补证据仍等本人，�
   });
   expect(await s("publish")).toMatchObject({ state: "gated", askId: gateAsk });
   const gateCard = await getAsk(app, gateAsk);
-  expect(gateCard.question).toContain("对账查到的依据");
+  for (const text of [gateCard.question, gateCard.stageCard!.sections.map(section => section.text).join("\n")]) {
+    expect(text).not.toContain("旧的试发记录");
+    expect(text.match(/核对时查到的依据/g)).toHaveLength(1);
+    expect(text).toContain("发现试发记录");
+  }
   const confirmed = gateCard.options.findIndex(o => o.label === "确认已做完");
   expect(confirmed).toBeGreaterThan(0);
   await expect(answerAsk(app, gateAsk, { by: "other", choice: confirmed })).rejects.toThrow();
@@ -340,7 +349,7 @@ it.each([[true, "none"], [false, "none"], [true, "auto"]] as const)("关联群�
   }
 });
 
-it.each(["文字", "接着做", "在原阶段卡接着做"])("对账仅在需要本人时发统一卡；%s能把卡点交回助手", async operation => {
+it.each(["文字", "接着做", "在原阶段卡接着做"])("核对进展后仅在需要本人时发统一卡；%s能把卡点交回助手", async operation => {
   const { app, item, s, clock } = await setup([wait("verify", { by: { run: {} }, effect: "local", note: "补写技术文档并核对字段", done: "confirm" })]);
   app.config.webUrl = "https://omem.example.test";
   const carrier = (await s()).by!;
@@ -387,7 +396,7 @@ it.each(["文字", "接着做", "在原阶段卡接着做"])("对账仅在需要
   expect((await getAsk(app, ask.id)).status).toBe("answered");
 });
 
-it.each(["assistant", "external"] as const)("对账的 %s 不发卡，复用阶段承担者", async kind => {
+it.each(["assistant", "external"] as const)("核对进展后选择 %s 不发卡，复用阶段承担者", async kind => {
   const { app, item, s, clock } = await setup([wait("verify", { by: { run: {} }, effect: "local", done: "confirm" })]);
   const carrier = (await s()).by!;
   await reportStage(app, item.id, "verify", { state: "blocked", note: "已经建单，回填超时", waitingOn: kind === "external" ? "owner" : "接口恢复" }, { actor: "assistant", runId: carrier });
@@ -444,7 +453,7 @@ it("阶段自行安排的外部等待最多重试三次，依次退避，到上�
   }
 });
 
-it("已经发出的旧对账卡仍用原选项处理", async () => {
+it("已经发出的旧核对卡仍用原选项处理", async () => {
   const { app, item, s } = await setup();
   await reportStage(app, item.id, "verify", { state: "blocked", note: "缺少记录", waitingOn: "外部结果" }, owner);
   const ask = await createAsk(app, { userId: "owner", runId: null, question: "需要你补一条记录", allowText: false,
@@ -477,7 +486,7 @@ it("内联清单复用前提校验与推进，强制外部动作确认，走完�
 });
 
 
-it("经假 ACP 和 MCP 重读已挂对象并交回阶段及对账结论", async () => {
+it("经假 ACP 和 MCP 重读已挂对象并交回阶段及核对结论", async () => {
   const { app, item, s, clock } = await setup();
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "aware" } });

@@ -155,7 +155,7 @@ async function overviewData(app: App, line: Item, viewerId: string, now: number,
   const together = new Set<string>();
   for (const row of rows) {
     const item = unique.get(row.id) ?? row;
-    // 成员回答经 recordChange 写入变化台账，和事项事件一起算进展。
+    // 成员回答经 recordChange 写入变化记录，和事项事件一起算进展。
     if (row.answered_at && row.answered_at > (item.progress ?? "") && JSON.parse(row.ref!).teamLineId === lineId) item.progress = row.answered_at;
     if (row.link_kind === "stage" && row.ref !== line.userId) together.add(row.id);
     unique.set(row.id, item);

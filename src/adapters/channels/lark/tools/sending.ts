@@ -139,7 +139,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   if (situation && follow?.knobs.reply === "shadow") {
     await recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in originalContent ? originalContent.text : "markdown" in originalContent ? originalContent.markdown : "post" in originalContent ? originalContent.post.markdown : JSON.stringify(originalContent)) }, ctx.runId);
     await noteReply(null);
-    return "已记录为影子回复，没有发到群里。";
+    return "已按“只记不发”保存回复，没有发到群里。";
   }
   if (watched && textual && (ctx.larkDraft || await trial.mustDraft(ctx.app, watched, target.replyTo))) {
     // A card only the owner sees, editable, and what they decide is learned from.

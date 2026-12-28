@@ -85,7 +85,7 @@ it("关注按群消息记预筛、分诊和处理结果，草稿留空，直发�
   expect(await all(app.db, "select actor from handled_messages where message_id = 'om_other'")).toEqual([]);
 });
 
-it("持续跟进批次按信号里的消息记账，影子回复留空", async () => {
+it("持续跟进批次按信号里的消息记账，只记不发的回复留空", async () => {
   const { app, tools, verdicts } = await setup();
   const send = vi.fn();
   setLarkClient({ im: { message: { create: send, reply: send } } } as never);
@@ -94,7 +94,7 @@ it("持续跟进批次按信号里的消息记账，影子回复留空", async (
   const signal = (id: string) => routeSituation(app, c, { kind: "message", key: `lark:${id}`, at: new Date().toISOString(), via: "test", chat,
     message: { id, text: "项目 A 进展", type: "text", mentionsOwner: false, mentionsBot: false } }, "rule");
   const first = await signal("om_start");
-  expect((await callTool(tools(first.runId!), "lark_send", { chat_id: chat.id, text: "核实中" })).text).toContain("影子");
+  expect((await callTool(tools(first.runId!), "lark_send", { chat_id: chat.id, text: "核实中" })).text).toContain("只记不发");
   expect(send).not.toHaveBeenCalled();
   expect(await verdicts("situation", "reply", c.id)).toEqual([{ message_id: "om_start", verdict: null }]);
   expect((await callTool(tools(first.runId!), "notify", { title: "项目 A", body: "需要确认" })).isError).toBe(false);

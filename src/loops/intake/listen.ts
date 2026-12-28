@@ -338,7 +338,7 @@ export async function saveContext(app: App, input: SaveContextInput, chatName: (
     if (kind !== "situation" || !spaceId || (await findSpace(app, spaceId))?.kind !== "project")
       throw new HttpError(400, "团队私卡只能在项目空间的持续跟进规则里开启");
     if (!knobs.firstLook || knobs.instanceKey !== "chat" || knobs.forMember || knobs.reply === "shadow" || knobs.othersAsks === "handle")
-      throw new HttpError(400, "团队私卡需要按群分次并打开“帮你回复”，不能同时指定代办成员、使用影子档或接手别人的问题");
+      throw new HttpError(400, "团队私卡需要按群分次并打开“帮你回复”，不能同时指定代办成员、选择“只记不发”或接手别人的问题");
   }
   if (kind === "situation") {
     for (const [key, maximum] of [["maxActive", HARD_ACTIVE], ["maxPerDay", HARD_PER_DAY], ["windowMinutes", MAX_WINDOW_MINUTES]] as const) {

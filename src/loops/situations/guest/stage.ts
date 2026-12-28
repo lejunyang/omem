@@ -137,7 +137,7 @@ async function step(app: App, userId: string, id: string) {
   if (!runId) await addItemEvent(app, i.itemId, "note", `访客档案 ${g.spec} 这次没有答：${why}`, "system");
 }
 
-/** 一轮答完：先记下答复，再按这条跟进的档位记影子、给本人确认或直接发。 */
+/** 一轮答完：先记下答复，再按这条跟进的档位只保存、给本人确认或直接发。 */
 async function settle(app: App, i: SituationInstance, c: SituationRule, s: GuestStage) {
   const { id, asked, told } = s.run!, first = s.stage === "wait", r = await getRun(app, id);
   const text = r.status === "done" ? String((r.output as { answer?: unknown }).answer ?? "").trim() : "";

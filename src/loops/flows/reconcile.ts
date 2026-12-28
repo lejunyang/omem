@@ -66,13 +66,13 @@ async function enqueueReconcile(app: App, { f, item }: Target, since: string, th
     const spaces = await itemFlowSpaces(app, item);
     if (focus?.facts.some(fact => fact.unlinked)) spaces.push(personalSpaceId(item.userId));
     const r = await createRun(app, { kind: "flow-reconcile", spaceId: item.spaceId, lane: itemFollowLane(item.id), userId: item.userId,
-      title: `对账：${truncate(item.title, 60)}`, trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name } },
+      title: `核对进展：${truncate(item.title, 60)}`, trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name } },
       input: { itemId: item.id, startedAt: f.startedAt, round: f.round, since, through, spaces: [...new Set(spaces)],
         ...routineRunInput(app, item.userId), ...(focus ? { focus } : {}) } });
     const keys = { startedAt: f.startedAt, runId: r.id, ...(extra ? { extra: true } : {}), ...(focus ? { focused: true, reviewId: focus.reviewId,
       decisions: focus.decisions, interval: focus.interval, ownerAction: focus.ownerAction } : {}) };
     await run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,'reconcile',?,?,'',?)", through, JSON.stringify(keys), item.id,
-      focus ? `已排队，先核对${focus.blockers.map(b => `「${b.name}」`).join("、")}` : extra ? `已排队，等对账。${extraFollowNote}` : "已排队，等对账");
+      focus ? `已排队，先核对${focus.blockers.map(b => `「${b.name}」`).join("、")}` : extra ? `已排队，等待核对进展。${extraFollowNote}` : "已排队，等待核对进展");
     return r;
   });
 }
@@ -109,9 +109,9 @@ export async function queueReconcile(app: App, id: string, at: Date, deliveryOnl
 async function activeCheck(app: App, r: Run, itemId: string, userId?: string, allowEnded = false) {
   const f = await itemFlow(app, itemId), item = await getItem(app, itemId), input = asInput(r);
   if (r.kind !== "flow-reconcile" || r.status !== "running" || input.itemId !== itemId || await runUser(app, r.id) !== item.userId || userId && userId !== item.userId)
-    throw new HttpError(403, "只允许这件事项的对账运行");
+    throw new HttpError(403, "只有核对这件事项流程进展的助手可以操作");
   if (!f || f.endedAt && !allowEnded || f.startedAt !== input.startedAt || f.round !== input.round || isClosed(item.status) || !await itemAccess(app, item.userId, item, "flow"))
-    throw new HttpError(409, "流程或权限已变化，不再对账");
+    throw new HttpError(409, "流程或权限已变化，不再核对进展");
   return { f, item };
 }
 
@@ -129,7 +129,7 @@ export async function assertReconcileStage(app: App, f: ItemFlow, s: StageRow, b
   await activeCheck(app, r, f.itemId, by.userId);
   await unchanged(app, r, s);
   if (s.control.runId && ["queued", "running"].includes((await getRun(app, s.control.runId)).status)) throw new HttpError(409, "阶段自己的运行还在处理，不并行交结果");
-  if (!refs.length) throw new HttpError(400, "对账改变阶段或补充确认卡片需要依据");
+  if (!refs.length) throw new HttpError(400, "核对进展时改变阶段或补充确认卡片需要依据");
   return true;
 }
 
@@ -186,7 +186,7 @@ export async function submitReconcile(app: App, r: Run, args: z.infer<typeof rec
   return flowOperation(app, args.item, async () => {
     const fresh = await getRun(app, r.id);
     const { f, item } = await activeCheck(app, fresh, args.item, userId, !args.finish && !args.steps?.length);
-    if (fresh.output.reconcileResult) throw new HttpError(409, "已经交了这次对账结论");
+    if (fresh.output.reconcileResult) throw new HttpError(409, "已经交了这次核对结论");
     if (args.finish) {
       if (scopedOwnerCheck(asInput(fresh).focus)) throw new HttpError(409, "这次只核对指定阶段，不直接收口整个流程");
       const { reason, evidence, close_item } = args.finish;
@@ -294,7 +294,7 @@ export async function submitReconcile(app: App, r: Run, args: z.infer<typeof rec
         next.push({ ...outcome, delivery: "已补到原阶段卡片" });
         continue;
       }
-      if (stage.askId) await cancelAsk(app, stage.askId, "对账补齐了这一段的最新卡点");
+      if (stage.askId) await cancelAsk(app, stage.askId, "已核实这一段现在卡在哪里");
       await createAsk(app, { runId: r.id, userId: item.userId, allowText: true, question: stageCardText(card),
         // A card holds six buttons: with four of the carrier's options and the draft, "handled" makes way.
         options: [...blockerOptions(definition, stage), ...(maySend ? [{ label: "把草稿发到群里" }] : [])].filter((o, _, all) => all.length <= 6 || o.label !== stageCardLabels.handled),
@@ -322,7 +322,7 @@ registerAskHandler(HANDLER, async (app, ask, ctx) => {
   if (choice === "把草稿发到群里" && typeof ctx.chat === "string" && typeof ctx.draft === "string") {
     await deliverTo(app, { channel: "lark", chatId: ctx.chat, kind: "group" }, ctx.draft, { runId: ask.runId, plain: true });
   }
-  await addChange(app, { itemId: id, type: "info", origin: "flow", summary: choice === "把草稿发到群里" ? "本人已发送解除阻塞的草稿" : "本人说已处理对账提出的这一步，等下次核对", stages: [String(ctx.stageId)] });
+  await addChange(app, { itemId: id, type: "info", origin: "flow", summary: choice === "把草稿发到群里" ? "本人已发送解除阻塞的草稿" : "本人说已处理这一步，等下次核对", stages: [String(ctx.stageId)] });
 }, async (app, ask, ctx, by, answer) => {
   const item = await getItem(app, String(ctx.itemId)), f = await itemFlow(app, item.id), s = await getStage(app, item.id, String(ctx.stageId));
   if (ask.userId !== by || item.userId !== by || !await itemAccess(app, by, item, "flow")) throw new HttpError(403, "只能处理自己的事项");
@@ -337,7 +337,7 @@ export async function reconcileReminder(app: App, f: ItemFlow, s: StageRow) {
   const pending = await one<{ action: string }>(app.db, `select json_extract(context,'$.action') action from asks where status='pending' and ${forStage}
     and json_extract(context,'$.startedAt')=? and json_extract(context,'$.key')=? limit 1`, HANDLER, f.itemId, s.id, f.startedAt, stageKey(s));
   const next = pending?.action ?? result.next?.find(n => n.stage === s.id && (!n.kind || n.kind === "owner"))?.action;
-  return [`最近一次对账：${result.summary ?? last.outcome}`, next ? `最小一步：${next}` : ""].filter(Boolean).join("\n");
+  return [`最近一次核对：${result.summary ?? last.outcome}`, next ? `最小一步：${next}` : ""].filter(Boolean).join("\n");
 }
 
 export const runFlowReconcile: RunHandler = async ctx => {
@@ -391,7 +391,7 @@ ${facts.map(fact => `- ${truncate(fact, 600)}`).join("\n")}`)),
 ${chats.text}` : "",
       groups.length ? `## 关联群
 ${groups.join("、")}` : "",
-      !focus && previous ? `## 上次对账的结论和动作
+      !focus && previous ? `## 上次核对的结论和动作
 ${truncate(previous.outcome, 2200)}` : "",
     ].filter(Boolean).join("\n\n");
     if (focus) ctx.event("status", { text: focus.scheduledAt ? `到点核对：${selected!.map(b => b.name).join("、")}。` : `因新情况复核：${selected!.map(b => b.name).join("、")}。依据来自卡点复核运行 ${focus.reviewId}。
@@ -404,7 +404,7 @@ ${focus.facts.map(fact => fact.unlinked ? "本人的其他会话有新消息" : 
       task, signal: ctx.signal, fullAccess: false, denyTools: toolList().filter(t => !reading.includes(t.name)).map(t => t.name),
       addTools: ["read_flow_object", "submit_flow_reconcile"], requiredTools: ["submit_flow_reconcile"], onEvent: e => ctx.event(e.type, e) });
     const result = (await getRun(app, r.id)).output.reconcileResult as { summary: string; next: Next[] } | undefined;
-    if (!result) throw new Error("没有交对账结论");
+    if (!result) throw new Error("没有交核对结论");
     const moves = await all<{ stage_id: string; from_state: string; to_state: string }>(app.db, "select stage_id,from_state,to_state from item_stage_log where run_id=? order by id", r.id);
     const afterFlow = focus ? await itemFlow(app, itemId) : null;
     const after = new Set(afterFlow && !afterFlow.endedAt && afterFlow.round === f.round ? (await currentBlockers(app, afterFlow, item.userId)).map(b => b.key) : []);
@@ -414,7 +414,7 @@ ${focus.facts.map(fact => fact.unlinked ? "本人的其他会话有新消息" : 
     if (focus) await finishBlockerReview(app, itemId, focus, result.summary);
     return { quiet: true, summary: result.summary };
   } catch (e) {
-    const outcome = `对账未完成：${truncate((e as Error).message, 500)}`;
+    const outcome = `未能核对进展：${truncate((e as Error).message, 500)}`;
     await writeOutcome(outcome);
     if (focus) await finishBlockerReview(app, itemId, focus, outcome);
     if (e instanceof HttpError && [403, 409].includes(e.status)) return { quiet: true, summary: e.message };

@@ -344,7 +344,7 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 | 持续跟进归属 | `situation` | 0.5 | 另开一回 |
 | 需求定级 | `request-tier` | 0.6 | 按模型选的级别定 |
 | 考 Wiki 页面 | `wiki-exam` | 0.8 | 让写作者改一次 |
-| 流程卡点复核 | `flow-blocker` | 0.7 | 排一次专门的对账 |
+| 流程卡点复核 | `flow-blocker` | 0.7 | 单独核对卡住的步骤 |
 | 输出检查 | `output-check` | 0.7 | 算没过 |
 
 实例主人的[四个入口默认共用处理阶梯](../features/lark-groups#四个入口共用处理阶梯)。快模型说“答完了”就采用，调 `firstlook` 不影响这一步。没走共用阶梯时，已配置的决策模型会复核“答完了”的结论。拿到复核结果后才用这项门槛。

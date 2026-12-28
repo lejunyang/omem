@@ -139,7 +139,7 @@ it("普通本人阶段只按定向复核中的本人原话补记跳过", async (
   expect(await getStage(app, item.id, "verify")).toMatchObject({ state: "skipped", askId: null, evidence: [ref] });
 });
 
-it("只有其他会话的新消息时，沿用复核间隔合批，即使上一批没有安排对账", async () => {
+it("只有其他会话的新消息时，沿用复核间隔合批，即使上一批没有安排核对进展", async () => {
   const { app } = await setup({ ownerStage: {} });
   const fetch = fakeDecision(0.05);
   const thread = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal", title: "另一件事" });
@@ -177,7 +177,7 @@ it.each([{ timing: "事项截止时间", dueAt: new Date(start + 15 * minute).to
   expect(await queueBlockerReviews(app)).toHaveLength(0);
 });
 
-it("对账给出的预计时间触发定向核对；确实查不到且过时，只在进展里问一次", async () => {
+it("到预计时间只核对指定阶段；确实查不到且过时，只在进展里问一次", async () => {
   const { app, item } = await setup({ judge: false, ownerStage: { at: "01:00" } });
   const initial = await queueBlockerReviews(app);
   expect(initial).toHaveLength(1);
@@ -199,7 +199,7 @@ it("对账给出的预计时间触发定向核对；确实查不到且过时，�
   expect(await all(app.db, "select id from asks")).toHaveLength(0);
 });
 
-it("三分钟内的新事实合批，判是后越过巡检的六小时限制并把范围交给对账", async () => {
+it("三分钟内的新事实合批，判是后越过巡检的六小时限制并指定要核对的范围", async () => {
   const { app, item } = await setup();
   const fetch = fakeDecision([0.92, 0.1]);
   moveTo(1);
@@ -225,17 +225,17 @@ it("三分钟内的新事实合批，判是后越过巡检的六小时限制并�
   expect(input).not.toContain("这段详情");
   const focus = (await recentReconcile(app))!;
   expect(focus.input.focus).toMatchObject({ reviewId: check.id, blockers: [{ stageId: "verify" }], facts: expect.arrayContaining([expect.objectContaining({ summary: "测试记录已归档" })]) });
-  expect((await runEvents(app, check.id)).some(e => JSON.stringify(e).includes("已排对账"))).toBe(true);
-  expect((await lineTimeline(app, item.id)).some(row => row.summary.includes("已排对账"))).toBe(true);
+  expect((await runEvents(app, check.id)).some(e => JSON.stringify(e).includes("已安排核对进展"))).toBe(true);
+  expect((await lineTimeline(app, item.id)).some(row => row.summary.includes("已安排核对进展"))).toBe(true);
   const executeRole = fakeReconcile(app);
   await execute(app, focus.id);
   expect(executeRole.mock.calls[0][1].task).toContain("先看这几个卡点和这些新情况");
   expect(executeRole.mock.calls[0][1].task).toContain("项目 A 回归通过");
   expect(executeRole.mock.calls[0][1].task).not.toContain('"id":"deliver"');
-  expect((await lineTimeline(app, item.id)).find(row => row.runId === check.id)?.detail).toContain("对账结果：已核对新材料");
+  expect((await lineTimeline(app, item.id)).find(row => row.runId === check.id)?.detail).toContain("核对结果：已核对新材料");
 });
 
-it("多卡点逐个判断，低于门槛的结果不排对账，同批不重复判断", async () => {
+it("多卡点逐个判断，低于门槛的结果不安排核对进展，同批不重复判断", async () => {
   const { app, item } = await setup();
   const fetch = fakeDecision([0.65, 0.15]);
   moveTo(1);
@@ -251,7 +251,7 @@ it("多卡点逐个判断，低于门槛的结果不排对账，同批不重复�
   expect(await queueBlockerReviews(app)).toHaveLength(0);
 });
 
-it("对账无变化后间隔翻倍，解除卡点后重置，本人动作可缩短起始间隔", async () => {
+it("核对无变化后间隔翻倍，解除卡点后重置，本人动作可缩短起始间隔", async () => {
   const { app, item } = await setup({ dueAt: new Date(start + 2 * 24 * 60 * minute).toISOString() });
   fakeDecision(0.96);
   moveTo(2);
@@ -285,7 +285,7 @@ it("对账无变化后间隔翻倍，解除卡点后重置，本人动作可缩�
   expect((await focusWindow(app, (await recentReconcile(app))!.id))?.wait).toBe(20 * minute);
 });
 
-it("快速对账当日上限后仍走六小时巡检", async () => {
+it("快速核对当日上限后仍走六小时巡检", async () => {
   const { app, item } = await setup();
   const fetch = fakeDecision(0.95);
   app.config.flows.follow.maxRunsPerDay = 1;
@@ -336,7 +336,7 @@ it("一段刚卡住时复用此前的新情况，已经复核的状态不反复�
   expect(await queueBlockerReviews(app)).toHaveLength(0);
 });
 
-it("决策出错仍按旧的交付条件排对账", async () => {
+it("决策出错仍按旧的交付条件安排核对进展", async () => {
   const { app, item } = await setup();
   setDecisionFetchForTests(async () => { throw new Error("假模型不可用"); });
   moveTo(400);

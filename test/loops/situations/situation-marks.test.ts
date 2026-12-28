@@ -24,17 +24,18 @@ async function setup() {
   const ctx = { app, runId: r.id, userId: "owner", actor: "agent" as const, role: "assistant" as const, spaceId: "personal", spaces: null, tools: null };
   return { app, c, i, r, ctx };
 }
-describe("影子回复和按单记录", () => {
-  it("影子档不发消息且保留运行和依据，收尾带上影子与后来真人答复", async () => {
+describe("只记不发的回复和按单记录", () => {
+  it("“只记不发”不发消息且保留运行和依据，收尾带上已存回复与后来真人答复", async () => {
     const { app, c, i, r, ctx } = await setup();
     const send = vi.fn();
     setLarkClient({ im: { message: { create: send, reply: send } } } as never);
-    expect(await callTool(ctx, "lark_send", { chat_id: "oc_demo", text: "已核对 [材料](src:demo#L1)" })).toMatchObject({ isError: false, text: expect.stringContaining("影子") });
+    expect(await callTool(ctx, "lark_send", { chat_id: "oc_demo", text: "已核对 [材料](src:demo#L1)" })).toMatchObject({ isError: false, text: expect.stringContaining("只记不发") });
     expect(send).not.toHaveBeenCalled();
     const shadow = (await one<{ seq: number; run_id: string }>(app.db, "select seq,run_id from situation_marks where kind='shadow'"))!;
     expect(shadow.run_id).toBe(r.id);
     await run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values('later','oc_demo','小林','user','最后确认恢复',?)", Date.now() + 1000);
     const prompt = await situationPrompt(app, i, "已有材料", true, true);
+    expect(prompt).toContain("这一次选了“只记不发”");
     expect(prompt).toContain(`"seq":${shadow.seq}`);
     expect(prompt).toContain("最后确认恢复");
     expect((await callTool(ctx, "mark_situation", { kind: "shadow-verdict", shadow: shadow.seq, verdict: "correct", evidence: "真人确认恢复" })).isError).toBe(false);
@@ -55,7 +56,7 @@ describe("影子回复和按单记录", () => {
     app.db.close();
   });
 
-  it("影子和真人材料分页读到末尾，不丢第1001条或同时间消息", async () => {
+  it("已存回复和真人材料分页读到末尾，不丢第1001条或同时间消息", async () => {
     const { app, i, ctx } = await setup();
     for (let n = 0; n < 1005; n++) await recordSituationMark(app, i, "shadow", { content: `影子${n}` }, ctx.runId);
     const received: number[] = [];

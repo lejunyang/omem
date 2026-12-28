@@ -11,7 +11,7 @@ import { extensions, registeredExtensions } from "../modules/extension-points.ts
 import { mentionSettings } from "./mention-settings.ts";
 
 /**
- * Who handled an event and who stepped aside for it (docs/v2/architecture.md “变化台账”). An event is a
+ * Who handled an event and who stepped aside for it (docs/v2/architecture.md “变化记录”). An event is a
  * Feishu message (its message id), or one the host names itself (`meeting:<id>`, `metric:<id>@<at>`…).
  *
  * The record is the table the message side already kept, `handled_messages` (channel, message id), with

@@ -19,7 +19,7 @@ export const DECISION_SCENES = {
   situation: { label: "持续跟进归属", risky: "new", cautious: "merge", default: 0.5, help: "持续跟进的规则又来一条信号、已有几回在进行时，有这么大把握它是新的一次，才另开一回；不到就并进最像的那一回。" },
   "request-tier": { label: "需求定级", risky: "*", cautious: "拿不准", default: 0.6, help: "有这么大把握，才按决策模型选的级别定；不到就记“拿不准”。" },
   "wiki-exam": { label: "考 Wiki 页面", risky: "no", cautious: "yes", default: 0.8, help: "有这么大把握页面答不出一个问题，才让写作者改一次。" },
-  "flow-blocker": { label: "流程卡点复核", risky: "yes", cautious: "no", default: 0.7, help: "有这么大把握新情况可能改变卡点，才排一次专门的对账。" },
+  "flow-blocker": { label: "流程卡点复核", risky: "yes", cautious: "no", default: 0.7, help: "有这么大把握新情况可能改变卡点，才单独核对这一步的进展。" },
   "output-check": { label: "输出检查", risky: "no", cautious: "yes", default: 0.7, help: "有这么大把握没做到，才算没过：退回去改一次，或者记下来。" },
   "ingest-kind": { label: "要细读的这批主要说什么", risky: "chat", cautious: "unsure", default: 0.7, help: "有这么大把握只是闲聊或已知的，才不细读。类别和对上的事项也要有这么大把握，才告诉精读。" },
 } as const;

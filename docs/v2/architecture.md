@@ -311,9 +311,9 @@ ACP 优先从会话的 config options 读取模型和思考强度，旧接口用
 - 跨空间发现进展用 `itemDiscoverySpaces`，不扩大普通检索和写入范围。`item_update_proposals` 保存处理记录。主人的未完事项默认追加进展和引用，成员的等有写权限的人处理。已结束的事项不会因此重开。见 `src/context/items/changes/update-proposals.ts`。
 - 纠正来源要保留旧来源和原因。历史关联维护先存 `item_repairs` 快照，再迁移选定的事件，保留其余事件共用的来源。旧交互先失效，卡片刷新成功且交互未变才重新开放。见[维护步骤](context/item-maintenance.md)。
 
-### 4b. 变化台账
+### 4b. 变化记录
 
-同一条群消息会被几路看到（采集整理、规则、有人找你、关注的批次、item-follow、巡检）。`item_changes` 是唯一的变化台账，三件事保证“一件事只记一次、谁在管、本人说过什么”：
+同一条群消息会被几路看到（采集整理、规则、有人找你、关注的批次、item-follow、巡检）。`item_changes` 统一保存变化记录，三件事保证“一件事只记一次、谁在管、本人说过什么”：
 
 - **幂等写入**（`src/context/items/changes/changes.ts` `recordChange`，所有写入方走它）。键 = 来源 + 事项 + 变化类型。来源取各写入方都拿得到的：聊天的行换成飞书消息 id，文档的行用那几行文本的哈希（挪了位置还是同一个键），宿主自己的事件用自己的键（`problem:<id>`、`metric:<id>@<点的时间>`、`stage:<段>:<状态>@<时间>`、`review:<运行>`、`commits:<仓库>/<分支>@<运行>`、`meeting:<id>#L<行>`）；各写入方的来源表写在 `changes.ts` 开头。同一个键再来：说法相同不动；更具体的更新原行，`added` 记谁补了什么，`origin / run_id / at` 仍是最先记的那一个；本人处理过的不改说法；同一次运行交的两种说法、提议不同日期的是两条。一条变化写到最贴近的那件事项，线的时间线由 `lineTimeline` 汇总子项，不逐层各写一条。旧行没有键，读的时候照常。
 - **处理归属**（`src/kernel/runs/handling.ts`）。飞书默认按人、按消息选一个入口负责回复（`replyClaim: single`）。`CLAIM_ORDER` 依次是直接 @ 机器人、规则、持续跟进、关注、有人找你。只读消息或记下变化不占回复机会。旧记录仍用 `REPLY_ORDER` 读，持续跟进的信号归在规则里。

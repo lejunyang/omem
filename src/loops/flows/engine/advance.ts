@@ -27,7 +27,7 @@ import { prematureStart, unmetNeed } from "../prerequisites.ts";
 import { queueDeliveryFallback } from "../blocker-review.ts";
 import { appendCardEvidence, flowEvidenceLinks, stageCardLabels } from "../stages/card.ts";
 import { host, serial, running, definition, resetStreak, withdraw, ownerSignal, withdrawStartGate, codeHandoffNote, dropUpstream, stageName, settleUpstream, stageRunActive, roundComplete, roundGate, objectDone, goalOf, stageObject, behindObject, usedMinutes, finishUsage, validEvidence } from "./state.ts";
-import { questionCard, resultNote, askNote, question, reviseCompletionAsk, askBlocker, gate, whenMaterial } from "./questions.ts";
+import { evidenceHeading, evidenceSeparator, questionCard, resultNote, askNote, question, reviseCompletionAsk, askBlocker, gate, whenMaterial } from "./questions.ts";
 import { scheduleStageRetry, resumeBlockedNow, escalateStage } from "./retry.ts";
 import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } from "./execution.ts";
 import { flowView } from "./view.ts";
@@ -356,16 +356,16 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     const fromReconcile = await assertReconcileStage(app, f, s, by, report.evidence ?? []);
     if (roundGate(f, s) && by.actor !== "owner" && (report.state === "skip" || report.already_resolved))
       throw new HttpError(409, "开始新一轮需要事项本人确认");
-    if (report.evidence_text && (!by.runId || fromReconcile)) throw new HttpError(400, "evidence_text 需要一个交结果的运行；对账请在 evidence 引用已有依据");
+    if (report.evidence_text && (!by.runId || fromReconcile)) throw new HttpError(400, "evidence_text 需要一个交结果的运行；核对进展时请在 evidence 引用已有依据");
     if (report.already_resolved) {
-      if (!fromReconcile) throw new HttpError(403, "只有对账能补记现实已经完成或越过的阶段");
-      if (report.state === "blocked" || !(s.state === "gated" && s.control.question === "gate" || s.state === "blocked" && !s.control.question) || s.control.gateReview || s.control.budgetExceeded || humanStage(d) || s.state === "gated" && !!gatePerson(d) || typeof d.done === "object" || typeof d.by === "object" && !("run" in d.by)) throw new HttpError(409, "这一段仍有要本人决定或由宿主检查的条件，不能由对账补记");
+      if (!fromReconcile) throw new HttpError(403, "只有核对进展时才能补记实际已完成或不再需要的阶段");
+      if (report.state === "blocked" || !(s.state === "gated" && s.control.question === "gate" || s.state === "blocked" && !s.control.question) || s.control.gateReview || s.control.budgetExceeded || humanStage(d) || s.state === "gated" && !!gatePerson(d) || typeof d.done === "object" || typeof d.by === "object" && !("run" in d.by)) throw new HttpError(409, "这一段仍有要本人决定或由宿主检查的条件，不能在核对进展时补记");
       const evidence = report.evidence!;
       if (!report.note.trim() || await seqSome(evidence, async ref => !await validEvidence(app, ref))) throw new HttpError(400, "补记需要说明谁做了什么，并附可复核的依据");
       await withdraw(app, s);
       if (s.control.runId) await stopStageRun(app, itemId, s.control.runId);
-      await finishStage(app, itemId, stageId, report.state === "skip" ? "skipped" : "done", { askId: null, waitingOn: null, evidence: [...new Set([...s.evidence, ...evidence])], control: { ...s.control, question: undefined, reported: true } }, { ...by, actor: "flow-reconcile" }, `对账：${report.note}`, evidence);
-      await advanceNow(app, itemId, "对账补记");
+      await finishStage(app, itemId, stageId, report.state === "skip" ? "skipped" : "done", { askId: null, waitingOn: null, evidence: [...new Set([...s.evidence, ...evidence])], control: { ...s.control, question: undefined, reported: true } }, { ...by, actor: "flow-reconcile" }, `核对：${report.note}`, evidence);
+      await advanceNow(app, itemId, "核对后补记");
       return flowView(app, itemId);
     }
     if (!fromReconcile && report.state === "blocked" && !ownerWait(report.waitingOn) && by.runId && by.runId === s.control.runId && s.control.objectAfter && typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" && await stageObject(app, await getItem(app, itemId), s, "code-work")) {
@@ -373,21 +373,21 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
       return flowView(app, itemId);
     }
     if (fromReconcile) {
-      if (report.state === "blocked") throw new HttpError(400, "对账不改阻塞状态；有要找人处理的最小一步，用 submit_flow_reconcile 交");
+      if (report.state === "blocked") throw new HttpError(400, "核对进展时不改阻塞状态；有要找人处理的最小一步，用 submit_flow_reconcile 交");
       const gate = s.control.question === "gate" || s.control.question === "when";
       if (s.state === "gated" || s.control.gateReview || s.control.budgetExceeded || s.control.question === "skip" || s.control.question === "refuse") {
         if (s.askId && (gate || s.control.gateReview) && report.state === "done") {
-          if (await enrichReconcileAsk(app, s, report, gate)) await changeStage(app, itemId, stageId, s.state, { evidence: [...new Set([...s.evidence, ...report.evidence ?? []])] }, by, `对账依据：${report.note}`, report.evidence);
+          if (await enrichReconcileAsk(app, s, report, gate)) await changeStage(app, itemId, stageId, s.state, { evidence: [...new Set([...s.evidence, ...report.evidence ?? []])] }, by, `核对依据：${report.note}`, report.evidence);
           return flowView(app, itemId);
         }
-        throw new HttpError(409, "这一段仍有本人要处理的关卡，不能由对账改状态");
+        throw new HttpError(409, "这一段仍有本人要处理的关卡，核对进展时不能改状态");
       }
-      if (report.state === "skip" && s.state !== "doing" && s.state !== "blocked") throw new HttpError(409, "对账只跳过已开始的阶段");
+      if (report.state === "skip" && s.state !== "doing" && s.state !== "blocked") throw new HttpError(409, "核对进展时只能跳过已开始的阶段");
       if (report.state === "done" && s.control.question === "done" && s.askId && (await getAsk(app, s.askId)).status === "pending") {
         if (await enrichReconcileAsk(app, s, report)) await changeStage(app, itemId, stageId, s.state, { evidence: [...new Set([...s.evidence, ...report.evidence ?? []])] }, by, report.note, report.evidence);
         return flowView(app, itemId);
       }
-      if (s.state === "blocked" && !s.enteredAt) throw new HttpError(409, "该阶段尚未开始，不能在对账时补录");
+      if (s.state === "blocked" && !s.enteredAt) throw new HttpError(409, "该阶段尚未开始，不能在核对时补录");
     }
     if (s.control.budgetExceeded && by.actor !== "owner") throw new HttpError(409, "到了这一段的时间预算，等本人处理");
     if (!report.note.trim()) throw new HttpError(400, "交结果需要说明");
@@ -407,7 +407,7 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     // else saying it is done asks him first, as an owner stage asks the owner.
     const holder = byPerson(d) && s.assignee && s.assignee !== (await getItem(app, itemId)).userId ? s.assignee : null;
     const hisWord = !!holder && by.userId === holder;
-    if (fromReconcile && holder) throw new HttpError(409, "这一段等承担人确认，对账不能代答");
+    if (fromReconcile && holder) throw new HttpError(409, "这一段等承担人确认，核对进展时不能代答");
     // An outstanding question is still theirs. Repeated reports update the same card until they answer.
     const asksPerson = report.state === "done" && !!holder && !hisWord;
     const asksOwner = !asksPerson && report.state === "done" && !missingRedoWork && (d.done === "confirm" || humanStage(d) && !holder && by.actor !== "owner" && !settledOwner);
@@ -476,11 +476,11 @@ export const RECONCILED_DONE = "确认已做完";
 async function enrichReconcileAsk(app: App, s: StageRow, report: StageReport, startGate = false) {
   const ask = await getAsk(app, s.askId!);
   if (ask.status !== "pending") throw new HttpError(409, "这张确认卡已经失效");
-  const current = ask.question.split("\n\n**对账查到的依据**\n")[0];
-  const text = `${current}\n\n**对账查到的依据**\n${askNote(report.note, 800)}${startGate ? "\n如果已做完，点“确认已做完”，不用再开始。" : ""}\n${flowEvidenceLinks(app, s.itemId, report.evidence!)}`;
+  const current = ask.question.split(evidenceSeparator)[0];
+  const text = `${current}\n\n${evidenceHeading}\n${askNote(report.note, 800)}${startGate ? "\n如果已做完，点“确认已做完”，不用再开始。" : ""}\n${flowEvidenceLinks(app, s.itemId, report.evidence!)}`;
   if (ask.question === text) return false;
   await reviseAsk(app, ask.id, text, startGate ? { label: RECONCILED_DONE } : undefined,
-    ask.stageCard ? appendCardEvidence({ ...ask.stageCard, sections: ask.stageCard.sections.map(section => ({ ...section, text: section.text.split("\n\n**对账查到的依据**")[0] })) }, text.slice(current.length).trim()) : undefined);
+    ask.stageCard ? appendCardEvidence({ ...ask.stageCard, sections: ask.stageCard.sections.map(section => ({ ...section, text: section.text.split(evidenceSeparator)[0] })) }, text.slice(current.length).trim()) : undefined);
   return true;
 }
 
@@ -534,7 +534,7 @@ export async function stopFlowNow(app: App, id: string, userId: string, reconcil
   await running(app, id);
   if (reconcile && (!reconcile.evidence.length || await seqSome(reconcile.evidence, async ref => !await validEvidence(app, ref)))) throw new HttpError(400, "收口需要可复核的依据");
   await resetStreak(app, id);
-  await end(app, id, reconcile ? `对账收口：${reconcile.reason}` : "本人停止了流程", "stopped", reconcile);
+  await end(app, id, reconcile ? `核对后结束流程：${reconcile.reason}` : "本人停止了流程", "stopped", reconcile);
 }
 
 export async function proposeFlow(app: App, raw: string, by: FlowActor & { userId: string }, inline?: {itemId: string; startedAt: string}) {

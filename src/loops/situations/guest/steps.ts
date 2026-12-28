@@ -10,14 +10,14 @@ import { situationContext } from "../settings.ts";
 
 /**
  * 成员接手以后，主助手附的下一步按钮贴到这一次的群里，群里的 omem 成员都能点（kernel/asks/group/steps.ts）。
- * 影子档只记下来；草稿档等总结那条草稿发出去以后再贴。
+ * “只记不发”时只保存；草稿档等总结那条草稿发出去以后再贴。
  */
 async function groupSteps(app: App, runId: string | null, userId: string, options: AskOption[], question: string): Promise<string | null> {
   const i = await situationOfRun(app, runId, userId), c = i && await situationContext(app, i.contextId);
   if (!i?.chatId || !c?.knobs.guest || guestSettings(c.knobs.guest).next !== "members" || c.knobs.reply === "none") return null;
   if (c.knobs.reply === "shadow") {
     await recordSituationMark(app, i, "shadow", { content: { steps: options }, target: { chatId: i.chatId }, evidence: question }, runId);
-    return `已记下 ${options.length} 个下一步，影子档不发到群里。`;
+    return `已记下 ${options.length} 个下一步，已选“只记不发”，不会发到群里。`;
   }
   const draft = c.knobs.reply === "draft", { createAsk } = await import("../../../kernel/asks/asks.ts");
   await closeGroupSteps(app, i.id, "有新的下一步");

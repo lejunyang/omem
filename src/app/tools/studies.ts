@@ -16,7 +16,7 @@ const def = moduleDef("studies");
 
 function registerStudyTools() {
   def({
-    name: "propose_directions", description: "定方向阶段交零到三个方向，宿主对账去重后请本人选；空数组是正常结果，note 写原因。每个试验的 features 填它覆盖的功能清单二级标题原文，覆盖情况按它统计。", write: true, schema: proposalSchema,
+    name: "propose_directions", description: "定方向阶段交零到三个方向，宿主对照已有记录去重后请本人选；空数组是正常结果，note 写原因。每个试验的 features 填它覆盖的功能清单二级标题原文，覆盖情况按它统计。", write: true, schema: proposalSchema,
     handler: async (ctx, a) => {
       await flowItem(ctx, a.item, "write");
       return (await import("../../loops/studies/service.ts")).proposeDirections(ctx.app, a, flowActor(ctx));

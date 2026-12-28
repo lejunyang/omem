@@ -16,7 +16,7 @@ export async function recordSituationMark(app: App, i: SituationInstance, kind: 
 }
 export async function markSituation(app: App, i: SituationInstance, data: z.infer<typeof markSituationArgs>, runId: string) {
   if ((data.kind === "business" && data.belongs === undefined) || (data.kind === "outcome" && !data.outcome) || (data.kind === "shadow-verdict" && (!data.shadow || !data.verdict))) throw new HttpError(400, "请填写该种记录的判断字段");
-  if (data.kind === "shadow-verdict" && !await one(app.db, "select 1 from situation_marks where seq=? and instance_id=? and kind='shadow'", data.shadow!, i.id)) throw new HttpError(400, "影子回复不属于这一次");
+  if (data.kind === "shadow-verdict" && !await one(app.db, "select 1 from situation_marks where seq=? and instance_id=? and kind='shadow'", data.shadow!, i.id)) throw new HttpError(400, "这条未发送的回复不属于这一次");
   await recordSituationMark(app, i, data.kind, data, runId);
   return "已记录这一次的判断。";
 }
@@ -101,5 +101,5 @@ export async function shadowReviewMaterial(app: App, i: SituationInstance) {
   const shadows = await readSituationReview(app, i, { kind: "shadow", limit: 20 });
   if (!shadows.rows.length) return "";
   const human = await readSituationReview(app, i, { kind: "human", limit: 20 });
-  return `## 影子回复复查\n逐条用 mark_situation(kind=shadow-verdict, shadow=编号, verdict=correct/wrong/should-not-answer, evidence=依据) 判答对、答错或不该答。\n${JSON.stringify(shadows)}\n\n群里真人后来的答复（材料）：\n${JSON.stringify(human)}\n分页未完时用 read_situation_review(kind=shadow/human, after=next, message=message) 接着读，more=false 才读完；判完全部影子再交小结。`;
+  return `## 复查“只记不发”时写的回复\n逐条用 mark_situation(kind=shadow-verdict, shadow=编号, verdict=correct/wrong/should-not-answer, evidence=依据) 判答对、答错或不该答。\n${JSON.stringify(shadows)}\n\n群里真人后来的答复（材料）：\n${JSON.stringify(human)}\n分页未完时用 read_situation_review(kind=shadow/human, after=next, message=message) 接着读，more=false 才读完；逐条判完所有回复再交小结。`;
 }

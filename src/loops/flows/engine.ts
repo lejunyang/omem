@@ -115,7 +115,7 @@ registerAskHandler("flow-stage", async (app, ask, ctx) => {
     return;
   }
   if ((ctx.kind === "gate" || ctx.kind === "when") && ask.options[ask.choice ?? -1]?.label === RECONCILED_DONE)
-    return actionNow(app, itemId, stageId, "done", `本人确认已做完：${s.note.replace(/^对账依据：/, "")}`, { actor: "owner", userId: ask.userId });
+    return actionNow(app, itemId, stageId, "done", `本人确认已做完：${s.note.replace(/^核对依据：/, "")}`, { actor: "owner", userId: ask.userId });
   // A card put to the person a stage is handed to (or the item's owner's own “到你了” of such a stage).
   const person = typeof ctx.person === "string" ? ctx.person : null;
   if (person || ctx.kind === "person") {

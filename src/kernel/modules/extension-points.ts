@@ -11,7 +11,7 @@ import type { App } from "../../core/app.ts";
 import { modules } from "./sync.ts";
 import { moduleEnabled } from "./switch.ts";
 
-/** 次序是旧巡检契约：先收阶段证据与归属，再用新材料跟进，最后排对账。 */
+/** 次序是旧巡检契约：先收阶段证据与归属，再用新材料跟进，最后安排核对进展。 */
 export const workHeartbeatPhases = ["stage-git", "commit-claim", "item-follow", "stage-reconcile"] as const;
 
 export interface ExtensionPoints {

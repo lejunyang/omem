@@ -242,7 +242,7 @@ export const runFlowBlockerCheck: RunHandler = async ctx => {
     const live = new Set(stillActive ? (await currentBlockers(app, f, item.userId)).map(b => b.key) : []);
     const selected = (answers ?? []).filter(({ blocker, answer }) => answer.taken === "yes" && live.has(blocker.key));
     const failed = !answers;
-    const labels = { yes: "可能有变化", no: "暂不对账" };
+    const labels = { yes: "可能有变化", no: "暂不核对进展" };
     const decisions = (answers ?? []).map(({ blocker, answer }) => `「${blocker.name}」${describeScene(answer, labels)}`);
     const details = [...decisions, `新情况：${facts.map(f => f.unlinked ? "本人的其他会话有新消息" : f.summary).join("；")}`].join("\n");
     const at = new Date();
@@ -258,7 +258,7 @@ export const runFlowBlockerCheck: RunHandler = async ctx => {
       }
       if (failed && stillActive) reconcileId = (await queueReconcile(app, id, at, true, review.id))?.id;
       const names = (selected.length ? selected.map(x => x.blocker) : batch.relevant.map(x => x.blocker)).map(b => `「${b.name}」`).join("、");
-      const result = reconcileId ? "已排对账" : !stillActive ? "流程已有变化" : "暂不对账";
+      const result = reconcileId ? "已安排核对进展" : !stillActive ? "流程已有变化" : "暂不核对进展";
       const text = `卡点复核 ${names}，${failed ? "决策模型不可用，沿用巡检。 " : ""}${result}`;
       await run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,'blocker-review',?,?,'',?)",
         at.toISOString(), JSON.stringify({ runId: review.id, startedAt: f.startedAt, round: f.round, through, failed,
@@ -276,6 +276,6 @@ export const runFlowBlockerCheck: RunHandler = async ctx => {
 export async function finishBlockerReview(app: App, itemId: string, focus: FocusedReconcile, outcome: string) {
   if (!focus.reviewId) return;
   await run(app.db, "update item_changes set detail=detail || ? where item_id=? and run_id=? and source_key=?",
-    `\n对账结果：${truncate(outcome, 1000)}`, itemId, focus.reviewId, `blocker-review:${focus.reviewId}`);
+    `\n核对结果：${truncate(outcome, 1000)}`, itemId, focus.reviewId, `blocker-review:${focus.reviewId}`);
   await app.emit({ type: "changed", entity: "item", id: itemId });
 }

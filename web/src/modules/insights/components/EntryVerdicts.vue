@@ -8,8 +8,8 @@ import type { Section } from "../../../../../src/loops/insights/types";
 
 /**
  * 后台任务那一节里的一小张表：近 7 天四个入口（规则、关注、持续跟进、有人找你）各出了什么结论，
- * 数的是处理台账的行（src/loops/insights/yield.ts `verdicts7d`）。实例开着“一条消息只让一个入口答”时，
- * 下面多一行定了归属、被别的入口接手的条数。没有台账行时整块不出现。本人点“没做什么”的数字能看是哪几条，标“这条该提醒我”。
+ * 数的是处理记录的条数（src/loops/insights/yield.ts `verdicts7d`）。实例开着“一条消息只让一个入口答”时，
+ * 下面多一行定了归属、被别的入口接手的条数。没有处理记录时整块不出现。本人点“没做什么”的数字能看是哪几条，标“这条该提醒我”。
  */
 const props = defineProps<{ section: Section }>();
 
@@ -29,7 +29,7 @@ const claims = computed(() => (props.section.claims7d === undefined ? null : { c
   <div v-if="verdicts" class="verdicts" data-block="yield-verdicts">
     <div class="head">
       <h4>四个入口各出了什么结论</h4>
-      <HelpText>近 7 天处理台账里的行：一条消息经过几个入口、几个阶段就记几行，所以同一条可能在几格里都算。未归类是早先没写结论的行，和转发这类对不上这五种结论的处理。</HelpText>
+      <HelpText>统计近 7 天的处理记录。一条消息每经过一个入口或阶段就记一次，所以同一条可能在几格里都算。未归类是早先没写结论的行，和转发这类对不上这五种结论的处理。</HelpText>
     </div>
     <div class="table-scroll" tabindex="0" aria-label="四个入口近 7 天的结论">
       <table>

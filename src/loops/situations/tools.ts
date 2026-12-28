@@ -18,7 +18,7 @@ const name = z.string().trim().min(1).max(80);
 const note = z.string().trim().min(1).max(2000);
 const recognize = z.string().trim().min(1).max(1000);
 export const saveSituationArgs = z.object({ id: z.string().optional(), name: name.optional(), note: note.optional(), recognize: recognize.optional().describe("一句话描述什么时候开始跟进，宿主编成触发条件"),
-  reply: z.enum(["none", "draft", "auto", "shadow"]).optional().describe("这一次的群里：不发、影子、先给本人看、直接发；不填就不改"),
+  reply: z.enum(["none", "draft", "auto", "shadow"]).optional().describe("这一次的群里：不发、只记不发（shadow）、先给本人看、直接发；不填就不改"),
   space: z.string().optional(), spec: name.optional(),
   for_member: z.string().trim().min(1).max(80).nullable().optional().describe("为成员做：每一次都为这位成员做（omem 用户的 id 或名字），他在私聊里同意后生效，草稿确认、通知和卡片都发给他；null 取消；不填就不改"),
   max_active: z.number().int().min(1).max(HARD_ACTIVE).nullable().optional().describe(`同时进行的上限：满了新的一回开不出来；null 恢复默认 ${DEFAULT_ACTIVE}；不填就不改`),

@@ -12,7 +12,7 @@ import { currentChatIn } from "../rules/conditions.ts";
 import { ruleInputSchema, type Rule } from "../rules/types.ts";
 import { consented, forgetRunAs, syncSituationMember } from "../rules/run-as.ts";
 
-const REPLY_LABEL = { none: "不发", shadow: "影子，不发群", draft: "先给你看", auto: "直接发" } as const;
+const REPLY_LABEL = { none: "不发", shadow: "只记不发", draft: "先给你看", auto: "直接发" } as const;
 /** What a 持续跟进 rule does, in one sentence for the owner (cards, the rules page). */
 export const FOLLOW_WHAT = "命中后开一次跟进：建一件事项，处理者在一段时间内自己复查，结束时写小结。";
 
