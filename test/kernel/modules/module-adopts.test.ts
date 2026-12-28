@@ -129,6 +129,14 @@ it("接管的角色沿用原名、组末位置和 upkeep，关闭仍能保存设
   try {
     syncModules({});
     expect(roleFile(role)).toEqual(pathToFileURL(file));
+    const { snapshotRoleFiles, delegatableRole, parseRoleText } = await import("../../../src/kernel/agent/prompt/builtin-roles.ts");
+    const { loadRole } = await import("../../../src/kernel/agent/load-role.ts");
+    snapshotRoleFiles();
+    const updated = "---\ndescription: 新版\ntools: [group:future]\n---\n新说明。\n";
+    writeFileSync(file, updated);
+    expect(() => parseRoleText(updated)).toThrow(/^角色配置有误，没有这些工具分组：group:future$/);
+    expect(delegatableRole(role)).toBe(false);
+    expect(loadRole(role, app).description).toBe("校对");
     expect(roleGroupOf(role)?.id).toBe("wiki");
     expect(roleGroupOf(role)?.roles.at(-1)).toBe(role);
     expect(upkeepRoles.has(role)).toBe(true);

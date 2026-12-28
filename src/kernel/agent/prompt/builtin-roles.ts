@@ -2,8 +2,7 @@ import { declaredRole, moduleRoleFile, roleFile } from "../role-catalog.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -32,7 +31,7 @@ export const roleMetaSchema = z.object({
   /** Tool names, `group:<id>` for a whole group, `-<name>` to leave one out (tool-help.ts expandTools). */
   tools: z.array(z.string()).default([]).superRefine((l, ctx) => {
     const bad = unknownGroups(l);
-    if (bad.length) ctx.addIssue({ code: "custom", message: `没有这些工具分组：${bad.join("、")}；可用 ${TOOL_GROUPS.map((g) => `group:${g.id}`).join("、")}` });
+    if (bad.length) ctx.addIssue({ code: "custom", message: `没有这些工具分组：${bad.join("、")}` });
   }),
   writes: z.boolean().default(false),
   modes: z.array(z.string()).default([]),
@@ -40,9 +39,19 @@ export const roleMetaSchema = z.object({
   skills: z.array(z.string()).default([]),
 });
 
-/** Directory of the shared guide. Individual role files are located by the catalog. */
-export function rolesDir() {
-  return dirname(fileURLToPath(roleFile("_common")));
+// A build can replace the package while the service is running. Keep the role files
+// paired with the loaded tool registry. Library overrides and overlays stay live.
+const packaged = new Map<string, string>();
+export function snapshotRoleFiles() {
+  for (const name of ["_common", ...roleNames]) {
+    const file = roleFile(name);
+    if (!packaged.has(file.href)) packaged.set(file.href, packagedRoleText(name));
+  }
+}
+
+export function packagedRoleText(name: string) {
+  const file = roleFile(name);
+  return packaged.get(file.href) ?? readFileSync(file, "utf8");
 }
 
 const dir = (app: App) => join(app.libraryDir, "_roles");
@@ -59,7 +68,7 @@ function check(name: string) {
 }
 
 export function roleSourceText(name: string) {
-  return readFileSync(roleFile(check(name)), "utf8").replace(/\r\n/g, "\n");
+  return packagedRoleText(check(name)).replace(/\r\n/g, "\n");
 }
 
 const sourceMeta = (name: string) => parseRoleText(roleSourceText(name)).meta;
@@ -165,7 +174,9 @@ export function listRoleSummaries(app: App) {
 export function parseRoleText(text: string) {
   const m = /^---\n([\s\S]*?)\n---\n?/.exec(text.replace(/\r\n/g, "\n"));
   if (!m) throw new HttpError(400, "角色文件需要 --- 包起来的 frontmatter（description、tools、writes、modes）");
-  const meta = roleMetaSchema.parse(YAML.parse(m[1]) ?? {});
+  const parsed = roleMetaSchema.safeParse(YAML.parse(m[1]) ?? {});
+  if (!parsed.success) throw new HttpError(400, `角色配置有误，${parsed.error.issues[0].message}`);
+  const meta = parsed.data;
   const body = text.replace(/\r\n/g, "\n").slice(m[0].length);
   if (!body.trim()) throw new HttpError(400, "角色正文不能为空");
   return { meta, body };

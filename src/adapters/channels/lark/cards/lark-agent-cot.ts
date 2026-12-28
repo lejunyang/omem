@@ -88,7 +88,7 @@ async function start(app: App, r: Run) {
   // `code-tasks`): nobody waits on it, and most end quiet. A round's result shows live: it reports.
   const defer = !!input.wake || (r.input as { handoff?: { kind?: string } }).handoff?.kind === "code-tasks";
   const at = input.replyAt;
-  if (r.kind === "agent" && at) return startCot(app, r.id, { chatId: at.chatId, originMessageId: at.messageId, inThread: at.inThread !== false, title: `**${input.spec}** ${defer ? "复查" : "处理这条消息"}`, defer, bot: input.lark?.bot ?? "main" });
+  if (r.kind === "agent" && at) return startCot(app, r.id, { chatId: at.chatId, originMessageId: at.messageId, inThread: at.inThread !== false, skipEmptyFailure: !!r.input.rule, title: `**${input.spec}** ${defer ? "复查" : "处理这条消息"}`, defer, bot: input.lark?.bot ?? "main" });
   const place = await placeOf(app, r);
   if (!place) return false;
   const t = await findThread(app, place.conversationId);

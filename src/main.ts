@@ -116,7 +116,8 @@ async function start(app: App, opts: BootOptions) {
   await ensurePersonalSpace(app);
   await ensureDefaultSchedules(app);
   // Built-in roles copied only to attach a skill follow the source again (builtin-roles.ts).
-  const { simplifyRoleCopies } = await import("./kernel/agent/prompt/builtin-roles.ts");
+  const { simplifyRoleCopies, snapshotRoleFiles } = await import("./kernel/agent/prompt/builtin-roles.ts");
+  snapshotRoleFiles();
   for (const n of simplifyRoleCopies(app)) console.log(`[omem] 内置角色 ${n} 只多挂了技能或工具：改成叠加设置，以后跟着源码更新`);
   // What starts here goes by the snapshot opening the data directory settled (kernel/modules/context-state.ts: the
   // modules and `context.disabled`): a closed kind's index and seeding wait for the start after it is on again.

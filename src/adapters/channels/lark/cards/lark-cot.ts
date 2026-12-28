@@ -65,6 +65,8 @@ type State = {
   timeouts: number;
   /** Collect only; the bubble is created when the turn ends with something to show. */
   deferred: boolean;
+  /** A rule has its own failure notification. Suppress a still unsent title until real progress arrives. */
+  skipEmptyFailure?: boolean;
   /** The turn ended quiet: drop what was collected and recall a bubble already sent. */
   discard: boolean;
   /** endCot callers waiting for the bubble to be settled, recalled or given up. */
@@ -577,7 +579,7 @@ function schedule(app: App, runId: string, st: State, delay = 700) {
 /** `title`: a first line saying whose process this is (an agent's round in a work topic). */
 /** `defer`: nobody waits on this turn; show its process only if it ends with something to say. */
 /** `locate`: the anchor may since sit in a topic (a progress card opened one under it): follow it there. */
-export async function startCot(app: App, runId: string, at: { chatId: string; originMessageId?: string; inThread?: boolean; title?: string; defer?: boolean; bot?: string; locate?: boolean }) {
+export async function startCot(app: App, runId: string, at: { chatId: string; originMessageId?: string; inThread?: boolean; title?: string; defer?: boolean; skipEmptyFailure?: boolean; bot?: string; locate?: boolean }) {
   // The bubble belongs to the bot of the conversation it shows (lark.bots), the current one by default.
   const bot = at.bot ?? currentBot();
   // A bubble taken over after a restart: the turn's own progress claims it and routes its events from now on.
@@ -602,7 +604,7 @@ export async function startCot(app: App, runId: string, at: { chatId: string; or
     return false;
   }
   disabledChats.delete(at.chatId);
-  const st = newState({ bot, locate: !!at.locate, chatId: at.chatId, originMessageId: at.originMessageId, inThread: !!at.inThread, turnId: runId, entries: at.title ? [{ kind: "reasoning", text: `${at.title}\n\n` }] : [], deferred: !!at.defer });
+  const st = newState({ bot, locate: !!at.locate, chatId: at.chatId, originMessageId: at.originMessageId, inThread: !!at.inThread, turnId: runId, entries: at.title ? [{ kind: "reasoning", text: `${at.title}\n\n` }] : [], deferred: !!at.defer, skipEmptyFailure: at.skipEmptyFailure });
   states.set(runId, st);
   schedule(app, runId, st, 300);
   return true;
@@ -618,6 +620,7 @@ export function cotEvent(app: App, runId: string, e: { type: string; data: any }
   if (!st || st.disabled || st.settled || st.closing) return;
   const { type, data } = e;
   if (type === "thought-delta" || type === "text-delta") {
+    if (data?.text) st.skipEmptyFailure = false;
     const kind = "reasoning" as const;
     const last = st.entries.at(-1);
     if (last && last.kind === kind && !st.reasoningClosed.has(nodeId(st, st.entries.length - 1))) last.text += String(data?.text ?? "");
@@ -627,6 +630,7 @@ export function cotEvent(app: App, runId: string, e: { type: string; data: any }
     // Provider queue: text already pushed cannot be rewritten, so the bubble gets one line when
     // the wait starts, the position as it moves, and how long it took when the model starts.
     const add = (text: string) => {
+      st.skipEmptyFailure = false;
       const last = st.entries.at(-1);
       if (last && last.kind === "reasoning" && !st.reasoningClosed.has(nodeId(st, st.entries.length - 1))) last.text += text;
       else st.entries.push({ kind: "reasoning", text });
@@ -648,6 +652,7 @@ export function cotEvent(app: App, runId: string, e: { type: string; data: any }
     } else return;
     schedule(app, runId, st);
   } else if (type === "tool" && data?.id) {
+    st.skipEmptyFailure = false;
     const id = String(data.id);
     let t = st.entries.find((x): x is Extract<Entry, { kind: "tool" }> => x.kind === "tool" && x.id === id);
     if (!t) {
@@ -674,7 +679,7 @@ export function cotEvent(app: App, runId: string, e: { type: string; data: any }
 export function finishCot(app: App, runId: string, ok: boolean, quiet = false) {
   const st = states.get(runId);
   if (!st || st.disabled || st.settled || st.closing || st.discard) return;
-  if (quiet && ok) {
+  if ((quiet && ok) || (!ok && st.skipEmptyFailure && !st.cotId && !st.pumping)) {
     st.discard = true;
     if (!st.cotId && !st.pumping) {
       st.settled = true;

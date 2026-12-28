@@ -137,6 +137,23 @@ it("waits for a late tool result and clears the fallback after completion", asyn
   expect(logs().some((l) => l.action === "settle-timeout")).toBe(false);
 });
 
+it("规则启动失败时不补发只有标题的气泡，已有进展则照常收尾", async () => {
+  const at = { chatId: "oc_test", title: "处理这条消息", skipEmptyFailure: true };
+  await cot.startCot(app, "run_test", at);
+  cot.finishCot(app, "run_test", false);
+  await vi.advanceTimersByTimeAsync(700);
+  expect(requests).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(cot.hasCot("run_test")).toBe(false);
+
+  await cot.startCot(app, "run_test", at);
+  delta("读取材料");
+  cot.finishCot(app, "run_test", false);
+  await vi.advanceTimersByTimeAsync(700);
+  expect(text()).toContain("读取材料");
+  expect(requests.filter(r => r.url.includes("/complete/"))).toHaveLength(1);
+});
+
 it("preserves a failed turn across repeated finish calls and completes it once", async () => {
   await start();
   cot.finishCot(app, "run_test", false);

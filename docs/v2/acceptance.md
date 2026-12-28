@@ -3765,7 +3765,7 @@ TraeX 与其他 ACP 的清理补验：
 ## 规则隐藏气泡与失败通知（2026-11-05）
 
 - Agent 动作可独立设置隐藏思考气泡与失败收件位置（本人 / 群聊），成功回复策略保持独立；群内失败不再自动重复发送最终回答。
-- 规则 Agent 用 report_rule_failure 报告无法完成的任务；宿主按原规则里的收件设置发送，不让 Agent 自选目标。后端异常同样报告；并发报告只发送一次，群投递失败回本人。外部 Agent 和其他用户不能报告本次运行。
+- 规则 Agent 用 report_rule_failure 报告无法完成的任务；宿主按原规则里的收件设置发送，不让 Agent 自选目标。后端异常同样报告；并发报告只发送一次，群投递失败回本人。外部 Agent 和其他用户不能报告本次运行。规则启动就失败，飞书不补发只有标题的气泡。
 - `test/loops/rules/rules.test.ts` 和 `test/loops/rules/rule-failures.test.ts` 覆盖配置、任务上下文、两种投递、并发去重、外部调用，以及启动前失败和群投递失败转本人；`test/adapters/channels/lark/docs/lark-wiki.test.ts` 核对完整复制只传目标节点或目标空间其中一项，避免 CLI 互斥参数错误。
 - `LANGUAGE=C pnpm run check` 通过（872 项测试、类型与构建）；真实 Codex（gpt-6.1-sol / low）在隔离库遇到模拟复制失败后调用 report_rule_failure，只产生一条本人通知，不重试写入、不发群消息。
 

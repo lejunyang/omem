@@ -15,7 +15,7 @@ import { meshNote } from "../../peers/mesh.ts";
 import { REVIEW_TOOLS } from "../../../loops/coding/review/review.ts";
 import { acquireSandboxTmp } from "../sandbox/sandbox-tmp.ts";
 import { markSandboxedRun, unmarkSandboxedRun } from "./run-trouble.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../../../core/app.ts";
@@ -43,7 +43,7 @@ import { readersFor } from "../../identity/run-subjects.ts";
 import { listAgentSpecs, DEFAULT_SPEC_TOOLS, hiddenGroupMembers, skillsOutsideScope, type AgentSpec, type McpServerSpec } from "../prompt/specs.ts";
 import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { DIRECT_ALL, expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
-import { GUEST_ROLES, roleOverlay, rolesDir } from "../prompt/builtin-roles.ts";
+import { GUEST_ROLES, roleOverlay, packagedRoleText } from "../prompt/builtin-roles.ts";
 import { guestCommandsNote, guestToolForbidden } from "../prompt/guest-policy.ts";
 import { agentToolEnv, backendEnv, backendPath } from "../../../agents/tool-cli.ts";
 import { mcpServersFor } from "../mcp-servers.ts";
@@ -87,7 +87,7 @@ function relatedGuide(related: { space: string; name: string; kind: string; note
  */
 export async function commonGuide(tools: Set<string>, capabilitiesGiven?: Awaited<ReturnType<typeof backendCapabilities>>, scene: string[] = [], matched?: string[], unavailable?: ReadonlySet<string>) {
   const capabilities = capabilitiesGiven === undefined ? await backendCapabilities({ transport: "acp" }) : capabilitiesGiven;
-  const guide = readFileSync(join(rolesDir(), "_common.md"), "utf8");
+  const guide = packagedRoleText("_common");
   // The preamble before the first section describes the MCP interface.
   const sections = capabilities.omemAccess === "mcp" ? guide : guide.slice(guide.search(/^## /m));
   const body = toolSections(sections, tools, capabilities.localTools, scene, matched, unavailable);
