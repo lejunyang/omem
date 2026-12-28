@@ -626,7 +626,8 @@ describe("roles and permissions", async () => {
 
   it("leaves out tools the run's person may not use", async () => {
     const otherOwner = await createUser(app, { id: "co-owner", name: "协管人", role: "owner" });
-    for (const tool of ["set_learning_goal", "lark_doc_authorize", "unknown_write"]) expect(await toolAllowed(app, otherOwner.id, tool)).toBe(false);
+    for (const tool of ["set_learning_goal", "lark_doc_authorize"]) expect(await toolAllowed(app, otherOwner.id, tool)).toBe(true);
+    expect(await toolAllowed(app, otherOwner.id, "unknown_write")).toBe(false);
     await saveRole(app, { id: "review-delegate", name: "编码评审", scope: "global", permissions: ["code.delegate"] });
     const coder = await createUser(app, { id: "coder", name: "编码成员", role: "review-delegate" });
     for (const tool of ["review_task", "report_tests", "finish_task"]) {

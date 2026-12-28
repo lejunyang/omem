@@ -7,7 +7,7 @@ import { ownerAskedThisTurn } from "../../../../kernel/tools/turn.ts";
 import { situationOfRun, allowSituationInvite } from "../../../../loops/situations/chat.ts";
 import { digest } from "../../../../kernel/agent/commands/operation-policy.ts";
 import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normalizedInvites } from "./invites.ts";
-import { ownerOnly } from "./documents.ts";
+import { requireLarkConnection } from "./documents.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
 import { larkConfig } from "../module/config.ts";
 
@@ -47,7 +47,7 @@ export function registerLarkInviteTool() {
         const targets = await (await import("../../../../loops/situations/escalations.ts")).inviteEscalationPeople(ctx.app, i, a.invites[0].people!, ctx.runId!);
         return `已用机器人邀请${targets.map(p => p.name).join("、")}进这一次的群。`;
       }
-      await ownerOnly(ctx, "messages");
+      await requireLarkConnection(ctx, "messages");
       const empty = a.invites.filter((i) => !i.people?.length && !i.bots?.length).map((i) => i.chat_id);
       if (empty.length) throw new HttpError(400, `这些群没有要拉的人或机器人：${empty.join("、")}`);
       const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);

@@ -12,7 +12,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   repair_item_association: "items.repairs.edit", refresh_item_notification: "lark.notifications.edit",
   web_research: "sources.edit",
   propose_mock_change: "sources.edit", link_site: "space.manage", relate_spaces: "space.manage",
-  add_users: "owner", attention_rules: "sources.levels.edit", save_flow: "flows.edit",
+  add_users: "settings.members", attention_rules: "sources.levels.edit", save_flow: "flows.edit",
   // Members may ask for people to be added: the owner approves on a card (or the bot adds them to the group they are talking in).
   lark_invite: "ask.send",
   // A new group made by omem's bot, owned by whoever asks (members too): their own words this turn, or their OK on a card.
@@ -32,7 +32,9 @@ const toolCapabilities: Record<string, ToolCapability> = {
   borrow_browser_profile: "ask.send",
   // lark-cli as whoever the run works for, on their own Feishu connection (lark-auth.ts): a member writes only as himself,
   // his own files directly and the rest after he approves (tools.ts ownerDocGate), never with the owner's login.
-  lark_read: "connector.use", lark_write: "connector.use", lark_doc_authorize: "owner",
+  lark_read: "connector.use", lark_write: "connector.use", lark_doc_authorize: "connector.use",
+  list_lark_chats: "connector.use", set_lark_subscription: "connector.use", set_lark_capture_policy: "connector.use",
+  set_lark_backfill: "lark.backfill", propose_knowledge_mapping: "lark.knowledge.suggest",
   // A run for a member (their personal space's 整理, the follow-up of their item) tells that member: the handler only
   // notifies the person the run is for, about their own items; staying quiet only hides that run's answer.
   notify: "ask.send", stay_quiet: "ask.send",
@@ -145,6 +147,7 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
       return writable.length || access.source("flows.templates") ? { ...allowedScope, writable } : await denied();
     }
     if (name === "attention_rules" && access.source("sources.levels.manage")) return allowedScope;
+    if (name === "set_lark_backfill" && !await can(app, userId, "connector.use")) return denied();
     if (cap === "owner") return isToolOwner(userId) && access.preset === "owner"
       ? allowedScope : { deniedCapability: cap, reason: `这项操作仅限${await nameForOthers(app, OWNER)}` };
     if (memberBasics.has(name) &&

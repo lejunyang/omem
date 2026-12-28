@@ -35,7 +35,7 @@
   - 本人的每个决定记在这个盯群上，之后每批消息和预筛都会带上最近的；不发、改过、不满意累计 3 次后，处理那一批时会被要求按这些决定修订 `brief`（传完整的新版本），新版本再发给本人确认。
   - 事情型关注（`item`）有 `assist`：off（不主动接手）/ suggest（只读核对，写入留建议）/ act（默认：只读先做，写入等本人确认）。
   - 盯之前的消息不处理；本人说“别自动回了”改成 `reply: draft` 或 `none`，说“不用盯了”才 `remove`。
-  - 成员自己建的关注（本人给了“观察自己的群”）不能用这个工具改，报 403：那是他自己在关注页管的，本人只能看。本人要改就告诉他，或请本人在 设置 → 成员 里关掉这项能力。
+  - 成员只能改自己的关注。实例主人能看其他成员的关注，不能代改。
 - `listen_triage`：只在关注分诊那一轮（`listen-triage`）里有。一个群同时在几个人的关注里时，宿主把这一批消息和每个关注的目的、说明交给它，它回每个关注一条 `{context, handle, messages?, reason}`：`handle` 为 true 的才会开一轮处理，`messages` 不写就是这个关注收到的全部，`reason` 一句话（没接的会原样显示在那个关注的会话里）。只按关注自己写的目的和说明判断，不读记忆、事项和经验；拿不准就 `handle: true` 交给它自己看。
 
 ## 拉人进群
@@ -82,14 +82,14 @@
 - 在接活设备上，`lark_doc_fetch` 和 `lark_read` 的 `docs +fetch --doc` 可读任务空间内已归档文档的现文。群记录用 `im +chat-messages-list --chat-id`，指定消息用 `im +messages-mget --message-ids`（逗号分隔，最多 50 条）。按用户保存的 wiki 文档也可用 docx 链接读取，链接可带 `#share-…` 选区。读取整群要求群的归属和各月归档都在范围内。续页时保留原查询参数，添加 `--page-token` 和上页返回的 `page_token`。消息过长时，响应首行单独给出分页信息，其后的正文按长度截断。按消息 ID 读取时，只要本空间仍有有效副本就能读。任一目标未知或越界时整条请求被拒绝。接活任务无法通过这些工具搜索整个飞书账号。
 - `lark_doc_create` / `lark_doc_update` / `lark_doc_move` / `lark_doc_copy`：以本人身份写飞书文档，只在本人要求时用。完整复制知识库文档用 `lark_doc_copy(doc, target, summary, title?)`，调用官方节点复制，保留表格、图片和排版，不把正文重建成新文档，也不递归复制子页面；成功后回读返回的新节点核对，状态不明先查远端。做法和 DocxXML / Markdown 写法在内置技能 `lark-docs`。
 - 成员收到完整复制的授权链接时，「让助手写文档」包含读取目标文档、定位知识库和复制所需的权限。工具已给出授权链接的，等对方确认后接着做。
-- 本人希望某个目录一次审批时，`lark_doc_authorize(under, operations, summary)`：`under` 填本人指定的知识库节点链接，`operations` 从 `create`（新建）、`copy`（复制到范围内）、`edit`（局部编辑）、`move`（范围内移动）中选。卡片说明节点、操作和用途，发到本人机器人私聊；批准后包含节点自身、全部后代和以后新建的子页面，跨会话、定时规则和失败重试复用。执行时按飞书当前层级核对，不按标题或本地旧目录推断；移动须来源和目标都在范围内。整篇覆盖、范围外写入另行批准；最近的拒绝阻止沿用旧授权。申请不执行文档写入，批准后照常调用具体工具。
+- 本人希望某个目录一次审批时，`lark_doc_authorize(under, operations, summary, revoke?)`：`under` 填本人指定的知识库节点链接，`operations` 从 `create`（新建）、`copy`（复制到范围内）、`edit`（局部编辑）、`move`（范围内移动）中选。卡片说明节点、操作和用途，发到本人机器人私聊；批准后包含节点自身、全部后代和以后新建的子页面，跨会话、定时规则和失败重试复用。执行时按飞书当前层级核对，不按标题或本地旧目录推断；移动须来源和目标都在范围内。整篇覆盖、范围外写入另行批准；最近的拒绝阻止沿用旧授权。申请不执行文档写入，批准后照常调用具体工具。
 - 改已有文档：先 `lark_doc_fetch` 读要改的部分（`scope=outline` 看目录、`section` 读一节、`keyword` 按关键词、`range` 读整张表），拿到 block id；再用 `lark_doc_update` 的 `str_replace`（行内文字）、`block_replace`（一块或同层连续几块，含整张表格）、`block_insert_after`、`block_delete`、`block_move_after`、`block_copy_insert_after` 局部改。`block_*` 的内容默认 DocxXML，其余默认 Markdown；每次写入后旧 block id 可能失效，再改前重读。`overwrite` 会丢掉图片、评论等，只在本人要整篇重写时用。块操作和追加、局部替换同属“局部编辑”，沿用同一份批准。正文里的本地图片和画板文件（`<img path="@…">`、`<whiteboard path="@…">`）写这一轮看得到的路径，和 `lark_send_file` 一样（沙箱里是本轮 `/tmp`、工作区、`$OMEM_ARTIFACTS`），omem 复制到正文旁边再交给飞书；找不到或不在这些位置时直接报错，批准卡也不会发。
 - 群里同事请你改他的文档：`lark_doc_fetch` / `lark_doc_update` 带 `identity: "bot"`，由 omem 自己的机器人改（不是本人的身份，不用本人批准，不做整篇覆盖）。机器人还没有这篇的权限时，工具会返回一个授权链接：写进回复发给他，他在飞书里点同意（只授权“添加协作者”，保存下来，以后他的文档不用再授权），omem 用它把机器人加为这篇的可编辑协作者，他说好了再试。不要让对方给本人开权限，也不要换本人的身份去改。
 - 飞书文档里不写 omem 的引用（`src:`、`mem:`、`[[页面]]`）：把内容直接写清楚；提到别的飞书文档、飞书消息或网页时用它们的原链接。工具会把剩下的 omem 引用换成原链接或去掉。
 - 共享文档的编辑也可按文档复用批准：首次 `lark_doc_update` 用 `approval_docs` 列出本次全部待编辑文档，`summary` 写一两句整体改动（不贴正文或 HTML/XML）。一次批准后，这些文档在后续任务和对话中的追加、局部替换和失败重试不重复问，兼容旧版已批准的编辑记录；单篇可不填 `approval_docs`。不在节点授权内的其他文档、新建、复制和移动，以及整篇覆盖要重新批准；实际写入仍须本人发起。文档写入的批准卡发到当前飞书调用者的机器人私聊，回答和执行结果仍回到原任务。卡片列出文档和摘要，旧调用没有摘要时使用去标签的正文预览；`lark_doc_create` 也支持 `summary`。等审批时用 `wait_answer`，同一待批范围不会再发卡片；提示“当前这处编辑尚未执行”时，批准后再调用那处编辑。
 - 其他飞书数据：`lark_read(command)` 以本人身份跑 lark-cli 标为 read 的命令（表格、多维表格、幻灯片、云空间和评论、Markdown 文件、知识库、任务、日历、邮件、聊天记录、会议与妙记、通讯录、OKR、审批），`["skills","read","lark-sheets"]`、`["schema", …]`、`["<域>","--help"]` 读官方说明。`lark_write(command, target, summary)` 只放行 sheets、base、slides、markdown、task、whiteboard 的 write 命令和 drive 的评论命令：本人自己的文件直接写，别人的文件和任务先请本人批准（按文件复用，首次可用 `approval_targets` 列全），命令里改的必须是 `target`；写画板（`whiteboard +update`）时 `target` 填画板所在文档的链接，按这篇文档判断归属和批准，`--whiteboard-token` 必须是这篇文档里的画板（用 `lark_doc_fetch` 读出的 `<whiteboard token>`），文档里还没有画板就先用 `lark_doc_update` 插入画板块，内容直接放在 `--source` 里（宿主读不到你本地的文件）；high-risk-write、`--as`、`--yes`、`api` 都不放行。规则触发的运行用它回写被盯的表格时，宿主记下这次写入，几分钟内只由本人造成的那次改动不会再触发同一条规则。做法在内置技能 `lark-suite`。
 - 回复群里的某条消息并 @ 人：`lark_send(reply_to=<om_…>, in_thread=true, mentions=[名字、邮箱或机器人侧 open_id], text)`。消息 id 从那个群的聊天材料（`read_source`）或 `lark_read` 的 `im +chat-messages-list` 找；只能发到本次运行允许的会话。
-- 有 `connector.use` 权限的成员用自己的飞书连接调用 `lark_read`、`lark_write` 和文档的读取、新建、编辑、移动、复制工具：他自己的文件直接写，别人的文件和任务由他自己在卡片上批准，不会用本人的登录。`lark_doc_authorize` 和文档工具的 `identity: "bot"` 只给本人的运行；成员能调 `lark_invite`，但只是提出请求，由本人在卡片上批准（拉进当前这个群的除外，见“拉人进群”）。成员在 omem 账号页关掉的功能，对应的调用会被拒绝并说明（例如关了「群聊消息」就读不了群聊）。还没连接或缺授权时，工具的报错里有一个预先勾好所缺功能的授权链接，也已私聊发给他：把链接原样给他；他授权后这个会话会收到一条 `[授权]` 消息，接着做刚才没做成的事，不用他再说一遍。不要换别的办法绕过。
+- 有 `connector.use` 权限的成员用自己的飞书连接调用 `lark_read`、`lark_write` 和文档的读取、新建、编辑、移动、复制工具：他自己的文件直接写，别人的文件和任务由他自己在卡片上批准，不会用本人的登录。`lark_doc_authorize` 可以申请目录授权，传 `revoke=true` 撤销指定操作，都由连接持有人确认。文档工具的 `identity: "bot"` 仍限实例主人的运行。成员能调 `lark_invite`，但只是提出请求，由本人在卡片上批准（拉进当前这个群的除外，见“拉人进群”）。成员在 omem 账号页关掉的功能，对应的调用会被拒绝并说明（例如关了「群聊消息」就读不了群聊）。还没连接或缺授权时，工具的报错里有一个预先勾好所缺功能的授权链接，也已私聊发给他：把链接原样给他；他授权后这个会话会收到一条 `[授权]` 消息，接着做刚才没做成的事，不用他再说一遍。不要换别的办法绕过。
 - 读文档用 `import_url`（可给 `depth`）；整个知识库用 `lark_wiki_crawl`（start / continue / stop / status，可分批）。
 - `lark_write` 新建或编辑电子表格和多维表格，缺权限时给的是“让助手写表格和多维表格”整组。请当前成员打开链接确认，不拆成单个权限。已授权但特定文件仍不能编辑的，核对文件协作者权限。
 - 成员已连飞书时，`lark_read` 可补授权整项功能（如「表格与多维表格」）；也可只补当前调用缺的一项权限。读文档评论用 `drive +list-comments`：「文档与知识库」已含 `docs:document.comment:read`，在它加入之前授权的成员只补这一项，不要让成员另开云空间全量权限；发评论、回复和解决评论（`lark_write`）随「让助手写文档」授权（`docs:document.comment:create`、`docs:document.comment:update`）。应用本身未开通时，请应用管理员先开通；连接已授权却仍被拒绝时，请核对文档等资源本身的访问权限。
@@ -98,7 +98,7 @@
 <!-- groups: none -->
 <!-- tools: propose_knowledge_mapping -->
 
-omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属建议。只有本人账号下能查看全部空间的 `kb-scout` 任务可用 `propose_knowledge_mapping`。`kb` 填本次任务列出的 id。
+omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属建议。`propose_knowledge_mapping` 只在全库任务或成员同意接下的指定知识库归类任务中使用。成员只看分配的知识库简介和团队空间，建议由管理人确认。`kb` 填本次任务列出的 id。
 
 - `map` + `space`：归入已有空间（不能是代码仓库空间）。
 - `create` + `new_space`（id 用小写字母、数字和连字符，name，kind 为 project / topic / learning，description 一句话）：新建空间。同一领域的几个知识库用同一个新空间（同 id、同名称）；id 被别的空间占了会被拒绝。
@@ -106,12 +106,14 @@ omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属
 - `priority`（high / normal / low）决定读取的份额（3:2:1），`level`（focus / normal / reference）写在目标空间的知识库目录上，读进来的页面都按这一档，reference 的只检索、不整理。
 - `reason` 写依据：方向里的哪一点、目录里的哪些标题。
 
-本人开了“建议直接生效”时调用即生效（新建空间、按设置的节奏开始读取），否则等本人在材料 → 知识库确认。本人已经定过的知识库不能再提。只看名称、简介和目录标题判断，不读文档内容。
+全库任务中，本人开了“建议直接生效”时调用即生效（新建空间、按设置的节奏开始读取），否则等本人在材料 → 知识库确认。本人已经定过的知识库不能再提。只看名称、简介和目录标题判断，不读文档内容。
 
 ## 采集设置
 <!-- groups: lark-capture -->
 
-`list_lark_chats` 列出会话；`set_lark_subscription`、`set_lark_capture_policy`、`set_lark_backfill` 会改本人的飞书采集设置，只在本人明确要求时用。
+`list_lark_chats` 列自己连接里的会话。`set_lark_subscription`、`set_lark_capture_policy` 只按使用者要求更改自己的采集。成员指定团队空间时，只能选有关联且获准采集的空间。
+
+成员补采要另有 `lark.backfill`。`set_lark_backfill` 每次选 1 至 5 个已开启的会话，`days` 为 1 至 31 天。每个会话超过 20 页就缩短时间，不调整全局速度，不补附件。
 
 `my_capture` 看和改这位用户自己的：哪些会话和文档采不采集、整不整理（`collect`），谁能看到（`scope`）。本人和成员都用它，只影响他自己那一份。
 

@@ -38,7 +38,7 @@ let posted: { target: string; type: string }[];
 
 async function connect() {
   await storeConnection(app, { userId: member, provider: "lark", accountId: "fixture", accountName: "小安",
-    scopes: scopesFor("lark", ["doc-write"]), accessToken: "sample-token", expiresIn: 7200 });
+    scopes: scopesFor("lark", ["doc-write", "messages"]), accessToken: "sample-token", expiresIn: 7200 });
 }
 
 beforeEach(async () => {
@@ -292,4 +292,22 @@ it.each([
   expect(await all(app.db, "select user_id from notifications where title like '飞书知识库读取完成%'")).toEqual(revoked ? [] : [{ user_id: recipient }]);
   expect(remoteCalls().some(({ args }) => args.includes("+fetch"))).toBe(true);
   expect(remoteCalls().every(({ actor }) => actor === member)).toBe(true);
+});
+
+it("成员用自己的连接申请和撤销目录授权，只有持有人能确认", async () => {
+  await connect();
+  const own = { ...ctx, runId: null, userId: member, spaceId: personalSpaceId(member), actor: "user" as const, tools: null };
+  const grant = { under: `${origin}/wiki/Root`, operations: ["copy"], summary: "整理目录" };
+  const decide = async (revoke: boolean) => {
+    const r = await callTool(own, "lark_doc_authorize", { ...grant, revoke });
+    expect(r.isError, r.text).toBe(false);
+    const ask = (await listAsks(app, { userId: member, status: "pending" }))[0];
+    await expect(answerAsk(app, ask.id, { by: "owner", approved: true })).rejects.toThrow();
+    expect((await answerAsk(app, ask.id, { by: member, approved: true })).result).toContain(revoke ? "已撤销" : "已批准");
+  };
+  await decide(false);
+  const copy = () => callTool({ ...own, actor: "agent" }, "lark_doc_copy", { doc: `${origin}/wiki/Child`, target: grant.under, summary: "复制" });
+  expect((await copy()).text).toContain("已完整复制");
+  await decide(true);
+  expect((await copy()).text).toContain("批准");
 });

@@ -9,7 +9,7 @@ import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { canRead } from "../../../../kernel/tools/scope.ts";
 import { readerOf } from "../../../../kernel/tools/turn.ts";
 import { runVisibleFile } from "../../../../kernel/tools/files.ts";
-import { ownerOnly, featureGate, larkCommand, commandFeature, ownerDocGate } from "./documents.ts";
+import { requireLarkConnection, featureGate, larkCommand, commandFeature, ownerDocGate } from "./documents.ts";
 import { readerChats, readerAccess } from "../../../../kernel/identity/chat-readers.ts";
 import { requireBoardLarkMessages, boardLarkCommand } from "../board-lark-read.ts";
 import { getSource } from "../../../../context/sources/store.ts";
@@ -74,7 +74,7 @@ export function registerLarkCommandTools() {
       "以当前飞书个人身份运行一条只读的 lark-cli 命令，读飞书的表格、多维表格、幻灯片、云空间文件和评论、Markdown 文件、知识库、任务、日历、邮件、聊天记录、会议与妙记、通讯录、OKR、审批等。只放行 lark-cli 自己标为 read 的命令（--help 里的 Risk）。先读官方说明：command=[\"skills\", \"read\", \"lark-sheets\"]（或 lark-base、lark-task、lark-drive……，带 references/… 读附带文件），[\"schema\", \"<服务.资源.方法>\"] 看参数，[\"<域>\", \"--help\"] 看命令列表。说明里的 `lark-cli <命令> --as user` 在这里写成 command 数组、去掉 lark-cli 和 --as。做法见技能 lark-suite。",
     schema: z.object({ command: larkCommand }),
     handler: async (ctx, a) => {
-      await ownerOnly(ctx, commandFeature(a.command));
+      await requireLarkConnection(ctx, commandFeature(a.command));
       await requireOwnChats(ctx, JSON.stringify(a.command));
       const { command, onNextPage } = ctx.incomingWork ? await boardLarkCommand(ctx, a.command, ctx.incomingWork.chatPages) : { command: a.command };
       // Saving a message's attachment is a write to lark-cli (it writes a file): omem's own copy instead.
@@ -99,7 +99,7 @@ export function registerLarkCommandTools() {
     handler: async (ctx, a) => {
       const c = await import("../lark-cli-tools.ts");
       const path = await c.checkWrite(a.command);
-      await ownerOnly(ctx, commandFeature(a.command, true));
+      await requireLarkConnection(ctx, commandFeature(a.command, true));
       const target = await c.writeTarget(ctx.app, a.command, a.target);
       c.checkTouches(a.command, target);
       const targets = [target];

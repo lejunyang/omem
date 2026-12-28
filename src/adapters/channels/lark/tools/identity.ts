@@ -5,7 +5,7 @@ import { userName, identityOwner } from "../../../../core/users.ts";
 import { type Tool } from "../../../../kernel/tools/registry.ts";
 import { situationOfRun } from "../../../../loops/situations/chat.ts";
 import { actingMember } from "../../../../loops/rules/acting.ts";
-import { ownerOnly } from "./documents.ts";
+import { requireLarkConnection } from "./documents.ts";
 import { isLarkDocUrl } from "../docs/content.ts";
 import type { App } from "../../../../core/app.ts";
 import { withBot } from "../bot-context.ts";
@@ -64,9 +64,9 @@ export async function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Re
     if (citationRead) return asRuleLarkUser(app, actor, invoke, { citationPositionsOnly: true });
     return asRuleLarkUser(app, actor, async () => {
       // These tools can use local data in ordinary runs; check the connection up front when delegated.
-      if (tool.name === "lark_message_file" || tool.name === "list_lark_chats") await ownerOnly(ctx, "messages");
-      if (tool.name === "lark_wiki_crawl" && (args.action === "start" || args.action === "continue")) await ownerOnly(ctx, "docs");
-      if (tool.name === "import_url") await ownerOnly(ctx, "docs");
+      if (tool.name === "lark_message_file" || tool.name === "list_lark_chats") await requireLarkConnection(ctx, "messages");
+      if (tool.name === "lark_wiki_crawl" && (args.action === "start" || args.action === "continue")) await requireLarkConnection(ctx, "docs");
+      if (tool.name === "import_url") await requireLarkConnection(ctx, "docs");
       return invoke();
     }, {
       async afterWrite(command) {

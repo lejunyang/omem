@@ -7,6 +7,8 @@ import { larkConfig } from "../module/config.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
 import { featuresOff } from "../../../../kernel/identity/connections/connections.ts";
 import { HttpError, json, truncate } from "../../../../core/util.ts";
+import { isToolOwner } from "../../../../kernel/identity/tools.ts";
+import { findConnection } from "../../../../kernel/identity/vault.ts";
 import { requirePerm } from "../../../../kernel/identity/permissions.ts";
 import { canActOnLark } from "../auth/lark-user.ts";
 import { needConnection } from "../../../../kernel/identity/connections/connect-wait.ts";
@@ -49,7 +51,7 @@ export async function featureGate(ctx: ToolContext, feature: string | null | und
   throw new HttpError(403, `${await userName(ctx.app, user)}在 omem 的账号页关掉了「${label}」：要用就在账号页重新打开（飞书那边的授权还在）`);
 }
 
-export async function ownerOnly(ctx: ToolContext, feature?: string | null) {
+export async function requireLarkConnection(ctx: ToolContext, feature?: string | null) {
   const user = ctx.larkUserId ?? ctx.userId;
   if (user !== OWNER) {
     await requirePerm(ctx.app, user, "connector.use");
@@ -93,23 +95,27 @@ export function registerLarkDocumentTools() {
     schema: z.object({
       under: z.string().min(1).describe("本人指定的知识库节点链接（/wiki/…），不能用整个知识库或猜测的节点"),
       operations: z.array(z.enum(WIKI_WRITE_OPERATIONS)).min(1).max(4),
+      revoke: z.boolean().optional().describe("撤销这个目录中列明操作的长期授权，由账号持有人确认"),
       summary: z.string().min(1).max(500).describe("用途及要批准的改动，例如定时复制周报并在目录内整理"),
     }),
     handler: async (ctx, a) => {
-      await ownerOnly(ctx, "doc-write");
+      await requireLarkConnection(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
       const place = await w.docPlace(ctx.app, a.under);
       if (!place.node || place.node.nodeType !== "origin") throw new HttpError(400, "under 必须是实际的知识库节点，不能是云空间文档或快捷方式");
       const user = ctx.larkUserId ?? ctx.userId;
-      if (user === ctx.userId ? ctx.approved : ctx.larkApproved) return `已批准 ${place.label} 及所有子页面的指定操作；后续在范围内的写入可复用。`;
-      const scope: WikiWriteScope = { root: { spaceId: place.node.spaceId, nodeToken: place.node.nodeToken }, operations: [...new Set(a.operations)].sort() };
+      if (ctx.approvedBy === user && (user === ctx.userId ? ctx.approved : ctx.larkApproved))
+        return a.revoke ? `已撤销 ${place.label} 的指定目录授权。` : `已批准 ${place.label} 及所有子页面的指定操作；后续在范围内的写入可复用。`;
+      const account = isToolOwner(user) ? undefined : (await findConnection(ctx.app, user, "lark"))?.accountId;
+      if (!isToolOwner(user) && !account) throw new HttpError(403, "请先连接自己的飞书账号");
+      const scope: WikiWriteScope = { root: { spaceId: place.node.spaceId, nodeToken: place.node.nodeToken }, operations: [...new Set(a.operations)].sort(), ...(account && { account }), ...(a.revoke && { revoke: true }) };
       // Compared here rather than as JSON text in SQL: databases differ in how they print a JSON object.
-      const sameScope = (s?: WikiWriteScope) => !!s && s.root?.spaceId === scope.root.spaceId && s.root?.nodeToken === scope.root.nodeToken && JSON.stringify([...(s.operations ?? [])].sort()) === JSON.stringify(scope.operations);
+      const sameScope = (s?: WikiWriteScope) => !!s && s.account === account && !!s.revoke === !!a.revoke && s.root?.spaceId === scope.root.spaceId && s.root?.nodeToken === scope.root.nodeToken && JSON.stringify([...(s.operations ?? [])].sort()) === JSON.stringify(scope.operations);
       const pending = (await all<{ id: string; context: string | null }>(ctx.app.db, "select id, context from asks where user_id = ? and tool = 'lark_doc_authorize' and status = 'pending' and json_extract(context, '$.wikiWriteScope') is not null order by created_at desc, id desc", user))
         .find((r) => sameScope(json<{ wikiWriteScope?: WikiWriteScope }>(r.context, {}).wikiWriteScope));
       if (pending) return `节点授权正在等本人批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
       const labels = { create: "新建子页面", copy: "完整复制文档到范围内", edit: "追加和局部编辑", move: "范围内移动（来源和目标都在此节点下）" };
-      const r = await holdLarkWrite(ctx, "lark_doc_authorize", a, `批准 ${place.label} 及所有子页面的写入？\n节点：${a.under}\n\n用途：${docPreview(a.summary)}\n操作：${scope.operations.map(op => labels[op]).join("、")}\n\n包括以后新增的子页面，跨会话和定时规则持续有效。整篇覆盖、范围外写入需另行批准；实际操作仍按你的要求执行。`, { wikiWriteScope: scope });
+      const r = await holdLarkWrite(ctx, "lark_doc_authorize", a, `${a.revoke ? "撤销" : "批准"} ${place.label} 及所有子页面的写入授权？\n节点：${a.under}\n\n用途：${docPreview(a.summary)}\n操作：${scope.operations.map(op => labels[op]).join("、")}\n\n${a.revoke ? "撤销后，这个目录的上述批准不再生效。" : "包括以后新增的子页面，跨会话和定时规则持续有效。整篇覆盖、范围外写入需另行批准；实际操作仍按你的要求执行。"}`, { wikiWriteScope: scope });
       if (r.isError) throw new HttpError(403, r.text);
       return r.text;
     },
@@ -134,7 +140,7 @@ export function registerLarkDocumentTools() {
       format: z.enum(["xml", "markdown"]).optional(),
     }),
     handler: async (ctx, a) => {
-      await ownerOnly(ctx, "docs");
+      await requireLarkConnection(ctx, "docs");
       const w = await import("../docs/lark-doc-write.ts");
       const input = {
         doc: ctx.incomingWork ? await boardLarkDocument(ctx, a.doc) : a.doc, scope: a.scope, keyword: a.keyword, startBlockId: a.start_block_id, endBlockId: a.end_block_id, maxDepth: a.max_depth,
@@ -164,7 +170,7 @@ export function registerLarkDocumentTools() {
       summary: z.string().min(1).max(500).optional().describe("给本人看的一两句改动摘要，写用途和主要内容，不贴正文或 HTML/XML"),
     }),
     handler: async (ctx, a) => {
-      await ownerOnly(ctx, "doc-write");
+      await requireLarkConnection(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
       const place = await w.placeFor(ctx.app, a.parent);
       // A missing image fails here, before the owner is asked to approve.
@@ -212,7 +218,7 @@ export function registerLarkDocumentTools() {
         return `已用机器人的身份编辑（${a.command}）：${a.doc}${r.revision != null ? `，版本 ${r.revision}` : ""}\n${AGENT_NOTE}之前读到的 block id 可能已失效，再改前用 lark_doc_fetch（identity=bot）重新读。`;
       }
       // A member without a connection is asked for writing too, not just reading (src/kernel/identity/connections/connect-wait.ts).
-      await ownerOnly(ctx, "doc-write");
+      await requireLarkConnection(ctx, "doc-write");
       const place = await w.docPlace(ctx.app, a.doc).catch((e) => ownerDenied(ctx, e));
       const places = [place];
       for (const doc of a.approval_docs ?? []) {
@@ -250,7 +256,7 @@ export function registerLarkDocumentTools() {
       summary: z.string().min(1).max(500).describe("复制用途，给本人批准时看"),
     }),
     handler: async (ctx, a) => {
-      await ownerOnly(ctx, "doc-write");
+      await requireLarkConnection(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
       await w.checkCopyScopes(ctx.app);
       const from = await w.docPlace(ctx.app, a.doc);
@@ -269,7 +275,7 @@ export function registerLarkDocumentTools() {
     write: true,
     schema: z.object({ doc: z.string().describe("要移动的文档或知识库页面链接"), target: z.string().describe("目标：知识库页面链接、云空间文件夹链接或 my_library") }),
     handler: async (ctx, a) => {
-      await ownerOnly(ctx, "doc-write");
+      await requireLarkConnection(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
       const from = await w.docPlace(ctx.app, a.doc);
       const to = await w.placeFor(ctx.app, a.target);

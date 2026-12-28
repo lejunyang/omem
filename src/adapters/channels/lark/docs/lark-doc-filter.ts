@@ -5,7 +5,7 @@ import { HttpError } from "../../../../core/util.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { findUser, OWNER, updateUser } from "../../../../core/users.ts";
 import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor } from "../../../../context/sources/intake/member-homing.ts";
-import { larkCli } from "../lark-cli.ts";
+import { larkActing, larkCli } from "../lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
 import { larkConfig } from "../module/config.ts";
 import { captureBook, captureSettings, noteNotKept, refused, ruleCalled, saveCaptureSetting, type CaptureFacts, type Bound, type CaptureScope, type Decided, type Fallback, type Judged } from "../../../../kernel/identity/capture/rules.ts";
@@ -84,7 +84,7 @@ export function parseDocRule(input: string): DocRule | null {
 }
 
 /** As the person whose list it is (the owner's own login otherwise). */
-export const asThem = <T>(app: App, userId: string, fn: () => Promise<T>) => (userId === OWNER ? fn() : asLarkUser(app, userId, fn));
+export const asThem = <T>(app: App, userId: string, fn: () => Promise<T>) => (userId === OWNER || larkActing()?.userId === userId ? fn() : asLarkUser(app, userId, fn));
 
 /** A title for the rule, as far as their login can read it; a rule without one shows its link. */
 export async function describeDocRule(app: App, userId: string, rule: DocRule): Promise<DocRule> {

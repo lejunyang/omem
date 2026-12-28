@@ -338,3 +338,28 @@ it("附件写入的最后一步失败，材料、原消息引用和后续任务�
   const row = (await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id='om_note'"))!;
   expect(JSON.parse(row.resources).file_note.parse).toMatchObject({ status: "failed", runId: job.id });
 });
+
+it("成员自己接受指定知识库后仅获该项简介和目标空间，建议不自动应用", async () => {
+  const { app, handle, model } = await setup();
+  const { kbAction } = await import("../../../../src/adapters/channels/lark/docs/lark-knowledge.ts");
+  const { answerAsk } = await import("../../../../src/kernel/asks/asks.ts");
+  testLarkConfig(app).knowledge.autoApply = "all";
+  await addMember(app, shop, member, "editor");
+  await run(app.db, "insert into wiki_spaces(id,name,status,discovered_at) values('kb-team','退款说明','new',?)", new Date().toISOString());
+  const assign = () => kbAction(app, "kb-team", { action: "assign", userId: member, space: shop });
+  await expect(assign()).rejects.toThrow();
+  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'lark.knowledge.suggest','global','','allow',?,'owner')", member, new Date().toISOString());
+  const { askId } = await assign() as { askId: string };
+  await expect(answerAsk(app, askId, { by: "owner", choice: 0 })).rejects.toThrow();
+  await answerAsk(app, askId, { by: member, choice: 0 });
+  const row = await one<{ id: string }>(app.db, "select id from runs where kind='kb-scout' and user_id=?", member);
+  const job = await getRun(app, row!.id);
+  await handle(job);
+  expect(model).toHaveBeenCalledWith(app, expect.objectContaining({ userId: member, spaces: [shop], task: expect.stringContaining("退款说明") }));
+  expect(model.mock.calls[0][1].task).not.toContain("项目 B");
+  const propose = (space: string) => callTool({ app, runId: job.id, userId: member, spaceId: shop, spaces: null, tools: null, actor: "agent", role: "kb-scout" },
+    "propose_knowledge_mapping", { kb: "kb-team", action: "map", space, reason: "退款说明归入商城" });
+  expect((await propose(later)).isError).toBe(true);
+  expect((await propose(shop)).text).toContain("等本人确认");
+  expect(await getKb(app, "kb-team")).toMatchObject({ status: "proposed", proposal: { space: shop } });
+});

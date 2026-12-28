@@ -2,13 +2,15 @@ import type { App } from "../../../../core/app.ts";
 import { all, dbTurn } from "../../../../core/db.ts";
 import { truncate } from "../../../../core/util.ts";
 import { getAsk, type Ask } from "../../../../kernel/asks/asks.ts";
+import { findConnection } from "../../../../kernel/identity/vault.ts";
+import { isToolOwner } from "../../../../kernel/identity/tools.ts";
 import { wikiNode } from "./lark-wiki.ts";
 
 export type DocEditScope = { documents: string[]; commands: string[] };
 export const WIKI_WRITE_OPERATIONS = ["create", "copy", "edit", "move"] as const;
 export type WikiWriteOperation = typeof WIKI_WRITE_OPERATIONS[number];
 export type WikiWriteTarget = { spaceId: string; nodeToken?: string };
-export type WikiWriteScope = { root: { spaceId: string; nodeToken: string }; operations: WikiWriteOperation[] };
+export type WikiWriteScope = { root: { spaceId: string; nodeToken: string }; operations: WikiWriteOperation[]; account?: string; revoke?: boolean };
 
 /** Check live ancestry: a cached catalogue must not authorize a document moved out of the tree. */
 async function withinWiki(app: App, target: WikiWriteTarget, root: WikiWriteScope["root"]) {
@@ -29,14 +31,23 @@ async function withinWiki(app: App, target: WikiWriteTarget, root: WikiWriteScop
 /** Only explicit subtree approvals count; copying checks the destination, moving checks both ends. */
 export async function wikiWriteDecision(app: App, userId: string, operation: WikiWriteOperation, targets: WikiWriteTarget[]): Promise<Ask | null> {
   if (!targets.length) return null;
+  const account = !isToolOwner(userId) ? (await findConnection(app, userId, "lark"))?.accountId : undefined;
+  const revoked = new Set<string>();
   const rows = await all<{ id: string; context: string }>(app.db, `select id, context from asks where user_id = ?
     and kind = 'approval' and tool = 'lark_doc_authorize' and status = 'answered'
     order by created_at desc, rowid desc`, userId);
   for (const row of rows) {
     const scope = (JSON.parse(row.context ?? "{}") as { wikiWriteScope?: WikiWriteScope }).wikiWriteScope;
-    if (!scope?.operations.includes(operation)) continue;
-    const matches = await Promise.all(targets.map(t => dbTurn(() => withinWiki(app, t, scope.root))));
+    if (!scope?.operations.includes(operation) || scope.account !== account) continue;
+    const key = JSON.stringify([scope.root.spaceId, scope.root.nodeToken]);
+    if (revoked.has(key)) continue;
     const ask = await getAsk(app, row.id);
+    if (ask.answeredBy !== userId || ask.result?.startsWith("失败：")) continue;
+    if (scope.revoke) {
+      if (ask.approved) revoked.add(key);
+      continue;
+    }
+    const matches = await Promise.all(targets.map(t => dbTurn(() => withinWiki(app, t, scope.root))));
     if (ask.approved ? matches.every(Boolean) : matches.some(Boolean)) return ask;
   }
   return null;

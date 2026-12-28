@@ -1,3 +1,6 @@
+import "../knowledge/assignment.ts";
+import { taskTool } from "../../../../kernel/tools/turn.ts";
+import { requirePerm } from "../../../../kernel/identity/permissions.ts";
 import { z } from "zod";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { HttpError, slugify } from "../../../../core/util.ts";
@@ -43,9 +46,9 @@ export function registerLarkKnowledgeTools() {
   });
 
   def({
-    name: "propose_knowledge_mapping",
+    name: "propose_knowledge_mapping", available: taskTool("kb-scout", "kb-scout"), readsOwnerData: true,
     description:
-      "给一个飞书知识库提归属建议（只在给知识库分类的任务里用，kb 填任务里列出的 id）：map 归入已有空间（space）；create 新建空间（new_space：id、name、kind、description，几个知识库同一个领域就用同一个新空间）；ignore 不读；later 先放着（方向变了再看）。priority 决定每晚读的份额（high / normal / low），level 是读进来以后的初始关注程度（focus / normal / reference）。本人开了自动应用时立即生效，否则等本人确认。",
+      "给一个飞书知识库提归属建议（只在给知识库分类的任务里用，kb 填任务里列出的 id）：map 归入已有空间（space）；create 新建空间（new_space：id、name、kind、description，几个知识库同一个领域就用同一个新空间）；ignore 不读；later 先放着（方向变了再看）。priority 决定每晚读的份额（high / normal / low），level 是读进来以后的初始关注程度（focus / normal / reference）。成员接下的任务只提交建议，等待目录管理人确认。全库任务按自动应用设置处理。",
     write: true,
     schema: z.object({
       kb: z.string().min(1).max(80),
@@ -70,34 +73,37 @@ export function registerLarkKnowledgeTools() {
       const ids = (job.input.kbIds as string[] | undefined) ?? [];
       if (!ids.includes(a.kb)) throw new HttpError(403, `知识库 ${a.kb} 不在本次任务里`);
       const k = await import("../docs/lark-knowledge.ts");
+      const account = await k.scoutAccount(ctx.app, ctx.runId);
+      if (account.userId !== beneficiaryFor(ctx) || account.userId !== ctx.userId)
+        throw new HttpError(403, "知识库归属任务的账号不一致");
       let action = a.action;
       let target: string | undefined;
       let fresh: import("../docs/lark-knowledge.ts").NewSpace | undefined;
       if (action === "map") {
         if (!a.space) throw new HttpError(400, "map 要填 space（已有空间的 id）");
-        target = await writeSpace(ctx, a.space);
+        target = await writeSpace(ctx, a.space, "sources.edit");
         const kind = (await findSpace(ctx.app, target))!.kind;
         if (kind === "repo") throw new HttpError(400, `空间 ${target} 是代码仓库，知识库不放进去；选别的空间或新建`);
       } else if (action === "create") {
         if (!a.new_space) throw new HttpError(400, "create 要填 new_space（id、name、kind、description）");
-        // Creating spaces is the owner's main runs' right; here the run must see every space.
-        if (ctx.spaces !== null) throw new HttpError(403, "本次任务不能新建空间");
+        if (!account.assigned && ctx.spaces !== null) throw new HttpError(403, "本次任务不能新建空间");
+        await requirePerm(ctx.app, ctx.userId, "spaces.create");
         const parsed = k.newSpaceSchema.safeParse(a.new_space);
         if (!parsed.success) throw new HttpError(400, `new_space：${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);
         fresh = parsed.data;
         const have = await findSpace(ctx.app, slugify(fresh.id));
+        if (have && account.assigned && have.id !== account.spaceId) throw new HttpError(403, "请换一个新空间编号");
         if (have && have.name !== fresh.name) throw new HttpError(409, `空间 id ${have.id} 已经是「${have.name}」：要放进它就用 map，否则换一个 id`);
         if (have) {
           action = "map";
-          target = have.id;
+          target = await writeSpace(ctx, have.id, "sources.edit");
           fresh = undefined;
         }
       }
-      if ((await k.scoutAccount(ctx.app, ctx.runId)).userId !== beneficiaryFor(ctx))
-        throw new HttpError(403, "知识库归属任务的账号不一致");
-      const r = await k.proposeMapping(ctx.app, a.kb, { action, space: target, newSpace: fresh, priority: a.priority, level: a.level, reason: a.reason }, { by: "kb-scout", runId: ctx.runId });
+      if (account.assigned && target && target !== account.spaceId) throw new HttpError(403, "只能提议归入分配的空间");
+      const r = await k.proposeMapping(ctx.app, a.kb, { action, space: target, newSpace: fresh, priority: a.priority, level: a.level, reason: a.reason }, { by: "kb-scout", runId: ctx.runId, assigned: account.assigned });
       const name = r.kb.name || a.kb;
-      if (!r.applied) return action === "later" ? `已记下：《${name}》先放着。` : `已记下对《${name}》的建议，等本人确认。`;
+      if (!r.applied) return !account.assigned && action === "later" ? `已记下：《${name}》先放着。` : `已记下对《${name}》的建议，等本人确认。`;
       return `已应用（本人开了自动应用）：《${name}》${r.kb.status === "mapped" ? `归入空间 ${r.kb.targetSpace}` : r.kb.status === "ignored" ? "不读" : "先放着"}${"error" in r && r.error ? `；目录暂时没读到（${r.error}），夜里会再试` : ""}。`;
     },
   });

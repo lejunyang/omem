@@ -9,7 +9,8 @@ import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { hostAccount, isHostJob, requireHostJob } from "../../../../kernel/identity/space-jobs.ts";
 import { consumerActive } from "../../../../kernel/modules/context-state.ts";
-import { runSpaceLimit } from "../../../../kernel/identity/run-subjects.ts";
+import { assignedScout, offerScout } from "../knowledge/assignment.ts";
+import { runUser, runSpaceLimit } from "../../../../kernel/identity/run-subjects.ts";
 import { setNodeLevel } from "../../../../context/sources/intake/attention.ts";
 import { wikiNodesChanged } from "../../../../context/sources/catalog.ts";
 import { asOwner, cliUser } from "../identity/lark-auth.ts";
@@ -255,17 +256,28 @@ async function scoutTask(app: App, kbs: KnowledgeBase[]) {
   ].join("\n\n");
 }
 
-/** Suggestions compare all spaces against the installation's knowledge-base catalogue. */
+/** A personal assignment never reads the full catalogue, the host direction or private space descriptions. */
 export async function scoutAccount(app: App, runId: string) {
+  const userId = await runUser(app, runId);
+  if (userId !== (await hostAccount(app)).userId) return assignedScout(app, runId, userId);
   const account = await requireHostJob(app, { id: runId });
   if (await runSpaceLimit(app, runId) !== null) throw new HttpError(403, "归属建议需要查看全部空间");
-  return account;
+  return { ...account, assigned: false as const };
 }
 
 /** The kb-scout run, declared by the lark module (module/data.ts). */
 export async function scoutRun(ctx: RunContext) {
   if (!consumerActive("kb-scout")) return { quiet: true, summary: "飞书知识库筛选未启用" };
-  const { userId, spaceId } = await scoutAccount(ctx.app, ctx.run.id);
+  const account = await scoutAccount(ctx.app, ctx.run.id);
+  const { userId, spaceId } = account;
+  if (account.assigned) {
+    const r = await runRole(ctx.app, { role: "kb-scout", userId, spaceId, spaces: [spaceId], task: account.task,
+      runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+    const kb = await getKb(ctx.app, (ctx.run.input.kbIds as string[])[0]);
+    const made = kb?.proposal?.runId === ctx.run.id ? [kb] : [];
+    await notifyProposals(ctx.app, made, ctx.run.id);
+    return { summary: r.text.trim(), proposals: made.length };
+  }
   const ids = (ctx.run.input.kbIds as string[] | undefined) ?? [];
   const kbs = (await seqMap(ids, (id) => getKb(ctx.app, id))).filter((k): k is KnowledgeBase => !!k && !k.goneAt && (k.status === "new" || k.status === "later"));
   if (!kbs.length) return { quiet: true, summary: "没有待判断的知识库" };
@@ -292,7 +304,7 @@ const describeProposal = async (app: App, kb: KnowledgeBase, p: KbProposal | nul
 
 /** One notification for a scout run: what was applied (autoApply), or what waits for the owner. */
 export async function notifyProposals(app: App, made: KnowledgeBase[], runId: string | null) {
-  const shown = made.filter((k) => k.proposal && k.proposal.action !== "later");
+  const shown = made.filter((k) => k.proposal && (k.proposal.action !== "later" || k.status === "proposed"));
   if (!shown.length) return;
   const lines = await seqMap(shown.slice(0, 15), async (k) => `- ${k.status === "proposed" ? "待确认" : "已应用"}：《${k.name}》：${await describeProposal(app, k)}。${k.proposal!.reason}`);
   if (shown.length > 15) lines.push(`- 另有 ${shown.length - 15} 个`);
@@ -314,14 +326,15 @@ export async function notifyProposals(app: App, made: KnowledgeBase[], runId: st
  * Record a proposal for a knowledge base (the scout's tool). An owner's decision is not reopened. With
  * autoApply the proposal takes effect at once (`later` only records the judgement).
  */
-export async function proposeMapping(app: App, id: string, p: Pick<KbProposal, "action" | "space" | "newSpace" | "priority" | "level" | "reason">, meta: { by: string; runId: string | null }) {
+export async function proposeMapping(app: App, id: string, p: Pick<KbProposal, "action" | "space" | "newSpace" | "priority" | "level" | "reason">, meta: { by: string; runId: string | null; assigned?: boolean }) {
   const kb = await mustKb(app, id);
   if (kb.goneAt) throw new HttpError(409, "这个知识库已经看不到了");
   if ((kb.status === "mapped" || kb.status === "ignored") && kb.decidedBy === "owner") throw new HttpError(409, `本人已经定过（${STATUS_LABELS[kb.status]}），不要再提`);
+  if (meta.assigned && (!meta.runId || !["new", "later"].includes(kb.status))) throw new HttpError(409, "这项知识库归属已有决定或建议");
   const proposal: KbProposal = { ...p, by: meta.by, runId: meta.runId, at: now(), direction: directionHash(app) };
-  await run(app.db, "update wiki_spaces set proposal = ?, status = ?, updated_at = ? where id = ?", JSON.stringify(proposal), p.action === "later" ? "later" : "proposed", now(), id);
+  await run(app.db, "update wiki_spaces set proposal = ?, status = ?, updated_at = ? where id = ?", JSON.stringify(proposal), !meta.assigned && p.action === "later" ? "later" : "proposed", now(), id);
   const { autoApply } = larkConfig(app).knowledge;
-  if (p.action !== "later" && (autoApply === "all" || (autoApply === "safe" && (p.action === "map" || p.action === "ignore")))) {
+  if (!meta.assigned && p.action !== "later" && (autoApply === "all" || (autoApply === "safe" && (p.action === "map" || p.action === "ignore")))) {
     const r = await acceptProposal(app, id, "agent");
     return { applied: true, kb: r.kb, crawl: r.crawl, error: r.error };
   }
@@ -404,6 +417,7 @@ async function applyLevel(app: App, kb: KnowledgeBase, by: "owner" | "agent") {
 }
 
 export const kbActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("assign"), userId: z.string().min(1), space: z.string().min(1) }),
   z.object({ action: z.literal("accept") }),
   z.object({ action: z.literal("map"), space: z.string().min(1).max(80), priority: z.enum(PRIORITIES).optional(), level: z.enum(KB_LEVELS).optional(), dailyShare: z.number().int().min(0).max(2000).nullable().optional() }),
   z.object({ action: z.literal("create"), newSpace: newSpaceSchema, priority: z.enum(PRIORITIES).optional(), level: z.enum(KB_LEVELS).optional(), dailyShare: z.number().int().min(0).max(2000).nullable().optional() }),
@@ -431,6 +445,8 @@ export async function kbAction(app: App, id: string, input: unknown) {
   const kb = await mustKb(app, id);
   const at = now();
   switch (a.action) {
+    case "assign":
+      return offerScout(app, id, a.userId, a.space);
     case "accept":
       return acceptProposal(app, id, "owner");
     case "map":

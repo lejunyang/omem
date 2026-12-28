@@ -74,7 +74,7 @@ async function reads(app: App, userId: string) {
 }
 
 /** Their recently active chats as Feishu lists them now; none of what is said in them is asked for. */
-function listed(app: App, userId: string): Promise<{ chats: LarkChat[]; on: (c: LarkChat) => boolean }> {
+export function listedChats(app: App, userId: string): Promise<{ chats: LarkChat[]; on: (c: LarkChat) => boolean }> {
   return asThem(app, userId, async () => {
     if (userId === (await hostAccount(app)).userId) {
       const { mode, exclude } = larkConfig(app).capture, subscribed = new Set((await getSubscriptions(app)).map((s) => s.chatId));
@@ -91,7 +91,7 @@ function listed(app: App, userId: string): Promise<{ chats: LarkChat[]; on: (c: 
 /** `on`: whether capture reads chats like this one at all now; then what is done with it, and why. */
 export type MyChat = Omit<LarkChat, "mode"> & { on: boolean; collect: Decided<CapturePolicy>; scope: Decided<CaptureScope> };
 export async function myChats(app: App, userId: string): Promise<MyChat[]> {
-  const { chats, on } = await listed(app, userId);
+  const { chats, on } = await listedChats(app, userId);
   const capture = await chatCapture(app, userId);
   return seqMap(chats.filter((c) => c.kind !== "own-bot"), async ({ mode, ...c }) => {
     const does = await capture(c);
@@ -101,7 +101,7 @@ export async function myChats(app: App, userId: string): Promise<MyChat[]> {
 
 /** Which of the recent chats a rule would match, before it is saved; `maybe`: it takes what is said in them to tell. */
 export async function tryRule(app: App, userId: string, conditions: CaptureCondition) {
-  const { chats } = await listed(app, userId);
+  const { chats } = await listedChats(app, userId);
   const capture = await chatCapture(app, userId), c = withTokens(conditions);
   const found = await seqMap(chats.filter((x) => x.kind !== "own-bot"), async (x) => ({ chatId: x.chatId, name: x.name, match: tryCondition(c, (await capture(x)).facts) }));
   return { looked: found.length, matches: found.filter((x) => x.match === "yes"), maybe: found.filter((x) => x.match === "maybe") };
@@ -118,7 +118,7 @@ export async function trySentence(app: App, userId: string, conditions: CaptureC
   const c = withTokens(conditions), sentence = sentenceOf(c), judge = await judgeOf(app, userId), off = await unjudged(app, userId);
   if (!sentence) throw new HttpError(400, "这条规则里没有要模型判断的一句话");
   if (!judge.ready) throw new HttpError(409, `${judge.label}现在用不了：看看 设置 → 后端与模型 → 决策`);
-  const { chats } = await listed(app, userId), capture = await chatCapture(app, userId), found: { chat: LarkChat; facts: Awaited<ReturnType<Awaited<ReturnType<typeof chatCapture>>>>["facts"]; m: LarkMessage }[] = [];
+  const { chats } = await listedChats(app, userId), capture = await chatCapture(app, userId), found: { chat: LarkChat; facts: Awaited<ReturnType<Awaited<ReturnType<typeof chatCapture>>>>["facts"]; m: LarkMessage }[] = [];
   let read = 0;
   for (const chat of chats) {
     if (read >= TRY.chats) break;

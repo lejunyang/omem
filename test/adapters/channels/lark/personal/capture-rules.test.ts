@@ -257,3 +257,35 @@ it("没收下的记录留 90 天", async () => {
   expect(await pruneNotKept(app)).toBe(1);
   expect((await notKept(app, "ann", "lark", { limit: 10 })).map((r) => r.target)).toEqual(["oc_new"]);
 });
+
+it("成员只改自己连接内的采集，历史按月保存，不触发新消息，也不推进日常游标", async () => {
+  const { callTool } = await import("../../../../../src/agents/tools.ts");
+  const ctx = { app, userId: "ann", spaceId: "personal-ann", spaces: ["personal-ann"], runId: null, actor: "user" as const, tools: null };
+  const tool = (name: string, args: object) => callTool(ctx, name, args);
+  chats = [GROUP];
+  expect((await tool("list_lark_chats", {})).text).toContain(GROUP.chat_id);
+  const chat_id = GROUP.chat_id;
+  expect((await tool("set_lark_capture_policy", { chat_id: "oc_else", policy: "store" })).isError).toBe(true);
+  expect((await tool("set_lark_capture_policy", { chat_id, policy: "store" })).text).toContain("store");
+  expect(await one(app.db, "select 1 from capture_settings where user_id='owner' and target=?", chat_id)).toBeFalsy();
+  const subscribe = { chat_id, name: "项目 A", subscribe: true };
+  expect((await tool("set_lark_subscription", { ...subscribe, space: "personal" })).isError).toBe(true);
+  expect((await tool("set_lark_subscription", subscribe)).text).toContain("ingest");
+  const history = { chat_ids: [chat_id], days: 1 };
+  expect(await tool("set_lark_backfill", history)).toMatchObject({ deniedCapability: "lark.backfill" });
+  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('ann','lark.backfill','global','','allow',?,'owner')", new Date().toISOString());
+  for (const patch of [{ days: 0 }, { days: 32 }, { chat_ids: ["oc_else"] }, { files: true }, { concurrency: 2 }])
+    expect((await tool("set_lark_backfill", { ...history, ...patch })).isError).toBe(true);
+  expect(asked).toEqual([]);
+  say(chat_id, "li", "历史消息");
+  const result = await tool("set_lark_backfill", history);
+  expect(result.isError, result.text).toBe(false);
+  expect(result.text).toContain("更新 1 份历史材料");
+  expect(asked.map(x => x.who)).toEqual(["ann"]);
+  expect(await one(app.db, "select 1 from kv where key=?", `lark_member_cursor:ann:${chat_id}`)).toBeFalsy();
+  expect(await all(app.db, "select space_id from sources where uri like ? and deleted_at is null", `lark:${chat_id}%`)).toEqual([{ space_id: "personal-ann" }]);
+  expect(await listRuns(app, { kind: "mention" })).toHaveLength(0);
+  expect((await tool("set_lark_subscription", { ...subscribe, subscribe: false })).text).toContain("skip");
+  expect((await tool("set_lark_backfill", history)).text).toContain("跳过");
+  expect(asked).toHaveLength(1);
+});

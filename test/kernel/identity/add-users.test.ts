@@ -42,3 +42,25 @@ it("registers the people the owner @-s as users, with their Feishu identity, ema
   expect((await callTool(ctx2, "add_users", { people: ["小李"] })).text).toContain("只听本人");
   app.db.close();
 });
+
+it("管理成员和管理空间分别验证，分配成员不能替别人改登录身份", async () => {
+  const app = await testApp();
+  const { addMember, createUser, identityOwner } = await import("../../../src/core/users.ts");
+  await createUser(app, { id: "manager", name: "小林", role: "admin" });
+  await createUser(app, { id: "alice", name: "小王", email: "wang@example.com" });
+  await createSpace(app, { id: "proj", name: "项目 A" });
+  setLarkClient({ contact: { user: { get: async () => ({ code: 0, data: { user: { enterprise_email: "wang@example.com" } } }) } } } as never);
+  const { rememberPerson } = await import("../../../src/adapters/channels/lark/identity/lark-people.ts");
+  await rememberPerson(app, { botOpenId: "ou_wang", name: "小王" });
+  const ctx = { app, runId: null, userId: "manager", spaceId: "personal-manager", spaces: null, tools: null, actor: "user" as const };
+  const args = { people: ["ou_wang"], spaces: [{ space: "proj", role: "reader" }] };
+  expect((await callTool({ ...ctx, userId: "alice" }, "add_users", args)).deniedCapability).toBe("settings.members");
+  await addMember(app, "proj", "manager", "manager");
+  expect((await callTool({ ...ctx, writable: [] }, "add_users", args)).isError).toBe(true);
+  const result = await callTool(ctx, "add_users", args);
+  expect(result.text).toContain("已是用户");
+  expect(await identityOwner(app, "lark", "ou_wang")).toBeFalsy();
+  expect(await one(app.db, "select role from space_members where space_id='proj' and user_id='alice'")).toEqual({ role: "reader" });
+  expect(await one(app.db, "select actor from audit_events where action='space.member' and target='proj'")).toEqual({ actor: "manager" });
+  app.db.close();
+});
