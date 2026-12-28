@@ -19,6 +19,7 @@ import { itemFlow, itemStages, stageLog, roundHistory, type ItemFlow, type Stage
 import { storedReview } from "../review.ts";
 import { pendingReconcileAsk } from "../reconcile.ts";
 import { observableOwnerTurn, ownerTaskLine } from "../owner-turn.ts";
+import { dependencyCard, dependencyFor, objectActionCard } from "../stages/dependencies.ts";
 import { distinctLabels, stageCardActions, type StageCard } from "../stages/card.ts";
 import { definition, goalOf, stageName, roundComplete, usedMinutes, actualStageAI } from "./state.ts";
 import { questionCard, resultNote, blockerCard, ROUTINE } from "./questions.ts";
@@ -160,7 +161,20 @@ export async function flowStageCards(app: App, itemId: string, userId: string) {
       if (ask?.stageCard && ask.status === "pending" && ask.userId === userId) cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), ...stageCardActions(ask), askId: ask.id });
       continue;
     }
+    // The original approval can arrive before the stage agent finishes its turn. Expose it immediately
+    // without claiming the stage or resuming an agent that is still at work.
+    const live = s.state === "doing" && !s.control.reported && !s.askId && s.by && s.by === s.control.runId;
+    const link = s.control.waitFor ?? (live ? await dependencyFor(app, item, f, definition(f, s.id), s) : undefined);
+    if (link && (s.state === "blocked" || s.state === "doing")) {
+      const card = await dependencyCard(app, item, f, definition(f, s.id), s, link);
+      if (card) cards.set(s.id, card);
+      continue;
+    }
     const ask = await pendingReconcileAsk(app, f, s) ?? (s.askId ? await getAsk(app, s.askId) : undefined);
+    if (!ask && s.by?.startsWith("code-work:")) {
+      const card = await objectActionCard(app, item, definition(f, s.id), s);
+      if (card) { cards.set(s.id, card); continue; }
+    }
     // A card put to someone else is theirs to answer: the owner sees it, and acts on the stage itself.
     if (ask?.stageCard && ask.status === "pending" && ask.userId !== userId) cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), options: [], askId: null });
     else if (ask?.stageCard && ask.status === "pending") cards.set(s.id, { ...ask.stageCard, sections: distinctLabels(ask.stageCard.sections), ...stageCardActions(ask), askId: ask.id });

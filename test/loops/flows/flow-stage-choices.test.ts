@@ -4,12 +4,13 @@ import YAML from "yaml";
 import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
-import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
-import { getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { addressedAsk, answerAsk, createAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
-import { advance, flowStageCards, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
-import { changeStage, getStage, stageLog } from "../../../src/loops/flows/store.ts";
+import { advance, attachFlows, flowStageCards, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
+import { currentBlockers } from "../../../src/loops/flows/blocker-review.ts";
+import { changeStage, getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts";
 import { flowEvidenceLinks, stageCardText, stageCardUi, type StageCard } from "../../../src/loops/flows/stages/card.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 
@@ -19,7 +20,7 @@ const owner = { actor: "owner", userId: "owner" };
 afterEach(async () => {
   vi.restoreAllMocks();
   await new Promise((resolve) => setImmediate(resolve));
-  for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  for (const app of apps.splice(0)) { await app.events.emit("close"); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
 const plan = "先给出预览，得到确认后创建报警";
@@ -51,7 +52,7 @@ it("卡住时带做法：按钮就是这几个做法（推荐的在前），正�
   expect(await s()).toMatchObject({ state: "blocked", waitingOn: "你选一个做法：只改阈值 / 按推荐改并写表 / 先不改" });
   expect((await s()).control.choices?.map(c => c.label)).toEqual(["按推荐改并写表", "只改阈值", "先不改"]);
   const ask = await getAsk(app, (await s()).askId!);
-  expect(ask.options.map(o => o.label)).toEqual(["按推荐改并写表（推荐）", "只改阈值", "先不改", "我已处理，继续", "先不处理"]);
+  expect(ask.options.map(o => o.label)).toEqual(["按推荐改并写表（推荐）", "只改阈值", "先不改", "先不处理"]);
   const card = ask.stageCard!;
   // The note as the carrier wrote it, without the host's "现在" around it; the host's links under another name.
   expect(card.sections[0]).toEqual({ label: "", text: note });
@@ -122,7 +123,7 @@ it("做法只随等本人的卡住交，最多一个推荐，按钮名不重复�
   const { app, item, agent } = await setup();
   const bad = async (report: Parameters<typeof reportStage>[3]) => expect(reportStage(app, item.id, "build", report, agent)).rejects.toThrow();
   await bad({ state: "done", note: "做完了", evidence: [agent.runId], choices });
-  await bad({ state: "blocked", note: "要你定。", choices: [choices[0]] });
+  await bad({ state: "blocked", note: "要你定。", choices: [choices[0]], wait_for: agent.runId });
   await bad({ state: "blocked", note: "要你定。", choices: choices.map(c => ({ ...c, recommended: true })) });
   await bad({ state: "blocked", note: "要你定。", choices: [{ label: "先不处理" }, { label: "改" }] });
   await bad({ state: "blocked", note: "要你定。", choices: [{ label: "改" }, { label: "改" }] });
@@ -145,4 +146,136 @@ it("依据里的方案链到网页上有的方案页（#/design/<id>）", async 
   expect(links).toContain("[看方案](https://omem.example.test/#/design/dsg_a)");
   expect(links).not.toContain("#/designs/");
   expect(links).toContain("[看运行](https://omem.example.test/#/runs/run_a)");
+});
+
+it("一个具体动作也能直接交给助手，不用虚构第二种做法。需要打开的产物是卡片上的链接", async () => {
+  const { app, item, s, agent, carrier } = await setup();
+  const links = [{ label: "打开核对表", url: "https://tenant.larkoffice.com/sheets/example" }];
+  await reportStage(app, item.id, "build", { state: "blocked", note, links, choices: [{ label: "只补缺失行", detail: "保持已有行不动" }] }, agent);
+  const ask = await getAsk(app, (await s()).askId!);
+  expect(ask.options.map(o => o.label)).toEqual(["只补缺失行", "先不处理"]);
+  expect(ask.ui?.links?.[0]).toEqual({ text: links[0].label, url: links[0].url });
+  expect((await flowStageCards(app, item.id, item.userId)).get("build")?.links).toEqual(links);
+  await run(app.db, "update runs set status='done' where id=?", carrier);
+  await answerAsk(app, ask.id, { by: item.userId, choice: 0 });
+  expect((await getRun(app, (await s()).by!)).input.task).toContain("保持已有行不动");
+});
+
+it("只有产物链接时可以回查该地址，不能把点链接算作处理完成", async () => {
+  const { app, item, s, agent, carrier } = await setup();
+  const url = "https://tenant.larkoffice.com/sheets/items";
+  await reportStage(app, item.id, "build", { state: "blocked", note, waitingOn: "你补表格", links: [{ label: "补录缺项", url }] }, agent);
+  const ask = await getAsk(app, (await s()).askId!);
+  expect(ask.options.map(o => o.label)).toEqual(["重新核对结果", "先不处理"]);
+  expect(JSON.stringify(await askCard(app, ask))).toContain(url);
+  await run(app.db, "update runs set status='done' where id=?", carrier);
+  await answerAsk(app, ask.id, { by: item.userId, choice: 0 });
+  expect(await s()).toMatchObject({ state: "doing", attempt: 2 });
+  const task = (await getRun(app, (await s()).by!)).input.task;
+  expect(task).toContain(url);
+  expect(task).toContain("不要假设本人已经处理");
+});
+
+it("正式审批回到原申请，拒绝后不重做也不跳过", async () => {
+  const { app, item, s, agent, carrier } = await setup();
+  const ask = await createAsk(app, { runId: carrier, userId: item.userId, kind: "approval", question: "确认调整提醒时段？", tool: "upsert_item", args: {} });
+  await reportStage(app, item.id, "build", { state: "blocked", note, wait_for: ask.id }, agent);
+  const card = (await flowStageCards(app, item.id, item.userId)).get("build")!;
+  expect(card).toMatchObject({ linked: true, options: [], askId: null });
+  expect(card.links?.[0].url).toContain(`#/ui/${ask.id}`);
+  expect(card.sections.some(part => part.text.includes("确认调整提醒时段"))).toBe(true);
+  await run(app.db, "update runs set status='done' where id=?", carrier);
+  await answerAsk(app, ask.id, { by: item.userId, approved: false });
+  await advance(app, item.id);
+  expect(await s()).toMatchObject({ state: "blocked", attempt: 1 });
+  expect((await s()).control.waitFor).toBeUndefined();
+  expect((await getAsk(app, (await s()).askId!)).options.map(o => o.label)).toEqual(["核对中止原因", "先不处理"]);
+});
+
+it("关联直接子运行和原提问，答复后继续等执行结果。结果到达只唤醒当前阶段一次", async () => {
+  const { app, item, s, carrier, agent } = await setup();
+  const child = await createRun(app, { kind: "agent", title: "核对清单", spaceId: item.spaceId, userId: item.userId, parentId: carrier, input: { itemId: item.id } });
+  const ask = await createAsk(app, { runId: child.id, userId: item.userId, question: "选择需要核对的页签", options: [{ label: "订单" }, { label: "库存" }] });
+  await reportStage(app, item.id, "build", { state: "blocked", note, waitingOn: "你确认页签", evidence: [`run:${child.id}`] }, agent);
+  expect(await s()).toMatchObject({ askId: null, control: { waitFor: { run: child.id, carrier } } });
+  const card = (await flowStageCards(app, item.id, item.userId)).get("build")!;
+  expect(card.linked).toBe(true);
+  expect(card.askId).toBe(ask.id);
+  expect(card.options.map(o => o.label)).toEqual(["订单", "库存"]);
+  expect(await currentBlockers(app, (await itemFlow(app, item.id))!, item.userId)).toEqual([]);
+  expect((await listAsks(app, { status: "pending" })).map(x => x.id)).toEqual([ask.id]);
+  await run(app.db, "update runs set status='done' where id=?", carrier);
+  await answerAsk(app, ask.id, { by: item.userId, choice: 0 });
+  await advance(app, item.id);
+  expect(await s()).toMatchObject({ state: "doing", by: carrier, attempt: 1, askId: null, control: { waitFor: { run: child.id } } });
+  expect((await flowStageCards(app, item.id, item.userId)).get("build")?.links).toEqual([]);
+  attachFlows(app);
+  await run(app.db, "update runs set status='done' where id=?", child.id);
+  await app.emit({ type: "run", runId: child.id, status: "done" });
+  await vi.waitFor(async () => expect((await s()).attempt).toBe(2));
+  await advance(app, item.id);
+  expect(await s()).toMatchObject({ state: "doing", attempt: 2 });
+  expect((await s()).control.waitFor).toBeUndefined();
+  const task = (await getRun(app, (await s()).by!)).input.task;
+  expect(task).toContain(child.id);
+  expect(task).toContain("不重复启动");
+});
+
+it("不能拿无关的运行或提问代替卡点，过期来源、其他人的提问不把操作给事项主人", async () => {
+  const { app, item, s, carrier, agent } = await setup();
+  const child = (parentId?: string, itemId = item.id) => createRun(app, { kind: "agent", title: "检查", spaceId: item.spaceId, userId: item.userId, parentId, input: { itemId } });
+  const unrelated = await child(), other = await child(carrier, "different"), own = await child(carrier);
+  const foreign = await createAsk(app, { runId: unrelated.id, userId: item.userId, question: "无关问题", options: [{ label: "回答" }] });
+  const block = (wait_for: string) => reportStage(app, item.id, "build", { state: "blocked", note, wait_for }, agent);
+  for (const key of [unrelated.id, other.id, foreign.id, "missing"]) await expect(block(key)).rejects.toThrow("只能等本阶段");
+  const { createUser } = await import("../../../src/core/users.ts");
+  await createUser(app, { id: "member-b", name: "小林" });
+  const privateQuestion = await createAsk(app, { runId: own.id, userId: "member-b", question: "收件人私有内容", options: [{ label: "交实际答复" }] });
+  await block(own.id);
+  const card = (await flowStageCards(app, item.id, item.userId)).get("build")!;
+  expect(card).toMatchObject({ linked: true, askId: null, options: [] });
+  expect(JSON.stringify(card)).not.toContain(privateQuestion.id);
+  expect(JSON.stringify(card)).not.toContain("收件人私有内容");
+  await expect(addressedAsk(app, privateQuestion.id, item.userId)).rejects.toThrow("没有这个提问");
+  expect((await getAsk(app, privateQuestion.id)).status).toBe("pending");
+  expect((await s()).state).toBe("blocked");
+  expect((await flowStageCards(app, item.id, "member-b")).size).toBe(0);
+});
+
+it("原阶段自己的问题答完后交回原答复，既不提示任务已经结束，也不把答案写到事项里", async () => {
+  const { app, item, s, carrier, agent } = await setup();
+  const original = await createAsk(app, { runId: carrier, userId: item.userId, question: "看哪个页签？", options: [{ label: "库存历史" }] });
+  await reportStage(app, item.id, "build", { state: "blocked", note: "等你指定页签", wait_for: original.id }, agent);
+  await run(app.db, "update runs set status='done' where id=?", carrier);
+  attachFlows(app);
+  await answerAsk(app, original.id, { by: item.userId, choice: 0 });
+  await vi.waitFor(async () => expect((await s()).attempt).toBe(2));
+  const answer = await getAsk(app, original.id);
+  expect(answer.consumed).toBe(true);
+  expect(answer.result ?? "").not.toContain("提问的任务已经结束");
+  expect((await getRun(app, (await s()).by!)).input.task).toContain("库存历史");
+  expect(JSON.stringify(await stageLog(app, item.id))).not.toContain("库存历史");
+});
+
+it("阶段发起工作后没交报告就结束，也能跟上唯一的原申请，不另问或另开一轮", async () => {
+  const { app, item, s, carrier } = await setup();
+  const job = await createRun(app, { kind: "agent", title: "核对清单", parentId: carrier, userId: item.userId, spaceId: item.spaceId });
+  const request = await createAsk(app, { runId: job.id, userId: item.userId, question: "要看哪个仓库？", options: [{ label: "示例仓库" }] });
+  await run(app.db, "update runs set status='done' where id=?", carrier);
+  await advance(app, item.id);
+  expect(await s()).toMatchObject({ state: "blocked", attempt: 1, control: { waitFor: { run: job.id } } });
+  expect((await flowStageCards(app, item.id, item.userId)).get("build")?.askId).toBe(request.id);
+  expect(await listAsks(app, { status: "pending" })).toHaveLength(1);
+});
+
+it("等待子运行时不按文字猜动作，子运行失败保留失败证据，不能算做完", async () => {
+  const { app, item, s, carrier, agent } = await setup();
+  const child = await createRun(app, { kind: "agent", title: "核对清单", spaceId: item.spaceId, userId: item.userId, parentId: carrier });
+  await reportStage(app, item.id, "build", { state: "blocked", note: "运行未结束", wait_for: child.id }, agent);
+  await run(app.db, "update runs set status='failed' where id in (?,?)", carrier, child.id);
+  await advance(app, item.id);
+  expect((await s()).state).toBe("blocked");
+  expect((await s()).evidence).toContain(child.id);
+  const a = await getAsk(app, (await s()).askId!);
+  expect(a.options.map(o => o.label)).toEqual(["核对中止原因", "先不处理"]);
 });

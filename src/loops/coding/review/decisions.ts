@@ -4,6 +4,7 @@ import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import type { App } from "../../../core/app.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { one } from "../../../core/db.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { cancelHostAsks, createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { type CodeChain, reportConversation, setChainAwaitingUser } from "../tasks/code-chain.ts";
@@ -49,10 +50,7 @@ export async function askRetry(app: App, run: Run, chain: CodeChain | null, fail
   const labels = partial
     ? [...(peer ? [retry] : [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL]), must.length ? WAIVE : RETRY_NO]
     : must.length ? [retry] : [retry, RETRY_NO];
-  return createAsk(app, {
-    ...await reviewAddress(app, run),
-    conversationId: chain ? await reportConversation(app, chain) : null,
-    question: [
+  const question = [
       peer ? `「${truncate(run.title, 40)}」的外部评审还有缺项。` : `「${truncate(run.title, 40)}」的评审${all ? "没有完成" : `有 ${failed.length} 项没有完成，其余已出结论`}，自动重试一次后仍然失败。要重试吗？`,
       await reviewCardLinks(app, run),
       ...(must.length ? [`你点名的${must.map(f => f.check).join("、")}还没查完。${all ? "还没有评审结论，需先重试。" : "先补审，或明确放行后按已有结果汇总。放行不会取消已有问题，也不会确认推送。"}`] : []),
@@ -60,9 +58,14 @@ export async function askRetry(app: App, run: Run, chain: CodeChain | null, fail
       peer ? "请先恢复缺少的评审档案，再让原设备用 review_task 查看待补交的项目。" : partial
         ? "只重试没完成的项时，已出结论的项沿用这一轮的结果；也可以整轮重新评审。直接回一句补充要求的话，只重试没完成的项。"
         : "重试会重新跑这一轮的全部评审项。",
-    ].join("\n\n"),
-    options: labels.map((label) => ({ label })), allowText: !peer,
-    context: { handler: "review-retry", codeRunId: run.id, ...(partial ? { failed: failed.map((f) => f.name), labels } : {}), ...(must.length ? { required: o.required } : {}) },
+    ].join("\n\n");
+  const [flowCard] = extensions("flowQuestionCard");
+  const card = await flowCard?.(app, run, await runUser(app, run.id), "评审未完成", question);
+  return createAsk(app, {
+    ...await reviewAddress(app, run),
+    conversationId: chain ? await reportConversation(app, chain) : null,
+    question, options: labels.map((label) => ({ label })), allowText: !peer,
+    context: { handler: "review-retry", ...(card && { stageCard: { ...card, textAction: "补充要求并重试" } }), codeRunId: run.id, ...(partial ? { failed: failed.map((f) => f.name), labels } : {}), ...(must.length ? { required: o.required } : {}) },
   });
 }
 

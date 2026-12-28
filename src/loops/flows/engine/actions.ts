@@ -61,7 +61,7 @@ export async function answerBlockerNow(app: App, f: ItemFlow, d: FlowStage, s: S
     await resetStreak(app, f.itemId);
     if (canResume) {
       // What it waited for is the pick just made: not repeated to the carrier as still awaited.
-      await resumeBlockedNow(app, f, d, { ...s, waitingOn: "owner" }, decision, s.evidence, by);
+      await resumeBlockedNow(app, f, d, { ...s, waitingOn: "owner" }, decision, s.evidence, by, { links: ask.stageCard?.links });
       await advanceNow(app, f.itemId, "本人选了做法");
     } else await actionNow(app, f.itemId, s.id, "reopen", decision, by);
     return;
@@ -72,10 +72,12 @@ export async function answerBlockerNow(app: App, f: ItemFlow, d: FlowStage, s: S
     await actionNow(app, f.itemId, s.id, "reopen", text || "本人已处理卡点，交回去接着做", by);
     return;
   }
-  if (canResume && (ask.choice === null || choice === stageCardLabels.resume || choice === stageCardLabels.handled)) {
-    const action = text || (choice === stageCardLabels.handled ? `本人已处理卡点，先核对再继续。${instruction}` : instruction);
+  if (canResume && (ask.choice === null || choice === stageCardLabels.resume || choice === stageCardLabels.verify || choice === stageCardLabels.handled)) {
+    const action = choice === stageCardLabels.verify
+      ? [`先核对原产物和变更记录。不要假设本人已经处理，也不要重复提交。${instruction}`, text].filter(Boolean).join("\n")
+      : text || (choice === stageCardLabels.handled ? `本人已处理卡点，先核对再继续。${instruction}` : instruction);
     await resetStreak(app, f.itemId);
-    await resumeBlockedNow(app, f, d, s, action, s.evidence, by);
+    await resumeBlockedNow(app, f, d, s, action, s.evidence, by, { links: ask.stageCard?.links });
     await advanceNow(app, f.itemId, "本人处理卡点");
   } else if (ask.choice === null && text) {
     await actionNow(app, f.itemId, s.id, "reopen", text, by);

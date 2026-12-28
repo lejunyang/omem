@@ -16,15 +16,37 @@ import { addLocalMaterials } from "../../../src/context/items/work/materials.ts"
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { createDesign, decideDesign, setDesignStatus } from "../../../src/loops/designs/store.ts";
 import { listFlows, readFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";
-import { advance, flowView, ownerAction, proposeFlow, reopenStage, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
+import { advance, flowStageCards, flowView, ownerAction, proposeFlow, reopenStage, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
 import { artifactInbox, collectInbox } from "../../../src/kernel/agent/run/artifacts.ts";
+import { askRetry } from "../../../src/loops/coding/review/decisions.ts";
 import { recordTests } from "../../../src/context/items/work/req-tests.ts";
 import { findObject } from "../../../src/loops/flows/objects.ts";
 import { addTask, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { addCodeNote, markNotesDelivered } from "../../../src/loops/coding/code-steer.ts";
 
 describe("对象与工具", () => {
+  it("发起阶段已经完成时，跟着交办的阶段直接展示原来的补审选项，重试不重开阶段或仓库检查", async () => {
+    const { app, item, s } = await setup([stage("review", { by: { object: "code-work" } }), stage("comment", { by: "wait" })]);
+    const code = await createRun(app, { userId: item.userId, kind: "code", spaceId: item.spaceId, title: "项目甲检查", input: { itemId: item.id, repos: [item.spaceId] } });
+    await addLocalMaterials(app, item.id, [{ kind: "run", ref: code.id }], item.userId);
+    await advance(app, item.id);
+    expect((await s("review")).by).toBe(`code-work:${code.id}`);
+    const ask = await askRetry(app, code, null, [{ name: "reviewer", check: "功能", error: "后端暂不可用" }], { all: true, partial: false });
+    await setRunOutput(app, code.id, { reviewAskId: ask.id, reviewRetryAskId: ask.id, reviewStage: "checks" });
+    await run(app.db, "update runs set status='failed' where id=?", code.id);
+    const card = (await flowStageCards(app, item.id, item.userId)).get("review");
+    expect(card).toMatchObject({ askId: ask.id, linked: true });
+    expect(card?.options.map(x => x.label)).toEqual(["重试评审", "不用了"]);
+    expect(card?.textAction).toBe("补充要求并重试");
+    expect((await flowStageCards(app, item.id, "someone-else")).size).toBe(0);
+    await answerAsk(app, ask.id, { choice: 0, by: item.userId });
+    await advance(app, item.id);
+    expect(await s("review")).toMatchObject({ state: "doing", by: `code-work:${code.id}` });
+    expect((await s("comment")).state).toBe("pending");
+    expect((await flowStageCards(app, item.id, item.userId)).get("review")).toBeUndefined();
+    expect(await all(app.db, "select kind from runs where parent_id=?", code.id)).toEqual([{ kind: "review" }]);
+  });
   it("运行交 done 不越过对象状态规则；对象完成需要本人确认时另问本人", async () => {
     const { app, item, s } = await setup([stage("a", { done: { object: "code-work", status: "done" } }), stage("b", { by: { object: "code-work" }, done: "confirm" })]);
     const carrier = (await s("a")).by!;

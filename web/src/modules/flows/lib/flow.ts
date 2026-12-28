@@ -40,7 +40,7 @@ export type FlowStage = {
   upstream?: { askId: string; stage: string; name: string; reason: string } | null;
   /** The card asking the owner about this stage, answered by a button or in words. */
   askId?: string;
-  card?: { title: string; itemTitle: string; flowUrl: string; discussUrl: string; sections: { label: string; text: string }[]; options: { choice: number; label: string }[]; textAction?: string; askId: string | null };
+  card?: { linked?: boolean; choices?: { label: string }[]; links?: { label: string; url: string }[]; title: string; itemTitle: string; flowUrl: string; discussUrl: string; sections: { label: string; text: string }[]; options: { choice: number; label: string }[]; textAction?: string; askId: string | null };
   /** What the stage's carrier last wrote in full, when its line is now something else ("本人确认"). */
   result?: string;
   /**
@@ -247,6 +247,7 @@ export function stageActions(s: FlowStage, me?: string | null): FlowAction[] {
   }
   // Stopped by a plugin's check: 仍然通过 / 等处理 are the card's (FlowStagePlugin) while it waits for an answer;
   // after 等处理, finishing again checks again.
+  if (s.card?.linked || s.state === "blocked" && s.card?.askId && (s.card.choices?.length || s.card.links?.length)) return [];
   if (s.state === "blocked" && s.gateReview) return [...(s.gateReview.ask?.status === "pending" ? [] : [{ action: "done" as const, label: "处理好了，重新检查", reason: true }]), { action: "reopen", label: "重开", reason: true }];
   if (s.state === "blocked") return [{ action: "done", label: "我来处理了，继续", reason: true }, { action: "reopen", label: "重开", reason: true }];
   if (s.question === "skip" && ownerTurn(s)) return [{ action: "skip", label: "跳过这一段", reason: true }];
@@ -279,6 +280,7 @@ export function nextWords(s: FlowStage, who?: string | null, me?: string | null)
     return `等 ${who}：${task}。`;
   }
   if (s.state === "blocked" && s.gateReview) return `${s.instruction ? task + "。" : ""}核对下面的原因和证据：这一次仍然通过，或者等处理好以后重新检查。`;
+  if (s.state === "blocked" && (s.card?.linked || s.card?.choices?.length || s.card?.links?.length)) return s.card.title;
   if (s.state === "blocked") return `卡住：${s.waitingOn === "owner" ? "等你处理" : s.waitingOn ? `等 ${s.waitingOn} 回复` : "等待处理"}。${task}。处理好后继续，或重开这一段。`;
   if (s.question === "skip") return `等你补充跳过的原因：${task}。`;
   if (s.question === "refuse") return `等你补充哪里还不行：${task}。写明原因后重开这一段。`;

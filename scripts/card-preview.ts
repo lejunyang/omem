@@ -43,6 +43,7 @@ import { ownerNotice, submitSupervisorReport } from "../src/loops/supervise/supe
 import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
 import { longTaskCard } from "../src/loops/supervise/long-task-card.ts";
 import { run } from "../src/core/db.ts";
+import { seedFlowDecision } from "./doc-screens-flow.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import type { Design } from "../src/loops/designs/store.ts";
 
@@ -55,7 +56,7 @@ const files = args.filter((a) => a.startsWith("--json=")).map((a) => a.slice(7))
 /** `--site`: redraw the docs site's card pictures (site/features/lark-bot.md) instead. */
 const site = args.includes("--site");
 const SCREENS = resolve("site/public/screens");
-const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item", "chart-marks": "lark-card-charts" };
+const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "stage-install": "lark-card-stage-install", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item", "chart-marks": "lark-card-charts" };
 
 let render: (dsl: Card) => string;
 let css: string;
@@ -82,7 +83,7 @@ async function samples(): Promise<Record<string, Card>> {
       userId: "owner",
       runId: null,
       question: "**「实现与自测」卡住了**\n\n事项：退款改造：部分退款支持按商品行退",
-      options: [{ label: "让助手接着做" }, { label: "我已处理，继续" }, { label: "先不处理" }],
+      options: [{ label: "先验证模拟数据" }, { label: "重新核对权限" }, { label: "先不处理" }],
       allowText: true,
       // No handler: there is no item behind the sample, and answering it must not drive a flow.
       context: {
@@ -102,6 +103,7 @@ async function samples(): Promise<Record<string, Card>> {
       },
     });
     cards["stage-blocked"] = await askCard(app, stage);
+    if (!only || only.includes("stage-install")) cards["stage-install"] = await askCard(app, (await seedFlowDecision(app, "personal")).ask);
     // Pair 改稿: the second version of an answer, before and after a choice.
     const revised = "**钱都退到客户账上了，只是单子的状态没更新，可以先这样回客户。**\n\n- 今天有 6 笔，都是昨晚渠道超时以后重试成功的。\n- 要先手工改这 6 笔的状态，再让失败的记录可以重试。";
     cards["pair-rewrite"] = cardFor(revised, "id r_demo · Codex · gpt · 默认强度", rewriteButtons());

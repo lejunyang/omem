@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../../core/git.ts";
 import { HttpError, json, sha256 } from "../../../core/util.ts";
-import { commandOf, numericVersion, programOf, reportSchema, sdkNames, standardManager, uniqueTools,
+import { commandOf, numericVersion, programOf, reportSchema, sdkNames, setupSchema, standardManager, uniqueTools,
   type Need, type Report, type SdkName, type Setup } from "./recipe.ts";
 
 const guides = /^(?:(?:AGENTS|CLAUDE|CONTRIBUTING|README|DEVELOPMENT|INSTALL)(?:[.-][\w-]+)*\.md|\.github\/workflows\/[^/]+\.ya?ml|\.gitlab-ci\.yml|docs\/(?:development|install|setup|getting-started)\.md)$/i;
@@ -23,7 +23,12 @@ export type Plan = { key: string; tools: Need[]; command: string | null; origin:
 export function installer(command: string) {
   if (command.length > 4096) return;
   const match = /^((?:[a-zA-Z_][a-zA-Z0-9_]*=(?:"(?:\\.|[^"\\])*"|'[^']*'|[-+\w./:@]+)[ \t]+)*)([a-z][a-z0-9_-]{0,47})[ \t]+(?:i|install|ci|bootstrap|sync)(?:[ \t]+[-+\w./:@=]+)*$/.exec(command.trim());
-  if (match) return { name: match[2], offset: match[1].length, path: /(?:^|\s)PATH=/.test(match[1]) };
+  if (!match) return;
+  // Never put environment assignments, positional arguments or free-form option values on a card.
+  const [manager, action, ...flags] = command.trim().slice(match[1].length).split(/[ \t]+/);
+  const known = setupSchema.safeParse({ manager, action, flags });
+  const display = known.success ? commandOf(known.data) : `${manager} ${action} …`;
+  return { name: manager, offset: match[1].length, path: /(?:^|\s)PATH=/.test(match[1]), display };
 }
 
 function declarations(files: Map<string, string>) {

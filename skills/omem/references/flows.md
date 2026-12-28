@@ -93,7 +93,7 @@
 | `flow_start`（内联清单） | `item, stages, name?`，不同时传 `flow`。没有适用模板而本人交代多步工作时直接开始，一条消息说清清单。阶段沿用 `id / name / needs / by / done / gate` 等字段，另加 `effect: read / local / external`（只读 / 本地可回退 / 写外部或发消息）。前两种默认自动，外部动作或不确定的动作先问，单纯等待可自动。清单不进模板；研究专用阶段和插件运行器用已启用模板。 |
 | `flow_start`（不传 `flow`） | `item`；本人说“再来一轮”时开始下一轮。定义须有 `repeat`，上一轮所有阶段完成或跳过后才可调用。只重做 `repeat.from` 及之后的阶段，之前的保留。 |
 | `propose_request` | `title`、`detail`（做什么）、`done`（怎么算做完），可带 `owner`、`due`（YYYY-MM-DD）、`tier`、`space`、`another`。受理和你说话的人提的一件需求：宿主查重、定级、发受理卡，点头以后才建事项、开始流程、用他自己的登录建外部单子。先把话整理清楚，说不清的用 `ask_user` 问，最多三个问题；返回说拿不准级别时问他一次，带 `tier` 再调。同一段话里有几件需求，第二件起带 `another: true`。调完就结束，不要自己再建事项或单子。群里没 @ 你的话、规则和巡检里看到的不受理。 |
-| `stage_report` | `item`、`stage`、`state: done / blocked / skip`、`note`；可带 `evidence`、`evidence_text`、`links`、`waiting_on`、`unsure`、`choices`。`choices` 只随 `blocked`：要本人选的 2 到 4 个做法（`[{label, detail?, recommended?}]`，`label` 不超过 16 字，最多一个 `recommended`），卡片上的按钮换成这几个做法（推荐的在前、标“（推荐）”），再加“我已处理，继续”和“先不处理”；本人点了哪个，这一段带着“本人选了「…」”重新开始，阶段记录里记成本人的回答。直接交文本证据用 `evidence_text`，宿主保存为运行产物，并在阶段附该运行的引用和产物链接。`links` 是交给本人打开的产物（`[{label, url}]`，http(s)，最多 10 个），显示在事项页这一段和给本人的卡片上；再交一次带 `links` 的结果会替换它，不带就保留上次的。做完须有依据，卡住写等谁或等什么，跳过写理由。结果说不清、要不要继续定不下来时用 `blocked` 加 `unsure: true`；宿主按阶段的升档上限带反馈重做，用完仍卡住。缺权限、缺材料等确定的阻碍不标拿不准。运行交过的截图（`$OMEM_ARTIFACTS` 或 `attach_artifact`）在报做完或卡住时附在给本人的卡片上（最多 4 张），事项页这一段下面列出全部截图。 |
+| `stage_report` | `item`、`stage`、`state: done / blocked / skip`、`note`；可带 `evidence`、`evidence_text`、`links`、`waiting_on`、`unsure`、`wait_for`、`choices`。`blocked` 等本阶段的运行或原提问时用 `wait_for`，需要定下一步时用 `choices`。可给 1 到 4 个做法（`[{label, detail?, recommended?}]`，`label` 不超过 16 字，最多一个 `recommended`），卡片上的按钮换成这几个做法（推荐的在前、标“（推荐）”），另有“先不处理”；本人点了哪个，这一段带着“本人选了「…」”重新开始，阶段记录里记成本人的回答。直接交文本证据用 `evidence_text`，宿主保存为运行产物，并在阶段附该运行的引用和产物链接。`links` 是交给本人打开的产物（`[{label, url}]`，http(s)，最多 10 个），显示在事项页这一段和给本人的卡片上；再交一次带 `links` 的结果会替换它，不带就保留上次的。做完须有依据，卡住写等谁或等什么，跳过写理由。结果说不清、要不要继续定不下来时用 `blocked` 加 `unsure: true`；宿主按阶段的升档上限带反馈重做，用完仍卡住。缺权限、缺材料等确定的阻碍不标拿不准。运行交过的截图（`$OMEM_ARTIFACTS` 或 `attach_artifact`）在报做完或卡住时附在给本人的卡片上（最多 4 张），事项页这一段下面列出全部截图。 |
 | `report_tests`、`attach_artifact` | 只在承担一个阶段的运行里有。验证或验收的阶段用它们逐条交结果：`report_tests` 的每条写需求点（`req`）、`status`、`mode`（在哪测、怎么测）、`note`（做了什么、看到什么）和这一条的截图、录屏（先放进 `$OMEM_ARTIFACTS`）。事项页按条显示，本人照着看完再确认这一段。 一个运行同时做几件事项的这一段时（流程写了 `together: push`，任务开头会说），`report_tests` 带 `item` 指明这批结果是哪件的，每件各交一次 `stage_report`。 |
 | `stage_reopen` | `item`、`stage`、`reason`，可带 `refs`。该段重新开始，下游已完成的变成待复核，已跳过的保持跳过；正在做的照做，宿主问本人要不要停下（停下就取消并待复核，交办只停不删）。 |
 | `read_flow_reviews` | `flow?`、`item?`、`limit?`（默认 10，最多 20）。读已经结束的流程的回顾，新的在前：怎么结束的（`how`：completed / stopped / closed）、用了多久、轮次、返工合计、等本人最久的一段，每段的 `doingMinutes / gatedMinutes / blockedMinutes / ownerMinutes`、卡住的原因、`starts / reopened / refused / staled / escalated / reworks`、跳过及原因、关卡的问与答（`gate.direct`：问过且每次都直接同意）、现在的连续同意次数和是否已授权。只读自己在可读空间里的事项。规则“为成员做”时不返回个人回顾。数字是宿主按阶段日志算的，口径见 `docs/v2/loops/flows.md` 文末。 |
@@ -134,7 +134,8 @@
 - 结束时一定调用一次 `stage_report`：
   - 做完了：`state="done"`，`evidence` 填别人能复核的东西（材料的引用、运行、交办、页面），`note` 写结论，不写过程。复现、定位这类本人要据此拍板的，`note` 分几段短的写：看到了什么（期望和实际）、怎么复现（环境、账号类型、几步）、原因在哪（文件或接口）、要改什么。
   - 做不下去：`state="blocked"`，`waiting_on` 写等谁或等什么，`note` 写清卡在哪、试过什么。不要当成完成，也不要绕过去。
-  - 要本人在几个做法里选一个才能往下走：报 `blocked` 时带 `choices`（2 到 4 个，`label` 是按钮上 16 字以内的短词，`detail` 一行说具体做什么，推荐的那个标 `recommended`）。卡片上的按钮就是这几个做法，本人点了哪个，这一段带着他的选择重新开始。做法只放在 `choices` 里，`note` 写现状和为什么要选（可以用 **现在**、**问题**、**依据**），不再写 **做法** 列一遍，`waiting_on` 也不用列选项。
+  - 只要发起交办、后面已有阶段跟进时，发起成功就交 `done`，附上运行依据。要等结果才能完成本段时，交 `blocked`，`wait_for` 填本段直接发起的运行 id 或相应的待答提问 id，`evidence` 附原运行。只等当前这一轮。不要把安装、重试等已有申请抄成新选项，或重复启动交办。
+  - 要本人决定下一步时带 `choices`（1 到 4 个，`label` 是按钮上 16 字以内的短词，`detail` 一行说具体做什么，推荐的那个标 `recommended`）。卡片上的按钮就是这几个做法，本人点了哪个，这一段带着他的选择重新开始。做法只放在 `choices` 里，`note` 写现状和为什么要选（可以用 **现在**、**问题**、**依据**），不再写 **做法** 列一遍，`waiting_on` 也不用列选项。
   - 这一段其实不需要：`state="skip"`，`note` 写理由。
   - 交给本人看、改或确认的东西（填好的表格、文档、预览页）：地址放进 `links`（`label` 一句话说是什么，`url` 写 http(s) 地址），卡片和事项页上直接能点开；等本人确认它而卡住时必须带上，不要只写进材料里。
 - 在页面或程序里看到的（复现的现象、操作后的结果）留截图：放进 `$OMEM_ARTIFACTS`，或用 `attach_artifact` 交并写 `caption`（哪个页面、什么状态、说明了什么），文件名写清画面。不要只留在 `/tmp` 或只在 `note` 里写文件名：交了的截图会和 `note` 一起出现在给本人的卡片和事项页上。截图避开输入密码、验证码的那一步。
@@ -177,7 +178,7 @@
 
 - 等接口恢复或别人交结果：`steps: [{ kind: "external", stage, action, retry_at, evidence? }]`；`retry_at` 是带时区的 ISO 8601 时间，`action` 写恢复后怎么核对、怎么只补缺失步骤。承担运行也可用 `stage_report(state="blocked", waiting_on, note, retry_at)`；写已做的部分和最后的错误。系统按至少 15、30、60 分钟重试，三次仍失败才问本人；不借此等本人的权限或决定。
 - 承担者有权限能自己做：`steps: [{ kind: "assistant", stage, action, evidence? }]`，把写文档、补字段、回填结果的具体指示交回原阶段，不发提问。
-- 确实要本人做或拍板：`steps: [{ kind: "owner", stage, action, why_owner, evidence?, person?, draft?, chat? }]`。`why_owner` 解释为什么原助手做不了；联系别人时才加群和草稿。本人可从网页或飞书回复文字让阶段按指示继续。下文旧示例的 `steps` 参数以这三种为准。
+- 确实要本人做或拍板：`steps: [{ kind: "owner", stage, action, why_owner, evidence?, choices?, links?, person?, draft?, chat? }]`。`why_owner` 解释为什么原助手做不了。助手阶段需要本人选做法或打开产物时可带 `choices` 和 `links`，写法同 `stage_report`，不改已有选项。联系别人时才加群和草稿，不与做法、链接合用。本人可从网页或飞书回复文字让阶段按指示继续。下文旧示例的 `steps` 参数以这三种为准。
 
 有新交付时，助手可能提前核对进展，仍受六小时节流和每日限额约束。已有可复核的依据表明卡住或等开始的助手阶段已完成或不需要补做，用 `stage_report(state="done" 或 "skip", already_resolved=true, note, evidence)` 补记，写出谁做了什么，原卡撤回；不代答已发出的结果确认，不绕过预算、插件检查或本人要拍板的决定。卡住的助手运行所需材料后来给齐时，用 `stage_reopen` 带新依据（`refs`）重做。编码返工如果已交给正在跑的一轮，就跟着那一轮，不要求再起新轮，不报卡住；下文所说的「新交办或续轮」也包括这种情况。
 

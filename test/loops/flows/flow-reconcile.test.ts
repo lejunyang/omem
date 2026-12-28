@@ -349,6 +349,33 @@ it.each([[true, "none"], [false, "none"], [true, "auto"]] as const)("关联群�
   }
 });
 
+it("进展核对补到具体动作时，旧卡上的按钮不能按新选项执行", async () => {
+  const { app, item, s, clock } = await setup([wait("verify", { by: { run: {} }, effect: "local", note: "核对表格的缺项", done: "confirm" })]);
+  const carrier = (await s()).by!;
+  await reportStage(app, item.id, "verify", { state: "blocked", note: "发现两行缺字段。", waitingOn: "owner" }, { actor: "assistant", runId: carrier });
+  await run(app.db, "update runs set status='done' where id=?", carrier);
+  const original = (await listAsks(app))[0];
+  const reconcile = (await queueReconcile(app, item.id, clock(7)))!;
+  const links = [{ label: "查看缺项表", url: "https://tenant.larkoffice.com/sheets/example" }];
+  const choices = [{ label: "只补缺项", detail: "保持原有字段不变" }, { label: "按新版填表", recommended: true }];
+  await execute(app, reconcile, async ctx => {
+    const suggest = (data: unknown) => call(ctx, "submit_flow_reconcile", { item: item.id, summary: "确认填写范围", steps: [data] });
+    const step = { kind: "owner", stage: "verify", why_owner: "填表范围需要确认", action: "选择要更新的字段", choices, links };
+    expect((await suggest({ ...step, choices: [{ label: "把草稿发到群里" }] })).isError).toBe(true);
+    expect((await suggest({ ...step, links: [{ label: "错误地址", url: "file:///example" }] })).isError).toBe(true);
+    expect((await suggest(step)).isError).not.toBe(true);
+  });
+  await expect(answerAsk(app, original.id, { by: item.userId, choice: 0 })).rejects.toThrow("失效");
+  const card = (await flowStageCards(app, item.id, item.userId)).get("verify")!;
+  expect(card.options.map(o => o.label)).toEqual(["按新版填表（推荐）", "只补缺项", "先不处理"]);
+  expect(card.links).toEqual(links);
+  await answerAsk(app, card.askId!, { by: item.userId, choice: 1 });
+  expect(await s()).toMatchObject({ state: "doing", attempt: 2 });
+  const task = (await getRun(app, (await s()).by!)).input.task;
+  expect(task).toContain("保持原有字段不变");
+  expect(task).toContain(links[0].url);
+});
+
 it.each(["文字", "接着做", "在原阶段卡接着做"])("核对进展后仅在需要本人时发统一卡；%s能把卡点交回助手", async operation => {
   const { app, item, s, clock } = await setup([wait("verify", { by: { run: {} }, effect: "local", note: "补写技术文档并核对字段", done: "confirm" })]);
   app.config.webUrl = "https://omem.example.test";

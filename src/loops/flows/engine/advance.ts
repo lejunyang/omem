@@ -9,7 +9,7 @@ import { one, run, dbBegun, dbTurn, dbStart } from "../../../core/db.ts";
 import { decide, decisionReady, describeDecision } from "../../../kernel/asks/decision.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError, now, webBase } from "../../../core/util.ts";
-import { createAsk, getAsk, reviseAsk } from "../../../kernel/asks/asks.ts";
+import { createAsk, describeAnswer, getAsk, reviseAsk } from "../../../kernel/asks/asks.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { getItem, isClosed } from "../../../context/items/store.ts";
 import { creates, hasRunner, parseFlowForSave, describeStage, describeFlow } from "../definitions.ts";
@@ -21,13 +21,14 @@ import { asksBeforeStart, byPerson, displayName, gatePerson, humanStage, personL
 import { atomic, changeStage, markProgress, getStage, itemFlow, itemStages, ownerWait, type FlowActor, type ItemFlow, type StageRow, type StageChoice, type StageControl, type StageLink } from "../store.ts";
 import { saveReview, type FlowEnd } from "../review.ts";
 import { inlineTemplate } from "../inline.ts";
-import { assertReconcileStage, hasFocusedOwnerWords, withdrawReconcileAsks } from "../reconcile.ts";
+import { assertReconcileStage, hasFocusedOwnerWords, pendingReconcileAsk, withdrawReconcileAsks } from "../reconcile.ts";
 import { observableOwnerTurn, ownerTurnNote, pendingPushConfirmation } from "../owner-turn.ts";
 import { prematureStart, unmetNeed } from "../prerequisites.ts";
 import { queueDeliveryFallback } from "../blocker-review.ts";
-import { appendCardEvidence, flowEvidenceLinks, stageCardLabels } from "../stages/card.ts";
+import { appendCardEvidence, flowEvidenceLinks, stageChoices } from "../stages/card.ts";
 import { host, serial, running, definition, resetStreak, withdraw, ownerSignal, withdrawStartGate, codeHandoffNote, dropUpstream, stageName, settleUpstream, stageRunActive, roundComplete, roundGate, objectDone, goalOf, stageObject, behindObject, usedMinutes, finishUsage, validEvidence } from "./state.ts";
 import { evidenceHeading, evidenceSeparator, questionCard, resultNote, askNote, question, reviseCompletionAsk, askBlocker, gate, whenMaterial } from "./questions.ts";
+import { dependencyFor, dependencyState } from "../stages/dependencies.ts";
 import { scheduleStageRetry, resumeBlockedNow, escalateStage } from "./retry.ts";
 import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } from "./execution.ts";
 import { flowView } from "./view.ts";
@@ -120,9 +121,43 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
           changed = true; continue;
         }
       }
+      if ((s.state === "blocked" || s.state === "doing" && s.control.waitFor) && !s.control.gateReview && !s.control.upstream && !s.control.budgetExceeded) {
+        // Also recognise an older, generic blocker card when the stage cited the live run. Never take over a choice.
+        const existing = s.control.waitFor;
+        const link = existing ?? (s.control.reported && s.control.runId && s.evidence.length && !s.control.question &&
+          !s.control.choices?.length && !s.control.externalRetry && !await pendingReconcileAsk(app, f, s)
+          ? await dependencyFor(app, item, f, d, s) : undefined);
+        if (link) {
+          const view = await dependencyState(app, item, f, s, link);
+          if (!view || view.stopped) {
+            await withdraw(app, s);
+            const note = view ? "原运行已停止或申请没有获准。先查看原因，再决定下一步。" : "原运行或权限已变化，请核对本轮工作。";
+            const choices = view ? [{ label: "核对中止原因", detail: "只核对原运行的结果和未完成的部分，不重复申请。" }] : undefined;
+            await changeStage(app, itemId, s.id, "blocked", { askId: null, waitingOn: "owner", control: { ...s.control, waitFor: undefined, choices } }, host, note);
+            changed = true;
+          } else if (view.done && !await stageRunActive(app, s) && !await missing()) {
+            const refs = [...new Set([...s.evidence, link.run])];
+            const note = link.question ? "原提问已有答复，正在核对执行结果。" : "原运行已结束，正在核对结果。";
+            const instruction = view.question
+              ? [!view.question.askedBy && describeAnswer(view.question), "核对答复和执行结果，只做未完成的部分，不再提同一问题。"].filter(Boolean).join("\n")
+              : `先用 read_run 核对运行 ${link.run} 的结果和依据，不重复启动已交给它的工作。只补未完成的部分，按阶段要求交结果。`;
+            await resumeBlockedNow(app, f, d, s, note, refs, host, { instruction });
+            changed = true;
+          } else {
+            const state = view.pending.length || view.blocker?.link ? "blocked" : "doing";
+            if (!existing || s.state !== state || s.waitingOn !== view.waiting || s.askId) {
+              await withdraw(app, s);
+              const note = state === "doing" ? "原运行正在处理，返回结果后继续核对。" : s.state === "doing" ? view.blocker?.message ?? "原运行有新的提问。" : s.note;
+              await changeStage(app, itemId, s.id, state, { askId: null, waitingOn: view.waiting, control: { ...s.control, waitFor: link } }, host, note);
+              changed = true;
+            }
+          }
+          continue;
+        }
+      }
       if (s.state === "blocked" && s.control.externalRetry && s.control.waitUntil) {
         if (s.control.waitUntil > at.toISOString() || await missing() || await stageRunActive(app, s)) continue;
-        await resumeBlockedNow(app, f, d, s, s.control.externalRetry.instruction, s.evidence, host, { ...s.control.externalRetry, attempts: s.control.externalRetry.attempts + 1 });
+        await resumeBlockedNow(app, f, d, s, s.control.externalRetry.instruction, s.evidence, host, { retry: { ...s.control.externalRetry, attempts: s.control.externalRetry.attempts + 1 } });
         s = await getStage(app, itemId, d.id);
         changed = true;
       }
@@ -304,6 +339,15 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
             await changeStage(app, itemId, d.id, "doing", { by: started.ref, control: { ...await finishUsage(app, s, at), feedback: undefined } }, { ...host, runId: r.id }, `跟随编码交办：${started.title}`, [started.ref]);
             changed = true; continue;
           }
+          // An agent may end immediately after starting work. Never start another attempt over a real pending decision.
+          const pending = r.status !== "cancelled" && !s.askId && await dependencyFor(app, item, f, d, s);
+          if (pending) {
+            await changeStage(app, itemId, d.id, "blocked", {
+              waitingOn: "原运行的结果", evidence: [...new Set([...s.evidence, pending.run])],
+              control: { ...await finishUsage(app, s, at), reported: true, waitFor: pending },
+            }, host, "已关联本阶段发起的工作，等待原运行的结果。");
+            changed = true; continue;
+          }
           const said = typeof r.output.text === "string" ? r.output.text.trim().slice(0, 4000) : "";
           const note = [`这一段的运行结束了，没有交代结果${r.error ? `：${r.error}` : ""}。`, said ? `**运行最后说的**\n${said}` : ""].filter(Boolean).join("\n\n");
           try {
@@ -346,17 +390,22 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
   }
 }
 
-export type StageReport = { state: "done" | "blocked" | "skip"; evidence?: string[]; evidence_text?: string; pluginEvidence?: StageControl["pluginEvidence"]; links?: StageLink[]; note: string; waitingOn?: string; unsure?: boolean; already_resolved?: boolean; retry_at?: string; choices?: StageChoice[] };
+export type StageReport = { wait_for?: string; state: "done" | "blocked" | "skip"; evidence?: string[]; evidence_text?: string; pluginEvidence?: StageControl["pluginEvidence"]; links?: StageLink[]; note: string; waitingOn?: string; unsure?: boolean; already_resolved?: boolean; retry_at?: string; choices?: StageChoice[] };
 export function reportStage(app: App, itemId: string, stageId: string, report: StageReport, by: FlowActor) {
   return serial(app, itemId, async () => {
     const f = await running(app, itemId), d = definition(f, stageId);
     if (d.tools?.includes("propose_directions") || drivenStage(d)) throw new HttpError(403, "研究方向和试验由专门的工具交结果，不能用 stage_report 绕过本人选择或试验队列");
+    if (report.wait_for && (report.state !== "blocked" || report.choices?.length || report.retry_at || report.unsure))
+      throw new HttpError(400, "wait_for 只能用于等待原运行或原提问，不能同时交做法、重试或升档。");
     if (report.choices?.length) report = { ...report, ...checkChoices(report) };
     let s = await getStage(app, itemId, stageId);
     const fromReconcile = await assertReconcileStage(app, f, s, by, report.evidence ?? []);
     if (roundGate(f, s) && by.actor !== "owner" && (report.state === "skip" || report.already_resolved))
       throw new HttpError(409, "开始新一轮需要事项本人确认");
     if (report.evidence_text && (!by.runId || fromReconcile)) throw new HttpError(400, "evidence_text 需要一个交结果的运行；核对进展时请在 evidence 引用已有依据");
+    if (s.control.waitFor && by.actor !== "owner") throw new HttpError(409, "这一段正在跟进原运行，请等它返回结果。");
+    if (report.wait_for && (!by.runId || by.runId !== s.control.runId || fromReconcile))
+      throw new HttpError(403, "只能由承担这一段的运行登记等待。");
     if (report.already_resolved) {
       if (!fromReconcile) throw new HttpError(403, "只有核对进展时才能补记实际已完成或不再需要的阶段");
       if (report.state === "blocked" || !(s.state === "gated" && s.control.question === "gate" || s.state === "blocked" && !s.control.question) || s.control.gateReview || s.control.budgetExceeded || humanStage(d) || s.state === "gated" && !!gatePerson(d) || typeof d.done === "object" || typeof d.by === "object" && !("run" in d.by)) throw new HttpError(409, "这一段仍有要本人决定或由宿主检查的条件，不能在核对进展时补记");
@@ -430,7 +479,13 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     if (report.pluginEvidence) s.control.pluginEvidence = report.pluginEvidence;
     // A later report without links keeps the earlier ones: the sheet the owner is asked to confirm stays on the stage.
     if (links) s.control.links = links.length ? links : undefined;
-    s.control.choices = report.state === "blocked" && report.choices?.length ? report.choices : undefined;
+    // A real pending decision takes precedence over suggested text buttons for the same run.
+    if (report.state === "blocked" && by.runId && by.runId === s.control.runId && !report.retry_at) {
+      s.control.waitFor = await dependencyFor(app, await getItem(app, itemId), f, d, { ...s, evidence }, report.wait_for);
+      if (s.control.waitFor && !evidence.some(ref => ref === s.control.waitFor!.run || ref === `run:${s.control.waitFor!.run}`))
+        evidence.push(s.control.waitFor.run);
+    }
+    s.control.choices = !s.control.waitFor && report.state === "blocked" && report.choices?.length ? report.choices : undefined;
     if (report.retry_at) {
       await scheduleStageRetry(app, f, d, { ...s, waitingOn: report.waitingOn!, note: report.note }, report.retry_at, "先重新核对外部状态和写入结果，只补还没完成的部分，不重复提交。", evidence, by);
     } else if (asksOwner || asksPerson) {
@@ -462,15 +517,11 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
  * one recommended, each label once and none that reads like one of the card's own buttons.
  */
 function checkChoices(report: StageReport): Pick<StageReport, "choices" | "waitingOn"> {
-  const choices = report.choices!.map(c => ({ label: c.label.trim(), ...c.detail?.trim() ? { detail: c.detail.trim() } : {}, ...c.recommended ? { recommended: true } : {} }));
   if (report.state !== "blocked") throw new HttpError(400, "choices 只用在 blocked：要本人在几个做法里选一个时");
   if (report.retry_at) throw new HttpError(400, "等外部恢复的重试不用 choices；要本人选做法时不填 retry_at");
-  if (choices.length < 2 || choices.length > 4) throw new HttpError(400, "choices 给 2 到 4 个做法");
-  if (choices.filter(c => c.recommended).length > 1) throw new HttpError(400, "choices 里最多一个 recommended");
-  const fixed = new Set<string>(Object.values(stageCardLabels));
-  if (new Set(choices.map(c => c.label)).size < choices.length || choices.some(c => !c.label || fixed.has(c.label) || c.label.endsWith("（推荐）"))) throw new HttpError(400, "choices 的 label 各不相同，不用卡片自带的按钮名，推荐的用 recommended 标，不写在 label 里");
+  const choices = stageChoices(report.choices!);
   // The options are the owner's to pick: the block waits on the owner whatever waiting_on says.
-  return { choices: [...choices.filter(c => c.recommended), ...choices.filter(c => !c.recommended)], waitingOn: ownerWait(report.waitingOn) ? report.waitingOn : "本人选一个做法" };
+  return { choices, waitingOn: ownerWait(report.waitingOn) ? report.waitingOn : choices.length === 1 ? "你确认下一步" : "本人选一个做法" };
 }
 export const RECONCILED_DONE = "确认已做完";
 async function enrichReconcileAsk(app: App, s: StageRow, report: StageReport, startGate = false) {

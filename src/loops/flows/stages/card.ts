@@ -1,9 +1,9 @@
 import type { App } from "../../../core/app.ts";
-import { webLink } from "../../../core/util.ts";
+import { HttpError, webLink } from "../../../core/util.ts";
 import type { Ask } from "../../../kernel/asks/asks.ts";
 import type { Item } from "../../../context/items/store.ts";
 import type { AskUi, Tone, ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
-import type { StageChoice } from "../store.ts";
+import type { StageChoice, StageLink } from "../store.ts";
 
 export type StageCard = {
   title: string;
@@ -13,14 +13,17 @@ export type StageCard = {
   /** A label of "" is text that brings its own headings, shown as it is. */
   sections: { label: string; text: string }[];
   textAction: string;
+  /** The underlying question owns the buttons. The flow only projects them to its recipient. */
+  linked?: boolean;
+  links?: { label: string; url: string }[];
   /** The carrier's options on a blocked stage, in button order: what each button of the card means. */
   choices?: StageChoice[];
 };
 
-export const stageCardLabels = { resume: "让助手接着做", handled: "我已处理，继续", hold: "先不处理", text: "按这句话处理", discuss: "在对话里讨论" };
+export const stageCardLabels = { resume: "让助手接着做", verify: "重新核对结果", handled: "我已处理，继续", hold: "先不处理", text: "按这句话处理", discuss: "在对话里讨论" };
 
 export function stageCard(app: App, item: Item, stage: { id: string; name: string }, kind: string,
-  parts: { current?: string; before?: string; result?: string; problem?: string; plan?: string; next?: string; evidence?: string; textAction?: string; choices?: StageChoice[] }): StageCard {
+  parts: { current?: string; before?: string; result?: string; problem?: string; plan?: string; next?: string; evidence?: string; textAction?: string; choices?: StageChoice[]; links?: StageLink[] }): StageCard {
   const status = kind === "owner-turn" || kind === "owner" || kind === "person" ? "到你了" : kind === "blocked" ? "卡住了" : kind === "gate" || kind === "when" ? "等你确认开始" : kind === "done" ? "等你确认做完" : "需要你";
   const title = `「${stage.name}」${status}`;
   const sections = ([["现在", parts.current], ["前面", parts.before], ["结果", parts.result],
@@ -29,7 +32,7 @@ export function stageCard(app: App, item: Item, stage: { id: string; name: strin
     .flatMap(([label, text]) => text?.trim() ? [{ label, text }] : []);
   return { title, itemTitle: item.title, flowUrl: webLink(app, `#/items/${item.id}/flow?stage=${encodeURIComponent(stage.id)}`),
     discussUrl: webLink(app, `#/ask?${new URLSearchParams({ space: item.spaceId, draft: `关于事项「${item.title}」（${item.id}）流程里的${title}\n\n` })}`),
-    sections: distinctLabels(sections), textAction: parts.textAction ?? stageCardLabels.text, ...parts.choices?.length ? { choices: parts.choices } : {} };
+    sections: distinctLabels(sections), textAction: parts.textAction ?? stageCardLabels.text, ...parts.choices?.length ? { choices: parts.choices } : {}, ...(parts.links?.length && { links: parts.links }) };
 }
 
 /** The bold or `#` headings a text opens its lines with ("**现在**", "**依据**：", "## 做法"). */
@@ -52,6 +55,15 @@ export function distinctLabels(sections: { label: string; text: string }[]) {
     : { label, text });
 }
 
+export function stageChoices(input: StageChoice[]) {
+  const choices = input.map(c => ({ label: c.label.trim(), ...c.detail?.trim() ? { detail: c.detail.trim() } : {}, ...c.recommended ? { recommended: true } : {} }));
+  if (!choices.length || choices.length > 4) throw new HttpError(400, "choices 给 1 到 4 个做法");
+  if (choices.filter(c => c.recommended).length > 1) throw new HttpError(400, "choices 里最多一个 recommended");
+  const fixed = new Set<string>([...Object.values(stageCardLabels), "把草稿发到群里"]);
+  if (new Set(choices.map(c => c.label)).size < choices.length || choices.some(c => !c.label || fixed.has(c.label) || c.label.endsWith("（推荐）"))) throw new HttpError(400, "choices 的 label 各不相同，不用卡片自带的按钮名，推荐的用 recommended 标，不写在 label 里");
+  return [...choices.filter(c => c.recommended), ...choices.filter(c => !c.recommended)];
+}
+
 /** A choice as its button reads: the recommended one says so. */
 export const choiceLabel = (choice: StageChoice) => choice.recommended ? `${choice.label}（推荐）` : choice.label;
 /** The owner's pick, as the instruction the stage resumes with and the line its log keeps. */
@@ -60,6 +72,7 @@ export function choiceDecision(choice: StageChoice, extra = "") {
 }
 /** The "卡点" of a card whose options are its buttons: what is asked, and each option's detail once. */
 export function choicesProblem(choices: StageChoice[]) {
+  if (choices.length === 1) return choices[0].detail || `可以交给助手：${choices[0].label}`;
   const details = choices.filter(c => c.detail);
   return details.length ? ["选一个做法：", ...choices.map(c => `- **${choiceLabel(c)}**${c.detail ? `：${c.detail}` : ""}`)].join("\n") : "选一个做法（下面的按钮）";
 }
@@ -93,7 +106,7 @@ export function stageCardUi(card: StageCard): AskUi {
     head: { title: m ? `「${m[1]}」` : card.title, subtitle: card.itemTitle, tag: { text: status, tone } },
     body: "",
     ...(view.length ? { view } : {}),
-    links: [{ text: "事项流程页", url: card.flowUrl }, { text: stageCardLabels.discuss, url: card.discussUrl }].filter((l) => /^https?:/.test(l.url)),
+    links: [...(card.links ?? []).slice(0, 4).map(({ label, url }) => ({ text: label, url })), { text: "事项流程页", url: card.flowUrl }, { text: stageCardLabels.discuss, url: card.discussUrl }].filter((l) => /^https?:/.test(l.url)),
   };
 }
 

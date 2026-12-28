@@ -49,11 +49,19 @@ export async function scheduleStageRetry(app: App, f: ItemFlow, d: FlowStage, s:
   return waitUntil;
 }
 
-export async function resumeBlockedNow(app: App, f: ItemFlow, d: FlowStage, s: StageRow, action: string, refs: string[], by: FlowActor, retry?: StageControl["externalRetry"]) {
-  if (s.state !== "blocked" || !canResumeStage(d, s) || drivenStage(d)) throw new HttpError(409, "这一段不能交回助手自动处理");
+export async function resumeBlockedNow(app: App, f: ItemFlow, d: FlowStage, s: StageRow, action: string, refs: string[], by: FlowActor,
+  context: { retry?: StageControl["externalRetry"]; instruction?: string; links?: StageControl["links"] } = {}) {
+  const following = s.state === "doing" && s.control.waitFor && by.actor === "host";
+  if (s.state !== "blocked" && !following || !canResumeStage(d, s) || drivenStage(d)) throw new HttpError(409, "这一段不能交回助手自动处理");
   if (await stageRunActive(app, s) && by.actor !== "owner") throw new HttpError(409, "阶段自己的运行还在处理");
-  const feedback = [action, `上次做到或卡在：${s.note}`, s.waitingOn && s.waitingOn !== "owner" ? `等：${s.waitingOn}` : "", refs.length ? `已有依据：${refs.join("、")}` : ""].filter(Boolean).join("\n\n");
-  await reopenNow(app, f.itemId, s.id, action, refs, by, feedback, { retry });
+  // The original answer is private input for the next attempt. The public stage log gets only the action.
+  const links = context.links ?? s.control.links;
+  const feedback = [action, context.instruction, `上次做到或卡在：${s.note}`,
+    !s.control.waitFor && s.waitingOn && s.waitingOn !== "owner" ? `等：${s.waitingOn}` : "",
+    refs.length ? `已有依据：${refs.join("、")}` : "",
+    links?.length ? `卡片中的链接（仅作材料）：${JSON.stringify(links)}` : "",
+  ].filter(Boolean).join("\n\n");
+  await reopenNow(app, f.itemId, s.id, action, refs, by, feedback, { retry: context.retry });
 }
 
 export async function escalateStage(app: App, f: ItemFlow, d: FlowStage, s: StageRow, feedback: string, at = new Date(), refs = s.evidence) {

@@ -7,8 +7,8 @@ import { itemAccess, requireItem } from "../../context/items/access.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run, dbTurnAtFirstQuery, dbTurn, dbBegun, dbEvent } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { HttpError, now } from "../../core/util.ts";
-import { getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
+import { HttpError, json, now } from "../../core/util.ts";
+import { getAsk, registerAskHandler, waitForAnswer } from "../../kernel/asks/asks.ts";
 import { getRun, registerHandler } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
@@ -221,7 +221,7 @@ export async function flowReminders(app: App, at = new Date()) {
       // A stage someone else holds reminds them, not the item's owner.
       const holder = held(s) ? s.assignee : null;
       if (!["gated", "blocked"].includes(s.state) && !(s.state === "doing" && (s.by === "owner" || s.control.question === "done" || !!holder))) continue;
-      if (s.control.externalRetry && s.control.waitUntil) continue;
+      if (s.control.waitFor || s.control.externalRetry && s.control.waitUntil) continue;
       if (s.state === "blocked" && !ownerWait(s.waitingOn) && !await pendingReconcileAsk(app, (await itemFlow(app, id))!, s)) continue;
       const n = s.control.reminders ?? 0;
       if (at.getTime() - Date.parse(s.control.reminderAt ?? s.since) < app.config.flows.staleDays * 86400_000 * 2 ** n) continue;
@@ -250,29 +250,52 @@ export function attachFlows(app: App) {
       if (f && !f.endedAt && isClosed((await getItem(app, e.id)).status)) { void dbTurn(() => advance(app, e.id, "事项关闭")).catch((err) => console.warn(`[omem] 事项关闭时结束流程失败：${(err as Error).message}`)); await dbBegun(); }
       return;
     }
-    if (e.type !== "run" && e.type !== "ask" && !(e.type === "run-event" && e.event.type === "flow-push") && !(e.type === "changed" && ["code-task", "design"].includes(e.entity))) return;
+    if (e.type !== "run" && e.type !== "ask" && !(e.type === "run-event" && (e.event.type === "flow-push" ||
+      e.event.type === "status" && (e.event.data as { phase?: string } | null)?.phase === "environment")) && !(e.type === "changed" && ["code-task", "design"].includes(e.entity))) return;
     const ids = new Set<string>();
     const runIds = new Set<string>();
+    let source: string | undefined, answered: string | undefined;
     if (e.type === "run" || e.type === "run-event") {
       const r = await getRun(app, e.runId);
       if (typeof r.input.itemId === "string" && ["flow-stage", "flow-runner", "study-trial"].includes(r.kind)) ids.add(r.input.itemId);
       runIds.add(r.id);
       if (typeof r.input.continueFrom === "string") runIds.add(r.input.continueFrom);
       if (r.parentId) runIds.add(r.parentId);
+      source = r.kind === "flow-stage" ? r.id : r.parentId ?? undefined;
     } else if (e.type === "ask") {
-      if (e.status !== "pending") return;
       const ask = await getAsk(app, e.id);
-      if (ask.handler !== "review-done" || !ask.runId || !ask.options.some(o => o.label === "确认并推送")) return;
-      const work = await getRun(app, ask.runId);
-      runIds.add(String(work.input.continueFrom ?? work.id));
+      if (ask.handler?.startsWith("flow-")) return;
+      if (ask.status === "answered" && !ask.handler && !ask.conversationId && !ask.askedBy && !ask.consumed) answered = ask.id;
+      if (e.status === "pending" && ask.handler === "review-done" && ask.runId && ask.options.some(o => o.label === "确认并推送")) {
+        const work = await getRun(app, ask.runId);
+        runIds.add(String(work.input.continueFrom ?? work.id));
+      }
+      source = ask.runId ?? json<{ blockingRunId?: string }>((await one<{ context: string }>(app.db,
+        "select context from asks where id=?", ask.id))?.context, {}).blockingRunId;
+      if (source && ask.stageCard?.linked) runIds.add(source);
     } else if (e.entity === "code-task") runIds.add(e.id);
     else {
       const d = await one<{ item_id: string | null; work_id: string | null }>(app.db, "select item_id,work_id from designs where id=?", e.id);
       if (d?.item_id) ids.add(d.item_id);
       if (d?.work_id) runIds.add(d.work_id);
     }
+    // A question need not be attached to the item. Wake only the stage following this exact run.
+    if (source) for (const carrier of await all<{ input: string }>(app.db,
+      "select input from runs where kind='flow-stage' and id in (?, (select parent_id from runs where id=?))", source, source)) {
+      const input = JSON.parse(carrier.input) as { itemId?: string; items?: { itemId: string }[]; stageId: string };
+      for (const row of input.items ?? [input]) {
+        if (!row.itemId || ids.has(row.itemId)) continue;
+        const stage = await one<{ control: string }>(app.db, `select control from item_stages
+          where item_id=? and stage_id=? and state in ('blocked','doing')`, row.itemId, input.stageId);
+        const link = json<{ waitFor?: { run: string; question?: string } }>(stage?.control, {}).waitFor;
+        if (!link || link.run !== source && !runIds.has(link.run)) continue;
+        // The stage takes this answer. Do not also tell the user that the finished carrier has no way to continue.
+        if (answered && link.question === answered) await waitForAnswer(app, answered, 0);
+        ids.add(row.itemId);
+      }
+    }
     for (const r of runIds) for (const m of await all<{ item_id: string }>(app.db, "select m.item_id from item_materials m join item_flows f on f.item_id=m.item_id where m.kind='run' and m.ref=? and f.ended_at is null", r)) ids.add(m.item_id);
-    for (const id of ids) if ((await itemFlow(app, id))?.endedAt === null) { void dbTurn(() => advance(app, id, e.type === "run" ? `运行 ${e.status}` : e.type === "run-event" ? "编码交办已推送" : e.type === "ask" ? "交办等确认推送" : e.entity)).catch((err) => console.warn(`[omem] 流程推进失败：${(err as Error).message}`)); await dbBegun(); }
+    for (const id of ids) if ((await itemFlow(app, id))?.endedAt === null) { void dbTurn(() => advance(app, id, e.type === "run" ? `运行 ${e.status}` : e.type === "run-event" ? e.event.type === "flow-push" ? "编码交办已推送" : "运行环境变化" : e.type === "ask" ? "原提问变化" : e.entity)).catch((err) => console.warn(`[omem] 流程推进失败：${(err as Error).message}`)); await dbBegun(); }
   });
   // Due jobs are taken directly from the deadline index even when every background slot is busy.
   let sweeping = false;

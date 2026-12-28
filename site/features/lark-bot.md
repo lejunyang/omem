@@ -28,7 +28,11 @@
 
 <Shot src="ask-question" caption="提问卡片：短选项排成按钮，也可在输入框补充文字；选完在同一轮接着做" />
 
-<Shot src="lark-card-stage" caption="流程阶段卡：卡点单独标出，依据收起，下方直接带流程页链接与处理按钮" />
+流程卡住时，先看下面的动作。已有安装申请、评审重试等提问时，卡片沿用原问题的按钮和权限。点过以后，流程跟着这次工作的实际结果走。
+
+<Shot src="lark-card-stage-install" caption="评审缺工具时，主人直接在原申请里选安装范围" />
+
+<Shot src="lark-card-stage" caption="需要你定做法时，按钮写清下一步要验证什么" />
 
 <Shot src="lark-card-design" caption="方案确认卡：每个架构决定一行，彩色标签标明新增 / 修改 / 删除" />
 

@@ -28,7 +28,7 @@ import { itemFlowSpaces } from "./spaces.ts";
 import { observableOwnerTurn, OWNER_QUESTION_GRACE, ownerPlanAt, pendingPushConfirmation } from "./owner-turn.ts";
 import { deliveryFacts } from "./delivery.ts";
 import { currentBlockers, finishBlockerReview, type FocusedReconcile } from "./blocker-review.ts";
-import { flowEvidenceLinks, stageCardLabels, stageCardText } from "./stages/card.ts";
+import { flowEvidenceLinks, stageCardText, stageChoices } from "./stages/card.ts";
 import { canResumeStage } from "./stages/retry.ts";
 
 const INTERVAL = 6 * 3600_000;
@@ -92,7 +92,7 @@ export async function queueReconcile(app: App, id: string, at: Date, deliveryOnl
   if (last && at.getTime() - Math.max(Date.parse(last.at), last.started_at ? Date.parse(last.started_at) : 0) < INTERVAL) return;
   const through = at.toISOString(), since = (await latest(app, f, true, true))?.at ?? f.startedAt;
   const old = new Date(at.getTime() - INTERVAL).toISOString();
-  const stale = await seqFilter(stages, async s => WAITING.has(s.state) && s.since <= old && (!s.control.waitUntil || s.control.waitUntil <= through)
+  const stale = await seqFilter(stages, async s => !s.control.waitFor && WAITING.has(s.state) && s.since <= old && (!s.control.waitUntil || s.control.waitUntil <= through)
     && !await one(app.db, "select 1 from item_stage_log where item_id=? and stage_id=? and at>? and (actor!='host' or from_state!=to_state) limit 1", id, s.id, old));
   if (deliveryOnly && !stale.some(s => s.state === "gated" || s.state === "blocked")) return;
   const deliveries = await deliveryFacts(app, item, since, through);
@@ -206,9 +206,17 @@ export async function submitReconcile(app: App, r: Run, args: z.infer<typeof rec
     const planned = await seqMap(steps, async s => {
       const stage = await getStage(app, args.item, s.stage);
       await unchanged(app, fresh, stage);
+      if (stage.control.waitFor) throw new HttpError(409, "这一段正在等待原运行或原提问，不另行追问或重做。");
       if (stage.state !== "blocked" && !(stage.state === "doing" && stage.waitingOn === "owner")) throw new HttpError(409, "只为卡住或明确在等本人的阶段交下一步");
       const definition = f.definition.stages.find(d => d.id === s.stage)!;
       const ownerTurn = observableOwnerTurn(definition, stage);
+      if (s.choices?.length || s.links?.length) {
+        if (s.kind !== "owner" || s.draft || stage.state !== "blocked" || !canResumeStage(definition, stage))
+          throw new HttpError(409, "只为等本人决定的助手阶段给做法或链接，不和发草稿放在一起。");
+        if (s.choices && stage.control.choices?.length) throw new HttpError(409, "沿用原阶段已给的做法，不能在核对进展时改换。");
+        if (s.links?.some(link => !/^https?:\/\//i.test(link.url))) throw new HttpError(400, "链接要以 http:// 或 https:// 开头");
+        stage.control = { ...stage.control, choices: s.choices ? stageChoices(s.choices) : stage.control.choices, links: s.links ?? stage.control.links };
+      }
       if (ownerTurn && (s.kind === "assistant" || s.kind === "owner" && (s.draft || s.chat))) throw new HttpError(409, "本人阶段只安排下次核对，或在进展里问一句，不交办、不发草稿");
       if (s.kind !== "owner" && !ownerTurn && (stage.state !== "blocked" || !canResumeStage(definition, stage))) throw new HttpError(409, "只有已开始且卡住的助手阶段可以自动重做或重试");
       if (s.kind !== "owner" && stage.control.runId && ["queued", "running"].includes((await getRun(app, stage.control.runId)).status)) throw new HttpError(409, "阶段自己的运行还在处理");
@@ -287,7 +295,10 @@ export async function submitReconcile(app: App, r: Run, args: z.infer<typeof rec
       const card = blockerCard(app, item, definition, stage, { action: s.action, why: s.why_owner, evidence: s.evidence,
         extra: [s.draft && `给${s.person}的草稿（未发送）：\n${s.draft}`, unavailable].filter(Boolean).join("\n\n") });
       const original = stage.state === "blocked" && stage.askId ? await getAsk(app, stage.askId) : undefined;
-      if (original?.stageCard && original.handler === "flow-stage" && original.status === "pending" && !maySend) {
+      const options = blockerOptions(definition, stage);
+      // A previously delivered button carries its index. If a decision changed, the old button must expire.
+      if (original?.stageCard && original.handler === "flow-stage" && original.status === "pending" && !maySend &&
+        original.options.length === options.length && original.options.every((o, i) => o.label === options[i].label)) {
         await reviseAsk(app, original.id, stageCardText(card), undefined, card, resumeInstruction(s.action));
         await setRunOutput(app, r.id, { reconcileSent: [...((await getRun(app, r.id)).output.reconcileSent as string[] | undefined ?? []), `${stage.id}:${key}`] });
         await app.emit({ type: "changed", entity: "item", id: item.id });
@@ -296,8 +307,7 @@ export async function submitReconcile(app: App, r: Run, args: z.infer<typeof rec
       }
       if (stage.askId) await cancelAsk(app, stage.askId, "已核实这一段现在卡在哪里");
       await createAsk(app, { runId: r.id, userId: item.userId, allowText: true, question: stageCardText(card),
-        // A card holds six buttons: with four of the carrier's options and the draft, "handled" makes way.
-        options: [...blockerOptions(definition, stage), ...(maySend ? [{ label: "把草稿发到群里" }] : [])].filter((o, _, all) => all.length <= 6 || o.label !== stageCardLabels.handled),
+        options: [...options, ...(maySend ? [{ label: "把草稿发到群里" }] : [])],
         context: { handler: HANDLER, itemId: item.id, stageId: stage.id, startedAt: f.startedAt, key, action: s.action, stageCard: card, ...(maySend ? { chat: target, draft: s.draft } : {}) } });
       await app.emit({ type: "changed", entity: "item", id: item.id });
       next.push({ ...outcome, delivery: s.draft ? "草稿等本人处理" : "最小一步等本人处理" });

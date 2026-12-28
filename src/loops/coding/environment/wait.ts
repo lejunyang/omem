@@ -12,6 +12,17 @@ export function waitingForEnvironment(run: Run): EnvironmentWait | undefined {
   return (run.output.environmentWait as EnvironmentWait | undefined) ?? undefined;
 }
 
+/** Show actions for a live request only. Keep the saved wait intact for retries and duplicate clicks. */
+export async function environmentWaitView(app: App, job: Run) {
+  const wait = waitingForEnvironment(job);
+  if (!wait || !["queued", "running"].includes(job.status)) return;
+  if (wait.requestedAt) return { wait: { ...wait, approval: undefined, message: "已安排原运行继续，正在重新核对环境和执行结果。" } };
+  if (!wait.approval) return { wait };
+  const ask = await getAsk(app, wait.approval);
+  if (ask.status === "pending") return { wait, ask };
+  if (ask.status === "cancelled") return { wait: { ...wait, approval: undefined, message: "原安装申请已失效。请从原步骤继续，重新核对安装要求。" } };
+}
+
 const manual = Date.UTC(2099, 0, 1);
 const retryDelay = [15_000, 60_000];
 
@@ -49,8 +60,13 @@ export async function withEnvironmentWait<T>(ctx: RunContext, work: () => Promis
     ctx.event("status", { text, phase: "environment", reason: issue.reason });
     if (!same || (!delay && before.retryAt)) {
       await audit(app, "host", "code.environment.wait", run.id, { space, phase, reason: issue.reason });
-      if (!delay) await notify(app, { userId: await runUser(app, run.id), title: "交办在等环境恢复", body: text, runId: run.id,
-        link: `#/runs/${run.id}`, tone: "warning" });
+      if (!delay) {
+        const userId = await runUser(app, run.id);
+        const approval = issue.approval && await getAsk(app, issue.approval);
+        // The recipient already has the actionable question. A different requester still needs the status.
+        if (!approval || approval.userId !== userId)
+          await notify(app, { userId, title: "交办在等环境恢复", body: text, runId: run.id, link: `#/runs/${run.id}`, tone: "warning" });
+      }
     }
     const current = await getRun(app, run.id);
     const pause = new ResumeRunAt(at, { input: current.input, ready: async () => !!waitingForEnvironment(await getRun(app, run.id))?.requestedAt ||

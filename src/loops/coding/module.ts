@@ -77,6 +77,10 @@ export const codingModule: ModuleManifest = {
   consumers,
   extends: {
     previewPreparation: [async (app, root, space, folder) => (await import("./environment/prepare.ts")).previewPreparation(app, root, space, folder)],
+    runBlocker: [async (app, job) => {
+      if (!["code", "review", "coding-check"].includes(job.kind)) return;
+      return (await import("./environment/approvals.ts")).installationBlocker(app, job);
+    }],
     worktreeTools: [async (app, id, user, trees) => (await import("./environment/bindings.ts")).selectedTools(app, id, user, trees)],
   },
   routes: {

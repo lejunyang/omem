@@ -2,14 +2,16 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, setKv, withinTx } from "../../../core/db.ts";
 import { HttpError, json, now, sha256 } from "../../../core/util.ts";
-import { addRunEvent, getRun, runUser } from "../../../kernel/agent/run/runs.ts";
+import { addRunEvent, getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import { createAsk, getAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { hostAccount, requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
+import { installer } from "./project.ts";
 import { jobTree, projectAt, type Work } from "./discovery.ts";
 import { EnvironmentBlocked } from "./issues.ts";
 import { commandOf, needSchema, setupSchema, specOf, type Need, type Setup } from "./recipe.ts";
-import { waitingForEnvironment, wakeEnvironment } from "./wait.ts";
+import { environmentWaitView, waitingForEnvironment, wakeEnvironment } from "./wait.ts";
 
 const intent = z.object({ tool: needSchema, setup: setupSchema.optional() }).strict();
 type Intent = z.infer<typeof intent>;
@@ -86,17 +88,23 @@ export async function authorize(work: Work, project: string, tool: Need, setup?:
       const old = await getAsk(app, previous);
       if (old.status === "pending") return old;
     }
+    const entry = installer((await projectAt(app, tree)).configured);
+    const command = entry?.name === tool.name ? entry.display : undefined;
+    const question = [
+      `**交办需要工具 · ${r.space}**`,
+      `${installLabel(wanted)}。`,
+      command && `随后按仓库设置执行 \`${command}\`，准备项目依赖。`,
+      tool.kind === "npm" ? "从本机配置的包源装入独立目录，不执行工具包的安装脚本。准备依赖时，项目脚本在原交办环境运行。" :
+        "仅用于交办。不改默认版本，不申请系统权限。",
+      "仓库或全局授权也适用于有交办权限的成员。只复用同一工具、来源、版本要求和安装动作，可在编码环境设置中撤回。",
+    ].filter(Boolean).join("\n\n");
+    const [flowCard] = extensions("flowQuestionCard");
+    const stageCard = userId === r.person && await flowCard?.(app, job, userId, "等你批准安装", question);
     const created = await createAsk(app, {
       userId, runId: null, conversationId: null, allowText: false,
-      question: [
-        `**交办需要工具 · ${r.space}**`,
-        `申请人 ${r.person}，运行 ${r.job}。${installLabel(wanted)}。`,
-        tool.kind === "npm" ? "从本机配置的包源装入独立目录，不执行安装脚本。允许后，项目脚本会在这次交办的执行环境里运行。" :
-          "仅用于交办。不改默认版本，不申请系统权限。",
-        "记住决定时只认同一工具、来源、版本要求和安装动作。可在编码环境设置中撤回。",
-      ].join("\n\n"),
+      question: stageCard ? question : `${question}\n\n申请人 ${r.person}，运行 ${r.job}。`,
       options: ["只允许这次", "允许这个仓库", "允许所有仓库", "不允许"].map(label => ({ label })),
-      context: { handler, request: r },
+      context: { handler, request: r, blockingRunId: job.id, ...(stageCard && { stageCard }) },
     });
     await setKv(app.db, key, created.id);
     await audit(app, r.person, "code.install.request", job.id, { space: r.space, ask: created.id, intent: wanted });
@@ -104,6 +112,35 @@ export async function authorize(work: Work, project: string, tool: Need, setup?:
   });
   throw new EnvironmentBlocked(r.space, phase, { reason: "approval", approval: ask.id, tool: tool.name,
     ...(tool.kind !== "provided" && { version: tool.version }), message: `已请主人确认是否${installLabel(wanted)}。` });
+}
+
+/** Installation questions belong to the host account, including when a member's run is waiting. */
+export async function installationBlocker(app: App, job: Run): Promise<{
+  active?: boolean; askId?: string; message: string; link?: { text: string; path: string };
+} | undefined> {
+  if (job.kind === "code" && ["failed", "done"].includes(job.status)) {
+    const retry = await one<{ id: string }>(app.db, `select id from runs where parent_id=? and kind in ('review','coding-check')
+      and status in ('queued','running') order by created_at desc limit 1`, job.id);
+    if (!retry) return;
+    const child = await getRun(app, retry.id);
+    if (child.input.codeRunId !== job.id || await runUser(app, child.id) !== await runUser(app, job.id)) return;
+    const problem = await installationBlocker(app, child);
+    return { active: true, message: "已接回原交办，正在等待检查或评审结果。", ...problem };
+  }
+  const view = await environmentWaitView(app, job);
+  if (!view || view.wait.requestedAt) return;
+  const { wait, ask } = view;
+  if (ask) {
+    if (ask.handler !== handler) return;
+    const row = await one<{ context: string }>(app.db, "select context from asks where id=?", ask.id);
+    const parsed = request.safeParse(json<{ request?: unknown }>(row?.context, {}).request);
+    if (!parsed.success || parsed.data.job !== job.id || parsed.data.space !== wait.space ||
+        await read(app, pendingKey(parsed.data)) !== ask.id) return;
+    return { askId: ask.id, message: "等待 omem 主人批准安装。" };
+  }
+  const id = job.kind === "code" ? job.id : job.input.codeRunId;
+  if (typeof id !== "string") return;
+  return { message: wait.message, link: { text: "查看环境并继续原交办", path: `#/code/${encodeURIComponent(id)}` } };
 }
 
 async function guard(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {

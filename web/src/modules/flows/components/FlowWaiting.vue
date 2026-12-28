@@ -53,7 +53,7 @@ const mine = (s: FlowStage) => heldByMe(s, me.value);
 /** Handed to someone else: the owner reads it as theirs and may click for them, nobody else acts on it. */
 const theirs = (s: FlowStage) => !mine(s) && (!!whose.value || !!heldBy(s) && s.state !== "blocked");
 const can = (s: FlowStage) => may.value || mine(s);
-const waiting = computed(() => (view.value?.flow?.endedAt ? [] : ((view.value?.stages ?? []) as FlowStage[]).filter((s) => mine(s) || !props.mineOnly && (ownerTurn(s) || s.state === "blocked" || may.value && !!heldBy(s)))));
+const waiting = computed(() => (view.value?.flow?.endedAt ? [] : ((view.value?.stages ?? []) as FlowStage[]).filter((s) => mine(s) || !props.mineOnly && (s.card?.linked || ownerTurn(s) || s.state === "blocked" || may.value && !!heldBy(s)))));
 const text = (s: FlowStage) => s.result || s.note;
 /** The heading of a stage without a card of its own. */
 function head(s: FlowStage) {
@@ -142,7 +142,9 @@ async function answer(s: FlowStage, choice?: number) {
   if (!s.card?.askId || busy.value || !can(s)) return;
   busy.value = true; error.value = "";
   try {
-    await post(`/api/asks/${encodeURIComponent(s.card.askId)}/answer`, { choice, text: replies.value[s.id]?.trim() || undefined });
+    await post(`/api/asks/${encodeURIComponent(s.card.askId)}/answer`, {
+      choice, text: s.card.linked && !s.card.textAction ? undefined : replies.value[s.id]?.trim() || undefined,
+    });
     replies.value[s.id] = "";
     await load();
   } catch (e) { error.value = (e as Error).message; }
@@ -156,16 +158,22 @@ async function answer(s: FlowStage, choice?: number) {
       <router-link :to="`/items/${item.id}/flow`">事项「{{ item.title }}」的流程</router-link>在等{{ whose ?? "你" }}
     </p>
     <p v-if="error" class="error small" role="alert">{{ error }}</p>
-    <section v-for="s in waiting" :key="`w-${s.id}`" class="turn" :class="{ theirs: theirs(s) }" :aria-label="`${head(s)}：${s.name}`">
+    <section v-for="s in waiting" :key="`w-${s.id}`" class="turn" :class="{ theirs: theirs(s), following: s.card?.linked && s.state === 'doing' && !s.card.askId }" :aria-label="`${head(s)}：${s.name}`">
       <template v-if="s.card && !theirs(s)">
-        <div class="turn-head"><Icon :name="s.state === 'blocked' ? 'alert' : 'check'" :size="16" /><strong>{{ s.card.title }}</strong></div>
+        <div class="turn-head"><Icon :name="s.state === 'blocked' ? 'alert' : s.card.linked ? 'clock' : 'check'" :size="16" /><strong>{{ s.card.title }}</strong></div>
         <router-link class="small" :to="s.card.flowUrl.slice(s.card.flowUrl.indexOf('#') + 1)">事项流程页：{{ s.card.itemTitle }}</router-link>
         <div v-for="(section, index) in s.card.sections" :key="`${index}-${section.label}`" class="words">
           <strong v-if="section.label" class="small">{{ section.label }}</strong>
           <Markdown :source="section.text" :space="item.spaceId" compact />
         </div>
+        <div v-if="s.card.links?.length" class="row wrap">
+          <template v-for="(link, i) in s.card.links" :key="i">
+            <router-link v-if="link.url.startsWith('#/')" class="btn sm" :to="link.url.slice(1)">{{ link.label }}</router-link>
+            <a v-else-if="/^https?:\/\//i.test(link.url)" :href="link.url" class="btn sm" target="_blank" rel="noopener noreferrer">{{ link.label }} ↗</a>
+          </template>
+        </div>
         <template v-if="can(s) && s.card.askId">
-          <textarea v-if="!s.gateReview" v-model="replies[s.id]" class="textarea" rows="2" :aria-label="`给「${s.name}」写的话`" placeholder="写下你的指示，或给按钮补充说明" />
+          <textarea v-if="!s.gateReview && (!s.card.linked || s.card.textAction)" v-model="replies[s.id]" class="textarea" rows="2" :aria-label="`给「${s.name}」写的话`" placeholder="写下你的指示，或给按钮补充说明" />
           <div class="row wrap">
             <button v-for="(option, index) in s.card.options" :key="option.choice" type="button" class="btn sm" :class="index === 0 ? 'primary' : 'ghost'" :disabled="busy" @click="answer(s, option.choice)">{{ option.label }}</button>
             <button v-if="s.card.textAction" type="button" class="btn sm" :disabled="busy || !replies[s.id]?.trim()" @click="answer(s)">{{ s.card.textAction }}</button>
@@ -180,7 +188,7 @@ async function answer(s: FlowStage, choice?: number) {
             <button type="button" class="btn ghost sm" @click="discuss(s)"><Icon name="chat" :size="14" />在对话里讨论</button>
           </div>
         </template>
-        <template v-else-if="may && !s.waitUntil">
+        <template v-else-if="may && !s.waitUntil && !s.card.linked">
           <textarea v-model="replies[s.id]" class="textarea" rows="2" :aria-label="`给「${s.name}」写的话`" placeholder="写下你希望这一段怎么处理" />
           <div class="row wrap">
             <button v-if="s.state === 'blocked' && s.carrier.kind === 'run'" type="button" class="btn primary sm" :disabled="busy" @click="resume(s)">让助手接着做</button>
@@ -217,7 +225,7 @@ async function answer(s: FlowStage, choice?: number) {
 .head { margin: 0; }
 .turn { border: 1px solid var(--warn); border-left-width: 3px; border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; background: var(--warn-soft); min-width: 0; overflow-wrap: anywhere; }
 /* Handed to someone else: the owner may click for them, but it is not the owner's turn. */
-.turn.theirs { border-color: var(--line); background: var(--sunken); }
+.turn.theirs, .turn.following { border-color: var(--line); background: var(--sunken); }
 .turn-head { display: flex; gap: 6px; align-items: center; }
 .turn p { margin: 0; }
 .words { display: grid; gap: 2px; justify-items: start; color: var(--ink-2); min-width: 0; }

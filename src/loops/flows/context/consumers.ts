@@ -130,13 +130,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [
       { kind: "items", required: true }, { kind: "sources", required: false }, { kind: "requirements", required: false },
-      { kind: "flows", required: true }, { kind: "skills", required: false },
+      { kind: "flows", required: true }, { kind: "skills", required: false }, { kind: "asks", required: false },
     ],
     writes: [{ kind: "flows", required: true }, { kind: "items", required: false }, { kind: "asks", required: false }],
     files: [
       "engine.ts", "engine/actions.ts", "engine/advance.ts", "engine/execution.ts", "engine/questions.ts", "engine/retry.ts",
       "engine/state.ts", "engine/view.ts", "gates.ts", "objects.ts", "plugins/gates.ts", "plugins/objects.ts", "signals.ts",
-      "store.ts",
+      "store.ts", "stages/dependencies.ts",
     ],
   },
 ];

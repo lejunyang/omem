@@ -7,16 +7,23 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { run } from "../../../../src/core/db.ts";
 import { git } from "../../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
-import { createApiToken, createUser } from "../../../../src/core/users.ts";
+import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
 import { callTool, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { addRunEvent, createRun, getRun, ResumeRunAt, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
-import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
+import { advance, flowStageCards, reportStage, startFlow } from "../../../../src/loops/flows/engine.ts";
+import { getStage } from "../../../../src/loops/flows/store.ts";
+import { askCard } from "../../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { askUrgency } from "../../../../src/kernel/asks/ask-urgency.ts";
+import { answerAsk, cancelAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { coderTurn } from "../../../../src/loops/coding/environment/blocked.ts";
 import { addTask, getTask, updateTask } from "../../../../src/loops/coding/tasks/store.ts";
 import { queueRecheck } from "../../../../src/loops/coding/checks/recheck.ts";
-import { decisions } from "../../../../src/loops/coding/environment/approvals.ts";
+import { authorize, decisions } from "../../../../src/loops/coding/environment/approvals.ts";
 import { viewOf } from "../../../../src/loops/coding/environment/bindings.ts";
+import { environmentAction } from "../../../../src/loops/coding/environment/operations.ts";
 import { inventory } from "../../../../src/loops/coding/environment/install.ts";
 import { prepareRepositories } from "../../../../src/loops/coding/environment/prepare.ts";
 import { installer, planFor, readProject } from "../../../../src/loops/coding/environment/project.ts";
@@ -59,8 +66,8 @@ async function approval(jobId = id) {
   await run(app.db, "update runs set status='queued',not_before=? where id=?", "2099-01-01T00:00:00.000Z", jobId);
   return wait!.approval!;
 }
-async function job() {
-  const job = await createRun(app, { kind: "code", spaceId: space, userId: "owner", title: "改报表", input: { taskMode: true, repos: [space] } });
+async function job(flow?: { itemId: string; parentId: string }) {
+  const job = await createRun(app, { kind: "code", spaceId: space, userId: "owner", title: "改报表", parentId: flow?.parentId, input: { taskMode: true, repos: [space], ...(flow && { itemId: flow.itemId }) } });
   await setRunOutput(app, job.id, { worktrees: [tree()] });
   return job.id;
 }
@@ -128,7 +135,11 @@ echo 'if (process.argv[2] === "install") require("fs").writeFileSync(".ready","d
     expect(checked.code, checked.output).toBe(0);
     expect(checked.output.trim()).toBe("2.4.0");
     const prep = await prepareRun(app, { actor: { role: "coder" }, role: "coder", runId: id, spaceId: space, cwd: dir, worktrees: [tree()] });
-    try { expect(prep.mcp.env?.PATH).toContain("coding-tools"); } finally { await revokeToolToken(prep.token); }
+    try {
+      expect(prep.mcp.env?.PATH).toContain("coding-tools");
+      expect(prep.mcp.backendPath).toBeTruthy();
+      expect(prep.mcp.backendPath).not.toContain("coding-tools");
+    } finally { await revokeToolToken(prep.token); }
     const second = await job();
     await attempt(second);
     expect(readFileSync(log, "utf8")).toBe(args);
@@ -151,6 +162,12 @@ echo 'if (process.argv[2] === "install") require("fs").writeFileSync(".ready","d
 it("带环境变量的准备命令也识别包名，用清单版本覆盖全局同名命令，保留原参数", async () => {
   guide();
   files({ "package.json": JSON.stringify({ packageManager: "@example/workkit@2.4.0" }) });
+  const item = await upsertItem(app, undefined, { title: "项目甲的评审", spaceId: "personal", kind: "todo" }, "user");
+  await saveFlow(app, JSON.stringify({ id: "work-stage", name: "项目检查", stages: [{ id: "check", name: "发起检查", by: { run: {} }, note: "发起一轮检查" }] }), "user");
+  await startFlow(app, item.id, "work-stage", { actor: "owner", userId: item.userId });
+  const stage = () => getStage(app, item.id, "check");
+  const carrier = (await stage()).control.runId!;
+  id = await job({ itemId: item.id, parentId: carrier });
   const setupCommand = `CI=true MODE=dev PATH="${bin}:$PATH" workkit i --frozen-lockfile`;
   await updateSpace(app, space, { settings: { setupCommand } });
   expect(installer(setupCommand)).toMatchObject({ name: "workkit", path: true });
@@ -169,9 +186,45 @@ echo 'require("fs").writeFileSync(".ready", process.env.MODE+" "+process.argv.sl
 `);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    const ask = await approval();
-    await answerAsk(app, ask, { by: "owner", choice: 0 });
+    let ask = await approval();
+    const original = await getAsk(app, ask);
+    expect(original.stageCard).toMatchObject({ linked: true, itemTitle: item.title });
+    expect(await askUrgency(app, original)).toBe("urgent");
+    expect(original.question).toContain("workkit i --frozen-lockfile");
+    expect(original.question).not.toContain(bin);
+    const sent = JSON.stringify(await askCard(app, original));
+    expect(sent).toContain("等你批准安装");
+    expect(sent).toContain("允许所有仓库");
+    expect(sent).not.toContain("我已处理");
+    // The original card's flow link must work even if the parent hasn't reported the block yet.
+    expect((await flowStageCards(app, item.id, item.userId)).get("check")?.askId).toBe(ask);
+    expect((await stage()).control.waitFor).toBeUndefined();
+    await reportStage(app, item.id, "check", { state: "blocked", evidence: [id], note: "等待项目安装", waitingOn: "你批准安装", choices: [{ label: "代替授权的建议" }] },
+      { actor: "assistant", runId: carrier, userId: item.userId });
+    await run(app.db, "update runs set status='done' where id=?", carrier);
+    expect((await stage()).askId).toBeNull();
+    const linked = (await flowStageCards(app, item.id, item.userId)).get("check");
+    expect(linked?.askId).toBe(ask);
+    expect(linked?.options.map(o => o.label)).toEqual(original.options.map(o => o.label));
+    expect((await listAsks(app, { status: "pending" })).map(a => a.id)).toEqual([ask]);
+    await cancelAsk(app, ask, "该提问已失效");
+    await advance(app, item.id);
+    const expired = (await flowStageCards(app, item.id, item.userId)).get("check")!;
+    expect(expired.askId).toBeNull();
+    expect(expired.links?.[0].url).toContain(`#/code/${id}`);
+    const status = await environmentAction(app, "owner", id, { action: "status" });
+    expect(status.wait?.approval).toBeUndefined();
+    expect(status.wait?.message).toContain("失效");
+    expect((await stage()).state).toBe("blocked");
+    await environmentAction(app, "owner", id, { action: "resume" });
+    ask = await approval();
+    expect(ask).not.toBe(original.id);
+    expect((await flowStageCards(app, item.id, item.userId)).get("check")?.askId).toBe(ask);
+    await answerAsk(app, ask, { by: "owner", choice: 2 });
     await attempt();
+    await advance(app, item.id);
+    expect(await stage()).toMatchObject({ state: "doing", attempt: 1, askId: null, control: { waitFor: { run: id } } });
+    expect((await flowStageCards(app, item.id, item.userId)).get("check")).toMatchObject({ linked: true, askId: null, options: [] });
     expect(readFileSync(log, "utf8")).toContain("@example/workkit@2.4.0");
     expect(readFileSync(join(dir, ".ready"), "utf8")).toBe("dev i --frozen-lockfile");
     const wrong = await callTool({ app, role: "coder", runId: id, actor: "agent", tools: new Set(["request_install"]), spaces: [space], spaceId: space, userId: "owner" },
@@ -179,6 +232,26 @@ echo 'require("fs").writeFileSync(".ready", process.env.MODE+" "+process.argv.sl
     expect(wrong.isError).toBe(true);
     expect(wrong.text).toContain("本次补装不能更换");
     expect((await getRun(app, id)).output.installRequests).toBeUndefined();
+
+    // The same authorised package can be reused by another eligible initiator, never with a different version.
+    const second = "project-b", folder = join(app.home, "another-project");
+    mkdirSync(folder);
+    expect(git(folder, ["init", "-q", "-b", "work"]).ok).toBe(true);
+    await createSpace(app, { id: second, name: "项目乙", kind: "repo", rootPath: folder });
+    await createUser(app, { id: "member-a", name: "小林" });
+    await addMember(app, second, "member-a", "editor");
+    const other = await createRun(app, { kind: "code", taken: true, spaceId: second, userId: "member-a", title: "项目乙的检查", input: { repos: [second] } });
+    const checkout = { ...tree(), space: second, path: folder };
+    await setRunOutput(app, other.id, { worktrees: [checkout] });
+    const ctx = { app, job: other, run: other, tree: checkout, signal, event: vi.fn(), phase: "prepare" as const };
+    const key = readProject(folder, "", null).key;
+    await expect(authorize(ctx, key, need)).resolves.toMatchObject({ scope: "all", ask });
+    await expect(authorize(ctx, key, { ...need, version: "2.4.1" })).rejects.toMatchObject({ issue: { reason: "approval" } });
+    const pending = await listAsks(app, { status: "pending" });
+    expect(pending).toHaveLength(1);
+    await expect(answerAsk(app, pending[0].id, { by: "member-a", choice: 0 })).rejects.toThrow();
+    await addMember(app, second, "member-a", "reader");
+    await expect(authorize(ctx, key, need)).rejects.toThrow("编码权限");
   } finally { await server.close(); }
 }, 30_000);
 

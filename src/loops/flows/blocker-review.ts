@@ -37,7 +37,7 @@ const iso = (n: number) => new Date(n).toISOString();
 
 export async function currentBlockers(app: App, f: ItemFlow, userId: string): Promise<Blocker[]> {
   const stages = await itemStages(app, f.itemId);
-  const asks = await all<{ id: string; question: string; created_at: string; stage: string | null }>(app.db, `select a.id,a.question,a.created_at,
+  const asks = await all<{ id: string; run_id: string | null; question: string; created_at: string; stage: string | null }>(app.db, `select a.id,a.run_id,a.question,a.created_at,
     coalesce(json_extract(a.context,'$.stageId'),json_extract(r.input,'$.stageId')) stage
     from asks a left join runs r on r.id=a.run_id
     where a.user_id=? and a.status='pending' and (
@@ -52,6 +52,10 @@ export async function currentBlockers(app: App, f: ItemFlow, userId: string): Pr
   for (const stage of stages) {
     const d = f.definition.stages.find(d => d.id === stage.id);
     if (!d) continue;
+    if (stage.control.waitFor) {
+      for (const a of asks) if (a.run_id === stage.control.waitFor.run || a.id === stage.control.waitFor.question) used.add(a.id);
+      continue;
+    }
     const justBlocked = stage.state === "blocked" || stage.state === "gated";
     const ask = asks.find(a => a.id === stage.askId);
     const ownerDoing = stage.state === "doing" && (d.by === "owner" || stage.by === "owner" || stage.waitingOn === "owner" || d.done === "confirm" && stage.control.question === "done");

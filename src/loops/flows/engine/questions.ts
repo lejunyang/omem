@@ -129,7 +129,7 @@ export function blockerCard(app: App, item: Item, d: FlowStage, s: StageRow, ste
     problem: step ? [step.action, step.why && `助手做不了：${step.why}`, choices.length ? choicesProblem(choices) : ""].filter(Boolean).join("\n\n") : s.control.budgetExceeded ? "阶段预算用完了，要决定是否继续。" : choices.length ? choicesProblem(choices) : wait || "这一段尚未完成。",
     plan: [plan, step?.extra].filter(Boolean).join("\n\n"),
     evidence: [flowEvidenceLinks(app, item.id, refs), stageLinks(s)].filter(Boolean).join("\n\n"),
-    choices,
+    choices, links: s.control.links,
   });
 }
 
@@ -141,13 +141,13 @@ export function blockerChoices(s: StageRow): StageChoice[] {
 }
 
 /**
- * The blocked card's buttons. With the carrier's options they are the options, then "handled" and
- * "hold": a bare "let the assistant go on" cannot pick one, and re-running the stage only brought the
- * same question back.
+ * Concrete choices carry the decision. Only a block with no action of its own uses the generic controls.
  */
 export function blockerOptions(d: FlowStage, s: StageRow) {
   const choices = blockerChoices(s);
-  if (choices.length) return [...choices.map(choiceLabel), stageCardLabels.handled, stageCardLabels.hold].map(label => ({ label }));
+  if (choices.length) return [...choices.map(choiceLabel), stageCardLabels.hold].map(label => ({ label }));
+  if (s.control.links?.length && canResumeStage(d, s))
+    return [stageCardLabels.verify, stageCardLabels.hold].map(label => ({ label }));
   return [...(s.state === "blocked" && canResumeStage(d, s) ? [stageCardLabels.resume] : []), stageCardLabels.handled, stageCardLabels.hold].map(label => ({ label }));
 }
 
@@ -163,7 +163,7 @@ export async function whenMaterial(app: App, item: Item, f: ItemFlow, rows: Stag
 }
 
 export async function askBlocker(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow) {
-  if (!ownerWait(s.waitingOn) || s.askId || s.control.upstream || d.tools?.includes("propose_directions") || drivenStage(d) || await pendingReconcileAsk(app, f, s)) return;
+  if (!ownerWait(s.waitingOn) || s.askId || s.control.waitFor || s.control.upstream || d.tools?.includes("propose_directions") || drivenStage(d) || await pendingReconcileAsk(app, f, s)) return;
   if (s.control.runId && await one(app.db, "select 1 from asks where run_id=? and status='pending' limit 1", s.control.runId)) return;
   const card = blockerCard(app, item, d, s);
   const ask = await createAsk(app, { runId: null, userId: item.userId, question: stageCardText(card), options: blockerOptions(d, s), allowText: true,

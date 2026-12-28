@@ -4,7 +4,7 @@ import { deliveryPlan } from "./notify.ts";
 import type { Ask } from "./asks.ts";
 
 export async function askUrgency(app: App, ask: Ask) {
-  if (ask.kind === "approval" || ask.handler === "flow-stage") return "urgent";
+  if (ask.kind === "approval" || ask.handler === "flow-stage" || ask.stageCard?.linked) return "urgent";
   const row = await one<{ deadline: string | null; live: number | null }>(app.db, `select coalesce(json_extract(context,'$.deadline'),json_extract(context,'$.expiresAt')) deadline,
     json_extract(context,'$.answersCommand') live from asks where id = ?`, ask.id);
   // The person is there: the question answers the command they just typed (a model to pick for /neon).

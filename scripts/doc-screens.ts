@@ -86,6 +86,7 @@ import { seedMaterial } from "./doc-screens-material.ts";
 import { seedOwnRules } from "./doc-screens-own-rules.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
+import { seedFlowDecision } from "./doc-screens-flow.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
 import { seedWorldResults } from "./doc-screens-worlds.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
@@ -2833,6 +2834,7 @@ async function seedScenarioB() {
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
+const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
   status: "ready", at: new Date().toISOString(), space: "shop", command: "workkit install", origin: "agent", evidence: ["AGENTS.md", "package.json"],
   tools: [{ need: { name: "node" }, version: "22.18.0", source: "osdk" }, { need: { name: "workkit" }, version: "2.4.0", source: "npm" }],
@@ -2844,6 +2846,7 @@ if (serveOnly) {
   await setRunOutput(app, example.id, { environments: [environmentDemo], repos: [{ space: "shop", check: null }],
     worktrees: [{ space: "shop", path, branch: `omem/${example.id}`, commits: true, base, start: base, targetBranch: "main" }] });
   await run(app.db, "update runs set status='done',finished_at=? where id=?", new Date().toISOString(), example.id);
+  console.log(`阶段操作演示：${url}/#/work/${flowDecision!.item.id}?tab=flow`);
   console.log(`编码环境演示：${url}/#/code/${example.id}`);
   console.log(`等待补审：${url}/#/code/${await seedPendingReview()}`);
   const fl = await fastLane();
@@ -3094,6 +3097,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "item-flow", path: `/items/${flowItem.id}`, width: 1440, prepare: async (p) => { await p.getByRole("region", { name: "事项流程", exact: true }).scrollIntoViewIfNeeded(); } },
   // 流程里的插件: the checks of `local-check` on the flows page, and the item the check stopped (its card on top).
   { name: "flow-plugin-checks", path: "/flows", prepare: async (p) => { await p.getByRole("button", { name: /本机检查/ }).first().click(); await p.waitForTimeout(800); await p.locator("#flow-checks-title").evaluate((el) => el.closest("section")?.scrollIntoView({ block: "end" })); await p.waitForTimeout(400); } },
+  { name: "flow-stage-action", path: `/work/${flowDecision?.item.id}?tab=flow`, prepare: async (p) => {
+    await p.getByRole("button", { name: "允许这个仓库", exact: true }).first().waitFor();
+    await p.waitForTimeout(400);
+  } },
   { name: "flow-stage-blocked", path: `/work/${blockedItem.id}?tab=flow`, prepare: async (p) => { await p.getByText("被检查拦下").first().waitFor(); await p.waitForTimeout(600); } },
   // The start page (工作): the two lines, then 按时间, then one line's own page with 问这条线 open.
   { name: "work-overview", path: "/" },

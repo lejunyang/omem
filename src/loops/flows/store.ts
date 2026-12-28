@@ -20,6 +20,8 @@ export type StageControl = {
   pluginEvidence?: import("../../../packages/plugin-sdk/server.ts").FlowEvidence[];
   /** What the carrier handed the owner to open (a sheet to fill in, a doc to confirm, a preview), shown on the stage. */
   links?: StageLink[];
+  /** A real child run or question, retained only while the same stage attempt waits for it. */
+  waitFor?: import("./stages/dependencies.ts").Dependency;
   /** The options the carrier asked the owner to pick between when it blocked: the buttons of the blocked card. */
   choices?: StageChoice[];
   objectAfter?: string;
@@ -97,7 +99,8 @@ export async function changeStage(app: App, itemId: string, id: string, state: S
   if (changed) {
     next.since = at;
     // The options of a block are answered by leaving it: a later block brings its own.
-    next.control = { ...next.control, reminders: 0, reminderAt: at, ...state !== "blocked" ? { choices: undefined } : {} };
+    next.control = { ...next.control, reminders: 0, reminderAt: at, ...state !== "blocked" ? { choices: undefined,
+      waitFor: state === "doing" && patch.control?.waitFor?.carrier === next.control.runId ? patch.control?.waitFor : undefined } : {} };
     next.doneAt = state === "done" || state === "skipped" ? at : null;
   }
   const definition = f.definition.stages.find((s) => s.id === id);
@@ -144,7 +147,7 @@ export async function changeStage(app: App, itemId: string, id: string, state: S
   const text = [note ? cardText(note, state === "done" || state === "blocked" ? 3000 : 300) : "", links && `交给你看：${links}`].filter(Boolean).join("\n\n");
   const byObject = definition?.by;
   const study = definition?.tools?.includes("propose_directions") || typeof byObject === "object" && "object" in byObject && ["trials", "fixes"].includes(byObject.object);
-  const stageCardOwnsBlock = state === "blocked" && (next.control.gateReview || next.control.externalRetry && next.control.waitUntil || ownerWait(next.waitingOn) && !study);
+  const stageCardOwnsBlock = state === "blocked" && (next.control.waitFor || next.control.gateReview || next.control.externalRetry && next.control.waitUntil || ownerWait(next.waitingOn) && !study);
   if (what && !asked && !stageCardOwnsBlock) markProgress(app, itemId, { head: `「${name}」${what}`, note: text, announce: state === "done" && images.length > 0 || by.actor === "flow-reconcile" && (state === "done" || state === "skipped") }, state === "blocked" && ownerWait(next.waitingOn), images);
   return next;
 }

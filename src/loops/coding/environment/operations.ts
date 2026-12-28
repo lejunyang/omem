@@ -7,7 +7,7 @@ import { checkCommandOf } from "../checks/code-check-state.ts";
 import { activeRecheck } from "../checks/recheck-guard.ts";
 import { queueRecheck } from "../checks/recheck.ts";
 import { environmentTarget } from "./access.ts";
-import { waitingForEnvironment, wakeEnvironment } from "./wait.ts";
+import { environmentWaitView, waitingForEnvironment, wakeEnvironment } from "./wait.ts";
 
 export const requestSchema = z.object({
   action: z.enum(["status", "check", "repair", "resume"]),
@@ -34,7 +34,8 @@ export async function environmentAction(app: App, actor: string, id: string, req
     if (first.input.taskMode && !first.input.branches && latest.status === "done" && !active && current.id === latest.id && Array.isArray(latest.output.repos)) {
       for (const { space } of latest.output.repos) if (typeof space === "string" && (await checkCommandOf(app, latest, space))?.trim()) checkable.push(space);
     }
-    return { runId: latest.id, checkable, environments: latest.output.environments ?? [], wait: wait ?? null, waitingRun: wait ? current.id : null,
+    const visible = (await environmentWaitView(app, current))?.wait;
+    return { runId: latest.id, checkable, environments: latest.output.environments ?? [], wait: visible ?? null, waitingRun: visible ? current.id : null,
       active: active ?? null, check: check && check.input.codeRunId === latest.id ?
         { ...recent, passed: check.output.passed, results: check.output.results, error: check.error } : null,
       canCheck: checkable.length > 0,
