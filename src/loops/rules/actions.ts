@@ -83,6 +83,7 @@ export async function joinLane(app: App, rule: Rule, a: AgentAction, e: RuleEven
   // Each handover has its own transcript, session choice and reply policy.
   if (a.handover) return { lane, triggers: [trigger] };
   const own = await seqFilter(await runsInLane(app, lane), async (r) => r.kind === "agent" && !r.input.firstLook && !r.input.handover && (r.input.rule as { id?: string } | undefined)?.id === rule.id
+    && (r.input.rule as { purpose?: string }).purpose === runAsInput(rule, a).purpose
     && await canJoinRuleRun(app, r, userId, spaceId)
     // What a person added to the running work is not a trigger of its own, and no trigger joins it there.
     && !(a.mergeReply === "separate" && r.input.frontRuleContinuation && r.status === "queued"));
@@ -621,7 +622,11 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
 }
 
 /** What a run carries of whose identity it may take (act_as reads it back). */
-const runAsInput = (rule: Rule, a: AgentAction) => ({ ...(a.runAs?.length || a.runAsAnyone ? { purpose: rulePurpose(rule) } : {}), ...(a.runAs ? { runAs: a.runAs } : {}), ...(a.runAsAnyone ? { runAsAnyone: true } : {}), ...(a.runAsFor ? { runAsFor: a.runAsFor } : {}) });
+export const runAsInput = (rule: Rule, a: AgentAction) => ({
+  ...(a.runAs?.length || a.runAsAnyone ? { purpose: rulePurpose(rule) } : {}),
+  ...(a.runAs ? { runAs: a.runAs } : {}), ...(a.runAsAnyone ? { runAsAnyone: true } : {}),
+  ...(a.runAsFor ? { runAsFor: a.runAsFor } : {}),
+});
 
 /** What a switch to a member means for the rest of the run: only their logins, or working for them. */
 const switched = (a: AgentAction) => a.runAsFor === "member"
@@ -629,7 +634,7 @@ const switched = (a: AgentAction) => a.runAsFor === "member"
   : "切换后只是用他的登录查，结果仍是给本人的。";
 
 /** Whose identity this run may take, one after another (run-as.ts), and who cannot be used this time. */
-async function runAsNote(app: App, rule: Rule, a: AgentAction) {
+export async function runAsNote(app: App, rule: Rule, a: AgentAction) {
   const SWITCHED = switched(a);
   if (a.runAsAnyone) {
     const agreed = await seqFilter(await runAsOf(app, { id: rule.id, actions: [a] }), (p) => consented(app, rule.id, p.userId));

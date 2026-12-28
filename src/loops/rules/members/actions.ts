@@ -11,7 +11,7 @@ import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
 import type {} from "../../../kernel/tools/module-hooks.ts";
 import { groupReplyStop, ownReplyStop } from "../../../kernel/runs/handling.ts";
-import { joinLane, ruleFiles, triggerOf, type ActionResult, type AgentAction } from "../actions.ts";
+import { joinLane, ruleFiles, runAsInput, runAsNote, triggerOf, type ActionResult, type AgentAction } from "../actions.ts";
 import { eventSummary } from "../compile.ts";
 import { RULES_MODULE } from "../module/activation.ts";
 import type { Rule, RuleAction, RuleEvent } from "../types.ts";
@@ -66,6 +66,7 @@ export async function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEven
     discussion ? `\n# 它所在的讨论（→ 是触发的那条，最新的在最后）\n\n${discussion}` : "",
     a.task ? `\n# 要你做的\n\n${a.task}` : "",
     await ruleFiles(app, rule),
+    await runAsNote(app, rule, a),
     "",
     reply === "auto"
       ? "最后的回答由机器人发在触发的那条消息下面，群里的人都看得到：只写能公开说的结论，不写只有本人能看的内容。"
@@ -83,7 +84,7 @@ export async function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEven
       assistantScope: { spaces: null, userId, denyTools: unattendedDenied(), lark },
       ...(reply === "auto" ? { replyAt: { ...at!, inThread: a.ownTopic || !!m!.topicId } } : {}),
       ...(reply === "none" ? {} : { ownReply: at }),
-      rule: { id: rule.id, name: rule.name, event: rule.trigger.event, own: true, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: a.merge, mergeReply: a.mergeReply },
+      rule: { id: rule.id, name: rule.name, event: rule.trigger.event, own: true, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: a.merge, mergeReply: a.mergeReply, ...runAsInput(rule, a) },
       triggers: slot.triggers, ...("resumeFromRun" in slot && slot.resumeFromRun ? { resumeFromRun: slot.resumeFromRun } : {}),
       ...routineRunInput(app, userId),
     },

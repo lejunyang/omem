@@ -12,6 +12,7 @@ import { deleteOwnRule, ownRules, saveOwnRule } from "../../../../src/loops/rule
 import { ownRulesDone } from "../../../../src/loops/rules/engine.ts";
 import { attachOmemEvents } from "../../../../src/loops/rules/omem-events.ts";
 import { getRule, listRules, ruleById, saveRule } from "../../../../src/loops/rules/store.ts";
+import { setAssist } from "../../../../src/kernel/identity/member-assist.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { actingAs, actingMember, assignmentValid, releaseAssignment, readersFor } from "../../../../src/kernel/identity/run-subjects.ts";
 import { consented, decideRunAs, rulePurpose, runAsForRun } from "../../../../src/loops/rules/run-as.ts";
@@ -250,7 +251,8 @@ it("升级前的“我的运行提醒”搬过来照常：同样的运行提醒�
 });
 
 it("成员个人规则按名单和用途借用登录，审批只由持有人决定，撤回、改规则和到期后失效", async () => {
-  const { app } = await setup();
+  const { app, tell, said, queued } = await setup();
+  await setAssist(app, { people: { lin: { perDay: 2, uses: ["shared"] } } });
   const userId = "lin", holder = "zhao", cap = "rules.delegation.use";
   await grant(app, userId, cap);
   const draft = (task: string) => agent({ runAs: [holder], runAsFor: "member", task, reply: "none" });
@@ -301,8 +303,13 @@ it("成员个人规则按名单和用途借用登录，审批只由持有人决�
   expect(rulePurpose(next)).not.toBe(rulePurpose(rule));
   await decideRunAs(app, rule.id, holder, true, holder);
   expect((await act(holder)).isError).toBe(true);
-  const fresh = await job(rulePurpose(next));
-  expect((await callTool(fresh, "act_as", { user: holder })).isError).toBe(false);
+  await tell(said("这次退款的进度呢"));
+  const fired = (await queued()).find(r => (r.input.rule as { own?: boolean })?.own)!;
+  expect(fired.input.rule).toMatchObject({ id: rule.id, purpose: rulePurpose(next), runAs: [holder], runAsFor: "member" });
+  expect(fired.input.task).toContain("act_as");
+  const fresh = { ...ctx, runId: fired.id, spaceId: fired.spaceId! };
+  const switched = await callTool(fresh, "act_as", { user: holder });
+  expect(switched.isError, switched.text).toBe(false);
   await saveOwnRule(app, userId, rule.id, { ...draft("整理发票进度"), enabled: false }, "user");
   expect(await assignmentValid(fresh.runId)).toBe(false);
   releaseAssignment(ctx.runId);
