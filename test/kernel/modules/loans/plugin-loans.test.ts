@@ -1,18 +1,18 @@
 import { expect, it, vi } from "vitest";
-import { registerCredential } from "../../../src/kernel/agent/credentials/credential-registry.ts";
-import { credentialCommand } from "../../../src/kernel/agent/credentials/credential-outcome.ts";
-import { describeCall } from "../../../src/kernel/agent/commands/operation-facts.ts";
-import { commandLoan } from "../../../src/kernel/modules/plugins/loans/commands.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { decideLoan } from "../../../src/kernel/modules/plugins/loans/policy.ts";
-import { loanCapabilities, loanPolicy } from "../../../src/kernel/modules/plugins/loans/schema.ts";
-import { borrowedToolConnection } from "../../../src/kernel/modules/plugins/loans/tools.ts";
-import { setConnectionSharing } from "../../../src/kernel/identity/connections/connection-sharing.ts";
-import { registerLoginProvider } from "../../../src/kernel/identity/connections/providers.ts";
-import { markShareable } from "../../../src/kernel/identity/connections/shareable-providers.ts";
-import { storeConnection } from "../../../src/kernel/identity/vault.ts";
-import { testApp } from "../../helpers.ts";
+import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
+import { credentialCommand } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { describeCall } from "../../../../src/kernel/agent/commands/operation-facts.ts";
+import { commandLoan } from "../../../../src/kernel/modules/plugins/loans/commands.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
+import { decideLoan } from "../../../../src/kernel/modules/plugins/loans/policy.ts";
+import { loanCapabilities, loanPolicy } from "../../../../src/kernel/modules/plugins/loans/schema.ts";
+import { borrowedToolConnection } from "../../../../src/kernel/modules/plugins/loans/tools.ts";
+import { setConnectionSharing } from "../../../../src/kernel/identity/connections/connection-sharing.ts";
+import { registerLoginProvider } from "../../../../src/kernel/identity/connections/providers.ts";
+import { markShareable } from "../../../../src/kernel/identity/connections/shareable-providers.ts";
+import { storeConnection } from "../../../../src/kernel/identity/vault.ts";
+import { testApp } from "../../../helpers.ts";
 
 it("借用权限按角色、个人和档案隔离，逐个检查权限点与资源，拒绝优先", async () => {
   const app = await testApp();
