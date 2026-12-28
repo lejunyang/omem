@@ -115,13 +115,13 @@ stages:
 
 | 写法 | 意思 |
 | --- | --- |
-| `space: <空间 id>` | 归这个空间：那里有“改流程”（`flows.edit`，默认给“管理”）的人能新建、改、删；只能用在它和它下面的仓库空间，别的空间看不到，实例主人也不能拿去别处用。不写是通用流程，只有实例主人能改 |
+| `space: <空间 id>` | 归这个空间：那里有“改流程”（`flows.edit`，默认给“管理”）的人能新建、改、删；只能用在它和它下面的仓库空间，别的空间看不到，实例主人也不能拿去别处用。不写是通用流程，要有“改通用流程”（`flows.templates`） |
 | `from: { flow, version }` | 从哪份通用流程复制来的，和复制时知识库的提交。由“复制一份”写上 |
 | 阶段的 `tiers: [<级别编号>…]` | 只有这几级的事项才有这一段，见 3.3 |
 | `by: { role: qa }`、`gate: { role: … }` | 团队跟踪设置里的角色，见 3.2 |
 
 - **谁能改哪份**只在 `src/loops/flows/team/access.ts` 判断：原来那份和要存的这份都得归他改，所以不能把别处的流程改成自己的，也不能把自己的改成通用的。
-- **带插件执行动作的**（`runner`），管理者提交后先发卡给实例主人，批准了才存；内容一变就要再批。
+- **带插件执行动作的**（`runner`），由有编辑权的人提交，先发卡给本机账号持有人，批准时和保存前都重查提交人权限。内容一变就要再批。
 - **复制一份**（`team/copy.ts`）只从通用流程复制，去掉模板的 `for.spaces`。`GET /api/flows/:id/source` 给出模板复制那时和现在的原文，页面逐行对比，不合并。
 - **提示不拒绝**（`team/hints.ts`）：用到团队级别清单里没有的编号、还没设人的角色，校验和列表给提示。通用流程看它的适用空间，没写就看所有团队空间。
 - **模板跟着大家的改法走**（`team/habits.ts`、`team/template-proposal.ts`）：最近连着 3 件在自己的步骤里改了同一处，就提议模板也这样改；各段实际花了几个工作日、停住过几件写在流程页。口径见 [team-tracking.md](team-tracking.md) 第 14 节。第 9 节的 coach 复盘看的是用时、返工和关卡，只看本人的事项，两件事各走各的。
@@ -871,7 +871,7 @@ npm run build
 
 契约见 [插件开发](../plugins.md#流程的完成信号)。从 `src/loops/flows/plugins/signals.ts`、`plugin-runner.ts`、`plugin-gates.ts` 读起。信号与 Git 共用 checkGitSignals，运行器使用持久的 flow-runner 运行，检查接在阶段完成入口，保留既有对象状态、验收、签字与关卡升降。
 
-运行器授权绑定流程定义版本。本人通过流程保存接口或自己的助手提交新版本，卡片列出哪个阶段由哪个插件执行、执行什么动作。本人点「启用」后生效。阶段尝试的幂等键使用运行 id。检查设置存在本机 kv 的 `flow-checks:<流程id>`，启用时的 mandatory 决定错误是否暂停。
+运行器授权绑定流程定义版本。流程编辑者可以通过流程保存接口或自己的助手提交新版本，卡片列出提交人、哪个阶段由哪个插件执行、执行什么动作。本机账号持有人点「启用」后生效。阶段尝试的幂等键使用运行 id。检查设置存在本机 kv 的 `flow-checks:<流程id>`，启用时的 mandatory 决定错误是否暂停。
 
 网页（2026-11-22 接上）：
 - 流程定义页（`web/src/modules/flows/views/Flows.vue`）每一段有“改谁来做、怎么算完”（`modules/flows/components/FlowStageHooks.vue`）：选项来自 `GET /api/flows` 的 signals / runners，按内置和插件分组；选中后写进 YAML 文本（`web/src/modules/flows/lib/flow-hooks.ts` 的 `writeCarrier` / `writeDone`，保留注释），仍经 `/api/flows/validate` 核对、`PUT /api/flows/:id` 保存。参数的 JSON Schema 是扁平的字符串、数字、布尔、枚举时画成表单，否则是 JSON 框。保存返回 `askId` 时页面写“已提交，等你启用才生效”，就地给启用 / 不用。定义里用到的信号或运行器没有插件提供时照样列出并标“停用了”。

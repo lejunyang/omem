@@ -18,7 +18,8 @@ import { all, run } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { saveRole } from "../../../src/kernel/identity/permissions.ts";
+import { addMember, createApiToken, createUser, personalSpaceId, setUserRole } from "../../../src/core/users.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { gateSettingsForFlow, saveGateChecks } from "../../../src/loops/flows/plugins/gates.ts";
@@ -188,7 +189,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", async mode 
     });
   });
   const job = (fail = false) => ({ id: "job", name: "运行作业", by: { runner: "stagekit:job", with: { fail } }, budget: { minutes: 10 } });
-  it.each(["http", "save_flow"] as const)("%s 只接受本人提交流程，确认卡答复后才启用运行器", async entry => {
+  it.each(["http", "save_flow"] as const)("%s 提交要有模板权限，确认插件运行器前再查提交人的权限", async entry => {
     const id = entry === "http" ? "runner-http" : "runner-tool";
     const yaml = JSON.stringify({ id, name: "流程授权", stages: [job()] });
     const definition = parseFlow(yaml);
@@ -202,13 +203,15 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", async mode 
       spaceId: userId === "owner" ? "personal" : "personal-" + userId, spaces: null, runId: null }, "save_flow", { yaml });
     try {
       if (entry === "http") expect((await put(memberHeaders)).statusCode).toBe(403);
-      else expect(await tool(member)).toMatchObject({ isError: true, deniedCapability: "owner" });
+      else expect(await tool(member)).toMatchObject({ isError: true, deniedCapability: "flows.edit" });
       expect((await catalog()).drafts).not.toContainEqual(expect.objectContaining({ id }));
+      const role = await saveRole(app, { id: id + "-writer", name: "模板编辑", scope: "global", permissions: ["flows.templates"] });
+      await setUserRole(app, member, role.id);
       if (entry === "http") {
-        const response = await put(ownerHeaders);
+        const response = await put(memberHeaders);
         expect(response.statusCode).toBe(200);
         expect(response.json().askId).toEqual(expect.any(String));
-      } else expect(await tool("owner")).toMatchObject({ isError: false, text: expect.stringContaining("等本人确认") });
+      } else expect(await tool(member)).toMatchObject({ isError: false, text: expect.stringContaining("本机账号持有人确认") });
       const { drafts, flows } = await catalog();
       expect(flows).not.toContainEqual(expect.objectContaining({ id }));
       const draft = drafts.find((d: { id: string }) => d.id === id);
@@ -217,7 +220,10 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", async mode 
         .toContain("运行作业：这个阶段会由插件 stagekit:job 执行：写入标记");
       const answer = (headers: typeof ownerHeaders) => server.inject({ method: "POST", url: card + "/answer", headers, payload: { choice: 0 } });
       expect((await answer(memberHeaders)).statusCode).toBe(404);
+      await setUserRole(app, member, "member");
+      expect((await answer(ownerHeaders)).statusCode).toBe(403);
       expect(await runnerApproved(app, definition)).toBe(false);
+      await setUserRole(app, member, role.id);
       expect((await answer(ownerHeaders)).statusCode).toBe(200);
       expect((await catalog()).flows).toContainEqual(expect.objectContaining({ id, definition }));
       expect(await runnerApproved(app, definition)).toBe(true);

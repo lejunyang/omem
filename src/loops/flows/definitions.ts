@@ -338,7 +338,7 @@ export async function flowEditedBy(app: App, f: FlowDefinition) {
 /** `author`：谁写的这一版；带插件执行动作的由主人批准后才存，写的人是提交的那位。 */
 export async function saveFlow(app: App, raw: string, by: string, confirmedRunner = false, author = by) {
   const f = await parseFlowForSave(app, raw);
-  if (hasRunner(f) && !(confirmedRunner && by === "owner") && !await runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
+  if (hasRunner(f) && !(confirmedRunner && by === (await hostAccount(app)).userId) && !await runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
   const path = file(app, f.id);
   mkdirSync(join(app.libraryDir, "_flows"), { recursive: true });
   writeFileSync(path, raw.endsWith("\n") ? raw : `${raw}\n`);

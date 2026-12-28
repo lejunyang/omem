@@ -157,7 +157,8 @@ export async function memberToolAccess(app: App, userId: string, scope: ToolScop
     // Space-specific and general templates have distinct grants. Check the actual template again on save.
     if (name === "save_flow" && access.preset !== "owner") {
       const writable = writableInRun(access.spaces.filter(s => s.kind !== "personal" && access.source("flows.edit", s.id)).map(s => s.id));
-      return writable.length || access.source("flows.templates") ? { ...allowedScope, writable } : await denied();
+      return writable.length || access.source("flows.templates") ? { ...allowedScope, writable }
+        : { deniedCapability: cap, reason: "起草空间流程需要该空间的“改流程”，未指定空间需要“改通用流程”" };
     }
     if (name === "attention_rules" && access.source("sources.levels.manage")) return allowedScope;
     if (name === "set_lark_backfill" && !await can(app, userId, "connector.use")) return denied();

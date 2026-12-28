@@ -34,6 +34,7 @@ import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } f
 import { flowView } from "./view.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { isOwner } from "../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { tierNames } from "../team/hints.ts";
 import { ticketTurn } from "../requests/tickets.ts";
 
@@ -590,7 +591,8 @@ export async function stopFlowNow(app: App, id: string, userId: string, reconcil
 
 export async function proposeFlow(app: App, raw: string, by: FlowActor & { userId: string }, inline?: {itemId: string; startedAt: string}) {
   const f = await parseFlowForSave(app, raw), space = f.space ? await getSpace(app, f.space) : null, names = await tierNames(app, f);
-  const to = hasRunner(f) ? "owner" : by.userId;
-  return createAsk(app, { runId: by.runId ?? null, userId: to, question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${space ? `归「${space.name}」${to !== by.userId ? `，${await displayName(app, by.userId)}提交的，有交给插件执行的阶段，要你批准` : ""}。\n` : ""}${describeFlow(f)}\n${(await seqMap(f.stages, async (s) => { const w = await describeStage(s, personLabel(app, await isOwner(app, to), f.space), f.space ? "事项主人" : undefined); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}${s.tiers ? `；只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有` : ""}`; })).join("\n")}`,
+  const to = hasRunner(f) ? (await hostAccount(app)).userId : by.userId;
+  const submitted = to !== by.userId ? `${await displayName(app, by.userId)}提交的，有交给插件执行的阶段，要你批准。\n` : "";
+  return createAsk(app, { runId: by.runId ?? null, userId: to, question: `${inline ? `这次的「${f.name}」已走完，要存成以后可复用的模板吗？` : `启用流程「${f.name}」吗？`}\n${space ? `归「${space.name}」${submitted ? "，" : "。\n"}` : ""}${submitted}${describeFlow(f)}\n${(await seqMap(f.stages, async (s) => { const w = await describeStage(s, personLabel(app, await isOwner(app, to), f.space), f.space ? "事项主人" : undefined); return `- ${s.name}：${w.carrier}；${w.gate}，${w.done}${w.when ? `；${w.when}` : ""}${[w.ai, w.time, w.budget].filter(Boolean).map((v) => `；${v}`).join("")}${s.tiers ? `；只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有` : ""}`; })).join("\n")}`,
     options: [{ label: inline ? "存成模板" : "启用" }, { label: "不用" }], allowText: false, context: { handler: "flow-save", raw, by: by.userId, ...(inline ? { itemId: inline.itemId, inlineStartedAt: inline.startedAt } : {}) } });
 }

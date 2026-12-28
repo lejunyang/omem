@@ -1,12 +1,13 @@
 /** 归空间的流程（src/loops/flows/team/）：他能改哪些空间的、列表怎么分组。 */
-import { capIn } from "../../../lib/caps";
+import { capIn, hasCap } from "../../../lib/caps";
 import { state } from "../../../store";
 import type { FlowFile } from "./flow";
 
 /** 他能改流程的团队空间；个人空间不能有自己的流程。 */
 export const editableSpaces = () => state.spaces.filter((s) => s.kind !== "personal" && capIn("flows.edit", s.id));
-/** “流程定义”给谁看：主人，和管着某个团队空间流程的人。 */
-export const keepsFlows = () => !state.me || state.me.role === "owner" || editableSpaces().length > 0;
+/** General templates and each team's templates have separate grants. */
+export const editsTemplates = () => hasCap("flows.templates");
+export const keepsFlows = () => !state.me || editsTemplates() || editableSpaces().length > 0;
 
 /** 列表分组：通用的在前，团队的按空间。没有团队流程时只有一组。 */
 export function groupFlows<T extends FlowFile>(files: T[], spaceName: (id: string) => string) {

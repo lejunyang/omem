@@ -199,12 +199,16 @@ registerAskHandler("flow-plugin-gate", async (app, ask, ctx) => {
 
 registerAskHandler("flow-save", async (app, ask, ctx) => {
   if (ask.answeredBy !== ask.userId || ask.choice !== 0) return;
-  await saveFlow(app, String(ctx.raw), ask.userId, true, typeof ctx.by === "string" ? ctx.by : ask.userId);
+  const author = typeof ctx.by === "string" ? ctx.by : ask.userId;
+  const raw = String(ctx.raw), f = parseFlow(raw, false);
+  await requireFlowEdit(app, author, f.id, f);
+  await saveFlow(app, raw, ask.userId, true, author);
 }, async (app, ask, ctx, by, answer) => {
-  if (ask.userId !== by) throw new HttpError(403, "流程定义只能由主人、或管它那个空间的人确认启用");
+  if (ask.userId !== by) throw new HttpError(403, "只有这份草稿的确认人可以决定是否启用");
   if (answer.choice !== 0) return;
   const f = parseFlow(String(ctx.raw), false);
   await requireFlowEdit(app, by, f.id, f);
+  if (typeof ctx.by === "string" && ctx.by !== by) await requireFlowEdit(app, ctx.by, f.id, f);
 });
 
 export async function flowReminders(app: App, at = new Date()) {

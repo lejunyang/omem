@@ -55,7 +55,7 @@ export function registerFlowTools() {
       const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       if (r?.kind === "flow-review") return (await import("../team/template-proposal.ts")).proposeReviewed(ctx.app, { id: r.id, userId: ctx.userId, flowId: String(r.input.flowId), items: (r.input.reviews as { itemId: string }[]).map((x) => x.itemId) }, a.yaml, a.why ?? "复盘最近结束的几件事看出来的");
       const ask = await (await import("../engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
-      return `流程草稿等本人确认：${ask.id}`;
+      return ask.userId === ctx.userId ? `流程草稿等本人确认：${ask.id}` : `流程使用本机插件，已交给本机账号持有人确认：${ask.id}`;
     },
   });
 

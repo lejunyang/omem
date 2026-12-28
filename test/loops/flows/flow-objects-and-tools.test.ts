@@ -326,11 +326,11 @@ describe("对象与工具", () => {
     await __testHandlers.get("flow-stage")!({ app, run: await getRun(app, stageRun), signal: new AbortController().signal, event: () => {}, output: () => {} });
     expect(runner.runRole).toHaveBeenCalledOnce();
   });
-  it("save_flow 是待确认草稿，非本人的回答不落盘，启用才保存", async () => {
+  it("save_flow 是待确认草稿，非指定确认人的回答不落盘，启用才保存", async () => {
     const app = await appFor(), raw = yaml([stage("a", { by: "owner" })]);
     const a = await proposeFlow(app, raw, { actor: "assistant", userId: "owner" });
     expect(a.question).toContain("你来做"); expect(existsSync(join(app.libraryDir, "_flows", "demo.yaml"))).toBe(false);
-    await expect(answerAsk(app, a.id, { choice: 0, by: "another" })).rejects.toThrow("主人"); expect(listFlows(app)).toEqual([]);
+    await expect(answerAsk(app, a.id, { choice: 0, by: "another" })).rejects.toMatchObject({ status: 403 }); expect(listFlows(app)).toEqual([]);
     const b = await proposeFlow(app, raw, { actor: "assistant", userId: "owner" });
     await answerAsk(app, b.id, { choice: 0, by: "owner" }); expect((await readFlow(app, "demo")).name).toBe("示例交付");
   });

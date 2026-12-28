@@ -5,7 +5,7 @@ import { del, get, post, put } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
 import { handedTo, type FlowFile } from "../lib/flow";
 import { doneOf, pluginOf, readStages, setFlowKey, stagePluginParts, summarySignal, type FlowCheck, type FlowHooks, type PendingCheck, type PluginNames, type StageSummary, type UnavailableCheck, type UnavailableReference } from "../lib/flow-hooks";
-import { editableSpaces, groupFlows, keepsFlows } from "../lib/team";
+import { editableSpaces, editsTemplates, groupFlows, keepsFlows } from "../lib/team";
 import FlowChecks from "../components/FlowChecks.vue";
 import FlowCopy from "../components/FlowCopy.vue";
 import FlowSource from "../components/FlowSource.vue";
@@ -69,6 +69,7 @@ async function answerDraft(d: Draft, choice: 0 | 1) {
 
 /** 他能改流程的空间；不是主人的，新的流程归其中一个。 */
 const spaces = computed(editableSpaces);
+const templates = computed(editsTemplates);
 const home = computed(() => (spaces.value.find((s) => s.id === state.space) ?? spaces.value[0])?.id ?? "");
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 const homeName = computed(() => spaceName(home.value));
@@ -119,7 +120,7 @@ function pluginNote(id: string) {
 }
 const current = computed(() => files.value.find((f) => f.id === selected.value));
 const groups = computed(() => groupFlows(files.value, spaceName));
-/** The open one is theirs to change; a shared flow is the owner's, and can be copied for a team instead. */
+/** The server checks permission for the original scope as well as the new one. */
 const editable = computed(() => !current.value || current.value.canEdit !== false);
 const copying = ref(false);
 async function copied(r: { id: string; ask?: string }) {
@@ -203,7 +204,7 @@ const canLeave = () => !changed.value || confirmDialog("放弃没保存的修改
 /** Open a flow, or (none given) a new one written by hand. */
 async function open(file?: FlowFile) {
   if (busy.value || !await canLeave()) return;
-  const next = file?.raw ?? (ownerOnly.value ? setFlowKey(template, "space", home.value) : template);
+  const next = file?.raw ?? (templates.value ? template : setFlowKey(template, "space", home.value));
   copying.value = false;
   if (next !== raw.value) reading.value = shown.value = null;
   selected.value = file?.id ?? null;
@@ -338,10 +339,10 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
         <FlowCopy v-if="copying && selected" :from="selected" :name="title" :taken="files.map((f) => f.id)" @copied="copied" @cancel="copying = false" />
         <div v-if="editable && spaces.length && !reading?.problem" class="row wrap home">
           <span class="small">归哪里管</span>
-          <UiSelect :model-value="shown?.space ?? ''" size="sm" width="200px" aria-label="归哪里管" :disabled="busy" :options="[...(ownerOnly ? [] : [{ value: '', label: '通用流程' }]), ...spaces.map((s) => ({ value: s.id, label: s.name }))]" @change="(v) => (raw = setFlowKey(raw, 'space', v || undefined))" />
-          <span class="muted small">{{ shown?.space ? `${spaceName(shown.space)}的管理者能改，只用在这个空间和它下面的仓库` : "哪个空间都能用，只有主人能改" }}</span>
+          <UiSelect :model-value="shown?.space ?? ''" size="sm" width="200px" aria-label="归哪里管" :disabled="busy" :options="[...(templates ? [{ value: '', label: '通用流程' }] : []), ...spaces.map((s) => ({ value: s.id, label: s.name }))]" @change="(v) => (raw = setFlowKey(raw, 'space', v || undefined))" />
+          <span class="muted small">{{ shown?.space ? `${spaceName(shown.space)}里有“改流程”权限的人能改，只用于这个空间和下属仓库` : "各空间都能用，需要“改通用流程”权限才能改" }}</span>
         </div>
-        <p v-else-if="!editable" class="muted small">{{ current?.definition?.space ? `这份流程归「${spaceName(current.definition.space)}」，由那里的管理者改。` : `这是通用流程，只有主人能改。${spaces.length ? "想按自己团队的做法改，复制一份。" : ""}` }}</p>
+        <p v-else-if="!editable" class="muted small">{{ current?.definition?.space ? `这份流程归「${spaceName(current.definition.space)}」，需要该空间的“改流程”权限。` : `这是通用流程，需要“改通用流程”权限。${spaces.length ? "想按自己团队的做法改，复制一份。" : ""}` }}</p>
         <FlowSource v-if="selected && current?.definition?.from" :id="selected" />
         <ul v-if="shown?.hints?.length" class="hints small"><li v-for="h in shown.hints" :key="h">{{ h }}。</li></ul>
         <p v-if="shown?.description" class="muted desc">{{ shown.description }}</p>
