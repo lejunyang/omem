@@ -53,7 +53,7 @@ import { heardInReception } from "./reception-name.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import {
   QUIET_EVENTS, sdkLogger, postBotAnswer, transferTurnCard, answerNote, type Inbound, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, attachmentRequests, type AttachmentRequest, rememberBotAnswer, noteLateDelivery,
-  firstDelivery, goneReplyPlace, kv, releaseTopicRoot,
+  firstDelivery, goneReplyPlace, kv, releaseTopicRoot, spoken, botQuestion,
 } from "./messages.ts";
 import { larkNotificationOutlet } from "./notifications.ts";
 import { registerBotReplies } from "./replies.ts";
@@ -297,19 +297,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     return !m.fromApp && m.senderId && !out.includes(`<at id=${m.senderId}>`) ? `<at id=${m.senderId}></at> ${out}` : out;
   };
 
-  /** The bot's own @ goes away; other people keep their name (「结合 @小李 在文档里…」 means something). */
-  const spoken = (m: Inbound, verbatim = false) => {
-    const rendered = m.text.replace(/@_user_\d+/g, (key) => {
-      const who = m.mentionNames?.[key];
-      if (!who && verbatim) return key;
-      return who && !who.isBot ? `@${who.name}` : "";
-    });
-    if (verbatim) return rendered;
-    const words = rendered.replace(/[ \t]{2,}/g, " ").trim();
-    const note = attachmentNote({ messageId: m.messageId, type: m.type, content: m.raw });
-    return words && note ? `${words}\n${note}` : words;
-  };
-
   /**
    * The gatekeeper decides, then the guest role answers in restricted mode (lark-guest.ts).
    * 只有其他机器人来问才等规则，只看原消息的普通规则认领。现状如此，统一见后续切片。
@@ -321,7 +308,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       await ruled;
       if (await messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule()) return false;
     } else if (!guestsAllowed(app, m.chatType)) return false;
-    const text = spoken(m);
+    const { text, quoted } = botQuestion(m);
     if (!text || (!m.fromApp && m.chatType === "group" && await extensions("guestRoundAnswers")[0]?.(app, m.chatId, ruled))) return false;
     const bound = m.chatType === "group" ? (await chatSettings(app, channel, m.chatId)).guestSpec : undefined;
     const event = bound ? undefined : await ruleMessage(m);
@@ -346,7 +333,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const r = await askAsGuest(app, {
       chatId: m.chatId, chatType: m.chatType, chatName: m.chatType === "group" ? groupName(m.chatId) : undefined, messageId: m.messageId,
       senderId: m.senderId, senderName: m.senderName, fromApp: !!m.fromApp, text,
-      context: m.chatType === "group" ? await groupContext(m) : "", groupSpace: m.chatType === "group" ? await groupSpace(m.chatId) : undefined,
+      context: m.chatType === "group" ? [quoted, await groupContext(m)].filter(Boolean).join("\n") : "",
+      groupSpace: m.chatType === "group" ? await groupSpace(m.chatId) : undefined,
       gateOnly: withOwner, bot: ref, ...(guestSpec && { guestSpec, topicId: m.topicId }),
       ...(match && { guestRuleId: match.ruleId }),
     }, spec);
@@ -375,7 +363,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const owner = ownerOpenId();
     if (!owner) return;
     const { buildCard, recordInteraction, sendEphemeral } = await import("../messages/lark-send.ts");
-    const a: GuestApproval = { bot: ref, runId, chatId: m.chatId, chatName: groupName(m.chatId), senderName: m.senderName, text: spoken(m), reason, inbound: m };
+    const a: GuestApproval = { bot: ref, runId, chatId: m.chatId, chatName: groupName(m.chatId), senderName: m.senderName, text: spoken(m) || "只 @ 了机器人", reason, inbound: m };
     const card = buildCard(guestApprovalCard(a));
     let messageId: string | undefined;
     if (await ownerInChat(app, m.chatId)) messageId = (await sendEphemeral(m.chatId, owner, card, extra ? ref : null).catch(() => null))?.messageId;
@@ -455,7 +443,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           groupAnswer: () => groupAnswer(m, who, spoken),
           situationQuestion: async () => {
             const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
-            return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: await who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) });
+            const { text, quoted } = botQuestion(m);
+            return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: await who(m), text: quoted ? `${text}\n${quoted}` : text, topicId: m.topicId, bot: ref, at: Number(m.createTime) });
           },
           supervisorTopic, answersHumanGroupAsk, markAddressed, rules: event => dispatchToRules(m.heard ?? m, event),
         });
@@ -491,7 +480,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
     const isOwner = userId === OWNER;
     if (m.chatType === "p2p" && isOwner) await kv(app, key("lark_owner_chat"), m.chatId);
-    const text = spoken(m, !!supervisorThreadId);
+    const { text, mentionOnly } = botQuestion(m, !!supervisorThreadId);
     const recent = m.followsAsk ? request : undefined;
     const anchor = recent?.root ?? m.messageId;
     let topicId = m.topicId;
@@ -542,6 +531,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             return topic;
           },
           quote: m.quote,
+          // 补给 Agent 的说明不能拿去回答会话里待确认的问题。
+          meta: mentionOnly ? { mentionOnly } : undefined,
           userId,
           // Material without words: the instruction usually comes right after; the next message shortens the wait again.
           // An attachment following its request needs no wait for words: they came first.

@@ -90,8 +90,10 @@ describe("绑定群 claimChat", () => {
     const client: any = new Proxy(() => {}, { get: (_t, key) => key === "then" ? undefined : client, apply: () => Promise.resolve({ code: 0, data: {}, bot: { open_id: "ou_bot", app_name: "助手" } }) });
     const h = await setupLarkBot(app, "main", client);
     for (const sender of ["ou_owner", "ou_member", "ou_guest"]) {
-      await h.message({ sender: { sender_type: "user", sender_id: { open_id: sender } }, message: { message_id: `om_${sender}`, chat_id: "oc_demo", chat_type: "group", message_type: "text", content: JSON.stringify({ text: "@_user_1 追问" }), create_time: String(Date.now()), mentions: [{ key: "@_user_1", name: "助手", id: { open_id: "ou_bot" } }] } });
+      const text = sender === "ou_member" ? "@_user_1" : "@_user_1 追问";
+      await h.message({ sender: { sender_type: "user", sender_id: { open_id: sender } }, message: { message_id: `om_${sender}`, chat_id: "oc_demo", chat_type: "group", message_type: "text", content: JSON.stringify({ text }), create_time: String(Date.now()), mentions: [{ key: "@_user_1", name: "助手", id: { open_id: "ou_bot" } }] } });
       await h.settled();
+      if (sender === "ou_member") expect(vi.mocked(receive).mock.calls.at(-1)?.[1].text).toContain("只 @ 了你");
     }
     await h.chatEvent({ chat_id: "oc_demo", event_id: "changed", after_change: { name: "项目 A 已完结" } }, "updated");
     await saveContext(app, { id: i.contextId, kind: "situation", knobs: { endWhen: { field: "chat.name", op: "contains", value: "已完结" } } });

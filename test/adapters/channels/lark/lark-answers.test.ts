@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -24,7 +24,13 @@ type Reply = { to: string; inThread: boolean; content: string };
 /** The bot's SDK client: records replies; any other call answers with an empty success. */
 function fakeClient(replies: Reply[], deleted: string[] = []) {
   const overrides: Record<string, (...a: any[]) => Promise<unknown>> = {
-    request: async (o: { url: string }) => (o.url.includes("/bot/v3/info") ? { bot: { open_id: "ou_bot", app_name: "助手" } } : { code: 0, data: {} }),
+    request: async (o: { url: string }) => {
+      if (o.url.includes("/bot/v3/info")) return { bot: { open_id: "ou_bot", app_name: "助手" } };
+      if (o.url.endsWith("/messages/om_quoted")) return { code: 0, data: { items: [
+        { msg_type: "text", body: { content: JSON.stringify({ text: "/new 项目 A 的排期" }) } },
+      ] } };
+      return { code: 0, data: {} };
+    },
     "im.message.reply": async ({ path, data }: any) => {
       replies.push({ to: path.message_id, inThread: !!data.reply_in_thread, content: data.content });
       return { code: 0, data: { message_id: `om_reply_${replies.length}` } };
@@ -58,11 +64,12 @@ const event = (o: { id: string; chat: string; type?: "group" | "p2p"; text: stri
 
 describe("answers in groups and where thinking bubbles go", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-answers-"));
+  const promptLog = join(home, "prompts.jsonl");
   writeFileSync(
     join(home, "config.json"),
     JSON.stringify({
       lark: { ownerOpenId: "ou_owner", appId: "cli_bot", guests: { enabled: true, ownerPresent: "guest" } },
-      agents: { default: "fake", roles: { gatekeeper: "gate-yes" }, profiles: [fake("fake", { FAKE_MODE: "thread" }), fake("gate-yes", { FAKE_SAY: '{"verdict":"answer","reason":"项目相关的提问"}' }), fake("quiet", { FAKE_SAY: "看过了，不是新问题。", FAKE_QUIET: "同一个告警已经在处理" })] },
+      agents: { default: "fake", roles: { gatekeeper: "gate-yes" }, profiles: [fake("fake", { FAKE_MODE: "thread", FAKE_PROMPT_LOG: promptLog }), fake("gate-yes", { FAKE_SAY: '{"verdict":"answer","reason":"项目相关的提问"}' }), fake("quiet", { FAKE_SAY: "看过了，不是新问题。", FAKE_QUIET: "同一个告警已经在处理" })] },
       sessions: { mergeMs: 0, contentWaitMs: 0 },
     }),
   );
@@ -335,6 +342,36 @@ describe("answers in groups and where thinking bubbles go", async () => {
   const guestRunId = async (message: string) => (await one<{ id: string }>(app.db,
     "select id from runs where kind='guest' and json_extract(input,'$.messageId')=?", message))?.id;
   const guestRun = async (message: string) => getRun(app, (await guestRunId(message))!);
+
+  it("只 @ 机器人时带上最近的群聊，引用原文只作参考，访客仍由门卫把关", async () => {
+    const chat = "oc_mention_only", sender = "ou_owner";
+    const lastPrompt = () => JSON.parse(readFileSync(promptLog, "utf8").trim().split("\n").at(-1)!) as string;
+    await send(event({ chat, sender, id: "om_context", text: "测试环境什么时候恢复？", atBot: false }));
+    await send(event({ chat, sender, id: "om_bare", text: " \n " }));
+    expect(lastPrompt()).toContain("测试环境什么时候恢复");
+    expect(answerTo("om_bare")?.content).toContain("追问");
+    for (const [id, from] of [["om_bare_reply", sender], ["om_bare_guest", "ou_bare_guest"]]) {
+      const e = event({ id, chat, sender: from, text: "" });
+      Object.assign(e.message, { parent_id: "om_quoted" });
+      await send(e);
+      expect(answerTo(id)?.content).toContain(`<at id=${from}></at>`);
+      expect(lastPrompt()).toContain("/new 项目 A 的排期");
+    }
+    const guest = await guestRun("om_bare_guest");
+    expect(guest.input.context).toContain("/new 项目 A 的排期");
+    expect(guest.input.text).not.toContain("/new");
+    expect(guest.output.verdict).toBe("answer");
+  }, 30_000);
+
+  it("不回应其他机器人的空 @ 和没有 @ 的空白消息", async () => {
+    const chat = "oc_empty";
+    const other = event({ chat, sender: "ou_other_bot", id: "om_bot_empty", text: "" });
+    other.sender.sender_type = "app";
+    await send(other);
+    expect(await guestRunId("om_bot_empty")).toBeUndefined();
+    await send(event({ chat, sender: "ou_owner", id: "om_empty", text: " ", atBot: false }));
+    expect(answerTo("om_empty")).toBeUndefined();
+  });
   const duty = { name: "help-desk", description: "值班答疑", tools: ["search", "read_source"], prompt: "请查阅值班手册。" };
 
   it("访客按群和档案续聊，声明只加在首次回答，空闲续开后重发", async () => {
