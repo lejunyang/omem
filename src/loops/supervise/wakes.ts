@@ -165,10 +165,14 @@ export async function fireWake(app: App, w: WakeInput, trigger?: string): Promis
 
 const situationOf = async (app: App, w: WakeInput) => w.target.conversationId ? await one<{ status: string; window_until: string; closing_run: string | null }>(app.db, "select status,window_until,closing_run from situation_instances where conversation_id=?", w.target.conversationId) : undefined;
 /** Where it wakes. Set where the work was then; the owner may have carried it on elsewhere since (agents/home.ts). */
-const targetOf = async (app: App, w: WakeInput): Promise<WakeTarget> => w.target.conversationId && !await situationOf(app, w) ? { ...w.target, conversationId: await homeFor(app, w.setBy.runId, w.target.conversationId, w.setAt) } : w.target;
+const targetOf = async (app: App, w: WakeInput): Promise<WakeTarget> => !w.onScript?.temporary && w.target.conversationId && !await situationOf(app, w) ? { ...w.target, conversationId: await homeFor(app, w.setBy.runId, w.target.conversationId, w.setAt) } : w.target;
 /** Nobody is left to wake, whatever happens next: a wake that keeps checking stops here too. */
 async function wakeOver(app: App, w: WakeInput, userId: string): Promise<string | null> {
   if (!activeUser(await findUser(app, userId))) return "设定唤醒的用户已停用";
+  if (w.onScript?.temporary) {
+    const thread = w.target.conversationId && await findThread(app, w.target.conversationId);
+    if (!thread || thread.userId !== userId || thread.status !== "active" || w.target.spec) return "临时观测的原会话已不可用";
+  }
   const situation = await situationOf(app, w);
   if (situation && (situation.status !== "active" || situation.closing_run || situation.window_until <= now())) return "这一次跟进的窗口已结束";
   const { conversationId } = await targetOf(app, w);
@@ -300,6 +304,7 @@ registerHandler("wake", async (ctx) => {
       return fire ? await deliverWake(ctx.app, (await getRun(ctx.app, ctx.run.id)).input as WakeInput, userId, fire, material) : {};
     });
     if (next && !r.skipped) throw new ResumeRunAt(Date.parse(next));
+    if (!fire) return { quiet: true, summary: "临时观测已到期，没有唤醒" };
     return { quiet: true, summary: r.skipped ? `没有唤醒：${r.skipped}` : `${fire}；已唤醒，运行 ${r.runId}`, runId: r.runId };
   }
   if (w.approvalId) {

@@ -112,6 +112,9 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const call = op.kind === "command" ? { command: op.executable, argv: op.argv ?? [], cwd: op.cwd ?? "", member: who.member, runId: ctx.runId } : null;
   const entry = call && !egress ? guest || credentialCommand(call.command, [...call.argv]) : undefined;
   const operation = entry && call ? await describeCall(app, entry, call, ctx) : null;
+  if (ctx.observationOnly && op.kind === "command" &&
+      (!entry || !call || !req.holderExecution || !(await credentialReadOnly(app, entry, call, operation)).read))
+    return { decision: "deny", message: "临时观测只允许运行凭据插件能确认只读的命令" };
   const knownRead = guest && call && (guestReadsAllowed(app) || managedLoan(app, guest)) ? await credentialReadOnly(app, guest, call, operation) : null;
   const managedGuest = !!guest && !!knownRead?.read && managedLoan(app, guest);
   const loan = managedGuest && call ? await commandLoan(ctx, guest, call.argv, operation, true) : "allow";

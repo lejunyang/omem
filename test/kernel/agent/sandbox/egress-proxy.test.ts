@@ -198,6 +198,22 @@ it("隔离网络只为当前运行和下载源的票据转发 GET", async () => 
   expect((await request(path, origin + downloadPath("another-run", source) + mod)).code).toBe(403);
 });
 
+it("临时观测只转发受管命令，其他流量在解析地址之前拒绝", async () => {
+  const path = socketPath();
+  const origin = "http://127.0.0.1:4321";
+  const resolve = vi.fn(async () => "127.0.0.1");
+  const proxy = await startProxy(path, { observationOnly: true, callback: { origin, token: "fixture" },
+    resolve, needsBody: () => false, check: async () => ({ allowed: true }) });
+  cleanup.push(() => proxy.close());
+  expect((await request(path, "http://example.test/query")).code).toBe(403);
+  expect((await request(path, origin + downloadPath("fixture", "b".repeat(64)))).code).toBe(403);
+  expect((await request(path, origin + "/api/command-gate", "POST")).code).toBe(403);
+  const [res, socket] = await tunnel(path, "example.test:443");
+  socket.destroy();
+  expect(res.statusCode).toBe(403);
+  expect(resolve).not.toHaveBeenCalled();
+});
+
 it("凭据命令的宿主回调经过出网代理仍能收到预检开始的通知", async () => {
   const port = await listen(http.createServer((_req, res) => { res.writeProcessing(); res.end("done"); }));
   const origin = "http://127.0.0.1:" + port;

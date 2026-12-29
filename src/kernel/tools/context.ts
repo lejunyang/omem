@@ -18,6 +18,8 @@ export interface ToolContext extends CallReaders {
   /** Account whose HOME the local process sees. Defaults to the machine login. */
   commandHomeUser?: string | null;
   commandSandbox?: CommandSandbox;
+  /** Issued only to an isolated temporary observation, never read from tool arguments. */
+  observationOnly?: boolean;
   /** Digest of process-level access a new tool token cannot replace on restart. */
   processAccess?: string;
   /** Host-selected directory for browsers opened locally by this run. */

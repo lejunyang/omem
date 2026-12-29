@@ -72,7 +72,7 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
   return [...new Set([...moduleSecretEnv(app), ...core])];
 }
 
-type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
+type MountContext = { observationOnly?: boolean; userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
   /** A cleanup process still follows the run's isolation policy, without reopening scratch or artifacts. */
   sessionCleanup?: boolean;
   /** A repository script has a worktree but no Agent login, skill folders or data view. */
@@ -108,7 +108,7 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
   const local = isLocalBackend(profile);
   // A delegation that stays in the sandbox gets a box whatever the owner chose for his own runs.
   const stays = await delegationInSandbox(app, runId);
-  if (settings.mode === "off" && !stays || accountOf(profile)) return {};
+  if (settings.mode === "off" && !stays && !context.observationOnly || accountOf(profile)) return {};
   if (!local) return { note: "云端或其他设备上的运行不在这台的沙箱里" };
   // null keeps guest and lending isolation independent of the owner’s rollout filter.
   const note = sandboxExclusion(settings, context.kind);
@@ -211,7 +211,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   // here, which it writes (its runtime lock): only the executable's folder stays read-only (ownMounts).
   const runtime = [join(data, "bin"), ...machineSkills, omemInstallDir(), dirname(dirname(process.execPath)),
     ...mounts.map(p => canonical(expandPath(p))).filter(p => !checked.writable.some(dir => under(p, dir)))].map(canonical);
-  const isolatedNetwork = !!profile && egressRequested(app.config, profile, true);
+  const isolatedNetwork = context.observationOnly || !!profile && egressRequested(app.config, profile, true);
   const dependencies = join(omemInstallDir(), "node_modules");
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));
   // Do not resolve a granted file's pathname a second time: launch pins this exact source.

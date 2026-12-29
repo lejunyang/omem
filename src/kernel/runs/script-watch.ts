@@ -11,6 +11,14 @@ import { extensions } from "../modules/extension-points.ts";
  * (context/metrics/script-take.ts), can use it without importing that loop.
  */
 
+/** Code belongs to one bounded wake. It has no entry in the shared probe library. */
+export const temporaryScript = z.strictObject({
+  name: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N}_.-]+$/u),
+  runtime: z.enum(["node", "python", "bash"]),
+  code: z.string().min(1).max(12_000).refine(s => !!s.trim(), "临时脚本不能为空"),
+  timeout_sec: z.number().int().min(1).max(120).default(20),
+});
+export type TemporaryScript = z.infer<typeof temporaryScript>;
 export type ScriptArgs = Record<string, string | number | boolean>;
 export type ScriptRun = { ok: boolean; output: string; error?: string; ms: number };
 /** `via`: what it runs for, in its event. `outputLimit`: how much it may print (20 000 characters unless said). */
@@ -24,9 +32,9 @@ export type WakeScripts = {
   /** Put to the owner on a card that is still unanswered. */
   proposed(app: App, name: string): boolean | Promise<boolean>;
   /** Run it once inside an existing run (no run of its own): the repeated checks of one wake. */
-  check(app: App, name: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }): Promise<ScriptRun>;
+  check(app: App, name: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }, temporary?: TemporaryScript): Promise<ScriptRun>;
   /** Run it once as a probe run under `parentId`, to be seen on the runs page. */
-  tryOnce(app: App, name: string, args: ScriptArgs, at: ScriptTry): Promise<ScriptRun & { runId: string }>;
+  tryOnce(app: App, name: string, args: ScriptArgs, at: ScriptTry, temporary?: TemporaryScript): Promise<ScriptRun & { runId: string }>;
 };
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints { wakeScripts: WakeScripts }

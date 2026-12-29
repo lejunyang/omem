@@ -20,9 +20,10 @@ import { handlingOf } from "../../../src/kernel/runs/handling.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { OWNER, createUser } from "../../../src/core/users.ts";
 import { runActions } from "../../../src/loops/rules/actions.ts";
-import { sandboxSupport } from "../../../src/kernel/agent/sandbox/sandbox.ts";
+import { registerCredential } from "../../../src/kernel/agent/credentials/credentials.ts";
+import { egressSupport, sandboxSupport } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudgetForTests, type Delivered, type FirstLookInput } from "../../../src/kernel/agent/first-look/first-look.ts";
-import { getProbe, listProbes, matchProbe, runProbes, saveProbe, tryProbe } from "../../../src/loops/rules/probes/probes.ts";
+import { getProbe, listProbes, matchProbe, runProbes, saveProbe, tryProbe, tryProbeOnce } from "../../../src/loops/rules/probes/probes.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -97,6 +98,37 @@ async function rule(name: string, actions: unknown[]) {
 }
 
 describe("预查库", () => {
+  it.skipIf(!egressSupport().ok)("临时观测强制隔离，脚本可调已确认只读的命令，不能写或直接出网", async () => {
+    const home = mkdtempSync("/var/tmp/omem-watch-");
+    const old = app.config.agents.ownSandbox;
+    const unregister = await registerCredential("fixture", { id: "watch", name: "示例", login: async () => ({ user: "example" }),
+      provides: { commands: [{ name: "sample-observe", state: [".watch"], readOnly: [{ subcommand: ["show"] }] }] } }, undefined, app);
+    try {
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("PATH", join(home, "bin") + ":" + process.env.PATH);
+      mkdirSync(join(home, "bin"));
+      mkdirSync(join(home, ".watch"));
+      writeFileSync(join(home, ".watch", "input"), "ready");
+      writeFileSync(join(home, "bin", "sample-observe"), '#!/bin/sh\ncat "$HOME/.watch/input"\n', { mode: 0o755 });
+      app.config.agents.ownSandbox = { mode: "off", writable: [], hidden: [] };
+      const code = [
+        "set -e", 'test ! -f "$HOME/.watch/input"', `test "$OMEM_ARGS" = '{"count":1}'`,
+        'if sample-observe change; then exit 11; fi',
+        `node -e 'if (Object.values(require("node:os").networkInterfaces()).flat().some(x => !x.internal)) process.exit(12)'`,
+        "sample-observe show",
+      ].join("\n");
+      const trial = await tryProbeOnce(app, "临时:观察", { count: 1 }, { spaceId: "personal", userId: OWNER, parentId: null, title: "临时观测" },
+        { name: "观察", runtime: "bash", code, timeout_sec: 15 });
+      expect(trial, trial.error).toMatchObject({ ok: true, output: "ready" });
+      expect(await getProbe(app, "观察")).toBeNull();
+    } finally {
+      unregister();
+      vi.unstubAllEnvs();
+      app.config.agents.ownSandbox = old;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(!sandboxSupport().ok)("本人沙箱里的预查仍经过命令规则，仅执行器可用命令声明的登录", async () => {
     const home = mkdtempSync("/var/tmp/omem-probe-");
     const { security, agents } = app.config;

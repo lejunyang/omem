@@ -82,7 +82,7 @@ export async function summarize(app: App, runId: string, hosts: HostUsage[]) {
 }
 
 export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: AgentProfile,
-  req: AgentLaunchScope & { source?: "executor"; desktop?: boolean; context?: ToolContext; mcp?: McpAccess; hostLaunch?: import("../host/hosted.ts").HostLaunch }, start: (account?: SandboxAccount, ownSandbox?: OwnSandbox) => T | Promise<T>) {
+  req: AgentLaunchScope & { observationOnly?: boolean; source?: "executor"; desktop?: boolean; context?: ToolContext; mcp?: McpAccess; hostLaunch?: import("../host/hosted.ts").HostLaunch }, start: (account?: SandboxAccount, ownSandbox?: OwnSandbox) => T | Promise<T>) {
   const account = accountOf(profile);
   const app = req.app;
   // Tool-less model calls still use the guarded entry points, which require a token.
@@ -104,9 +104,9 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     }
     return await start(member, own);
   };
-  if (!app || (!req.desktop && !egressRequested(app.config, profile, !!req.ownSandbox))) return launch();
+  if (!app || (!req.observationOnly && !req.desktop && !egressRequested(app.config, profile, !!req.ownSandbox))) return launch();
   const support = egressSupport();
-  if (!support.ok) {
+  if (!support.ok || req.observationOnly && !support.bwrap) {
     const reason = "出网隔离不可用：" + support.reason;
     if (req.desktop || req.ownSandbox || app.config.agents.accountIsolation === "require") throw new Error(reason);
     if (req.runId) await addRunEvent(app, req.runId, "status", { text: reason });
@@ -150,6 +150,7 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
       if (first && ctx.runId) await addRunEvent(app, ctx.runId, "status", { text: `出网代理拒绝了 ${r.host}${refusal.rule ? `（规则「${refusal.rule}」）` : ""}：${refusal.reason}`.slice(0, 600), [DENIED]: denial });
     };
     const proxy = await startProxy(socket, { ...policy, callback, upstreamProxy, inspect: tls?.inspect, onRefused: (a, b) => dbLater(() => onRefused(a, b)),
+      observationOnly: req.observationOnly,
       check: dest => guard?.refusedAddress(dest) ? Promise.resolve({ allowed: false, reason: guard.GUARD_REFUSAL }) : policy.check(dest) });
     const item: Live = { runId: ctx.runId, source, hosts: () => [...proxy.usage.values()], denials };
     const live = active.get(app) ?? new Set<Live>();

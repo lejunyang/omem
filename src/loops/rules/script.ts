@@ -196,11 +196,11 @@ export type ScriptResult = { code: number | null; stdout: string; stderr: string
  * PATH, output capped at `outputLimit` (COMMAND_OUTPUT_LIMIT), killed at the timeout or the signal. The directory is
  * removed afterwards. Never throws for the script's own failure: the caller reads `code` / `timedOut`.
  */
-export async function execScript(app: App, o: { runId: string; spaceId: string; runtime: ScriptAction["runtime"]; code: string; timeoutSec: number; stdin: string; env: Record<string, string>; signal?: AbortSignal; outputLimit?: number }): Promise<ScriptResult> {
+export async function execScript(app: App, o: { runId: string; spaceId: string; runtime: ScriptAction["runtime"]; code: string; timeoutSec: number; stdin: string; env: Record<string, string>; signal?: AbortSignal; outputLimit?: number; observationOnly?: boolean }): Promise<ScriptResult> {
   const userId = await scriptUser(app, o.runId, o.spaceId);
   // A timed probe can be part of a wake instead of a run of its own. Use that run's actual kind.
   const settings = app.config.agents.ownSandbox;
-  const boxed = settings.mode === "require" && await isOwner(app, userId) && userId === (await hostAccount(app)).userId
+  const boxed = o.observationOnly || settings.mode === "require" && await isOwner(app, userId) && userId === (await hostAccount(app)).userId
     && !sandboxExclusion(settings, (await getRun(app, o.runId)).kind);
   const started = Date.now();
   const collect = (p: ChildProcessWithoutNullStreams, stop: () => void) =>
@@ -233,7 +233,7 @@ export async function execScript(app: App, o: { runId: string; spaceId: string; 
     if (boxed) {
       const { runSandboxedScript } = await import("../../kernel/agent/sandbox/sandbox-command.ts");
       const result = await runSandboxedScript({ app, runId: o.runId, spaceId: o.spaceId, userId },
-        { command: cmd, file, cwd: dir, env: baseEnv({}, dir), inputs: o.env, signal: o.signal }, collect);
+        { observationOnly: o.observationOnly, command: cmd, file, cwd: dir, env: baseEnv({}, dir), inputs: o.env, signal: o.signal }, collect);
       return { ...result, ms: Date.now() - started };
     }
     const { commandGateDir, withGatePath } = await import("../../kernel/agent/commands/command-gate.ts");

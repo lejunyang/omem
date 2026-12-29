@@ -1,5 +1,5 @@
 import { localStamp, truncate } from "../../core/util.ts";
-import { badness, comparesChange, dataTime, describeOutput, outputHolds, type OutputCondition, type ScriptArgs } from "../../kernel/runs/script-watch.ts";
+import { badness, comparesChange, dataTime, describeOutput, outputHolds, type OutputCondition, type ScriptArgs, type TemporaryScript } from "../../kernel/runs/script-watch.ts";
 
 /**
  * What the checks of a script come to (docs/v2/loops/script-wake.md): each is put to the condition in its turn, and
@@ -8,6 +8,8 @@ import { badness, comparesChange, dataTime, describeOutput, outputHolds, type Ou
  */
 export type OnScript = {
   script: string; args: ScriptArgs; everyMs: number; when: OutputCondition; times: number; until: string; spaceId: string;
+  /** Scoped to this wake, including its history when trying new conditions. */
+  temporary?: TemporaryScript & { version: string };
   /** Holds when there is enough in an output to judge by; one without counts neither way. */
   enough?: OutputCondition;
   /** Where the output says what time its data is from (`json.<path>`): the same data is never counted twice. */
@@ -92,9 +94,9 @@ type Step = { s: ScriptState; fire?: Fire };
 export function judge(zone: string, was: ScriptState, w: OnScript, c: Check): Step & { judged: Judged; text: string } {
   const r = noted(was, w, c), { s } = r, clock = (at: string) => localStamp(at, zone);
   const met = (): Fire => ({ kind: "met", text: `脚本「${w.script}」的输出满足条件：${conditionText(w)}` });
-  const broken = s.fails >= FAILS && !s.brokenTold
+  const broken = !w.temporary && s.fails >= FAILS && !s.brokenTold
     ? { s: { ...s, brokenTold: true }, fire: { kind: "broken" as const, text: `脚本「${w.script}」连续 ${s.fails} 次没给出能判断的结果：${truncate(r.text, 300)}` } } : undefined;
-  const still = s.data && !s.data.told && s.data.same >= FAILS && ms(c.at) - ms(s.data.seen) >= STILL
+  const still = !w.temporary && s.data && !s.data.told && s.data.same >= FAILS && ms(c.at) - ms(s.data.seen) >= STILL
     ? { s: { ...s, data: { ...s.data, told: true } }, fire: { kind: "still" as const, text: `脚本「${w.script}」给的数据停了：${clock(s.data.seen)} 以后没有更新过，之后又查了 ${s.data.same} 次` } } : undefined;
   const step = !w.keep ? s.hits >= w.times ? { s, fire: met() } : broken ?? still ?? { s } : broken ?? still ?? follow(s, w, c, r.judged, clock, met);
   return { ...r, ...step };

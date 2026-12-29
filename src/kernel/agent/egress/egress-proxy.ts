@@ -22,6 +22,8 @@ export type ProxyOptions = {
   onRefused?: (r: HostUsage, refusal: Refusal) => void;
   needsBody: (url: URL) => boolean | Promise<boolean>;
   callback?: { origin: string; token: string; target?: string };
+  /** A temporary observation can only call its authenticated command wrapper. */
+  observationOnly?: boolean;
   inspect?: (host: string) => Promise<https.ServerOptions | undefined>;
   resolve?: (host: string) => Promise<string>;
   ca?: Buffer;
@@ -138,6 +140,9 @@ export async function startProxy(listen: string | { host: string; port: number }
     url.hostname = url.hostname.replace(/\.$/, "");
     const callback = !inside && opts.callback && url.origin === opts.callback.origin;
     if (url.username || url.password || (inside ? inside.origin !== url.origin : url.protocol !== "http:") || (raw.startsWith("/") && !inside && !callback)) throw new Refused("请求地址无效");
+    if (opts.observationOnly && (!callback || req.method !== "POST" ||
+        !/^\/api\/(?:command-gate(?:\/stream\/[a-f0-9-]{36}|\/tape)?|credentials\/outcome)$/.test(url.pathname)))
+      throw new Refused("临时观测请通过受管只读命令查询");
     const source = callback && req.method === "GET" && /^\/api\/downloads\/([a-f0-9]{64})\//.exec(url.pathname)?.[1];
     const download = source && url.pathname.startsWith(downloadPath(opts.callback!.token, source));
     if (callback && !download && !relayPath.test(url.pathname) && !(req.method==="POST" && /^\/api\/ai\/member-relay\/v1\/(responses|messages)$/.test(url.pathname)) && (!callbackPath.test(url.pathname) || req.headers.authorization !== "Bearer " + opts.callback!.token)) throw new Refused("需要本次运行的入口与令牌");
@@ -213,6 +218,7 @@ export async function startProxy(listen: string | { host: string; port: number }
   server.on("connect", (req, socket, head) => {
     void dbAfter(async () => {
       if (!/^(?:[\w.-]+|\[[\da-f:]+\]):\d+$/i.test(req.url ?? "")) throw new Refused("隧道地址无效");
+      if (opts.observationOnly) throw new Refused("临时观测不能直接联网");
       const url = new URL("https://" + req.url);
       url.hostname = url.hostname.replace(/\.$/, "");
       const cert = await opts.inspect?.(url.hostname);

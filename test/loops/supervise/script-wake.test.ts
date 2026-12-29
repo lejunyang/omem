@@ -9,6 +9,7 @@ import { __testHandlers, cancelRun, createRun, getRun, listRuns, queueReason, Re
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { describeOutput, outputCondition, outputHolds, type OutputCondition } from "../../../src/kernel/runs/script-watch.ts";
 import { decideProposal, deleteProbe, getProbe, saveProbe } from "../../../src/loops/rules/probes/probes.ts";
+import { egressSupport, setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { cancelWake, pendingWakes } from "../../../src/loops/supervise/wakes.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -68,6 +69,32 @@ describe("a wake that waits on a script", () => {
     await saveProbe(app, { name: "错误数", description: "查一个服务的错误数，参数 file", runtime: "node", code: CODE }, OWNER);
   });
   afterEach(() => new Promise<void>((r) => setImmediate(r)));
+
+  it("没有隔离时临时脚本试跑失败，不落到宿主执行", async () => {
+    const temporary = { name: "临时检查", runtime: "node", code: 'console.log(42)' };
+    setSandboxSupportForTests({ ok: false, reason: "测试不支持隔离" });
+    try {
+      const r = await callTool(ctx, "wake", { note: "查看变化", on_script: { temporary, when: { field: "text", op: "contains", value: "42" } } });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("沙箱");
+      expect(await pendingWakes(app)).toEqual([]);
+    } finally {
+      setSandboxSupportForTests(undefined);
+    }
+  });
+
+  it.skipIf(!egressSupport().ok)("临时脚本经工具和沙箱实跑，试跑加定时一共连续两次才交给原会话", async () => {
+    const temporary = { name: "错误数", runtime: "node", code: 'console.log(JSON.stringify({errors: JSON.parse(process.env.OMEM_ARGS).value}))' };
+    const r = await callTool(ctx, "wake", { note: "核对原因", on_script: { temporary, args: { value: 42 },
+      when: { field: "json.errors", op: "gte", value: 10 }, times: 2 } });
+    expect(r.isError, r.text).toBe(false);
+    expect(await threadMessages(app, thread.id)).toEqual([]);
+    const fired = await tick(idOf(r.text));
+    expect(fired.runId, fired.summary).toBeTruthy();
+    expect(await threadMessages(app, thread.id)).toMatchObject([{ text: expect.stringContaining('{"errors":42}') }]);
+    expect((await getProbe(app, "错误数"))?.code).toBe(CODE);
+    expect(await getProbe(app, "临时:错误数")).toBeNull();
+  });
 
   it("checks in one run without an agent, and wakes with the output once the condition holds", async () => {
     prints('{"errors":1}');

@@ -65,6 +65,56 @@ const DAY: { n: number | Error; requests?: number; data?: number; late?: number 
 ];
 const step = (x: (typeof DAY)[number]) => { if (x.n instanceof Error) printed = x.n; else errors(x.n, { requests: x.requests ?? 500, as_of: x.data === undefined ? undefined : 1_700_000_000 + x.data * 300 }); };
 
+describe("临时观测", () => {
+  const temporary = { name: "错误数", runtime: "node", code: "console.log(1)" };
+  const watch = (options: Record<string, unknown> = {}) =>
+    callTool(ctx, "wake", { note: "只在达到条件后查原因", on_script: { temporary, when: over(10), ...options } });
+
+  it("和同名预查分开，原地调条件，数据少、重复和中断都不叫醒，连续命中才继续", async () => {
+    errors(1);
+    const saved = idOf((await set()).text);
+    const r = await watch({ times: 2, enough: { field: "json.requests", op: "gte", value: 100 }, data_time: "json.as_of", preview: true });
+    expect(r.text).toContain("只试算");
+    expect(wakeScripts()!.tryOnce).toHaveBeenCalledTimes(1);
+    step({ n: 11, data: 1, requests: 20 });
+    const start = await watch({ times: 2, enough: { field: "json.requests", op: "gte", value: 100 }, data_time: "json.as_of" });
+    expect(start.text).toContain("不入预查库");
+    const id = idOf(start.text);
+    expect(id).not.toBe(saved);
+    expect((await alone()).find(w => w.id === id)?.script).toMatchObject({ temporary: true, thin: 1 });
+    expect(JSON.stringify(await alone())).not.toContain(temporary.code);
+    expect((await watch({ temporary: { name: temporary.name }, every: "10m" })).text).toContain("已改原来的唤醒");
+    expect((await watch({ temporary: { ...temporary, code: "console.log(2)" } })).isError).toBe(true);
+    expect(await alone()).toHaveLength(2);
+    expect((await onScript(saved)).temporary).toBeUndefined();
+    for (const row of [{ n: new Error("暂无数据") }, { n: new Error("暂无数据") }, { n: new Error("暂无数据") },
+      { n: 10, data: 2 }, { n: 11, data: 2 }, { n: 11, data: 2 }, { n: 11, data: 2 }]) {
+      step(row);
+      expect(await check(id)).toBeUndefined();
+    }
+    expect((await watch({ temporary: { name: temporary.name }, preview: true })).text).toContain("一次都不会叫醒你");
+    step({ n: 20, data: 3 });
+    expect(await check(id)).toContain("输出满足条件");
+    expect(await alone()).toMatchObject([{ id: saved }]);
+    expect(await kept()).toHaveLength(1);
+  });
+
+  it("到期静默收起，不再执行脚本，也不转交或从其他身份启动", async () => {
+    errors(0);
+    for (const args of [{ temporary, script: "错误数" }, { temporary: { name: "缺代码" } },
+      { temporary: { ...temporary, code: " " } }, { temporary: { ...temporary, timeout_sec: 121 } }])
+      expect((await watch(args)).isError).toBe(true);
+    for (const other of [{ commandHomeUser: null }, { via: "cloud-http" as const }, { userId: "member" }, { actor: "user" as const }])
+      expect((await callTool({ ...ctx, ...other }, "wake", { note: "观测", on_script: { temporary, when: over(1) } })).isError).toBe(true);
+    expect(wakeScripts()!.tryOnce).not.toHaveBeenCalled();
+    const id = idOf((await watch({ at_most: "2m", keep_watching: true })).text);
+    expect(await check(id)).toBeUndefined();
+    expect(wakeScripts()!.check).not.toHaveBeenCalled();
+    expect(await alone()).toEqual([]);
+    expect(await threadMessages(app, conversation)).toEqual([]);
+  });
+});
+
 describe("换个条件先试算", () => {
   it.each([
     ["只看条件", {}],

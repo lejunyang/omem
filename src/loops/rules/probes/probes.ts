@@ -3,11 +3,11 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, dbTurn } from "../../../core/db.ts";
 import { OWNER, userName } from "../../../core/users.ts";
 import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
-import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { hostAccount, requireHostRun } from "../../../kernel/identity/space-jobs.ts";
 import { runSubjects, runUser } from "../../../kernel/identity/run-subjects.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, now, sha256, truncate } from "../../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
-import { fenced, type ScriptArgs, type ScriptRun, type ScriptTry } from "../../../kernel/runs/script-watch.ts";
+import { fenced, type ScriptArgs, type ScriptRun, type ScriptTry, type TemporaryScript } from "../../../kernel/runs/script-watch.ts";
 import { execScript, runtimeCommand } from "../script.ts";
 import { PROBE_KEY } from "./probe-key.ts";
 import { extend, extensions } from "../../../kernel/modules/extension-points.ts";
@@ -165,8 +165,23 @@ async function runOne(app: App, probeName: string, o: Parameters<typeof runProbe
 /** Why a script failed, in one line: a stack trace has it after the source line (node) or at the end (python), not at the start. */
 const reasonOf = (text: string) => text.split("\n").findLast((l) => /^\s*[\w.]*(Error|Exception)\b.*:/.test(l))?.trim() ?? text;
 
+type RunnableProbe = Pick<Probe, "name" | "description" | "runtime" | "code" | "timeoutSec" | "direct" | "proposedBy"> & { temporary?: true };
+
+/** Inline code never acquires the permissions or identity of a saved probe. */
+async function timedProbe(app: App, name: string, temporary?: TemporaryScript): Promise<RunnableProbe> {
+  if (!temporary) return requireProbe(app, name);
+  return { name, description: "临时观测", runtime: temporary.runtime, code: temporary.code,
+    timeoutSec: temporary.timeout_sec, direct: false, temporary: true };
+}
+
 /** The code itself, inside a run that is already there. */
-async function runCode(app: App, at: { runId: string; spaceId: string; signal?: AbortSignal; outputLimit?: number }, p: Probe, event: Record<string, unknown>) {
+async function runCode(app: App, at: { runId: string; spaceId: string; signal?: AbortSignal; outputLimit?: number }, p: RunnableProbe, event: Record<string, unknown>) {
+  if (p.temporary) {
+    const account = await requireHostRun(app, at.runId);
+    const subjects = await runSubjects(app, at.runId);
+    if (subjects.identityId !== account.userId || subjects.beneficiaryId !== account.userId || account.runSpace !== at.spaceId)
+      throw new HttpError(403, "临时观测的账号或空间已变化");
+  }
   if (p.proposedBy) {
     const requester = await runUser(app, at.runId);
     if (requester !== p.proposedBy && requester !== (await hostAccount(app)).userId)
@@ -174,7 +189,7 @@ async function runCode(app: App, at: { runId: string; spaceId: string; signal?: 
   }
   const stdin = JSON.stringify(event);
   const out = await execScript(app, {
-    ...at, runtime: p.runtime, code: p.code, timeoutSec: p.timeoutSec, stdin,
+    ...at, observationOnly: p.temporary, runtime: p.runtime, code: p.code, timeoutSec: p.timeoutSec, stdin,
     env: { OMEM_EVENT: stdin, OMEM_CAPTURES: JSON.stringify(event.captures ?? {}), OMEM_ARGS: JSON.stringify(event.args ?? {}), OMEM_PROBE: p.name },
   });
   const ok = out.code === 0 && !out.timedOut && !at.signal?.aborted;
@@ -186,7 +201,7 @@ async function runCode(app: App, at: { runId: string; spaceId: string; signal?: 
  * A probe run created just now (`taken`: the worker never sees it waiting), run here, closed here.
  * `whole`: takes an output longer than a run keeps (`outputLimit`); the run then has its beginning.
  */
-async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown>, signal?: AbortSignal, whole?: { outputLimit: number; stdout: string }): Promise<ProbeResult> {
+async function execute(app: App, r: Run, p: RunnableProbe, event: Record<string, unknown>, signal?: AbortSignal, whole?: { outputLimit: number; stdout: string }): Promise<ProbeResult> {
   await app.emit({ type: "run", runId: r.id, status: "running" });
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -245,14 +260,14 @@ export function probesText(results: ProbeResult[], limit = PROBE_TEXT_LIMIT) {
 const timed = (args: ScriptArgs, via: ScriptTry["via"] = "wake") => ({ kind: "watch", via, at: now(), args, captures: {} });
 
 /** One of a wake's repeated checks, inside the wake's own run. `match` is about messages: not looked at here. */
-export async function checkProbe(app: App, probeName: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }): Promise<ScriptRun> {
-  const { out, ok, error } = await runCode(app, at, await requireProbe(app, probeName), timed(args));
+export async function checkProbe(app: App, probeName: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }, temporary?: TemporaryScript): Promise<ScriptRun> {
+  const { out, ok, error } = await runCode(app, at, await timedProbe(app, probeName, temporary), timed(args));
   return { ok, output: out.stdout.trim(), ms: out.ms, ...(error ? { error } : {}) };
 }
 
 /** One run of it as a probe run of its own: the check made while a wake is being set, a metric's numbers. */
-export async function tryProbeOnce(app: App, probeName: string, args: ScriptArgs, at: ScriptTry): Promise<ScriptRun & { runId: string }> {
-  const p = await requireProbe(app, probeName);
+export async function tryProbeOnce(app: App, probeName: string, args: ScriptArgs, at: ScriptTry, temporary?: TemporaryScript): Promise<ScriptRun & { runId: string }> {
+  const p = await timedProbe(app, probeName, temporary);
   const r = await createRun(app, { kind: "probe", taken: true, spaceId: at.spaceId, title: truncate(at.title, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, args }, parentId: at.parentId, userId: at.userId });
   const whole = { outputLimit: at.outputLimit ?? COMMAND_OUTPUT_LIMIT, stdout: "" };
   const result = await execute(app, r, p, timed(args, at.via), undefined, whole);

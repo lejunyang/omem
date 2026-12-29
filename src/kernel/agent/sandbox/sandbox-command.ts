@@ -24,11 +24,11 @@ const COMMAND = catalogProfile({ id: "repository-command", name: "仓库命令",
 
 type CommandScope = Pick<SandboxedCommand, "app" | "runId" | "userId" | "spaceId">;
 
-async function commandAccess(scope: CommandScope, profile: AgentProfile, box: OwnSandbox, kind: "repository" | "script") {
+async function commandAccess(scope: CommandScope, profile: AgentProfile, box: OwnSandbox, kind: "repository" | "script", observationOnly = false) {
   const { app, runId, userId, spaceId } = scope;
   const tmp = await acquireSandboxTmp(app, kind === "script" ? null : runId, userId, false);
   box.plan.privateTmp = tmp.path;
-  const token = issueToolToken({ runId, spaceId, spaces: kind === "script" ? [] : [spaceId], tools: new Set(), actor: "agent", userId, commandHomeUser: userId,
+  const token = issueToolToken({ runId, spaceId, spaces: kind === "script" ? [] : [spaceId], tools: new Set(), actor: "agent", userId, commandHomeUser: userId, observationOnly,
     commandSandbox: { profile, own: box, workspace: { ...ownCommandWorkspace(box), privateTmp: tmp.path } } });
   let open = true;
   const release = () => dbTurn(async () => {
@@ -42,14 +42,14 @@ async function commandAccess(scope: CommandScope, profile: AgentProfile, box: Ow
 
 /** A saved script has one empty workspace, no login state, no grants, and no persistent HOME or /tmp. */
 export async function runSandboxedScript<T>(scope: CommandScope, script: {
-  command: string; file: string; cwd: string; env: NodeJS.ProcessEnv; inputs: Record<string, string>; signal?: AbortSignal;
+  observationOnly?: boolean; command: string; file: string; cwd: string; env: NodeJS.ProcessEnv; inputs: Record<string, string>; signal?: AbortSignal;
 }, collect: (child: ChildProcessWithoutNullStreams, cancel: () => void) => Promise<T>) {
   const { app, runId, userId, spaceId } = scope;
   const { command, file, cwd, env, signal } = script;
   const profile = catalogProfile({ id: "rule-script", name: "脚本", command });
   // This is the isolated single-command plan with an empty login declaration. The real run
   // identifies the gate request only: its scratch, artifacts and AI login are not script inputs.
-  const { box, note } = await ownRun(app, profile, cwd, false, null, { userId, spaceId, kind: null, credentialState: { state: [] } });
+  const { box, note } = await ownRun(app, profile, cwd, false, null, { userId, spaceId, kind: null, credentialState: { state: [] }, observationOnly: script.observationOnly });
   if (!box) throw new SandboxStartError(note);
   // A custom login list can relax masking for the owner's Agent. It does not grant that login to a script.
   if (app.config.agents.ownSandbox.loginPaths) {
@@ -59,10 +59,10 @@ export async function runSandboxedScript<T>(scope: CommandScope, script: {
   box.guarded = commandGateDir(app, true)!;
   const base = app.baseUrl ? new URL(app.baseUrl) : undefined;
   if (base && box.isolatedNetwork) base.hostname = "127.0.0.1";
-  const { token, release } = await commandAccess(scope, profile, box, "script");
+  const { token, release } = await commandAccess(scope, profile, box, "script", script.observationOnly);
   try {
     const mcp = base && { url: `${base.origin}/mcp`, baseUrl: base.origin, token, stdio: { command: "", args: [] } };
-    const child = await launchRun(profile, { app, ownSandbox: box, runId, signal, mcp }, (_account, ownSandbox) => {
+    const child = await launchRun(profile, { app, ownSandbox: box, runId, signal, mcp, observationOnly: script.observationOnly }, (_account, ownSandbox) => {
       if (!ownSandbox) throw new SandboxStartError("脚本没有可用的沙箱");
       signal?.throwIfAborted();
       return launch(command, [file], { cwd, ownSandbox, directOnly: true, baseEnv: env, scriptInputs: { ...script.inputs, OMEM_WORKDIR: cwd },

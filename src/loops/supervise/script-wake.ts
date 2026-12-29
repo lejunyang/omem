@@ -56,9 +56,9 @@ export async function planScriptWake(app: App, w: OnScript, run: { input: Record
   if (!lib) throw new HttpError(400, "这里没有预查库，不能按脚本唤醒");
   let state = fresh(now());
   let output: string | undefined, met = false, first: KeptCheck | undefined;
-  const version = await lib.version(app, w.script);
+  const version = w.temporary?.version ?? await lib.version(app, w.script);
   if (version) {
-    const r = await lib.tryOnce(app, w.script, w.args, { parentId: run.parentId, spaceId: w.spaceId, userId: run.userId, title: `唤醒前先查一次「${w.script}」` });
+    const r = await lib.tryOnce(app, w.script, w.args, { parentId: run.parentId, spaceId: w.spaceId, userId: run.userId, title: `唤醒前先查一次「${w.script}」` }, w.temporary);
     const c = checkOf(w, r), { s, judged, text } = judge(app.config.timezone, { ...state, version }, w, c);
     first = { ...c, judged, userId: run.userId, script: w.script, args: w.args, version, runId: r.runId };
     state = s;
@@ -69,7 +69,7 @@ export async function planScriptWake(app: App, w: OnScript, run: { input: Record
     output = r.output;
   } else if (await lib.proposed(app, w.script)) state.waiting = true;
   else throw new HttpError(404, `预查库里没有「${w.script}」。${await libraryText(app)}`);
-  const job = await createRun(app, { kind: "wake", userId: run.userId, title: truncate(run.title, 80), parentId: run.parentId, input: { ...run.input, onScript: w }, notBefore: next(w) });
+  const job = await createRun(app, { kind: "wake", ...(w.temporary && { spaceId: w.spaceId }), userId: run.userId, title: truncate(run.title, 80), parentId: run.parentId, input: { ...run.input, onScript: w }, notBefore: next(w) });
   await setRunOutput(app, job.id, { script: state });
   if (first) await keepCheck(app, { ...first, runId: job.id });
   return { id: job.id, output, met };
@@ -99,7 +99,7 @@ const next = (w: OnScript) => new Date(Math.min(Date.now() + w.everyMs, Math.max
 /** The scripts there are, for an agent that asked for one there is not. */
 export async function libraryText(app: App) {
   const list = await wakeScripts()?.list(app) ?? [];
-  return list.length ? `现有的：\n${list.map((p) => `- ${p.name}：${p.description}`).join("\n")}` : "库里还没有脚本：用 propose_probe 提一个，本人保存后就能用。";
+  return list.length ? `现有的：\n${list.map((p) => `- ${p.name}：${p.description}`).join("\n")}` : "库里还没有脚本。本次观测可用 on_script.temporary，长期复用才用 propose_probe。";
 }
 
 /** What to keep of the check, the time of the next one, and what the agent is woken with. Without `next` it was the last. */
@@ -107,11 +107,12 @@ export type Checked = { state?: ScriptState; check?: Omit<KeptCheck, "userId">; 
 
 /** One turn of the queue: run the script, and either the time of the next check or what woke the agent. */
 export async function checkScript(app: App, job: Run, signal?: AbortSignal): Promise<Checked> {
-  const { script, args, spaceId } = job.input.onScript as OnScript, lib = wakeScripts();
-  const version = await lib?.version(app, script) ?? null;
+  const { script, args, spaceId, temporary, until: deadline } = job.input.onScript as OnScript, lib = wakeScripts();
+  if (temporary && Date.now() >= Date.parse(deadline)) return {};
+  const version = temporary?.version ?? await lib?.version(app, script) ?? null;
   let r: ScriptRun | undefined;
   if (lib && version) try {
-    r = await lib.check(app, script, args, { runId: job.id, spaceId, signal });
+    r = await lib.check(app, script, args, { runId: job.id, spaceId, signal }, temporary);
   } catch (e) {
     r = { ok: false, output: "", error: (e as Error).message, ms: 0 };
   }
@@ -122,6 +123,7 @@ export async function checkScript(app: App, job: Run, signal?: AbortSignal): Pro
   const due = Date.now() >= Date.parse(w.until);
   const until = localStamp(w.until, app.config.timezone);
   if (!r) {
+    if (temporary) throw new HttpError(409, "临时观测执行器不可用");
     const waiting = !s.checks && await lib?.proposed(app, script);
     if (waiting && !due) return { next: next(w) };
     const why = waiting ? `脚本「${script}」到 ${until} 还没保存，一次都没查` : `脚本「${script}」不在预查库里（本人没有保存，或者删了）`;
@@ -132,6 +134,9 @@ export async function checkScript(app: App, job: Run, signal?: AbortSignal): Pro
   const wasBad = !!s.bad, zone = app.config.timezone, c = checkOf(w, r), j = judge(zone, s, w, c);
   const check = { ...c, judged: j.judged, script, args, version: version!, runId: job.id };
   s = j.s;
+  // No timer-only turn for temporary observations. Failed or stale readings remain in
+  // the history without waking the agent or counting as a recovery.
+  if (temporary && due) return { state: s, check };
   let fire = j.fire?.text;
   const lately = `脚本最近一次没查成：${truncate(j.text, 300)}`;
   if (due && w.keep) {
@@ -182,7 +187,7 @@ const OFTEN = 30 * 60_000, MANY = 6;
  * it is to replace. Undefined when too few are kept to say.
  */
 export async function trialText(app: App, userId: string, w: OnScript, was?: OnScript): Promise<string | undefined> {
-  const version = await wakeScripts()!.version(app, w.script), checks = version ? await seriesChecks(app, { userId, script: w.script, args: w.args, version }) : [];
+  const version = w.temporary?.version ?? await wakeScripts()!.version(app, w.script), checks = version ? await seriesChecks(app, { userId, script: w.script, args: w.args, version }) : [];
   if (checks.length <= w.times) return undefined;
   const zone = app.config.timezone, clock = (at: string) => localStamp(at, zone, { short: true });
   const t = replay(zone, w, checks), n = t.wakes.length, not = uncounted(t.s, w);
@@ -201,7 +206,7 @@ const beforeText = (t: Trial, w: OnScript, clock: (at: string) => string) =>
 export async function scriptView(app: App, run: Pick<Run, "id" | "input" | "output">) {
   const w = run.input.onScript as OnScript, s = stateOf(run);
   return {
-    name: w.script, args: w.args, every: everyText(w.everyMs), condition: conditionText(w),
+    name: w.script, ...(w.temporary && { temporary: true }), args: w.args, every: everyText(w.everyMs), condition: conditionText(w),
     ...(w.enough ? { enough: enoughText(w) } : {}), ...(w.dataAt ? { dataAt: w.dataAt.slice(5) } : {}), ...(w.keep ? { keep: keepText(w.keep), wakes: s.wakes } : {}), ...(s.bad ? { badSince: s.bad.since } : {}),
     checks: s.checks, waiting: !!s.waiting, fails: s.fails, thin: s.thin, repeats: s.repeats, lates: s.lates, gaps: s.gaps, recent: await watchChecks(app, run.id, SHOWN),
   };
