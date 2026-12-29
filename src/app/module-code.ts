@@ -22,6 +22,7 @@ import { mentionScenesFor, triagePlan } from "../loops/mentions/triage.ts";
 import { itemPlan } from "../context/items/work/auto.ts";
 import { followPlan, followScenesFor, stepAskPlan } from "../loops/flows/follow/plans.ts";
 import { meetingPlan } from "../loops/improve/meeting-outcomes.ts";
+import { ruleNoticeStop } from "../loops/improve/behavior-changes.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import { chatPeople } from "../context/sources/run-context.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
@@ -139,6 +140,7 @@ extend("sources", "decisionPlan", ingestKindPlan);
 // 普通巡检和材料一起常驻，关闭简报与长任务后仍会运行。
 extend("sources", "decisionPlan", { ...heartbeatPlan, resolveChat: resolvePlanChat });
 extend("asks", "decisionPlan", notifyKnownPlan);
+extend("asks", "noticeStop", ruleNoticeStop);
 extend("sources", "decisionPlan", docHomingPlanSource);
 extend("mentions", "decisionPlan", { ...triagePlan, resolveChat: resolvePlanChat });
 extend("items", "decisionPlan", itemPlan);

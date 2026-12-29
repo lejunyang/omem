@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { extensions } from "../modules/extension-points.ts";
+import type { Notification } from "./notify.ts";
 
 export type OwnerReads = {
   channel: string;
@@ -12,7 +13,7 @@ declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     ownerReads: OwnerReads;
     /** Why a notification not delivered yet no longer goes to the person it is for (a module's own condition; null: it goes). */
-    noticeStop: (app: App, n: { runId?: string | null }) => string | null | Promise<string | null>;
+    noticeStop: (app: App, n: Pick<Notification, "userId" | "askId" | "runId">) => string | null | Promise<string | null>;
   }
 }
 

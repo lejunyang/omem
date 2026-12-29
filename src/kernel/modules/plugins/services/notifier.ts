@@ -119,7 +119,7 @@ async function send(app: App, row: Delivery, def: Notifier, signal: AbortSignal)
   if (setting && rank[urgency] < rank[setting.minUrgency]) return;
   const expiresAt = ask ? await expiry(app, ask) : null;
   if (ask && (!def.ask || !await allowsAsk(app, ask, setting) || !live(ask, expiresAt))) return;
-  if (!ask && (!n || n.read_at || n.quiet || await stoppedNotice(app, { id, runId: n.runId }))) return;
+  if (!ask && (!n || n.read_at || n.quiet || await stoppedNotice(app, { id, userId, askId: n.askId, runId: n.runId }))) return;
   const previous = n?.replaces ? await one<{ref: string | null}>(app.db,
     "select ref from outlet_deliveries where outlet=? and dedup=? and state='sent' and seq<? order by seq desc limit 1", outlet, row.dedup, row.seq) : undefined;
   if (!previous) {

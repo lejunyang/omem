@@ -660,7 +660,7 @@ export async function markQuiet(app: App, id: string, why: string) {
 }
 
 /** Not to be delivered any more, as a module says (channel-points.ts noticeStop): it stays in the web list with why. */
-export async function stoppedNotice(app: App, n: Pick<Notification, "id" | "runId">) {
+export async function stoppedNotice(app: App, n: Pick<Notification, "id" | "userId" | "askId" | "runId">) {
   for (const stop of extensions("noticeStop")) {
     const why = await stop(app, n);
     if (why) return await markQuiet(app, n.id, `${why}，没有再推`), true;

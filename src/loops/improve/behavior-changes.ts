@@ -382,10 +382,19 @@ function standIn(c: Pick<Change, "target" | "files">) {
   const where = touched(c);
   return rule ? `现在是：${sentence(rule)}${where.includes(" → ") ? where : ""}` : where;
 }
-/** Not in use yet after this change: a draft skill or profile, a rule that is switched off. */
-function waiting(c: Change) {
-  if (c.target.kind === "rule") return json<{ enabled?: boolean }>(c.files.settings?.after.text ?? null, {}).enabled === false ? "这条规则还没打开" : "";
-  return manifest(c)?.status === "draft" ? "现在是草稿" : "";
+const ruleEnabled = (settings?: string | null) => json<{ enabled?: boolean }>(settings, {}).enabled;
+/** Skip a queued notice when its undo would overwrite a newer rule. Firings do not change ruleText. */
+export async function ruleNoticeStop(app: App, { userId, askId }: { userId: string; askId?: string }) {
+  if (!askId) return null;
+  const row = await one<{ context: string; status: string }>(app.db, "select context, status from asks where id=? and user_id=?", askId, userId);
+  const { handler, change } = json<Stored>(row?.context, {});
+  if (handler !== BEHAVIOR_CHANGE || change?.target.kind !== "rule") return null;
+  if (row?.status !== "pending") return "这次规则改动已处理";
+  const saved = change.files.settings?.after.text, current = await ruleText(app, change.target.id);
+  if (current === saved) return null;
+  if (!current) return "这条规则已删除";
+  if (ruleEnabled(saved) === false && ruleEnabled(current)) return "这条规则已启用";
+  return "这条规则后来又改过";
 }
 
 /** What the run was, in the owner's words: a conversation of theirs, a rule's handling, a job of the host's (which names itself). Never the run's raw input. */
@@ -416,11 +425,7 @@ function skillVersion(c: Pick<Change, "target" | "files">) {
 
 /** Later writes folded into a notice that are spelled out; earlier ones are in the full comparison. */
 const LATER_SHOWN = 3;
-/**
- * The notice, for a person who will not open the comparison: what will differ from now on (first, so
- * a digest can take the first sentence), why, what else was folded in, then that it stands unless
- * taken back, with the one link. `link`: the full comparison's address where this text is read, or null.
- */
+/** Put the effect first for the digest, then the reason, later changes and a link to the comparison. */
 function changeText(change: Change, notes: Note[], link: string | null) {
   const [first, ...later] = notes;
   const ask = created(change) ? "为什么建" : removed(change) ? "为什么删" : "为什么改";
@@ -431,8 +436,9 @@ function changeText(change: Change, notes: Note[], link: string | null) {
     parts.push([`之后又改了 ${later.length} 次：`, ...(later.length > shown.length ? [`- 前 ${later.length - shown.length} 次在完整对照里`] : []),
       ...shown.map((n) => (n.reason ? `- ${oneline(n.effect, 300).replace(/。$/, "")}（${n.reason}）` : `- ${oneline(n.effect, 300)}`))].join("\n"));
   }
-  const idle = waiting(change);
-  const state = removed(change) ? "已经删掉，不用处理；想留着" : idle ? `${idle}、还没用上，不用处理；不想要` : "已经生效，不用处理；觉得不对";
+  const state = removed(change) ? "已经删掉，不用处理；想留着"
+    : change.target.kind === "rule" ? `保存时规则${ruleEnabled(change.files.settings?.after.text) ? "已启用" : "未启用"}。如需还原，`
+    : manifest(change)?.status === "draft" ? "现在是草稿、还没用上，不用处理；不想要" : "已经生效，不用处理；觉得不对";
   parts.push(`${state} ${UNDO_DAYS} 天内可以撤回。${link ? `[看完整对照](${link})` : ""}`);
   return parts.join("\n\n");
 }

@@ -12,14 +12,14 @@ import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { roleOverlay } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { playbookOf } from "../../../src/loops/intake/listen-cases.ts";
-import { addNotificationSink, listNotifications, releaseLater } from "../../../src/kernel/asks/notify.ts";
+import { addNotificationSink, deferNotification, listNotifications, releaseLater } from "../../../src/kernel/asks/notify.ts";
 import { larkNotificationOutlet } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { askCard, registerLarkAsks } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { findRule, saveRule } from "../../../src/loops/rules/store.ts";
+import { deleteRule, findRule, listRules, saveRule } from "../../../src/loops/rules/store.ts";
 import { behaviorChangeView, ownerPresent, ownerSaid, recentChanges, settleOldChanges, skillMarks } from "../../../src/loops/improve/behavior-changes.ts";
 import { applyProposal } from "../../../src/context/profiles/proposals/apply.ts";
 import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
@@ -176,6 +176,55 @@ describe("Agent behavior changes", () => {
     expect(await pending()).toHaveLength(0);
   });
 
+  it("点过启用后，会后补发跳过旧的规则通知，仍待启用的同名规则照常发", async () => {
+    const thread = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+    const create = async (word: string) => {
+      const ctx = await ctxFor({ conversationId: thread.id }, "agent");
+      await tool(ctx, "save_rule", { name: "项目提醒", description: word, rule: {
+        conditions: { field: "message.text", op: "contains", value: word }, actions: [{ type: "notify" }],
+      } });
+      const [confirm] = await listAsks(app, { runId: ctx.runId! });
+      const notice = (await notices()).find(n => n.runId === ctx.runId)!;
+      expect(notice.held).toBeTruthy();
+      expect(notice.body).toContain("保存时规则未启用");
+      expect(confirm.handler).toBe("rule-enable");
+      return { confirm, notice };
+    };
+    const first = await create("验收"), second = await create("发布");
+    await click(first.confirm.id);
+    const pushed: string[] = [];
+    const stop = addNotificationSink(n => { pushed.push(n.id); });
+    try {
+      expect(await releaseLater(app, new Date(), { now: true })).toBe(1);
+      expect(pushed).toEqual([second.notice.id]);
+      expect((await notices()).find(n => n.id === first.notice.id)).toMatchObject({ unread: false, quiet: expect.stringContaining("已启用") });
+      expect(await behaviorChangeView(app, first.notice.askId!)).toMatchObject({ target: { kind: "rule" } });
+      await expect(click(first.notice.askId!)).rejects.toThrow("后来又改过");
+      await click(second.notice.askId!);
+      expect(await listRules(app)).toMatchObject([{ enabled: true, description: "验收" }]);
+    } finally { stop(); }
+  });
+
+  it("夜间已排队的规则改动，早上补发前再次检查规则是否还在", async () => {
+    const ctx = await ctxFor();
+    await tool(ctx, "save_rule", { name: "项目提醒", description: "发布后通知", rule: {
+      conditions: { field: "message.text", op: "contains", value: "发布" }, actions: [{ type: "notify" }],
+    } });
+    const [notice] = await notices();
+    expect(await releaseLater(app, new Date(), { now: true })).toBe(1);
+    await deferNotification(app, notice.id);
+    await deleteRule(app, (await listRules(app))[0].id);
+    testLarkConfig(app).ownerOpenId = "ou_owner";
+    app.config.notify.quietStart = app.config.notify.quietEnd;
+    const create = vi.fn(async () => ({ code: 0, data: { message_id: "om_old" } }));
+    setLarkClient({ im: { message: { create } } });
+    try {
+      await larkNotificationOutlet(app).sendDeferred();
+      expect(create).not.toHaveBeenCalled();
+      expect((await notices())[0].quiet).toContain("已删除");
+    } finally { setLarkClient(null); }
+  });
+
   it("restores a rule's settings, refuses to overwrite an intervening edit, and lets a change stand after a week", async () => {
     const rule = await saveRule(app, { name: "定时检查", description: "旧做法", enabled: true, judge: "code", trigger: { event: "schedule", cron: "0 8 * * *", once: "event", waitMinutes: 0, unless: [] }, conditions: null, actions: [{ type: "notify", urgent: false }] });
     const ctx = await ctxFor();
@@ -304,11 +353,14 @@ describe("Agent behavior changes", () => {
       actions: [{ type: "agent", spec: "assistant", reply: "none", task: long("固定从 11 月 6 日那一期复制。") }, { type: "notify", urgent: false }] });
     await tool(await ctxFor(), "save_rule", { id: rule.id, description: "每周四下午写周报，从上一周的正式版复制", rule: { actions: [{ type: "agent", spec: "assistant", reply: "none", task: long("复制紧邻上一周的正式版。") }, { type: "notify", urgent: true }] } });
     const [n] = await pending();
+    expect(n.body).toContain("保存时规则已启用");
     expect(n.body.split("\n")[0]).toBe("现在是：每周四下午写周报，从上一周的正式版复制。改了：说明 旧 → 每周四下午写周报，从上一周的正式版复制；第 1 步的任务；第 2 步的加急 false → true。");
     expect(n.body).not.toContain("[{");
     expect(n.body).not.toContain("每周四复制上一期周报");
     const view = (await behaviorChangeView(app, n.askId!))!;
     expect(JSON.stringify(view.files)).toContain("actions.1.task: 每周四复制上一期周报");
+    await run(app.db, "update rules set hits=hits+1, last_fired_at=? where id=?", new Date().toISOString(), rule.id);
+    expect(await releaseLater(app, new Date(), { now: true })).toBe(1);
   });
 
   it("puts a proposed skill change in use at once (a review's, a conversation's), tells the owner, and takes it back with its mount; prompt and settings proposals still wait", async () => {
