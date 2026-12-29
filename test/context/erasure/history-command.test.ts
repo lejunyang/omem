@@ -111,7 +111,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const old = await ask({ parts: "library", strip: true, files: "separate" });
     expect([old.status, (await old.json() as { error: string }).error]).toEqual([409, expect.stringContaining("omem 版本旧")]);
     expect((await fetch(`${A.baseUrl}/api/peer/snapshot?parts=library&strip=1`, { headers: { authorization: "Bearer owner-server" } })).status).toBe(409);
-    expect((await ask({ parts: "", strip: true, files: "separate" })).status).toBe(200);
-    expect((await ask({ parts: "library", strip: true, files: "separate", history: true })).status).toBe(200);
+    expect((await ask({ parts: "", strip: true, files: "separate" })).status).toBe(426);
+    expect((await ask({ parts: "library", strip: true, files: "separate", history: true })).status).toBe(426);
   });
 });

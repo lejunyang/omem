@@ -2522,10 +2522,6 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
-    },
-    {
-      "file": "src/kernel/peers/pull-data.ts",
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
@@ -2539,14 +2535,6 @@
     {
       "file": "src/kernel/peers/pull-data.ts",
       "sql": "update ${…} set ${…} = ? where rowid = ?"
-    },
-    {
-      "file": "src/kernel/peers/pull-snapshot.ts",
-      "sql": "select type, name, sql from src.sqlite_master where sql is not null and name not like 'sqlite_%' order by rowid"
-    },
-    {
-      "file": "src/kernel/peers/pull.ts",
-      "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",

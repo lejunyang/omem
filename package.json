@@ -14,7 +14,7 @@
     "dev": "node scripts/dev.ts",
     "dev:server": "node --watch src/cli.ts serve",
     "dev:web": "vite --config web/vite.config.ts",
-    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').chmodSync('dist/src/cli.js', 0o755)\" && vite build --config web/vite.config.ts && node scripts/build-plugins.ts",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-pull-source.ts && node -e \"require('node:fs').chmodSync('dist/src/cli.js', 0o755)\" && vite build --config web/vite.config.ts && node scripts/build-plugins.ts",
     "build:plugins": "node scripts/build-plugins.ts",
     "start": "node dist/src/cli.js serve",
     "cli": "node src/cli.ts",
@@ -56,6 +56,7 @@
   "optionalDependencies": {
     "@huggingface/transformers": "3.8.1",
     "@nangohq/providers": "0.72.2",
+    "keytar": "7.9.0",
     "usearch": "2.26.5"
   },
   "devDependencies": {
@@ -63,6 +64,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-vue": "6.0.9",
     "dompurify": "3.4.16",
+    "esbuild": "0.27.7",
     "highlight.js": "11.12.0",
     "marked": "18.0.14",
     "mermaid": "11.17.2",

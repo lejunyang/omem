@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { snapshotInto } from "../../kernel/peers/secure/fixture.ts";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import { all, one } from "../../../src/core/db.ts";
@@ -11,7 +10,7 @@ import { remember, supersede } from "../../../src/context/memory/store.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { liftBlock, listBlocks } from "../../../src/kernel/identity/capture/blocks.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { cleanupFetched, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, mergeLibrary, overwriteLocal, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 import { clock, NOON_ZONE, capture, filesWith, finishedRun, mei, member, message, tablesWith, textOf, wang } from "./fixture.ts";
 
@@ -25,10 +24,7 @@ afterEach(async () => {
 
 async function snapshot(app: App): Promise<Fetched> {
   const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-"));
-  const archive = join(dir, "snapshot.tar");
-  await pipeline(await snapshotStream(app), createWriteStream(archive));
-  execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir });
-  rmSync(archive);
+  await snapshotInto(app, dir);
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
 const pull = async (to: App, from: App) => { const copy = await snapshot(from); try { await mergeLibrary(to, copy); } finally { cleanupFetched(copy.dbDir); } };

@@ -2,29 +2,22 @@
   "version": 2,
   "metrics": {
     "connections": {
-      "count": 4,
+      "count": 1,
       "files": {
-        "src/kernel/db/sync.ts": 1,
-        "src/kernel/peers/pull-snapshot.ts": 3
+        "src/kernel/db/sync.ts": 1
       }
     },
     "direct-prepare": {
-      "count": 10,
-      "files": {
-        "src/kernel/peers/pull-snapshot.ts": 10
-      }
+      "count": 0,
+      "files": {}
     },
     "direct-exec": {
-      "count": 15,
-      "files": {
-        "src/kernel/peers/pull-snapshot.ts": 15
-      }
+      "count": 0,
+      "files": {}
     },
     "sqlite-file-prepare": {
-      "count": 10,
-      "files": {
-        "src/kernel/peers/pull-snapshot.ts": 10
-      }
+      "count": 0,
+      "files": {}
     },
     "other-prepare": {
       "count": 0,
@@ -35,10 +28,8 @@
       "files": {}
     },
     "sqlite-file-exec": {
-      "count": 15,
-      "files": {
-        "src/kernel/peers/pull-snapshot.ts": 15
-      }
+      "count": 0,
+      "files": {}
     },
     "other-exec": {
       "count": 0,
@@ -49,10 +40,8 @@
       "files": {}
     },
     "sqlite-file-connection": {
-      "count": 3,
-      "files": {
-        "src/kernel/peers/pull-snapshot.ts": 3
-      }
+      "count": 0,
+      "files": {}
     },
     "other-connection": {
       "count": 0,
@@ -108,7 +97,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 863,
+      "count": 861,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -305,9 +294,9 @@
         "src/kernel/modules/plugins/store.ts": 1,
         "src/kernel/peers/mesh-write.ts": 1,
         "src/kernel/peers/peer-exec.ts": 1,
-        "src/kernel/peers/pull-data.ts": 18,
+        "src/kernel/peers/pull-data.ts": 17,
         "src/kernel/peers/pull-own.ts": 5,
-        "src/kernel/peers/pull-snapshot.ts": 9,
+        "src/kernel/peers/pull-snapshot.ts": 8,
         "src/kernel/peers/pull.ts": 24,
         "src/kernel/proposals/repository.ts": 2,
         "src/kernel/proposals/service.ts": 2,
@@ -1574,7 +1563,7 @@
       }
     },
     "rowid": {
-      "count": 105,
+      "count": 102,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1604,9 +1593,8 @@
         "src/kernel/db/sql-driver/import-sqlite.ts": 3,
         "src/kernel/modules/plugins/hooks/hook-inbox.ts": 3,
         "src/kernel/modules/plugins/hooks/hooks.ts": 1,
-        "src/kernel/peers/pull-data.ts": 6,
-        "src/kernel/peers/pull-snapshot.ts": 1,
-        "src/kernel/peers/pull.ts": 2,
+        "src/kernel/peers/pull-data.ts": 5,
+        "src/kernel/peers/pull.ts": 1,
         "src/loops/chat/conversation-review.ts": 2,
         "src/loops/chat/front-desk.ts": 1,
         "src/loops/chat/live-progress.ts": 1,
@@ -1664,7 +1652,7 @@
       }
     },
     "pragma": {
-      "count": 26,
+      "count": 25,
       "files": {
         "src/context/search/read-worker.ts": 1,
         "src/context/sources/profile-coverage.ts": 1,
@@ -1676,7 +1664,7 @@
         "src/kernel/db/threads-worker.ts": 1,
         "src/kernel/identity/vault.ts": 1,
         "src/kernel/peers/pull-data.ts": 2,
-        "src/kernel/peers/pull-snapshot.ts": 3,
+        "src/kernel/peers/pull-snapshot.ts": 2,
         "src/loops/improve/worlds/build.ts": 3,
         "src/loops/improve/worlds/freeze.ts": 1
       }
@@ -1708,10 +1696,9 @@
       "files": {}
     },
     "attach": {
-      "count": 3,
+      "count": 2,
       "files": {
         "src/kernel/peers/pull-data.ts": 1,
-        "src/kernel/peers/pull-snapshot.ts": 1,
         "src/kernel/peers/pull.ts": 1
       }
     },
@@ -1722,7 +1709,7 @@
         "src/kernel/db/sql-dialect/index.ts": 1,
         "src/kernel/db/sqlite-file.ts": 1,
         "src/kernel/peers/pull-data.ts": 1,
-        "src/kernel/peers/pull-snapshot.ts": 1
+        "src/kernel/peers/pull.ts": 1
       }
     },
     "indexed by": {
@@ -1785,7 +1772,7 @@
       }
     },
     "other-sqlite": {
-      "count": 79,
+      "count": 73,
       "files": {
         "src/context/items/work/evidence.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
@@ -1818,7 +1805,7 @@
         "src/kernel/modules/plugins/hooks/process-hooks.ts": 1,
         "src/kernel/peers/mesh.ts": 1,
         "src/kernel/peers/pull-data.ts": 5,
-        "src/kernel/peers/pull-snapshot.ts": 7,
+        "src/kernel/peers/pull-snapshot.ts": 1,
         "src/kernel/peers/pull.ts": 2,
         "src/loops/coding/checks/code-ci.ts": 1,
         "src/loops/coding/review/review-sync.ts": 2,

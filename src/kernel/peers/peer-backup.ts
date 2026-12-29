@@ -9,7 +9,7 @@ import { saveConfig } from "../../core/config.ts";
 import { BASELINE_VERSION, one, run } from "../../core/db.ts";
 import { sqliteFileVersion } from "../db/sqlite-file.ts";
 import { notifyHost, pushesToOwner } from "../asks/notify.ts";
-import { findPeer, listPeers, nodeId, peerJson } from "./peers.ts";
+import { findPeer, listPeers, nodeId, peerJson, syncPeer } from "./peers.ts";
 import { HttpError, json, now, zonedParts } from "../../core/util.ts";
 import { parseParts } from "./pull-transfer.ts";
 
@@ -26,7 +26,7 @@ import { parseParts } from "./pull-transfer.ts";
  * put aside under another name and the device is copied whole again (setAsideOld).
  *
  * The pull runs in a process of its own: merging a large database would hold this service's event
- * loop; its temporary files go under the backup directory (`.pull-tmp`). The directory is a data directory like any other: `omem --home <dir> serve --no-background`
+ * loop; its ciphertext and import files go under the backup directory (`tmp/`). The directory is a data directory like any other: `omem --home <dir> serve --no-background`
  * opens it to look at.
  */
 export { PULL_PARTS as BACKUP_PARTS } from "./pull-transfer.ts";
@@ -102,8 +102,7 @@ type Puller = (app: App, b: Backup) => Promise<{ ok: boolean; output: string }>;
 /** The pull, in a process of its own: what `omem peer pull <device> --to <dir> --only … -y` prints. */
 const pullInChild: Puller = (app, b) =>
   new Promise((done) => {
-    // The snapshot is unpacked next to where it goes: a large one must not fill the system's temporary
-    // directory (often a smaller disk than the one chosen for the backup).
+    // Keep auxiliary Git temporary files on the destination disk too.
     const tmp = join(b.to, ".pull-tmp");
     mkdirSync(tmp, { recursive: true });
     // What a pull that was killed halfway left there (the service restarted, the machine went off):
@@ -161,6 +160,7 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
     const prev = await stateOf(app, b);
     // Is it there? A quick question first: a device that is away costs nothing more.
     try {
+      syncPeer(app, peer);
       await peerJson(app, peer, "/api/diag", undefined, opts.probeMs ?? 15_000);
     } catch (e) {
       await recordIncident(app, { area: "sync", code: "peer-unreachable", severity: "warn", message: (e as Error).message, detail: { peer } });
@@ -228,6 +228,7 @@ export async function tellElsewhere(app: App, peer: string, away: boolean, title
   const order = [...(away ? [] : [peer]), ...listPeers(app).map((p) => p.id).filter((id) => id !== peer)];
   for (const id of order) {
     try {
+      syncPeer(app, id);
       const r = await peerJson<{ result?: { pushed?: boolean } }>(app, id, "/api/peer/exec", { command: "backup-alert", args: { from, title, body: body.slice(0, 1500) } }, 30_000);
       if (r.result?.pushed) {
         console.log(`[omem] 备份 ${peer} 没成功的提醒已经由 ${id} 发出`);

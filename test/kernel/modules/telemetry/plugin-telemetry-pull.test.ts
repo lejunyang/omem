@@ -9,7 +9,7 @@ import { loadConfig, saveConfig } from "../../../../src/core/config.ts";
 import { mergeLibrary, overwriteLocal } from "../../../../src/kernel/peers/pull.ts";
 import { findPlugin, manifestSchema, readPluginManifests } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { savePeers } from "../../../../src/kernel/peers/peers.ts";
+import { addPeer, invite } from "../../../../src/kernel/peers/peers.ts";
 import { App } from "../../../../src/core/app.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
@@ -18,8 +18,8 @@ import type { TelemetryEventV1 } from "../../../../packages/plugin-sdk/server.ts
 import { readSettingsRecord, writeSettingsRecord } from "../../../../src/kernel/modules/plugins/store.ts";
 import { telemetryGrant } from "../../../../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
 
-// Merges and overwrites between two data directories: only the SQLite file is pulled.
-const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
+// Merges and overwrites between two data directories, including encrypted CLI pulls.
+const pullIt = it.skipIf(sqliteOnly("设备间拉取使用 SQLite 读事务和内存合并"));
 let local: Awaited<ReturnType<typeof testApp>>, remote: Awaited<ReturnType<typeof testApp>>;
 const oldUrl = "https://old.example.org", newUrl = "https://new.example.org";
 
@@ -149,6 +149,7 @@ pullIt("discovers builtin and linked manifests without loading plugins", async (
 
 pullIt.each([false, true])("the real peer pull CLI revokes grants without loading plugins (service=%s)", async running => {
   await settings(remote, { url: newUrl }, "owner", "2026-12-02");
+  remote.config.node.id = "source";
   const source = await startServer(remote, { port: 0 });
   const serviceApp = await App.open(local.home);
   const service = running ? await startServer(serviceApp, { port: 0 }) : null;
@@ -159,7 +160,7 @@ pullIt.each([false, true])("the real peer pull CLI revokes grants without loadin
     // With no local service, the probe reaches our source fixture, whose home does not match.
     serviceApp.config.port = serviceAddress.port;
     await saveConfig(serviceApp.config, serviceApp.home);
-    savePeers(local, [{ id: "source", url: `http://127.0.0.1:${sourceAddress.port}`, token: await createApiToken(remote, "owner", "fixture peer"), addedAt: "2026-12-01" }]);
+    await addPeer(local, (await invite(remote, { userId: "owner", url: remote.baseUrl! })).code);
     const manifest = manifestSchema.parse({ id: "pullsample", name: "示例上报", permissions: { telemetry: { events: ["content"], level: "content", content: ["session"], sendsTo: ["setting:url"] } }, settings: [{ key: "url", label: "地址", type: "text" }] });
     const seen: TelemetryEventV1[] = [];
     serviceApp.config.plugins.telemetry.pullsample.spaces = ["personal"];
@@ -275,6 +276,7 @@ pullIt("leaves settings, authorization, audits and notices unchanged after overw
 
 pullIt("the real peer pull --overwrite CLI persists revocation before service restart", async () => {
   await settings(remote, { url: newUrl });
+  remote.config.node.id = "source";
   const source = await startServer(remote, { port: 0 });
   const closedHome = local.home;
   try {
@@ -282,7 +284,7 @@ pullIt("the real peer pull --overwrite CLI persists revocation before service re
     if (!address || typeof address === "string") throw new Error("fixture HTTP address missing");
     local.config.port = address.port;
     await saveConfig(local.config, local.home);
-    savePeers(local, [{ id: "source", url: `http://127.0.0.1:${address.port}`, token: await createApiToken(remote, "owner", "fixture peer"), addedAt: "2026-12-01" }]);
+    await addPeer(local, (await invite(remote, { userId: "owner", url: remote.baseUrl! })).code);
     local.db.close();
     const result = await promisify(execFile)(process.execPath, ["src/cli-main.ts", "--home", closedHome, "peer", "pull", "source", "--overwrite", "--yes"], { timeout: 30_000, env: { ...process.env, OMEM_PORT: String(address.port) } });
     expect(result.stdout).toContain("原数据在");

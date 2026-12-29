@@ -32,9 +32,16 @@ describe("a request to another device whose connection drops", async () => {
   it("asks a read once more", async () => {
     drop = 1;
     seen.length = 0;
-    const res = await peerFetch(app, "server", "/api/peer/files");
+    const res = await peerFetch(app, "server", "/api/diag");
     expect(await res.json()).toEqual({ ok: true });
-    expect(seen).toEqual(["GET /api/peer/files", "GET /api/peer/files"]);
+    expect(seen).toEqual(["GET /api/diag", "GET /api/diag"]);
+  });
+
+  it("never sends credentials or sync requests to an unencrypted legacy endpoint", async () => {
+    seen.length = 0;
+    for (const path of ["/api/peer/files", "/api/peer/snapshot", "/api/fed/changes?space=test", "/api/fed/source/demo"])
+      await expect(peerFetch(app, "server", path)).rejects.toThrow("重新添加设备");
+    expect(seen).toEqual([]);
   });
 
   it("does not send a write twice", async () => {

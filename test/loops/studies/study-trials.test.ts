@@ -1,9 +1,8 @@
+import { snapshotInto } from "../../kernel/peers/secure/fixture.ts";
 import { servers, owner, fixture, planned, setup, select, terminal, result, summary, ctx } from "./study-round-fixture.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
-import { createWriteStream, readdirSync } from "node:fs";
-import { pipeline } from "node:stream/promises";
+import { readdirSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { sqliteOnly } from "../../helpers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -25,7 +24,7 @@ import { closeDirection, confirmDirection, direction, directions, findings, idle
 import { coverage, capabilitiesPath, planningMaterials } from "../../../src/loops/studies/materials.ts";
 import { proposeDirections, readLedger, reportTrial, studyView } from "../../../src/loops/studies/service.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, mergeLibrary, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { putScope, scopeView } from "../../../src/loops/studies/scope.ts";
@@ -383,7 +382,7 @@ describe("研究记录随事项拉取", () => {
       values('sp-test',?,'st-rerun','repo-example','origin','study/demo/check','abcdef','验证推送','run-fix',1,'demo',?)`, item.id, now());
     async function pull() {
       const dir = join(local.home, `snapshot-${Math.random().toString(36).slice(2)}`); mkdirSync(dir);
-      const archive = join(dir, "snapshot.tar"); await pipeline(await snapshotStream(remote), createWriteStream(archive)); execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir });
+      await snapshotInto(remote, dir);
       const f: Fetched = { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
       try { await mergeLibrary(local, f); } finally { cleanupFetched(f); }
     }

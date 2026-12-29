@@ -36,6 +36,7 @@ export function peerRoute(app: App, id: string, path: string, hops: number): { u
     url: "http://peer", token: p.token, path, hops,
     connect: async () => (await (await import("./secure/connect.ts")).connectDevice(app, { ...p, pin }, { hops })).socket,
   };
+  if (path === "/api/peer/secure") throw new Error("中转目标需要先用新版配对码添加");
   if (p.via) return peerRoute(app, p.via, `/api/peers/${encodeURIComponent(p.id)}${path}`, hops + 1);
   if (backOnly(p)) return { url: `http://${p.id}.back`, token: p.back!.token, path, hops, connect: async () => (await import("./peer-back.ts")).openBack(app, p.id) };
   return { url: p.url, token: p.token, path, hops };

@@ -242,6 +242,7 @@ omem peer subscribe <设备> <空间> [--sync]               # 订阅别人共�
 omem peer subscriptions | sync [<id>]                   # 列出订阅；马上同步一次
 omem peer backup <设备> --to <目录> [--at 00:00]         # 定时把那台的数据备份到本机目录（--every 小时数、--now 马上、--remove 取消）
 omem peer pull <设备> [--only library,files] [--to <目录>] [--dry-run] [--prefer-remote]
+omem peer pull <设备> --memory-only                      # 仅在内存里保留本轮密钥，进程退出后重新下载
 omem peer pull <设备> --to <目录> --overwrite             # 完整替换并备份，不能搭配 --only 或 --dry-run
 ```
 
@@ -280,7 +281,10 @@ git -c credential.helper='!omem git-credential' clone <本轮Git地址>
 
 ### `omem peer pull` 怎么合并
 
-`omem peer pull` 用于把常驻设备（或 SSH 主机）上的数据单向拉取合并到本机：
+`omem peer pull` 把已配对设备或 SSH 主机的数据单向合并到本机。来源端直接加密导出，不另存明文快照。接收端在内存里合并本轮数据库，大库第一次拉取或使用 `--full`、`--overwrite` 时要留足内存。知识库和附件通过校验后会写进目标目录下的临时导入区。用 `--dry-run` 预览时，只取数据库和所选附件的名称，不下载文件正文。
+
+设备拉取需要两端更新并使用 `omem2.` 配对码。断网后可续传，重启后能否续传取决于[系统钥匙串和断点](../settings/team#自动备份)。直接填 SSH 主机名时，对方不用启动服务，断开后要重新下载。
+
 - **合并范围**：数据库（材料、记忆、事项、会话、运行、评审、规则等）必拉；知识库（`library/`）、原始附件（`files/`）、Git 代码仓库与交办工作区可按需勾选。
 - **增量与冲突处理**：双方各自新增的记录都会保留，同一记录按更新时间取较新版；聊天材料追加缺失行并自动换算引用行号；Wiki 与技能走 Git 合并，冲突时保留本机版本并将远端另存为 `.remote.md`；物理删除不跨机传播。
 - **安全隔离**：本机配置、密钥、API 令牌、采集游标和本地模型不会被打乱；检索索引与向量在本机按材料重新构建。新拉过来的定时任务和任务规则默认停用，避免两台机器重复执行或重复发消息。
@@ -290,6 +294,7 @@ git -c credential.helper='!omem git-credential' clone <本轮Git地址>
 | 变量 | 作用 |
 | --- | --- |
 | `OMEM_HOME` | 数据目录，同 `--home` |
+| `OMEM_SYNC_MEMORY_ONLY` | 设为 `1` 后，设备拉取只在内存保留本轮密钥。也可为自动备份的服务设置 |
 | `OMEM_PORT` | 服务端口 |
 | `OMEM_URL`、`OMEM_TOKEN` | 连接远程 omem 的地址和令牌 |
 | `OMEM_AUTH_CMD` | 输出身份凭据的命令，代替令牌 |

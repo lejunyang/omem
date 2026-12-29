@@ -1,6 +1,6 @@
 import { dbTurn } from "../../../core/db.ts";
 import { MAX_ATTACHMENT_BYTES } from "../../agent/run/attachments.ts";
-import { createReadStream, existsSync, readdirSync } from "node:fs";
+import { registerSnapshots } from "./snapshot.ts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -45,74 +45,7 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     const { name, args, ...scope } = b;
     return { node: (await import("../peers.ts")).nodeId(app), ...(await peerToolCall(app, { ...scope, userId: who(req) }, name, args)) };
   });
-  // `omem peer pull` (core/pull-transfer.ts): the snapshot with the parts asked for; a newer puller
-  // fetches attachments separately (files=separate), only the ones it lacks.
-  // None of these archives goes through the response compression (`compress: false`): it takes a stream
-  // whose first two bytes read as a zlib header for one compressed already and passes it on under a
-  // header that says gzip (core/pull-transfer.ts `readsAsZlib`), and a tar starts with a file name.
-  server.get("/api/peer/snapshot", { compress: false }, async (req, reply) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
-    const { snapshotStream, parseParts } = await import("../pull.ts");
-    // `history`: a puller that knows a library's history can have been rewritten, and does not merge two of them (library-history.ts).
-    const q = req.query as { parts?: string; strip?: string; files?: string; since?: string; history?: string; own?: string };
-    let parts;
-    try { parts = parseParts(q.parts); } catch (e) { throw new HttpError(400, (e as Error).message); }
-    (await import("../library-history.ts")).requireHistoryAware(app, parts, q.history === "1");
-    reply.type("application/x-tar");
-    // The whole database is copied before the first byte goes out (minutes for a large one): a caller
-    // that hangs up meanwhile stops the copy instead of leaving it to run for nobody.
-    const gone = new AbortController();
-    reply.raw.once("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
-    return reply.send(await snapshotStream(app, q.parts === undefined && q.strip === undefined && q.files === undefined ? undefined : { parts, strip: q.strip === "1", ...(q.since && !Number.isNaN(Date.parse(q.since)) ? { since: q.since } : {}), ...(q.own === "1" ? { own: true } : {}), separateFiles: q.files === "separate" }, gone.signal));
-  });
-  // The same snapshot kept on disk for a while (core/pull-held.ts): asked for, waited for, taken in
-  // pieces with `Range` (a piece that breaks is asked again from where it stopped), then dropped.
-  server.post("/api/peer/snapshot", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
-    const { parseParts } = await import("../pull.ts");
-    const b = q(z.object({ parts: z.string().max(200).optional(), strip: z.boolean().optional(), since: z.string().max(40).optional(), files: z.enum(["separate"]).optional(), history: z.boolean().optional(), own: z.boolean().optional() }), req.body);
-    let parts;
-    try { parts = parseParts(b.parts); } catch (e) { throw new HttpError(400, (e as Error).message); }
-    (await import("../library-history.ts")).requireHistoryAware(app, parts, !!b.history);
-    const { holdSnapshot } = await import("../pull-held.ts");
-    return holdSnapshot(app, { parts, strip: !!b.strip, ...(b.since && !Number.isNaN(Date.parse(b.since)) ? { since: b.since } : {}), ...(b.own ? { own: true } : {}), separateFiles: b.files === "separate" });
-  });
-  server.get("/api/peer/snapshot/:id", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
-    const { heldSnapshot } = await import("../pull-held.ts");
-    const h = heldSnapshot((req.params as { id: string }).id);
-    if (!h) throw new HttpError(404, "没有这份快照（放了半小时没人取，或服务重启过）：重新要一份");
-    return { id: h.id, state: h.state, size: h.size, error: h.error };
-  });
-  server.get("/api/peer/snapshot/:id/data", { compress: false }, async (req, reply) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
-    const { heldSnapshot, byteRange } = await import("../pull-held.ts");
-    const h = heldSnapshot((req.params as { id: string }).id);
-    if (!h) throw new HttpError(404, "没有这份快照（放了半小时没人取，或服务重启过）：重新要一份");
-    if (h.state !== "ready" || h.size === undefined) throw new HttpError(409, h.state === "failed" ? `快照没有生成出来：${h.error ?? ""}` : "快照还在生成");
-    const range = byteRange(typeof req.headers.range === "string" ? req.headers.range : undefined, h.size);
-    if (!range) return reply.status(416).header("content-range", `bytes */${h.size}`).send("");
-    reply.type("application/x-tar").header("accept-ranges", "bytes").header("content-length", range.end - range.start + 1);
-    if (range.partial) reply.status(206).header("content-range", `bytes ${range.start}-${range.end}/${h.size}`);
-    return reply.send(createReadStream(h.file, { start: range.start, end: range.end }));
-  });
-  server.delete("/api/peer/snapshot/:id", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
-    return (await import("../pull-held.ts")).dropHeldSnapshot((req.params as { id: string }).id);
-  });
-  server.get("/api/peer/files", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
-    const { FILE_NAME } = await import("../pull-transfer.ts");
-    return { names: existsSync(app.filesDir) ? readdirSync(app.filesDir).filter((n) => FILE_NAME.test(n)) : [] };
-  });
-  server.post("/api/peer/files", { compress: false }, async (req, reply) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
-    const names = (req.body as { names?: unknown })?.names;
-    if (!Array.isArray(names) || names.length > 1000 || names.some((n) => typeof n !== "string")) throw new HttpError(400, "names 是最多 1000 个文件名");
-    const { filesStream } = await import("../pull-transfer.ts");
-    reply.type("application/x-tar");
-    return reply.send(filesStream(app, names as string[]));
-  });
+  registerSnapshots(server, app);
   await registerDeviceRoutes(server, app, false);
 }
 

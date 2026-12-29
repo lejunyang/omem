@@ -37,7 +37,7 @@ describe("“仅私下”跟着自己的设备走", async () => {
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, ...(since ? { since } : {}) } });
     try {
       await mergeLibrary(B, fetched);
-      since = readManifest(fetched.dbDir)!.takenAt!;
+      since = readManifest(fetched)!.takenAt!;
     } finally { cleanupFetched(fetched); }
     await new Promise(r => setTimeout(r, 20));
   };

@@ -123,8 +123,6 @@ async function start(app: App, opts: BootOptions) {
   // modules and `context.disabled`): a closed kind's index and seeding wait for the start after it is on again.
   if (contextActive("pages")) for (const s of await listSpaces(app)) await syncWiki(app, s.id);
   if (moduleEnabled("coding")) await (await import("./loops/coding/branch/worktree-index.ts")).sweepWorktreeSpaces(app);
-  // Snapshots an earlier process kept for a puller (core/pull-held.ts): gigabytes nobody can ask for any more.
-  (await import("./kernel/peers/pull-held.ts")).clearHeldSnapshots(app);
   {
     const ci = await import("./context/sources/code/code-index.ts");
     void dbTurn(() => ci.expireOverlays(app)).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`)); await dbBegun();

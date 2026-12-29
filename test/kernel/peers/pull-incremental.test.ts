@@ -1,9 +1,8 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, sqliteExec, sqliteOne, sqliteRun, stmt, tx } from "../../../src/core/db.ts";
 import { addPeer, invite } from "../../../src/kernel/peers/peers.ts";
 import { cleanupFetched, fetchPeer, mergeLibrary } from "../../../src/kernel/peers/pull.ts";
 import { readManifest } from "../../../src/kernel/peers/pull-repos.ts";
@@ -21,7 +20,7 @@ import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
 const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"));
 
 /**
- * A pull's snapshot (core/pull-snapshot.ts): built table by table without the derived tables, and,
+ * A pull's snapshot (pull-snapshot.ts): built table by table without the derived tables, and,
  * from the second pull on, with only the sources and run events changed since the last one.
  */
 describe("the snapshot a pull takes", async () => {
@@ -50,7 +49,6 @@ describe("the snapshot a pull takes", async () => {
   await run(B.db, "update sources set uri = ? where id = ?", travelUri, mine.id);
   await addPeer(B, (await invite(A, { userId: "owner", url: A.baseUrl! })).code);
 
-  const open = (dir: string) => new DatabaseSync(join(dir, "omem.db"), { readOnly: true });
   let takenAt = "";
   let again = "";
 
@@ -58,19 +56,18 @@ describe("the snapshot a pull takes", async () => {
     expect((await one<{ n: number }>(A.db, "select count(*) n from chunks"))!.n).toBeGreaterThan(0);
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
     try {
-      const snap = open(fetched.dbDir);
-      const count = (t: string) => (snap.prepare(`select count(*) n from ${t}`).get() as { n: number }).n;
-      expect(count("chunks")).toBe(0);
-      expect(count("sources")).toBe((await one<{ n: number }>(A.db, "select count(*) n from sources"))!.n);
-      expect(count("memories")).toBe(1);
+      const snap = fetched.database!.db;
+      const count = async (t: string) => (await one<{ n: number }>(snap, `select count(*) n from ${t}`))!.n;
+      expect(await count("chunks")).toBe(0);
+      expect(await count("sources")).toBe((await one<{ n: number }>(A.db, "select count(*) n from sources"))!.n);
+      expect(await count("memories")).toBe(1);
       // Kept to the device: tokens, key-value state. The schema version travels.
-      expect(count("api_tokens")).toBe(0);
-      expect((snap.prepare("pragma user_version").get() as { user_version: number }).user_version).toBe((A.db.prepare("pragma user_version").get() as { user_version: number }).user_version);
+      expect(await count("api_tokens")).toBe(0);
+      expect(await sqliteOne(snap, "pragma user_version")).toEqual(await sqliteOne(A.db, "pragma user_version"));
       // Full-text tables come empty: the merge indexes what it takes.
-      expect(count("memories_fts_docsize")).toBe(0);
-      expect(count("chunks_fts_docsize")).toBe(0);
-      snap.close();
-      const manifest = readManifest(fetched.dbDir)!;
+      expect(await count("memories_fts_docsize")).toBe(0);
+      expect(await count("chunks_fts_docsize")).toBe(0);
+      const manifest = readManifest(fetched)!;
       expect(manifest.since).toBeNull();
       takenAt = manifest.takenAt!;
       expect(Date.parse(takenAt)).toBeGreaterThan(0);
@@ -92,14 +89,13 @@ describe("the snapshot a pull takes", async () => {
     const item = await upsertItem(A, undefined, { spaceId: "handbook", kind: "todo", title: "核对住宿标准", sourceRefs: [`src:${travel.id}#L3`] });
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, since: takenAt } });
     try {
-      const snap = open(fetched.dbDir);
-      expect((snap.prepare("select title from sources order by title").all() as { title: string }[]).map((s) => s.title)).toEqual(["加班餐标准", "报销制度"]);
-      expect((snap.prepare("select id from pull_source_keys").all() as { id: string }[]).map((s) => s.id)).toContain(travel.id);
-      snap.close();
-      expect(readManifest(fetched.dbDir)!.since).toBe(new Date(takenAt).toISOString());
+      const snap = fetched.database!.db;
+      expect((await all<{ title: string }>(snap, "select title from sources order by title")).map((s) => s.title)).toEqual(["加班餐标准", "报销制度"]);
+      expect((await all<{ id: string }>(snap, "select id from pull_source_keys")).map((s) => s.id)).toContain(travel.id);
+      expect(readManifest(fetched)!.since).toBe(new Date(takenAt).toISOString());
       const r = await mergeLibrary(B, fetched);
       expect(r.sources).toMatchObject({ added: 1, updated: 1 });
-      again = readManifest(fetched.dbDir)!.takenAt!;
+      again = readManifest(fetched)!.takenAt!;
     } finally {
       cleanupFetched(fetched);
     }
@@ -112,10 +108,10 @@ describe("the snapshot a pull takes", async () => {
   pullIt("rewrites what refers to sources in a table of thousands of rows, read a few thousand at a time", async () => {
     // Two weeks of run events did not fit in memory in one piece: the merge reads them in pages.
     const patrol = await createRun(A, { userId: "owner", kind: "heartbeat", title: "巡检" });
-    const add = A.db.prepare("insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)");
-    A.db.exec("begin");
-    for (let i = 0; i < 4500; i++) add.run(patrol.id, 1000 + i, new Date().toISOString(), "tool", JSON.stringify({ name: "read_source", ref: `src:${travel.id}#L3` }));
-    A.db.exec("commit");
+    const add = stmt(A.db, "insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)");
+    await tx(A.db, async () => {
+      for (let i = 0; i < 4500; i++) await add.run(patrol.id, 1000 + i, new Date().toISOString(), "tool", JSON.stringify({ name: "read_source", ref: `src:${travel.id}#L3` }));
+    });
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, since: again } });
     try {
       await mergeLibrary(B, fetched);
@@ -141,9 +137,8 @@ describe("the snapshot a pull takes", async () => {
     await moveSource(B, meals, "personal", "我自己在看");
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, since: again } });
     try {
-      const snap = open(fetched.dbDir);
-      expect((snap.prepare("select count(*) n from sources").get() as { n: number }).n).toBe(0);
-      snap.close();
+      const snap = fetched.database!.db;
+      expect((await one<{ n: number }>(snap, "select count(*) n from sources"))!.n).toBe(0);
       await mergeLibrary(B, fetched);
     } finally {
       cleanupFetched(fetched);
@@ -170,7 +165,7 @@ describe("the snapshot a pull takes", async () => {
     let since = "";
     const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
     try {
-      since = readManifest(first.dbDir)!.takenAt!;
+      since = readManifest(first)!.takenAt!;
       await mergeLibrary(B, first);
     } finally {
       cleanupFetched(first);
@@ -206,7 +201,7 @@ describe("the snapshot a pull takes", async () => {
     const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
     let taken = "";
     try {
-      taken = readManifest(first.dbDir)!.takenAt!;
+      taken = readManifest(first)!.takenAt!;
       await mergeLibrary(B, first);
     } finally {
       cleanupFetched(first);
@@ -216,9 +211,9 @@ describe("the snapshot a pull takes", async () => {
     // The server files the old one elsewhere, and a new document is captured at the same address.
     await createSpace(A, { id: "ops", name: "运维" });
     await moveSource(A, duty.id, "ops", "旧表归运维");
-    A.db.exec("create temp table fresh_duty as select * from sources where id = '" + duty.id + "'");
+    await sqliteRun(A.db, "create temp table fresh_duty as select * from sources where id = ?", duty.id);
     await run(A.db, "update temp.fresh_duty set id = 's0newdutyroster000001', space_id = 'handbook', title = '值班表（新）', text = '# 值班表（新）', updated_at = ?", new Date().toISOString());
-    A.db.exec("insert into sources select * from temp.fresh_duty; drop table temp.fresh_duty");
+    await sqliteExec(A.db, "insert into sources select * from temp.fresh_duty; drop table temp.fresh_duty");
     // One row per source in this table: taken for one source, the two collided.
     for (const id of [duty.id, "s0newdutyroster000001"]) await run(A.db, "insert into source_routes(source_id, origin_space, mode, reason) values(?, 'handbook', 'manual', '测试') on conflict(source_id) do nothing", id);
     const fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, since: taken } });
@@ -237,7 +232,7 @@ describe("the snapshot a pull takes", async () => {
     const first = await fetchPeer(B, "server", { selection: { parts: [], strip: true } });
     let taken = "";
     try {
-      taken = readManifest(first.dbDir)!.takenAt!;
+      taken = readManifest(first)!.takenAt!;
       await mergeLibrary(B, first);
     } finally {
       cleanupFetched(first);

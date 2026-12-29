@@ -2,6 +2,7 @@ import { stmt, one, run } from "../../core/db.ts";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import type { Fetched } from "./pull-transfer.ts";
 import { git } from "../../core/git.ts";
 
 type PulledRepository = { space: string; checkout: string };
@@ -15,9 +16,11 @@ type Repository = { key: string; root: string; target: string | null; space: str
 /** `takenAt`: the other side's clock when the snapshot was taken; `since`: the moment it only holds changes after (null: everything). */
 export type PullManifest = { version: number; home: string; repositories: Repository[]; takenAt?: string; /** It has what a backup keeps besides (pull-own.ts). */ own?: boolean; since?: string | null };
 
-export function readManifest(dir: string): PullManifest | null {
+export function readManifest(fetched: Fetched | string): PullManifest | null {
+  if (typeof fetched !== "string" && fetched.database) return fetched.database.manifest;
+  const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
   const file = join(dir, "pull-manifest.json");
-  if (!existsSync(file)) return null; // Older peers send only the database and library.
+  if (!existsSync(file)) return null; // Local, previously exported copies may lack a manifest.
   const m = JSON.parse(readFileSync(file, "utf8")) as PullManifest;
   if (m.version !== 1 || !Array.isArray(m.repositories)) throw new Error("不支持的拉取快照版本");
   return m;
@@ -65,8 +68,9 @@ function restore(asset: string, target: string, repo: Repository) {
 }
 
 /** Existing checkouts keep their working files. Remote tips and dirty trees remain accessible. */
-export async function installRepositories(home: string, db: DatabaseSync, fetchedDir: string, log: (s: string) => void) {
-  const manifest = readManifest(fetchedDir);
+export async function installRepositories(home: string, db: DatabaseSync, fetched: Fetched | string, log: (s: string) => void) {
+  const fetchedDir = typeof fetched === "string" ? fetched : fetched.dbDir;
+  const manifest = readManifest(fetched);
   const paths = new Map<string, string>();
   const targets = new Map<string, string>();
   const copies: PulledRepository[] = [];

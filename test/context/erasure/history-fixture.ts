@@ -1,10 +1,10 @@
+import { snapshotInto } from "../../kernel/peers/secure/fixture.ts";
 import { seqMap } from "../../../src/core/seq.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, createWriteStream, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import type { App } from "../../../src/core/app.ts";
 import { one } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -12,7 +12,7 @@ import { addMember } from "../../../src/core/users.ts";
 import { confirm, goOn } from "../../../src/context/erasure/service.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { movePages, readPage, writePage } from "../../../src/context/wiki/store.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, mergeLibrary, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { testApp } from "../../helpers.ts";
 import { capture, mei, member, message, wang } from "./fixture.ts";
 
@@ -44,10 +44,8 @@ export function files(root: string, skip: (path: string) => boolean = () => fals
 export const pagesOf = (app: App) => files(app.libraryDir, (p) => p === ".git");
 
 export async function snapshot(app: App): Promise<Fetched> {
-  const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-")), archive = join(dir, "snapshot.tar");
-  await pipeline(await snapshotStream(app), createWriteStream(archive));
-  execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir });
-  rmSync(archive);
+  const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-"));
+  await snapshotInto(app, dir);
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
 export const pull = async (to: App, from: App) => { const copy = await snapshot(from); try { return (await mergeLibrary(to, copy)).wiki!; } finally { cleanupFetched(copy.dbDir); } };

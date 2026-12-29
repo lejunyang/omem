@@ -17,12 +17,16 @@ function decode(value: string, size: number) {
 
 export async function recipient() {
   const pair = await suite.kem.generateKeyPair();
+  let privateKey: typeof pair.privateKey | undefined = pair.privateKey;
   return {
     publicKey: Buffer.from(await suite.kem.serializePublicKey(pair.publicKey)).toString("base64url"),
     async unwrap({ id, encapsulation, wrapped }: Envelope) {
-      if (!SNAPSHOT_ID.test(id)) throw new Error("快照编号不合法");
+      if (!privateKey) throw new Error("快照接收密钥已使用");
+      const recipientKey = privateKey;
+      privateKey = undefined;
+      if (typeof id !== "string" || !SNAPSHOT_ID.test(id)) throw new Error("快照编号不合法");
       const clear = await suite.open({
-        recipientKey: pair.privateKey, enc: decode(encapsulation, 32), info: context(id),
+        recipientKey, enc: decode(encapsulation, 32), info: context(id),
       }, decode(wrapped, 48));
       return Buffer.from(clear);
     },

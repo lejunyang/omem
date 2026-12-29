@@ -2,7 +2,7 @@ import { coverBlocked } from "../identity/capture/blocks.ts";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { all, openDb, run, sqliteAll, stmt, sqliteRun, sqliteExec, exec, sqliteOne, one } from "../../core/db.ts";
+import { all, iterate, openDb, run, sqliteAll, stmt, sqliteRun, sqliteExec, exec, sqliteOne, one } from "../../core/db.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { relocate } from "./pull-repos.ts";
 import { modules, onModuleSync } from "../modules/sync.ts";
@@ -172,7 +172,7 @@ export async function columns(db: DatabaseSync, table: string, schema = "main") 
 
 type Source = Row & { id: string; space_id: string; uri: string; kind: string; text: string; updated_at: string; deleted_at: string | null };
 export type Prepared = {
-  databasePath: string; sources: Source[]; ids: Map<string, string>; lines: Map<string, number[]>; aliases: [string, string, string][];
+  databasePath: string; joinedChats: Map<string, Source>; ids: Map<string, string>; lines: Map<string, number[]>; aliases: [string, string, string][];
   /** Entry identities remain separate from original source identities. Revoked rows are retained. */
   entryIds: Map<string, string>;
   /** Sources that are in another space on the other side than here (local id, the other side's space). */
@@ -234,7 +234,7 @@ export async function pauseImportedLongTasks(db: DatabaseSync) {
  * rows and more than a gigabyte of text: read in one piece, the merge ran out of memory. The caller may
  * change the rows it was given (by rowid); it does not add any.
  */
-async function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): AsyncGenerator<Row> {
+export async function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): AsyncGenerator<Row> {
   const page = stmt(db, `select rowid as _rowid, ${fields} from ${table} where rowid > ? order by rowid limit ${size}`);
   for (let last = Number.MIN_SAFE_INTEGER; ; ) {
     const rows = await page.all(last) as Row[];
@@ -340,11 +340,33 @@ export async function dropSyncTriggers(remote: DatabaseSync) {
   for (const t of await all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) await exec(remote, `drop trigger ${t.name}`);
 }
 
+function rewriteValue(prepared: Prepared, paths: Map<string, string>) {
+  function rewrite(value: unknown): unknown {
+    if (typeof value === "string") return relocate(prepared.entryIds.get(value) ?? prepared.ids.get(value) ?? rewriteRefs(value, prepared), paths);
+    if (Array.isArray(value)) return value.map(rewrite);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, rewrite(v)]));
+    return value;
+  }
+  return rewrite;
+}
+
+// Read each source from the attached database on demand. Keep only chats that
+// required a merge or redaction, instead of a second copy of every document in JS.
+export async function* preparedSources(db: DatabaseSync, prepared: Prepared, paths: Map<string, string>) {
+  const rewrite = rewriteValue(prepared, paths);
+  for await (const row of iterate<Source>(db, "select * from r.sources")) {
+    const source = prepared.joinedChats.get(row.id) ?? row;
+    prepared.joinedChats.delete(row.id);
+    source.meta = JSON.stringify(rewrite(JSON.parse(String(source.meta))));
+    yield source;
+  }
+}
+
 export async function prepareData(local: DatabaseSync, databasePath: string, paths: Map<string, string>): Promise<Prepared> {
   const remote = openDb(databasePath);
-  await sqliteExec(remote, "pragma foreign_keys = off");
+  await sqliteExec(remote, "pragma foreign_keys = off; pragma temp_store = memory");
   await dropSyncTriggers(remote);
-  const prepared: Prepared = { databasePath, sources: [], ids: new Map(), entryIds: new Map(), lines: new Map(), aliases: [], moves: [] };
+  const prepared: Prepared = { databasePath, joinedChats: new Map(), ids: new Map(), entryIds: new Map(), lines: new Map(), aliases: [], moves: [] };
   try {
     await pauseImportedLongTasks(remote);
     await run(remote, "delete from situation_instances where status='active'");
@@ -384,11 +406,17 @@ export async function prepareData(local: DatabaseSync, databasePath: string, pat
       if (was && !was.deleted_at) prepared.moves.push({ id: was.id, to: space });
       return was;
     };
-    for (const s of await all<Source>(remote, "select * from sources")) {
+    for await (const s of iterate<Source>(remote, "select * from sources")) {
       const have = await find(s.id, s.space_id, s.uri);
       prepared.ids.set(s.id, have?.id ?? s.id);
       // Single messages deleted here on purpose do not come back with their copy of the chat.
-      if (s.kind === "chat" && !s.deleted_at) s.text = await coverBlocked({ db: local }, s.space_id, s.text);
+      if (s.kind === "chat" && !s.deleted_at) {
+        const safe = await coverBlocked({ db: local }, s.space_id, s.text);
+        if (safe !== s.text) {
+          s.text = safe;
+          prepared.joinedChats.set(s.id, s);
+        }
+      }
       if (have && !have.deleted_at && !s.deleted_at && (s.kind === "chat" || s.kind === "conversation")) {
         const remoteId = s.id;
         const merged = joinChat(have.text, s.text);
@@ -399,8 +427,8 @@ export async function prepareData(local: DatabaseSync, databasePath: string, pat
         s.text = merged.text;
         s.hash = sha256(s.text);
         if (s.text !== have.text) s.updated_at = [s.updated_at, have.updated_at, now()].sort().at(-1)!;
+        prepared.joinedChats.set(remoteId, s);
       }
-      prepared.sources.push(s);
     }
     // An incremental snapshot (pull-snapshot.ts `since`) leaves unchanged sources out and names them
     // instead: their ids are mapped the same way, so what refers to them is still rewritten.
@@ -417,7 +445,7 @@ export async function prepareData(local: DatabaseSync, databasePath: string, pat
 
     // Line-bearing structured records need the mapping from the remote chat before its id changes.
     for (const name of ["lark_messages", "source_notes"])
-      for (const row of await all<Row>(remote, `select rowid as _rowid, * from ${name} where source_id is not null`)) {
+      for await (const row of paged(remote, name, name === "lark_messages" ? "source_id,line" : "source_id,line_start,line_end")) {
         const map = prepared.lines.get(row.source_id as string);
         if (!map) continue;
         if (name === "lark_messages" && row.line)
@@ -428,13 +456,7 @@ export async function prepareData(local: DatabaseSync, databasePath: string, pat
         }
       }
 
-    function rewrite(value: unknown): unknown {
-      if (typeof value === "string") return relocate(prepared.entryIds.get(value) ?? prepared.ids.get(value) ?? rewriteRefs(value, prepared), paths);
-      if (Array.isArray(value)) return value.map(rewrite);
-      if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, rewrite(v)]));
-      return value;
-    }
-    for (const s of prepared.sources) s.meta = JSON.stringify(rewrite(JSON.parse(String(s.meta))));
+    const rewrite = rewriteValue(prepared, paths);
     for (const t of pullTables) {
       const fields = (await columns(remote, t.name)).filter((c) => !["id", "sync_key", "sync_updated_at"].includes(c) && !(t.name === "source_entries" && c === "source_id"));
       if (!fields.length) continue;

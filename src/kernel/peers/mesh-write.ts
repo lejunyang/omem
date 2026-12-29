@@ -2,7 +2,7 @@ import { seqMap, seqReplace } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notifyHost } from "../asks/notify.ts";
-import { peerFetch } from "./peers.ts";
+import { peerFetch, syncPeer } from "./peers.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
@@ -54,6 +54,7 @@ async function toHomeIds(app: App, peer: string, value: unknown, unknown: Set<st
 type Outgoing = { peer: string; space: string; tool: string; args: Record<string, unknown> };
 
 async function send(app: App, o: Outgoing) {
+  syncPeer(app, o.peer);
   // The status tells a refusal from a home that cannot be reached (peerJson keeps only the message).
   const res = await peerFetch(app, o.peer, "/api/peer/tool", { method: "POST", body: JSON.stringify({ session: "镜像空间的写入", name: o.tool, args: o.args, spaces: [o.space] }), headers: { "content-type": "application/json" }, timeoutMs: 60_000 });
   const text = await res.text();

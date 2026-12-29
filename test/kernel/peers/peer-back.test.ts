@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -9,7 +9,8 @@ import { addPeer, findPeer, invite, peerJson } from "../../../src/kernel/peers/p
 import { backState, openBack, setServeBack } from "../../../src/kernel/peers/peer-back.ts";
 import { userForToken } from "../../../src/core/users.ts";
 import { boot } from "../../../src/main.ts";
-import { readyHome } from "../../helpers.ts";
+import { cleanupFetched, fetchPeer } from "../../../src/kernel/peers/pull.ts";
+import { readyHome, sqliteOnly } from "../../helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {
@@ -60,11 +61,25 @@ describe("calling back a device that dials out", () => {
     // The server learned of the laptop from its connection alone.
     expect(findPeer(server.app, "laptop")).toMatchObject({ url: "", back: { token: expect.stringMatching(/^om_/) } });
 
-    // Plain requests, from both.
+    // Both can make authenticated requests over the reverse connection.
     expect(await peerJson<{ node: string }>(server.app, "laptop", "/api/diag")).toMatchObject({ node: "laptop" });
     expect(await peerJson<{ node: string }>(relay.app, "laptop", "/api/diag")).toMatchObject({ node: "laptop" });
     const exec = await peerJson<{ node: string }>(server.app, "laptop", "/api/peer/exec", { command: "diag", args: {} });
     expect(exec.node).toBe("laptop");
+
+    // Here the download goes back through the relay over the laptop's own connection.
+    if (!sqliteOnly("设备间拉取使用 SQLite 读事务和内存合并")) {
+      const name = "abc1234567890def.pdf";
+      writeFileSync(join(laptop.app.filesDir, name), "report");
+      const copy = await fetchPeer(server.app, "laptop", { selection: { parts: ["files"], strip: true }, pollMs: 25, stallMs: 8000, retryMs: 100 });
+      try {
+        expect(copy.database!.manifest.home).toBe(laptop.home);
+        expect(readFileSync(join(copy.filesDir, name), "utf8")).toBe("report");
+        expect(existsSync(join(copy.dbDir, "omem.db"))).toBe(false);
+        expect(existsSync(join(copy.dbDir, "pull-manifest.json"))).toBe(false);
+        expect(existsSync(join(relay.home, "tmp", "pull-held"))).toBe(false);
+      } finally { cleanupFetched(copy); }
+    }
 
     // What comes this way is never "this machine": without a token it is refused.
     const raw = await openBack(server.app, "laptop");

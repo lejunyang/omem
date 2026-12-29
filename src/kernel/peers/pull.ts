@@ -25,13 +25,13 @@ import { all, one, openDb, run, SCHEMA_VERSION, tx, sqliteRun, sqliteExec, requi
 import { sqliteFileVersion } from "../db/sqlite-file.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
-import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, SET_APART, type Row } from "./pull-data.ts";
+import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, paged, prepareData, preparedSources, pullTables, rewriteLibrary, SET_APART, type Row } from "./pull-data.ts";
 import { historiesApart, learnRewritings, type Apart } from "./library-history.ts";
 import { takeOwnFiles, takeOwnTables } from "./pull-own.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
-export { fetchRemote, fetchPeer, snapshotStream, filesStream, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
+export { fetchRemote, fetchPeer, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
 
 /** Pull is a one-way merge of business data, library files, originals, repositories and run artifacts.
  * Device credentials, capture cursors, process sessions and search projections remain local.
@@ -52,7 +52,7 @@ export type PeerErasure = {
   finish(app: App): Promise<void>;
 };
 declare module "../modules/extension-points.ts" {
-  interface ExtensionPoints { peerErasure: PeerErasure }
+  interface ExtensionPoints { peerErasure: PeerErasure; peerRebuildText: (app: App) => Promise<void> }
 }
 const erasures = () => registeredExtensions("peerErasure").map((r) => r.handler);
 /** After a merge, by whoever waits for it: a backup's directory has no service of its own to go on with the deletions. */
@@ -134,8 +134,9 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
   // Validate the snapshot and schema before moving any local data.
-  openDb(join(dir, "omem.db"), { snapshot: true }).close();
-  readManifest(dir);
+  const memory = typeof fetched !== "string" ? fetched.database : undefined;
+  openDb(memory?.path ?? join(dir, "omem.db"), { snapshot: true }).close();
+  readManifest(fetched);
   if (existsSync(lib)) {
     sanitizeLibrary(lib);
     if (historiesApart(join(home, "library"), lib)?.whose === "theirs") throw new Error("没有替换：对方的知识库还是清理历史之前的，换过来会把清掉的内容带回来。先在对方那台上换成新的历史（omem erase-history --from <这台>），或者用合并的方式拉取。");
@@ -165,7 +166,8 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
     for (const name of replaced)
       if (existsSync(join(home, name))) { renameSync(join(home, name), join(backup, name)); moved.push(name); }
     replacing = true;
-    cpSync(join(dir, "omem.db"), join(home, "omem.db"));
+    if (memory) await sqliteRun(memory.db, "vacuum into ?", join(home, "omem.db"));
+    else cpSync(join(dir, "omem.db"), join(home, "omem.db"));
     if (existsSync(lib)) cpSync(lib, join(home, "library"), { recursive: true });
     sanitizeLibrary(join(home, "library"));
     learnRewritings(join(home, "library"), join(backup, "library"));
@@ -218,14 +220,14 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
           await run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = null where id = ?", s.id);
         // The old checkouts moved to the backup. Only checkouts restored here confer access.
         await run(db, "delete from pulled_repositories");
-        const { paths, copies } = await installRepositories(home, db, dir, () => {});
+        const { paths, copies } = await installRepositories(home, db, fetched, () => {});
         await registerPulledRepositories(db, copies);
         rewriteLibrary(join(home, "library"), { ids: new Map(), lines: new Map() }, paths);
         commitLibrary(join(home, "library"), "pull: relocate imported paths");
         for (const s of await all<{ id: string; settings: string }>(db, "select id,settings from spaces where kind = 'worktree'"))
           await run(db, "update spaces set settings = ? where id = ?", relocate(s.settings, paths), s.id);
         for (const t of ["runs", "reviews", "item_materials", "sources"])
-          for (const row of await all<Row>(db, `select rowid as _rowid, * from ${t}`)) {
+          for await (const row of paged(db, t, t === "sources" ? "meta" : "*", 128)) {
             const changes = Object.entries(row).filter(([c, v]) => c !== "_rowid" && (t !== "sources" || c === "meta") && typeof v === "string" && relocate(v, paths) !== v);
             if (changes.length) await run(db, `update ${t} set ${changes.map(([c]) => `${c} = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => relocate(v as string, paths)), row._rowid);
           }
@@ -236,6 +238,13 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
         await run(db, "update digest_jobs set status = 'paused' where status = 'active'");
       });
     } finally { db.close(); }
+    if (memory) {
+      const indexes = registeredExtensions("peerRebuildText");
+      if (!indexes.length) throw new Error("本机未加载全文索引，不能覆盖");
+      const restored = await App.open(home);
+      try { for (const index of indexes) await index.handler(restored); }
+      finally { restored.db.close(); }
+    }
   } catch (e) {
     if (replacing) for (const name of replaced) rmSync(join(home, name), { recursive: true, force: true });
     for (const name of moved) renameSync(join(backup, name), join(home, name));
@@ -275,7 +284,7 @@ function narrow(fetched: Fetched) {
     fetched.fetchedFiles = [];
   }
   if (!want.has("runs")) rmSync(join(fetched.dbDir, "runs"), { recursive: true, force: true });
-  const manifest = readManifest(fetched.dbDir);
+  const manifest = readManifest(fetched);
   if (!manifest) return;
   const kept = new Set<string>();
   manifest.repositories = manifest.repositories.filter((r) => {
@@ -283,7 +292,7 @@ function narrow(fetched: Fetched) {
     if (ok) kept.add(r.key);
     return ok;
   });
-  writeFileSync(join(fetched.dbDir, "pull-manifest.json"), JSON.stringify(manifest));
+  if (!fetched.database) writeFileSync(join(fetched.dbDir, "pull-manifest.json"), JSON.stringify(manifest));
 }
 
 /**
@@ -294,8 +303,8 @@ function narrow(fetched: Fetched) {
  */
 export const knownBySyncKey = (table: string) => ` and (x.sync_key = '' or not exists(select 1 from main.${table} k where k.sync_key = x.sync_key and k.sync_key != ''))`;
 
-/** Pulling packs and merges SQLite files; a PostgreSQL deployment uses the database's own backups and replicas. */
-export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合并）";
+/** Pulling exports a consistent read view and merges it with SQLite; a PostgreSQL deployment uses the database's own backups and replicas. */
+export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 读事务导出、合并）";
 /** 对方的库比这台的程序新：合并只取两边都有的表和列，少了什么要说出来。 */
 export const newerThanHere = (version: number) => version > SCHEMA_VERSION
   ? `对方的库是第 ${version} 版，这台的 omem 只到第 ${SCHEMA_VERSION} 版：新加的表和列这次没带上，先更新这台再拉` : "";
@@ -303,9 +312,10 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
   requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
-  const newer = newerThanHere(sqliteFileVersion(join(dir, "omem.db")));
+  const memory = typeof fetched !== "string" ? fetched.database : undefined;
+  const newer = newerThanHere(memory?.version ?? sqliteFileVersion(join(dir, "omem.db")));
   if (newer) log(newer);
-  const databasePath = await copyForMerge(dir);
+  const databasePath = memory?.path ?? await copyForMerge(dir);
   if (typeof fetched !== "string") narrow(fetched);
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
@@ -313,7 +323,7 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
   const tally = (name: string) => (report[name] ??= { added: 0, updated: 0, kept: 0 });
   const db = app.db;
   const protectedRuns = (await all<{ id: string }>(db, "select id from runs where status in ('queued','running')")).map((r) => r.id);
-  const own = !!opts.own && !!readManifest(dir)?.own;
+  const own = !!opts.own && !!readManifest(fetched)?.own;
   if (opts.own && !own) log("对方的 omem 还不会给凭据类型、判断方案和评测题：备份里先没有这几样，先更新对方");
   const deletions = [] as Awaited<ReturnType<PeerErasure["incoming"]>>[];
   if (!opts.dryRun) {
@@ -328,7 +338,7 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
     copyDirContents(files, app.filesDir);
   }
   // A dry run never fetches into existing checkouts or restores files.
-  const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : await installRepositories(app.home, db, dir, log);
+  const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : await installRepositories(app.home, db, fetched, log);
   const prepared = await prepareData(db, databasePath, paths);
   const destinations = opts.dryRun ? [] : await seqFlatMap(readPluginManifests(app), async manifest => {
     const declared = manifest.permissions.telemetry;
@@ -377,7 +387,8 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
         moved++;
       }
       let blocked = 0;
-      for (const s of prepared.sources) {
+      const sourceColumns = await columns(db, "sources");
+      for await (const s of preparedSources(db, prepared, paths)) {
         const id = prepared.ids.get(s.id)!;
         // Deleted here on purpose (identity/capture/blocks.ts): their copy does not bring it back.
         if (!s.deleted_at && await materialBlock(app, { spaceId: String(s.space_id) }, { uri: String(s.uri), originKey: s.origin_key as string | null })) { tally("sources").kept++; continue; }
@@ -391,7 +402,7 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
         // a move, or was captured here on its own after theirs left): theirs is left out, not the whole pull.
         if (await one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", s.space_id, s.uri, id)) { blocked++; continue; }
         const later = Object.entries(SET_APART).flatMap(([at, set]) => have?.[at] && !(String(s[at] ?? "") > have[at]) ? set : []);
-        const cols = (await columns(db, "sources")).filter((c) => c !== "id" && !later.includes(c));
+        const cols = sourceColumns.filter((c) => c !== "id" && !later.includes(c));
         const vals = cols.map((c) => s[c]);
         if (have) await run(db, `update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`, ...vals, id);
         else await run(db, `insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`, id, ...vals);
@@ -560,6 +571,11 @@ function copyMissing(from: string, to: string, conflicts: string[]) {
 }
 
 export function cleanupFetched(fetched: Fetched | string) {
+  if (typeof fetched !== "string" && fetched.database) {
+    fetched.database.db.close();
+    delete fetched.database;
+  }
+  if (typeof fetched !== "string" && fetched.release) return fetched.release();
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
   if (dir.startsWith(tmpdir()) && existsSync(dir) && statSync(dir).isDirectory()) rmSync(dir, { recursive: true, force: true });
   const files = typeof fetched === "string" ? null : fetched.filesDir;

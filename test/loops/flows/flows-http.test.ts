@@ -1,13 +1,12 @@
-import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { snapshotInto } from "../../kernel/peers/secure/fixture.ts";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, mergeLibrary, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
@@ -361,9 +360,7 @@ describe("流程随事项拉取", () => {
     await reportStage(remote, item.id, "check", { state: "done", note: "远端已核验", evidence: [`src:${b.id}#L2`] }, { actor: "assistant" });
     const snapshot = async (): Promise<Fetched> => {
       const dir = join(local.home, `snapshot-${Date.now()}`); mkdirSync(dir);
-      await pipeline(await snapshotStream(remote), createWriteStream(join(dir, "snapshot.tar")));
-      execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir });
-      rmSync(join(dir, "snapshot.tar"));
+      await snapshotInto(remote, dir);
       return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
     };
     let f = await snapshot();

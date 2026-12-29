@@ -97,6 +97,11 @@ import { trackingStandardProposalKind } from "../context/items/tracking/signals/
 import { trackingTuneProposalKind } from "../context/items/tracking/effects/tune.ts";
 import { lineBreakdownProposalKind } from "../context/items/tracking/breakdown/proposal.ts";
 
+extend("sources", "peerRebuildText", async app => {
+  const index = await (await import("../context/search/text-index.ts")).textIndex(app);
+  for (const kind of ["chunk", "page", "memory", "requirement"] as const) await index.rebuild(kind);
+});
+
 extend("agent", "sandboxAssets", async (app, scope) => {
   const { readProcess } = await import("../context/search/read-process.ts");
   return readProcess(app, "sandbox").request({ op: "sandbox-assets", scope }, 30_000);

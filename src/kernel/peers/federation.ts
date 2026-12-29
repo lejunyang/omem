@@ -7,7 +7,7 @@ import { createSpace, findSpace, getSpace, updateSpace } from "../../core/spaces
 import { HttpError, json, newId, now, slugify } from "../../core/util.ts";
 import { accessibleSpaces, findUser, OWNER } from "../../core/users.ts";
 import { citationKey, type RemoteTarget, type RemoteWindow } from "./live-citations.ts";
-import { invite, peerJson } from "./peers.ts";
+import { invite, peerJson, syncPeer } from "./peers.ts";
 import { search, type SearchOptions } from "../../context/search/search.ts";
 import { deleteSource, sourceText, upsertSource } from "../../context/sources/store.ts";
 import { deletePage, readPage, writePage } from "../../context/wiki/store.ts";
@@ -296,6 +296,7 @@ async function releaseMirror(app: App, s: SubRow) {
 
 /** Follow a space another server shares with this one; `sync` copies it into a local mirror space. */
 export async function subscribe(app: App, input: { peer: string; remoteSpace: string; localSpace?: string; mode?: ShareMode }) {
+  if (input.mode === "sync") syncPeer(app, input.peer);
   const info = await peerJson<{ node: string; shares: Share[] }>(app, input.peer, "/api/fed/info", undefined, 15_000);
   const share = info.shares.find((s) => s.space === input.remoteSpace);
   if (!share) throw new HttpError(404, `${input.peer} 没有向这里共享空间 ${input.remoteSpace}`);
@@ -303,6 +304,7 @@ export async function subscribe(app: App, input: { peer: string; remoteSpace: st
   if (input.mode === "cite" && share.mode !== "cite") throw new HttpError(403, "对方没有开放检索和在线引用");
   if (input.mode === "sync" && share.mode !== "sync") throw new HttpError(403, `${input.peer} 的空间 ${input.remoteSpace} 不能同步`);
   const mode = share.mode === "cite" ? "cite" : input.mode ?? share.mode;
+  if (mode === "sync") syncPeer(app, input.peer);
   const previous = await one<SubRow>(app.db, "select * from peer_subscriptions where peer = ? and remote_space = ?", input.peer, input.remoteSpace);
   const localSpace = input.localSpace ?? previous?.local_space ?? slugify(`${input.peer}-${input.remoteSpace}`);
   const sp = await findSpace(app, localSpace) ?? await createSpace(app, { id: localSpace, name: `${share.name}（${input.peer}）`, kind: "topic", description: mode === "cite" ? `在线引用 ${input.peer} 的「${share.name}」，打开时核对权限。` : `镜像 ${input.peer} 的空间 ${share.name}，只读。` });

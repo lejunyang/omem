@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { snapshotInto } from "../secure/fixture.ts";
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { all, one, openDb, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -10,17 +9,15 @@ import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { insertEntry, markRevoked } from "../../../../src/context/sources/shared/entries.ts";
 import { readEntry } from "../../../../src/context/sources/shared/access.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, mergeLibrary, type Fetched } from "../../../../src/kernel/peers/pull.ts";
 import { sqliteOnly } from "../../../helpers.ts";
 import { entry, pair, snapshot } from "./fixtures.ts";
 
 afterEach(() => new Promise<void>(r => setImmediate(r)));
 
 async function fetchSnapshot(app: Awaited<ReturnType<typeof pair>>["remote"], incremental: boolean): Promise<Fetched> {
-  const dir = mkdtempSync(join(tmpdir(), "omem-entry-stream-")), archive = join(dir, "snapshot.tar");
-  await pipeline(await snapshotStream(app, { parts: ["library", "files"], strip: incremental, since: incremental ? new Date().toISOString() : undefined }), createWriteStream(archive));
-  execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir });
-  rmSync(archive);
+  const dir = mkdtempSync(join(tmpdir(), "omem-entry-stream-"));
+  await snapshotInto(app, dir, { parts: ["library", "files"], strip: incremental, since: incremental ? new Date().toISOString() : undefined });
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
 

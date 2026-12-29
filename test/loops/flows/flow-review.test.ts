@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { snapshotInto } from "../../kernel/peers/secure/fixture.ts";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import { sqliteOnly, testApp } from "../../helpers.ts";
@@ -10,7 +9,7 @@ import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser } from "../../../src/core/users.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, mergeLibrary, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../src/kernel/proposals/service.ts";
@@ -138,9 +137,8 @@ describe("流程结束时存回顾", () => {
     const local = await testApp(), remote = await testApp();
     await saveFlow(remote, flow([{ id: "only", name: "唯一", by: "wait" }]), "owner");
     const i = await item(remote); await stopFlow(remote, i.id, "owner");
-    const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-")), archive = join(dir, "snapshot.tar");
-    await pipeline(await snapshotStream(remote), createWriteStream(archive));
-    execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir }); rmSync(archive);
+    const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-"));
+    await snapshotInto(remote, dir);
     const f: Fetched = { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
     try {
       await mergeLibrary(local, f);

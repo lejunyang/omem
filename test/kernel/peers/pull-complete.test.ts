@@ -1,11 +1,10 @@
+import { snapshotInto } from "./secure/fixture.ts";
 import { seqMap } from "../../../src/core/seq.ts";
 import { listLessons, proposeLesson, previousLessonMaterial } from "../../../src/loops/coding/code-lessons.ts";
 import { once } from "node:events";
-import { execFileSync } from "node:child_process";
-import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { describe, expect, it, vi } from "vitest";
 import { listOperationFacts, setOperationFact } from "../../../src/kernel/agent/commands/operation-facts.ts";
 import { ownRun } from "../../../src/kernel/agent/run/own-run.ts";
@@ -17,9 +16,9 @@ import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { createAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { App } from "../../../src/core/app.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { all, one, run, sqliteOne } from "../../../src/core/db.ts";
+import { all, one, run, sqliteExec, sqliteOne } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
-import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { noteHandling, noteVerdict } from "../../../src/kernel/runs/handling.ts";
 import { modules } from "../../../src/kernel/modules/host.ts";
@@ -30,12 +29,9 @@ import { versionAt, versionUsage } from "../../../src/context/sources/versions.t
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 
-async function snapshot(app: App, selection?: Parameters<typeof snapshotStream>[1]): Promise<Fetched> {
+async function snapshot(app: App, selection?: Parameters<typeof snapshotInto>[2]): Promise<Fetched> {
   const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-"));
-  const archive = join(dir, "snapshot.tar");
-  await pipeline(await snapshotStream(app, selection), createWriteStream(archive));
-  execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir });
-  rmSync(archive);
+  await snapshotInto(app, dir, selection);
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
 
@@ -272,11 +268,13 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     await run(app.db, "insert into plugin_subscriptions(plugin,subscriber,type) values('sample','sample:work','item.status')");
     await run(app.db, "insert into plugin_events(seq,id,at,user_id,body) values(1,'event',?,'owner','{}')", at);
     await run(app.db, "insert into plugin_deliveries(subscriber,seq,entity) values('sample:work',1,?)", item.id);
-    if (legacy) app.db.exec("alter table external_item_links rename to item_provider_links");
+    if (legacy) await sqliteExec(app.db, "alter table external_item_links rename to item_provider_links");
     const copy = await snapshot(app, { parts: ["files"], strip });
     const restored = await App.open(copy.dbDir);
     try {
-      for (const table of ["item_provider_targets", legacy ? "item_provider_links" : "external_item_links", "item_provider_writes", "plugin_events", "plugin_deliveries", "plugin_subscriptions"]) {
+      // Older names are filtered on the sender. The recipient always uses its own schema.
+      expect(await sqliteOne(restored.db, "select name from sqlite_schema where name='item_provider_links'")).toBeUndefined();
+      for (const table of ["item_provider_targets", "external_item_links", "item_provider_writes", "plugin_events", "plugin_deliveries", "plugin_subscriptions"]) {
         expect(await one(restored.db, `select count(*) n from ${table}`)).toEqual({ n: 0 });
       }
       expect(await one(restored.db, "select title from items where id=?", item.id)).toEqual({ title: "外部条目" });
@@ -729,12 +727,9 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const home = local.home;
     local.db.close();
     try {
-      const copied = await App.open(f.dbDir);
-      try {
-        expect(await all(copied.db, "select * from session_cleanup")).toEqual([]);
-        expect(await all(copied.db, "select * from cloud_tool_usage")).toEqual([]);
-      }
-      finally { copied.db.close(); }
+      expect(existsSync(join(f.dbDir, "omem.db"))).toBe(false);
+      expect(await all(f.database!.db, "select * from session_cleanup")).toEqual([]);
+      expect(await all(f.database!.db, "select * from cloud_tool_usage")).toEqual([]);
       const backup = await overwriteLocal(home, f);
       expect(readFileSync(join(home, "files/0123456789abcdef.pdf"), "utf8")).toBe("document");
       expect(readFileSync(join(home, "files/abcdef0123456789.png"), "utf8")).toBe("image");

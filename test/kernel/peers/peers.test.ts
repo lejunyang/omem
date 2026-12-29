@@ -8,7 +8,7 @@ import { addPeer, decodeInvite, findPeer, invite, localUrls, openPeerUi, peerJso
 import { cleanupFetched, fetchPeer, mergeLibrary } from "../../../src/kernel/peers/pull.ts";
 import { remember, listMemories } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { all, openDb } from "../../../src/core/db.ts";
+import { all } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 
 const servers: { close(): Promise<unknown>; server: { closeAllConnections?(): void } }[] = [];
@@ -32,7 +32,7 @@ async function node(id: string) {
 }
 
 describe("peers", () => {
-  it("pairs with one code, runs checks, forwards through a middle node, and pulls a snapshot over HTTP", async () => {
+  it("pairs with one code, runs checks, forwards through a middle node, and pulls an encrypted snapshot", async () => {
     const server = await node("server");
     const relay = await node("relay");
     const laptop = await node("laptop");
@@ -61,15 +61,13 @@ describe("peers", () => {
     await expect(peerJson(laptop, "server", "/api/peer/exec", { command: "sql", args: { query: "delete from memories" } })).rejects.toThrow(/只允许/);
     await expect(peerJson(laptop, "server", "/api/peer/exec", { command: "rm", args: {} })).rejects.toThrow(/没有命令/);
 
-    // An archive whose first file name reads as the start of a zlib stream ("80…") comes through both
-    // devices as it is: the response compression took it for compressed already and sent it on under a
-    // header that said gzip, which nothing could read.
+    // Reject the old plaintext attachment endpoint. The encrypted transfer below
+    // must still bring back the exact bytes, including names starting with "80".
     writeFileSync(join(server.filesDir, "80a1b2c3d4e5f607.webp"), "RIFF".repeat(600));
     const { peerFetch } = await import("../../../src/kernel/peers/peers.ts");
     const archive = await peerFetch(laptop, "server", "/api/peer/files", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names: ["80a1b2c3d4e5f607.webp"] }) });
-    expect(archive.status).toBe(200);
-    expect(Buffer.from(await archive.arrayBuffer()).subarray(0, 21).toString()).toBe("80a1b2c3d4e5f607.webp");
-    rmSync(join(server.filesDir, "80a1b2c3d4e5f607.webp"));
+    expect(archive.status).toBe(426);
+    await archive.body?.cancel();
 
     // The peer's web UI through the middle node, served locally without a token.
     const ui = await openPeerUi(laptop, "server");
@@ -95,6 +93,8 @@ describe("peers", () => {
       cleanupFetched(fetched);
     }
     expect((await listMemories(laptop, { status: "active" })).map((m) => m.content)).toContain("服务器上的一条记忆。");
+    expect(readFileSync(join(laptop.filesDir, "80a1b2c3d4e5f607.webp"), "utf8")).toBe("RIFF".repeat(600));
+    rmSync(join(server.filesDir, "80a1b2c3d4e5f607.webp"));
     expect(readFileSync(join(laptop.filesDir, "fedcba9876543210.pdf"), "utf8")).toBe("remote original");
     expect(readFileSync(join(laptop.filesDir, "abcdef0123456789.png"), "utf8")).toBe("embedded media");
 
@@ -108,11 +108,10 @@ describe("peers", () => {
       expect(some.fetchedFiles).toEqual(["0123456789abcdef.jpg"]);
       expect(some.reused?.sort()).toEqual(["abcdef0123456789.png", "fedcba9876543210.pdf"]);
       expect(existsSync(some.libraryDir)).toBe(false);
-      const snap = openDb(join(some.dbDir, "omem.db"));
-      try {
-        expect(await all(snap, "select count(*) n from chunks")).toEqual([{ n: 0 }]);
-        expect(await all(snap, "select count(*) n from sources where title = '《差旅报销制度》'")).toEqual([{ n: 1 }]);
-      } finally { snap.close(); }
+      expect(existsSync(join(some.dbDir, "omem.db"))).toBe(false);
+      const snap = some.database!.db;
+      expect(await all(snap, "select count(*) n from chunks")).toEqual([{ n: 0 }]);
+      expect(await all(snap, "select count(*) n from sources where title = '《差旅报销制度》'")).toEqual([{ n: 1 }]);
       await mergeLibrary(laptop, some);
     } finally {
       cleanupFetched(some);

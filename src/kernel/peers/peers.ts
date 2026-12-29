@@ -86,6 +86,14 @@ export function findPeer(app: App, id: string): Peer | null {
   return listPeers(app).find((p) => p.id === id) ?? null;
 }
 
+/** Check before even probing an old HTTP address for a sync or backup. */
+export function syncPeer(app: App, id: string) {
+  const peer = findPeer(app, id);
+  if (!peer) throw new Error("没有名为 " + id + " 的设备");
+  if (!validPin(peer.pin)) throw new Error("加密同步需要用 omem2. 配对码重新添加设备 " + id);
+  return peer;
+}
+
 const trim = (u: string) => u.replace(/\/+$/, "");
 const isLoopback = (host: string) => /^(127\.|localhost$|::1$)/.test(host);
 
@@ -258,6 +266,8 @@ export async function peerFetch(app: App, id: string, path: string, init: Reques
     const { deviceFetch } = await import("./secure/request.ts");
     return deviceFetch(app, { ...p, pin: p.pin }, path, init, hops);
   }
+  if (/^\/api\/(?:peer\/(?:snapshot|files)|fed\/(?:changes|source))(?:[/?]|$)/.test(path))
+    throw new Error("加密同步需要用 omem2. 配对码重新添加设备 " + id);
   if (p.via) return peerFetch(app, p.via, `/api/peers/${encodeURIComponent(p.id)}${path}`, init, hops + 1);
   if (backOnly(p)) return backFetch(app, p, path, init, hops);
   const headers = new Headers(init.headers);

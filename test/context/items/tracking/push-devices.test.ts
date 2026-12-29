@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { snapshotInto } from "../../../kernel/peers/secure/fixture.ts";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { syncTeamTarget } from "../../../../src/context/items/providers.ts";
 import { pushRound } from "../../../../src/context/items/tracking/push/round.ts";
@@ -16,7 +15,7 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../../src/kernel/peers/pull.ts";
+import { cleanupFetched, mergeLibrary, type Fetched } from "../../../../src/kernel/peers/pull.ts";
 import { pollObjects } from "../../../../src/loops/flows/plugins/objects.ts";
 import { installDemo, removeDemo, setStory, signIn, STORIES } from "../../../fixtures/demo-delivery.ts";
 import { sqliteOnly, testApp } from "../../../helpers.ts";
@@ -36,9 +35,8 @@ async function device(id: string, sent: string[]) {
   return app;
 }
 async function snapshot(app: App): Promise<Fetched> {
-  const dir = mkdtempSync(join(tmpdir(), "omem-push-test-")), archive = join(dir, "snapshot.tar");
-  await pipeline(await snapshotStream(app, { parts: ["files"] }), createWriteStream(archive));
-  execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir }); rmSync(archive);
+  const dir = mkdtempSync(join(tmpdir(), "omem-push-test-"));
+  await snapshotInto(app, dir, { parts: ["files"] });
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
 const at = (day: number, hour: number, minute = 4) => vi.setSystemTime(Date.UTC(2026, 11, day, hour - 8, minute));

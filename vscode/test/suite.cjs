@@ -43,7 +43,7 @@ exports.run = async function run() {
   assert.equal(await status.check(), true);
   await assert.rejects(fromPasted("随便写的"), /认不出来/);
 
-  step("连接：本机配对的设备，从数据目录读配对，本机 omem 服务不用开");
+  step("连接：旧配对仍能从数据目录读取，直接访问设备");
   await config.update("connection", "peer", G);
   await config.update("peer", "box", G);
   await config.update("home", process.env.OMEM_TEST_HOME, G);
@@ -54,6 +54,24 @@ exports.run = async function run() {
   await assert.rejects(api.conn.target(), /本机没有配对 nobody/);
   await config.update("peer", "box", G);
   await config.update("port", port, G);
+  step("连接：加密配对经本机服务转发，插件不把配对标识发到设备的 HTTP 地址");
+  {
+    const fs = require("node:fs"), path = require("node:path");
+    const home = fs.mkdtempSync(path.join(process.env.OMEM_TEST_HOME, "pinned-"));
+    fs.mkdirSync(path.join(home, "secrets"));
+    const peer = { id: "box", url: "http://127.0.0.1:9", token: "bound-selector", pin: "a".repeat(64) };
+    fs.writeFileSync(path.join(home, "secrets", "peers.json"), JSON.stringify([peer]));
+    try {
+      await config.update("home", home, G);
+      const target = await api.conn.target();
+      assert.equal(target.base, process.env.OMEM_TEST_URL + "/api/peers/box");
+      assert.equal(target.token, process.env.OMEM_TEST_TOKEN);
+      assert.equal(await status.check(), true);
+    } finally {
+      await config.update("home", process.env.OMEM_TEST_HOME, G);
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  }
   assert.equal(api.conn.web("/runs/x"), null, "经转发时网页链接改成提示 omem peer open");
   // That machine's files are not this window's without an SSH host: no delegation here.
   await vscode.commands.executeCommand("omem.refresh");

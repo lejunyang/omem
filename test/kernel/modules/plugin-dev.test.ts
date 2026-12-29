@@ -1,15 +1,14 @@
-import { execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { snapshotInto } from "../peers/secure/fixture.ts";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { App } from "../../../src/core/app.ts";
 import * as config from "../../../src/core/config.ts";
 import { HttpError } from "../../../src/core/util.ts";
 import { materialFilterSetting } from "../../../src/kernel/config/materials.ts";
-import { overwriteLocal, snapshotStream } from "../../../src/kernel/peers/pull.ts";
+import { overwriteLocal } from "../../../src/kernel/peers/pull.ts";
 import { callTool, toolList } from "../../../src/agents/tools.ts";
 import { BuildNeeded, buildPlan, installPlugin } from "../../../src/kernel/modules/plugins/install.ts";
 import { linkPlugin, readLinks, unlinkPlugin, watchLinkedPlugins, watchTree } from "../../../src/kernel/modules/plugins/catalog/links.ts";
@@ -195,16 +194,14 @@ describe("omem plugin link", () => {
     await trustPlugin(app, "devnotes", "inprocess");
     // What another device would get from this one.
     const snap = scratch();
-    await pipeline(await snapshotStream(app), createWriteStream(join(snap, "snapshot.tar")));
-    const listed = execFileSync("tar", ["-tf", "snapshot.tar"], { cwd: snap, encoding: "utf8" });
+    await snapshotInto(app, snap);
+    const listed = readdirSync(snap, { recursive: true, encoding: "utf8" }).join("\n");
     expect(listed).not.toMatch(/links\.json|plugin-trust|(^|\/)plugins\//m);
     // This device taking another's data: its own links stay.
     const other = await testApp();
     const theirs = scratch();
-    await pipeline(await snapshotStream(other), createWriteStream(join(theirs, "snapshot.tar")));
+    await snapshotInto(other, theirs);
     other.db.close();
-    execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: theirs });
-    rmSync(join(theirs, "snapshot.tar"));
     const home = app.home;
     app.db.close();
     await overwriteLocal(home, { dbDir: theirs, libraryDir: join(theirs, "library"), filesDir: join(theirs, "files"), fetchedFiles: readdirSync(join(theirs, "files")) });

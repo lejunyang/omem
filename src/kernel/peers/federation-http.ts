@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
+import { deviceBinding } from "../identity/login/device-auth.ts";
 import { nodeId, peerJson } from "./peers.ts";
 import { upsertSchedule } from "../runs/scheduler.ts";
 import { fedAnswer, fedAsk, grantsFor, knownCards, nodeCard, refreshCards, setGrants } from "./mesh.ts";
@@ -30,7 +31,12 @@ export function registerFederationRoutes(server: FastifyInstance, app: App, who:
     const b = parse(z.object({ query: z.string().min(1).max(500), spaces: z.array(z.string()).max(FED_SEARCH_SPACES).optional(), limit: z.number().int().min(1).max(30).optional() }), req.body);
     return fedSearch(app, who(req), b);
   });
-  server.get("/api/fed/source/:id", async (req) => fedSource(app, who(req), (req.params as { id: string }).id,
+  const syncUser = (req: FastifyRequest) => {
+    const bound = deviceBinding(req.raw.socket);
+    if (!bound || bound.home !== app.home || bound.user !== who(req)) throw new HttpError(426, "同步前请用新版配对码添加设备");
+    return bound.user;
+  };
+  server.get("/api/fed/source/:id", async (req) => fedSource(app, syncUser(req), (req.params as { id: string }).id,
     parse(z.object({ space: z.string().min(1).optional() }), req.query ?? {}).space));
   const range = z.object({ from: z.coerce.number().int().min(1).max(100_000_000).optional(), to: z.coerce.number().int().min(1).max(100_000_000).optional() });
   server.post("/api/fed/cite", async (req, reply) => {
@@ -45,7 +51,7 @@ export function registerFederationRoutes(server: FastifyInstance, app: App, who:
   });
   server.get("/api/fed/changes", async (req) => {
     const o = parse(z.object({ space: z.string(), since: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(500).default(100) }), req.query);
-    return fedChanges(app, who(req), o.space, o.since, o.limit);
+    return fedChanges(app, syncUser(req), o.space, o.since, o.limit);
   });
 
   // This node's card, and asking one of its Agents (mesh.ts): by what the caller is granted.

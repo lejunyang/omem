@@ -25,7 +25,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
     });
   peer
     .command("pull <host>")
-    .description("拉取另一台机器的数据（设备走 HTTP，其他走 SSH）：数据库总会拉，知识库、附件、代码仓库、编码工作区可选；在终端里运行时逐项询问。默认合并，--overwrite 替换并备份")
+    .description("拉取另一台机器的数据（已配对设备走加密连接，其他走 SSH）：数据库总会拉，知识库、附件、代码仓库、编码工作区可选；在终端里运行时逐项询问。默认合并，--overwrite 替换并备份")
     .option("--remote-home <dir>", "远端数据目录（SSH）", "~/.omem")
     .option("--only <parts>", "除数据库外拉哪些，逗号分隔：library（知识库）、files（附件，只拉缺的）、repos（代码仓库）、runs（编码工作区与运行产物）；给空字符串只拉数据库")
     .option("--to <dir>", "拉进哪个数据目录（默认当前数据目录；不存在会新建）")
@@ -33,6 +33,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
     .option("--overwrite", "替换本地业务数据、文件与托管仓库并备份（总是完整拉取）；本机配置、密钥、令牌和采集游标保留")
     .option("--dry-run", "只统计合并结果，不写入（附件只数缺多少）")
     .option("--full", "拉完整的数据库；默认从同一台机器再次拉取时，材料和运行事件只取上次成功之后变过的")
+    .option("--memory-only", "本次拉取的密钥只放内存，退出进程后重新下载")
     .option("--prefer-remote", "知识库的页面两边都改过时用对方的版本，本机的另存为同名 .local.md（给别的设备做备份的目录用；默认保留本机的）")
     .option("--own", "连对方自己的凭据类型、判断方案改动和评测题也拿来，整份换成对方的（只给备份目录用，要和 --to 一起写）")
     .action(async (host: string, o) => {
@@ -43,8 +44,9 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
       const { readManifest: readPullManifest } = await import("../pull-repos.ts");
       const log = (s: string) => console.error(s);
       const local = await open();
-      const { findPeer, peerJson } = await import("../peers.ts");
+      const { findPeer, peerJson, syncPeer } = await import("../peers.ts");
       const isPeer = !!findPeer(local, host);
+      if (isPeer) syncPeer(local, host);
       let parts = parseParts(o.only);
       let to = o.to ? resolve(o.to) : local.home;
       if (process.stdin.isTTY && o.only === undefined && !o.yes && !o.overwrite) {
@@ -87,9 +89,11 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
         selection: { parts: o.overwrite ? [...PULL_PARTS] : parts, strip: !o.overwrite, ...(since ? { since } : {}), ...(o.own ? { own: true } : {}) },
         log,
         dryRun: o.dryRun,
+        destination: target.home,
+        memoryOnly: !!o.memoryOnly,
         haveFile: (n: string) => existsSync(join(target.filesDir, n)),
       };
-      // A paired peer is fetched over HTTP (also through another peer); anything else is an ssh host.
+      // Paired devices use the authenticated channel. An unpaired host is an explicit SSH pull.
       const fetched = isPeer ? await fetchPeer(local, host, fetchOpts) : await fetchRemote(local, host, o.remoteHome, fetchOpts);
       try {
         if (o.overwrite) {
@@ -112,7 +116,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
           if (k !== "wiki" && "added" in v && (v.added || v.updated)) console.log(`${(names[k] ?? k).padEnd(8)} 新增 ${v.added}${v.updated ? `，更新 ${v.updated}` : ""}${v.kept ? `，保留本地 ${v.kept}` : ""}`);
         if (r.wiki?.conflicts.length) console.log(`知识库冲突 ${r.wiki.conflicts.length} 处：${o.preferRemote ? "用了对方的版本，本机的存为同名 .local.md" : "保留本地版本，远端版本存为同名 .remote.md"}：\n  ${r.wiki.conflicts.join("\n  ")}`);
         // What the next pull from here starts from: when this snapshot was taken, by the other side's clock.
-        const taken = readPullManifest(fetched.dbDir)?.takenAt;
+        const taken = readPullManifest(fetched)?.takenAt;
         if (!o.dryRun && taken) await run(target.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", sinceKey, taken);
         const apart = r.wiki?.apart;
         console.log(o.dryRun ? "（预览，未写入）" : `合并完成（${target.home}）${apart ? "，但知识库没有合并" : ""}。新材料的向量会由服务在后台补齐。`);

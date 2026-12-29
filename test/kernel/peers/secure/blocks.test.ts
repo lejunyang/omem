@@ -6,11 +6,14 @@ it("一轮只给当次接收方封装密钥，分块与网络边界无关，末�
   const a = await recipient();
   const b = await recipient();
   const { key, envelope } = await newEnvelope(a.publicKey);
-  const second = await newEnvelope(a.publicKey);
+  const next = await recipient();
+  const second = await newEnvelope(next.publicKey);
   expect(second.key.equals(key)).toBe(false);
   await expect(b.unwrap(envelope)).rejects.toThrow();
-  await expect(a.unwrap({ ...envelope, id: second.envelope.id })).rejects.toThrow();
+  await expect(next.unwrap({ ...second.envelope, id: envelope.id })).rejects.toThrow();
+  second.key.fill(0);
   const opened = await a.unwrap(envelope);
+  await expect(a.unwrap(envelope)).rejects.toThrow("已使用");
   expect(opened.equals(key)).toBe(true);
   const plain = Buffer.alloc(2 * BLOCK, 97);
   const bytes: Buffer[] = [];
