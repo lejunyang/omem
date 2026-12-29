@@ -1,3 +1,5 @@
+import { DEVICE, deviceBinding, disconnectDevices } from "../identity/login/device-auth.ts";
+import { sha256 } from "../../core/util.ts";
 import { dbEvent } from "../../core/db.ts";
 import { request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -5,7 +7,7 @@ import type { Duplex } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import type { App } from "../../core/app.ts";
 import { createApiToken, OWNER, revokeTokenValue, userForToken } from "../../core/users.ts";
-import { findPeer, listPeers, nodeId, savePeers, type Peer } from "./peers.ts";
+import { backOnly, findPeer, listPeers, nodeId, savePeers, type Peer } from "./peers.ts";
 import { trustedLocal } from "../http/origin.ts";
 
 /**
@@ -90,7 +92,7 @@ const switched = (socket: Duplex, proto: string) => socket.write(`HTTP/1.1 101 S
 
 async function ownerOf(app: App, req: IncomingMessage) {
   const h = req.headers.authorization;
-  if (h?.startsWith("Bearer ")) return await userForToken(app, h.slice(7)) === OWNER;
+  if (h?.startsWith("Bearer ")) return await userForToken(app, h.slice(7), req.socket) === OWNER;
   return !app.config.token && trustedLocal(req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled });
 }
 
@@ -108,14 +110,15 @@ function masked(socket: Duplex) {
 export const backOnline = (home: string, id: string) => !st(home).server || st(home).links.has(id);
 
 /** The record B keeps of a device that dials in: a direct pairing it already had stays, gaining `back`. */
-function remember(app: App, node: string, token: string, name?: string) {
+function remember(app: App, node: string, token: string, name?: string, pin?: string) {
   const peers = listPeers(app);
   const p = peers.find((x) => x.id === node);
-  const back = { token, since: new Date().toISOString(), ...(name && name !== node ? { name } : {}) };
+  const back = { token, pin, since: new Date().toISOString(), ...(name && name !== node ? { name } : {}) };
   if (p) {
-    if (p.back?.token === token) return;
+    if (p.back?.token === token && p.back.pin === pin) return;
+    if (backOnly(p)) Object.assign(p, { pin, token });
     p.back = back;
-  } else peers.push({ id: node, url: "", urls: [], token, addedAt: back.since, back });
+  } else peers.push({ id: node, url: "", urls: [], token, pin, addedAt: back.since, back });
   savePeers(app, peers);
 }
 
@@ -147,11 +150,14 @@ function serveControl(app: App, req: IncomingMessage, socket: Duplex, head: Buff
   const token = String(req.headers["x-omem-back-token"] ?? "");
   if (!ID.test(node) || node === nodeId(app)) return refuse(socket, "400 Bad Request", "node 不对");
   if (!/^om_[\w-]{20,}$/.test(token)) return refuse(socket, "400 Bad Request", "缺少反向连接的令牌");
+  const pin = deviceBinding(req.socket)?.pin;
+  const oldPin = findPeer(app, node)?.pin;
+  if (oldPin && pin !== oldPin) return refuse(socket, "403 Forbidden", "反向连接的设备身份与原配对不符");
   switched(socket, "omem-back");
   const links = st(app.home).links;
   const old = links.get(node);
   if (old) dropLink(old, "同一设备重新连上");
-  remember(app, node, token, url.searchParams.get("name") ?? undefined);
+  remember(app, node, token, url.searchParams.get("name") ?? undefined, pin);
   const link: Link = { node, socket, links, since: new Date().toISOString(), next: 0, waiting: new Map(), seen: Date.now(), timer: setInterval(() => {
     if (Date.now() - link.seen > DEAD_MS) return dropLink(link, "太久没有心跳");
     send(socket, { ping: Date.now() });
@@ -303,14 +309,14 @@ function retry(app: App, d: Dialer, why: string) {
 }
 
 async function upgrade(app: App, id: string, path: string, proto: string, extra: Record<string, string> = {}): Promise<{ socket: Duplex; head: Buffer }> {
-  const { peerRoute } = await import("./peer-tunnel.ts");
+  const { peerRoute, connectOption } = await import("./peer-tunnel.ts");
   const r = peerRoute(app, id, path, 0);
-  if (r.connect) throw new Error(`设备 ${id} 也只能反向连接，两边都连不到对方`);
+  if (r.connect && !findPeer(app, id)?.pin) throw new Error(`设备 ${id} 也只能反向连接，两边都连不到对方`);
   const target = new URL(r.path, r.url);
   return new Promise((ok, fail) => {
     const req = (target.protocol === "https:" ? httpsRequest : httpRequest)(target, {
+      agent: false, ...connectOption(r),
       headers: { connection: "Upgrade", upgrade: proto, authorization: `Bearer ${r.token}`, "x-omem-hops": String(r.hops), ...extra },
-      agent: false,
     });
     req.setTimeout(20_000, () => req.destroy(new Error("连接超时")));
     req.on("upgrade", (_res, socket, head) => {
@@ -392,11 +398,12 @@ export async function setServeBack(app: App, id: string, on: boolean) {
   if (!p) throw new Error(`没有名为 ${id} 的设备`);
   if (p.back && !p.url && !p.via) throw new Error(`设备 ${id} 本来就是反过来连本机的，本机连不到它`);
   if (on && !p.serveBack) {
-    p.serveBack = { token: await createApiToken(app, OWNER, `peer:back-${id}`), since: new Date().toISOString() };
+    p.serveBack = { token: await createApiToken(app, OWNER, `peer:back-${id}`, p.pin ? DEVICE + p.pin : ""), since: new Date().toISOString() };
     savePeers(app, peers);
   }
   if (!on && p.serveBack) {
     await revokeTokenValue(app, p.serveBack.token);
+    disconnectDevices(app, { hash: sha256(p.serveBack.token) });
     delete p.serveBack;
     savePeers(app, peers);
     const d = st(app.home).dialers.get(id);

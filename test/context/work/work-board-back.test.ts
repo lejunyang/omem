@@ -27,7 +27,7 @@ it("直连响应丢失或中断，反向连接延续同一派单、结果、取�
   const directFetch = globalThis.fetch;
   let responseLost = false, disconnected = false;
   vi.spyOn(globalThis,"fetch").mockImplementation(async (url,init) => {
-    if (String(url) !== f.there.baseUrl + "/api/peer/exec") return directFetch(url,init);
+    if (String(url) !== "https://device.invalid/api/peer/exec") return directFetch(url,init);
     if (disconnected) throw new Error("直连已断开");
     const response = await directFetch(url,init);
     const {command,args} = JSON.parse(String(init?.body));

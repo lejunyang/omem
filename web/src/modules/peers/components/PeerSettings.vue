@@ -14,6 +14,7 @@ import { confirmDialog, promptDialog } from "../../../lib/dialog";
  */
 type Peer = {
   id: string;
+  encrypted: boolean;
   url: string;
   urls: string[];
   via: string | null;
@@ -27,7 +28,7 @@ type Peer = {
 /** Reached only over the connection it keeps here. */
 const backOnly = (p: Peer) => !!p.incoming && !p.url && !p.via;
 const SERVING: Record<string, string> = { connected: "已连上", connecting: "正在连", waiting: "断开了，稍后重连", off: "等本机服务启动" };
-type Paired = { id: string; label: string; createdAt: string; lastUsedAt: string | null };
+type Paired = { state: "pending" | "paired" | "legacy"; id: string; label: string; createdAt: string; lastUsedAt: string | null };
 type UsedAgent = { id: string; name: string; peer: string; agent: string };
 type View = { node: string; urls: string[]; peers: Peer[]; paired: Paired[]; agents: UsedAgent[] };
 type Status = { online: boolean; ms?: number; version?: string | null; error?: string; agents: { id: string; name: string }[] };
@@ -38,7 +39,7 @@ const inviteForm = ref({ label: "", url: "" });
 const code = ref("");
 const addForm = ref({ code: "", via: "", url: "" });
 const adding = ref(false);
-const viaOptions = computed(() => [{ value: "", label: "直接连接" }, ...(view.value?.peers ?? []).filter((p) => !p.via).map((p) => ({ value: p.id, label: `经 ${p.id} 转发` }))]);
+const viaOptions = computed(() => [{ value: "", label: "直接连接" }, ...(view.value?.peers ?? []).filter((p) => !p.via && p.encrypted).map((p) => ({ value: p.id, label: `经 ${p.id} 转发` }))]);
 
 const fail = (e: unknown) => toast((e as Error).message, "error");
 // Copies of other devices' data kept here by themselves (src/kernel/peers/peer-backup.ts).
@@ -120,12 +121,12 @@ async function changeUrl(p: Peer) {
 }
 async function remove(p: Peer) {
   const n = view.value?.agents.filter((a) => a.peer === p.id).length ?? 0;
-  if (!(await confirmDialog(`移除设备 ${p.id}？`, { message: `本机删掉它的地址和令牌${p.via ? "" : "，并请它撤销给本机的令牌（它在线时）"}${n ? `；本机用它的 ${n} 个 Agent 一并删除，用到它们的角色改回默认` : ""}。之后要用得重新配对。`, okText: "移除", danger: true }))) return;
+  if (!(await confirmDialog(`移除设备 ${p.id}？`, { message: `本机将删除配对记录，并尝试通知对方撤销授权。${n ? `本机用它的 ${n} 个 Agent 一并删除，用到它们的角色改回默认。` : ""}之后要用得重新配对。`, okText: "移除", danger: true }))) return;
   try {
     const r = await del<View & { revoked: boolean }>(`/api/peers/${encodeURIComponent(p.id)}`);
     view.value = r;
     delete status[p.id];
-    toast(r.revoked || p.via ? "已移除" : "已移除；对方没有确认撤销令牌，在那台机器的“设备”页撤销", r.revoked || p.via ? "ok" : "error");
+    toast(r.revoked ? "已移除" : "已移除。对方没有确认撤销，请在那台机器的“设备”页核对授权。", r.revoked ? "ok" : "error");
   } catch (e) {
     fail(e);
   }
@@ -139,17 +140,17 @@ async function toggleAgent(peer: string, agent: { id: string; name: string }, us
   }
 }
 async function toggleBack(p: Peer, on: boolean) {
-  if (on && !(await confirmDialog(`让 ${p.id} 反过来连本机？`, { message: `本机会一直连着 ${p.id}，并给它一个本人权限的令牌：它能像本机连它那样调用本机（看网页、远程命令、用本机的 Agent 和额度）。适合它连不到本机的时候（本机在 NAT 后面、只能经别的设备转发）。随时可以关掉，关掉时令牌一起撤销。`, okText: "打开" }))) return;
+  if (on && !(await confirmDialog(`让 ${p.id} 反过来连本机？`, { message: `本机会一直连着 ${p.id}，允许它以你的身份打开网页、执行远程命令、用本机的 Agent 和额度。关闭时会撤销这份授权。`, okText: "打开" }))) return;
   try {
     view.value = await post<View>(`/api/peers/${encodeURIComponent(p.id)}/back`, { on });
-    toast(on ? "已打开：本机正在连它" : "已关掉，令牌已撤销", "ok");
+    toast(on ? "已打开：本机正在连它" : "已关掉，授权已撤销", "ok");
     if (on) setTimeout(() => load().catch(() => {}), 2000);
   } catch (e) {
     fail(e);
   }
 }
 async function revoke(t: Paired) {
-  if (!(await confirmDialog(`撤销配对令牌 ${t.label}？`, { message: "拿着它的设备立刻不能再访问本机：看网页、拉数据、远程命令、用本机的 Agent 都会失败。要恢复得重新配对。", okText: "撤销", danger: true }))) return;
+  if (!(await confirmDialog(`撤销配对授权 ${t.label}？`, { message: t.state === "pending" ? "这份配对码将立即失效。" : "这台设备将无法再凭这份授权访问本机。要恢复得重新配对。", okText: "撤销", danger: true }))) return;
   try {
     view.value = await del<View>(`/api/peer/paired/${t.id}`);
     toast("已撤销", "ok");
@@ -176,13 +177,13 @@ onMounted(() => load().catch(fail));
         <div v-if="code" class="stack code-box">
           <div class="row"><span class="small grow">在另一台机器的“设备”页粘贴，或运行 <span class="mono">omem peer add &lt;配对码&gt;</span></span><button class="btn ghost sm" @click="copy(code)">复制</button></div>
           <div class="mono small code">{{ code }}</div>
-          <div class="muted small">配对码里有本人权限的令牌：只交给自己的设备，别发到群里。用不上了在下面“持有本机令牌的设备”里撤销。</div>
+          <div class="muted small">配对码十分钟内有效，只能用一次。配对后对方拥有你的全部权限，只交给自己的设备。</div>
         </div>
       </div>
 
       <div class="card pad stack">
         <div class="section-title">添加设备</div>
-        <textarea v-model="addForm.code" class="textarea mono" rows="2" placeholder="对方生成的配对码（omem1. 开头）" aria-label="配对码" />
+        <textarea v-model="addForm.code" class="textarea mono" rows="2" placeholder="对方生成的一次性配对码（omem2. 开头）" aria-label="配对码" />
         <div class="row wrap">
           <UiSelect v-model="addForm.via" size="sm" width="180px" aria-label="怎么连" :options="viaOptions" />
           <input v-if="!addForm.via" v-model="addForm.url" class="input grow" placeholder="用这个地址（可选，默认试配对码里的全部）" aria-label="对方的地址" />
@@ -196,6 +197,8 @@ onMounted(() => load().catch(fail));
       <div v-for="p in view.peers" :key="p.id" class="card pad stack peer">
         <div class="row wrap head">
           <strong class="mono">{{ p.id }}</strong>
+          <span v-if="p.encrypted" class="badge">端到端加密</span>
+          <span v-else class="badge warn">旧配对</span>
           <span v-if="p.name" class="small">{{ p.name }}</span>
           <span class="muted small addr">{{ p.via ? `经 ${p.via}` : backOnly(p) ? "本机连不到它，只能经它连过来的连接访问" : p.url }}<template v-if="!p.via && p.urls.length > 1">（备用 {{ p.urls.length - 1 }} 个地址）</template></span>
           <span class="spacer" />
@@ -206,6 +209,7 @@ onMounted(() => load().catch(fail));
           <button v-if="!p.via && !backOnly(p)" class="btn ghost sm" @click="changeUrl(p)">改地址</button>
           <button class="btn ghost sm danger" @click="remove(p)">移除</button>
         </div>
+        <p v-if="!p.encrypted" class="small">旧配对可能明文传输。请更新两端及中转设备，再用新配对码添加同名设备。</p>
         <div class="muted small meta">
           <span>{{ fmtTime(p.addedAt) }} 添加</span>
           <span v-if="st(p.id)?.version" class="addr">版本 {{ st(p.id)!.version }}</span>
@@ -250,15 +254,16 @@ onMounted(() => load().catch(fail));
         </div>
       </div>
 
-      <div class="row"><strong class="grow">持有本机令牌的设备</strong></div>
-      <div v-if="!view.paired.length" class="card pad muted">没有。生成的配对码被添加后，对方就拿着一个令牌。</div>
+      <div class="row"><strong class="grow">本机发出的配对授权</strong><button class="btn ghost sm" @click="load">刷新</button></div>
+      <div v-if="!view.paired.length" class="card pad muted">还没有发出配对授权。</div>
       <div v-for="t in view.paired" :key="t.id" class="card pad row wrap">
         <span class="mono">{{ t.label }}</span>
-        <span class="muted small">{{ fmtTime(t.createdAt) }} 生成 · {{ t.lastUsedAt ? `最近使用 ${fmtTime(t.lastUsedAt)}` : "还没用过" }}</span>
+        <span v-if="t.state === 'pending'" class="muted small">待配对 · {{ fmtTime(new Date(Date.parse(t.createdAt) + 600000).toISOString()) }} 到期</span>
+        <span v-else class="muted small">{{ t.state === "paired" ? "已加密配对" : "旧令牌" }} · {{ t.lastUsedAt ? `最近使用 ${fmtTime(t.lastUsedAt)}` : fmtTime(t.createdAt) + " 生成" }}</span>
         <span class="spacer" />
         <button class="btn ghost sm danger" @click="revoke(t)">撤销</button>
       </div>
-      <p class="muted small">设备之间用 HTTP 直连，令牌有本人的全部权限、不会过期：只在自己的局域网或 VPN 里配对；不再用的设备在这里撤销。</p>
+      <p class="muted small">新配对会核对双方的设备身份，即使地址以 http:// 开头，设备之间也会加密通信。长期离线后仍能自动重连。设备丢失或不再使用时，请撤销授权。</p>
     </template>
   </div>
 </template>

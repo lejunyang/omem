@@ -343,7 +343,7 @@ async function streamAllowed(app: App, req: IncomingMessage) {
   const url = new URL(req.url ?? "/", "http://x");
   const auth = req.headers.authorization;
   const token = auth?.startsWith("Bearer ") ? auth.slice(7) : url.searchParams.get("token");
-  if (token) return await userForToken(app, token) === OWNER;
+  if (token) return await userForToken(app, token, req.socket) === OWNER;
   // The owner logged in from another machine (src/auth); another site's WebSocket gives itself away by its Origin.
   const session = await sessionFor(app, cookies(req)[SESSION_COOKIE]);
   if (session) return session.userId === OWNER && !session.restricted && sameOrigin(req);

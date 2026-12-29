@@ -255,7 +255,7 @@ onMounted(() => load().catch(fail));
         <button v-if="editing" class="btn sm ghost" @click="editAccount(null)">取消</button>
       </div>
       <div v-if="code" class="stack code-box">
-        <div class="row"><span class="small grow">在对方的“设备”页粘贴，再关注这些空间</span><button class="btn ghost sm" @click="copy(code)">复制</button></div>
+        <div class="row"><span class="small grow">十分钟内在对方的“设备”页粘贴，再关注这些空间。配对码只能用一次。</span><button class="btn ghost sm" @click="copy(code)">复制</button></div>
         <div class="mono small code">{{ code }}</div>
       </div>
     </div>

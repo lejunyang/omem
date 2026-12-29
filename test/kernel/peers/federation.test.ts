@@ -1,6 +1,6 @@
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { createApiToken, addMember, createUser, removeMember } from "../../../src/core/users.ts";
-import { addPeer } from "../../../src/kernel/peers/peers.ts";
+import { addPeer, peerFetch, findPeer } from "../../../src/kernel/peers/peers.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { resolveCitationsNow } from "../../../src/kernel/channels/citations.ts";
 import { readTape, recordTool } from "../../../src/loops/improve/evals/tape.ts";
@@ -59,10 +59,11 @@ describe("sharing between servers", async () => {
     await expect(() => fedSource(A, serviceUser, secret.id)).rejects.toThrow(/没有共享/);
     await expect(() => fedSource(A, serviceUser, chat.id)).rejects.toThrow(/没有共享/);
     // The service account is not a person: the rest of A's API stays closed to it.
-    const token = /"token":"([^"]+)"/.exec(Buffer.from(r.code.slice(6), "base64url").toString())![1];
-    expect((await fetch(`${A.baseUrl}/api/spaces/secret`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
-    expect((await fetch(`${A.baseUrl}/api/settings`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
-    expect((await fetch(`${A.baseUrl}/api/diag`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
+    for (const path of ["/api/spaces/secret", "/api/settings", "/api/diag"]) {
+      expect((await peerFetch(B, "server-a", path)).status).toBe(403);
+    }
+    const handle = findPeer(B, "server-a")!.token;
+    expect((await fetch(A.baseUrl + "/api/fed/info", { headers: { authorization: "Bearer " + handle } })).status).toBe(401);
   });
 
   it("searches the other server live, and brings a source here to cite it", async () => {

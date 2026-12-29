@@ -1,10 +1,11 @@
+import { disconnectDevices } from "../identity/login/device-auth.ts";
 import { seqFlatMap, seqMap, seqReplace } from "../../core/seq.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import type { App } from "../../core/app.ts";
 import { all, dbTurn, one, run, withinTx } from "../../core/db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../../core/spaces.ts";
 import { HttpError, json, newId, now, slugify } from "../../core/util.ts";
-import { accessibleSpaces, createApiToken, findUser, OWNER } from "../../core/users.ts";
+import { accessibleSpaces, findUser, OWNER } from "../../core/users.ts";
 import { citationKey, type RemoteTarget, type RemoteWindow } from "./live-citations.ts";
 import { invite, peerJson } from "./peers.ts";
 import { search, type SearchOptions } from "../../context/search/search.ts";
@@ -118,6 +119,7 @@ export async function revokeShareAccount(app: App, userId: string) {
     const u = await findUser(app, userId);
     if (!u || u.kind !== "service") throw new HttpError(404, "没有这个服务账号");
     await run(app.db, "delete from api_tokens where user_id = ?", userId);
+    disconnectDevices(app, { user: userId });
     await run(app.db, "delete from peer_shares where user_id = ?", userId);
     await run(app.db, "update users set disabled_at = ? where id = ?", now(), userId);
   });

@@ -124,8 +124,11 @@ describe("a plugin page through omem peer open and a middle node", () => {
     const laptop = await node("oldlaptop");
     await addPeer(relay, (await invite(server, { userId: "owner", url: server.baseUrl! })).code);
     const middle = await oldMiddle(relay.baseUrl!);
-    await addPeer(laptop, (await invite(relay, { userId: "owner", url: relay.baseUrl! })).code, { url: middle });
-    await addPeer(laptop, (await invite(server, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "oldrelay" });
+    // An HTTP-only proxy cannot forward the encrypted upgrade. Never retry the invitation as a bearer.
+    await expect(addPeer(laptop, (await invite(relay, { userId: "owner", url: relay.baseUrl! })).code, { url: middle })).rejects.toThrow(/加密|Upgrade/);
+    const legacy = (id: string, url: string) => "omem1." + Buffer.from(JSON.stringify({ id, urls: [url], token: "owner-" + id })).toString("base64url");
+    await addPeer(laptop, legacy("oldrelay", middle));
+    await addPeer(laptop, legacy("oldserver", "http://unreachable.invalid"), { via: "oldrelay" });
 
     const ui = await openPeerUi(laptop, "oldserver");
     closers.push(() => ui.close());

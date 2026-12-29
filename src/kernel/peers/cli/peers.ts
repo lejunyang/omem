@@ -168,21 +168,21 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
 
   peer
     .command("invite")
-    .description("在本机生成配对码，交给另一台设备的 omem peer add（服务不必正在运行）")
+    .description("生成一次性配对码，十分钟内在另一台设备运行 omem peer add")
     .option("--url <url>", "对方访问本机 omem 的地址（默认列出本机所有网卡地址，对方自动挑能连上的）")
-    .option("--label <name>", "给这个配对起个名字（令牌标签）", "device")
+    .option("--label <name>", "给这个配对起个名字", "device")
     .action(async (o) => {
       const { invite, serviceRunning } = await import("../peers.ts");
       const app = await open();
       const r = await invite(app, { url: o.url, label: o.label, userId: (await hostAccount(app)).userId });
-      console.log(`本机：${r.id}\n地址：${r.urls.join("  ") || "（无）"}\n\n在另一台设备上运行：\n\n  omem peer add ${r.code}\n`);
+      console.log(`本机：${r.id}\n地址：${r.urls.join("  ") || "（无）"}\n\n十分钟内在另一台设备上运行一次：\n\n  omem peer add ${r.code}\n`);
       if (!o.url && !r.urls.length) console.log(`注意：配置里 host 是 ${app.config.host}，只有本机能访问。删掉这一项（默认监听所有网卡）或改成 "0.0.0.0" 后 omem service restart，再重新 invite。`);
-      if (!(await serviceRunning(app))) console.log("注意：本机 omem 服务现在没在运行；配对码照样有效，对方 add 之前先 omem service start。");
+      if (!(await serviceRunning(app))) console.log("注意：本机服务还没启动。运行 omem service start 后，对方才能添加。");
       console.log(`撤销：omem user revoke owner peer:${o.label}`);
     });
   peer
     .command("share <label>")
-    .description("给另一台 omem 服务（别人的）一个配对码：按空间授权检索、在线引用或同步，用它自己的服务账号")
+    .description("给另一台 omem 服务（别人的）一个十分钟内有效的一次性配对码：按空间授权检索、在线引用或同步，用它自己的服务账号")
     .requiredOption("--space <specs...>", "空间:模式[:内容]，如 project-a:query  handbook:sync:wiki,memory,doc（模式 query、cite（检索+引用，不保存原文）或 sync；内容 wiki、memory、doc、chat、web、note、code、source）")
     .option("--url <url>", "对方访问本机 omem 的地址")
     .action(async (label: string, o) => {
@@ -308,7 +308,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
       for (const p of listPeers(app)) {
         const where = p.via ? `经 ${p.via}` : p.url || "只能等它反向连过来";
         const extra = [p.back ? "它会反向连过来" : "", p.serveBack ? "本机反向连它" : ""].filter(Boolean).join("，");
-        console.log(`- ${p.id}  ${where}${!p.via && (p.urls?.length ?? 0) > 1 ? `（备用 ${p.urls!.length - 1} 个地址）` : ""}${extra ? `  [${extra}]` : ""}  （${p.addedAt.slice(0, 10)} 添加）`);
+        console.log(`- ${p.id}  ${p.pin ? "加密" : "旧配对"}  ${where}${!p.via && (p.urls?.length ?? 0) > 1 ? `（备用 ${p.urls!.length - 1} 个地址）` : ""}${extra ? `  [${extra}]` : ""}  （${p.addedAt.slice(0, 10)} 添加）`);
       }
     });
   peer

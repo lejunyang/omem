@@ -324,7 +324,7 @@ export async function ideAllowed(app: App, req: IncomingMessage) {
   // The cookie is sent along with another site's WebSocket too; its Origin gives it away.
   if (sessions.has(jar[COOKIE] ?? "")) return sameOrigin(req);
   const auth = req.headers.authorization;
-  if (auth?.startsWith("Bearer ")) return await userForToken(app, auth.slice(7)) === OWNER;
+  if (auth?.startsWith("Bearer ")) return await userForToken(app, auth.slice(7), req.socket) === OWNER;
   const login = await sessionFor(app, jar[SESSION_COOKIE]);
   if (login) return login.userId === OWNER && !login.restricted && sameOrigin(req);
   const ip = req.socket.remoteAddress ?? "";

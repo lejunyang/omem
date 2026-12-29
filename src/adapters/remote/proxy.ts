@@ -79,7 +79,7 @@ async function route(app: App, req: IncomingMessage) {
     if (!ticket || ticket.id !== id) return 401 as const;
     userId = ticket.userId;
   } else if (req.headers.authorization) {
-    if (!req.headers.authorization.startsWith("Bearer ") || await userForToken(app, req.headers.authorization.slice(7)) !== OWNER) return 401 as const;
+    if (!req.headers.authorization.startsWith("Bearer ") || await userForToken(app, req.headers.authorization.slice(7), req.socket) !== OWNER) return 401 as const;
     userId = OWNER;
   } else {
     if (jar[SESSION_COOKIE] || app.config.token || !trustedLocal(req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled })) return 401 as const;

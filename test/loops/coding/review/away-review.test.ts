@@ -74,7 +74,7 @@ it("reviews with two sessions at once, one here and one on another device that r
   // The device is off (nothing answers at its address; closing the server itself would wait for the connections
   // this process still holds to it): its session's check is done by an AI here.
   setReviewRetryDelayForTests(10);
-  savePeers(app, listPeers(app).map((p) => ({ ...p, url: "http://127.0.0.1:9" })));
+  savePeers(app, listPeers(app).map((p) => ({ ...p, url: "http://127.0.0.1:9", urls: [] })));
   const alone = await review();
   expect(await by(alone.id)).toEqual({ reviewer: "fake", "review-business": "fake" });
 }, 240_000);

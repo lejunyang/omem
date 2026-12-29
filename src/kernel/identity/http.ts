@@ -51,7 +51,7 @@ export async function resolveAuth(app: App, req: FastifyRequest): Promise<Reques
   const token = bearerToken(req);
   if (token) {
     const localProbe = req.method === "POST" && req.routeOptions.url === "/api/cloud-tools/probe" && await consumeProbeTicket(app, token);
-    const userId = localProbe ? OWNER : await userForToken(app, token);
+    const userId = localProbe ? OWNER : await userForToken(app, token, req.raw.socket);
     if (userId) return { userId, via: "token", restricted: false, sessionHash: null };
     // One an authenticator plugin checked before this request was resolved (authenticators.ts checkBearer).
     const b = knownBearer(token, app);

@@ -1,3 +1,4 @@
+import { DEVICE, deviceBinding, deviceGrant, disconnectDevices, expiredInvitation } from "../kernel/identity/login/device-auth.ts";
 import { withinTx } from "./db.ts";
 import { randomBytes } from "node:crypto";
 import type { App } from "./app.ts";
@@ -372,6 +373,7 @@ export async function revokeApiTokens(app: App, userId: string, label: string) {
   return withinTx(app.db, async () => {
     const n = (await all(app.db, "select 1 from api_tokens where user_id = ? and label = ?", userId, label)).length;
     await run(app.db, "delete from api_tokens where user_id = ? and label = ?", userId, label);
+    if (n) disconnectDevices(app, { user: userId, label });
     return n;
   });
 }
@@ -381,11 +383,11 @@ export async function revokeApiTokens(app: App, userId: string, label: string) {
  * the start of the token's hash: enough to revoke one when several share a label, useless as a token.
  */
 export async function pairedTokens(app: App) {
-  return (await all<{ token_hash: string; label: string; created_at: string; last_used_at: string | null }>(
+  return (await all<{ token_hash: string; label: string; created_at: string; last_used_at: string | null; client: string }>(
     app.db,
-    "select token_hash, label, created_at, last_used_at from api_tokens where user_id = ? and label like 'peer:%' order by created_at",
+    "select token_hash, label, created_at, last_used_at, client from api_tokens where user_id = ? and label like 'peer:%' order by created_at",
     OWNER,
-  )).map((t) => ({ id: t.token_hash.slice(0, 16), label: t.label.slice(5), createdAt: t.created_at, lastUsedAt: t.last_used_at }));
+  )).filter(t => !expiredInvitation(t.client, t.created_at)).map((t) => ({ id: t.token_hash.slice(0, 16), label: t.label.slice(5), state: deviceGrant(t.client), createdAt: t.created_at, lastUsedAt: t.last_used_at }));
 }
 
 export async function revokePairedToken(app: App, id: string) {
@@ -393,6 +395,7 @@ export async function revokePairedToken(app: App, id: string) {
   return withinTx(app.db, async () => {
     const r = await one<{ token_hash: string }>(app.db, "select token_hash from api_tokens where user_id = ? and label like 'peer:%' and substr(token_hash, 1, 16) = ?", OWNER, id);
     if (r) await run(app.db, "delete from api_tokens where token_hash = ?", r.token_hash);
+    if (r) disconnectDevices(app, { hash: r.token_hash });
     return !!r;
   });
 }
@@ -410,11 +413,15 @@ export async function revokeTokenValue(app: App, token: string) {
  * The user a bearer token stands for: the configured token is the owner's.
  * @apart When a token was last used is only shown: each request writes it, and none waits for another over it.
  */
-export async function userForToken(app: App, token: string): Promise<string | null> {
+export async function userForToken(app: App, token: string, socket?: object): Promise<string | null> {
   if (!token) return null;
-  if (app.config.token && sameSecret(token, app.config.token)) return OWNER;
-  const r = await one<{ user_id: string }>(app.db, "select t.user_id from api_tokens t join users u on u.id = t.user_id where t.token_hash = ? and u.disabled_at is null and u.status = 'active'", sha256(token));
-  if (r) await run(app.db, "update api_tokens set last_used_at = ? where token_hash = ?", now(), sha256(token));
+  const binding = deviceBinding(socket);
+  const hash = sha256(token);
+  if (binding && (binding.home !== app.home || binding.hash !== hash)) return null;
+  if (!binding && app.config.token && sameSecret(token, app.config.token)) return OWNER;
+  const r = await one<{ user_id: string; client: string }>(app.db, "select t.user_id, t.client from api_tokens t join users u on u.id = t.user_id where t.token_hash = ? and u.disabled_at is null and u.status = 'active'", hash);
+  if (r?.client.startsWith(DEVICE) && (!binding || r.client !== DEVICE + binding.pin)) return null;
+  if (r) await run(app.db, "update api_tokens set last_used_at = ? where token_hash = ?", now(), hash);
   return r?.user_id ?? null;
 }
 

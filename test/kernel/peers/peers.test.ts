@@ -181,10 +181,13 @@ describe("api auth without a configured token", () => {
 });
 
 describe("invite addresses", () => {
-  it("lists this machine's addresses when listening on all interfaces, none on loopback", async () => {
+  it("encrypts pairing and calls, checks identity on reconnection, and only advertises reachable addresses", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-inv-"));
     const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
+    b.app.config.node.id = "example";
+    const { exercisePairing } = await import("./secure/paired.ts");
+    await exercisePairing(b.app);
     b.app.config.host = "127.0.0.1";
     expect(localUrls(b.app)).toEqual([]);
     b.app.config.host = "0.0.0.0";

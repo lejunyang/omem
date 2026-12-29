@@ -11,7 +11,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { decryptVsda, detachIdeWeb, ideFolder, stopIdeWeb, updateIdeServer, withPlainContext } from "../../../src/adapters/remote/ide/ide-web.ts";
 import { ideProcessFile, readIdeProcess, stopIdeProcess, writeIdeProcess } from "../../../src/adapters/remote/ide/ide-process.ts";
 import { serverFiles, serverPlatform } from "../../../src/adapters/remote/ide/ide-download.ts";
-import { addPeer, openPeerUi } from "../../../src/kernel/peers/peers.ts";
+import { addPeer, invite, openPeerUi } from "../../../src/kernel/peers/peers.ts";
 import { createUser, OWNER } from "../../../src/core/users.ts";
 import { createSession } from "../../../src/kernel/identity/login/sessions.ts";
 import { testApp } from "../../helpers.ts";
@@ -360,15 +360,16 @@ describe("web VS Code under /ide", () => {
   });
 
   it("opens through `omem peer open`, also via a middle node, WebSocket included", async () => {
-    const code = (id: string, url: string, token: string) => "omem1." + Buffer.from(JSON.stringify({ id, urls: [url], token })).toString("base64url");
+    app.config.node.id = "box";
     const middle = await testApp();
+    middle.config.node.id = "mid";
     middle.config.token = "middle-secret";
     const mid = await startServer(middle, { port: 0, host: "127.0.0.1", quiet: true });
     const midUrl = `http://127.0.0.1:${(mid.server.address() as { port: number }).port}`;
-    await addPeer(middle, code("box", base, "owner-secret"));
+    await addPeer(middle, (await invite(app, { userId: "owner", url: base })).code);
     const laptop = await testApp();
-    await addPeer(laptop, code("mid", midUrl, "middle-secret"));
-    await addPeer(laptop, code("box", "", "owner-secret"), { via: "mid" });
+    await addPeer(laptop, (await invite(middle, { userId: "owner", url: midUrl })).code);
+    await addPeer(laptop, (await invite(app, { userId: "owner", url: base })).code, { via: "mid" });
     // "box" is reached through "mid": laptop → mid (/api/peers/box/…) → box.
     {
       const ui = await openPeerUi(laptop, "box");
@@ -376,7 +377,11 @@ describe("web VS Code under /ide", () => {
         const s = await fetch(`${ui.url}/api/ide/open?folder=${encodeURIComponent("/srv/work/shop")}`, { redirect: "manual" });
         expect(s.status).toBe(302);
         expect(s.headers.get("location")).toBe("/ide/?folder=%2Fsrv%2Fwork%2Fshop");
-        // No cookie needed here: the paired token goes along.
+        // The browser can load VS Code's HTTP compatibility script through both TLS links.
+        const compat = await fetch(ui.url + "/ide/__omem/plain-context.js");
+        expect(compat.status).toBe(200);
+        expect(await compat.text()).toContain("isSecureContext");
+        // No browser-side credentials needed here: the paired device authenticates the tunnel.
         const seen = await (await fetch(`${ui.url}/ide/static/x.js`)).json();
         expect(seen.path).toBe("/ide/static/x.js");
         expect(seen.auth).toBeNull();

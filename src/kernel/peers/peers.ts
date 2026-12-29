@@ -1,3 +1,6 @@
+import { deviceInvitation, validPin } from "../identity/login/device-auth.ts";
+import { identityPin } from "./secure/identity.ts";
+import { connectDevice } from "./secure/connect.ts";
 import { withinTx } from "../../core/db.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -5,9 +8,9 @@ import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import type { NodeCard } from "./mesh.ts";
-import { activeUser, createApiToken, findUser } from "../../core/users.ts";
+import { activeUser, findUser } from "../../core/users.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
-import { HttpError } from "../../core/util.ts";
+import { HttpError, sha256 } from "../../core/util.ts";
 
 /**
  * Peers: other omem instances this one can talk to over HTTP.
@@ -20,26 +23,22 @@ import { HttpError } from "../../core/util.ts";
  * Pairing is one line each way:
  *   on the server  `omem peer invite` → prints a code
  *   on the client  `omem peer add <code> [--via <peer>]`
- * The code carries the inviting node's id, every address it might be reached at
- * (each network interface, the host name) and an API token created for the owner
- * (label `peer:<label>`), so revoking it is revoking that token. `add` keeps the
- * addresses that answer; when the one in use stops answering (a new DHCP lease, a
- * VPN coming back on another interface) the others are tried again, so a paired
- * machine that was offline needs no new pairing. Tokens are per user, which leaves
- * room for other people's devices to pair as members later.
+ * An omem2 invitation pins the host key and grants one enrollment. The stored token is
+ * a grant selector bound to the TLS client identity. Legacy peers hold a bearer instead.
  */
 export type Peer = {
   id: string;
   url: string;
   urls?: string[];
   token: string;
+  pin?: string;
   via?: string;
   addedAt: string;
   /**
    * It keeps a connection open to this machine and is reached back through it (peer-back.ts): its
    * token for that, and the name it gave. Alone (no `url`, no `via`) it is the only way to it.
    */
-  back?: { token: string; since: string; name?: string };
+  back?: { token: string; pin?: string; since: string; name?: string };
   /** This machine keeps a connection open to it so it can call back (peer-back.ts): the token it was given. */
   serveBack?: { token: string; since: string };
 };
@@ -119,29 +118,31 @@ export async function serviceRunning(app: App) {
   }
 }
 
-/**
- * A pairing code for another machine: this node's id, its addresses and a new token — the owner's (one
- * of the owner's own devices), or a service account's (another server this one shares with, federation.ts).
- */
+/** Enroll the other device under the inviting account, or a restricted federation account. */
 export async function invite(app: App, opts: { url?: string; label?: string; userId: string }) {
   return withinTx(app.db, async () => {
     const owner = opts.userId === (await hostAccount(app)).userId;
     if (!owner && (!opts.userId || !activeUser(await findUser(app, opts.userId)))) throw new HttpError(403, "配对需要有效的用户账号");
     const id = nodeId(app);
     const urls = opts.url ? [trim(opts.url)] : localUrls(app);
-    const token = await createApiToken(app, opts.userId, `${owner ? "peer" : "fed"}:${opts.label ?? "device"}`);
-    const code = "omem1." + Buffer.from(JSON.stringify({ id, urls, token })).toString("base64url");
+    const pin = identityPin(app.home);
+    const ticket = await deviceInvitation(app, opts.userId, `${owner ? "peer" : "fed"}:${opts.label ?? "device"}`);
+    const code = "omem2." + Buffer.from(JSON.stringify({ id, urls, pin, ...ticket })).toString("base64url");
     return { id, urls, code };
   });
 }
 
-export function decodeInvite(code: string): { id: string; urls: string[]; token: string } {
-  const m = /^omem1\.([A-Za-z0-9_-]+)$/.exec(code.trim());
-  if (!m) throw new Error("配对码格式不对（应以 omem1. 开头）");
-  const v = JSON.parse(Buffer.from(m[1], "base64url").toString("utf8"));
+type Invite = { id: string; urls: string[] } & ({ pin: string; secret: string; expires: number } | { token: string });
+export function decodeInvite(code: string): Invite {
+  const m = /^omem([12])\.([A-Za-z0-9_-]+)$/.exec(code.trim());
+  if (!m) throw new Error("配对码格式不对（应以 omem2. 开头）");
+  const v = JSON.parse(Buffer.from(m[2], "base64url").toString("utf8"));
   const urls: string[] = (v.urls ?? (v.url ? [v.url] : [])).filter(Boolean).map(trim);
-  if (!v.id || !v.token) throw new Error("配对码不完整");
-  return { id: v.id, urls, token: v.token };
+  if (typeof v.id !== "string" || !/^[a-z0-9-]+$/.test(v.id)) throw new Error("配对码里的设备名不正确");
+  const id = v.id;
+  if (m[1] === "1" && typeof v.token === "string" && v.token) return { id, urls, token: v.token };
+  if (m[1] !== "2" || !validPin(v.pin) || typeof v.secret !== "string" || !/^[\w-]{43}$/.test(v.secret) || !Number.isSafeInteger(v.expires)) throw new Error("配对码不完整");
+  return { id, urls, pin: v.pin, secret: v.secret, expires: v.expires };
 }
 
 async function answers(url: string, token: string) {
@@ -163,13 +164,33 @@ export async function addPeer(app: App, code: string, opts: { via?: string; url?
   const v = decodeInvite(code);
   if (opts.via && !findPeer(app, opts.via)) throw new Error(`没有名为 ${opts.via} 的设备；先添加它`);
   let urls = opts.url ? [trim(opts.url)] : v.urls;
-  if (!opts.via) {
-    if (!urls.length) throw new Error("配对码里没有地址（对方服务只监听本机）；对方把 host 改为 0.0.0.0 后重新 invite，或这里用 --url 指定");
-    const ok: string[] = [];
-    for (const u of urls) if (await answers(u, v.token)) ok.push(u);
-    urls = [...ok, ...urls.filter((u) => !ok.includes(u))];
+  if (!opts.via && !urls.length) throw new Error("配对码里没有地址（对方服务只监听本机）；对方把 host 改为 0.0.0.0 后重新 invite，或这里用 --url 指定");
+  const peer: Peer = { id: v.id, url: urls[0] ?? "", urls, token: "", via: opts.via, addedAt: new Date().toISOString() };
+  if ("pin" in v) {
+    if (identityPin(app.home) === v.pin) throw new Error("不能和使用同一身份的设备配对");
+    const target = { ...peer, pin: v.pin };
+    const old = findPeer(app, v.id);
+    const previous = old && !backOnly(old) && (!old.pin || old.pin === v.pin) ? sha256(old.token).slice(0, 16) : undefined;
+    const result = await connectDevice(app, target, { invite: v.secret, previous, timeoutMs: 4000 });
+    // Never present an old bearer to an unrecognized replacement server.
+    const bound = result.handle.startsWith("BOUND ");
+    if (bound && (!previous || !old || result.handle.slice(6) !== sha256(old.token))) throw new Error("原配对记录不符，请检查设备");
+    const token = bound ? old!.token : result.handle;
+    Object.assign(peer, { pin: v.pin, token, url: target.url });
+    if (old?.back?.pin === v.pin) peer.back = old.back;
+    if (old?.serveBack) {
+      const { setServeBack } = await import("./peer-back.ts");
+      await setServeBack(app, old.id, false);
+    }
+  } else {
+    if (findPeer(app, v.id)?.pin) throw new Error("已加密配对的设备不能改用旧配对码");
+    if (!opts.via) {
+      const ok: string[] = [];
+      for (const u of urls) if (await answers(u, v.token)) ok.push(u);
+      urls = [...ok, ...urls.filter((u) => !ok.includes(u))];
+    }
+    Object.assign(peer, { token: v.token, url: urls[0] ?? "", urls });
   }
-  const peer: Peer = { id: v.id, url: urls[0] ?? "", urls, token: v.token, via: opts.via, addedAt: new Date().toISOString() };
   savePeers(app, [...listPeers(app).filter((p) => p.id !== peer.id), peer]);
   return peer;
 }
@@ -195,8 +216,9 @@ export async function removePeer(app: App, id: string) {
   const before = listPeers(app);
   const p = before.find((x) => x.id === id);
   let revoked = false;
-  if (p && !p.via && !backOnly(p)) revoked = await peerJson<{ revoked: boolean }>(app, id, "/api/peer/unpair", {}, 5000).then((r) => r.revoked, () => false);
-  savePeers(app, before.filter((x) => x.id !== id));
+  if (p && (p.pin || !p.via) && !backOnly(p)) revoked = await peerJson<{ revoked: boolean }>(app, id, "/api/peer/unpair", {}, 5000).then((r) => r.revoked, () => false);
+  if (p?.serveBack) await (await import("./peer-back.ts")).setServeBack(app, id, false);
+  savePeers(app, listPeers(app).filter((x) => x.id !== id));
   try {
     await dropPeerAgents(app, (x) => x.id === id);
   } catch {
@@ -232,6 +254,10 @@ export async function peerFetch(app: App, id: string, path: string, init: Reques
   if (hops > 4) throw new Error("设备转发层数过多");
   const p = findPeer(app, id);
   if (!p) throw new Error(`没有名为 ${id} 的设备（omem peer list 查看）`);
+  if (p.pin) {
+    const { deviceFetch } = await import("./secure/request.ts");
+    return deviceFetch(app, { ...p, pin: p.pin }, path, init, hops);
+  }
   if (p.via) return peerFetch(app, p.via, `/api/peers/${encodeURIComponent(p.id)}${path}`, init, hops + 1);
   if (backOnly(p)) return backFetch(app, p, path, init, hops);
   const headers = new Headers(init.headers);

@@ -15,10 +15,10 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
  * keeps its setting when the device's level changes.
  */
 const { config, saveConfig } = useSettings();
-type Paired = { id: string; label: string; createdAt: string; lastUsedAt: string | null };
+type Paired = { state: string; id: string; label: string; createdAt: string; lastUsedAt: string | null };
 const paired = ref<Paired[] | null>(null);
 onMounted(async () => {
-  paired.value = (await get<{ paired: Paired[] }>("/api/peers").catch(() => null))?.paired ?? [];
+  paired.value = (await get<{ paired: Paired[] }>("/api/peers").catch(() => null))?.paired.filter(p => p.state !== "pending") ?? [];
 });
 
 const node = computed(() => (config.value.node ?? {}) as { acceptWork?: AcceptWork; acceptWorkFrom?: Record<string, AcceptWork> });
@@ -42,14 +42,14 @@ function setSource(p: Paired, choice: SourceChoice) {
 
 <template>
   <SetCard v-if="config" id="set-accept-work" title="接别的设备派来的活" :keys="['node']">
-    <template #help>配对的设备可以把任务板上的一块交给这台跑：用这台的资料、目录和登录，结果交回去。只认配对令牌，不认任务里自报的身份。</template>
+    <template #help>配对的设备可以把任务板上的一块交给这台跑：用这台的资料、目录和登录，结果交回去。本机按配对时确认的身份检查权限。</template>
     <SetRow label="这台接不接" :hint="LEVEL_HINT[level]">
       <UiSegmented :model-value="level" size="sm" aria-label="接不接别的设备派来的活" :options="levels" @change="setLevel" />
     </SetRow>
     <div class="set-pad aw-list">
-      <div class="aw-head">按来源单独设<span class="aw-sub">持有本机配对令牌的设备，没单独设的跟随上面</span></div>
+      <div class="aw-head">按来源单独设<span class="aw-sub">已配对的设备，没单独设的跟随上面</span></div>
       <p v-if="paired === null" class="aw-sub">正在读配对的设备…</p>
-      <p v-else-if="!paired.length" class="aw-sub">还没有设备持有本机的配对令牌：在下面生成配对码，对方添加后会出现在这里。</p>
+      <p v-else-if="!paired.length" class="aw-sub">还没有设备连到本机。在上面生成配对码，对方添加后刷新即可。</p>
       <div v-for="p in paired" v-else :key="p.id" class="aw-row">
         <div class="aw-name">
           <span class="mono aw-label" :title="p.label">{{ p.label }}</span>

@@ -8,12 +8,10 @@ import * as vscode from "vscode";
  *
  * - `local`: omem runs where this extension runs (this computer, or the machine a Remote-SSH / WSL /
  *   container window is connected to). Loopback needs no token unless omem has one configured.
- * - `direct`: another machine's omem at an address, with the owner's token (`omem link` or
- *   `omem peer invite` print one).
+ * - `direct`: another machine's omem at an address, with the owner's token (`omem link`).
  * - `peer`: a device this computer's omem is paired with (`omem peer list`). The pairings are read
- *   from omem's data directory (`secrets/peers.json`) and the device is reached the way
- *   `omem peer` reaches it (directly, or through the middle device it is paired `via`), so the
- *   omem service here need not run. Without a data directory here, through the local service.
+ *   from omem's data directory. The service here opens all encrypted links, including relays.
+ *   Only older bearer pairings can be used without the local service.
  *
  * Paths from omem are paths on its machine. Opened here as files when that is this machine, else
  * over Remote-SSH (`omem.sshHost`, or the remote this window is already connected to).
@@ -23,7 +21,7 @@ export type Mode = "local" | "direct" | "peer";
 export const MODE_LABEL: Record<Mode, string> = { local: "这台机器上的 omem", direct: "直接连接", peer: "本机配对的设备" };
 
 /** A pairing as `omem peer add` saved it (src/kernel/peers/peers.ts). */
-export type Paired = { id: string; url: string; urls?: string[]; token: string; via?: string };
+export type Paired = { id: string; url: string; urls?: string[]; token: string; via?: string; pin?: string };
 
 /** omem's data directory here: `omem.home`, else OMEM_HOME, else ~/.omem (as the CLI decides). */
 export function omemHome() {
@@ -87,7 +85,7 @@ export class Connection {
     if (!this.peer) throw new Error("没选设备：运行“omem：连接 omem…”");
     const peers = pairedPeers();
     // No data directory here (omem runs elsewhere, or under another home): the service here forwards.
-    if (!peers) return { base: `${this.server}/api/peers/${encodeURIComponent(this.peer)}`, token: await this.token() };
+    if (!peers || peers.find(p => p.id === this.peer)?.pin) return { base: `${this.server}/api/peers/${encodeURIComponent(this.peer)}`, token: await this.token() };
     return route(peers, this.peer, 0);
   }
 
@@ -107,10 +105,10 @@ export class Connection {
   private key(server = this.server) {
     return `omem.token:${server}`;
   }
-  async token() {
+  async token(server = this.server) {
     const hosted = hostOmem();
     if (hosted) return hosted.token;
-    return (await this.secrets.get(this.key())) ?? (await this.secrets.get("omem.token")) ?? undefined;
+    return (await this.secrets.get(this.key(server))) ?? (await this.secrets.get("omem.token")) ?? undefined;
   }
   async setToken(token: string | null, server = this.server) {
     if (token) await this.secrets.store(this.key(server), token);
@@ -159,6 +157,7 @@ async function route(peers: Paired[], id: string, hops: number): Promise<{ base:
   if (hops > 4) throw new Error("配对的转发层数过多");
   const p = peers.find((x) => x.id === id);
   if (!p) throw new Error(`本机没有配对 ${id}（omem peer list 查看）`);
+  if (p.pin) throw new Error("加密中转需要本机 omem 服务，请先启动并重新配对目标设备");
   if (p.via) {
     const r = await route(peers, p.via, hops + 1);
     return { base: `${r.base}/api/peers/${encodeURIComponent(p.id)}`, token: r.token };
@@ -199,7 +198,7 @@ export async function fromPasted(text: string): Promise<{ url: string; token: st
     try {
       u = new URL(s);
     } catch {
-      throw new Error("认不出来：粘贴 omem link 打出的链接，或 omem peer invite 打出的 omem1. 开头的配对码");
+      throw new Error("认不出来：粘贴 omem link 打出的链接，或 omem peer invite 打出的配对码");
     }
     token = u.searchParams.get("token") ?? "";
     urls = [u.origin];

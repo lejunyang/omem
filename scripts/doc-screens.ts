@@ -28,7 +28,7 @@ import { linkPlugin } from "../src/kernel/modules/plugins/catalog/links.ts";
 import { checkHookSecret, createHookSecret } from "../src/kernel/modules/plugins/hooks/hooks.ts";
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { invite, savePeers } from "../src/kernel/peers/peers.ts";
+import { savePeers } from "../src/kernel/peers/peers.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { recordModelSend } from "../src/kernel/agent/ai/model-sends.ts";
 import { setReadingPace } from "../src/context/sources/intake/reading-pace.ts";
@@ -2331,9 +2331,9 @@ setKey(app.home, "demo-cloud", "demo-key-not-a-secret");
 // ---- 设备 (src/kernel/peers/peers.ts): one paired device, which also holds a pairing token of this one -------------
 // Its address is a documentation range: the status check finds it offline. The board above sends two of its
 // parts there (the `settings-devices-work` and progress shots).
-savePeers(app, [{ id: "lab-mac", url: "http://192.0.2.20:4317", token: "demo-peer-token", addedAt: new Date(Date.now() - 6 * 86400_000).toISOString() }]);
-await invite(app, { userId: "owner", label: "lab-mac" });
-await invite(app, { userId: "owner", label: "家里的台式机" });
+savePeers(app, [{ id: "lab-mac", url: "http://192.0.2.20:4317", token: "demo-peer-token", pin: "1".repeat(64), addedAt: new Date(Date.now() - 6 * 86400_000).toISOString() }]);
+await createApiToken(app, "owner", "peer:lab-mac", "omem2:" + "1".repeat(64));
+await createApiToken(app, "owner", "peer:家里的台式机", "omem2:" + "2".repeat(64));
 
 // ---- 读一种新格式、页面类型 (src/kernel/modules/plugins/catalog/formats.ts): a fictional plugin's parsers and page kind ----
 // Two sources it read (a table and records) and a Wiki page of its kind. Registered in process.

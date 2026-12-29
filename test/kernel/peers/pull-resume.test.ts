@@ -1,11 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Command } from "commander";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SCHEMA_VERSION, sqliteExec } from "../../../src/core/db.ts";
 import { peerCommands } from "../../../src/kernel/peers/cli/peers.ts";
 import { addPeer, invite, peerFetch } from "../../../src/kernel/peers/peers.ts";
@@ -20,7 +18,7 @@ const pullIt = it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、�
 /**
  * A pull over a link that breaks (core/pull-transfer.ts, core/pull-held.ts): the other side keeps the
  * snapshot on disk, the puller takes it in pieces and goes on from the byte a broken piece stopped at.
- * The link here is a small forwarder between the two that cuts responses on request.
+ * The receiver simulates a cut response at a known offset.
  */
 describe("pulling a snapshot over a link that breaks", async () => {
   const homeA = mkdtempSync(join(tmpdir(), "omem-resume-server-"));
@@ -38,49 +36,48 @@ describe("pulling a snapshot over a link that breaks", async () => {
   // What the link does to the next responses.
   const link = { cutDataAfter: -1, dataGone: 0, oldServer: false };
   const seen: string[] = [];
-  const upstream = new URL(A.baseUrl!);
-  const forwarder = createServer((req, res) => {
-    const path = req.url ?? "/";
-    const data = req.method === "GET" && path.endsWith("/data");
-    seen.push(`${req.method} ${path}${data ? ` ${req.headers.range ?? ""}` : ""}`);
-    if (link.oldServer && req.method === "POST" && path === "/api/peer/snapshot") return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "Route POST:/api/peer/snapshot not found" }));
-    if (data && link.dataGone > 0) {
-      link.dataGone--;
-      return void res.writeHead(404, { "content-type": "application/json" }).end("{}");
-    }
-    const up = request({ host: upstream.hostname, port: upstream.port, method: req.method, path, headers: req.headers }, (r) => {
-      res.writeHead(r.statusCode ?? 502, r.headers);
-      if (!data || link.cutDataAfter < 0) return void r.pipe(res);
-      let sent = 0;
-      r.on("data", (part: Buffer) => {
-        const room = link.cutDataAfter - sent;
-        if (room > 0) res.write(part.subarray(0, room));
-        sent += part.length;
-        if (sent >= link.cutDataAfter) {
-          r.destroy();
-          // Mid-body, without the end of the response: what a firewall closing the port looks like.
-          setTimeout(() => res.socket?.destroy(), 20);
-        }
-      });
-      r.on("end", () => res.end());
-    });
-    up.on("error", () => res.socket?.destroy());
-    req.pipe(up);
-  });
-  await new Promise<void>((r) => forwarder.listen(0, "127.0.0.1", r));
   afterAll(async () => {
-    forwarder.close();
     await b.server.close();
     await a.server.close();
   });
   await addPeer(B, (await invite(A, { userId: "owner", url: A.baseUrl! })).code);
-  const peers = join(B.home, "secrets", "peers.json");
-  const via = `http://127.0.0.1:${(forwarder.address() as AddressInfo).port}`;
-  writeFileSync(peers, JSON.stringify((JSON.parse(readFileSync(peers, "utf8")) as object[]).map((p) => ({ ...p, url: via, urls: [via] }))));
-
+  // Between devices even the request paths are now encrypted. Cut the stream on the
+  // receiving side of the real TLS connection, before the downloader sees the bytes.
+  const send = globalThis.fetch;
+  afterEach(() => { vi.restoreAllMocks(); });
   beforeEach(() => {
     Object.assign(link, { cutDataAfter: -1, dataGone: 0, oldServer: false });
     seen.length = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const path = String(url).replace("https://device.invalid", "");
+      if (!path.startsWith("/api/peer/")) return send(url, init);
+      const method = init?.method ?? "GET";
+      const data = method === "GET" && path.endsWith("/data");
+      seen.push(method + " " + path + (data ? " " + new Headers(init?.headers).get("range") : ""));
+      if (link.oldServer && method === "POST" && path === "/api/peer/snapshot") return Response.json({}, { status: 404 });
+      if (data && link.dataGone > 0) {
+        link.dataGone--;
+        return Response.json({}, { status: 404 });
+      }
+      const up = await send(url, init);
+      if (!data || link.cutDataAfter < 0) return up;
+      const reader = up.body!.getReader();
+      let room = link.cutDataAfter;
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          if (!room) {
+            await reader.cancel();
+            controller.error(new Error("连接中断"));
+            return;
+          }
+          const chunk = await reader.read();
+          if (chunk.done) return controller.close();
+          const part = chunk.value.subarray(0, room);
+          controller.enqueue(part);
+          room -= part.length;
+        },
+      }), { status: up.status, headers: up.headers });
+    });
   });
   const titles = (dir: string) => {
     const db = new DatabaseSync(join(dir, "omem.db"), { readOnly: true });

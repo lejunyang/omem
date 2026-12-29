@@ -19,7 +19,13 @@
 
 ## 1.1 怎么连
 
-节点之间只走 HTTP(S)：配对码里是对方的地址（各网卡的 IP 或主机名加端口，添加时挑能连上的，之后断了自动换）和一个令牌。连不到的节点可以经另一台已配对的设备转发（`via`，最多 3 跳），转发的也是 HTTP。本人自己的设备拿本人的令牌，别人的服务拿一个服务账号的令牌。
+每台设备首次配对时自己生成 Ed25519 密钥，私钥只存本机 `secrets/device-ed25519.pem`。签发端的 `omem2.` 配对码带地址、设备名、公钥指纹和一次性随机邀请。十分钟内，接收方用它发起 TLS 1.3 双向认证。接收方先核对签发端公钥，再交邀请。签发端核对时限、账号状态和客户端证书，在同一事务里消费邀请并登记客户端公钥指纹。
+
+`api_tokens` 仍记录账号、配对标识、名称和最近使用时间。新版配对的 `client` 还记着指纹，必须同时持有相应私钥。未使用的邀请不能访问 API。用新码添加同名设备时，签发端能对上原账号的旧配对记录，就保留原配对标识和接活设置，旧令牌单独使用立即失效。原来单独签发的其他令牌需在设备页另行核实和撤销。
+
+`src/kernel/peers/secure/` 在现有 HTTP(S) 端口上用 Upgrade 建通道，再由两端做 TLS 握手。自签证书按设备公钥校验，过期前用同一密钥自动重签。网络地址只用来建立连接。备用地址、反向连接也要核对原来的公钥。认证失败就停下。
+
+中转设备把已授权的连接转给目标设备，传输的正文仍由两端加密。中转机能看到连接目标、时间和流量。它与目标原有的配对授权仍可独立使用，因此只选可信设备做中转。旧配对仍可按旧协议访问，升级后要用新码再配对一次。
 
 SSH 不是组网的通道：只有 `omem peer pull <ssh 主机>` 能经 SSH 拉一份快照（对方不用开服务），名片、请教、借 AI、同步、自动备份都要对方的 omem 服务在运行并且 HTTP 能到。只有 SSH 能到的机器，先用 SSH 端口转发把它的 HTTP 端口带过来，再按地址配对。
 
@@ -29,10 +35,10 @@ SSH 不是组网的通道：只有 `omem peer pull <ssh 主机>` 能经 SSH 拉�
 
 每次调用都由调用方新开连接，所以只有 A 能连到 B 时，B 调用不了 A（A 在 NAT 后面，或 B 只能经别的设备转发到）。反向连接（`src/kernel/peers/peer-back.ts`，2026-11-19）让 A 一直连着 B，B 经这条连接用 A：
 
-- **开关在 A 上**：`omem peer back <设备> on|off`，或 设置 → 设备 每台下面的“让它反过来连本机”（`POST /api/peers/:id/back`）。打开时 A 用 `createApiToken` 给 B 签一个本人令牌（标签 `peer:back-<设备>`），存在 A 的设备记录 `serveBack` 里；关掉时撤销令牌，并告诉 B 忘掉 A。
+- **开关在 A 上**：`omem peer back <设备> on|off`，或 设置 → 设备 每台下面的“让它反过来连本机”（`POST /api/peers/:id/back`）。打开时 A 用 `createApiToken` 给 B 一份独立授权，新配对绑定 B 的公钥（标签 `peer:back-<设备>`），存在 A 的设备记录 `serveBack` 里；关掉时撤销授权，并告诉 B 忘掉 A。
 - **控制连接**：A 的服务启动后（`startPeerBack`），对每台打开了的设备经 `peerRoute` 发 `GET /api/peer/back?node=<A>`（升级到 `omem-back`，头 `x-omem-back-token` 带令牌）；按行收发 JSON，30 秒一次心跳，95 秒没消息算断；断了按 5 秒、30 秒、2 分钟、5 分钟退避重连。经中间设备转发的照样走（中间那台对本人的升级请求原样转发）。
 - **B 记下 A**：B 收到控制连接时 upsert 设备记录：已有同名的直连记录只补 `back`；没有的建一条 `url` 为空、只有 `back` 的记录（`backOnly`）。设备页、`peer list` 都能看到它。
-- **一次调用一条连接**：B 要访问 A 时在控制连接上发 `{open: n}`，A 再发 `GET /api/peer/back/stream?node=<A>&n=<n>`（升级到 `omem-back-stream`），B 把这条连接交给等着的请求，A 把它 `emit("connection")` 给自己的 HTTP 服务。之后就是普通的 HTTP（或再升级成 ACP、隧道），路由、令牌、权限都不用改。`peerFetch` 对 `backOnly` 的设备、或直连失败而有 `back` 的设备用 `node:http` 的 `createConnection` 在这条连接上发请求；`peerRoute` 多返回 `connect`，`upstream`（隧道）和 `connectAcp` 都用它。
+- **一次调用一条连接**：B 要访问 A 时在控制连接上发 `{open: n}`，A 再发 `GET /api/peer/back/stream?node=<A>&n=<n>`（升级到 `omem-back-stream`），B 把这条连接交给等着的请求，A 把它 `emit("connection")` 给自己的 HTTP 服务。新配对在这条连接上再建立双向认证通道，B 仍用 A 签发给它的授权。`peerFetch` 对 `backOnly` 的设备、或直连失败而有 `back` 的设备用 `node:http` 的 `createConnection` 在这条连接上发请求；`peerRoute` 多返回 `connect`，`upstream`（隧道）和 `connectAcp` 都用它。
 - **别的进程**：控制连接在服务进程里。ACP 桥（`omem peer acp`，单独的子进程）和命令行要访问 A 时，向本机服务要一条（`/api/peer/back/relay`，本人令牌或本机可信请求），服务接通后两头对拼。
 - **不当成本机请求**：这样进来的连接的远端地址是 B 的；两边在一台机器上时被换成 `0.0.0.0`，所以不带令牌的请求一律 401（`trustedLocal` 只信 loopback）。
 - **借 AI**：B 上 A 出现后，在 B 的 设置 → 设备 → A 下面打开 A 的 Agent，B 就多一个 `peer` 后端，模型和额度在 A，工具在 B（4.3 节）。A 没连着时 `backendAvailable` 返回不可用，换后端的顺序照常往下换。
@@ -156,7 +162,7 @@ AI：愿意借出的后端——名字、模型、此刻是否排队、今天还
 
 `dispatch_work.tasks[]` 的 `device` 选已配对设备。`borrow`（默认）沿用 4.3 的 ACP 桥，模型在对方、库与工具在本机，限定只读；`remote` 在对方起一条 `peer-work` 运行，用那边的同名空间和目录。空间或权限对不上、版本不支持时明确拒绝，不换成本机。`work_review` 退回时可换设备和模式，`device: "local"` 回本机。
 
-对方配置 `node.acceptWork: "off" | "read" | "write"`，默认关闭；`node.acceptWorkFrom` 按配对令牌标识（设备列表 paired[].id）覆盖。read 只接只读，write 也接记忆、页面和事项写入。配对身份以对方签发令牌为准；当前接口只接受映射到本人的配对设备。档案和模型选择由对方决定，传来的模型与强度是偏好。
+对方配置 `node.acceptWork: "off" | "read" | "write"`，默认关闭；`node.acceptWorkFrom` 按配对令牌标识（设备列表 paired[].id）覆盖。read 只接只读，write 也接记忆、页面和事项写入。新配对按设备密钥和授权标识确认身份；当前接口只接受映射到本人的配对设备。档案和模型选择由对方决定，传来的模型与强度是偏好。
 
 飞书登录用于读取任务空间里已归档的文档或群消息。两种接活档位都先核验目标；消息批次中有一条越界就拒绝整批。账号全局搜索无法限定在任务空间内。
 

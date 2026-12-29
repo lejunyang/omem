@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, saveConfigSections } from "../../../core/config.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, sha256 } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { bearerToken as bearer } from "../../identity/http.ts";
 import { q, who } from "../../http/request.ts";
@@ -128,7 +128,7 @@ export async function registerDeviceRoutes(server: FastifyInstance, app: App, re
     return {
       node: nodeId(app),
       urls: localUrls(app),
-      peers: listPeers(app).map((p) => ({ id: p.id, url: p.url, urls: p.urls ?? (p.url ? [p.url] : []), via: p.via ?? null, addedAt: p.addedAt, name: p.back?.name ?? null, ...backState(app, p.id) })),
+      peers: listPeers(app).map((p) => ({ id: p.id, encrypted: !!p.pin, url: p.url, urls: p.urls ?? (p.url ? [p.url] : []), via: p.via ?? null, addedAt: p.addedAt, name: p.back?.name ?? null, ...backState(app, p.id) })),
       paired: await pairedTokens(app),
       agents,
     };
@@ -213,10 +213,15 @@ export async function registerDeviceRoutes(server: FastifyInstance, app: App, re
     return peerView();
   });
   // A device paired with us asks to forget it: the token it holds stops working.
-  server.post("/api/peer/unpair", async (req) => {
+  server.post("/api/peer/unpair", async (req, reply) => {
     const { revokeTokenValue } = await import("../../../core/users.ts");
     const token = bearer(req);
-    return { revoked: !!token && /^om_/.test(token) && await revokeTokenValue(app, token) };
+    const revoked = !!token && /^om_/.test(token) && await revokeTokenValue(app, token);
+    if (revoked) {
+      const { disconnectDevices } = await import("../../identity/login/device-auth.ts");
+      reply.raw.once("finish", () => disconnectDevices(app, { hash: sha256(token) }));
+    }
+    return { revoked };
   });
   server.delete("/api/peer/paired/:id", async (req) => {
     const { revokePairedToken } = await import("../../../core/users.ts");

@@ -107,7 +107,7 @@ export async function registerPreviewRoutes(server: FastifyInstance, app: App, w
 
 async function ownerOf(app: App, req: IncomingMessage) {
   const h = req.headers.authorization;
-  if (h?.startsWith("Bearer ")) return await userForToken(app, h.slice(7)) === OWNER;
+  if (h?.startsWith("Bearer ")) return await userForToken(app, h.slice(7), req.socket) === OWNER;
   return !app.config.token && trustedLocal(req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled });
 }
 

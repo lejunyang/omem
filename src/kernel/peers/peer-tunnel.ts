@@ -31,6 +31,11 @@ export function peerRoute(app: App, id: string, path: string, hops: number): { u
   if (hops > 4) throw new Error("设备转发层数过多");
   const p = findPeer(app, id);
   if (!p) throw new Error(`没有名为 ${id} 的设备（omem peer list 查看）`);
+  const pin = p.pin;
+  if (pin) return {
+    url: "http://peer", token: p.token, path, hops,
+    connect: async () => (await (await import("./secure/connect.ts")).connectDevice(app, { ...p, pin }, { hops })).socket,
+  };
   if (p.via) return peerRoute(app, p.via, `/api/peers/${encodeURIComponent(p.id)}${path}`, hops + 1);
   if (backOnly(p)) return { url: `http://${p.id}.back`, token: p.back!.token, path, hops, connect: async () => (await import("./peer-back.ts")).openBack(app, p.id) };
   return { url: p.url, token: p.token, path, hops };

@@ -99,10 +99,23 @@ export async function connect(api: Api, status: Status) {
     {
       label: "$(key) 粘贴配对码或链接",
       description: conn.mode === "direct" ? "当前" : undefined,
-      detail: "那台机器上 omem link 或 omem peer invite 的输出，地址和令牌一起填好",
+      detail: "粘贴 omem link 或 omem peer invite 的输出。加密配对需要本机 omem 服务。",
       go: async () => {
         const text = await vscode.window.showInputBox({ title: "粘贴配对码或链接", prompt: "omem link 的链接，或 omem peer invite 的配对码", ignoreFocusOut: true, password: true });
         if (!text?.trim()) return;
+        const code = text.trim().replace(/^omem peer add\s+/, "");
+        if (code.startsWith("omem2.")) {
+          const local = `http://127.0.0.1:${cfg().get<number>("port") || 4317}`;
+          const token = await conn.token(local);
+          const reply = await fetch(local + "/api/peer/add", {
+            method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
+            body: JSON.stringify({ code }), signal: AbortSignal.timeout(45_000),
+          }).catch(() => { throw new Error("加密配对需要本机 omem 服务，请先运行 omem service start"); });
+          const data = await reply.json() as { id?: string; error?: string };
+          if (!reply.ok || !data.id) throw new Error(data.error || "本机 omem 无法添加设备，请检查服务版本和访问权限");
+          await set({ connection: "peer", peer: data.id });
+          return true;
+        }
         const got = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "omem：试连接…" }, () => fromPasted(text));
         await conn.setToken(got.token, got.url);
         await set({ connection: "direct", url: got.url });
@@ -127,7 +140,7 @@ export async function connect(api: Api, status: Status) {
     {
       label: "$(references) 本机配对的设备",
       description: conn.mode === "peer" ? `当前：${conn.peer}` : undefined,
-      detail: "omem peer list 里的设备，经中转的也行；本机 omem 服务不用开，也不用另填地址和令牌",
+      detail: "选择 omem peer list 里的设备。加密配对由本机 omem 服务连接，支持中转。",
       go: async () => {
         // The pairings are files in omem's data directory; only without one here ask the service.
         let peers: { id: string; url: string; via?: string | null }[] | null = pairedPeers();
