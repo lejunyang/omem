@@ -19,8 +19,8 @@ import { accountCatalog } from "../backends/catalog.ts";
 import { backendLoginReady, credentialReady, credentialWaits } from "./credential-wait.ts";
 import { browserLoginView, cancelBrowserRequest, forgetBrowserLogin } from "./browser/grants.ts";
 
-export { registerCredential } from "./credential-registry.ts";
-import { commandDeclarations, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, rememberedCredentialCommands, requireCredential, type CredentialMethod } from "./credential-registry.ts";
+export { registerCredential, timed } from "./credential-registry.ts";
+import { timed, commandDeclarations, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, rememberedCredentialCommands, requireCredential, type CredentialMethod } from "./credential-registry.ts";
 const THREE_DAYS = 3 * 86400_000;
 /** A member's login nobody has used (or logged in to) for this long gets no reminders from the background checks. */
 const IDLE_REMINDERS = 14 * 86400_000;
@@ -219,13 +219,6 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   queues.set(key, job);
   void job.finally(() => { if (queues.get(key) === job) queues.delete(key); }).catch(() => {});
   return job;
-}
-export async function timed<T>(m: CredentialMethod, ms: number, work: (signal: AbortSignal) => Promise<T>) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(new DOMException("凭据操作超时", "TimeoutError")), ms);
-  const signal = AbortSignal.any([m.signal, ctrl.signal]);
-  try { return await untilAbort(signal, () => work(signal)); }
-  finally { clearTimeout(timer); ctrl.abort(); }
 }
 /** Whether omem can start this person's login (a member's in their account sandbox, the owner's through the plugin's ownerLogin). */
 export const canStartLogin = async (app: App, id: string, m: CredentialMethod) => id === OWNER ? !!m.ownerLogin : await member(app, id) && sandboxSupport().ok;

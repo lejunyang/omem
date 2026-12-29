@@ -6,7 +6,7 @@ import type { LoanCapability } from "../../modules/plugins/loans/schema.ts";
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, untilAbort } from "../../../core/util.ts";
 import { canonical, normalizeSandbox, under } from "../sandbox/own-sandbox.ts";
 import { validDownloadEnv } from "../sandbox/package-env.ts";
 import { setBackendStateCheck } from "../sandbox/sandbox.ts";
@@ -23,6 +23,22 @@ export type CredentialMethod = Omit<CredentialDef, "provides"> & {
   userSettings(userId: string): Record<string, string | number | boolean | string[]> | Promise<Record<string, string | number | boolean | string[]>>;
   signal: AbortSignal;
 };
+/** Stop timed work when the plugin unloads. A host-side preparation step
+ * can restart the timer for the actual callback with the same abort signal. */
+export async function timed<T>(m: CredentialMethod, ms: number, work: (signal: AbortSignal, next: (limit: number) => void) => Promise<T>) {
+  const ctrl = new AbortController();
+  const expire = () => ctrl.abort(new DOMException("凭据操作超时", "TimeoutError"));
+  let timer = setTimeout(expire, ms);
+  const signal = AbortSignal.any([m.signal, ctrl.signal]);
+  const next = (limit: number) => {
+    signal.throwIfAborted();
+    clearTimeout(timer);
+    timer = setTimeout(expire, limit);
+  };
+  try { return await untilAbort(signal, () => work(signal, next)); }
+  finally { clearTimeout(timer); ctrl.abort(); }
+}
+
 const match = z.object({ subcommand: z.array(z.string().min(1)).min(1).optional(),
   args: z.array(z.string()).optional(), options: z.record(z.string(), z.union([z.string(), z.boolean()])).optional() }).strict();
 /** `credential`: the missing login is another credential of the same plugin (checked when a failure names it). */

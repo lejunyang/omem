@@ -17,12 +17,30 @@ async function precheckSubject(app: App, user: string, kind: string) {
   const email = (await findUser(app, user))?.email ?? undefined;
   return { ...(account ? { account } : {}), ...(email ? { email } : {}) };
 }
+/** Reading the two sets of settings can queue behind another database turn. Give
+ * the plugin its own three seconds, without retrying it or reusing a past verdict. */
+function checkCommand<T>(app: App, member: string, method: CredentialMethod, hook: (ctx: CredentialContext) => T | Promise<T>) {
+  return timed(method, 20_000, async (signal, next) => {
+    const ctx = await credentialContext(app, member, method, signal, "check");
+    next(3000);
+    return await hook(ctx);
+  });
+}
+
 export async function judgeCredential(app: App, method: CredentialMethod, judge: NonNullable<CredentialCommand["judge"]>, call: CommandJudgeCall): Promise<CommandVerdict | null> {
+  let stage = "读取设置";
+  const failed = (why: string): CommandVerdict =>
+    ({ action: "approve", title: "命令需要人工核对", reason: "插件判定失败（" + why + "）" });
   try {
-    return await timed(method, 3000, async signal =>
-      verdictSchema.parse(await judge(call, await credentialContext(app, call.member, method, signal, "check"))));
-  } catch {
-    return { action: "approve", title: "命令需要人工核对", reason: "插件判定失败（异常、超时或返回值无效）" };
+    const result = await checkCommand(app, call.member, method, ctx => {
+      stage = "回调";
+      return judge(call, ctx);
+    });
+    const verdict = verdictSchema.safeParse(result);
+    return verdict.success ? verdict.data : failed("返回值无效");
+  } catch (error) {
+    if (method.signal.aborted) return failed("插件已停止");
+    return failed(stage + (error instanceof DOMException && error.name === "TimeoutError" ? "超时" : "异常"));
   }
 }
 
@@ -49,7 +67,7 @@ export async function commandLogin(app: App, holder: string, method: CredentialM
 
 export async function describeCredential(app: App, method: CredentialMethod, describe: NonNullable<CredentialCommand["describe"]>, call: CommandJudgeCall, strict = false) {
   try {
-    return await timed(method, 3000, async signal => await describe(call, await credentialContext(app, OWNER, method, signal, "check")));
+    return await checkCommand(app, OWNER, method, ctx => describe(call, ctx));
   } catch (error) {
     if (strict) throw error;
     return null;
@@ -59,7 +77,7 @@ export async function describeCredential(app: App, method: CredentialMethod, des
 /** A plugin's call-time read-only decision (`readOnlyCall`), in the owner's context; anything but true is no. */
 export async function readOnlyCredentialCall(app: App, method: CredentialMethod, decide: NonNullable<CredentialCommand["readOnlyCall"]>, call: CommandJudgeCall) {
   try {
-    return await timed(method, 3000, async signal => (await decide(call, await credentialContext(app, OWNER, method, signal, "check"))) === true);
+    return (await checkCommand(app, OWNER, method, ctx => decide(call, ctx))) === true;
   } catch {
     return false;
   }

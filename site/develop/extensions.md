@@ -752,13 +752,15 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 
 ### 判断一条命令：只读、要不要审批、为什么失败
 
+调用 `describe`、`readOnlyCall` 和 `judge` 前，omem 最多等 20 秒读取设置。每个回调从拿到设置后开始计时。设置读取失败、判定超时或结果无效时，`judge` 交给人审批。
+
 | 字段 | 时限 | 说明 |
 | --- | --- | --- |
 | `readOnly` | — | 固定的只读命令，按 `subcommand`、`args` 或 `options` 匹配 |
 | `readOnlyCall(call, ctx)` | 3 秒 | 旧版只读检查。未命中 `readOnly` 且没有有效描述时可用。拿不准返回 `false` |
 | `describe(call, ctx)` | 3 秒 | 说明这条命令是什么操作：`{ op, effect, dynamic?, resource?, requires?, group?, lendable?, label?, why? }`，`effect` 是 `read`、`write` 或 `unknown` |
 | `strictDescribe` | — | `describe` 出错时拦下，而不是当普通命令 |
-| `judge(call, ctx)` | — | 决定 `allow`、`approve`、`deny` 或 `log`，可带标题、理由和由谁审批 |
+| `judge(call, ctx)` | 3 秒 | 决定 `allow`、`approve`、`deny` 或 `log`，可带标题、理由和由谁审批 |
 | `inputs(argv)` | — | 命令行里点名的输入文件，最多 4 个、每个 256 KB。omem 读出内容放进 `call.inputs`，审批和内容绑定 |
 | `resource` | — | 从参数取出资源名，例如 `{ match: { subcommand: ["show"] }, key: "project:{option.project}" }` |
 | `outcome(call, ctx)` | 3 秒 | 命令结束后说明结果：`ok`、`unauthenticated`、`expired`、`denied`、`failed`。`ok` 也可以表示非零退出但查询成功，终端仍收到真实退出码。`denied` 可带 `applyUrl` 和 `resource` |

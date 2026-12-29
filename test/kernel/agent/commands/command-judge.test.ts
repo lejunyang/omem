@@ -162,3 +162,42 @@ it("开了本人登录兜底时，替同事跑的只读调用不发卡片、留�
     expect(await audits()).toHaveLength(2);
   } finally { drop(); app.db.close(); }
 }, 20000);
+
+it("并发判定各自等设置就绪，插件仍限三秒，超时和无效结果仍需人工核对", async () => {
+  const { credentialMethod } = await import("../../../../src/kernel/agent/credentials/credential-registry.ts");
+  const { judgeCredential, describeCredential, readOnlyCredentialCall } = await import("../../../../src/kernel/agent/credentials/credential-hooks.ts");
+  const app = await testApp();
+  const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+  let wait = 3600;
+  const drop = await registerCredential("demo", { id: "slow", name: "示例", login: async () => ({ user: "sample" }),
+    provides: { commands: [{ name: "reports" }] } }, async () => { await delay(wait); return { enabled: true }; }, undefined, () => ({}));
+  const method = credentialMethod("demo:slow")!;
+  const call = { command: "reports", argv: ["query"], member: "owner", cwd: app.home, runId: null };
+  const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>(async (_, ctx) => {
+    await delay(2000);
+    return ctx.settings.enabled ? null : { action: "deny" };
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const calls = Array.from({ length: 6 }, () => judgeCredential(app, method, judge, call));
+    const describe = describeCredential(app, method, () => ({ op: "reports.query", effect: "read" }), call);
+    const read = readOnlyCredentialCall(app, method, () => true, call);
+    await vi.advanceTimersByTimeAsync(5601);
+    expect(await Promise.all(calls)).toEqual(Array(6).fill(null));
+    expect(judge).toHaveBeenCalledTimes(6);
+    expect(await describe).toMatchObject({ effect: "read" });
+    expect(await read).toBe(true);
+    wait = 0;
+    const slow = judgeCredential(app, method, async () => { await delay(3100); return null; }, call);
+    await vi.advanceTimersByTimeAsync(3001);
+    expect(await slow).toMatchObject({ action: "approve", reason: expect.stringContaining("回调超时") });
+    const invalid = judgeCredential(app, method, () => ({ action: "bad" } as never), call);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await invalid).toMatchObject({ action: "approve", reason: expect.stringContaining("返回值无效") });
+    wait = 21_000;
+    const stalled = judgeCredential(app, method, judge, call);
+    await vi.advanceTimersByTimeAsync(22_000);
+    expect(await stalled).toMatchObject({ action: "approve", reason: expect.stringContaining("读取设置超时") });
+    expect(judge).toHaveBeenCalledTimes(6);
+  } finally { vi.useRealTimers(); drop(); app.db.close(); }
+});
