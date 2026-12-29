@@ -17,6 +17,8 @@ import { testApp } from "../../helpers.ts";
 import { recoverSessionCleanup } from "../../../src/kernel/agent/session/session-cleanup.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
+import { saveProbe } from "../../../src/loops/rules/probes/probes.ts";
+import { hostAccount } from "../../../src/kernel/identity/space-jobs.ts";
 
 const lark: (() => void)[] = [];
 afterEach(() => { for (const stop of lark.splice(0)) stop(); });
@@ -48,6 +50,35 @@ async function setup(merge?: boolean, mergeReply?: "combined" | "separate") {
   const agentRuns = () => all<{ id: string; status: string; lane: string | null; input: string }>(app.db, "select id, status, lane, input from runs where kind = 'agent' order by created_at, rowid");
   return { app, rule, agentRuns };
 }
+
+it.each(["combined", "separate"] as const)("keeps each probe with its own queued message (%s)", async mode => {
+  const { app, rule, agentRuns } = await setup(true, mode);
+  try {
+    const { userId } = await hostAccount(app);
+    await saveProbe(app, { name: "检查编号", description: "按编号查状态", runtime: "node",
+      match: "编号(?<id>[0-9]+)", code: 'console.log("核对结果-" + JSON.parse(process.env.OMEM_CAPTURES).id)' }, userId);
+    await saveRule(app, { ...rule, temporary: undefined, actions: [{ type: "probe", name: "检查编号" }, ...rule.actions] });
+    await dispatchRuleEvent(app, alert("om_busy", "先处理上一批"));
+    const [first] = await agentRuns();
+    await run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    for (const [id, text] of [["om_a", "编号11"], ["om_b", "编号22"], ["om_c", "普通消息"]])
+      await dispatchRuleEvent(app, alert(id, text));
+    const runs = await agentRuns();
+    expect(runs).toHaveLength(2);
+    const input = JSON.parse(runs[1].input);
+    expect(input.task).toContain("核对结果-11");
+    expect(input.task).not.toContain("核对结果-22");
+    const note = mode === "combined" ? await takeSteering(app, first.id)
+      : triggerNote(input.triggers.slice(1), 0, true, "排队期间", true);
+    expect(note).toMatch(/om_b[\s\S]*核对结果-22[\s\S]*om_c/);
+    expect(note?.split("核对结果-22")).toHaveLength(2);
+    if (mode === "combined") expect(note).toMatch(/om_a[\s\S]*核对结果-11[\s\S]*om_b/);
+    else expect(note).not.toContain("核对结果-11");
+  } finally {
+    setLarkClient(null);
+    app.db.close();
+  }
+});
 
 it.each([false, true])("keeps the summary of older queued triggers without material (separate=%s)", separate => {
   const note = triggerNote([{ messageId: "om_old", topicId: "omt_old", at: "2026-11-29T12:00:00Z", summary: "旧排队记录的材料" }], 0, true, "排队期间", separate);

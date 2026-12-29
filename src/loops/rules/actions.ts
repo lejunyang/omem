@@ -61,7 +61,7 @@ const outputsOf = (extra: Extra, limit?: number) => (extra.outputs?.length ? ste
  */
 export const ruleLane = (ruleId: string, chatId?: string | null) => `rule:${ruleId}:${chatId ?? "-"}`;
 /** One trigger a run handles: the first is its own task, the rest joined while it was in progress. */
-export type RuleTrigger = { messageId: string | null; topicId: string | null; at: string; senderId?: string; event?: "member-added"; member?: RuleEvent["member"]; summary: string; /** Agent material; older queued runs have only the summary. */ material?: string; /** What it reports, in words to look things up by (kernel/agent/session/about.ts). */ problem?: string; publicSummary?: string; front?: { messageId: string; targetRunId: string; sender: string; instruction: string } };
+export type RuleTrigger = { messageId: string | null; topicId: string | null; at: string; senderId?: string; event?: "member-added"; member?: RuleEvent["member"]; summary: string; /** Agent material; older queued runs have only the summary. */ material?: string; /** Earlier steps for this event, also when only its trigger is forwarded. */ stepOutputs?: string; /** What it reports, in words to look things up by (kernel/agent/session/about.ts). */ problem?: string; publicSummary?: string; front?: { messageId: string; targetRunId: string; sender: string; instruction: string } };
 const MAX_TRIGGERS = 60;
 /** A message, with what its topic began with and, when it only calls for a look, what was said last, as far as this person may read the chat; else the event itself. The hour having come round reports nothing: what the rule is for says it (about.ts). */
 const reported = async (app: App, e: RuleEvent, userId: string) => e.message ? problemWords({ text: [e.message.cardTitle, e.message.text].filter(Boolean).join("\n"), before: await saidBefore(app, e.message.id, userId) })
@@ -76,8 +76,9 @@ export const triggerOf = async (app: App, e: RuleEvent, userId: string): Promise
  * Where this trigger goes: into the lane's waiting run (joined), or a new run in the lane — after the
  * running one (`resumeFromRun`) or at once.
  */
-export async function joinLane(app: App, rule: Rule, a: AgentAction, e: RuleEvent, lane: string, userId: string, spaceId: string): Promise<{ joined: ActionResult } | { lane?: string; triggers: RuleTrigger[]; resumeFromRun?: string }> {
+export async function joinLane(app: App, rule: Rule, a: AgentAction, e: RuleEvent, lane: string, userId: string, spaceId: string, stepOutputs?: string): Promise<{ joined: ActionResult } | { lane?: string; triggers: RuleTrigger[]; resumeFromRun?: string }> {
   const trigger = await triggerOf(app, e, userId);
+  if (stepOutputs) trigger.stepOutputs = stepOutputs;
   // Each trigger on its own, as before: no lane, so they also run side by side.
   if (a.merge === false) return { triggers: [trigger] };
   // Each handover has its own transcript, session choice and reply policy.
@@ -531,7 +532,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
   // A deep run is its own turn in the rule's lane. The first look already took this trigger.
   const handover = await guestHandover(app, rule, a, e, userId);
   const lane = handover?.conversationId ?? ruleLane(rule.id, e.chat?.id);
-  const slot = pre ? { lane, triggers: [await triggerOf(app, e, userId)] } : await joinLane(app, rule, a, e, lane, userId, space);
+  const slot = pre ? { lane, triggers: [await triggerOf(app, e, userId)] } : await joinLane(app, rule, a, e, lane, userId, space, opts.outputs);
   if ("joined" in slot) return slot.joined;
   if (!pre && !await takeLadder(app, userId, "deep")) return deepLimit;
   // Only a Feishu chat can hold a draft for confirmation; a web conversation is read by the owner alone,
@@ -677,7 +678,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
   const space = a.space ?? spec.space ?? rule.spaceId ?? await chatSpace(app, "lark", chatId, userId);
   // A followed topic keeps its own lane (context.ts); a new trigger joins the rule's run in this chat.
   const handover = follow ? undefined : await guestHandover(app, rule, a, e, userId);
-  const slot = follow ? null : await joinLane(app, rule, a, e, handover?.conversationId ?? ruleLane(rule.id, chatId), userId, space);
+  const slot = follow ? null : await joinLane(app, rule, a, e, handover?.conversationId ?? ruleLane(rule.id, chatId), userId, space, outputs);
   if (slot && "joined" in slot) return slot.joined;
   if (!follow && !await takeLadder(app, userId, "deep")) return deepLimit;
   const task = [
