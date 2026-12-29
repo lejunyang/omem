@@ -17,7 +17,7 @@ import { larkOpenIdOf } from "../identity/open-id.ts";
 import { resolveCitationsSync } from "../../../../kernel/channels/common.ts";
 import { channelOf } from "../../../../kernel/channels/registry.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
-import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardButton, type CardField, type CardSpec, type Target } from "../messages/lark-send.ts";
+import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, mentionInCard, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardButton, type CardField, type CardSpec, type Target } from "../messages/lark-send.ts";
 import { botOfChannel } from "../bot-context.ts";
 import { getTask } from "../../../../loops/coding/tasks/code-tasks.ts";
 import type { ChatAddress } from "../../../../kernel/channels/contract.ts";
@@ -200,7 +200,9 @@ export async function askCard(app: App, ask: Ask, opts: AskRenderOptions & { gro
       const picks = ask.ui.fields.filter((f): f is Extract<UiField, { type: "pick" }> => f.type === "pick");
       for (const p of picks) blocks.push({ markdown: `**${cardText(p.label)}**\n${cardText(truncate(fieldsText([p]).split("\n").slice(1).join("\n"), 2000))}` });
       if (ask.allowText) fields.push({ type: "input", name: "text", label: "补充说明（可不填）", multiline: true });
-      blocks.push({ form: { name: "ask", fields, submit: ask.ui.submitLabel || "提交" } });
+      const approval = ask.kind === "approval";
+      blocks.push({ form: { name: "ask", fields, submit: ask.ui.submitLabel || (approval ? "批准" : "提交"),
+        ...(approval && { submitName: "approve", also: [{ text: "拒绝", name: "reject" }] }) } });
       if (web || side.length) blocks.push({ buttons: [...(web ? [{ text: "在网页上填写", url: link }] : []), ...side] });
       const card = buildCard({ ...header(ask, opts.title), blocks });
       if (JSON.stringify(card).length <= CARD_FORM_MAX) return card;
@@ -265,7 +267,7 @@ async function answeredCard(app: App, ask: Ask): Promise<Record<string, unknown>
     return buildCard({ ...grey, ...titled(`${TITLE[ask.kind]} · ${state}`, { text: state, tone: "neutral" }), blocks: [...question, ...decidedBlocks(d)] });
   }
   if (approval) {
-    const d = { ...when, verdict: ask.approved ? "批准" : "拒绝", words: ask.answer, result: ask.approved ? ask.result : null };
+    const d = { ...when, verdict: ask.approved ? "批准" : "拒绝", words: ask.ui?.fields?.length && ask.result ? null : ask.answer, result: ask.approved ? ask.result : null };
     const title = ask.approved ? (d.result ? (resultSummary(d.result).ok ? "已批准并执行" : "已批准，执行失败") : "已批准") : "已拒绝";
     return buildCard({ ...titled(title, { text: ask.approved ? "已批准" : "已拒绝", tone: ask.approved ? "success" : "danger" }), ...(head ? {} : { color: decidedColor(d, !!ask.approved) }), blocks: [...question, ...decidedBlocks(d)] });
   }
@@ -437,13 +439,14 @@ export async function handleAskJoin(app: App, interactionId: string, askId: stri
   return { content, card: bindCard(await askCard(app, await getAsk(app, askId), { groupAccess: access, images }), interactionId) };
 }
 
-async function postAsk(app: App, ask: Ask, to: NonNullable<Awaited<ReturnType<typeof targetFor>>>, ephemeralTo?: string, title?: string) {
+export async function postAsk(app: App, ask: Ask, to: NonNullable<Awaited<ReturnType<typeof targetFor>>> & { recipients?: string[] }, ephemeralTo?: string, title?: string) {
   // 群里的下一步不限定谁点：点的时候再核对是不是 omem 成员。
-  const who = ask.steps ? undefined : ephemeralTo ?? await answererId(app, ask, to.bot);
-  const id = await recordInteraction(app, { messageId: null, chatId: to.chatId, conversationId: ask.conversationId, runId: ask.runId, purpose: "ask", allowed: who ? [who] : [], payload: { askId: ask.id, ...(ephemeralTo ? { ephemeral: true } : {}) }, bot: to.bot });
+  const who = ask.steps || to.recipients ? undefined : ephemeralTo ?? await answererId(app, ask, to.bot);
+  const id = await recordInteraction(app, { messageId: null, chatId: to.chatId, conversationId: ask.conversationId, runId: ask.runId, purpose: "ask", allowed: to.recipients ?? (who ? [who] : []), payload: { askId: ask.id, ...(ephemeralTo ? { ephemeral: true } : {}) }, bot: to.bot });
   const images = ask.ui?.view?.length ? await cardImages(ask.ui.view, to.bot, app) : undefined;
   try {
-    const card = await pendingCard(app, ask, id, { mention: ephemeralTo || title ? null : await groupMention(app, to.chatId, who), title, images });
+    let card = await pendingCard(app, ask, id, { mention: ephemeralTo || title || to.recipients ? null : await groupMention(app, to.chatId, who), title, images });
+    if (to.recipients && to.chatId) card = mentionInCard(card, to.recipients);
     if (ask.handler === "mention-decide") await (await import("../hooks/rules-cards.ts")).appendMentionContinue(app, ask.runId, card);
     if (ask.runId && await larkOutputRecalled(app, ask.runId))
       throw new HttpError(409, "原任务已随飞书消息撤回");
@@ -663,7 +666,7 @@ export async function handleAskAction(app: App, interactionId: string, askId: st
   const opt = /^opt_(\d+)$/.exec(action.name ?? "")?.[1] ?? /^ask:(\d+)$/.exec(fromValue)?.[1];
   let input: Parameters<typeof answerAsk>[2];
   const form = typeof action.formValue === "object" && action.formValue ? (action.formValue as Record<string, unknown>) : null;
-  if (ask.ui?.fields?.length && form && Object.keys(form).some((k) => /^[fcn]_/.test(k))) {
+  if (ask.kind !== "approval" && ask.ui?.fields?.length && form && Object.keys(form).some((k) => /^[fcn]_/.test(k))) {
     // A form filled in on the card: checked here first, so a mistake keeps the card open with the reason.
     const value = valueFromCard(ask.ui.fields, form);
     try {
@@ -677,7 +680,9 @@ export async function handleAskAction(app: App, interactionId: string, askId: st
     const named = action.name === "approve" || action.name === "reject" ? action.name : undefined;
     const value = fromValue === "approve" || fromValue === "reject" ? fromValue : undefined;
     if ((named && value && named !== value) || (!named && !value)) return { toast: "请点批准或拒绝" };
-    input = { approved: (named ?? value) === "approve", text, by };
+    const approved = (named ?? value) === "approve";
+    input = { approved, text, by };
+    if (approved && ask.ui?.fields?.length) input.value = valueFromCard(ask.ui.fields, form ?? {});
   } else if (opt !== undefined) input = { choice: Number(opt), text, by };
   else if (text) input = { text, by };
   else return { toast: "请选一个选项或写下回答" };

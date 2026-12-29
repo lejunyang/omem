@@ -21,6 +21,7 @@ declare module "../../../kernel/identity/capabilities.ts" {
     "lark.pin": true;
     "lark.backfill": true;
     "lark.knowledge.suggest": true;
+    "lark.guests.approve": true;
     "lark.send": true;
     "lark.card": true;
     "lark.urgent": true;
@@ -35,6 +36,7 @@ export const larkModule: ModuleManifest = {
   id: "lark",
   label: "飞书",
   capabilities: {
+    "lark.guests.approve": ["global", "审批访客使用申请", "为访客设置在当前群或私聊使用机器人的时长和次数。原有提问规则继续生效。", { explicitOnly: true }],
     "lark.backfill": ["global", "补采自己的历史消息", "用自己的飞书连接补采已开启的会话，按个人采集设置保存。", { explicitOnly: true }],
     "lark.knowledge.suggest": ["global", "提议知识库归属", "按任务分配的知识库和能看的空间提出建议，等待确认后再应用。", { explicitOnly: true }],
     "lark.send": ["global", "在群里主动发消息", "让机器人在当前群发消息或回复。个人关注和规则的草稿仍需确认。", { explicitOnly: true }],
@@ -63,7 +65,7 @@ export const larkModule: ModuleManifest = {
     schedules: ["lark-curate", "lark-docs-watch", "lark-readers", "lark-poll", "lark-kb-discover", "lark-kb-read"],
   },
   roles: ["curator", "kb-scout"].map(name => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "intake", upkeep: true })),
-  askHandlers: ["lark-capture-policies", "lark-kb-assignment"],
+  askHandlers: ["lark-capture-policies", "lark-kb-assignment", "lark-guest-access"],
   consumers,
   config: larkModuleConfig,
   channelSetup: async (app, out) => (await import("./module/setup.ts")).prepareLarkSetup(app, out),

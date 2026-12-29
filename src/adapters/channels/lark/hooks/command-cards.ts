@@ -1,8 +1,6 @@
-import { seqFlatMap } from "../../../../core/seq.ts";
+import { cardIds, groupApprovers } from "../identity/approval-recipients.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
-import { nameForOthers, OWNER } from "../../../../core/users.ts";
-import { larkOpenIdOf } from "../identity/open-id.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import { cancelAsk, markAskSent } from "../../../../kernel/asks/asks.ts";
 import { settled } from "../../../../kernel/agent/command-gate/requests.ts";
@@ -14,7 +12,7 @@ import { commandCard } from "../cards/renderers/command-cards.ts";
 import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../identity/lark-ai-login.ts";
 import { credentialChatOf, remindHolderInGroup } from "../identity/lark-credential-confirm.ts";
 import { applyCardMentions, resolveMention } from "../identity/lark-people.ts";
-import { buildCard, closeInteraction, larkClientFor, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
+import { buildCard, closeInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 import { larkConfig } from "../module/config.ts";
 
 /**
@@ -27,13 +25,6 @@ import { larkConfig } from "../module/config.ts";
 // takes an approver named lark:<owner> for the owner and offers him the wider grants.
 registerApprovalOwner((app) => larkOwnerOpenId(app, "main"));
 
-async function cardIds(app: App, userId: string, bot: string | null) {
-  const openId = userId === OWNER ? larkOwnerOpenId(app, "main") : await larkOpenIdOf(app, userId);
-  if (!openId) return;
-  const larkUser = (await one<{ id: string }>(app.db, "select user_id id from lark_people where bot_open_id = ? and user_id is not null limit 1", openId))?.id;
-  return { lark: !bot || bot === "main" ? openId : larkUser, larkIds: [openId, ...(larkUser ? [larkUser] : [])] };
-}
-
 extend("lark", "commandApprovals", {
   async approverIds(app, userId, name, bot) {
     const ids = await cardIds(app, userId, bot);
@@ -41,26 +32,7 @@ extend("lark", "commandApprovals", {
     if (!ids.lark) throw new HttpError(400, `机器人 ${bot} 认不出 ${name}：这张审批卡片改用主机器人发`);
     return { lark: ids.lark, larkIds: ids.larkIds };
   },
-  async guestApprovers(app, chatId, bot, users) {
-    const people = await seqFlatMap(users, async userId => {
-      const ids = await cardIds(app, userId, bot);
-      return ids?.lark ? [{ userId, name: await nameForOthers(app, userId), lark: ids.lark, larkIds: ids.larkIds }] : [];
-    });
-    if (!people.length) return [];
-    // 主机器人的 open_id 只在自己的应用里有效，其他机器人按租户内的 user_id 查群成员。
-    const client = larkClientFor(bot ?? "main");
-    const type = !bot || bot === "main" ? "open_id" : "user_id";
-    const members = new Set<string>();
-    let token: string | undefined;
-    do {
-      const page = await client.im.chatMembers.get({ path: { chat_id: chatId },
-        params: { member_id_type: type, page_size: 100, page_token: token } });
-      if (page.code || page.data.trigger_security_conf_limit) throw new HttpError(400, "无法确认审批人所在的群");
-      for (const m of page.data.items) members.add(m.member_id);
-      token = page.data.has_more ? page.data.page_token : undefined;
-    } while (token);
-    return people.filter(p => members.has(p.lark));
-  },
+  guestApprovers: groupApprovers,
   async send(app, askId, c, runId) {
     if (!larkConfig(app).enabled || !c.lark) return;
     const sent = await sendLark({ userId: c.lark.id, userIdType: c.lark.idType, bot: "main" }, { card: buildCard(await commandCard(app, c, runId) as never) });

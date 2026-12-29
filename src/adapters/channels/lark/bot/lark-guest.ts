@@ -19,6 +19,7 @@ import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, getRun, waitForRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { replyOf, type AgentEvent } from "../../../../kernel/agent/types.ts";
 import { decidedBlocks, type CardBlock } from "../messages/lark-send.ts";
+import { kv, spoken, type Inbound } from "./messages.ts";
 import { botChannel } from "./lark-bots.ts";
 
 /**
@@ -358,4 +359,24 @@ export async function decideGuest(app: App, a: GuestApproval, approve: boolean, 
   const fn = approvers.get(a.bot);
   if (!fn) throw new Error("处理这条消息的机器人现在没有运行");
   await fn(a.inbound, by);
+}
+
+/**
+ * A card only the owner sees (an ephemeral card in the group when the owner is in it, otherwise in
+ * the owner's private chat): let this person use the assistant for this message, or not.
+ */
+export async function askOwnerAboutGuest(app: App, ref: string, chatName: string, m: Inbound, runId: string, reason: string) {
+  const { buildCard, recordInteraction, sendEphemeral, sendLark, larkOwnerOpenId } = await import("../messages/lark-send.ts");
+  const owner = larkOwnerOpenId(app, ref);
+  const extra = ref !== "main";
+  if (!owner) return;
+  const a: GuestApproval = { bot: ref, runId, chatId: m.chatId, chatName, senderName: m.senderName, text: spoken(m) || "只 @ 了机器人", reason, inbound: m };
+  const card = buildCard(guestApprovalCard(a));
+  let messageId: string | undefined;
+  if (await ownerInChat(app, m.chatId)) messageId = (await sendEphemeral(m.chatId, owner, card, extra ? ref : null).catch(() => null))?.messageId;
+  if (!messageId) {
+    const dm = await kv(app, extra ? `lark_owner_chat:${ref}` : "lark_owner_chat");
+    messageId = (await sendLark(dm ? { chatId: dm } : { userId: owner }, { card })).messageId;
+  }
+  await recordInteraction(app, { messageId, chatId: m.chatId, conversationId: null, runId, purpose: "guest-approval", allowed: [owner], payload: a, ...(extra ? { bot: ref } : {}) });
 }

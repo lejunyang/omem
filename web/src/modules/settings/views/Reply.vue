@@ -143,7 +143,7 @@ async function saveGuestSpaces(spaces: string[]) {
   }
 }
 function saveGuests(patch: Record<string, unknown>, note = "已保存访客设置") {
-  const cur = config.value.lark.guests ?? { enabled: false, p2p: false, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false };
+  const cur = config.value.lark.guests ?? { enabled: false, p2p: false, requireApproval: false, approvalMinutes: 30, approvalUses: 5, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false };
   return saveConfig({ lark: { ...config.value.lark, guests: { ...cur, ...patch } } }, note);
 }
 // What someone else's message does to a turn another person started (src/kernel/agent/session/turn-others.ts); each member may choose their own on 我的账号.
@@ -353,6 +353,17 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       <SetRow label="也回答他们的私聊" hint="私聊只读下面“开放给访客的空间”" :off="guestsOff">
         <UiCheckbox :model-value="!!config.lark.guests?.p2p" switch :disabled="guestsOff" aria-label="也回答未登记的人与机器人的私聊" @change="(v) => saveGuests({ p2p: v })" />
       </SetRow>
+      <SetRow label="访客使用前需审批" hint="群里有审批人就发群卡，否则优先私聊主人。到时或用完次数后要重新申请。" :off="guestsOff">
+        <UiCheckbox :model-value="!!config.lark.guests.requireApproval" switch :disabled="guestsOff" aria-label="访客使用前需审批" @change="(v) => saveGuests({ requireApproval: v })" />
+      </SetRow>
+      <template v-if="config.lark.guests.requireApproval">
+        <SetRow label="默认使用时间（分钟）" hint="从批准时开始计时，审批人可在卡片上修改" :off="guestsOff">
+          <input class="input set-num" type="number" inputmode="numeric" min="1" :disabled="guestsOff" aria-label="默认使用时间（分钟）" :value="config.lark.guests.approvalMinutes" @change="saveGuests({ approvalMinutes: intIn($event, 1, Number.MAX_SAFE_INTEGER, 30) })" />
+        </SetRow>
+        <SetRow label="默认使用次数" hint="包括发起申请的这一次提问" :off="guestsOff">
+          <input class="input set-num" type="number" inputmode="numeric" min="1" :disabled="guestsOff" aria-label="默认使用次数" :value="config.lark.guests.approvalUses" @change="saveGuests({ approvalUses: intIn($event, 1, Number.MAX_SAFE_INTEGER, 5) })" />
+        </SetRow>
+      </template>
       <SetRow label="你也在群里时" block :off="guestsOff">
         <UiSelect
           :model-value="config.lark.guests?.ownerPresent ?? 'guest'"

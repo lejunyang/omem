@@ -3116,6 +3116,15 @@ async function deviceSettings(p: Page, relay = false) {
   });
 }
 
+async function memberSettings(p: Page) {
+  // The page head names the data directory: the demo's temporary one is a path on this machine.
+  await p.route("**/api/settings", async (route) => {
+    const data = await (await route.fetch()).json();
+    data.home = "~/.omem";
+    await route.fulfill({ json: data });
+  });
+}
+
 const shots: { name: string; path: string; width?: number; dark?: boolean; space?: string; init?: Record<string, string>; before?: (page: Page) => Promise<void>; prepare?: (page: Page) => Promise<void> }[] = [
   { name: "item-flow", path: `/items/${flowItem.id}`, width: 1440, prepare: async (p) => { await p.getByRole("region", { name: "事项流程", exact: true }).scrollIntoViewIfNeeded(); } },
   // 流程里的插件: the checks of `local-check` on the flows page, and the item the check stopped (its card on top).
@@ -3634,14 +3643,14 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   // An item that came from the platform, closed on this side: the write-back waits for a yes.
   // What a member may do (components/MemberCaps.vue): 小林's capabilities, one space opened.
-  { name: "members-capabilities", path: "/settings?tab=members", before: async (p) => {
-    // The page head names the data directory: the demo's temporary one is a path on this machine.
-    await p.route("**/api/settings", async (route) => {
-      const data = await (await route.fetch()).json();
-      data.home = "~/.omem";
-      await route.fulfill({ json: data });
-    });
-  }, prepare: async (p) => {
+  { name: "members-guest-approval", path: "/settings?tab=members", before: memberSettings, prepare: async (p) => {
+    await p.locator("#member-xiaolin .p-caps").click();
+    const permission = p.locator(".mc-cap", { hasText: "审批访客使用申请" });
+    await permission.getByText("允许", { exact: true }).click();
+    await permission.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await p.waitForTimeout(300);
+  } },
+  { name: "members-capabilities", path: "/settings?tab=members", before: memberSettings, prepare: async (p) => {
     await p.getByRole("button", { name: "小林能做什么" }).click();
     await p.locator(".mc-cap").first().waitFor();
     await p.locator(".mc-cap", { hasText: "看别人的事项" }).getByRole("button", { name: /空间另设/ }).click();
@@ -3852,7 +3861,14 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(400);
   } },
   // The settings page as 小林 sees it: only the assistant area, and in it what only the owner changes stays read-only.
-  { name: "settings-member", path: "/settings?tab=reply", init: { "omem-token": xiaolinToken }, prepare: async (p) => {
+  { name: "settings-member", path: "/settings?tab=reply", init: { "omem-token": xiaolinToken }, before: async (p) => {
+    await p.route("**/api/settings", async route => {
+      const data = await (await route.fetch()).json();
+      data.home = "~/.omem";
+      Object.assign(data.config.lark.guests, { enabled: true, requireApproval: true });
+      await route.fulfill({ json: data });
+    });
+  }, prepare: async (p) => {
     await p.locator("#set-guests").scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
   } },

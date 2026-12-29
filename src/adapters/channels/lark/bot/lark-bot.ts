@@ -42,7 +42,8 @@ import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "../lark-setup.ts";
 import { watchPurpose } from "../messages/lark-watch.ts";
 import { dispatchLarkMessages, type GroupDispatch } from "../messages/dispatch.ts";
-import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestContext, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
+import { guestAccess, guestAccessNotice, receiveGuestAccess } from "./guest-access.ts";
+import { answersHumanGroupAsk, askAsGuest, askOwnerAboutGuest, guestContext, guestsAllowed, onGuestApproved, ownerInChat, waitGuest } from "./lark-guest.ts";
 import { endJudging, markAddressed, startJudging } from "../../../../loops/rules/store.ts";
 import { claimMessage, messageClaims, singleReply } from "../../../../kernel/runs/handling.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -302,14 +303,15 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
    * 只有其他机器人来问才等规则，只看原消息的普通规则认领。现状如此，统一见后续切片。
    * A truthy result passes the question to the assistant. Keep a matched rule for its run log.
    */
-  const answerGuest = async (m: Inbound, ruled: Promise<void> | null) => {
+  const answerGuest = async (m: Inbound, ruled: Promise<void> | null, resumed: boolean) => {
     if (m.fromApp) {
       if (m.chatType !== "group" || !larkConfig(app).guests.enabled) return false;
       await ruled;
       if (await messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule()) return false;
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const { text, quoted } = botQuestion(m);
-    if (!text || (!m.fromApp && m.chatType === "group" && await extensions("guestRoundAnswers")[0]?.(app, m.chatId, ruled))) return false;
+    if (!text || (!resumed && (m.fromApp || m.chatType === "p2p") && !await mayUse(m))) return false;
+    if (!m.fromApp && m.chatType === "group" && await extensions("guestRoundAnswers")[0]?.(app, m.chatId, ruled)) return false;
     const bound = m.chatType === "group" ? (await chatSettings(app, channel, m.chatId)).guestSpec : undefined;
     const event = bound ? undefined : await ruleMessage(m);
     const match = event && await (await import("../../../../loops/rules/engine.ts")).selectGuestRule(app, event);
@@ -351,27 +353,26 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const say = v?.verdict === "refuse" ? v.reply : v?.verdict === "answer" ? v.answer : "";
     if (say) await reply(m.chatId, await toAsker(m, await resolveCitations(app, say, { runId: r.id, chatId: m.chatId })), m.messageId, !!m.topicId, await answerNote(app, r.id), { runId: r.id }).catch((e) => console.warn("[omem] 飞书访客回复失败", e));
     // A person (not a bot) refused in a group: ask the owner whether to let this one through.
-    if (v?.verdict === "refuse" && !m.fromApp && m.chatType === "group") await askOwnerAboutGuest(m, r.id, v.reason).catch((e) => console.warn("[omem] 访客确认卡片发送失败", e));
+    if (v?.verdict === "refuse" && !m.fromApp && m.chatType === "group") await askOwnerAboutGuest(app, ref, groupName(m.chatId), m, r.id, v.reason).catch((e) => console.warn("[omem] 访客确认卡片发送失败", e));
     return false;
   };
 
-  /**
-   * A card only the owner sees (an ephemeral card in the group when the owner is in it, otherwise in
-   * the owner's private chat): let this person use the assistant for this message, or not.
-   */
-  const askOwnerAboutGuest = async (m: Inbound, runId: string, reason: string) => {
-    const owner = ownerOpenId();
-    if (!owner) return;
-    const { buildCard, recordInteraction, sendEphemeral } = await import("../messages/lark-send.ts");
-    const a: GuestApproval = { bot: ref, runId, chatId: m.chatId, chatName: groupName(m.chatId), senderName: m.senderName, text: spoken(m) || "只 @ 了机器人", reason, inbound: m };
-    const card = buildCard(guestApprovalCard(a));
-    let messageId: string | undefined;
-    if (await ownerInChat(app, m.chatId)) messageId = (await sendEphemeral(m.chatId, owner, card, extra ? ref : null).catch(() => null))?.messageId;
-    if (!messageId) {
-      const dm = await kv(app, key("lark_owner_chat"));
-      messageId = (await sendLark(dm ? { chatId: dm } : { userId: owner }, { card })).messageId;
-    }
-    await recordInteraction(app, { messageId, chatId: m.chatId, conversationId: null, runId, purpose: "guest-approval", allowed: [owner], payload: a, ...(extra ? { bot: ref } : {}) });
+  const notifyGuest = async (m: Inbound, text: string) => {
+    if (!m.fromApp) await reply(m.chatId, await toAsker(m, text), m.messageId, !!m.topicId);
+  };
+  const mayUse = async (m: Inbound) => {
+    const access = await guestAccess(app, ref, m, groupName(m.chatId));
+    if (access === "allow") return true;
+    lastCapture.delete(m.messageId);
+    if (access !== "group") await notifyGuest(m, guestAccessNotice[access]);
+    return false;
+  };
+  const situationQuestion = async (m: Inbound, resumed = false) => {
+    const userId = await who(m);
+    if (!userId && !resumed && larkConfig(app).guests.requireApproval && (!guestsAllowed(app, m.chatType) || !await mayUse(m))) return true;
+    const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
+    const { text, quoted } = botQuestion(m);
+    return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId, text: quoted ? `${text}\n${quoted}` : text, topicId: m.topicId, bot: ref, at: Number(m.createTime) });
   };
 
   // The initiator can address the supervisor in its work topic without mentioning the bot.
@@ -402,8 +403,9 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (topic.status !== "ended" && topic.status !== "done") return topic.id;
   };
 
-  /** `approved`: the owner let a refused guest through (its records were kept the first time). */
-  const handle = async (m: Inbound, approved?: { by: string }, request?: AttachmentRequest) => {
+  // Both replays skip capture. Only the owner's explicit exception bypasses the guest gatekeeper.
+  const handle = async (m: Inbound, replay?: "vouched" | "access", request?: AttachmentRequest) => {
+    const approved = replay === "vouched";
     if (await recall.pending(m)) return;
     const group: GroupDispatch = { addressed: false, ruled: null };
     // A quoted /复盘 is addressed to the bot even without an @. It must skip rule-driven answers.
@@ -417,7 +419,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const { claimLarkSender } = await import("../identity/lark-identity.ts");
       await claimLarkSender(app, client, { openId: m.senderId, userId: m.senderUserId, name: m.senderName, message: { id: m.messageId, chatId: m.chatId } }).catch((e) => console.warn("[omem] 对应飞书身份失败", (e as Error).message));
     }
-    if (m.chatType === "group" && !approved) {
+    if (replay === "access") {
+      if (!guestsAllowed(app, m.chatType) || (!m.fromApp && await who(m))) return;
+      if (!m.fromApp && m.chatType === "group" && await situationQuestion(m, true)) return;
+    }
+    if (m.chatType === "group" && !replay) {
       // The chat's records (capture, rules, watched chats) are kept once: by the main bot when it is
       // in the chat, otherwise by this one (lark-bots.ts).
       const keeps = await keepsRecords(ref, m.chatId);
@@ -441,11 +447,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             await endSituationSignal(app, { key, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: m.fromApp ? "bot" : await who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: (m.heard ?? m).text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
           },
           groupAnswer: () => groupAnswer(m, who, spoken),
-          situationQuestion: async () => {
-            const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
-            const { text, quoted } = botQuestion(m);
-            return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: await who(m), text: quoted ? `${text}\n${quoted}` : text, topicId: m.topicId, bot: ref, at: Number(m.createTime) });
-          },
+          situationQuestion: () => situationQuestion(m),
           supervisorTopic, answersHumanGroupAsk, markAddressed, rules: event => dispatchToRules(m.heard ?? m, event),
         });
         if (!group.addressed) return;
@@ -457,20 +459,20 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       }
     }
     const { ruled, supervisorThreadId } = group;
-    if (!ownerOpenId()) {
+    let userId = m.fromApp ? null : await who(m);
+    if (!ownerOpenId() && (userId || !larkConfig(app).guests.requireApproval || !guestsAllowed(app, m.chatType))) {
       await reply(m.chatId, extra
         ? `这个机器人还没有确认主人：在 omem 设置 → 渠道与协作 → 渠道 → 助手里，把 ${ref} 的“建它的人在这个应用里的 open_id”填为 \`${m.senderId}\`。`
         : `这个机器人还没有绑定主人。请在 omem 配置中设置 \`lark.ownerOpenId\` 为：\`${m.senderId}\`，然后重启服务。`, m.messageId);
       return;
     }
-    let userId = m.fromApp ? null : await who(m);
     // Not the owner and not a registered user (omem user add … --lark <open_id>): guest mode, when on.
     // In a group the owner is in, the owner may let colleagues talk to the assistant itself.
     let asker: string | undefined;
     let askerId: string | undefined;
     let guestRule: { ruleId: string; spec: string } | undefined;
     if (!userId) {
-      const pass = !!approved || await answerGuest(m, ruled);
+      const pass = approved || await answerGuest(m, ruled, !!replay);
       if (!pass) return;
       if (pass !== true) guestRule = pass;
       userId = OWNER;
@@ -514,7 +516,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           topicId,
           isGroup: m.chatType === "group",
           text,
-          asker, vouched: !!approved,
+          asker, vouched: approved,
           askerId,
           spaceId,
           context,
@@ -560,7 +562,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             await reactLark(m.messageId, "Get").catch(() => {});
           },
           onCard: async (card) => {
-            const { sendLark } = await import("../messages/lark-send.ts");
             const { resolveThread } = await import("../../../../kernel/agent/session/threads.ts");
             const { newId } = await import("../../../../core/util.ts");
             const sent = await sendLark({ chatId: m.chatId, replyTo: m.messageId, inThread: !!m.topicId }, { card }).catch(() => null);
@@ -723,10 +724,15 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   }));
   // Everything this bot receives is handled as this bot.
   let processing: Promise<void> = Promise.resolve();
-  // The owner let a refused guest through: answered like any message to this bot, in the background
-  // (the card callback has to answer within seconds).
-  onGuestApproved(ref, async (inbound, by) => {
-    processing = withBot(ref, () => dbTurn(() => handle(inbound as Inbound, { by }))).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理同意的访客请求失败`, e));
+  onGuestApproved(ref, async (inbound) => {
+    processing = withBot(ref, () => dbTurn(() => handle(inbound as Inbound, "vouched"))).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理同意的访客请求失败`, e));
+  });
+  const unregisterGuest = receiveGuestAccess(app, ref, {
+    recalled: recall.pending,
+    resume(m, granted) {
+      processing = withBot(ref, () => dbTurn(() => granted ? handle(m, "access") : notifyGuest(m, "这次使用申请未通过。")))
+        .catch(e => console.warn("[omem] 处理访客使用申请失败", e));
+    },
   });
   return {
     // Acknowledge at once: Feishu redelivers an event it has not heard back about within a few
@@ -786,6 +792,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     },
     /** The handling of the last message (tests wait for it). */
     settled: () => processing,
-    stop: () => { setLarkBotClient(ref, null); },
+    stop: () => { unregisterGuest(); setLarkBotClient(ref, null); },
   };
 }

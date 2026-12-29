@@ -56,7 +56,7 @@ const files = args.filter((a) => a.startsWith("--json=")).map((a) => a.slice(7))
 /** `--site`: redraw the docs site's card pictures (site/features/lark-bot.md) instead. */
 const site = args.includes("--site");
 const SCREENS = resolve("site/public/screens");
-const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "stage-install": "lark-card-stage-install", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item", "chart-marks": "lark-card-charts" };
+const SITE: Record<string, string> = { "guest-access": "lark-card-guest-access", "stage-blocked": "lark-card-stage", "stage-install": "lark-card-stage-install", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item", "chart-marks": "lark-card-charts" };
 
 let render: (dsl: Card) => string;
 let css: string;
@@ -145,6 +145,14 @@ async function samples(): Promise<Record<string, Card>> {
     const settled = { ...design, body: { ...design.body, decisions: design.body.decisions.map(({ question: _, ...d }) => d) } } as typeof design;
     cards["design-ready"] = await askCard(app, await createAsk(app, { userId: "owner", runId: null, ...designConfirmation(app, settled, "部分退款支持按商品行退", "") }));
 
+    if (!only || only.includes("guest-access")) {
+      const { guestAccessForm } = await import("../src/adapters/channels/lark/bot/guest-access.ts");
+      const { mentionInCard } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
+      cards["guest-access"] = mentionInCard(await askCard(app, await createAsk(app, {
+        userId: "owner", runId: null, context: { noCard: true },
+        ...guestAccessForm({ approvalMinutes: 30, approvalUses: 5 }, "小王", "群「项目 A」", "答疑助手", "报销单在哪？"),
+      })), ["ou_member"]);
+    }
     cards["approval"] = await askCard(app, await createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "要在预发执行 `refund-bff` 的回滚脚本，把今天 14:20 的部署退回上一版。", tool: "run_command", args: {}, allowText: true }));
     cards["question"] = await askCard(app, await createAsk(app, { userId: "owner", runId: null, question: "今天的退款对账要不要先按旧口径出？\n\n新口径按商品行算，对账脚本还没改完；旧口径会把部分退款记成金额不一致，需要人工核对约 30 单。", options: [{ label: "先按旧口径出" }, { label: "等新口径" }], allowText: true }));
     const sender = await createUser(app, { id: "wang", name: "小王" });
@@ -414,6 +422,8 @@ function decoded(card: unknown): unknown {
     });
   if (!card || typeof card !== "object") return card;
   const o = Object.fromEntries(Object.entries(card).map(([k, v]) => [k, decoded(v)]));
+  // The static renderer only draws an input's placeholder. Show what Feishu pre-fills.
+  if (o.tag === "input" && typeof o.default_value === "string" && o.default_value) o.placeholder = { tag: "plain_text", content: o.default_value };
   if (o.tag === "markdown" && typeof o.content === "string") o.content = o.content.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
   return o;
 }

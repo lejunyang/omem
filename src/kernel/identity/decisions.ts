@@ -19,7 +19,7 @@ export type Decision =
   | { action: "space.manage"; spaceId: string }
   | { action: "agents.manage" | "settings.manage" | "users.manage" }
   /** Whoever currently holds a capability, on this space or globally. The provider still limits which objects they see. */
-  | { action: "capability"; capability: Capability; spaceId: string | null }
+  | { action: "capability"; capability: Capability; spaceId: string | null; candidates?: string[] }
   /** Whoever leads this shared line now: its 主人 and its 代理负责人. */
   | { action: "line.lead"; itemId: string }
   /** The resource's owner decides; a disabled owner leaves no one, as for the other owner decisions. */
@@ -58,7 +58,8 @@ export async function decisionMakers(app: App, decision: Decision): Promise<stri
   const users = (await listUsers(app)).filter(person);
   if (decision.action === "capability") {
     // A read-only observer never decides, whatever its grants say.
-    return (await seqFilter(users, async u => u.role !== "observer" && await can(app, u.id, decision.capability, decision.spaceId))).map(u => u.id);
+    const candidates = decision.candidates && new Set(decision.candidates);
+    return (await seqFilter(users, async u => (!candidates || candidates.has(u.id)) && u.role !== "observer" && await can(app, u.id, decision.capability, decision.spaceId))).map(u => u.id);
   }
   if (decision.action === "line.lead") {
     const leaders = new Set(await seqFlatMap(extensions("lineLeaders"), async of => await of(app, decision.itemId)));

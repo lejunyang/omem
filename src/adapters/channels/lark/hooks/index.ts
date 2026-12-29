@@ -21,3 +21,4 @@ import "./stored-semantics.ts";
 import "./erasure.ts";
 import "./materials.ts";
 import "../personal/policy-notice.ts";
+import "../bot/guest-access.ts";

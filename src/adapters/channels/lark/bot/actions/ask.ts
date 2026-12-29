@@ -1,3 +1,4 @@
+import { currentBot } from "../../bot-context.ts";
 import { supervisorOperations } from "../../hooks/supervise.ts";
 import { intakeCardClick } from "../../hooks/intake-meetings.ts";
 import { handleFirstLook } from "./rules-cards.ts";
@@ -30,7 +31,10 @@ async function handleAsk(context: CardActionContext) {
       ({ name, value, formValue } = intakeCardClick(askHandler, { name, value, formValue }));
     }
   }
-  const by = await operatorUser() ?? operator;
+  const member = await operatorUser();
+  if (askHandler === "lark-guest-access" && (!member || inter.bot !== currentBot()))
+    return { toast: { type: "error", content: "只有收到申请的成员可以审批" } };
+  const by = member ?? operator;
   // A button beside the answer (ui.actions): it does its own thing and the question stays open, card as it is.
   const side = /^long-task:(pause|resume|end|detach|ai|wake|budget|brief):([^:]+)$/.exec(String(value?.action ?? ""));
   if (String(value?.action ?? "") === "credential:join") {

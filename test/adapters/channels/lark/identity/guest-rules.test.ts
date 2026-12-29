@@ -15,6 +15,7 @@ import { getRun, runEvents, waitForRun } from "../../../../../src/kernel/agent/r
 import { releaseAll } from "../../../../../src/kernel/agent/session/sessions.ts";
 import { setChatSettings } from "../../../../../src/kernel/agent/session/threads.ts";
 import { groupUserCount, type ChannelEvent } from "../../../../../src/kernel/channels/events.ts";
+import { answerAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
 import { auditLog } from "../../../../../src/kernel/identity/permissions.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { listFirings, saveRule } from "../../../../../src/loops/rules/store.ts";
@@ -204,6 +205,31 @@ describe("飞书访客提问和成员进群", async () => {
     expect(await ask(chat, "om_dynamic")).toBeUndefined();
     expect(replies.get("om_dynamic")).toContain("<at id=ou_guest></at>");
     expect(await one(app.db, "select run_id from run_events where type='status' and json_extract(data,'$.guestRuleId')=?", rule.id)).toBeTruthy();
+  }, 60_000);
+
+  it("使用申请在选访客档案前拦下群聊和私聊，通过后只按原访客权限回答原问", async () => {
+    const guests = testLarkConfig(app).guests;
+    guests.requireApproval = guests.p2p = true;
+    const pending = async () => (await listAsks(app, { status: "pending", userId: "owner" })).filter(a => a.handler === "lark-guest-access");
+    try {
+      const chat = "oc_access";
+      await setChatSettings(app, "lark", chat, { guestSpec: "bound" });
+      expect(await ask(chat, "om_access")).toBeUndefined();
+      expect(replies.get("om_access")).toContain("已发送使用申请");
+      expect(await pending()).toHaveLength(1);
+      await answerAsk(app, (await pending())[0].id, { by: "owner", approved: true, value: { uses: 2 } });
+      await bot.settled();
+      expect(replies.get("om_access")).toContain("群里指定的回答者");
+      expect((await ask(chat, "om_next"))?.input).toMatchObject({ guestSpec: "bound", fullAccess: false });
+      expect(await ask(chat, "om_again")).toBeUndefined();
+      expect(await ask("oc_access_dm", "om_dm_apply", "ou_guest", "p2p")).toBeUndefined();
+      expect(await pending()).toHaveLength(2);
+      await ask(chat, "om_member_access", "ou_member");
+      expect(replies.get("om_member_access")).toContain("<at id=ou_member>");
+      expect(await pending()).toHaveLength(2);
+    } finally {
+      guests.requireApproval = guests.p2p = false;
+    }
   }, 60_000);
 
   it("进群时先计入成员，完整名单替换进群记录，名单里本人也算一人", async () => {

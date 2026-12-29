@@ -6,6 +6,7 @@ import type { ModuleConfig } from "../../../../kernel/modules/manifest.ts";
 
 export const DEFAULT_SIGNATURE = "（此消息由 AI 代发）";
 
+const guestApprovalDefaults = { requireApproval: false, approvalMinutes: 30, approvalUses: 5 };
 const defaultSecretEnv = "OMEM_LARK_APP_SECRET";
 
 export const larkSectionSchema = z
@@ -162,6 +163,9 @@ export const larkSectionSchema = z
       .object({
         enabled: z.boolean().default(false),
         p2p: z.boolean().default(false),
+        requireApproval: z.boolean().default(guestApprovalDefaults.requireApproval),
+        approvalMinutes: z.number().int().positive().default(guestApprovalDefaults.approvalMinutes),
+        approvalUses: z.number().int().positive().default(guestApprovalDefaults.approvalUses),
         spaces: z.array(z.string()).default([]),
         perHour: z.number().int().min(1).max(200).default(20),
         /**
@@ -176,7 +180,7 @@ export const larkSectionSchema = z
          */
         fullAccess: z.boolean().default(false),
       })
-      .default({ enabled: false, p2p: false, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false }),
+      .default({ enabled: false, p2p: false, ...guestApprovalDefaults, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false }),
     /**
      * Commands the owner types in a one-to-one chat with someone (read with lark-cli once a
      * minute): `ai` has the assistant handle it and answer there as the owner, signed; `group`
@@ -261,7 +265,7 @@ export const larkSectionSchema = z
       policies: { p2p: "ingest", bot: "store", group: "involved", topic: "involved", muted: "skip" },
       backfill: { days: 30, policies: ["ingest"], pagesPerMinute: 20, concurrency: 2 },
     },
-    guests: { enabled: false, p2p: false, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false },
+    guests: { enabled: false, p2p: false, ...guestApprovalDefaults, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false },
     commands: { enabled: false, ai: "/ai", group: "/ai拉群", signature: DEFAULT_SIGNATURE, context: 30, signedVia: "lark-cli" },
     invite: { botApproval: false },
     knowledge: { direction: "", autoApply: "safe", dailyDocs: 30, readMode: "nightly", steady: { minutes: 5, docs: 1 } },

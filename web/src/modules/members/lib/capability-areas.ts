@@ -49,7 +49,7 @@ export const POINT_GROUPS = [
     "ask.send", "conversations.view", "notifications.view", "agents.view", "agents.manage", "profiles.changes.view",
     "profiles.proposals.edit", "profiles.proposals.decide", "improve.cases.edit", "media.images.generate"] },
   { id: "outside", label: "飞书与外部", areas: ["lark"], keys: [
-    "connector.use", "lark.send", "lark.card", "lark.urgent", "lark.private", "lark.backfill", "lark.knowledge.suggest", "tools.external", "share.external"] },
+    "connector.use", "lark.send", "lark.card", "lark.urgent", "lark.private", "lark.guests.approve", "lark.backfill", "lark.knowledge.suggest", "tools.external", "share.external"] },
   { id: "browser", label: "浏览器", areas: ["browser"], keys: [
     "browser.view", "browser.overview", "browser.read", "browser.act", "browser.fetch", "browser.fetch.write", "browser.replay",
     "browser.login.view", "browser.login.manage", "browser.rules.suggest"] },

@@ -89,13 +89,14 @@ async function answer(body: { choice?: number; approved?: boolean; value?: Recor
     <div v-if="ask.ui?.links?.length" class="ask-links">
       <a v-for="l in ask.ui.links" :key="l.url" :href="hrefOf(l.url)" :target="inApp(l.url) ? undefined : '_blank'" :rel="inApp(l.url) ? undefined : 'noopener'">{{ l.text }}<span aria-hidden="true">{{ inApp(l.url) ? " →" : " ↗" }}</span></a>
     </div>
-    <form v-if="fields.length" class="ask-form" @submit.prevent="answer({ value: { ...values } })">
+    <form v-if="fields.length" class="ask-form" @submit.prevent="answer({ value: { ...values }, approved: ask.kind === 'approval' ? true : undefined })">
       <UiFields :fields="fields" :values="values" :id-prefix="`ask-${ask.id}`" />
       <textarea v-if="ask.allowText" v-model="text" class="textarea" rows="2" placeholder="补充说明（可不填）" aria-label="补充说明" />
       <div class="row gap wrap">
         <span v-if="error" class="err small" role="alert">{{ error }}</span>
         <span class="spacer" />
-        <button class="btn primary sm" :disabled="busy">{{ ask.ui?.submitLabel || "提交" }}</button>
+        <button v-if="ask.kind === 'approval'" type="button" class="btn danger sm" :disabled="busy" @click="answer({ approved: false })">拒绝</button>
+        <button class="btn primary sm" :disabled="busy">{{ ask.ui?.submitLabel || (ask.kind === "approval" ? "批准" : "提交") }}</button>
       </div>
     </form>
     <div v-else class="row wrap gap">
