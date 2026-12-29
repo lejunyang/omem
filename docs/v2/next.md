@@ -194,6 +194,7 @@ Chrome 扩展从“往 omem 送材料”变成助手在本人浏览器里的眼�
 
 | 方向 | 文档 | 状态 |
 | --- | --- | --- |
+| 用户用自然语言定义专题，复用已有知识和工作进展 | [用户自定义 Context](context/custom-context.md) | 讨论稿。先用团队交付和个人保修验证查询与更新，尚未实施 |
 | 插件上报运行数据和错误，敏感数据要声明并由本人打开 | [plugin-telemetry.md](kernel/plugin-telemetry.md) | 设计已定，宿主部分在做，网页未做 |
 | 整理标签页（扩展） | [browser-extension.md](adapters/browser-extension.md) 第十节 | omem、扩展后台和界面都已做（2026-12-05）；还没在日常 Chrome 里走过 |
 | 学到的东西有没有被用上：问法、检索记录、没搜到的回头补、题库和回归 | [learning-loop.md](loops/learning-loop.md) | 第一批（问法、检索记录）在做，其余等数据和本人定参数 |
