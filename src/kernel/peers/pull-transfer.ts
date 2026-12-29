@@ -57,7 +57,7 @@ type Source = {
   download(contents: Contents, dir: string): Promise<ReceivedSnapshot | undefined>;
 };
 
-/** The import area is created by the recipient. The database is attached in memory.
+/** The import area is created by the recipient. The working database is encrypted.
  * Files are materialized only after the entire corresponding stream has authenticated. */
 async function pullFrom(app: App, source: Source, opts: FetchOptions, code: string): Promise<Fetched> {
   const selection = opts.selection ?? { parts: [...PULL_PARTS] };

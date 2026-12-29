@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { setImmediate as drainNative } from "node:timers/promises";
 import * as sync from "../kernel/db/sync.ts";
 import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
 import type { MysqlDriver } from "../kernel/db/sql-driver/mysql-driver.ts";
@@ -76,23 +77,38 @@ export function openDb(path: string, options: { through?: number; snapshot?: boo
     // journal_size_limit: a WAL that grew past 64 MB is cut back to it when it starts over.
     sync.exec(db, "pragma journal_mode = wal; pragma foreign_keys = on; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
     sqliteFiles.set(db, path);
-    while (version < (options.through ?? SCHEMA_VERSION)) {
-      const next = version === 0 ? BASELINE_VERSION : version + 1;
-      const sql = version === 0
-        ? readFileSync(new URL("../kernel/db/baseline.sql", import.meta.url), "utf8").replaceAll("\r\n", "\n")
-        : migrations[version - BASELINE_VERSION];
-      sync.tx(db, () => {
-        sync.exec(db, sql);
-        sync.exec(db, `pragma user_version = ${next}`);
-      });
-      version = next;
-    }
-    if (options.through === undefined) migrateModules(db);
-    return db;
+    return installSchema(db, version, options.through);
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+/** A private, encrypted working copy with the same trusted schema as this installation. */
+export async function openScratchDb(directory: string): Promise<Db> {
+  const { encryptedScratch } = await import("../kernel/db/encrypted-scratch.ts");
+  const db = await encryptedScratch(directory);
+  try {
+    installSchema(db, 0);
+    connOf(db).scratch = sync.scratchStatements(db);
+    return db;
+  } catch (error) { db.close(); throw error; }
+}
+
+function installSchema(db: Db, version: number, through?: number) {
+  while (version < (through ?? SCHEMA_VERSION)) {
+    const next = version === 0 ? BASELINE_VERSION : version + 1;
+    const sql = version === 0
+      ? readFileSync(new URL("../kernel/db/baseline.sql", import.meta.url), "utf8").replaceAll("\r\n", "\n")
+      : migrations[version - BASELINE_VERSION];
+    sync.tx(db, () => {
+      sync.exec(db, sql);
+      sync.exec(db, `pragma user_version = ${next}`);
+    });
+    version = next;
+  }
+  if (through === undefined) migrateModules(db);
+  return db;
 }
 
 /**
@@ -101,7 +117,7 @@ export function openDb(path: string, options: { through?: number; snapshot?: boo
  *
  * What reads and then writes what follows from it runs in a `turn` or a `tx` (kernel/db/turn.ts): others get in at every query.
  */
-type Conn = { engine: DbEngine | null; txOpen: boolean; line: (() => void)[] };
+type Conn = { engine: DbEngine | null; scratch?: ReturnType<typeof sync.scratchStatements>; txOpen: boolean; line: (() => void)[] };
 const conns = new WeakMap<Db, Conn>();
 const connOf = (db: Db): Conn => { let c = conns.get(db); if (!c) conns.set(db, (c = { engine: externalEngine(db) ?? null, txOpen: false, line: [] })); return c; };
 
@@ -131,7 +147,9 @@ function here(db: Db, how: How, sql: string, params: SqlParams): unknown {
 async function send(db: Db, how: How, sql: string, params: SqlParams, writes: boolean, first: boolean): Promise<unknown> {
   const c = connOf(db);
   const tx = openTxOf(db);
+  if (c.scratch?.needsDrain(params)) await drainNative();
   if (!tx && c.txOpen && (writes || !c.engine)) await behindTx(c);
+  if (c.scratch) return c.scratch.query(how, sql, params);
   if (!c.engine) return here(db, how, sql, params);
   const result = tx || writes ? c.engine.write(how, sql, params, tx ? "tx" : "alone") : c.engine.read(how as "all" | "get", sql, params, first);
   if (!SQL_RECORDING) return result;
@@ -184,7 +202,18 @@ export function stmt(db: Db, sql: string): SqlStatement {
 export async function* iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): AsyncGenerator<T> {
   const c = connOf(db);
   if (openTxOf(db) && c.engine) { yield* await all<T>(db, sql, ...params); return; }
-  if (!c.engine) { if (c.txOpen && !openTxOf(db)) await behindTx(c); yield* sync.iterate<T>(db, sql, ...params); return; }
+  if (!c.engine) {
+    if (c.txOpen && !openTxOf(db)) await behindTx(c);
+    if (!c.scratch) { yield* sync.iterate<T>(db, sql, ...params); return; }
+    for (const row of c.scratch.iterate(sql, params)) {
+      if (c.scratch.needsDrain(Object.values(row))) {
+        const t = currentTurn();
+        await (t ? inTurn(t, sql, () => drainNative()) : drainNative());
+      }
+      yield row as T;
+    }
+    return;
+  }
   const pieces = c.engine.scan(sql, params);
   const frames = SQL_RECORDING ? recordSql("stmt", sql) : undefined;
   const seen: unknown[] | undefined = SQL_RESULT_RECORDING ? [] : undefined;

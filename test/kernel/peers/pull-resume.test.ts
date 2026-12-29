@@ -231,7 +231,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
     try {
       expect(await titles(fetched)).toHaveLength(40);
       expect(fetched.database!.manifest.takenAt).toBeTruthy();
-      expect(readdirSync(fetched.dbDir)).toEqual(["files"]);
+      expect(readdirSync(fetched.dbDir).filter(name => name !== "files")).toEqual([expect.stringMatching(/^[a-f\d-]+\.enc$/)]);
       expect(readdirSync(fetched.filesDir)).toEqual([]);
       expect(seen.filter(s => s.includes("/data "))).toHaveLength(1);
     } finally { cleanupFetched(fetched); }

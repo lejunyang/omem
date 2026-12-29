@@ -1,6 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
-import { requireSqlite as sqliteOnly } from "./engine.ts";
+import { requireSqlite as sqliteOnly, type How } from "./engine.ts";
 import { noteSync, sqlName } from "../base/diagnostics/loop-monitor.ts";
 import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "./sql-record.ts";
 
@@ -196,6 +196,58 @@ export function stmt(db: Db, sql: string): SqlStatement {
     columns() {
       const start = performance.now();
       try { return statement.columns(); } finally { noteSync(name, start); }
+    },
+  };
+}
+
+/** N-API finalizers run on the event loop. Re-preparing the same UPDATE once per
+ * message can leave hundreds of thousands of native statements pending while a
+ * transaction runs through microtasks. Reuse only idle statements, with a small
+ * per-import limit. The driver clears bound values after each execution. */
+export function scratchStatements(db: Db) {
+  const idle = new Map<string, SqlStatement>();
+  let calls = 0, created = 0, bytes = 0;
+  function take(sql: string) {
+    const ready = idle.get(sql);
+    if (ready) {
+      idle.delete(sql);
+      return ready;
+    }
+    created++;
+    return stmt(db, sql);
+  }
+  function put(sql: string, statement: SqlStatement) {
+    if (idle.size >= 32) idle.delete(idle.keys().next().value!);
+    idle.set(sql, statement);
+  }
+  return {
+    // Varied column combinations still evict statements. Give the native
+    // finalizers time to release them even when the input is already on disk.
+    // Include text and blobs: a few long event payloads can fill a young
+    // generation well before the limit on the number of statements.
+    needsDrain(values: unknown[]) {
+      for (const value of values) {
+        if (typeof value === "string") bytes += value.length * 2;
+        else if (ArrayBuffer.isView(value)) bytes += value.byteLength;
+      }
+      if (++calls < 4096 && created < 64 && bytes < 512 * 1024) return false;
+      calls = created = bytes = 0;
+      return true;
+    },
+    query(how: How, sql: string, params: SqlParams) {
+      if (how === "exec") {
+        idle.clear();
+        return exec(db, sql);
+      }
+      const statement = take(sql);
+      const result = statement[how](...params);
+      put(sql, statement);
+      return result;
+    },
+    *iterate(sql: string, params: SqlParams) {
+      const statement = take(sql);
+      try { yield* statement.iterate(...params); }
+      finally { put(sql, statement); }
     },
   };
 }

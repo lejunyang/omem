@@ -8,9 +8,9 @@ const SQL_ENTRIES: ReadonlySet<string> = new Set(["src/core/db.ts", "src/kernel/
 
 /** Only these modules operate on SQLite files; ordinary application stores are excluded. */
 export const SQLITE_FILE_MODULES: ReadonlyArray<{ file: string; reason: string }> = [
-  { file: "src/kernel/peers/pull.ts", reason: "将设备快照附加到本机文件并合并、覆盖" },
+  { file: "src/kernel/peers/pull.ts", reason: "分批合并设备数据或覆盖本机数据库" },
   { file: "src/kernel/peers/pull-data.ts", reason: "准备设备 SQLite 副本，按目录与行号换算标识" },
-  { file: "src/kernel/peers/pull-snapshot.ts", reason: "独立子进程生成可传输的 SQLite 文件快照" },
+  { file: "src/kernel/peers/pull-snapshot.ts", reason: "按读事务导出记录，用加密工作库接收和预览" },
   { file: "src/kernel/peers/pull-repos.ts", reason: "恢复随快照传输的 Git 仓库并登记文件副本" },
   { file: "src/kernel/db/storage-scan.ts", reason: "只读扫描 SQLite 文件页、dbstat 与附件占用" },
   { file: "src/kernel/db/file-refs-worker.ts", reason: "直接打开本机库文件执行引用索引回填" },

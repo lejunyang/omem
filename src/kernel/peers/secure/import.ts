@@ -1,9 +1,10 @@
-import { closeSync, createReadStream, lstatSync, mkdirSync, openSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { z } from "zod";
-import { unseal } from "./blocks.ts";
+import { RECORD, unseal } from "./blocks.ts";
 import type { PullManifest } from "../pull-repos.ts";
 import { importDatabase, type ReceivedDatabase } from "../pull-snapshot.ts";
 import type { Contents } from "./produce.ts";
@@ -30,10 +31,24 @@ function target(dir: string, name: unknown, allowed: Set<string>) {
   return join(dir, name);
 }
 
+/** The decryptor consumes each piece before requesting another. Reuse the
+ * read buffer on both passes and handle short reads anywhere in a record. */
+async function* ciphertext(file: string) {
+  const input = await open(file, "r");
+  try {
+    const block = Buffer.allocUnsafe(RECORD);
+    for (;;) {
+      const { bytesRead } = await input.read(block, 0, block.length, null);
+      if (!bytesRead) return;
+      yield block.subarray(0, bytesRead);
+    }
+  } finally { await input.close(); }
+}
+
 /** No SQL or file operations until even the final tag has been verified. Then authenticate
  * again while reading into the import area, so a cache change cannot substitute new data. */
 export async function readSnapshot(file: string, id: string, key: Buffer, dir: string, contents: Contents) {
-  for await (const block of unseal(createReadStream(file), id, key)) block.fill(0);
+  for await (const block of unseal(ciphertext(file), id, key)) block.fill(0);
   const opts = "selection" in contents ? contents.selection : null;
   const allowed = new Set<string>();
   if ("files" in contents) for (const name of contents.files) allowed.add("files/" + name);
@@ -44,12 +59,12 @@ export async function readSnapshot(file: string, id: string, key: Buffer, dir: s
   let db: ReceivedDatabase | undefined;
   let summary: PullManifest | undefined;
   try {
-    await pipeline(createReadStream(file), input => unseal(input, id, key), createGunzip(), async input => {
+    await pipeline(unseal(ciphertext(file), id, key), createGunzip(), async input => {
       const stream = records(input);
       const first = await stream.next();
       if (first.done || !Array.isArray(first.value) || first.value[0] !== (opts ? "database" : "attachments"))
         throw new Error("收到的快照种类不符");
-      if (opts) db = await importDatabase(stream, first.value[1] as number, opts);
+      if (opts) db = await importDatabase(stream, first.value[1] as number, opts, dir);
       let fd: number | undefined, ended = false;
       const links = new Map<string, string>();
       try {

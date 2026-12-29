@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
-  all, BASELINE_VERSION, dbTurn, exec, iterate, one, openDb, openSqliteFile, run,
-  SCHEMA_VERSION, sqliteExec, sqliteOne, sqliteUpgradeMessage, stmt, tx, type Db, type SqlRow,
+  all, BASELINE_VERSION, dbTurn, exec, iterate, openDb, openScratchDb, openSqliteFile, run,
+  SCHEMA_VERSION, sqliteExec, sqliteOne, sqliteUpgradeMessage, tx, type Db, type SqlRow,
 } from "../../core/db.ts";
 import type { PullSelection } from "./pull-transfer.ts";
+import { BATCH_PARAMS, columns as tableColumns, placeholders, quote, rowBatches, valuesFor } from "./secure/batches.ts";
 import type { RecordWriter } from "./secure/records.ts";
 
 import { providerDeviceTables } from "../../context/items/provider-schema.ts";
@@ -32,7 +32,6 @@ const privateTables = [
 ];
 
 type Table = { name: string; wr: number };
-const quote = (s: string) => '"' + s.replaceAll('"', '""') + '"';
 const eligible = (t: Table, opts: PullSelection) => {
   if (t.name.startsWith("sqlite_") && t.name !== "sqlite_sequence") return false;
   if (t.name === "vector_log" || t.name === "conversation_sessions") return false;
@@ -93,8 +92,8 @@ export async function exportDatabase(home: string, opts: PullSelection, out: Rec
       await out.record("database", version);
       const since = opts.strip && opts.since ? opts.since : undefined;
       // SSH can read an older schema before that host starts the updated service.
-      const fields = since ? await all<{ name: string }>(db, "select name from pragma_table_info(?)", "sources") : [];
-      const apart = ["visibility_at", "attention_at"].filter(key => fields.some(f => f.name === key));
+      const fields = since ? await tableColumns(db, "sources") : [];
+      const apart = ["visibility_at", "attention_at"].filter(key => fields.includes(key));
       const changed: Record<string, string> = {
         sources: apart.length ? "max(updated_at, " + apart.map(key => "coalesce(" + key + ", '')").join(", ") + ")" : "updated_at",
         run_events: "at",
@@ -113,37 +112,44 @@ export async function exportDatabase(home: string, opts: PullSelection, out: Rec
   } finally { db.close(); }
 }
 
-/** A named in-memory SQLite database can be attached by the existing merge code.
- * Keep its last handle until cleanup. Never execute DDL supplied by a peer. */
-export type ReceivedDatabase = { path: string; db: Db; version: number };
+/** The sender supplies values only. Create tables, defaults and triggers from the
+ * receiving installation, including when writing directly to the restored home. */
+async function startImport(db: Db, selection: PullSelection, withKeys = selection.strip && !!selection.since) {
+  await sqliteExec(db, "pragma foreign_keys = off; pragma temp_store = memory");
+  const allowed = new Map((await tables(db, selection)).map(t => [t.name, t]));
+  const triggers = await all<{ name: string; sql: string }>(db, "select name, sql from sqlite_schema where type = 'trigger'");
+  for (const t of triggers) await exec(db, "drop trigger " + quote(t.name));
+  if (withKeys) {
+    await exec(db, `create table pull_source_keys(id text primary key, space_id text not null, uri text not null);
+      create index pull_source_keys_place on pull_source_keys(space_id, uri)`);
+    allowed.set("pull_source_keys", { name: "pull_source_keys", wr: 0 });
+  }
+  await tx(db, async () => {
+    await run(db, "delete from kv");
+    for (const name of allowed.keys()) await run(db, "delete from " + quote(name));
+  });
+  return { allowed, triggers };
+}
+
+async function finishImport(db: Db, triggers: { sql: string }[]) {
+  await dbTurn(async () => {
+    for (const t of triggers) await exec(db, t.sql);
+    await sqliteExec(db, "pragma foreign_keys = on");
+  });
+}
+
+export type ReceivedDatabase = { db: Db; version: number; selection: PullSelection };
 type Items = AsyncIterator<unknown[] | Buffer>;
-export async function importDatabase(items: Items, version: number, selection: PullSelection): Promise<ReceivedDatabase> {
+export async function importDatabase(items: Items, version: number, selection: PullSelection, dir: string): Promise<ReceivedDatabase> {
   if (!Number.isSafeInteger(version) || version < BASELINE_VERSION) throw new Error(sqliteUpgradeMessage(version));
   if (version > SCHEMA_VERSION && !selection.strip) throw new Error("对方的数据库比本机新，覆盖前请先更新本机 omem");
-  const path = "file:omem-" + randomUUID() + "?mode=memory&cache=shared";
-  const db = openDb(path);
+  const db = await openScratchDb(dir);
   try {
-    const { allowed, triggers } = await dbTurn(async () => {
-      if ((await one<{ file: string }>(db, "select file from pragma_database_list where name = 'main'"))?.file !== "")
-        throw new Error("本机 SQLite 不支持内存合并，已停止同步");
-      await sqliteExec(db, "pragma foreign_keys = off; pragma temp_store = memory");
-      const allowed = new Map((await tables(db, selection)).map(t => [t.name, t]));
-      const triggers = await all<{ name: string; sql: string }>(db, "select name, sql from sqlite_schema where type = 'trigger'");
-      for (const t of triggers) await exec(db, "drop trigger " + quote(t.name));
-      if (selection.strip && selection.since) {
-        await exec(db, "create table pull_source_keys(id text primary key, space_id text not null, uri text not null)");
-        allowed.set("pull_source_keys", { name: "pull_source_keys", wr: 0 });
-      }
-      await tx(db, async () => {
-        await run(db, "delete from kv");
-        for (const name of allowed.keys()) await run(db, "delete from " + quote(name));
-      });
-      return { allowed, triggers };
-    });
+    const { allowed, triggers } = await dbTurn(() => startImport(db, selection));
     // The database is private until this function returns. Release the write turn
     // between batches while the next part is read, decrypted and decompressed.
     const seen = new Set<string>();
-    let insert: ReturnType<typeof stmt> | undefined, indices: number[] = [], width = 0;
+    let insert: string | undefined, indices: number[] = [], width = 0;
     for (;;) {
       const item = await items.next();
       if (item.done || !Array.isArray(item.value)) throw new Error("快照里的数据库不完整");
@@ -160,30 +166,79 @@ export async function importDatabase(items: Items, version: number, selection: P
           throw new Error("快照包含未授权的表或两端模块不同");
         }
         if (value === "sqlite_sequence") await dbTurn(() => run(db, "delete from " + quote(value)));
-        const local = new Set((await all<{ name: string }>(db, "select name from pragma_table_info(?)", value)).map(c => c.name));
+        const local = new Set(await tableColumns(db, value));
         if (!table.wr) local.add("__pull_position");
         indices = fields.map((_, i) => i).filter(i => local.has(fields[i]));
         const columns = indices.map(i => fields[i] === "__pull_position" ? "_rowid_" : quote(fields[i]));
         if (!columns.length || columns.length !== fields.length && version <= SCHEMA_VERSION) throw new Error("快照字段与本机不符");
-        insert = stmt(db, `insert into ${quote(value)}(${columns.join(",")}) values(${columns.map(() => "?").join(",")})`);
+        insert = `insert into ${quote(value)}(${columns.join(",")}) `;
       } else if (kind === "rows" && Array.isArray(value) && width) {
         const into = insert;
         if (!into) continue;
         if (value.length > 256) throw new Error("单批记录过多");
         await tx(db, async () => {
-          for (const row of value) {
-            if (!Array.isArray(row) || row.length !== width) throw new Error("快照字段数量不符");
-            await into.run(...indices.map(i => decode(row[i])));
+          const step = Math.max(1, Math.floor(BATCH_PARAMS / indices.length));
+          for (let at = 0; at < value.length; at += step) {
+            const rows = value.slice(at, at + step);
+            const params = rows.flatMap(row => {
+              if (!Array.isArray(row) || row.length !== width) throw new Error("快照字段数量不符");
+              return indices.map(i => decode(row[i]));
+            });
+            await run(db, into + placeholders(rows.length, indices.length), ...params);
           }
         });
       } else throw new Error("快照里的数据库记录不合法");
     }
-    await dbTurn(async () => {
-      for (const t of triggers) await exec(db, t.sql);
-    });
-    return { path, db, version };
+    await finishImport(db, triggers);
+    return { db, version, selection };
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+/** Copy through bounded row batches. A file copy would retain the source's page
+ * encryption, transient indexes and potentially a different schema. */
+async function copyTables(source: Db, db: Db, selection: PullSelection, withKeys?: boolean) {
+  const { allowed, triggers } = await dbTurn(() => startImport(db, selection, withKeys));
+  await tx(db, async () => {
+    for (const { name, wr } of allowed.values()) {
+      const fields = await tableColumns(db, name);
+      const present = new Set(await tableColumns(source, name));
+      const columns = fields.filter(c => present.has(c));
+      if (!columns.length) continue;
+      if (name === "sqlite_sequence") await run(db, "delete from sqlite_sequence");
+      // Run events are append-only. Preview needs their keys, never the local event payload.
+      const select = columns.map(c => selection.preview && name === "run_events" && c === "data" ? "'{}' as data" : quote(c));
+      const sql = `select ${wr ? "" : "_rowid_ as __pull_position, "}${select.join(",")} from ${quote(name)}`;
+      const into = (wr ? "" : "_rowid_, ") + columns.map(quote).join(",");
+      if (!wr) columns.unshift("__pull_position");
+      for await (const rows of rowBatches(source, sql)) {
+        const { values, params } = valuesFor(rows, columns);
+        await run(db, `insert into ${quote(name)}(${into}) ${values}`, ...params);
+      }
+    }
+  });
+  await finishImport(db, triggers);
+}
+
+/** Only the final database is written with the normal application driver. */
+export async function restoreDatabase(received: ReceivedDatabase, destination: string) {
+  const db = openDb(destination);
+  try { await copyTables(received.db, db, received.selection); }
+  finally { db.close(); }
+}
+
+/** Local, unpacked imports and dry-run destinations also need encrypted scratch
+ * pages. A rolled-back trial on the real destination could leave data in its WAL. */
+export async function copyForMerge(dir: string, previewOf?: Db): Promise<Db> {
+  const original = previewOf ?? openDb(join(dir, "omem.db"), { snapshot: true });
+  try {
+    const db = await openScratchDb(dir);
+    try {
+      const keys = !previewOf && await sqliteOne(original, "select 1 from sqlite_schema where type='table' and name='pull_source_keys'");
+      await copyTables(original, db, { parts: [], own: true, strip: true, preview: !!previewOf }, !!keys);
+      return db;
+    } catch (error) { db.close(); throw error; }
+  } finally { if (!previewOf) original.close(); }
 }

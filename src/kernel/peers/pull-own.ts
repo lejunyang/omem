@@ -2,7 +2,7 @@ import { cpSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { one, run } from "../../core/db.ts";
-import { columns } from "./pull-data.ts";
+import { columns, quote, rowBatches, valuesFor } from "./secure/batches.ts";
 
 /**
  * What a pull leaves with the device it is about, and a backup of that device has all the same (`own` in a pull's
@@ -15,14 +15,17 @@ export const OWN_TABLES = {
   eval_cases: "评测题", eval_runs: "评测", eval_results: "评测结果", eval_pairs: "两两比较",
 } as const;
 
-/** Within the merge's transaction, the snapshot attached as `r`. What was taken, in words. */
-export async function takeOwnTables(db: DatabaseSync): Promise<string> {
+/** Replace each table inside the merge transaction, including empty tables. */
+export async function takeOwnTables(db: DatabaseSync, remote: DatabaseSync): Promise<string> {
   const taken: string[] = [];
   for (const [table, label] of Object.entries(OWN_TABLES)) {
-    const theirs = await columns(db, table, "r");
-    const cols = (await columns(db, table)).filter((c) => theirs.includes(c)).map((c) => `"${c}"`).join(",");
+    const theirs = await columns(remote, table);
+    const cols = (await columns(db, table)).filter((c) => theirs.includes(c));
     await run(db, `delete from main.${table}`);
-    if (cols) await run(db, `insert into main.${table}(${cols}) select ${cols} from r.${table}`);
+    if (cols.length) for await (const rows of rowBatches(remote, `select ${cols.map(quote).join(",")} from ${table}`)) {
+      const { fields, values, params } = valuesFor(rows, cols);
+      await run(db, `insert into main.${table}${fields} ${values}`, ...params);
+    }
     taken.push(`${label} ${(await one<{ n: number }>(db, `select count(*) n from main.${table}`))!.n}`);
   }
   return taken.join("、");

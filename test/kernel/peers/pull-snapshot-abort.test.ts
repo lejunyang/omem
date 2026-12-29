@@ -43,10 +43,11 @@ it("never copies a private table, even one whose contents cannot be removed from
     await sqliteExec(app.db, "create trigger refuse_clear before delete on kv begin select raise(abort, 'cannot clear kv'); end");
     const received = await fixtureExport(app.home, into, { selection: { parts: [] } });
     try {
-      expect(readdirSync(into)).toEqual([]);
+      expect(readdirSync(into)).toEqual([expect.stringMatching(/^[a-f\d-]+\.enc$/)]);
       expect(await one(received!.db, "select value from kv where key='snapshot-demo'")).toBeUndefined();
       expect(await one(app.db, "select value from kv where key='snapshot-demo'")).toEqual({ value: "keep" });
     } finally { received?.db.close(); }
+    expect(readdirSync(into)).toEqual([]);
   } finally {
     rmSync(into, { recursive: true, force: true });
     app.db.close();

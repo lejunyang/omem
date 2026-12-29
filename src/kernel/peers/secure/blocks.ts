@@ -61,7 +61,10 @@ const nonce = (index: number) => {
 const aad = (id: string, index: number, size: number) => Buffer.from("omem/snapshot/v2/" + id + "/" + index + "/" + size + (size < BLOCK ? "/final" : ""));
 
 async function* split(stream: AsyncIterable<Uint8Array>, size: number) {
-  let buf = Buffer.allocUnsafe(size), used = 0;
+  // Both callers finish the cipher operation before pulling the next block.
+  // Keep a single input buffer even for a multi-gigabyte transfer.
+  const buf = Buffer.allocUnsafe(size);
+  let used = 0;
   for await (const part of stream) {
     let at = 0;
     while (at < part.length) {
@@ -71,7 +74,6 @@ async function* split(stream: AsyncIterable<Uint8Array>, size: number) {
       used += n;
       if (used === size) {
         yield buf;
-        buf = Buffer.allocUnsafe(size);
         used = 0;
       }
     }
