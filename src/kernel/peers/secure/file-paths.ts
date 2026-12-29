@@ -1,5 +1,8 @@
 import { posix } from "node:path";
 
+/** Only content-addressed attachment names are transferable. */
+export const FILE_NAME = /^[a-f0-9]{16}\.[a-z0-9]+$/;
+
 // Knowledge-base history and its rewrite markers travel with the pages. The other
 // device's Git configuration, hooks, reflogs and object-store paths do not.
 export function libraryMetadata(name: string) {

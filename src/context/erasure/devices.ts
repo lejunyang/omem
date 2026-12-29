@@ -1,5 +1,5 @@
 import { seqFilter, seqFlatMap, seqSome } from "../../core/seq.ts";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { App } from "../../core/app.ts";
 import { all, iterate, one, run, tx, type Db } from "../../core/db.ts";
@@ -12,6 +12,7 @@ import type { Incoming } from "../../kernel/peers/pull.ts";
 import { pageFile, parsePage, serializePage } from "../wiki/pages/storage.ts";
 import { citedFrom, runsOnlyAbout } from "./cited.ts";
 import { Hold } from "./held.ts";
+import { incomingFiles, incomingPath } from "./incoming-files.ts";
 import { fileHeld, hide, type Hidden, type HideItem } from "./hide.ts";
 import { marksIn, split } from "./pages.ts";
 import { Passages } from "./passages.ts";
@@ -135,6 +136,7 @@ async function clean(app: App, from: Incoming): Promise<Cleaned[]> {
   const late = await seqFilter(await all<Row>(app.db, "select * from erasures where status <> 'restored' order by hidden_at"), async (e) => ["restored", undefined].includes((await erasure(from, e.id))?.status));
   if (!late.length) return [];
   const other = there(app, from), out: Cleaned[] = [];
+  if (from.assets) incomingFiles.set(other, from.assets);
   const sources = new Map<string, boolean>(), related = new Set<string>(), people = new Set<string>();
   let anyone = false;
   for (const e of late) {
@@ -151,7 +153,10 @@ async function clean(app: App, from: Incoming): Promise<Cleaned[]> {
   const c = { erasureId: out[0].e.id, hold: await Hold.open(other, out[0].e.id, true, true), all: Passages.join(out.map((x) => x.done.passages)), sole: Passages.join(out.map((x) => x.done.sole)), people: anyone ? null : people, sources, related };
   for (let s: Sweep | null = newSweep(""); s;) s = await sweepPage(other, c, s);
   for (const f of new Set([...await seqFlatMap(late, (e) => itemsOf(app, e.id)), ...out.flatMap((x) => x.done.items)].flatMap((i) => (i.kind === "file" ? [i.ref] : []))))
-    if (!await fileHeld(app, f) && !await fileHeld(other, f)) rmSync(join(from.filesDir, f), { force: true });
+    if (!await fileHeld(app, f) && !await fileHeld(other, f)) {
+      if (from.assets) await from.assets.remove("files/" + f);
+      else rmSync(join(from.filesDir, f), { force: true });
+    }
   return out;
 }
 
@@ -189,6 +194,18 @@ async function readThere(from: Incoming, ids: string[]): Promise<string[]> {
 const fileThere = (app: App, from: Incoming, id: string) => { const { spaceId, slug } = split(id); return join(from.libraryDir, relative(app.libraryDir, pageFile(app, spaceId, slug))); };
 const fileHere = (app: App, id: string) => { const { spaceId, slug } = split(id); return pageFile(app, spaceId, slug); };
 
+// Reconcile erasures only when both pages can be parsed within the same limit.
+// Copying a page verbatim needs no parsing.
+function pageForMerge(file: string) {
+  if (statSync(file).size > 8 * 1024 * 1024) throw new Error("待核对已删内容的页面过大，已停止导入");
+  return readFileSync(file, "utf8");
+}
+
+async function theirPage(from: Incoming, file: string) {
+  if (from.assets) return from.assets.text(incomingPath(from.dir, file));
+  return existsSync(file) ? pageForMerge(file) : undefined;
+}
+
 /**
  * Before the libraries are merged. A page both sides covered, or one of them has written again since, is the same page
  * for Git: where nothing but the covered paragraphs differs, theirs is taken. A page of theirs just covered on the way
@@ -198,11 +215,19 @@ const fileHere = (app: App, id: string) => { const { spaceId, slug } = split(id)
 async function library(app: App, from: Incoming, cleaned: Cleaned[]): Promise<boolean> {
   const covered = cleaned.flatMap(({ e, done }) => done.items.flatMap((i) => (i.kind === "page" ? [{ id: i.ref, open: e.erase_at > now() }] : [])));
   if (covered.some((p) => p.open)) return false;
-  for (const { id } of covered) if (existsSync(fileHere(app, id)) && existsSync(fileThere(app, from, id))) writeFileSync(fileThere(app, from, id), readFileSync(fileHere(app, id)));
+  for (const { id } of covered) {
+    const here = fileHere(app, id), theirs = fileThere(app, from, id);
+    if (!existsSync(here)) continue;
+    if (from.assets) {
+      const page = await from.assets.get(incomingPath(from.dir, theirs));
+      if (page?.kind === "file") await from.assets.replace(page, createReadStream(here));
+    } else if (existsSync(theirs)) copyFileSync(here, theirs);
+  }
   for (const p of await all<{ ref: string }>(app.db, "select distinct i.ref from erasure_items i join erasures e on e.id = i.erasure_id where e.status <> 'restored' and i.kind = 'page' and i.state = 'masked'")) {
     const [here, theirs] = [fileHere(app, p.ref), fileThere(app, from, p.ref)];
-    if (!existsSync(here) || !existsSync(theirs)) continue;
-    const mine = parsePage(readFileSync(here, "utf8")), other = parsePage(readFileSync(theirs, "utf8"));
+    const incoming = await theirPage(from, theirs);
+    if (!existsSync(here) || incoming === undefined) continue;
+    const mine = parsePage(pageForMerge(here)), other = parsePage(incoming);
     if (splice(mine.body, other.body, new Set(marksIn(mine.body).map((m) => m.mark))).body.trim() === other.body.trim()) writeFileSync(here, serializePage({ ...mine.meta, title: other.meta.title, summary: other.meta.summary, asks: other.meta.asks, updated: other.meta.updated }, other.body));
   }
   return true;
@@ -212,10 +237,11 @@ async function library(app: App, from: Incoming, cleaned: Cleaned[]): Promise<bo
 async function merged(app: App, from: Incoming, cleaned: Cleaned[], back: Row[]) {
   for (const e of back) for (const i of await itemsOf(app, e.id)) if (i.kind === "page") {
     const [here, theirs] = [fileHere(app, i.ref), fileThere(app, from, i.ref)];
-    if (existsSync(theirs) && (!existsSync(here) || marksIn(readFileSync(here, "utf8")).some((m) => m.erasure === e.id))) writeFileSync(here, readFileSync(theirs));
+    const incoming = await theirPage(from, theirs);
+    if (incoming !== undefined && (!existsSync(here) || marksIn(pageForMerge(here)).some((m) => m.erasure === e.id))) writeFileSync(here, incoming);
   }
   for (const { e, done } of cleaned) await tx(app.db, async () => {
-    const came = done.items.filter((i) => !["source", "file", "run", "share"].includes(i.kind) && (i.kind !== "page" || existsSync(fileHere(app, i.ref)) && marksIn(readFileSync(fileHere(app, i.ref), "utf8")).some((m) => m.erasure === e.id)));
+    const came = done.items.filter((i) => !["source", "file", "run", "share"].includes(i.kind) && (i.kind !== "page" || existsSync(fileHere(app, i.ref)) && marksIn(pageForMerge(fileHere(app, i.ref))).some((m) => m.erasure === e.id)));
     if (!came.length) return;
     await keepItems(app, e.id, came.map((i) => ({ ...i, detail: { ...i.detail, late: true } })));
     await addPrints(app, e.id, done.passages, done.sole);

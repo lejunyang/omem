@@ -5,9 +5,11 @@ import { sha256 } from "../../../core/util.ts";
 
 type Destination = Pick<App, "home">;
 type KeyStore = Pick<typeof import("keytar"), "getPassword" | "setPassword" | "deletePassword">;
-export type Partial = { id: string; file: string; key: Buffer; kept: boolean };
+export type Partial = { id: string; file: string; key: Buffer; kept: boolean; done?: boolean };
+export type Checkpoints = ((pause: boolean) => Promise<void>)[];
+export class Stalled extends Error {}
 const ttl = 30 * 60_000;
-const name = /^([a-f0-9]{64})\.([a-f0-9]{32})\.(\d+)\.(enc|ram\.enc|discard)$/;
+const name = /^([a-f0-9]{64})\.([a-f0-9]{32})\.(\d+)\.(enc|ram\.enc|done\.enc|discard)$/;
 const active = new Set<string>();
 const root = (app: Destination) => join(app.home, "tmp", "pull-receive");
 const service = "omem encrypted pull";
@@ -68,7 +70,7 @@ function* inactive(dir: string) {
 // A locked keyring must not make the ciphertext live longer. Leave an empty deletion
 // marker so a later unlocked session can remove the key without enabling a new resume.
 async function discard(file: string, vault: KeyStore | undefined, key: string) {
-  const marker = file.replace(/\.enc$/, ".discard");
+  const marker = file.replace(/(?:\.done)?\.enc$/, ".discard");
   if (marker !== file) {
     try { renameSync(file, marker); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
@@ -99,20 +101,21 @@ export async function resumeCache(app: Destination, request: string, memoryOnly:
   await sweepReceived(app, memoryOnly);
   const vault = memoryOnly ? undefined : await keyStore();
   const prefix = sha256(request);
-  const path = (id: string, pid = process.pid, ram = false) => join(dir, prefix + "." + id + "." + pid + (ram ? ".ram.enc" : ".enc"));
+  const path = (id: string, pid = process.pid, ram = false, done = false) => join(dir, prefix + "." + id + "." + pid + (ram ? ".ram.enc" : done ? ".done.enc" : ".enc"));
   const previous = async (): Promise<Partial | null> => {
     if (!vault) return null;
     for (const { scope, id, file, mode, expired } of inactive(dir)) {
-      if (scope !== prefix || mode !== "enc" || expired) continue;
+      const done = mode === "done.enc";
+      if (scope !== prefix || !done && mode !== "enc" || expired) continue;
       let secret: string | null;
       try { secret = await vault.getPassword(service, account(app, scope, id)); }
       catch { continue; }
       if (!secret || !/^[\w-]{43}$/.test(secret)) continue;
-      const target = path(id);
+      const target = path(id, process.pid, false, done);
       if (active.has(target)) continue;
       try { renameSync(file, target); } catch { continue; } // another pull claimed it first
       active.add(target);
-      return { id, key: Buffer.from(secret, "base64url"), file: target, kept: true };
+      return { id, key: Buffer.from(secret, "base64url"), file: target, kept: true, done };
     }
     return null;
   };
@@ -139,11 +142,27 @@ export async function resumeCache(app: Destination, request: string, memoryOnly:
   const clear = async (state: Partial, pause = false) => {
     state.key.fill(0);
     try {
-      if (pause && state.kept && existsSync(state.file)) renameSync(state.file, path(state.id, 0));
+      if (pause && state.kept && existsSync(state.file)) renameSync(state.file, path(state.id, 0, false, state.done));
       else if (!state.kept) rmSync(state.file, { force: true });
       else if (!await discard(state.file, vault, account(app, prefix, state.id)))
         log("系统钥匙串中的续传密钥未能清理，已删除密文，稍后重试");
     } finally { active.delete(state.file); }
   };
-  return { previous, start, clear };
+  // Until the last attachment has arrived the encrypted working database is
+  // disposable. A later batch stopping must not cost the previous downloads.
+  const complete = (state: Partial, checkpoints?: Checkpoints) => {
+    if (!state.kept || !checkpoints) return false;
+    if (!state.done) {
+      const ready = path(state.id, process.pid, false, true);
+      renameSync(state.file, ready);
+      active.delete(state.file);
+      active.add(ready);
+      state.file = ready;
+      state.done = true;
+    }
+    state.key.fill(0);
+    checkpoints.push(pause => clear(state, pause));
+    return true;
+  };
+  return { previous, start, clear, complete };
 }

@@ -5,6 +5,10 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { git, headCommit } from "../../core/git.ts";
 import { HttpError } from "../../core/util.ts";
+import { fields } from "./assets/io.ts";
+import { LIBRARY } from "./assets/delta.ts";
+import { gitInfo, gitObjects } from "./assets/receive-git.ts";
+import type { ReceivedSnapshot } from "./pull-transfer.ts";
 
 /**
  * The library's Git history can be written anew on one device (`omem erase-history`, src/context/erasure/history/), to take
@@ -16,14 +20,37 @@ import { HttpError } from "../../core/util.ts";
 export type Rewriting = { /** What the history is called since. */ id: string; at: string; /** Old commit → new. */ commits: Map<string, string> };
 const FILE = "omem-history", HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-export function rewritings(libraryDir: string): Rewriting[] {
+export type StagedHistory = { list: Rewriting[]; trees: Map<string, string>; install(): Promise<void> };
+export async function stagedHistory(received: ReceivedSnapshot, mine: string): Promise<StagedHistory> {
+  const { assets } = received;
+  const list: Rewriting[] = [], trees = new Map<string, string>();
+  if (await assets.get("library-history/rewritings"))
+    for await (const line of fields(assets.read("library-history/rewritings"), 10)) addLine(list, line);
+  if ((list.length || rewritings(mine).length) && await assets.get("library-history/commits")) {
+    for await (const line of fields(assets.read("library-history/commits"), 10)) {
+      const [id, tree] = line.split(" ");
+      if (!HASH.test(id) || !HASH.test(tree ?? "")) throw new Error("知识库提交记录不完整");
+      trees.set(id, tree);
+    }
+  }
+  async function install() {
+    const info = await gitInfo(assets, "library-history", LIBRARY);
+    await gitObjects(assets, "library-history", mine, info, received.inventory);
+  }
+  return { list, trees, install };
+}
+
+function addLine(out: Rewriting[], line: string) {
+  const [a, b] = line.split(" ");
+  if (line.startsWith("=")) out.push({ id: a.slice(1), at: b ?? "", commits: new Map() });
+  else if (HASH.test(a) && HASH.test(b ?? "")) out.at(-1)?.commits.set(a, b);
+}
+
+export function rewritings(libraryDir: string | StagedHistory): Rewriting[] {
+  if (typeof libraryDir !== "string") return libraryDir.list;
   const file = join(libraryDir, ".git", FILE), out: Rewriting[] = [];
   if (!existsSync(file)) return out;
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    const [a, b] = line.split(" ");
-    if (line.startsWith("=")) out.push({ id: a.slice(1), at: b ?? "", commits: new Map() });
-    else if (HASH.test(a) && HASH.test(b ?? "")) out.at(-1)?.commits.set(a, b);
-  }
+  for (const line of readFileSync(file, "utf8").split("\n")) addLine(out, line);
   return out;
 }
 
@@ -50,16 +77,20 @@ export function becameIn(list: readonly Rewriting[]): (commit: string) => string
 export const commitNow = (libraryDir: string, commit: string) => becameIn(rewritings(libraryDir))(commit) ?? commit;
 
 /** The latest rewriting that did away with a commit this history still has; null when it is none's. */
-function before(dir: string, list: readonly Rewriting[]): Rewriting | null {
+function before(dir: string | StagedHistory, list: readonly Rewriting[]): Rewriting | null {
   if (!list.length) return null;
+  if (typeof dir !== "string") return list.findLast(r => {
+    for (const id of r.commits.keys()) if (dir.trees.has(id)) return true;
+    return false;
+  }) ?? null;
   const has = git(dir, ["rev-list", "HEAD"]).stdout.split("\n");
   return list.findLast((r) => has.some((c) => r.commits.has(c))) ?? null;
 }
 
 export type Apart = { /** Whose history is from before the rewriting. */ whose: "mine" | "theirs"; id: string; at: string };
 /** Whether two copies of the library are from different sides of a rewriting, so that merging would bring back what it took out. Reads only. */
-export function historiesApart(mine: string, theirs: string): Apart | null {
-  if (!existsSync(join(mine, ".git")) || !existsSync(join(theirs, ".git"))) return null;
+export function historiesApart(mine: string, theirs: string | StagedHistory): Apart | null {
+  if (!existsSync(join(mine, ".git")) || typeof theirs === "string" && !existsSync(join(theirs, ".git"))) return null;
   const list = joined(rewritings(mine), rewritings(theirs));
   for (const [whose, dir] of [["mine", mine], ["theirs", theirs]] as const) {
     const r = before(dir, list);
@@ -69,7 +100,7 @@ export function historiesApart(mine: string, theirs: string): Apart | null {
 }
 
 /** After a merge: what the other side knows of is known here too, for what comes from a third. */
-export function learnRewritings(mine: string, theirs: string) {
+export function learnRewritings(mine: string, theirs: string | StagedHistory) {
   const own = rewritings(mine), all = joined(own, rewritings(theirs));
   if (all.length > own.length) saveRewritings(mine, all);
 }

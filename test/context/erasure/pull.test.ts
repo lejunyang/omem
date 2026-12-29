@@ -1,4 +1,4 @@
-import { snapshotInto } from "../../kernel/peers/secure/fixture.ts";
+import { encryptedFixture, snapshotInto } from "../../kernel/peers/secure/fixture.ts";
 import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,7 @@ async function snapshot(app: App): Promise<Fetched> {
   await snapshotInto(app, dir);
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
-const pull = async (to: App, from: App) => { const copy = await snapshot(from); try { await mergeLibrary(to, copy); } finally { cleanupFetched(copy.dbDir); } };
+const pull = async (to: App, from: App) => { const copy = await encryptedFixture(to, from); try { await mergeLibrary(to, copy); } finally { cleanupFetched(copy); } };
 const sourceId = async (app: App, uri: string) => (await one<{ id: string }>(app.db, "select id from sources where uri = ?", uri))?.id;
 
 describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("从别的设备拉取不把删掉的收回来", () => {

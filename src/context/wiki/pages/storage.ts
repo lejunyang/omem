@@ -230,10 +230,13 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
 }
 
 /** 移动链接和改别名只更新页面文件和索引，沿用原有的引用核对结果。 */
-export async function savePageEdit(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, createdAt?: string) {
-  const file = pageFile(app, spaceId, slug);
-  writeFileSync(file, serializePage(meta, body));
-  await indexPage(app, spaceId, slug, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${spaceId}/${slug}` }, createdAt);
+export async function savePageEdit(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, createdAt?: string,
+  stage?: (file: string, contents: string) => Promise<void>) {
+  const file = pageFile(app, spaceId, slug), text = serializePage(meta, body);
+  if (stage) await stage(file, text);
+  else writeFileSync(file, text);
+  const mtime = stage ? new Date() : statSync(file).mtime;
+  await indexPage(app, spaceId, slug, meta, body.trim() + "\n", mtime.toISOString(), { fromId: `${spaceId}/${slug}` }, createdAt);
 }
 
 /** 并成别名后原件仍在，保留它的引用哈希和锚，撤销时沿用。 */
@@ -484,7 +487,7 @@ export async function listPages(app: App, spaceId: string, viewer?: string): Pro
 }
 
 /** Re-read wiki files from disk (hand edits, git pulls) into the index. */
-export async function syncWiki(app: App, spaceId: string) {
+export async function syncWiki(app: App, spaceId: string, importLimit?: { bytes: number; skipped: number }) {
   const dir = wikiDir(app, spaceId);
   if (!existsSync(dir)) return { indexed: 0, removed: 0 };
   const seen = new Set<string>();
@@ -496,8 +499,12 @@ export async function syncWiki(app: App, spaceId: string) {
       else if (e.name.endsWith(".md")) {
         const slug = relative(dir, full).split(sep).join("/").replace(/\.md$/, "");
         seen.add(`${spaceId}/${slug}`);
+        const stat = statSync(full);
+        // Parsing a page, its links and its search terms needs the whole text.
+        // A device pull has already installed the file, even when indexing must wait.
+        if (importLimit && stat.size > importLimit.bytes) { importLimit.skipped++; continue; }
         const { meta, body } = parsePage(readFileSync(full, "utf8"));
-        if (await indexPage(app, spaceId, slug, meta, body, statSync(full).mtime.toISOString())) indexed++;
+        if (await indexPage(app, spaceId, slug, meta, body, stat.mtime.toISOString())) indexed++;
       }
     }
   };

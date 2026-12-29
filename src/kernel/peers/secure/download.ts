@@ -5,20 +5,20 @@ import { sha256 } from "../../../core/util.ts";
 import { peerFetch, syncPeer } from "../peers.ts";
 import type { FetchOptions } from "../pull-transfer.ts";
 import { recipient, type Envelope } from "./blocks.ts";
-import { readSnapshot } from "./import.ts";
+import { readSnapshot, type ReadContext } from "./import.ts";
 import type { Contents } from "./produce.ts";
-import { resumeCache, type Partial } from "./resume.ts";
+import { resumeCache, Stalled, type Partial } from "./resume.ts";
 
 const mb = (n: number) => (n / 1024 ** 2).toFixed(1) + " MB";
 const at = (id: string) => "/api/peer/snapshot/" + id;
 class Gone extends Error {}
 class Refused extends Error {}
-class Stalled extends Error {}
 
-async function check(res: Response, creating = false) {
+async function check(res: Response, creating = false, offer = false) {
   if (res.ok) return res;
   const message = (await res.json().catch(() => ({})) as { error?: string }).error ?? "HTTP " + res.status;
   if (res.status === 404 && !creating) throw new Gone();
+  if (offer && res.status === 400) throw new Refused("来源设备未接受文件增量请求，请核对参数并更新两端 omem。加密配对可以继续使用");
   if (creating && [404, 405, 426].includes(res.status)) throw new Refused("对方不支持加密快照，请更新后重新配对");
   if (res.status >= 400 && res.status < 500 && ![408, 429].includes(res.status)) throw new Refused(message);
   throw new Error(message);
@@ -107,18 +107,18 @@ async function receive(app: App, peer: string, state: Partial, opts: FetchOption
   } finally { closeSync(fd); }
 }
 
-export async function download(app: App, id: string, contents: Contents, dir: string, opts: FetchOptions) {
+export async function download(app: App, id: string, contents: Contents, dir: string, opts: FetchOptions, ctx: ReadContext = {}) {
   const peer = syncPeer(app, id);
   const log = opts.log ?? (() => {});
   const destination = { home: opts.destination ?? app.home };
   const cache = await resumeCache(destination, JSON.stringify([app.home, peer.pin, sha256(peer.token), contents]), !!opts.memoryOnly, log);
   const create = async () => {
     const to = await recipient();
-    const selection = "selection" in contents ? { ...contents.selection, parts: contents.selection.parts.join(","), history: true } : contents;
+    const selection = "selection" in contents ? { ...contents.selection, parts: contents.selection.parts.join(","), history: true, offer: contents.offer } : contents;
     const reply = await check(await peerFetch(app, id, "/api/peer/snapshot", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...selection, protocol: 2, publicKey: to.publicKey }), timeoutMs: 60_000,
-    }), true);
+    }), true, "selection" in contents && !!contents.offer);
     const envelope = await reply.json() as Envelope & { protocol: number };
     if (envelope.protocol !== 2) throw new Refused("对方没有返回加密快照，已停止接收");
     const key = await to.unwrap(envelope).catch(() => { throw new Refused("加密快照的接收密钥不匹配"); });
@@ -127,27 +127,23 @@ export async function download(app: App, id: string, contents: Contents, dir: st
   };
   for (let round = 0; ; round++) {
     const state = (round === 0 && await cache.previous()) || await retry(opts)("向对方要快照", create);
-    let pause = false;
+    let pause = false, held = false;
+    const cached = state.done;
     try {
-      await receive(app, id, state, opts);
-      return await readSnapshot(state.file, state.id, state.key, dir, contents);
+      if (cached) log("复用已验证的密文，继续拉取剩余附件");
+      else await receive(app, id, state, opts);
+      const result = await readSnapshot(state.file, state.id, state.key, dir, contents, ctx);
+      try { held = cache.complete(state, ctx.checkpoints); }
+      catch (error) { result?.db.close(); throw error; }
+      return result;
     } catch (e) {
       pause = state.kept && e instanceof Stalled;
       if (!(e instanceof Gone) || round >= 2) throw e;
       log("对方的快照已清理，重新要一份");
     } finally {
-      await cache.clear(state, pause);
-      if (!pause) await peerFetch(app, id, at(state.id), { method: "DELETE", timeoutMs: 10_000 })
+      if (!held) await cache.clear(state, pause);
+      if (!cached && !pause) await peerFetch(app, id, at(state.id), { method: "DELETE", timeoutMs: 10_000 })
         .then(r => r.body?.cancel(), () => {});
     }
   }
-}
-
-export async function attachmentNames(app: App, id: string, opts: FetchOptions) {
-  return retry(opts)("读取附件列表", async () => {
-    const res = await check(await peerFetch(app, id, "/api/peer/files"));
-    const { names } = await res.json() as { names: string[] };
-    if (!Array.isArray(names) || names.some(n => typeof n !== "string")) throw new Refused("附件清单不完整");
-    return names;
-  });
 }

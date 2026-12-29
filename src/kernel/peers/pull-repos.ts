@@ -1,9 +1,12 @@
 import { stmt, one, run } from "../../core/db.ts";
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { Fetched } from "./pull-transfer.ts";
 import { git } from "../../core/git.ts";
+import { rootKey } from "./assets/delta.ts";
+import { gitInfo, initGit } from "./assets/receive-git.ts";
+import { gitStream, gitValue, gitWrite, installTree } from "./assets/io.ts";
 
 type PulledRepository = { space: string; checkout: string };
 
@@ -62,15 +65,22 @@ function restore(asset: string, target: string, repo: Repository) {
     check(target, ["read-tree", repo.head]);
   }
   const patch = join(asset, "staged.patch");
-  if (existsSync(patch) && readFileSync(patch).length) check(target, ["apply", "--cached", patch]);
+  if (existsSync(patch) && statSync(patch).size) check(target, ["apply", "--cached", patch]);
   for (const name of readdirSync(join(asset, "tree"))) cpSync(join(asset, "tree", name), join(target, name), { recursive: true, verbatimSymlinks: true });
   writeFileSync(complete, repo.revision);
 }
 
+async function cleanCheckout(root: string) {
+  // A single changed path is enough. Don't buffer a full list of untracked files.
+  for await (const _ of gitStream(root, ["status", "--porcelain", "-z"])) return false;
+  return true;
+}
+
 /** Existing checkouts keep their working files. Remote tips and dirty trees remain accessible. */
-export async function installRepositories(home: string, db: DatabaseSync, fetched: Fetched | string, log: (s: string) => void) {
+export async function installRepositories(home: string, db: DatabaseSync, fetched: Fetched | string, log: (s: string) => void, backup?: string) {
   const fetchedDir = typeof fetched === "string" ? fetched : fetched.dbDir;
   const manifest = readManifest(fetched);
+  const received = typeof fetched !== "string" ? fetched.database : undefined;
   const paths = new Map<string, string>();
   const targets = new Map<string, string>();
   const copies: PulledRepository[] = [];
@@ -91,25 +101,46 @@ export async function installRepositories(home: string, db: DatabaseSync, fetche
       // A matching run may have local work in progress: keep its worktree and save the copy elsewhere.
       if (existsSync(target)) target = inside(home, `repos/pulled/work-${repo.key}-${repo.revision}`);
     } else target = inside(home, `repos/pulled/${encodeURIComponent(repo.space ?? repo.key)}-${repo.revision}`);
-    restore(asset, target, repo);
+    if (received) {
+      const { assets, inventory } = received;
+      const prefix = "repositories/" + repo.key;
+      const info = await gitInfo(assets, prefix, rootKey(repo.root));
+      if (info.branch !== repo.branch || info.head !== repo.head) throw new Error("仓库历史与快照清单不符");
+      const complete = join(target, ".git/omem-pull-revision");
+      const marker = lstatSync(complete, { throwIfNoEntry: false });
+      if (!marker?.isFile() || marker.size !== repo.revision.length || readFileSync(complete, "ascii") !== repo.revision) {
+        if (existsSync(target) && readdirSync(target).length) throw new Error("仓库副本目录已有数据，未覆盖");
+        try {
+          await initGit(assets, prefix, target, info, inventory, backup ? { home, backup } : undefined);
+          if (repo.origin && /^(https?:\/\/|ssh:\/\/|git:\/\/|[^@\s]+@[^:\s]+:)/.test(repo.origin)) check(target, ["remote", "add", "origin", repo.origin]);
+          await installTree(assets, prefix + "/tree", target);
+          writeFileSync(complete, repo.revision, { mode: 0o600 });
+        } catch (error) {
+          rmSync(target, { recursive: true, force: true });
+          throw error;
+        }
+      }
+    } else restore(asset, target, repo);
     targets.set(repo.key, target);
     paths.set(repo.root, target);
     if (!repo.space) continue;
     if (repo.parent == null && !repo.target) copies.push({ space: repo.space, checkout: basename(target) });
     if (local && existsSync(join(local, ".git"))) {
-      const bundle = join(asset, "repo.bundle");
-      if (existsSync(bundle)) {
+      const bundle = received ? target : join(asset, "repo.bundle");
+      if (local !== target && existsSync(bundle) && (!received || repo.head)) {
         const key = encodeURIComponent(repo.space).replaceAll("%", "_");
-        check(local, ["fetch", "-q", bundle, `+refs/*:refs/omem/pulled/${key}/*`]);
-        check(local, ["fetch", "-q", bundle, `+refs/heads/*:refs/remotes/omem-pull/${key}/*`]);
+        await gitWrite(local, ["fetch", "-q", bundle, `+refs/*:refs/omem/pulled/${key}/*`]);
+        await gitWrite(local, ["fetch", "-q", bundle, `+refs/heads/*:refs/remotes/omem-pull/${key}/*`]);
       }
-      // Fast-forward only a clean checkout on the same branch, with a clean remote tree.
-      const branch = git(local, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim();
-      const clean = !check(local, ["status", "--porcelain"]);
-      const remoteClean = !check(target, ["status", "--porcelain"]);
-      const busy = await one(db, "select 1 from runs where kind = 'code' and status in ('queued','running') and (space_id = ? or exists(select 1 from json_each(runs.input, '$.repos') where value = ?)) limit 1", repo.space, repo.space);
-      if (!busy && repo.head && repo.branch === branch && clean && remoteClean && git(local, ["merge-base", "--is-ancestor", "HEAD", repo.head]).ok)
-        check(local, ["merge", "--ff-only", "--no-edit", repo.head]);
+      // Refreshing a restored index may read every blob. Only inspect working files
+      // when a fast-forward is possible and there is no work in progress.
+      if (repo.head && repo.head !== gitValue(local, ["rev-parse", "--verify", "HEAD"], true)
+        && repo.branch === gitValue(local, ["symbolic-ref", "--quiet", "--short", "HEAD"], true)
+        && git(local, ["merge-base", "--is-ancestor", "HEAD", repo.head]).ok) {
+        const busy = await one(db, "select 1 from runs where kind = 'code' and status in ('queued','running') and (space_id = ? or exists(select 1 from json_each(runs.input, '$.repos') where value = ?)) limit 1", repo.space, repo.space);
+        if (!busy && await cleanCheckout(local) && await cleanCheckout(target))
+          await gitWrite(local, ["merge", "--ff-only", "--no-edit", repo.head]);
+      }
       log(`仓库 ${repo.space}：保留本地工作区，远端工作区副本在 ${relative(home, target)}`);
       // Run records must refer to the saved remote checkout, not a different local revision.
     } else {

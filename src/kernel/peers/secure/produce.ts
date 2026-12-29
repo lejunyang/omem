@@ -4,11 +4,12 @@ import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 import { seal } from "./blocks.ts";
 import { exportDatabase } from "../pull-snapshot.ts";
-import { exportAttachments, exportFiles } from "./files.ts";
+import { attachmentList, exportAttachments, exportFiles } from "./files.ts";
 import { recordWriter } from "./records.ts";
 import type { PullSelection } from "../pull-transfer.ts";
+import type { Offer } from "../assets/delta.ts";
 
-export type Contents = { selection: PullSelection } | { files: string[] };
+export type Contents = { selection: PullSelection; offer?: Offer } | { files: string[] };
 
 /** Produce locally even when the receiver has disconnected. Only complete AEAD records
  * can be read while building; the short last record is published after a clean close. */
@@ -25,7 +26,8 @@ export async function produce(home: string, file: string | Writable, id: string,
     } else {
       const opts = contents.selection;
       const { repos, takenAt, since } = await exportDatabase(home, opts, out);
-      const repositories = opts.preview ? [] : await exportFiles(home, opts, out, repos);
+      const repositories = opts.preview ? [] : await exportFiles(home, opts, out, repos, contents.offer);
+      if (contents.offer && opts.parts.includes("files")) await attachmentList(home, out);
       await out.record("manifest", { version: 1, home, parts: opts.parts, repositories, takenAt, since: since ?? null, own: !!opts.own });
     }
     await out.record("end");

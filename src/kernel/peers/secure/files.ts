@@ -1,26 +1,48 @@
-import { spawn, spawnSync } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { createReadStream, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { PullManifest } from "../pull-repos.ts";
 import type { PullSelection } from "../pull-transfer.ts";
-import { libraryMetadata, portableLink } from "./file-paths.ts";
+import { FILE_NAME, libraryMetadata, portableLink } from "./file-paths.ts";
 import type { RecordWriter } from "./records.ts";
+import { digest, fields, fileChunks, gitStream, gitValue as git, UNIT } from "../assets/io.ts";
+import { hint, OID, type Offer } from "../assets/delta.ts";
+import { exportGit } from "../assets/send-git.ts";
 
 type Repository = PullManifest["repositories"][number];
 type Location = Pick<Repository, "target" | "space" | "parent" | "subpath">;
 
-async function file(out: RecordWriter, name: string, mode: number, source: AsyncIterable<Buffer>, hash?: Hash) {
+async function file(out: RecordWriter, name: string, mode: number, source: AsyncIterable<Buffer>, hash?: Hash, have?: Set<string>) {
   await out.record("file", name, mode & 0o777);
   for await (const piece of source) {
     hash?.update(piece);
+    if (have?.size) {
+      const id = digest(piece);
+      if (have.has(hint(id))) { await out.record("reuse", id, piece.length); continue; }
+    }
     await out.bytes(piece);
   }
   await out.record("end-file");
 }
 
-async function tree(out: RecordWriter, source: string, dest: string, hash?: Hash) {
-  if (!libraryMetadata(dest)) return;
+// Large files which exactly match their index entry are already in the Git
+// objects. Compare raw bytes, without invoking any working-tree filters.
+async function indexed(out: RecordWriter, root: string, source: string, dest: string, size: number, mode: number, hash?: Hash) {
+  const path = relative(root, source).split(sep).join("/");
+  const id = git(root, ["rev-parse", "--verify", ":" + path], true);
+  if (!OID.test(id)) return false;
+  const object = createHash(id.length === 40 ? "sha1" : "sha256").update("blob " + size + "\0");
+  const content = createHash("sha256");
+  for await (const bytes of fileChunks(source)) { object.update(bytes); content.update(bytes); }
+  if (object.digest("hex") !== id) return false;
+  const sum = content.digest("hex");
+  hash?.update("git:" + sum);
+  await out.record("indexed", dest, { mode: mode & 0o777, size, id, sum });
+  return true;
+}
+
+async function tree(out: RecordWriter, source: string, dest: string, hash?: Hash, have?: Set<string>, root?: string) {
+  if (!libraryMetadata(dest) || have && dest.split("/").some(p => p.toLowerCase() === ".git")) return;
   const attrs = lstatSync(source);
   if (attrs.isSymbolicLink()) {
     const link = readlinkSync(source);
@@ -28,36 +50,15 @@ async function tree(out: RecordWriter, source: string, dest: string, hash?: Hash
     hash?.update(link);
     await out.record("link", dest, link);
   } else if (attrs.isFile()) {
-    await file(out, dest, attrs.mode, createReadStream(source), hash);
+    if (root && have && attrs.size >= UNIT && !(dest.startsWith("library/") && dest.endsWith(".md"))
+      && await indexed(out, root, source, dest, attrs.size, attrs.mode, hash)) return;
+    await file(out, dest, attrs.mode, have ? fileChunks(source) : createReadStream(source), hash, have);
   } else if (attrs.isDirectory() && !hash) {
     if (dest === "library/.git") {
       const format = git(join(source, ".."), ["rev-parse", "--show-object-format"]).trim();
       await out.record("library-git", format);
     } else await out.record("dir", dest);
-    for (const name of readdirSync(source)) await tree(out, join(source, name), dest + "/" + name);
-  }
-}
-
-const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_OPTIONAL_LOCKS: "0" };
-
-function git(root: string, args: string[], optional = false) {
-  const r = spawnSync("git", ["--literal-pathspecs", "-C", root, ...args], { encoding: "utf8", maxBuffer: 256 * 1024 ** 2, env: gitEnv });
-  if (r.status !== 0 && !optional) throw new Error("无法读取仓库 " + args[0]);
-  return r.status === 0 ? r.stdout : "";
-}
-
-/** Bundle and index patch go straight to stdout. No checkout, patch file or Git archive on the sender. */
-async function gitFile(root: string, args: string[], dest: string, out: RecordWriter, hash?: Hash) {
-  const proc = spawn("git", ["--literal-pathspecs", "-C", root, ...args], { env: gitEnv, stdio: ["ignore", "pipe", "ignore"] });
-  const status = new Promise<number | null>(resolve => {
-    proc.on("error", () => resolve(null));
-    proc.on("close", resolve);
-  });
-  try {
-    await file(out, dest, 0o600, proc.stdout, hash);
-    if (await status !== 0) throw new Error("无法导出仓库 " + args[0]);
-  } finally {
-    if (proc.exitCode === null) proc.kill();
+    for (const name of readdirSync(source)) await tree(out, join(source, name), dest + "/" + name, undefined, have, root);
   }
 }
 
@@ -72,7 +73,10 @@ function repoFile(root: string, name: string) {
   return join(root, name);
 }
 
-export async function exportFiles(home: string, opts: PullSelection, out: RecordWriter, repos: { id: string; root_path: string }[]) {
+export async function exportFiles(home: string, opts: PullSelection, out: RecordWriter, repos: { id: string; root_path: string }[], offer?: Offer) {
+  const have = offer && new Set(offer.blocks);
+  const sendGit = (dir: string) => (path: string, data: AsyncIterable<Buffer>, hash?: Hash) =>
+    file(out, dir + "/" + path, 0o600, data, hash);
   const homePath = realpathSync(home);
   const inside = (dir: string, path: string) => {
     const rel = relative(dir, path);
@@ -95,19 +99,32 @@ export async function exportFiles(home: string, opts: PullSelection, out: Record
     const key = String(seen.size);
     const dir = "repositories/" + key;
     await out.record("dir", dir + "/tree");
-    const head = git(root, ["rev-parse", "--verify", "HEAD"], true);
-    const branch = git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], true).trim() || null;
-    const refs = git(root, ["for-each-ref", "--format=%(refname) %(objectname)"]).trim();
-    if (refs || head) await gitFile(root, ["bundle", "create", "-", "--all", ...(head ? ["HEAD"] : [])], dir + "/repo.bundle", out);
-    const hash = createHash("sha256").update(head).update(refs).update(branch ?? "");
-    await gitFile(root, ["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"], dir + "/staged.patch", out, hash);
-    const names = git(root, ["ls-files", "-z", "--cached", "--recurse-submodules"]) + git(root, ["ls-files", "-z", "--others", "--exclude-standard"]);
-    for (const name of [...new Set(names.split("\0").filter(Boolean))].sort()) {
+    const hash = createHash("sha256");
+    let head: string | null, branch: string | null;
+    if (offer) {
+      ({ head, branch } = await exportGit(root, offer, false, sendGit(dir), hash));
+    } else {
+      // Encrypted v2 clients predating block negotiation and standalone offline exports.
+      head = git(root, ["rev-parse", "--verify", "HEAD"], true) || null;
+      branch = git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], true) || null;
+      const refs = git(root, ["for-each-ref", "--format=%(refname) %(objectname)"]);
+      if (refs || head) await sendGit(dir)("repo.bundle", gitStream(root, ["bundle", "create", "-", "--all", ...(head ? ["HEAD"] : [])]));
+      hash.update(head ?? "").update(refs).update(branch ?? "");
+      await sendGit(dir)("staged.patch", gitStream(root, ["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"]), hash);
+    }
+    const names = gitStream(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"]);
+    for await (const name of fields(names)) {
       const from = repoFile(root, name);
       const attrs = from && lstatSync(from, { throwIfNoEntry: false });
-      if (!from || !attrs || attrs.isDirectory()) continue;
+      if (!from || !attrs) continue;
+      if (attrs.isDirectory()) {
+        // A gitlink needs its empty mount point before the parent checkout
+        // can be checked for local edits. The submodule owns its own files.
+        await out.record("dir", dir + "/tree/" + name);
+        continue;
+      }
       hash.update(name).update(String(attrs.mode));
-      await tree(out, from, dir + "/tree/" + name, hash);
+      await tree(out, from, dir + "/tree/" + name, hash, have, root);
     }
     let origin = git(root, ["remote", "get-url", "origin"], true).trim() || null;
     if (origin && /^(https?|ssh|git):\/\//.test(origin)) {
@@ -119,7 +136,7 @@ export async function exportFiles(home: string, opts: PullSelection, out: Record
       origin = url.href;
     }
     if (origin && !/^(https?:\/\/|ssh:\/\/|git:\/\/|[^@\s]+@[^:\s]+:)/.test(origin)) origin = null;
-    const entry: Repository = { key, root, ...where, origin, branch, head: head.trim() || null, revision: hash.digest("hex").slice(0, 20) };
+    const entry: Repository = { key, root, ...where, origin, branch, head, revision: hash.digest("hex").slice(0, 20) };
     repositories.push(entry);
     seen.set(real, entry);
     if (!existsSync(join(root, ".gitmodules"))) return;
@@ -145,11 +162,15 @@ export async function exportFiles(home: string, opts: PullSelection, out: Record
           if (lstatSync(checkout).isDirectory()) await save(checkout, { target: target + "/" + space, space: null });
         }
       } else if (lstatSync(from).isDirectory() && existsSync(join(from, ".git"))) await save(from, { target, space: null });
-      else await tree(out, from, target);
+      else await tree(out, from, target, undefined, have);
     }
   }
   for (const dir of [...opts.parts.includes("library") ? ["library"] : [], ...opts.own ? ["evals"] : []])
-    if (existsSync(join(home, dir))) await tree(out, join(home, dir), dir);
+    if (existsSync(join(home, dir))) {
+      const root = dir === "library" && lstatSync(join(home, dir, ".git"), { throwIfNoEntry: false })?.isDirectory() ? join(home, dir) : undefined;
+      if (offer && root) await exportGit(root, offer, true, sendGit("library-history"));
+      await tree(out, join(home, dir), dir, undefined, have, root);
+    }
   return repositories;
 }
 
@@ -159,4 +180,24 @@ export async function exportAttachments(home: string, names: string[], out: Reco
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
     await tree(out, path, "files/" + name);
   }
+}
+
+/** Bind a stable attachment list to this snapshot, including the expected size.
+ * The names are already content addresses. No attachment body is read for preview. */
+export async function attachmentList(home: string, out: RecordWriter) {
+  const dir = join(home, "files");
+  await out.record("file", "attachment-list", 0o600);
+  let lines = "";
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) for (const name of readdirSync(dir)) {
+    if (!FILE_NAME.test(name)) continue;
+    const file = lstatSync(join(dir, name), { throwIfNoEntry: false });
+    if (!file?.isFile()) continue;
+    lines += name + " " + file.size + "\n";
+    if (lines.length >= 65536) {
+      await out.bytes(Buffer.from(lines));
+      lines = "";
+    }
+  }
+  if (lines) await out.bytes(Buffer.from(lines));
+  await out.record("end-file");
 }

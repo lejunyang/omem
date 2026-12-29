@@ -8,9 +8,9 @@ import { findSpace } from "../../../core/spaces.ts";
 import { localStamp, now } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
-import { rewritings } from "../../../kernel/peers/library-history.ts";
+import { stagedHistory, type StagedHistory } from "../../../kernel/peers/library-history.ts";
 import { findPeer, listPeers } from "../../../kernel/peers/peers.ts";
-import { cleanupFetched, fetchPeer, fetchRemote, sanitizeLibrary, type Fetched } from "../../../kernel/peers/pull.ts";
+import { cleanupFetched, fetchPeer, fetchRemote, type Fetched } from "../../../kernel/peers/pull.ts";
 import { carryOut, noteCleaned, notReady, restore, underway, type Step } from "./carry-out.ts";
 import { listCopies } from "./copies.ts";
 import { findErased, pageName, stillOpen, type Found, type Plan } from "./find.ts";
@@ -80,7 +80,7 @@ export function eraseHistoryCommand(program: Command, open: Open, running: (app:
     .action(async (o: { dryRun?: boolean; apply?: boolean; all?: boolean; from?: string; remoteHome: string; to?: string; restore?: string | true; copies?: boolean }) => {
       if (o.dryRun && (o.apply || o.restore)) throw new Error("--dry-run 只列出来，不能和 --apply、--restore 一起用");
       const local = await open(), app = o.to ? await open(resolve(o.to)) : local;
-      let fetched: Fetched | undefined;
+      let fetched: Fetched | undefined, history: StagedHistory | undefined;
       try {
         if (o.copies) return await showCopies(app);
         if (o.restore) return await undoIt(app, o.restore, running);
@@ -90,12 +90,12 @@ export function eraseHistoryCommand(program: Command, open: Open, running: (app:
         const before = underway(app)?.touching ? notReady(app) : [];
         if (before.length) throw new Error(before.join("\n"));
         if (o.from) {
-          const opts = { selection: { parts: ["library" as const], strip: true, since: now() }, log: (s: string) => console.error(s) };
+          const opts = { destination: app.home, selection: { parts: ["library" as const], strip: true, since: now() }, log: (s: string) => console.error(s) };
           fetched = findPeer(local, o.from) ? await fetchPeer(local, o.from, opts) : await fetchRemote(local, o.from, o.remoteHome, opts);
-          sanitizeLibrary(fetched.libraryDir);
+          history = await stagedHistory(fetched.database!, app.libraryDir);
         }
         const look = async () => {
-          const plan = fetched ? await planSwitch(app, fetched.libraryDir) : await findErased(app, app.libraryDir), said = await describePlan(app, plan, o.all);
+          const plan = history ? await planSwitch(app, history) : await findErased(app, app.libraryDir), said = await describePlan(app, plan, o.all);
           console.log(said.length ? said.join("\n") : "知识库的历史里没有擦掉的内容。");
           return plan;
         };
@@ -121,7 +121,8 @@ export function eraseHistoryCommand(program: Command, open: Open, running: (app:
         if (!plan.touched.size) return await noteCleaned(app, plan, { backup: "", rewritten: 0, id: "", remaining: new Set() }, now());
         const typed = await input({ message: `会先备份整个知识库。确认的话，输入要改写的提交数 ${plan.touched.size}（别的输入都不做）` });
         if (typed.trim() !== String(plan.touched.size)) return console.log("没有改。");
-        const done = await carryOut(app, plan, { ...(fetched ? { theirs: { dir: fetched.libraryDir, rewritings: rewritings(fetched.libraryDir) } } : {}), on: (s) => { if (SAID[s]) console.error(SAID[s]); } });
+        const theirs = history && { rewritings: history.list, install: history.install };
+        const done = await carryOut(app, plan, { theirs, on: (s) => { if (SAID[s]) console.error(SAID[s]); } });
         console.log(finished(app, plan, done, o.from));
       } finally {
         if (fetched) cleanupFetched(fetched);

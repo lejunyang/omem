@@ -11,6 +11,7 @@ import { upsertSource } from "../sources/store.ts";
 import { onlyAbout } from "./cited.ts";
 import type { Hold } from "./held.ts";
 import { blankStored, REMOVED, type Passages } from "./passages.ts";
+import { incomingFiles } from "./incoming-files.ts";
 import { WORLD_DIRS, worldsPage } from "./worlds.ts";
 
 /**
@@ -261,6 +262,20 @@ async function keptPrompts(app: App, c: SweepContext, data: string, close: boole
 const MAX_FILE = 8 * 1024 * 1024;
 /** The files under a directory of the data directory with any of it in them. */
 async function scratch(app: App, c: SweepContext, dir: string, passages = c.all, close = true): Promise<number> {
+  const assets = incomingFiles.get(app);
+  if (assets) {
+    let found = 0;
+    for await (const file of assets.entries(dir.replaceAll("\\", "/"))) {
+      if (file.kind !== "file" || file.size > MAX_FILE || file.name.split("/").some(n => n === ".git" || n === "node_modules")) continue;
+      const [root, part] = file.name.split("/");
+      if (WORLD_DIRS.has(join(root, part))) continue;
+      const text = await assets.text(file.name, MAX_FILE);
+      if (!text || text.includes("\u0000") || !passages.find(text, close).length) continue;
+      await assets.remove(file.name);
+      found++;
+    }
+    return found;
+  }
   const root = join(app.home, dir);
   if (!existsSync(root)) return 0;
   let n = 0;

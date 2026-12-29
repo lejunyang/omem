@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -74,7 +74,8 @@ describe("calling back a device that dials out", () => {
       const copy = await fetchPeer(server.app, "laptop", { selection: { parts: ["files"], strip: true }, pollMs: 25, stallMs: 8000, retryMs: 100 });
       try {
         expect(copy.database!.manifest.home).toBe(laptop.home);
-        expect(readFileSync(join(copy.filesDir, name), "utf8")).toBe("report");
+        expect(await copy.database!.assets.text("files/" + name)).toBe("report");
+        expect(existsSync(copy.filesDir)).toBe(false);
         expect(existsSync(join(copy.dbDir, "omem.db"))).toBe(false);
         expect(existsSync(join(copy.dbDir, "pull-manifest.json"))).toBe(false);
         expect(existsSync(join(relay.home, "tmp", "pull-held"))).toBe(false);

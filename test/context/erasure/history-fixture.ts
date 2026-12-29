@@ -1,4 +1,4 @@
-import { snapshotInto } from "../../kernel/peers/secure/fixture.ts";
+import { encryptedFixture, snapshotInto } from "../../kernel/peers/secure/fixture.ts";
 import { seqMap } from "../../../src/core/seq.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -48,7 +48,7 @@ export async function snapshot(app: App): Promise<Fetched> {
   await snapshotInto(app, dir);
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
-export const pull = async (to: App, from: App) => { const copy = await snapshot(from); try { return (await mergeLibrary(to, copy)).wiki!; } finally { cleanupFetched(copy.dbDir); } };
+export const pull = async (to: App, from: App) => { const copy = await encryptedFixture(to, from); try { return (await mergeLibrary(to, copy)).wiki!; } finally { cleanupFetched(copy); } };
 
 const chatText = async (app: App) => (await one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_a'"))!.id;
 /**

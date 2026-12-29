@@ -1,4 +1,3 @@
-import { once } from "node:events";
 import type { Writable } from "node:stream";
 
 // A length-delimited sequence inside the compressed, authenticated stream. The high bit
@@ -13,10 +12,10 @@ export function recordWriter(target: Writable) {
     head.writeUInt32BE(value.length + (raw ? RAW : 0));
     if (target.destroyed) throw target.errored ?? new Error("写入加密快照失败");
     target.write(head);
-    if (!target.write(value)) {
-      if (target.destroyed) throw target.errored ?? new Error("写入加密快照失败");
-      await once(target, "drain");
-    }
+    // The file reader reuses its input buffer after this promise resolves.
+    await new Promise<void>((resolve, reject) => {
+      target.write(value, error => error ? reject(error) : resolve());
+    });
   };
   return {
     record: (...args: unknown[]) => write(Buffer.from(JSON.stringify(args)), false),
@@ -40,7 +39,7 @@ export async function* records(source: AsyncIterable<Uint8Array>): AsyncGenerato
         const size = head.readUInt32BE();
         binary = size >= RAW;
         const length = size % RAW;
-        if (!length || length > MAX_RECORD) throw new Error("同步记录长度不合法");
+        if (!length || length > (binary ? 1024 * 1024 : MAX_RECORD)) throw new Error("同步记录长度不合法");
         part = Buffer.allocUnsafe(length);
       } else {
         if (binary) yield part;

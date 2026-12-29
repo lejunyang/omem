@@ -9,12 +9,18 @@ import { hostAccount } from "../../identity/space-jobs.ts";
 import { requireHistoryAware } from "../library-history.ts";
 import { FILE_NAME, parseParts } from "../pull-transfer.ts";
 import { byteRange, clearHeldSnapshots, closeHeldSnapshots, dropHeldSnapshot, heldSnapshot, holdSnapshot } from "../pull-held.ts";
+import { sweepSsh } from "../secure/ssh-held.ts";
 import { sweepReceived } from "../secure/resume.ts";
+import { MAX_HINTS, MAX_ROOTS, MAX_TIPS, OID, TOKEN } from "../assets/delta.ts";
 import { RECIPIENT } from "../secure/blocks.ts";
 
 const upgrade = () => new HttpError(426, "加密快照需要两端更新 omem，并用 omem2. 配对码重新添加设备");
 const create = z.object({
   protocol: z.literal(2), publicKey: z.string().regex(RECIPIENT),
+  offer: z.object({
+    version: z.literal(1), history: z.boolean().optional(), blocks: z.array(z.string().regex(TOKEN)).max(MAX_HINTS),
+    git: z.array(z.object({ scope: z.string().regex(TOKEN), tips: z.array(z.string().regex(OID)).max(MAX_TIPS) }).strict()).max(MAX_ROOTS),
+  }).strict().optional(),
   parts: z.string().max(200).optional(), strip: z.boolean().optional(), since: z.string().datetime().optional(),
   own: z.boolean().optional(), preview: z.boolean().optional(), history: z.boolean().optional(), files: z.array(z.string().regex(FILE_NAME)).min(1).max(500).optional(),
 }).strict();
@@ -25,6 +31,7 @@ export function registerSnapshots(server: FastifyInstance, app: App) {
   const clean = () => {
     if (sweeping) return;
     sweeping = true;
+    try { sweepSsh(app.home); } catch { console.warn("[omem] 暂时无法清理 SSH 同步密文"); }
     const homes = new Set([app.home, ...app.config.backups.map(b => b.to)]);
     void Promise.all([...homes].map(home => sweepReceived({ home }).catch(() => console.warn("[omem] 无法清理过期的同步缓存"))))
       .finally(() => { sweeping = false; });
@@ -66,7 +73,7 @@ export function registerSnapshots(server: FastifyInstance, app: App) {
     if (b.files) return holdSnapshot(app, caller, b.publicKey, { files: [...new Set(b.files)] });
     const parts = partsOf(b.parts);
     requireHistoryAware(app, parts, !!b.history);
-    return holdSnapshot(app, caller, b.publicKey, { selection: { parts, strip: b.strip, since: b.since, own: b.own, preview: b.preview } });
+    return holdSnapshot(app, caller, b.publicKey, { selection: { parts, strip: b.strip, since: b.since, own: b.own, preview: b.preview }, offer: b.offer });
   });
   const info = async (req: FastifyRequest) => {
     await owner(req);

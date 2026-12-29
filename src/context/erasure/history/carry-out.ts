@@ -58,7 +58,7 @@ const HOW = (app: App, backup: string) => `这是清理知识库历史之前的�
 `;
 
 /** `theirs`: the history another device has cleaned already, which this one goes over to (others.ts). `on`: told as each step is through. */
-export async function carryOut(app: App, plan: Plan, opts: { theirs?: { dir: string; rewritings: Rewriting[] }; on?: (step: Step) => void } = {}): Promise<Done> {
+export async function carryOut(app: App, plan: Plan, opts: { theirs?: { dir?: string; install?: () => Promise<void>; rewritings: Rewriting[] }; on?: (step: Step) => void } = {}): Promise<Done> {
   const problems = notReady(app, plan);
   if (problems.length) throw new Error(problems.join("\n"));
   const dir = app.libraryDir, git = join(dir, ".git"), at = now(), backup = backupName(app, at), kept = join(backup, "library"), on = opts.on ?? (() => {});
@@ -78,6 +78,9 @@ export async function carryOut(app: App, plan: Plan, opts: { theirs?: { dir: str
     writeFileSync(join(backup, "erase-history.json"), JSON.stringify({ at, home: app.home, receipts }), { flush: true });
     writeFileSync(join(backup, "怎么退回去.txt"), HOW(app, backup), { flush: true });
     on("copied");
+    // Fetching and previewing kept the other history encrypted. Only an approved
+    // switch, after the local backup, needs its objects in the final Git store.
+    await opts.theirs?.install?.();
     made = writeAnew(dir, workDir(app), plan, opts.theirs?.dir);
     remaining = await check(app, dir, plan, made);
     if (gitText(dir, ["rev-parse", "HEAD"]) !== plan.history.head) throw new Error("知识库刚刚有了新的提交，没有开始：确认服务停着，再来一次");

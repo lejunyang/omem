@@ -5,6 +5,7 @@ import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { App } from "../../core/app.ts";
 import { json } from "../../core/util.ts";
 import { getText, storedIn, textPath } from "../../kernel/base/text-store.ts";
+import { cleanWorlds, incomingFiles } from "./incoming-files.ts";
 import type { SweepContext } from "./traces.ts";
 
 /**
@@ -25,6 +26,8 @@ type At = [step: "blobs", part: string] | [step: "rows", file: string, byte: num
 type Page = { found: number; after: At | null };
 /** One page, as much as a moment allows: how many things were found in it, and where the next one starts (null: that was the last). */
 export async function worldsPage(app: App, c: SweepContext, after: unknown[] | null, hits: number): Promise<Page> {
+  const incoming = incomingFiles.get(app);
+  if (incoming) return cleanWorlds(incoming, c, hits);
   if (!existsSync(join(app.home, "evals"))) return { found: 0, after: null };
   const until = performance.now() + MOMENT;
   let found = 0, at = (after ?? ["blobs", ""]) as At | null;

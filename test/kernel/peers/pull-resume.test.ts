@@ -129,7 +129,8 @@ describe("pulling a snapshot over a link that breaks", async () => {
     const fetched = await fetchPeer(B, "server", { selection: { parts: ["library"], strip: true }, log: (s) => said.push(s), ...quick });
     try {
       expect(await titles(fetched)).toHaveLength(40);
-      expect(existsSync(join(fetched.libraryDir, ".git"))).toBe(true);
+      expect(await fetched.database!.assets.get("library-history/info")).toBeDefined();
+      expect(existsSync(fetched.libraryDir)).toBe(false);
     } finally { cleanupFetched(fetched); }
     // Resume exactly where the previous ciphertext range was cut.
     const starts = seen.filter((s) => s.includes("/data ")).map((s) => Number(/bytes=(\d+)-/.exec(s)![1]));
@@ -184,7 +185,13 @@ describe("pulling a snapshot over a link that breaks", async () => {
     try {
       expect(seen.slice(start).find(s => s.includes("/data "))).toContain("bytes=102400-");
       expect(seen.filter(s => s === "POST /api/peer/snapshot")).toHaveLength(1);
-      expect(readFileSync(join(fetched.libraryDir, "example.bin")).equals(payload)).toBe(true);
+      let offset = 0;
+      for await (const bytes of fetched.database!.assets.read("library/example.bin")) {
+        expect(bytes.equals(payload.subarray(offset, offset + bytes.length))).toBe(true);
+        offset += bytes.length;
+      }
+      expect(offset).toBe(payload.length);
+      expect(readdirSync(fetched.dbDir)).toEqual([expect.stringMatching(/\.enc$/)]);
       expect(existsSync(join(fetched.dbDir, "omem.db"))).toBe(false);
       expect(await titles(fetched)).toHaveLength(40);
       expect(heldOnDisk()).toEqual([]);
@@ -192,6 +199,41 @@ describe("pulling a snapshot over a link that breaks", async () => {
       expect(vault.size).toBe(0);
     } finally { cleanupFetched(fetched); }
   }, 30_000);
+
+  pullIt("第二批附件断网后复用已收完的密文，重启只接着拿中断的那一批", async () => {
+    allowVault();
+    const names = [...Array.from({ length: 500 }, (_, i) => i.toString(16).padStart(16, "0") + ".png"), "ffffffffffffffff.bin"];
+    const large = randomBytes(1024 * 1024 + 250_000);
+    for (const name of names) writeFileSync(join(A.filesDir, name), name.endsWith(".bin") ? large : "sample");
+    const opts = { ...quick, selection: { parts: ["files" as const], strip: true } };
+    try {
+      await expect(fetchPeer(B, "server", { ...opts, stallMs: 400, log: line => {
+        if (line.includes("500/501")) link.cutDataAfter = 100_000;
+        if (line.includes("时断了")) link.cutDataAfter = 0;
+      } })).rejects.toThrow(/没再收到数据/);
+      expect(readdirSync(receiveDir).filter(n => n.endsWith(".done.enc"))).toHaveLength(2);
+      expect(vault.size).toBe(3);
+      expect(readdirSync(join(B.home, "tmp", "pull-import"))).toEqual([]);
+      link.cutDataAfter = -1;
+      const [last] = heldOnDisk();
+      await vi.waitFor(() => expect(existsSync(join(A.home, "tmp", "pull-held", last, "complete"))).toBe(true), { timeout: 10_000 });
+      closeHeldSnapshots(A);
+      clearHeldSnapshots(A);
+      const at = seen.length;
+      const copy = await fetchPeer(B, "server", opts);
+      try {
+        expect(seen.slice(at).some(s => s.startsWith("POST"))).toBe(false);
+        expect(seen.slice(at).find(s => s.includes("/data "))).toContain("bytes=100000-");
+        expect(copy.fetchedFiles).toHaveLength(501);
+        expect(existsSync(copy.filesDir)).toBe(false);
+        const contents: Buffer[] = [];
+        for await (const chunk of copy.database!.assets.read("files/ffffffffffffffff.bin")) contents.push(chunk);
+        expect(Buffer.concat(contents).equals(large)).toBe(true);
+        expect(vault.size).toBe(0);
+        expect(readdirSync(receiveDir)).toHaveLength(0);
+      } finally { cleanupFetched(copy); }
+    } finally { for (const name of names) rmSync(join(A.filesDir, name), { force: true }); }
+  }, 45_000);
 
   pullIt("expires a stopped download, discards ciphertext even while locked and retries key removal", async () => {
     const { file } = await pause();
@@ -232,7 +274,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
       expect(await titles(fetched)).toHaveLength(40);
       expect(fetched.database!.manifest.takenAt).toBeTruthy();
       expect(readdirSync(fetched.dbDir).filter(name => name !== "files")).toEqual([expect.stringMatching(/^[a-f\d-]+\.enc$/)]);
-      expect(readdirSync(fetched.filesDir)).toEqual([]);
+      expect(existsSync(fetched.filesDir)).toBe(false);
       expect(seen.filter(s => s.includes("/data "))).toHaveLength(1);
     } finally { cleanupFetched(fetched); }
   });

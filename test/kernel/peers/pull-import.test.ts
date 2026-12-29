@@ -25,13 +25,16 @@ it("restores Chinese names, Git history and safe relative links without private 
       symlinkSync("../secrets", join(app.libraryDir, "outside"));
     } catch (error) { if (process.platform !== "win32") throw error; }
     const memory = await fixtureExport(app.home, dir, { selection: { parts: ["library"] } });
-    memory!.db.close();
-    expect(readFileSync(join(dir, "library", "示例库", "说明.md"), "utf8")).toBe("# 说明\n");
-    expect(existsSync(join(dir, "omem.db"))).toBe(false);
-    expect(readFileSync(join(dir, "library", ".git", "config"), "utf8")).not.toContain("localSetting");
-    expect(existsSync(join(dir, "library", ".git", "hooks", "post-merge"))).toBe(false);
-    expect(lstatSync(join(dir, "library", "outside"), { throwIfNoEntry: false })).toBeUndefined();
-    if (process.platform !== "win32") expect(lstatSync(join(dir, "library", "log")).isSymbolicLink()).toBe(true);
+    try {
+      const { assets } = memory!;
+      expect(await assets.text("library/示例库/说明.md")).toBe("# 说明\n");
+      expect(readdirSync(dir)).toEqual([expect.stringMatching(/\.enc$/)]);
+      expect(await assets.text("library/.git/config")).not.toContain("localSetting");
+      expect(await assets.get("library/.git/hooks/post-merge")).toBeUndefined();
+      expect(await assets.get("library/outside")).toBeUndefined();
+      if (process.platform !== "win32") expect(await assets.get("library/log")).toMatchObject({ kind: "link", link: "old.log" });
+    } finally { memory!.db.close(); }
+    expect(readdirSync(dir)).toEqual([]);
   } finally {
     app.db.close();
     rmSync(dir, { recursive: true, force: true });

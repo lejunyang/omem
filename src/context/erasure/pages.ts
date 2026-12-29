@@ -4,6 +4,7 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { forgetPageVectors } from "../search/vectors/page-vectors.ts";
+import { incomingFiles, incomingPath, pageText } from "./incoming-files.ts";
 import { extractCites, indexPage, pageFile, parsePage, removeIndex, resolveSourceRef, savePageEdit } from "../wiki/pages/storage.ts";
 import type { HeldPage, Hold } from "./held.ts";
 import type { Gone } from "./gone.ts";
@@ -52,8 +53,9 @@ export const split = (id: string) => ({ spaceId: id.slice(0, id.indexOf("/")), s
 /** What a page says from what is deleted: all of it, or the paragraphs that cite it. */
 export async function pageTexts(app: App, id: string, only: boolean, gone: CiteGone, memories: ReadonlySet<string>): Promise<string[]> {
   const { spaceId, slug } = split(id), file = pageFile(app, spaceId, slug);
-  if (!existsSync(file)) return [];
-  const { meta, body } = parsePage(readFileSync(file, "utf8"));
+  const raw = await pageText(app, file);
+  if (raw === undefined) return [];
+  const { meta, body } = parsePage(raw);
   return only ? [meta.title, meta.summary ?? "", ...(meta.asks ?? []), body] : await seqFilter(paragraphs(body), (p) => rests(app, spaceId, p, gone, memories));
 }
 
@@ -75,8 +77,8 @@ async function cover(app: App, spaceId: string, body: string, erasureId: string,
 /** Inside the caller's transaction; the library is committed by the caller once that is through. Returns what each covered paragraph still stands on; null when there is no such page. */
 export async function hidePage(app: App, hold: Hold, erasureId: string, id: string, only: boolean, gone: CiteGone, memories: ReadonlySet<string>, text: Gone): Promise<Record<string, string[]> | null> {
   const { spaceId, slug } = split(id), file = pageFile(app, spaceId, slug);
-  if (!existsSync(file)) return null;
-  const raw = readFileSync(file, "utf8");
+  const raw = await pageText(app, file), assets = incomingFiles.get(app);
+  if (raw === undefined) return null;
   // How each citation stood when it was written comes back with the page.
   const createdAt = (await one<{ at: string | null }>(app.db, "select created_at at from pages where id = ?", id))?.at ?? null;
   await hold.copy("page_cites", "page_id = ?", id);
@@ -84,7 +86,8 @@ export async function hidePage(app: App, hold: Hold, erasureId: string, id: stri
   if (only) {
     await hold.keep("page", id, { spaceId, slug, raw, createdAt } satisfies HeldPage);
     await removeIndex(app, id);
-    rmSync(file);
+    if (assets) await assets.remove(incomingPath(app.home, file));
+    else rmSync(file);
     return {};
   }
   const page = parsePage(raw), covered = await cover(app, spaceId, page.body, erasureId, gone, memories, text);
@@ -92,7 +95,12 @@ export async function hidePage(app: App, hold: Hold, erasureId: string, id: stri
   const title = await text.take(page.meta.title, spaceId), summary = page.meta.summary && await text.take(page.meta.summary, spaceId);
   const asks = await maybe(page.meta.asks, (xs) => seqFilter(xs, async (a) => !await text.in(a, spaceId)));
   await hold.keep("page", id, { spaceId, slug, raw, createdAt, parts: covered.parts } satisfies HeldPage);
-  await savePageEdit(app, spaceId, slug, { ...page.meta, ...(title ? { title } : {}), ...(summary ? { summary } : {}), ...(asks ? { asks } : {}) }, covered.body);
+  const meta = { ...page.meta, ...(title ? { title } : {}), ...(summary ? { summary } : {}), ...(asks ? { asks } : {}) };
+  await savePageEdit(app, spaceId, slug, meta, covered.body, undefined, assets && (async (path, contents) => {
+    const target = await assets.get(incomingPath(app.home, path));
+    if (!target) throw new Error("加密导入区缺少待清理的页面");
+    await assets.replace(target, contents);
+  }));
   // Of the text as it was, its headings among them: made again from what is left.
   await forgetPageVectors(app, id);
   return covered.left;

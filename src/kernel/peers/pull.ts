@@ -6,8 +6,12 @@ import { pluginSettings, resolveSettings } from "../modules/plugins/settings.ts"
 import { readSettingsRecord } from "../modules/plugins/store.ts";
 import { changedTelemetryDestination } from "../modules/plugins/telemetry/telemetry-destinations.ts";
 import { OWNER } from "../../core/users.ts";
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import { destination, fileHash, gitStream, gitValue, GIT_LIMITS, installFile, installTree, writeFinal } from "./assets/io.ts";
+import { installArtifacts, installAttachments, installEvaluations, restoreLibrary } from "./assets/install.ts";
+import { rewriteStaged } from "./assets/markdown.ts";
+import { importLibraryCommit } from "./assets/receive-git.ts";
+import type { StagedFiles } from "./assets/store.ts";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -28,11 +32,11 @@ import { listSpaces } from "../../core/spaces.ts";
 import { copyForMerge, restoreDatabase } from "./pull-snapshot.ts";
 import { columns, quote, rowBatches, valuesFor } from "./secure/batches.ts";
 import { dropSyncTriggers, pauseImportedLongTasks, paged, prepareData, preparedSources, pullTables, rewriteLibrary, SET_APART, type Row } from "./pull-data.ts";
-import { historiesApart, learnRewritings, type Apart } from "./library-history.ts";
+import { historiesApart, learnRewritings, stagedHistory, type Apart } from "./library-history.ts";
 import { takeOwnFiles, takeOwnTables } from "./pull-own.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
-import { now, sha256 } from "../../core/util.ts";
-import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
+import { now } from "../../core/util.ts";
+import { PULL_PARTS, type Fetched, type PullPart, type ReceivedSnapshot } from "./pull-transfer.ts";
 export { fetchRemote, fetchPeer, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
 
 /** Pull is a one-way merge of business data, library files, originals, repositories and run artifacts.
@@ -40,7 +44,7 @@ export { fetchRemote, fetchPeer, parseParts, PULL_PARTS, PULL_PART_LABELS, type 
  * Portable row identities distinguish integer primary keys allocated independently on two machines. */
 export type PullOptions = { overwrite?: boolean; remoteHome?: string; dryRun?: boolean; log?: (s: string) => void };
 /** The other side's data on its way in: a private copy, to be changed freely (what is changed is no newer for it). */
-export type Incoming = { db: Db; dir: string; libraryDir: string; filesDir: string };
+export type Incoming = { db: Db; dir: string; libraryDir: string; filesDir: string; assets?: StagedFiles };
 /** What was deleted on purpose, between devices (context/erasure/devices.ts). */
 export type PeerErasure = {
   /**
@@ -115,14 +119,14 @@ function copyDirContents(from: string, to: string) {
 /** Copy artifacts from the winning version of each run; keep conflicting local files beside them. */
 async function copyArtifacts(db: DatabaseSync, incoming: Db, from: string, to: string) {
   if (!existsSync(from)) return;
-  const copy = (src: string, dest: string) => {
+  const copy = async (src: string, dest: string): Promise<void> => {
     mkdirSync(dirname(dest), { recursive: true });
     if (lstatSync(src).isDirectory()) {
       mkdirSync(dest, { recursive: true });
-      for (const name of readdirSync(src)) copy(join(src, name), join(dest, name));
+      for (const name of readdirSync(src)) await copy(join(src, name), join(dest, name));
     } else if (!existsSync(dest)) cpSync(src, dest, LINK_AS_WRITTEN);
-    else if (lstatSync(src).isFile() && lstatSync(dest).isFile() && !readFileSync(src).equals(readFileSync(dest))) {
-      const backup = `${dest}.local-${sha256(readFileSync(dest)).slice(0, 12)}`;
+    else if (lstatSync(src).isFile() && lstatSync(dest).isFile() && await fileHash(src) !== await fileHash(dest)) {
+      const backup = `${dest}.local-${(await fileHash(dest)).slice(0, 12)}`;
       if (!existsSync(backup)) cpSync(dest, backup);
       cpSync(src, dest);
     }
@@ -131,7 +135,7 @@ async function copyArtifacts(db: DatabaseSync, incoming: Db, from: string, to: s
     const remote = await one(incoming, "select coalesce(finished_at, started_at, created_at) at from runs where id = ?", name) as { at: string } | undefined;
     const local = await one(db, "select status, coalesce(finished_at, started_at, created_at) at from main.runs where id = ?", name) as { at: string; status: string } | undefined;
     if (local && ["queued", "running"].includes(local.status)) continue;
-    if (!local || (remote && remote.at >= local.at)) copy(join(from, name), join(to, name));
+    if (!local || (remote && remote.at >= local.at)) await copy(join(from, name), join(to, name));
   }
 }
 
@@ -144,9 +148,10 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
   const received = typeof fetched !== "string" ? fetched.database : undefined;
   if (!received) openDb(join(dir, "omem.db"), { snapshot: true }).close();
   readManifest(fetched);
-  if (existsSync(lib)) {
-    sanitizeLibrary(lib);
-    if (historiesApart(join(home, "library"), lib)?.whose === "theirs") throw new Error("没有替换：对方的知识库还是清理历史之前的，换过来会把清掉的内容带回来。先在对方那台上换成新的历史（omem erase-history --from <这台>），或者用合并的方式拉取。");
+  if (received || existsSync(lib)) {
+    if (!received) sanitizeLibrary(lib);
+    const history = received ? await stagedHistory(received, join(home, "library")) : lib;
+    if (historiesApart(join(home, "library"), history)?.whose === "theirs") throw new Error("没有替换：对方的知识库还是清理历史之前的，换过来会把清掉的内容带回来。先在对方那台上换成新的历史（omem erase-history --from <这台>），或者用合并的方式拉取。");
   }
   // Meetings this device is following (lark-meetings.ts) stay with it; their records travel as sources.
   // Share links point at this device's web address, so they stay too; so do remote recordings,
@@ -170,11 +175,10 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
     replacing = true;
     if (received) await restoreDatabase(received, join(home, "omem.db"));
     else cpSync(join(dir, "omem.db"), join(home, "omem.db"));
-    if (existsSync(lib)) cpSync(lib, join(home, "library"), { recursive: true });
-    sanitizeLibrary(join(home, "library"));
-    learnRewritings(join(home, "library"), join(backup, "library"));
+    if (!received && existsSync(lib)) cpSync(lib, join(home, "library"), { recursive: true });
     mkdirSync(join(home, "files"), { recursive: true });
-    if (existsSync(files)) copyDirContents(files, join(home, "files"));
+    if (received) await installAttachments(received.assets, join(home, "files"));
+    else if (existsSync(files)) copyDirContents(files, join(home, "files"));
     // Attachments not transferred because this machine had them: from the backup.
     if (typeof fetched !== "string") for (const name of fetched.reused ?? []) {
       const dest = join(home, "files", name);
@@ -183,7 +187,8 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
       if (!existsSync(original)) throw new Error("本机要复用的附件已不存在，请重新拉取");
       cpSync(original, dest);
     }
-    if (existsSync(join(dir, "runs"))) cpSync(join(dir, "runs"), join(home, "runs"), { recursive: true });
+    if (received) await installTree(received.assets, "runs", join(home, "runs"));
+    else if (existsSync(join(dir, "runs"))) cpSync(join(dir, "runs"), join(home, "runs"), { recursive: true });
     const db = openDb(join(home, "omem.db"));
     let previous: Db | undefined;
     try {
@@ -225,9 +230,14 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
           await run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = null where id = ?", s.id);
         // The old checkouts moved to the backup. Only checkouts restored here confer access.
         await run(db, "delete from pulled_repositories");
-        const { paths, copies } = await installRepositories(home, db, fetched, () => {});
+        const { paths, copies } = await installRepositories(home, db, fetched, () => {}, backup);
         await registerPulledRepositories(db, copies);
-        await rewriteLibrary(join(home, "library"), { ids: new Map<string, string>() }, paths);
+        if (received) {
+          await rewriteStaged(received.assets, { ids: new Map<string, string>() }, paths);
+          await restoreLibrary(received, home, backup);
+        } else await rewriteLibrary(join(home, "library"), { ids: new Map<string, string>() }, paths);
+        sanitizeLibrary(join(home, "library"));
+        learnRewritings(join(home, "library"), join(backup, "library"));
         commitLibrary(join(home, "library"), "pull: relocate imported paths");
         for (const s of await all<{ id: string; settings: string }>(db, "select id,settings from spaces where kind = 'worktree'"))
           await run(db, "update spaces set settings = ? where id = ?", relocate(s.settings, paths), s.id);
@@ -280,6 +290,7 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
  * the library, attachments, run artifacts, and the repositories in the manifest that are not wanted.
  */
 function narrow(fetched: Fetched) {
+  if (fetched.database) return; // the encrypted decoder enforced the selection
   const want = new Set<PullPart>(fetched.parts ?? PULL_PARTS);
   if (PULL_PARTS.every((p) => want.has(p))) return;
   if (!want.has("library")) rmSync(fetched.libraryDir, { recursive: true, force: true });
@@ -297,7 +308,7 @@ function narrow(fetched: Fetched) {
     if (ok) kept.add(r.key);
     return ok;
   });
-  if (!fetched.database) writeFileSync(join(fetched.dbDir, "pull-manifest.json"), JSON.stringify(manifest));
+  writeFileSync(join(fetched.dbDir, "pull-manifest.json"), JSON.stringify(manifest));
 }
 
 /**
@@ -386,6 +397,8 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: Me
 
 async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db: Db, dir: string, opts: MergeOptions, log: (s: string) => void) {
   if (typeof fetched !== "string") narrow(fetched);
+  const received = typeof fetched === "string" ? undefined : fetched.database;
+  const assets = received?.assets;
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const report = {} as MergeReport;
@@ -395,17 +408,21 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
   const deletions = [] as Awaited<ReturnType<PeerErasure["incoming"]>>[];
   if (!opts.dryRun) {
     await dropSyncTriggers(remote);
-    for (const e of erasures()) deletions.push(await e.incoming(app, { db: remote, dir, libraryDir: lib, filesDir: files }));
+    for (const e of erasures()) deletions.push(await e.incoming(app, { db: remote, dir, libraryDir: lib, filesDir: files, assets }));
   }
   // Attachments first: they are named by their content, so they are right whatever happens next, and
   // a later step that fails does not send tens of thousands of them over the network again.
-  if (!opts.dryRun && existsSync(files)) {
+  if (!opts.dryRun && assets) tally("files").added = await installAttachments(assets, app.filesDir);
+  else if (!opts.dryRun && existsSync(files)) {
     tally("files").added = readdirSync(files).filter((name) => !existsSync(join(app.filesDir, name))).length;
     copyDirContents(files, app.filesDir);
   }
   // A dry run never fetches into existing checkouts or restores files.
   const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : await installRepositories(app.home, db, fetched, log);
   const prepared = await prepareData(app.db, remote, paths);
+  // Resolve local winners before importing the remote runs, outside the main write transaction.
+  if (!opts.dryRun && assets) await installArtifacts(assets, app.runsDir, db, remote);
+  else if (!opts.dryRun) await copyArtifacts(db, remote, join(dir, "runs"), app.runsDir);
   const destinations = opts.dryRun ? [] : await seqFlatMap(readPluginManifests(app), async manifest => {
     const declared = manifest.permissions.telemetry;
     return declared?.sendsTo.some(entry => entry.startsWith("setting:"))
@@ -499,7 +516,6 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
           if ((await run(db, "update sources set deleted_at = ?, updated_at = ? where id = ? and deleted_at is null", at, at, a.alias_id)).changes && !opts.dryRun) await reindexSource(app, a.alias_id);
         }
       }
-      if (!opts.dryRun) await copyArtifacts(db, remote, join(dir, "runs"), app.runsDir);
       for (const t of pullTables) Object.assign(tally(t.name), await mergeTable(db, remote, t));
       if (own) log(`对方自己的：${await takeOwnTables(db, remote)}`);
       await dropBlockedMessages({ db });
@@ -529,20 +545,24 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
     if (!opts.dryRun) await recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) });
     throw e;
   }
-  if (own && !opts.dryRun) takeOwnFiles(dir, app.home);
+  if (own && !opts.dryRun) { if (assets) await installEvaluations(assets, app.home); else takeOwnFiles(dir, app.home); }
   if (!opts.dryRun) {
     for (const { manifest, declared, before } of destinations)
       await changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, await pluginSettings(app, manifest.id, manifest.settings, OWNER));
-    await rewriteLibrary(lib, prepared, paths);
+    if (assets) await rewriteStaged(assets, prepared, paths);
+    else await rewriteLibrary(lib, prepared, paths);
     const pages = (await seqMap(deletions, async (d) => await d.library())).every(Boolean);
     if (!pages) log("知识库这次没有合并：对方的页面里有刚删掉的内容，等这次删除擦掉或撤回以后再合并。");
-    if (pages) sanitizeLibrary(lib);
-    const apart = pages ? historiesApart(app.libraryDir, lib) : null;
-    report.wiki = apart ? { merged: false, conflicts: [], apart } : pages ? mergeWikiFiles(app, lib, log, !!opts.preferRemote) : { merged: false, conflicts: [] };
-    if (report.wiki.merged) learnRewritings(app.libraryDir, lib);
+    if (pages && !received) sanitizeLibrary(lib);
+    const history = received ? await stagedHistory(received, app.libraryDir) : lib;
+    const apart = pages ? historiesApart(app.libraryDir, history) : null;
+    report.wiki = apart ? { merged: false, conflicts: [], apart } : pages ? await mergeWikiFiles(app, lib, log, !!opts.preferRemote, received) : { merged: false, conflicts: [] };
+    if (report.wiki.merged) learnRewritings(app.libraryDir, history);
     for (const d of deletions) await d.merged();
     commitLibrary(app.libraryDir, "pull: apply deletions");
-    for (const s of await listSpaces(app)) await syncWiki(app, s.id);
+    const limit = { bytes: 8 * 1024 * 1024, skipped: 0 };
+    for (const s of await listSpaces(app)) await syncWiki(app, s.id, limit);
+    if (limit.skipped) log(`${limit.skipped} 个 Wiki 文件超过 8 MiB，文件已保留，本次未更新它们的全文索引`);
     // Sources and knowledge-base nodes came in around upsertSource: the cached trees are built again.
     await catalogChanged(app, undefined, undefined, "拉取");
     if (report.rules?.added || report.schedules?.added) log("新拉来的任务规则和定时任务已停用；在本机启用后才执行。");
@@ -556,70 +576,91 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
  * this side's text, the other's saved beside it as `.remote.md`; with `preferRemote` (a directory
  * kept as a backup of the other side) it is the other way round, this side's saved as `.local.md`.
  */
-function mergeWikiFiles(app: App, remoteLibrary: string, log: (s: string) => void, preferRemote = false) {
+async function mergeWikiFiles(app: App, remoteLibrary: string, log: (s: string) => void, preferRemote = false, received?: ReceivedSnapshot) {
   const conflicts: string[] = [];
-  if (!existsSync(join(remoteLibrary, ".git"))) {
-    // No history to merge: copy files that do not exist here.
-    if (existsSync(remoteLibrary)) copyMissing(remoteLibrary, app.libraryDir, conflicts);
-    commitLibrary(app.libraryDir, "pull: add remote pages");
-    return { merged: true, conflicts };
-  }
-  commitLibrary(app.libraryDir, "pull: local changes before merge");
-  sanitizeLibrary(remoteLibrary);
-  commitLibrary(remoteLibrary, "pull: include snapshot files and relocated citations");
   const lib = app.libraryDir;
-  const fetch = git(lib, ["fetch", "-q", remoteLibrary, "HEAD:refs/omem/pulled"]);
-  if (!fetch.ok) {
-    log(`知识库 Git 拉取失败（${fetch.stderr.trim().slice(0, 200)}），改为复制缺少的文件`);
-    copyMissing(remoteLibrary, lib, conflicts);
-    commitLibrary(lib, "pull: add remote pages");
-    return { merged: false, conflicts };
+  let remember: (() => Promise<boolean>) | null = null;
+  if (received) {
+    const files = received.assets;
+    if (!await files.get("library-history/info")) {
+      for await (const file of files.entries("library")) {
+        const name = file.name.slice("library/".length);
+        const target = destination(lib, name);
+        const here = lstatSync(target, { throwIfNoEntry: false });
+        if (!here) await installFile(files, file, target);
+        else if (here.isFile() && file.kind === "file" && await fileHash(target) !== file.digest) {
+          const alt = target.replace(/(\.md)?$/, ".remote$1");
+          if (!existsSync(alt)) await installFile(files, file, alt);
+          conflicts.push(name);
+        }
+      }
+      if (await files.get("library")) commitLibrary(lib, "pull: add remote pages");
+      return { merged: true, conflicts };
+    }
+    commitLibrary(lib, "pull: local changes before merge");
+    remember = await importLibraryCommit(lib, app.db, received);
+    if (!remember) return { merged: true, conflicts };
+  } else {
+    if (!existsSync(remoteLibrary)) return { merged: true, conflicts };
+    const history = existsSync(join(remoteLibrary, ".git"));
+    if (history) {
+      commitLibrary(lib, "pull: local changes before merge");
+      sanitizeLibrary(remoteLibrary);
+      commitLibrary(remoteLibrary, "pull: include snapshot files and relocated citations");
+    }
+    const fetch = history && git(lib, ["fetch", "-q", remoteLibrary, "HEAD:refs/omem/pulled"]);
+    if (!fetch || !fetch.ok) {
+      if (fetch) log(`知识库 Git 拉取失败（${fetch.stderr.trim().slice(0, 200)}），改为复制缺少的文件`);
+      await copyMissing(remoteLibrary, lib, conflicts);
+      commitLibrary(lib, "pull: add remote pages");
+      return { merged: !history, conflicts };
+    }
   }
-  const merge = git(lib, ["-c", "user.name=omem", "-c", "user.email=omem@localhost", "merge", "-q", "--no-edit", "--allow-unrelated-histories", "-m", "pull: merge remote library", "refs/omem/pulled"]);
+  const merge = git(lib, [...GIT_LIMITS, "-c", "user.name=omem", "-c", "user.email=omem@localhost", "merge", "-q", "--no-edit", "--allow-unrelated-histories", "-m", "pull: merge remote library", "refs/omem/pulled"]);
   if (!merge.ok) {
     const unmerged = git(lib, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout.split("\0").filter(Boolean);
     if (!unmerged.length) throw new Error(`知识库合并失败：${merge.stderr.trim().slice(-400)}`);
     for (const path of unmerged) {
       // Keep one side; save the other next to it so nothing is lost.
-      const ours = spawnSync("git", ["show", `:2:${path}`], { cwd: lib, maxBuffer: 256 * 1024 ** 2 });
-      const theirs = spawnSync("git", ["show", `refs/omem/pulled:${path}`], { cwd: lib, maxBuffer: 256 * 1024 ** 2 });
+      const ours = `:2:${path}`, theirs = `:3:${path}`;
       const [kept, aside, suffix] = preferRemote ? [theirs, ours, ".local"] : [ours, theirs, ".remote"];
-      if (kept.status === 0) {
-        mkdirSync(dirname(join(lib, path)), { recursive: true });
-        writeFileSync(join(lib, path), kept.stdout);
-      } else rmSync(join(lib, path), { force: true });
-      if (aside.status === 0) {
-        const alt = path.replace(/(\.md)?$/, `${suffix}$1`);
-        mkdirSync(dirname(join(lib, alt)), { recursive: true });
-        writeFileSync(join(lib, alt), aside.stdout);
-      }
+      const write = async (name: string, object: string) => {
+        const to = destination(lib, name);
+        const id = gitValue(lib, ["rev-parse", "--verify", object], true);
+        if (lstatSync(to, { throwIfNoEntry: false })) rmSync(to);
+        if (id) await writeFinal(to, gitStream(lib, ["cat-file", "blob", id]));
+      };
+      if (gitValue(lib, ["rev-parse", "--verify", aside], true))
+        await write(path.replace(/(\.md)?$/, `${suffix}$1`), aside);
+      await write(path, kept);
       conflicts.push(path);
     }
     git(lib, ["add", "-A"]);
     const saved = git(lib, ["-c", "user.name=omem", "-c", "user.email=omem@localhost", "commit", "-q", "--no-edit", "-m", `pull: merge remote library (kept ${preferRemote ? "remote" : "local"} on conflicts)`]);
     if (!saved.ok) throw new Error(`知识库冲突已保存，但提交失败：${saved.stderr.trim().slice(-400)}`);
   }
+  await remember?.();
   git(lib, ["update-ref", "-d", "refs/omem/pulled"]);
   return { merged: true, conflicts };
 }
-function copyMissing(from: string, to: string, conflicts: string[]) {
-  const visit = (dir: string) => {
+async function copyMissing(from: string, to: string, conflicts: string[]) {
+  const visit = async (dir: string): Promise<void> => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name === ".git") continue;
       const full = join(dir, e.name);
       const target = join(to, relative(from, full));
       if (e.isDirectory()) {
         mkdirSync(target, { recursive: true });
-        visit(full);
+        await visit(full);
       } else if (!existsSync(target)) cpSync(full, target);
-      else if (!e.isSymbolicLink() && !readFileSync(full).equals(readFileSync(target))) {
+      else if (!e.isSymbolicLink() && await fileHash(full) !== await fileHash(target)) {
         const alt = target.replace(/(\.md)?$/, ".remote$1");
         cpSync(full, alt);
         conflicts.push(relative(from, full));
       }
     }
   };
-  visit(from);
+  await visit(from);
 }
 
 export function cleanupFetched(fetched: Fetched | string) {

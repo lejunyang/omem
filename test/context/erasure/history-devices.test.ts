@@ -10,7 +10,8 @@ import { listCopies } from "../../../src/context/erasure/history/copies.ts";
 import { findErased } from "../../../src/context/erasure/history/find.ts";
 import { planSwitch } from "../../../src/context/erasure/history/others.ts";
 import { pageContext, readPage, writePage } from "../../../src/context/wiki/store.ts";
-import { rewritings } from "../../../src/kernel/peers/library-history.ts";
+import { rewritings, stagedHistory } from "../../../src/kernel/peers/library-history.ts";
+import { encryptedFixture } from "../../kernel/peers/secure/fixture.ts";
 import { cleanupFetched, overwriteLocal } from "../../../src/kernel/peers/pull.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 import { erase, files, git, gitWith, MARK, pagesOf, prepared, pull, snapshot, SPACE, written } from "./history-fixture.ts";
@@ -88,11 +89,14 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     expect(existsSync(join(here.libraryDir, SPACE, "wiki/mine.md"))).toBe(false);
     expect(await pull(there, here)).toMatchObject({ merged: false, apart: { whose: "mine", id: done.id } });
 
-    const theirs = pagesOf(there), copy = await snapshot(here);
+    const theirs = pagesOf(there), copy = await encryptedFixture(there, here, { parts: ["library"], strip: true });
     try {
-      const plan = await planSwitch(there, copy.libraryDir), switched = await carryOut(there, plan, { theirs: { dir: copy.libraryDir, rewritings: rewritings(copy.libraryDir) } });
+      const history = await stagedHistory(copy.database!, there.libraryDir);
+      const plan = await planSwitch(there, history);
+      expect(existsSync(copy.libraryDir)).toBe(false);
+      const switched = await carryOut(there, plan, { theirs: { install: history.install, rewritings: history.list } });
       backups.push(switched.backup);
-    } finally { cleanupFetched(copy.dbDir); }
+    } finally { cleanupFetched(copy); }
     expect(gitWith(there.libraryDir, MARK)).toEqual([]);
     expect(pagesOf(there)).toEqual(theirs);
     expect(messages(there)).toContain(`agent: update ${SPACE}/mine`);
