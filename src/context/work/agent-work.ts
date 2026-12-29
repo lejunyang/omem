@@ -361,7 +361,7 @@ export async function enqueueCoordination(app: App, work: AgentWork, messages: s
   const answer = answering ? { answer: true } : {};
   const userId = await runUser(app, work.askRunId);
   const waiting = await queuedInLane(app, work.workConversationId, "ask");
-  if (waiting && await runUser(app, waiting.id) === userId && !waiting.input.afterTurn) {
+  if (waiting && await runUser(app, waiting.id) === userId && !waiting.input.afterTurn && !waiting.input.commandApprovalTurn) {
     const current = await currentCoordinationInput(app, waiting);
     const prior = (current?.coordinate as { sourceRunIds?: string[] } | undefined)?.sourceRunIds ?? [];
     const old = (current?.messageIds as string[] | undefined) ?? (typeof current?.messageId === "string" ? [current.messageId] : []);

@@ -11,7 +11,7 @@ async function handleCommandGate(context: CardActionContext) {
   // A command held by the command rules, waiting for its approver (agents/command-gate.ts).
   const { decideCommandCard } = await import("../../../../../kernel/agent/commands/command-gate.ts");
   const act = String(value?.action ?? "");
-  const approve = ["approve", "run", "always", "effect-read", "effect-write"].includes(act);
+  const approve = ["approve", "approve-follow", "run", "always", "effect-read", "effect-write"].includes(act);
   try {
     const card = await commandDecisionCard(app, await decideCommandCard(app, inter.payload as { askId?: string }, approve, await operatorUser() ?? `lark:${operator}`, approve ? act : undefined));
     await closeInteraction(app, inter.id, operator);

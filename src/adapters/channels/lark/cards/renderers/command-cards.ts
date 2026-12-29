@@ -1,7 +1,7 @@
 import type { App } from "../../../../../core/app.ts";
 import { truncate } from "../../../../../core/util.ts";
 import { commandLine, fence } from "../../../../../kernel/agent/command-gate/policy.ts";
-import { commandChoices, preCommands, runInfo, type GateContext } from "../../../../../kernel/agent/command-gate/requests.ts";
+import { commandChoices, followTerms, followTime, preCommands, runInfo, type GateContext, type PreCommand } from "../../../../../kernel/agent/command-gate/requests.ts";
 import type { CommandCardState } from "../../../../../kernel/agent/commands/channel-points.ts";
 import { operationFactText } from "../../../../../kernel/agent/commands/operation-facts.ts";
 import { cardText } from "../../messages/lark-send.ts";
@@ -12,9 +12,42 @@ import { cardText } from "../../messages/lark-send.ts";
  */
 type CardState = CommandCardState["state"];
 
+function scheduledCard(app: App, c: GateContext, state?: CardState) {
+  const p = c.pre!, follow = p.followUp!;
+  const blocks: Record<string, unknown>[] = [{ markdown: cardText(p.summary) }];
+  const section = (title: string, calls: PreCommand[], summary?: string) => {
+    blocks.push({ markdown: `**${title}**${summary ? "\n" + cardText(summary) : ""}` });
+    const lines = calls.map(call => commandLine(call.command, call.shown) + (call.cwd ? `  （目录 ${call.cwd}）` : ""));
+    blocks.push({ markdown: "```\n" + fence(lines.join("\n")) + "\n```" });
+    const reasons = [...new Set(calls.flatMap(call => call.judgeReason ? [call.judgeReason] : []))];
+    if (reasons.length) blocks.push({ note: "插件判定：" + cardText(reasons.join("；")) });
+    if (state?.kind === "approved") {
+      const results = calls.map(call => call.outcome ?? (summary ? (follow.approved ? "已批准，等待到期复核" : "到期另请确认") : "等待执行"));
+      blocks.push({ note: cardText(results.join("\n")) });
+    }
+  };
+  section("本次执行", p.commands!);
+  section(followTime(follow.afterMinutes) + "后唤醒", follow.commands, follow.summary);
+  const approved = state?.kind === "approved";
+  if (!state) {
+    blocks.push({ note: followTerms + " 未指定目录的命令不限目录。" });
+    blocks.push({ note: `可以批准：${cardText(c.approverName)} · ${new Date(c.expiresAt).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone })} 前有效` });
+    blocks.push({ buttons: [...commandChoices(c).map(({ label, action }, i) => ({ text: label, value: action, ...(i === 0 && { style: "primary" }) })),
+      { text: "拒绝", value: "decline", style: "danger" }] });
+  } else {
+    const answer = approved ? (follow.approved ? "已批准本次和后续" : "只批准了本次") : state.kind === "declined" ? "已拒绝" : "已过期，没有批准";
+    const note = approved ? state.text?.replace(/^(只批本次|本次和后续一起批)：?/, "") : state.text;
+    blocks.push({ note: cardText([state.by, answer, note].filter(Boolean).join(" ")) });
+  }
+  const calls = preCommands(c).filter(call => !call.follow || follow.approved);
+  const color = calls.some(x => x.executionFailed) ? "red" : calls.every(x => x.outcome) ? "green" : "orange";
+  return { title: p.title, color: approved ? color : state ? "grey" : "orange", blocks };
+}
+
 /** A pre-request's card: the business summary first, then the exact calls, and who may approve them. */
 function preCard(app: App, c: GateContext, state?: CardState) {
   const p = c.pre!;
+  if (p.followUp) return scheduledCard(app, c, state);
   const calls = preCommands(c);
   const dirs = [...new Set(calls.map((x) => x.cwd ?? "不限"))].join("、");
   const blocks: Record<string, unknown>[] = [

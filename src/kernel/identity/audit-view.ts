@@ -132,6 +132,7 @@ export const OP_VERB: Record<string, { text: string; tone: AuditTone | null }> =
   allow: { text: "放行", tone: "ok" }, deny: { text: "拒绝", tone: "danger" }, approve: { text: "批准", tone: "ok" },
   ask: { text: "等批准", tone: "warn" }, pending: { text: "还没批准，先返回", tone: "warn" },
   failed: { text: "执行失败", tone: "danger" },
+  schedule: { text: "安排到期复核", tone: null }, wake: { text: "到期唤醒", tone: null },
   expire: { text: "审批过期，没有放行", tone: "danger" }, reject: { text: "没有批准", tone: "danger" }, log: { text: "只记录", tone: null },
   execute: { text: "运行", tone: null }, judge: { text: "插件判断", tone: null }, remember: { text: "没能记住这次的批准", tone: "warn" },
 };

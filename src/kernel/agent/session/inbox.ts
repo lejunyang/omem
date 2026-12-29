@@ -324,7 +324,7 @@ export async function workingTurn(app: App, conversationId: string) {
   const row = await one<{ id: string }>(app.db, `select id from runs where lane = ? and kind = 'ask' and status = 'running'
     and json_extract(input, '$.itemStepApproval') is null and json_extract(input, '$.turnAi') is null limit 1`, conversationId);
   const work = row && await getRun(app, row.id);
-  return work && !stopRequested(work.id) && !work.output.replacedBy ? work : undefined;
+  return work && !work.input.commandApprovalTurn && !stopRequested(work.id) && !work.output.replacedBy ? work : undefined;
 }
 
 /**
@@ -359,7 +359,7 @@ export async function queueTurn(app: App, thread: Thread, messages: Pick<ThreadM
   if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
     && sameJson(waiting.input.workingRunIds ?? [waiting.input.workingRunId], workingRunIds)
     && sameJson(waiting.input.turnAi ?? null, input.turnAi ?? null)
-    : !input.turnAi && !waiting.input.turnAi && !waiting.input.itemStepApproval && !waiting.input.aiLoginWait
+    : !input.turnAi && !waiting.input.turnAi && !waiting.input.commandApprovalTurn && !waiting.input.itemStepApproval && !waiting.input.aiLoginWait
       && !(fromFront && (waiting.input.handoff || waiting.input.coordinate || waiting.input.wake)) && compatibleTransfer
       && await mayJoinTurn(app, waitingUser, userId, messages, waiting.input.messageIds ?? [waiting.input.messageId]))) {
     const due = opts.fixedWindow && await one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", waiting.id);

@@ -70,14 +70,14 @@ export async function claimSteering(app: App, runId: string, hasSay = true) {
   if (injecting.has(runId)) return null;
   const r = await one<{ kind: string; status: string; lane: string | null; input: string }>(app.db, "select kind, status, lane, input from runs where id = ?", runId);
   if (!r || r.kind !== "ask" || r.status !== "running" || !r.lane || await ending(app, runId)) return null;
-  const input = JSON.parse(r.input) as { conversationId?: string; userId?: string; messageId?: string; messageIds?: string[]; itemStepApproval?: string; cardTurnOf?: string; turnAi?: unknown; postAnswer?: boolean };
+  const input = JSON.parse(r.input) as { conversationId?: string; userId?: string; messageId?: string; messageIds?: string[]; commandApprovalTurn?: boolean; itemStepApproval?: string; cardTurnOf?: string; turnAi?: unknown; postAnswer?: boolean };
   const conversationId = input.conversationId;
   // A card authorizes one step, not messages moved in from another turn (in either direction).
-  if (!conversationId || input.postAnswer || input.itemStepApproval || input.cardTurnOf || input.turnAi) return null;
+  if (!conversationId || input.postAnswer || input.commandApprovalTurn || input.itemStepApproval || input.cardTurnOf || input.turnAi) return null;
   // A turn kept for after this one (front-desk.ts handToAssistant) is about something else.
   const waiting = await queuedInLane(app, r.lane, "ask") ? (await runsInLane(app, r.lane)).filter(r => r.kind === "ask" && r.status === "queued" && !r.input.afterTurn) : [];
   const next = await seqFind(waiting, async r => r.input.passedOn && await passedWorkingRun(app, r.input) === runId) ?? waiting.at(-1);
-  if (!next || next.input.postAnswer || next.input.itemStepApproval || next.input.cardTurnOf || next.input.turnAi) return null;
+  if (!next || next.input.postAnswer || next.input.commandApprovalTurn || next.input.itemStepApproval || next.input.cardTurnOf || next.input.turnAi) return null;
   if (next.input.passedOn && await passedWorkingRun(app, next.input) !== runId) return null;
   const transfer = next.input.passedOn as { frontRunId: string } | undefined;
   const ids = (next.input.messageIds as string[] | undefined) ?? [];

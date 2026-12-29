@@ -5,10 +5,13 @@ import { testApp, testLarkConfig } from "../../../../../helpers.ts";
 import { all, run } from "../../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../../src/core/users.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../../../src/kernel/asks/asks.ts";
-import { createRun } from "../../../../../../src/kernel/agent/run/runs.ts";
+import { callTool } from "../../../../../../src/agents/tools.ts";
+import { pendingWakes } from "../../../../../../src/loops/supervise/wakes.ts";
+import { createThread } from "../../../../../../src/kernel/agent/session/threads.ts";
+import { __testHandlers, getRun, createRun } from "../../../../../../src/kernel/agent/run/runs.ts";
 import { commandGate, expireCommandAsks, requestCommandApproval } from "../../../../../../src/kernel/agent/commands/command-gate.ts";
 import { commandApprovals } from "../../../../../../src/kernel/agent/commands/channel-points.ts";
-import type { GateContext } from "../../../../../../src/kernel/agent/command-gate/requests.ts";
+import { contextOf, latestPre, preCommands, type GateContext } from "../../../../../../src/kernel/agent/command-gate/requests.ts";
 import { syncModules } from "../../../../../../src/kernel/modules/host.ts";
 import { handleCardAction } from "../../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { buildCard, setLarkBotClient, setLarkClient } from "../../../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -173,6 +176,106 @@ it("业务群里的预先审批卡：发到群里、@ 审批人、只有卡上�
   expect((await getAsk(app, askId)).status).toBe("pending");
   const approved = await click(row.message_id, "approve", "ou_wang");
   same("pre-decided", stable({ denied, approved, patched, ask: await askView(askId) }));
+});
+
+const start = { command: "acmectl", args: ["grant", "42"], cwd: "/srv/project-a" };
+const later = { ...start, args: ["revoke", "42"] };
+const follow = { after_minutes: 1440, summary: "核对是否延期，仍到期才收回", commands: [later] };
+const fire = async (id: string) => __testHandlers.get("wake")!({ app, run: await getRun(app, id) } as never) as Promise<{ runId?: string; summary: string }>;
+
+async function scheduled(choice: "approve-follow" | "approve" | "decline" | "web") {
+  rule("caller");
+  app.config.security.operationRules[0].approval!.waitSeconds = 0;
+  const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_duty", settings: { group: true } });
+  const make = () => createRun(app, { userId: "owner", kind: "ask", lane: thread.id, title: "开通一天", spaceId: "personal", input: { conversationId: thread.id } });
+  const origin = await make(), other = await make();
+  const ctx = { ...ctxFor(origin.id), larkChats: ["oc_duty"] };
+  const ask = (extra: Record<string, unknown>) => callTool(ctx, "request_command_approval", { ...start, chat_id: "oc_duty",
+    approvers: ["本人"], title: "临时访问", summary: "开通项目 A", follow_up: follow, ...extra });
+  expect((await ask({ commands: [start, start, start, start, start], command: undefined })).isError).toBe(true);
+  expect((await ask({ follow_up: { ...follow, after_minutes: 0 } })).isError).toBe(true);
+  expect(sent).toHaveLength(0);
+  const response = await ask({});
+  expect(response.isError, response.text).toBe(false);
+  const [row] = await interactions();
+  const id = (row.payload as { askId: string }).askId;
+  expect(response.text).toContain(id);
+  const card = JSON.stringify(sent[0].data.content);
+  for (const text of ["本次执行", "24 小时后", "acmectl revoke 42", "只批本次", "本次和后续一起批", "approve-follow"]) expect(card).toContain(text);
+  const before = await getAsk(app, id);
+  expect(before.options.map(o => o.label)).toEqual(["只批本次", "本次和后续一起批"]);
+  expect(before.question).toContain("acmectl revoke 42");
+  await click(row.message_id, "approve-follow", "ou_lin");
+  expect((await getAsk(app, id)).status).toBe("pending");
+  if (choice === "web") await answerAsk(app, id, { by: "owner", approved: true });
+  else await click(row.message_id, choice, "ou_owner");
+  const answer = await getAsk(app, id);
+  expect(answer.approved).toBe(choice !== "decline");
+  const retry = (await contextOf(app, id)).retryRunId;
+  const turn = ctxFor(retry ?? origin.id);
+  const wake = (after: string, runId = turn.runId) => callTool(ctxFor(runId), "wake", { approval_id: id, note: "复核到期", after });
+  if (choice !== "decline") {
+    expect(retry).toBeTruthy();
+    expect(retry).not.toBe(other.id);
+    expect((await wake("24h")).isError).toBe(true);
+    expect(await commandGate(app, turn, start)).toMatchObject({ decision: "allow" });
+    expect((await wake("2h")).isError).toBe(true);
+    expect((await wake("24h", other.id)).isError).toBe(true);
+  }
+  const result = await wake("24h");
+  if (choice === "decline") {
+    expect(result.isError).toBe(true);
+    expect(await pendingWakes(app)).toHaveLength(0);
+    return;
+  }
+  expect(result.isError, result.text).toBe(false);
+  expect(result.text).toContain(choice === "approve-follow" ? "已绑定后续审批" : "只批了本次");
+  expect((await wake("24h")).isError).toBe(true);
+  const [timer] = await pendingWakes(app);
+  expect(timer.at).toBe("2026-12-14T11:00:00.000Z");
+  expect((await fire(timer.id)).summary).toContain("没有唤醒");
+  expect(await latestPre(app, "conv:" + thread.id, "owner", { kind: "command", executable: later.command, argv: later.args, cwd: later.cwd }, true, turn.runId)).toBeUndefined();
+  vi.setSystemTime(new Date(timer.at!));
+  const due = await fire(timer.id);
+  expect(due.runId).toBeTruthy();
+  expect(due.runId).not.toBe(other.id);
+  expect((await getRun(app, due.runId!)).input.commandApprovalTurn).toBe(true);
+  expect((await fire(timer.id)).summary).toContain("没有唤醒");
+  const events = await all<{ detail: string }>(app.db, "select detail from audit_events where action in ('command.schedule','command.wake')");
+  expect(events).toHaveLength(2);
+  for (const e of events) expect(JSON.parse(e.detail)).toMatchObject({ askId: id, approved: choice === "approve-follow", wakeId: timer.id });
+  return { due: ctxFor(due.runId!), other: ctxFor(other.id), id };
+}
+
+it("合批只在绑定的定时唤醒放行原参数一次，24 小时后仍能核对执行回执", async () => {
+  const { due, other, id } = (await scheduled("approve-follow"))!;
+  const chain = (await contextOf(app, id)).chain;
+  const match = (runId: string, op = later, member = "owner") => latestPre(app, chain, member,
+    { kind: "command", executable: op.command, argv: op.args, cwd: op.cwd }, true, runId);
+  expect(await match(other.runId)).toBeUndefined();
+  expect(await match(due.runId, later, "xiaolin")).toBeUndefined();
+  expect(await match(due.runId, { ...later, args: ["revoke", "43"] })).toBeUndefined();
+  expect(await match(due.runId, { ...later, cwd: "/srv/other" })).toBeUndefined();
+  expect(await commandGate(app, due, later)).toMatchObject({ decision: "allow" });
+  expect(sent).toHaveLength(1);
+  const c = await contextOf(app, id);
+  expect(c.grantUntil).toBe("2026-12-14T12:00:00.000Z");
+  expect(preCommands(c).map(p => p.used)).toEqual([1, 1]);
+  expect(await commandGate(app, due, later)).toMatchObject({ decision: "pending" });
+});
+
+it.each(["approve", "web", "decline"] as const)("只批本次、未选范围或拒绝均不给后续授权（%s）", async choice => {
+  const result = await scheduled(choice);
+  if (result) expect(await commandGate(app, result.due, later)).toMatchObject({ decision: "pending" });
+});
+
+it("唤醒后规则变更、超过时限都不沿用后续审批", async () => {
+  const { due } = (await scheduled("approve-follow"))!;
+  app.config.security.operationRules[0].revision++;
+  expect(await commandGate(app, due, later)).toMatchObject({ decision: "pending" });
+  app.config.security.operationRules[0].revision--;
+  vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
+  expect(await commandGate(app, due, later)).toMatchObject({ decision: "pending" });
 });
 
 it("预先审批卡发不出去：取消提问并报同样的错", async () => {

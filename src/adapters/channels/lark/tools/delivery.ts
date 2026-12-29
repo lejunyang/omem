@@ -189,6 +189,11 @@ export function registerRequestCommandApprovalTool() {
     write: true,
     schema: z.object({
       commands: z.array(approvalCall).min(1).max(5).optional().describe("要批准的命令，按执行顺序；只有一条时也可以改用 command / args / cwd"),
+      follow_up: z.object({
+        after_minutes: z.number().int().min(1).max(10080),
+        summary: z.string().trim().min(1).max(400),
+        commands: z.array(approvalCall).min(1).max(4),
+      }).optional().describe("同一任务到期后才执行的命令。填间隔分钟、复核条件和确切命令，与本次合计最多 5 条。可只批本次。确认本次生效后用 wake 的 approval_id 绑定一次定时唤醒。访客不可用"),
       command: z.string().trim().min(1).max(200).optional().describe("只批一条时：程序名"),
       args: z.array(z.string().max(100_000)).max(10_000).optional().describe("只批一条时：参数"),
       cwd: z.string().trim().max(4000).optional().describe("只批一条时：执行目录，不写就不限"),
@@ -219,7 +224,7 @@ export function registerRequestCommandApprovalTool() {
       const chat = await larkGuard(ctx, { chat_id: a.chat_id, reply_to: a.reply_to, in_thread: a.in_thread });
       if (!chat) throw new HttpError(400, "审批卡片要发在群里或私聊里");
       const { requestCommandApproval } = await import("../../../../kernel/agent/commands/command-gate.ts");
-      return requestCommandApproval(ctx, { calls, chatId: chat,
+      return requestCommandApproval(ctx, { calls, followUp: a.follow_up, chatId: chat,
         target: a.reply_to ? { replyTo: a.reply_to, inThread: a.in_thread } : { chatId: chat },
         approvers: a.approvers, mentions: a.mentions, title: a.title, summary: a.summary, expireHours: a.expire_hours });
     },

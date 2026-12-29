@@ -94,6 +94,7 @@ export type GateContext = Partial<OperationGrant> & {
   expiresAt: string;
   /** Until when an approval lets the command through (set when approved). */
   grantUntil?: string;
+  retryRunId?: string;
   used?: number;
   /** An approval the agent asked for in advance, on a card in the business chat (request_command_approval). */
   pre?: PreRequest;
@@ -112,9 +113,19 @@ export type PreRequest = {
   bot: string | null;
   /** Absent on cards made before sets: the card's own command, args hash and directory are its one call. */
   commands?: PreCommand[];
+  /** Kept out of the ordinary per-conversation grants, including for older readers. */
+  followUp?: {
+    afterMinutes: number; summary: string; commands: (PreCommand & { policyHash: string })[];
+    approved?: boolean;
+    wakeId?: string; at?: string; runId?: string;
+  };
 };
 /** One call on a pre-request's card. `cwd` null: any directory (a script the agent starts may run it from wherever it is). */
-export type PreCommand = { command: string; shown: string[]; argsHash: string; cwd: string | null; judgeReason?: string; used?: number; wrapperTurn?: string; outcome?: string; executionFailed?: number };
+export type PreCommand = {
+  command: string; shown: string[]; argsHash: string; cwd: string | null; judgeReason?: string;
+  executedByRun?: string; releasedAt?: string; used?: number; wrapperTurn?: string; outcome?: string; executionFailed?: number;
+};
+export type PreMatch = { id: string; index: number; follow?: boolean };
 
 type BrowserGrant = {
   browserId: string; method: string; host: string; path: string; rule: string;
@@ -236,14 +247,25 @@ export const contextOf = async (app: App, id: string) => safeJson((await one<{ c
 export async function createPreAsk(app: App, runId: string, userId: string, context: GateContext) {
   const { title, summary, guestSpec } = context.pre!;
   const commands = context.pre!.commands!;
-  const lines = commands.map((p) => commandLine(p.command, p.shown)).join("\n");
-  const dirs = [...new Set(commands.map((p) => p.cwd ?? "不限"))].join("、");
-  const question = [`${title}\n\n${summary}`, `\`\`\`\n${fence(truncate(lines, 4000))}\n\`\`\``, `目录：${dirs}`,
-    ...[...new Set(commands.flatMap((p) => p.judgeReason ? [p.judgeReason] : []))].map((r) => `插件判定：${r}`),
-    `可以批准：${context.approverName}（${guestSpec ? "" : "卡片发在群里，"}一次批准这${commands.length > 1 ? ` ${commands.length} 条命令，每条` : "条命令，"}只放行一次）`].join("\n\n");
+  const follow = context.pre!.followUp;
+  const section = (calls: PreCommand[]) => {
+    const lines = calls.map((p) => commandLine(p.command, p.shown)).join("\n");
+    const dirs = [...new Set(calls.map((p) => p.cwd ?? "不限"))].join("、");
+    return [`\`\`\`\n${fence(truncate(lines, 4000))}\n\`\`\``, `目录：${dirs}`,
+      ...[...new Set(calls.flatMap((p) => p.judgeReason ? [p.judgeReason] : []))].map((r) => `插件判定：${r}`)];
+  };
+  const scope = follow ? "每条只放行一次" : `${guestSpec ? "" : "卡片发在群里，"}一次批准这${commands.length > 1 ? ` ${commands.length} 条命令，每条` : "条命令，"}只放行一次`;
+  const question = [`${title}\n\n${summary}`, ...(follow ? ["**本次执行**"] : []), ...section(commands),
+    ...(follow ? [`**${followTime(follow.afterMinutes)}后唤醒**　${follow.summary}`, ...section(follow.commands), followTerms] : []),
+    `可以批准：${context.approverName}（${scope}）`].join("\n\n");
+  const shown = (p: PreCommand) => ({ command: p.command, args: p.shown, cwd: p.cwd });
   return createAsk(app, { runId, conversationId: null, userId, kind: "approval", question,
-    options: [{ label: "批准" }], tool: "command", args: { commands: commands.map((p) => ({ command: p.command, args: p.shown, cwd: p.cwd })) }, context, allowText: true });
+    options: follow ? commandChoices(context).map(({ label }) => ({ label })) : [{ label: "批准" }],
+    tool: "command", args: { commands: commands.map(shown), ...(follow && { follow_up: { after_minutes: follow.afterMinutes, commands: follow.commands.map(shown) } }) }, context, allowText: true });
 }
+
+export const followTime = (minutes: number) => minutes % 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`;
+export const followTerms = "只批本次，到时再确认。一起批准时，后续命令仅限本任务到期唤醒的那一轮，每条一次，最迟到期后 1 小时失效。";
 
 /** The approval rule a policy decision stands for, in the shape the cards and grants keep. */
 export function approvalRule(policy: OperationRule, command: string): CommandRule {
@@ -253,43 +275,61 @@ export function approvalRule(policy: OperationRule, command: string): CommandRul
 }
 
 /** The calls a pre-request's card approves; a card from before sets is its own one call (index -1). */
-export function preCommands(c: GateContext): (PreCommand & { index: number })[] {
-  if (c.pre?.commands) return c.pre.commands.map((p, index) => ({ ...p, index }));
+export function preCommands(c: GateContext): (PreCommand & { index: number; follow?: boolean; policyHash?: string })[] {
+  if (c.pre?.commands) return [
+    ...c.pre.commands.map((p, index) => ({ ...p, index })),
+    ...(c.pre.followUp?.commands ?? []).map((p, index) => ({ ...p, index, follow: true })),
+  ];
   return [{ command: c.command, shown: c.shown ?? c.args, argsHash: c.argsHash ?? "", cwd: c.cwd, judgeReason: c.judgeReason, used: c.used, wrapperTurn: (c as { wrapperTurn?: string }).wrapperTurn, outcome: c.outcome, executionFailed: c.executionFailed, index: -1 }];
 }
 const preMatches = (p: PreCommand, op: CommandOp) =>
   p.command === executableName(op.executable) && p.argsHash === digest(op.argv) && (p.cwd === null || p.cwd === cwdKey(op.cwd));
 
 /** A group shares one conversation chain. Only the original requester can reuse its card or consume its grant. */
-export async function latestPre(app: App, chain: string, member: string, op: CommandOp, exactDirectory = false): Promise<{ id: string; index: number } | undefined> {
+export async function latestPre(app: App, chain: string, member: string, op: CommandOp, exactDirectory = false, runId?: string | null): Promise<PreMatch | undefined> {
   const at = now();
-  const rows = await all<{ id: string; status: string; context: string }>(app.db, `select id, status, context from asks where json_extract(context,'$.handler')='command-gate'
+  const rows = await all<{ id: string; run_id: string; status: string; context: string }>(app.db, `select id, run_id, status, context from asks where json_extract(context,'$.handler')='command-gate'
     and json_extract(context,'$.pre') is not null and json_extract(context,'$.chain')=?
     and json_extract(context,'$.member')=?
     and ((status='pending' and json_extract(context,'$.expiresAt') > ?) or (status='answered' and json_extract(context,'$.grantUntil') > ?))
-    order by created_at desc limit 50`, chain, member, at, at);
+    order by case when json_extract(context,'$.pre.followUp.runId')=? then 0 else 1 end, created_at desc limit 50`, chain, member, at, at, runId ?? null);
   for (const r of rows) {
-    const hit = preCommands(safeJson(r.context) as GateContext).find((p) => (!exactDirectory || p.cwd !== null) && preMatches(p, op) && (r.status === "pending" || !p.used));
-    if (hit) return { id: r.id, index: hit.index };
+    const c = safeJson(r.context) as GateContext, f = c.pre?.followUp;
+    const hit = preCommands(c).find(p => {
+      if (p.follow) {
+        if (!runId || !f?.approved || f.runId !== runId || !f.at || f.at > at || r.status !== "answered") return false;
+      } else if (f && runId && r.run_id !== runId && c.retryRunId !== runId) return false;
+      return (!exactDirectory || p.cwd !== null) && preMatches(p, op) && (r.status === "pending" || !p.used);
+    });
+    if (hit) return { id: r.id, index: hit.index, follow: hit.follow };
   }
 }
 
+const prePath = ({ index, follow }: PreMatch) => index < 0 ? "$" : `$.pre.${follow ? "followUp." : ""}commands[${index}]`;
+
 /** Reserve one call of a card for this prompt, or use it up at the final check (useGrant, for one call of the set). */
-export async function usePreCommand(app: App, id: string, index: number, wrapperTurn: string | null, reserveForTurn?: string) {
+export async function usePreCommand(app: App, match: PreMatch, wrapperTurn: string | null, reserveForTurn?: string) {
+  const { id, index } = match;
   if (index < 0) return useGrant(app, id, wrapperTurn, reserveForTurn);
-  const at = `$.pre.commands[${index}]`;
+  const at = prePath(match);
   if (reserveForTurn)
     return (await run(app.db, `update asks set context=json_set(context,'${at}.wrapperTurn',?) where id=?
       and json_extract(context,'${at}.wrapperTurn') is null and coalesce(json_extract(context,'${at}.used'),0)=0`, reserveForTurn, id)).changes > 0;
   return (await run(app.db, `update asks set context=json_set(context,'${at}.used',1) where id=?
     and (json_extract(context,'${at}.wrapperTurn') is null or json_extract(context,'${at}.wrapperTurn')=?)
-    and coalesce(json_extract(context,'${at}.used'),0)=0`, id, wrapperTurn)).changes > 0;
+    and coalesce(json_extract(context,'${at}.used'),0)=0
+    and json_extract(context,'$.grantUntil')>?`, id, wrapperTurn, now())).changes > 0;
 }
 
 /** Note on the card what became of one call; `use` also uses it up (it went on to another card). Whether anything changed. */
-export async function markPre(app: App, id: string, index: number, outcome: string, use = false, failed = false) {
-  const at = index < 0 ? "$" : `$.pre.commands[${index}]`;
-  return (await run(app.db, `update asks set context=json_set(context,'${at}.outcome',?${use ? `,'${at}.used',1` : ""}${failed ? `,'${at}.executionFailed',1` : ""}) where id=?${use ? ` and coalesce(json_extract(context,'${at}.used'),0)=0` : ""}`, outcome, id)).changes > 0;
+export async function markPre(app: App, match: PreMatch, outcome: string, opts: { use?: boolean; failed?: boolean; executedByRun?: string } = {}) {
+  const at = prePath(match);
+  const release = opts.executedByRun ? `,'${at}.executedByRun',?,'${at}.releasedAt',?` : "";
+  const used = opts.use ? `,'${at}.used',1` : "";
+  const failed = opts.failed ? `,'${at}.executionFailed',1` : "";
+  return (await run(app.db, `update asks set context=json_set(context,'${at}.outcome',?${release}${used}${failed})
+    where id=?${opts.use ? ` and coalesce(json_extract(context,'${at}.used'),0)=0` : ""}`,
+    outcome, ...(opts.executedByRun ? [opts.executedByRun, now()] : []), match.id)).changes > 0;
 }
 
 /** Whether `holder`'s own login for this command can be used here (the owner's is this machine's). */
@@ -301,6 +341,7 @@ export async function holderLogin(app: App, holder: string, kind: string) {
 export const shownName = (app: App, user: string) => nameForOthers(app, user);
 
 export function commandChoices(c: GateContext) {
+  if (c.pre?.followUp) return [{ label: "只批本次", action: "approve" }, { label: "本次和后续一起批", action: "approve-follow" }];
   const once = { label: "只这一次", action: "approve" };
   if (c.operation?.dynamic) return c.groupChoice ? [once, { label: "这一轮的同类查询都通过", action: "run" }] : [once];
   const run = { label: "这次运行里的同类操作", action: "run" };
@@ -408,7 +449,7 @@ export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) 
   if (!target) return fallback();
   try {
     const { fireWake } = await import("../../../loops/supervise/wakes.ts");
-    const w = await fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt });
+    const w = await fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt, ...(c.pre?.followUp && { separate: true }) });
     if (w.runId && ask.approved) await run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", w.runId, ask.id);
     if (w.skipped) await fallback();
   } catch (e) {

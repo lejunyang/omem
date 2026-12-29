@@ -8,7 +8,8 @@ import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGate, commandGateDir, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { contextOf, preCommands } from "../../../../src/kernel/agent/command-gate/requests.ts";
+import { __testHandlers, getRun, createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { callTool, contextToolNames, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -223,9 +224,13 @@ it("批准人就是这次运行的调用者（本人）：执行时不再发卡�
 it.skipIf(!linuxSandbox)("批准人是别的成员、他有可用的登录：用他的登录执行，不再找本人", async () => {
   await hold("xiaowang");
   describeCall.mockImplementation(call => ({ op: "save", effect: "write", lendable: call.approvedBy === "xiaowang" }));
-  const sent = await request();
+  const group = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_duty", settings: { group: true } });
+  await run(app.db, "update runs set input=? where id=?", JSON.stringify({ conversationId: group.id }), runId);
+  const undo = ["remove", "--id", "42"];
+  const sent = await request({ follow_up: { after_minutes: 1440, summary: "复核到期后移除", commands: [{ command: name, args: undo, cwd }] } });
   expect(sent.text).toContain("小王 批准后用他自己的登录执行");
-  await decideCommandCard(app, { askId: (await preAsk()).id }, true, "xiaowang");
+  const askId = (await preAsk()).id;
+  await decideCommandCard(app, { askId }, true, "xiaowang", "approve-follow");
   expect(JSON.stringify(patched.at(-1))).toContain("等待执行");
   expect(describeCall.mock.calls.every(([call]) => !call.approvedBy)).toBe(true);
   const ran = await gate(args, cwd, { approvedBy: "xiaolin", preApproval: { approvedBy: "xiaolin" } });
@@ -242,10 +247,26 @@ it.skipIf(!linuxSandbox)("批准人是别的成员、他有可用的登录：用
   expect(JSON.parse(audited[0].detail)).toMatchObject({ holder: "xiaowang", reason: "按 小王 在群里的批准，用 小王 的登录执行" });
   expect(judge.mock.calls.some(([call]) => call.member === "xiaowang")).toBe(true);
   await vi.waitFor(() => expect(JSON.stringify(patched.at(-1))).toContain("用小王的登录执行成功"));
-  const again = gate();
-  await answerAsk(app, (await ownerCard()).id, { approved: false, by: "owner" });
-  expect(await again).toMatchObject({ decision: "deny" });
-  expect(describeCall.mock.calls.filter(([call]) => call.approvedBy)).toHaveLength(1);
+  const planned = await callTool(await ctx(), "wake", { after: "24h", approval_id: askId, note: "复核后移除" });
+  expect(planned.text).toContain("已绑定后续审批");
+  const follow = (await contextOf(app, askId)).pre!.followUp!;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(follow.at!));
+    const timer = await getRun(app, follow.wakeId!);
+    const due = await __testHandlers.get("wake")!({ app, run: timer } as never) as { runId: string };
+    await revokeToolToken(token);
+    token = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId: due.runId, spaceId: "personal", spaces: null, tools: null, larkChats: ["oc_duty"] });
+    const removed = await gate(undo);
+    expect(removed.execution?.code, JSON.stringify(removed)).toBe(0);
+    expect(JSON.parse(Buffer.from(removed.execution.stdout, "base64").toString())).toMatchObject({ args: undo, login: "sample-xiaowang" });
+    expect(preCommands(await contextOf(app, askId)).map(p => p.outcome)).toEqual(["用小王的登录执行成功", "用小王的登录执行成功"]);
+    expect(posted).toHaveLength(1);
+    const again = gate(undo);
+    await answerAsk(app, (await ownerCard()).id, { approved: false, by: "owner" });
+    expect(await again).toMatchObject({ decision: "deny" });
+    expect(describeCall.mock.calls.filter(([call]) => call.approvedBy)).toHaveLength(2);
+  } finally { vi.useRealTimers(); }
 });
 
 it.skipIf(!linuxSandbox)("批准后插件仍禁止借用、命令报错或退出码为零但权限不足，群卡逐条写明失败且不泄露输出", async () => {

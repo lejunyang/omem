@@ -1,6 +1,7 @@
 import { beneficiaryFor, runUser } from "../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
+import { preEligible } from "../../kernel/agent/command-gate/requests.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { HttpError, truncate, now, localStamp, sameJson } from "../../core/util.ts";
@@ -145,13 +146,14 @@ export function registerWakeTools() {
   def({
     name: "wake",
     description:
-      "成员只能用 after 和 note 给自己设定时唤醒，可选 skip_if_owner_replies，不传 agent。" +
+      "成员用 after 和 note 给自己设定时唤醒，可选 skip_if_owner_replies 或 approval_id，不传 agent。" +
       "之后再唤醒自己（或另一个 Agent 档案）接着做，四选一：after 过一段时间；on_script 让宿主按间隔跑一个只读脚本，输出满足条件才唤醒，没事时不花 AI 额度，要反复查同样几项时用它，不要用 after 隔几分钟醒一次，要一直盯着的加 keep_watching；on_run_end 某一次编码轮次结束（包括失败、取消）时；on_message 某个飞书群或会话里出现符合条件的新消息时，条件至少给一个：contains、from、mentions_owner，会建一条临时规则，默认触发一次就删除、24 小时后失效。" +
       "唤醒时你所在的会话会开新一轮（接着你的会话），备注作为这一轮的任务；没东西要说时调用 stay_quiet，本人不会收到消息。agent 填档案名时改为唤醒那个 Agent，备注就是交给它的任务，结果发回本会话。只用于你自己的后续工作，消息唤醒只在本人交代的事需要等外部消息时用；提醒本人的事用事项的 remind_at。每个会话最多 5 个待触发的唤醒，最远 7 天。不需要了用 cancel_wake 取消。",
     write: true,
     schema: z.object({
       note: z.string().optional().describe("必填（只有用 on_script: {} 列脚本时不用）：醒来后要做什么，查看什么、依据什么判断、接下来怎么办；写清楚，醒来时你可能已经不记得细节"),
       after: z.string().optional().describe("多久以后：20m、2h、1d，或带时区的 ISO 时间"),
+      approval_id: z.string().trim().min(1).max(100).optional().describe("本次命令已生效，用 request_command_approval 回执里的审批编号绑定同一会话的到期复核。只配 after 和 note，不能转交"),
       on_message: wakeOnMessage.optional().describe("出现符合条件的消息时唤醒"),
       on_script: wakeOnScript.optional().describe("脚本的输出满足条件时唤醒"),
       on_run_end: z.object({ run_id: z.string().min(1), purpose: z.string().trim().min(1).max(250).optional() }).optional().describe("等这个具体编码轮次结束；同会话同轮次同 purpose 合并，不填 purpose 用备注去重"),
@@ -163,6 +165,8 @@ export function registerWakeTools() {
       on_script: "脚本的输出满足条件时唤醒，如 {script: \"错误数\", args: {页面: \"退款\"}, when: {field: \"json.errors\", op: \"gte\", value: \"100\"}, every: \"5m\"}，要一直盯着的加 keep_watching: true。只传 {} 列出现有的脚本；field、op 能填什么，几个条件怎么组合，怎么先试跑一次，见 omem_help(\"wake\")",
     },
     handler: async (ctx, a) => {
+      if (a.approval_id && (!a.after || a.agent !== undefined || a.skip_if_owner_replies || !preEligible(ctx)))
+        throw new HttpError(400, "审批只能绑定给自己在当前会话设置的定时唤醒，用 after 和 note");
       if (!isToolOwner(ctx.userId)) {
         if (!a.after || a.agent !== undefined || a.on_message || a.on_script || a.on_run_end)
           throw new HttpError(403, "成员只能用 after 给自己设定时唤醒，不能指定 agent");
@@ -190,7 +194,8 @@ export function registerWakeTools() {
       const at = wakeTime(a.after!);
       if (instance && at >= instance.windowUntil) throw new HttpError(400, "复查时间超出这一次跟进的窗口，先用 update_situation 延长窗口");
       const { target, setBy } = await wakeOrigin(ctx, a.agent);
-      const r = await scheduleWake(ctx.app, { at, note, target, setBy, skipIfOwnerSpoke: a.skip_if_owner_replies });
+      const r = await scheduleWake(ctx.app, { at, note, target, setBy, skipIfOwnerSpoke: a.skip_if_owner_replies, approvalId: a.approval_id });
+      if (r.approval) return `已设唤醒 ${r.id}：${r.approval.at}。${r.approval.note}`;
       return `已设唤醒 ${r.id}：${at}${target.spec && !target.resumeRunId ? `唤醒 ${target.spec}` : "唤醒你"}。不需要了用 cancel_wake 取消。`;
     },
   });

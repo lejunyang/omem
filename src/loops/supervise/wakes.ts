@@ -5,6 +5,7 @@ import { all, one, run as exec, withinTx, dbAfter } from "../../core/db.ts";
 import { activeUser, canWrite, findUser, OWNER, personalSpaceId, turnSpaceFor } from "../../core/users.ts";
 import { HttpError, now, sameJson, truncate, localStamp } from "../../core/util.ts";
 import { addMessage, findThread, guestSender, messagesById } from "../../kernel/agent/session/threads.ts";
+import { bindFollowUp, deliverFollowUp } from "../../kernel/agent/command-gate/follow-up.ts";
 import { homeFor } from "../../kernel/agent/host/home.ts";
 import { inheritedDocTemplate, inheritedTemplate } from "../../kernel/agent/answer/runs.ts";
 import { cancelRun, createRun, getRun, queuedInLane, registerHandler, ResumeRunAt, runUser, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
@@ -22,6 +23,8 @@ import { changeScriptWake, checkScript, planScriptWake, scriptDetail, scriptView
  */
 export type WakeTarget = { conversationId?: string; spec?: string; resumeRunId?: string };
 export type WakeInput = {
+  /** A scheduled command approval and the turn handling its decision must stay apart from other messages. */
+  approvalId?: string; separate?: boolean;
   note: string; target: WakeTarget; setBy: { runId: string | null; agent: string; userId?: string }; setAt: string; skipIfOwnerSpoke?: boolean; onRunEnd?: { runId: string; purpose: string; expiresAt: string };
   /** A run_agent report handed back to the conversation's assistant (returnChildReport): skipped when the turn that handed it out read it. */
   childReport?: { runId: string; parentId: string | null; agent?: string; head?: string; report?: string };
@@ -77,10 +80,18 @@ export async function checkPending(app: App, target: WakeTarget, setBy: WakeInpu
   if (n >= MAX_PENDING) throw new HttpError(400, `已经有 ${n} 个没触发的唤醒了（上限 ${MAX_PENDING}）：先用 cancel_wake 取消不需要的`);
 }
 
-export async function scheduleWake(app: App, input: Omit<WakeInput, "setAt"> & { at: string }) {
+export async function scheduleWake(app: App, input: Omit<WakeInput, "setAt"> & { at: string }): Promise<Run & { approval?: { at: string; note: string } }> {
   await checkPending(app, input.target, input.setBy);
-  const w: WakeInput = { note: input.note, target: input.target, setBy: input.setBy, setAt: now(), ...(input.skipIfOwnerSpoke ? { skipIfOwnerSpoke: true } : {}) };
-  return createRun(app, { kind: "wake", userId: await setter(app, input.setBy), title: truncate(`唤醒：${input.note.replace(/\s+/g, " ")}`, 80), input: w, notBefore: input.at, parentId: input.setBy.runId });
+  const userId = await setter(app, input.setBy);
+  const schedule = async (at = input.at) => {
+    const w: WakeInput = { note: input.note, target: input.target, setBy: input.setBy, setAt: now(),
+      ...(input.skipIfOwnerSpoke ? { skipIfOwnerSpoke: true } : {}), ...(input.approvalId && { approvalId: input.approvalId, separate: true }) };
+    return createRun(app, { kind: "wake", userId, title: truncate(`唤醒：${input.note.replace(/\s+/g, " ")}`, 80), input: w, notBefore: at, parentId: input.setBy.runId });
+  };
+  const { approvalId, target, setBy, at } = input;
+  if (!approvalId) return schedule();
+  if (!setBy.runId || !target.conversationId || target.spec || input.skipIfOwnerSpoke) throw new HttpError(400, "审批只能绑定本会话的定时唤醒");
+  return bindFollowUp(app, { approvalId, userId, runId: setBy.runId, conversationId: target.conversationId, at }, schedule);
 }
 
 /** Wake when a saved script's output meets a condition: checked by the host, without a model, until then. */
@@ -188,10 +199,10 @@ async function deliverWake(app: App, w: WakeInput, userId: string, trigger?: str
     const spaceId = await turnSpaceFor(app, userId, thread.spaceId);
     const bind = async (id: string) => {
       await exec(app.db, "update messages set run_id = ? where id = ?", id, messageId);
-      steer();
+      if (!w.separate) steer();
       return { runId: id };
     };
-    if (waiting && waiting.spaceId === spaceId && await runUser(app, waiting.id) === userId
+    if (!w.separate && waiting && !waiting.input.commandApprovalTurn && waiting.spaceId === spaceId && await runUser(app, waiting.id) === userId
       && (waiting.input.userId ?? userId) === userId && waiting.input.conversationId === conversationId
       && !waiting.input.itemStepApproval && !waiting.input.passedOn && !waiting.input.turnAi && !waiting.input.aiLoginWait && !waiting.input.afterTurn) {
       const ids = (waiting.input.messageIds as string[] | undefined) ?? (typeof waiting.input.messageId === "string" ? [waiting.input.messageId] : []);
@@ -205,7 +216,7 @@ async function deliverWake(app: App, w: WakeInput, userId: string, trigger?: str
       kind: "ask",
       spaceId, userId,
       title: truncate(`唤醒：${w.note.replace(/\s+/g, " ")}`, 60),
-      input: { conversationId, userId, messageIds: [messageId], wake: true, ...(template ? { template } : {}), ...(docTemplate ? { docTemplate } : {}) },
+      input: { conversationId, userId, messageIds: [messageId], wake: true, ...(w.separate && { commandApprovalTurn: true }), ...(template ? { template } : {}), ...(docTemplate ? { docTemplate } : {}) },
       lane: conversationId,
       parentId: w.setBy.runId,
     });
@@ -290,6 +301,12 @@ registerHandler("wake", async (ctx) => {
     });
     if (next && !r.skipped) throw new ResumeRunAt(Date.parse(next));
     return { quiet: true, summary: r.skipped ? `没有唤醒：${r.skipped}` : `${fire}；已唤醒，运行 ${r.runId}`, runId: r.runId };
+  }
+  if (w.approvalId) {
+    const userId = await runUser(ctx.app, ctx.run.id);
+    const r = await deliverFollowUp(ctx.app, w.approvalId, ctx.run.id, userId,
+      note => deliverWake(ctx.app, { ...w, separate: true, note: w.note + "\n\n" + note }, userId));
+    return { quiet: true, summary: r.skipped ? `没有唤醒：${r.skipped}` : `已唤醒，运行 ${r.runId}`, runId: r.runId };
   }
   const code = w.onRunEnd && await one<{ id: string; status: string }>(ctx.app.db, "select id, status from runs where id = ? and finished_at <= ? and status in ('done','failed','cancelled')", w.onRunEnd.runId, w.onRunEnd.expiresAt);
   const r = w.onRunEnd && !code ? { skipped: "等待编码轮次结束已到期" } : await deliverWake(ctx.app, w, await runUser(ctx.app, ctx.run.id), code && !w.childReport ? `编码轮次 ${code.id} 已结束（${code.status}）` : undefined);

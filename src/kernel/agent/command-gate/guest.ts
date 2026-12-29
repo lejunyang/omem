@@ -193,7 +193,7 @@ export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: 
   if (req.noApproval) return result(g, op, "deny", waiting);
   const found = await latestPre(app, g.chain, who.member, checked.op, managed || !!checked.description?.dynamic) ?? await openCard(g, [{ ...checked, cwd: cwdKey(checked.op.cwd) }]);
   if (!found) return result(g, op, "deny", waiting);
-  const { id, index } = found;
+  const { id } = found;
   const ask = await answerOf(app, id, Date.parse((await contextOf(app, id)).expiresAt) - Date.now());
   if (!ask) {
     await cancelAsk(app, id, "访客命令审批超时");
@@ -212,11 +212,11 @@ export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: 
   if (checked.description?.dynamic && !before &&
       (!req.holderExecution || !await availableLogin(app, by, checked.kind) || await readPermission(g, checked, by) === "denied"))
     return result(g, op, "deny", notVerified, undefined, id);
-  if (!await usePreCommand(app, id, index, ctx.commandTurn ?? null, before ? ctx.commandTurn : undefined))
+  if (!await usePreCommand(app, found, ctx.commandTurn ?? null, before ? ctx.commandTurn : undefined))
     return result(g, op, "deny", "这次批准已使用", undefined, id);
   if (before) return { decision: "allow" };
   const reason = by === who.member ? "本人批准，用本人的登录执行" : `${await nameForOthers(app, by)}批准，用这位成员的登录执行`;
-  await markPre(app, id, index, reason);
+  await markPre(app, found, reason);
   await commandApprovals()!.close(app, ask, await contextOf(app, id));
   const approved = await result(g, op, "allow", reason, by, id);
   // The exact one-shot approval is also consumed when the holder is the
