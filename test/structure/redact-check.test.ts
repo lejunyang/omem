@@ -100,8 +100,13 @@ it("requires an explicitly public identity, checks raw commit metadata and mixed
 
 it("blocks runtime database formats, including disguised databases, while allowing text fixtures", () => {
   expect(databaseHit("scratch/records.sqlite", Buffer.from("encrypted"))).toBe(true);
-  expect(databaseHit("scratch/records.db-wal", Buffer.from("encrypted"))).toBe(true);
+  for (const suffix of [".sqlite-wal", ".sqlite-shm", ".db-wal", ".db-shm", ".sqlite3-journal"]) {
+    expect(databaseHit("scratch/records" + suffix, Buffer.from("encrypted"))).toBe(true);
+  }
   expect(databaseHit("notes.data", Buffer.from("SQLite format 3\0fake demonstration"))).toBe(true);
+  expect(databaseHit("disguised.data", Buffer.from([0x37, 0x7f, 0x06, 0x82, ...new Array(28).fill(0)]))).toBe(true);
+  expect(databaseHit("disguised.data", Buffer.from([0x37, 0x7f, 0x06, 0x83, ...new Array(28).fill(0)]))).toBe(true);
+  expect(databaseHit("ordinary.data", Buffer.from([0x37, 0x7f, 0x06]))).toBe(false);
   expect(databaseHit("test/fixtures/text-index-baseline.json.gz", Buffer.from([0x1f, 0x8b, 0x00]))).toBe(false);
   expect(databaseHit("src/core/db.ts", Buffer.from("normal code"))).toBe(false);
 });

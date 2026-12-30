@@ -104,8 +104,11 @@ export function rawCommitHits(raw: string, where: string, patterns: Pattern[], a
  * is a Git LFS pointer, or the content is not UTF-8. Existing compressed text
  * fixtures are not banned merely because their format is binary. */
 export function databaseHit(path: string, bytes: Buffer): boolean {
+  // SQLite WAL stores database pages and may carry the same private data
+  // as the main database. Accept both SQLite WAL byte-order magic values.
+  const wal = bytes.length >= 4 && (bytes.readUInt32BE(0) === 0x377f0682 || bytes.readUInt32BE(0) === 0x377f0683);
   return /\.(?:sqlite(?:3)?|db)(?:-(?:wal|shm|journal))?$/i.test(path)
-    || bytes.subarray(0, 16).equals(Buffer.from("SQLite format 3\0"));
+    || bytes.subarray(0, 16).equals(Buffer.from("SQLite format 3\0")) || wal;
 }
 function checkFile(path: string, data: Buffer, where: string, patterns: Pattern[]): Hit[] {
   const hits = scan(path, () => `${where} 文件名`, patterns);
