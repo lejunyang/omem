@@ -5,12 +5,14 @@ import { q, who } from "../../../kernel/http/request.ts";
 import { keyId, labelHistory, listLabels, reviewDraft, reviewRequest, saveDraft, submission } from "../evals/knowledge/expectations.ts";
 import { cohortId, cohortRequest, listCohorts, saveCohort } from "../evals/knowledge/cohorts.ts";
 import { readReport, reportHistory, reportId, runKnowledge, runRequest } from "../evals/knowledge/reports.ts";
+import { importDiagnostics, importRequest } from "../evals/knowledge/diagnostics.ts";
 import { availableWorlds } from "../evals/knowledge/experiment.ts";
 
 const page = z.object({ offset: z.coerce.number().int().nonnegative().max(1_000_000).default(0) });
 const casePath = z.object({ id: z.string().regex(/^ec[0-9a-z]{6,40}$/) });
 
 export function registerKnowledgeRoutes(server: FastifyInstance, app: App) {
+  server.post("/api/evals/knowledge/import", req => importDiagnostics(app, who(req), q(importRequest, req.body)));
   server.get("/api/evals/cases/:id/expectations", req =>
     labelHistory(app, who(req), q(casePath, req.params).id));
   server.post("/api/evals/cases/:id/expectations", req =>

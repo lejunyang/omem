@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 333,
+  "sqliteVersion": 334,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1133,6 +1133,11 @@
     },
     {
       "table": "eval_expectations",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_leads",
       "column": "rowid",
       "references": []
     },

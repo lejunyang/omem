@@ -20,6 +20,7 @@ const rules: Record<string, RouteRule> = {
   "POST /api/evals/cohorts": cap("improve.cases.edit"),
   "GET /api/evals/cohorts/:id/reports": cap("improve.cases.edit"),
   "POST /api/evals/knowledge": cap("improve.cases.edit"),
+  "POST /api/evals/knowledge/import": cap("improve.cases.edit"),
   "GET /api/evals/knowledge/:id": cap("improve.cases.edit"),
   "GET /api/evals/results": "owner", "GET /api/evals/results/:id": "owner", "GET /api/evals/results/:id/file": "owner", "DELETE /api/evals/results/:id": "owner",
 };

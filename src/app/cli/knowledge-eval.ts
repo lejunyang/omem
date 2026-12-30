@@ -5,6 +5,7 @@ import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { cohortRequest, listCohorts, saveCohort } from "../../loops/improve/evals/knowledge/cohorts.ts";
 import { labelHistory, listLabels, reviewDraft, reviewRequest, saveDraft, submission } from "../../loops/improve/evals/knowledge/expectations.ts";
 import { readReport, reportHistory, runKnowledge, runRequest } from "../../loops/improve/evals/knowledge/reports.ts";
+import { importDiagnostics, importRequest } from "../../loops/improve/evals/knowledge/diagnostics.ts";
 import { arms } from "../../loops/improve/evals/knowledge/probe.ts";
 
 type Remote = <T>(app: App, method: string, path: string, body?: unknown) => Promise<T | null>;
@@ -20,6 +21,12 @@ export function knowledgeCommands(evals: Command, open: () => Promise<App>, remo
   const post = (path: string, data: unknown, local: (app: App, user: string) => Promise<unknown>) =>
     use(async (app, user) => await remote(app, "POST", "/api/evals/" + path, data) ?? local(app, user));
 
+  cmd.command("import <file>").description("按当前权限和原修订检查本机诊断题包，默认只预览")
+    .option("--apply", "只保存诊断草稿，跳过已有预期和修订不符的题")
+    .action((file, opts) => {
+      const data = importRequest.parse({ pack: read(file), apply: !!opts.apply });
+      return post("knowledge/import", data, (app, user) => importDiagnostics(app, user, data));
+    });
   cmd.command("labels").description("最新独立预期，指定题号可看修订历史")
     .option("--case <题号>").option("--offset <跳过条数>", "", Number, 0)
     .action(o => use(async (app, user) => o.case ? labelHistory(app, user, o.case) : listLabels(app, user, o.offset)));

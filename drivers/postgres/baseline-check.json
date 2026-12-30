@@ -62,6 +62,7 @@
     "eval_cases",
     "eval_cohorts",
     "eval_expectations",
+    "eval_leads",
     "eval_pairs",
     "eval_results",
     "eval_retrieval_reports",

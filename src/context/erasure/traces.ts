@@ -77,6 +77,7 @@ const TRACES: Trace[] = [
   { table: "plugin_events", key: ["seq"], text: ["body"], user: "t.user_id", at: "at" },
   { table: "plugin_blocks", key: ["id"], text: ["data", "answers", "result"], user: "t.user_id", run: "run_id", at: "updated_at" },
   { table: "eval_cases", key: ["id"], text: ["title", "question", "context", "original", "reference", "rubric", "materials", "turns"], user: "t.user_id", run: "base_run_id", at: "updated_at" },
+  { table: "eval_leads", key: ["id"], text: ["question", "gap", "note"], user: "t.user_id", run: "run_id", at: "updated_at" },
   { table: "eval_expectations", key: ["id"], text: ["body", "note", "family", "evidence"], user: "t.user_id", run: "run_id", at: "created_at" },
   { table: "eval_cohorts", key: ["id"], text: ["name"], user: "t.user_id", at: "created_at" },
   { table: "eval_results", key: ["id"], text: ["answer", "points", "misses"], run: "run_id", at: "at" },

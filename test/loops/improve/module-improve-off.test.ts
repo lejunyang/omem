@@ -45,6 +45,7 @@ const rules = {
   "POST /api/evals/cohorts": ownCases,
   "GET /api/evals/cohorts/:id/reports": ownCases,
   "POST /api/evals/knowledge": ownCases,
+  "POST /api/evals/knowledge/import": ownCases,
   "GET /api/evals/knowledge/:id": ownCases,
   "GET /api/evals/results": owner, "GET /api/evals/results/:id": owner, "GET /api/evals/results/:id/file": owner, "DELETE /api/evals/results/:id": owner,
 };

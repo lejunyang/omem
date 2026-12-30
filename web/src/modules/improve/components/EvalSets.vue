@@ -93,7 +93,7 @@ const lead = computed(() => {
   return `${s.cases.active} 道在用${s.cases.byAssistant ? `，其中 ${s.cases.byAssistant} 道是助手挑的` : ""}${s.cases.stale ? `，${s.cases.stale} 道过期` : ""}${last}`;
 });
 /** What a new evaluation would run when started from the list as filtered now. */
-const filtered = computed(() => (scope.value !== "active" || tag.value || search.value.trim() ? shown.value.map((c) => c.id) : null));
+const filtered = computed(() => (scope.value !== "active" || tag.value || search.value.trim() ? shown.value.filter(c => c.kind !== "knowledge").map((c) => c.id) : null));
 
 async function runRetrieval() {
   if (filtered.value && filtered.value.length > 500) {
@@ -210,7 +210,8 @@ const runLine = (r: EvalItem) => {
               <span>提问于 {{ relTime(c.asOf) }}</span>
               <span v-if="(c.turnCount ?? 1) > 1" class="badge" title="整段会话收成的题：重答时一轮轮接着问">{{ c.turnCount }} 轮</span>
               <span v-for="t in c.tags" :key="t" class="badge">{{ t }}</span>
-              <span v-if="c.reference || c.rubric.length" class="badge ok">有参考答案</span>
+              <span v-if="c.kind === 'knowledge'" class="badge">只查知识</span>
+              <span v-else-if="c.reference || c.rubric.length" class="badge ok">有参考答案</span>
               <span v-else class="badge">没有参考答案</span>
               <span v-if="!c.complete" class="badge warn" :title="c.missing.join('\n')">材料不全</span>
               <span v-if="c.status === 'stale'" class="badge warn">过期</span>

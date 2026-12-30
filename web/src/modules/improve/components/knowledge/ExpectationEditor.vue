@@ -31,7 +31,7 @@ const blank = () => ({
 const form = ref(blank()), baseline = ref(""), trial = ref<Report | null>(null), review = ref("");
 const edited = computed(() => JSON.stringify(form.value) !== baseline.value);
 const result = computed(() => trial.value?.rows[0]);
-const open = ref(false);
+const open = ref(c.kind === "knowledge");
 function reset(label: Label | null) {
   form.value = label ? {
     turn: label.turn, query: label.query, family: label.family, work: label.mode === "work",
@@ -95,7 +95,8 @@ async function act(what: "save" | "trial" | "review") {
     <template v-if="open">
       <Skeleton v-if="!loaded && !error" />
       <div v-if="loaded" class="fields">
-        <div class="small muted">原回答引用{{ cites.length ? "" : "为空" }}。下面独立标注应当找到的依据。改参考答案或标签不会改变它。</div>
+        <div v-if="c.kind === 'knowledge'" class="small muted">填写独立核实的依据，试跑再固定。同一件事的不同问法用同一个问题组。</div>
+        <div v-else class="small muted">原回答引用{{ cites.length ? "" : "为空" }}。下面独立标注应当找到的依据。改参考答案或标签不会改变它。</div>
         <div v-if="cites.length" class="refs"><EvidenceLink v-for="r in cites" :key="refText(r)" :entry="r" /></div>
         <p v-if="current?.stale || latest && !current" class="warn small">原依据已更新或不可用。请重读后另存修订，旧报告会保留原版本。</p>
         <UiSelect v-if="turns.length > 1" v-model="form.turn" aria-label="提问轮次" :options="turns" width="100%" @change="id => form.query = c.turns.find(t => t.runId === id)?.question.slice(0,500) || form.query" />

@@ -182,6 +182,7 @@ omem eval case <题id>                                   # 查看参考答案、
 omem eval edit <题id> | rm <题id>                        # 改参考答案和评分要点，或删掉一道题
 omem eval collect                                       # 现在就按每晚的规则收一次题
 omem eval retrieval [--experience] [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
+omem eval knowledge import <文件> [--apply]                # 默认只预览，带 --apply 按原修订导入私有诊断草稿
 omem eval knowledge labels [--case <题号>]                  # 查看独立预期和修订
 omem eval knowledge draft <题号> <文件>                     # 从 JSON 保存预期草稿
 omem eval knowledge run --revision <预期编号>               # 先试跑

@@ -284,7 +284,7 @@ export function registerEvalReplay() {
         if (/\/api\/evals\/(?:cases|expectations|cohorts|knowledge)(?:\/|$)/.test(route)) expect(rule, route).toMatchObject({ cap: "improve.cases.edit" });
         else expect(rule, route).toBe("owner");
       }
-      expect(Object.keys(ROUTE_RULES).filter((r) => r.includes("/api/evals")).length).toBe(27);
+      expect(Object.keys(ROUTE_RULES).filter((r) => r.includes("/api/evals")).length).toBe(28);
     });
   });
 }

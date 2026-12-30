@@ -2599,7 +2599,7 @@ let evolutionCompare = "";
 // ---- 评测集 (shot evals-compare): five questions kept as cases — two the owner collected, two the assistant
 // picked from a correction and a thumbs-down, one whose outside lookup was never recorded — and one
 // evaluation of them under two configurations, as its results would be stored (no agent runs here).
-let demoEval = "";
+let demoEval = "", knowledgeCandidate = "";
 {
   const { recordCommand, recordTool } = await import("../src/loops/improve/evals/tape.ts");
   const { collectCase } = await import("../src/loops/improve/evals/cases.ts");
@@ -2631,6 +2631,17 @@ let demoEval = "";
     recordCommand(app, id, { command: "shopctl", args: ["refund", "show", "--order", "1024"], code: 0, stdout: "order 1024\nline 1 refunded 40.00\nline 2 refunded 49.90\nline 3 not shipped\n", stderr: "" });
   }), { userId: "owner", by: "owner", reference: "两行已退，第三行未发货，走取消流程。", rubric: ["说出两行已退", "说出第三行未发货、走取消"], tags: ["退款口径", "要查线上"] });
   const c4 = await collectCase(app, await asked("满减券在部分退款时怎么分摊？", `按各行实付金额比例分摊（[需求](src:${prd}#L8-L8)）。`, (id) => read(id, prd, "满减 分摊")), { userId: "owner", by: "assistant", signal: "negative", tags: ["负面表情"] });
+  if (serveOnly || !only || only.includes("evals-candidate")) {
+    const { caseQuestions } = await import("../src/loops/improve/evals/turns.ts");
+    const { questionOnly } = await import("../src/loops/improve/evals/knowledge/leads.ts");
+    const id = await asked("拆成多行以后差一分钱，应该放到哪一行？", "已核对退款分摊的尾差规则。", () => {});
+    const { anchor } = await caseQuestions(app, id, { scope: "turn" }, "owner");
+    const c = await questionOnly(app, "owner", anchor, [anchor], "assistant", "another-source");
+    knowledgeCandidate = c.id;
+    const { saveDraft } = await import("../src/loops/improve/evals/knowledge/expectations.ts");
+    await saveDraft(app, "owner", c.id, { base: null, query: c.question, family: "退款分摊", note: "需要核对优惠分摊尾差的归属",
+      key: { required: [{ label: "尾差处理", anyOf: [{ kind: "source", id: prd, from: 8, to: 9 }] }] } });
+  }
   if (serveOnly || !only || only.includes("evals-knowledge")) {
     const { saveDraft, reviewDraft } = await import("../src/loops/improve/evals/knowledge/expectations.ts");
     const { runKnowledge } = await import("../src/loops/improve/evals/knowledge/reports.ts");
@@ -3413,6 +3424,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       await route.fulfill({ json: { ...real, judge: { profile: "claude", model: "judge-demo" }, notice: null } });
     });
   }, prepare: async (p) => { await p.locator(".rv .line").first().waitFor(); } },
+  { name: "evals-candidate", path: `/evolution?tab=evals&case=${knowledgeCandidate}`, prepare: async p => {
+    await p.locator(".expect .need input").first().waitFor();
+  } },
   { name: "evals-knowledge", path: "/evolution?tab=evals", prepare: async p => {
     await p.getByRole("radio", { name: "知识回归" }).click();
     await p.locator(".knowledge-result .question").first().waitFor();

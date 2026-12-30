@@ -3,6 +3,7 @@ import { fmtTime } from "../../../store";
 
 export type RubricPoint = { id: number; text: string };
 export type EvalCase = {
+  kind: "knowledge" | "session" | "ask";
   id: string;
   status: "active" | "stale" | "retired";
   spaceId: string;
