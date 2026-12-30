@@ -164,9 +164,12 @@ it("多个对象别名撞上不同目标时要求先整理，不任选一份覆�
 
 it("目标已有相同正文仍可采纳和撤销，沿用工作文件不重复写入的行为", async () => {
   const { app, offer } = await setup();
-  const old = await writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  const old = await writeWorkFile(app, { spaceId: "project-a", path, title: "团队确认的统计口径", text: body });
+  const guard = await workGuard(app, old.id);
   const result = await adopt(app, await offer());
   expect(result.resultRefs).toEqual([`src:${old.id}`]);
+  expect((await getSource(app, old.id)).title).toBe("团队确认的统计口径");
+  expect(await workGuard(app, old.id)).toEqual(guard);
   expect((await undo(app, result)).state).toBe("withdrawn");
   expect(await sourceText(app, old.id)).toBe(body);
 });

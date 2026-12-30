@@ -140,7 +140,7 @@
 | 调查交办 | `peer-agent`、`agent-followup` | 前者为远端同步调用的旧运行，重启后结束；后者是保留的分类名称，没有队列处理器。`agents/jobs.ts`、`run-classes.ts` |
 | 流程研究 | `flow-stage`、`study-trial` | 只接正在做的阶段或试验；完成阶段由事项状态保留。原轮次已有宿主或回复 ID 时保留准入，不按新额度把它退回。`loops/flows/engine.ts` |
 | 流程研究 | `flow-runner` | 依据 `runnerResult.ref` 检查原外部作业；未拿到引用时以运行 ID 作幂等键启动。`loops/flows/plugins/runner.ts` |
-| 流程研究 | `flow-reconcile`、`flow-blocker-check` | 对账完成结果保留，阻塞核对接原轮次；只应用仍属于当前阶段的结果。`loops/flows/reconcile.ts`、`blocker-review.ts` |
+| 流程研究 | `flow-reconcile`、`flow-blocker-check` | 保留已核对的进展，阻塞核对接原轮次；只应用仍属于当前阶段的结果。`loops/flows/reconcile.ts`、`blocker-review.ts` |
 | 流程研究 | `peer-trial` | 在执行设备接回原轮次；试验证据和报告仍归原请求。`studies/remote-host.ts` |
 | 长任务跟进 | `supervise` | 唤醒计数、分支汇总与已交报告保留；接当前跟进轮次，不再次派发已交报告的工作。`agents/supervisor.ts` |
 

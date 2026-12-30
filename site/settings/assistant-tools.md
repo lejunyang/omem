@@ -110,7 +110,7 @@
 
 | 工具 | 要给的权限 | 范围和确认方式 |
 | --- | --- | --- |
-| `propose_directions`、`trial_report` | 改事项 | 分别只在分配的规划阶段、试验运行里交结果。规划时不能先看台账 |
+| `propose_directions`、`trial_report` | 改事项 | 分别只在分配的规划阶段、试验运行里交结果。规划时不能先看研究记录 |
 | `read_ledger` | 查看研究 | 查看自己研究的方向、试验、证据和发现 |
 | `record_finding`、`revise_study_finding` | 维护研究发现 | 记录依据、改标题和正文。确认或否决等状态变更单独给“判定研究发现” |
 | `close_direction` | 管理研究方向 | 带结论结束或放弃方向 |

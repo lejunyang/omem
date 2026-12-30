@@ -1,10 +1,11 @@
-import { exec } from "../../../src/core/db.ts";
+import { exec, one } from "../../../src/core/db.ts";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { commitLibrary } from "../../../src/core/git.ts";
 import { spaceDir } from "../../../src/core/spaces.ts";
+import { moveWorkFile, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
 import { ancestors, defaultOpen, flattenNav } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
@@ -83,6 +84,21 @@ describe("moving pages", () => {
     const body = "见 [[a]]、[[a|别名]]、[[a#节]]、[[other:a]]、[[b]]、[x](wiki:a#s)、[[personal:a]]";
     expect(rewriteLinks(body, "personal", { space: "personal", map })).toBe("见 [[x/a]]、[[x/a|别名]]、[[x/a#节]]、[[other:a]]、[[b]]、[x](wiki:x/a#s)、[[personal:x/a]]");
     expect(rewriteLinks("[[a]]", "other", { space: "personal", map })).toBe("[[a]]");
+  });
+
+  it("keeps path citations when fixing links after a work file was renamed", async () => {
+    const app = await testApp();
+    const src = await writeWorkFile(app, { spaceId: "personal", path: "reports/old", text: "第一版" });
+    await page(app, "report", "报告", "见[记录](src:work/reports/old#L1) 和 [[notes]]。");
+    await page(app, "notes", "说明");
+    await moveWorkFile(app, src.id, "personal", "整理目录", "manual", "reports/new");
+    await movePages(app, "personal", [{ from: "notes", to: "guide" }], { actor: "test" });
+    expect((await readPage(app, "personal", "report")).body).toContain("[[guide]]");
+    const cite = () => one(app.db, "select source_id, line_start from page_cites where page_id = ?", "personal/report");
+    expect(await cite()).toMatchObject({ source_id: src.id, line_start: 1 });
+    await page(app, "report", "报告", "见 [[guide]]。");
+    expect(await cite()).toBeFalsy();
+    app.db.close();
   });
 
   it("moves a page and a folder: old paths still open, links follow, cited-state is kept", async () => {

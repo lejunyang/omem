@@ -34,6 +34,12 @@ describe("working files", () => {
     expect(await getSource(app, id)).toMatchObject({ kind: "work", meta: { writes: 2 } });
     // Searchable like any original.
     expect((await callTool(ctx, "search", { query: "报警群清单" })).text).toContain(id);
+    const content = await sourceText(app, id);
+    const rename = await callTool(ctx, "write_file", { path: "alerts/一年内的群", title: "报警群记录", content });
+    expect(rename.isError, rename.text).toBe(false);
+    expect(await getSource(app, id)).toMatchObject({ title: "报警群记录", meta: { links: { item: item.id } } });
+    expect(await sourceText(app, id)).toBe(content);
+    expect((await callTool(ctx, "search", { query: "报警群记录" })).text).toContain(id);
     app.db.close();
   });
 

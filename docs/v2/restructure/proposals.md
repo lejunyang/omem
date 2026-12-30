@@ -339,7 +339,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 旧 `#/ui/:askId` 的有效技能分享也进入同一详情；重提、过期或内容版本失效时显示失效，或返回 409，原名单失权仍拒绝。依据：`src/kernel/proposals/share-review.ts` · `remindShareReview/requestShareReview/authorizeShare` · 64–102；`src/app/http/asks.ts` · `registerAskRoutes` 的 `/api/ui/:id` · 104–123；`web/src/modules/asks/views/UiItem.vue` · `load` 与 AskCard 分支 · 27–33、61–62。其他专项通知保持原入口。
 
-**事务**：DB 型写入和状态更新在同一事务内。Git 文件型沿用现有写文件/commit 再落状态的边界，增加失败后的人工可恢复结果说明；不宣称文件与 DB 天然原子，也不加自动重试覆盖正文。第二次确认发现目标已经是本次成果时，按成果版本对账，不再删个人源。
+**事务**：DB 型写入和状态更新在同一事务内。Git 文件型沿用现有写文件/commit 再落状态的边界，增加失败后的人工可恢复结果说明；不宣称文件与 DB 天然原子，也不加自动重试覆盖正文。第二次确认发现目标已经是本次成果时，按成果版本核对，不再删个人源。
 
 ### 2.4 现有各套怎么适配
 
@@ -717,7 +717,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 | **匿名旧来源** | Mock 与部分历史记录没记录人，run 可能已清理。推荐显示未记录，不从当前登录者或固定安装者补造历史 |
 | **统一页结构化预览** | Mock/规范的数据量与现有前端差异较大。推荐统一摘要/diff，原专项深编辑保留；网页实施者先拿演示数据验手机长文本 |
 | **E2E 的运行环境** | 已有 playwright、Vitest 和截图脚本；没确认交付环境可用的浏览器及后台测试后端。推荐沿用项目依赖，P16 运行时明确记录真实模型或测试模型 |
-| **Git 与 DB 恢复** | 当前文件采纳不跨两者原子提交。推荐为新晋升测写入失败后的对账；不能据文档静态盘点认定所有文件型采纳可安全重试 |
+| **Git 与 DB 恢复** | 当前文件采纳不跨两者原子提交。推荐为新晋升测写入失败后的核对；不能据文档静态盘点认定所有文件型采纳可安全重试 |
 
 ### 4.2 restructure.md 要修正或补充的地方
 

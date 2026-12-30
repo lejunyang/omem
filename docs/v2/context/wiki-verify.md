@@ -2,7 +2,7 @@
 
 模型自动规划和写 Wiki，常见的错误本人没有时间逐页核对。这里把错误分成两类：能从数据确定的由宿主在写入时拦下，要读懂内容才能判断的交给一个不写页面的核对角色。一次生成结束只在网页通知里留一条记录，不推送；查不清的点留在页面的未决问题里，不拿去问本人（第 5 节）。
 
-代码：`src/context/wiki/checks.ts`（宿主检查）、`src/context/wiki/verify.ts`（草稿、核对循环、核对记录、生成对账与报告）、`src/context/wiki/outline/exam.ts`（考页面）、`src/context/wiki/roles/wiki-checker.md`、`submit_page_check` 工具；挂接在 `write_page` / `read_page` / `submit_plan`（`src/agents/tools.ts`）、`wiki-plan` / `wiki-write` 处理器（`src/kernel/agent/jobs.ts`）、`generateWiki` 的 `pages`（`src/context/wiki/generate.ts`）、运行结束时的 `settleWikiWrite`（`src/kernel/agent/run/runs.ts`）。
+代码：`src/context/wiki/checks.ts`（宿主检查）、`src/context/wiki/verify.ts`（草稿、核对循环、核对记录、核对生成结果与报告）、`src/context/wiki/outline/exam.ts`（考页面）、`src/context/wiki/roles/wiki-checker.md`、`submit_page_check` 工具；挂接在 `write_page` / `read_page` / `submit_plan`（`src/agents/tools.ts`）、`wiki-plan` / `wiki-write` 处理器（`src/kernel/agent/jobs.ts`）、`generateWiki` 的 `pages`（`src/context/wiki/generate.ts`）、运行结束时的 `settleWikiWrite`（`src/kernel/agent/run/runs.ts`）。
 
 ## 考页面（核对之前）
 
@@ -105,7 +105,7 @@ flowchart TD
 | 1. 重写首页丢了目录入口 | `lostEntries`：首页和目录页（`index`、`*/index`、kind=index）改写前后对比链接，丢了仍然存在、新正文也没有经所在目录 index 到达的页面时，运行里第一次退回并列出；同一运行再提交仍缺就补在页尾“其他页面”；不在运行里的写入直接补 | — | 规划：重写 index 先读、保留入口 |
 | 2. 同一主题在相关空间各写一遍 | `submit_plan`：标题和相关空间页面相同或互相包含（≥4 字）却没写 `overlap` 的页面退回；`reuse` 记链接过去的主题。写新页面时 `write_page` 提示标题相近的页面 | duplicate / conflict：读相关空间同主题页面，重复的建议改链接，冲突的列出两边说法 | 规划、写作：先读那边，讲过的链接 |
 | 3. 流程步骤和代码不符 | — | code：读代码数步骤、顺序、字段 | 写作、技能：按代码数，不照抄文档 |
-| 4. 规划了没写，也没提示 | 生成对账：没写成的重试一次，仍没有的进报告“没写成”；写作运行里没交草稿先提醒一次 | — | — |
+| 4. 规划了没写，也没提示 | 核对生成结果：没写成的重试一次，仍没有的进报告“没写成”；写作运行里没交草稿先提醒一次 | — | — |
 | 5. “转写未取得”但材料里有 | — | negative：自己去搜、读材料全文 | 写作、技能：写“没有”之前先找 |
 | 6. 引用个人空间、临时分支的材料 | `citeIssues`：共享空间的页面引用个人空间、交办分支索引（`worktree`）、有用户没权限的空间里的材料时退回，并找出本空间或相关业务空间里同一份（同内容 → 同路径 → 同标题）；材料不存在、已删除、行号超出也退回 | — | 写作、技能：只引用业务空间的材料 |
 | 7. 代码索引过期，引用只能写纯文本 | `refreshCodeIndexes`：规划和每页写作前，相关代码空间的索引落后于仓库 HEAD（或没建过）就先同步（最多等 10 分钟），没同步成的进报告。`codeRefIssues`：`路径:行号` 能唯一对上索引里的文件、`` `符号` `` 只在一个文件定义且页面没引用这个文件时退回，给出现成的 `src:` 写法；对不上的交给核对 | code：对不上的代码位置 | 写作、技能：代码写成引用 |

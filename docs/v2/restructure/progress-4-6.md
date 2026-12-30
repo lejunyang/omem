@@ -67,7 +67,7 @@
 | 采集路由结构 | `captureSpace`、`hostCaptureSpace`、`ownerCaptureSpaces`、`chatBinding`（和 `existingChatSpace`、`messageSourceSpaces`）显式带渠道；会话绑定、批量绑定、副本 URI 归飞书 `captureRouting` 处理者（`matches` 认 `lark-watch`、`lark:<机器人>`），`capture-space.ts` 不再出现飞书的表名和 URI。飞书关着时会话绑定和已有副本都不认，落个人空间 | `src/kernel/identity/capture-space.ts`、`src/kernel/channels/points.ts`、飞书 `hooks/kernel.ts` |
 | L1b-3 | 历史消息语义经 `StoredChannelSemantics`（`src/kernel/channels/stored-semantics.ts`，飞书处理者 `hooks/stored-semantics.ts`，模块关着也答）：`ownerSubject`、`batchPeople`、`chatFacts` 认主体，决策记录、通知结果、本人通知知识认代发消息，都不再读 `app.config.lark`。飞书开着时 24 例对照和改前一致；渠道外读飞书配置的文件 8→2 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/` 三个文件 |
 | L1c-1、L1c-2、L1c-3 | 飞书适配内部（认证、机器人、渠道实例；文档、知识库、身份、邀请、会议、个人采集，共 31 个文件）改经 `larkConfig(app)` 读配置；L1c-3 再改消息、关注、规则入口、审批、HTTP、模块启动和工具 18 个文件。`larkConfig` 在 schema 还在核心时直接返回已解析的段（不重新校验、不按模块开关拦）。`scanTarget`、`larkChannelInstance` 改读 `rawModuleSection` 并手工校验（前者段不合法时拒绝更新机器人密钥）。飞书适配里不再直接读 `app.config.lark` | `src/adapters/channels/lark/{auth,bot,channel,docs,identity,knowledge,personal}/` |
-| A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
+| A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、进展核对草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
 - **对用户可见的变化（Telegram）**：
   - 会话在 Telegram 上的提问从“带编号的文本”变成按钮卡，回答或失效后卡片跟着改；回编号作答的旧办法仍然有效。
@@ -100,7 +100,7 @@
 | E0 | 见第 2 节 | |
 | M0、K0、W0、J0、P0 | 记忆、技能与档案目录、工作近况与人物的逐槽绑定；装载和统一校验；运行和会话入口切到声明（12-14 前合入） | 各目录的 `context.ts`、`src/app/context-{list,code}.ts` |
 | V1 | 读写守卫收精度：子类按 `storage.subsetOf` 的 where 判定、提供方自有存储不归消费者、封装不传递、桶文件转出和字面量动态 import 能解析；消费者可写 `files` 定位 | `scripts/restructure/context-contracts.ts`、`src/kernel/modules/context-types.ts` |
-| X0a、X0c | 流程不再直接引入方案和研究：流程对象、阶段驱动（`flowStageDrivers`）和研究台账（`flowLedgers`）经扩展点登记；研究关掉时试验、修复、定方向几段 blocked（“研究功能不可用”） | `src/loops/flows/ports/{object-ports,ledger-ports}.ts`、`src/loops/{studies,designs}/hooks/flows.ts` |
+| X0a、X0c | 流程不再直接引入方案和研究：流程对象、阶段驱动（`flowStageDrivers`）和研究记录（`flowLedgers`）经扩展点登记；研究关掉时试验、修复、定方向几段 blocked（“研究功能不可用”） | `src/loops/flows/ports/{object-ports,ledger-ports}.ts`、`src/loops/{studies,designs}/hooks/flows.ts` |
 | N1、N2 | 学习、洞察做成可关模块：接口规则、定时（`adopts` 旧设置）、远程命令、拉取都由模块清单声明 | `src/loops/{learn,insights}/module.ts` 和 `module/` |
 | X0b | 编码经扩展点 `codeDesigns` 用方案，方案关着时走“没有方案”的路径 | `src/loops/coding/ports/`、`src/loops/designs/hooks/coding.ts` |
 | R1 | 五个模块的集成回归：单开单关、十组两两、五个一起关走真实重启、再开恢复，登记和提示词字节都和全开时一致；没发现要改的登记 | `test/kernel/modules/context-module-integration.test.ts` |

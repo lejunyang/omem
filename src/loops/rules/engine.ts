@@ -295,7 +295,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent, code?: Decision) {
   const d = await judge(app, rule, e, { ai: waits ? false : undefined, code });
   if (!d.match) {
     if (d.by !== "code") await (await ruleReply(app, rule, e))?.release(rule.id);
-    // 条件没命中是常态，不记台账（每条消息每条规则各记一行会把台账撑大）；模型判过的才记。
+    // 只记录模型判断过的消息。否则每条消息都会给每条规则多添一行记录。
     if (d.by === "ai" || d.by === "code+ai") await noteRuleVerdict(app, rule, e, "miss");
     await recordBrowserWatchResult(app, e, { status: d.by === "limit" ? "skipped" : "processed", matched: d.by === "limit" ? null : false,
       reason: d.reason || "规则条件未命中" }, rule.id);

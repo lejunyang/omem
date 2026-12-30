@@ -290,7 +290,7 @@
 2. 整理开始时（`startJudging`）对批次里待判断的材料：先按设置和规则再算一次（`prepareArchive`，可能已经变了），规则定得了的直接移走并交给目标空间的整理；已经在 `archive` 运行里的留给它；其余列为“归属待判断”，任务里带上每份的 hash、`again`、成员文档的 `member` / `stay` / `allowed`，和旁证（`archiveEvidenceFor`，去掉群画像，因为任务里已有群资料；每类最多 3 条，整段超过 6000 字时后面的不带旁证）。名单写进运行输入的 `judge`，记下判断时用的旁证指纹（`noteJudged`）。
 3. 有待判断的材料时运行才带 `classify_source` 和 `list_spaces`，共同说明“判断材料归哪个空间”和角色的“归属待判断的材料”两节随之出现；没有时这两个工具不给，常驻说明和以前一样长。
 4. 写入前的检查（`judgingGate`，在 `callToolNow` 里，影子运行除外）：整理的写入工具（`classify_source`、`stay_quiet` 除外）的参数里提到 `judge` 里的材料时——`src:` 引用、材料 id、聊天材料的 `chat_id` / `chat:<id>`——这份还待判断就拒绝（“先用 classify_source 判断”），已被这次运行判到别的空间也拒绝。
-5. `classify_source` 在整理里只认 `judge` 里的材料；目标空间按运行的人能不能往那里放材料核对（`scopeFor` 和 `sources.edit`），成员文档仍只能进 `allowed`，“personal” 当作留在原处；私聊不搬。判到别的空间：`source_moves.detail` 记 `judgedIn: "ingest"` 和运行 id，宿主把材料交给目标空间的整理（`scheduleIngest` 带 `from`，从这次运行原本开始读的那一行读；群副本台账 `chat_reads` 里记在这次运行名下的行还给那边），note 写“从 X 归到这里（整理读它时的判断）：<reason>”。留下的接着整理。
+5. `classify_source` 在整理里只认 `judge` 里的材料；目标空间按运行的人能不能往那里放材料核对（`scopeFor` 和 `sources.edit`），成员文档仍只能进 `allowed`，“personal” 当作留在原处；私聊不搬。判到别的空间：`source_moves.detail` 记 `judgedIn: "ingest"` 和运行 id，宿主把材料交给目标空间的整理（`scheduleIngest` 带 `from`，从这次运行原本开始读的那一行读；群副本读取记录 `chat_reads` 里记在这次运行名下的行还给那边），note 写“从 X 归到这里（整理读它时的判断）：<reason>”。留下的接着整理。
 6. 运行结束（`finishJudging`，成功、失败、取消都走）：没判断的仍待判断，交给 `archive` 运行（输入带 `starts`），`ingest=1`；判断完由 `archive` 运行按那一行交回整理。判走的和没判断的不记进“整理读过哪些行”（`ingest_read`）。重启时运行带着原批次回到队列，没判断的再判；这次运行已经判走的（`detail.run` 是它）不再读，仍在 `judge` 里挡写入。
 
 **不重复**：一份材料在 `archive` 运行里时，整理排它时照旧等（`ingest=1`），整理开始时也让给它；`archive` 运行开始时跳过正被运行中的整理判断的（`judge` 里有它）；`classify_source` 只接受仍待判断的。

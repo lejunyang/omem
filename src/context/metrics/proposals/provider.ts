@@ -50,8 +50,10 @@ export const metricPromotionProposalKind: ProposalKind = {
   },
   async adopt(app, p) {
     const { change } = await checkedPromotion(app, p);
+    // 采纳的是正文。内容相同就保留目标原有的标题，撤销时也不用多算一次写入。
+    const title = change.target?.hash === sha256(change.body.text) ? change.target.title : parseDefinition(change.body.path, change.body.text).object;
     const result = await replaceWorkFile(app, { spaceId: change.targetSpaceId, path: change.body.path,
-      title: parseDefinition(change.body.path, change.body.text).object, text: change.body.text, expected: change.target });
+      title, text: change.body.text, expected: change.target });
     return { ...p, resultRefs: [`src:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
   },
   async undo(app, p) {

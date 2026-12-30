@@ -178,7 +178,8 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
   const { guard, ...was } = json<Record<string, unknown>>(existing?.meta ?? "", {}), meta = { ...input.meta, ...(guard ? { guard } : {}) };
   const parsed = input.meta?.parser || was.parser;
   const sameFormat = !parsed || (!!existing && sameJson(was, input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
-  if (existing && existing.hash === hash && !existing.deleted_at && sameFormat) {
+  const sameTitle = input.kind !== "work" || existing?.title === input.title;
+  if (existing && existing.hash === hash && !existing.deleted_at && sameFormat && sameTitle) {
     if (prepared) await finishArchive(app, existing.id, prepared);
     return { id: existing.id, status: "unchanged" };
   }

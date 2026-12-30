@@ -24,7 +24,7 @@
 | 工作线 | `items.kind='line'`，`items.now/phase/watch_until` 和 `item_next`；现状快照覆盖，历史变化走事项时间线 | 事项焦点、群与人背景、跟进任务带线；`upsert_item` 写 line，`propose_lines/submit_line_state` 交现状，经 track/lines 工具组 | 线状态、下一步带 `refs`，观察期收尾保留总结。`src/context/items/work/lines.ts` 的 `submitLineState`（114）、`createLine`（470）；`src/context/items/changes/lifecycle.ts`。`context/work` 不是线的存储目录 |
 | 工作近况 | 个人 Wiki `state/work`，人物卡同在个人 Wiki；Git 页面版本，保留用户手写小节 | 主人的普通对话、分诊、巡检等带摘要；`work-state` 角色用 `write_page` 更新，兼写共享人物画像和提议工作线 | 页面引用材料；夜间 `work-state`。`src/context/work/work-state.ts` 的 `WORK_STATE_SPACE/WORK_STATE_PAGE`（18–19）、`workStateBrief`；`work-state-job.ts`；`src/kernel/agent/session/sessions.ts:309–324`。本分支仍有固定个人页，主体期还要校正 |
 | 待决问题 | `asks`、草稿和决策记录；pending 到 answered/cancelled/lapsed，一次回答落库后分派处理者 | `ask_user/wait_answer/withdraw_ask`；运行消息、待办卡、流程关卡也带它。权限审批直接调用内核 | 运行、会话、`context` 关联对象；接收人决定谁能答，失效扫描维护。`src/kernel/asks/asks.ts` 的 `createAsk`（179）、`answerAsk`（505）、`lapseAsk`（408）；`ask-expiry.ts`；`recipients.ts`、`src/kernel/identity/decisions.ts`。不是能整体关掉的普通知识模块 |
-| 流程阶段 | `library/_flows` 定义 + `item_flows/item_stages/item_stage_log/item_flow_rounds`；运行保存定义快照，阶段日志追加 | `list_flows/read_flow/read_flow_object`，焦点与阶段任务带状态；`save_flow/stage_report/stage_reopen`、宿主 `changeStage` | evidence、阶段日志 refs 和关联事项；提交归属、对账、跟进、阶段 runner。`src/loops/flows/definitions.ts` 的 `saveFlow`（286）、`startFlow` 在 `engine.ts:58`；`store.ts` 的 `changeStage`（约 84） |
+| 流程阶段 | `library/_flows` 定义 + `item_flows/item_stages/item_stage_log/item_flow_rounds`；运行保存定义快照，阶段日志追加 | `list_flows/read_flow/read_flow_object`，焦点与阶段任务带状态；`save_flow/stage_report/stage_reopen`、宿主 `changeStage` | evidence、阶段日志 refs 和关联事项；提交归属、核对、跟进、阶段 runner。`src/loops/flows/definitions.ts` 的 `saveFlow`（286）、`startFlow` 在 `engine.ts:58`；`store.ts` 的 `changeStage`（约 84） |
 | 需求 | `req_nodes/req_versions/req_links` 等；版本快照和更正、业务变化记录，不仅是阶段记录 | 检索 `requirement` 命中；`req_tree/req_read/save_requirements`，编码任务和评审对照需求 | `refs/source_refs`、测试点和交办关联；req-splitter 拆分，编码验证写测试结果。`src/context/items/work/requirements.ts` 的 `ReqVersion`（52）、`snapshot`（203）、`reindexReq`（153）；`tools/requirements.ts` |
 | 技能 | `library/_skills`、个人 `_users/<用户>/skills`、分组与晋升记录；Git，active/draft，内置及插件播种记录 | 索引、挂载说明、每轮相近建议；`read_skill/save_skill/organize_skills`、个人技能工具和提议路径 | 技能文件及 Git 历史，正文可带材料引用；技能整理、Agent 技能收取、复盘、晋升提示。`src/kernel/agent/prompt/specs.ts` 的 `readSkill`（292）、`saveSkill`（395）；`src/context/skills/personal-skills.ts`、`skill-promote.ts`、`jobs/organize.ts` |
 | 档案与内置角色 | `_agents/*.md`、`_roles` 自定义副本和 overlay；Git。插件档案是另一来源，角色由 coreRoles 或模块 roles 登记 | 档案正文就是角色段；主助手可带档案目录；`list_agents/save_agent/propose_profile_change`，角色管理另有接口 | 文件历史和 `profile_proposals` 的理由、运行依据；`profile-review`、role-merge。`src/kernel/agent/prompt/specs.ts` 的 `readAgentSpec/saveAgentSpec`（约 160–205）；`builtin-roles.ts`；`src/context/profiles/profile-jobs.ts:213–275`。`context/profiles/profiles.ts:24` 是档案统计视图 |
@@ -87,8 +87,8 @@
 | rules | 消息、材料、页面、记忆、画像、案例、事项、条件对象 | 规则记录、工作文件、待决；agent 动作可写其实际工具允许的种类 | `src/loops/rules/engine.ts`、`listen/first-look.ts:135`、`roles/first-look.md`；`acting.ts` 切换身份与范围 |
 | situations | 消息、事项、工作线、运行进展、已有调查材料 | 跟进状态、待决、助手产生的事项/材料/记忆等 | `src/loops/situations/settings.ts` 的 `situationMember`；`awareness.ts` 的 `tickSituations`；`src/kernel/agent/session/sessions.ts` 的 situation 分支 |
 | mentions | 原消息、材料、工作近况、共享画像、事项、近似案例、playbook | 回复样本、待决、事项/调查结果，深查取当前助手工具；triage 本身无工具 | `src/loops/mentions/triage.ts:143–154`、`handling.ts:237–242`、`roles/mention-triage.md` |
-| supervise | 材料、页面、记忆、事项/线、流程、人物、工作近况、指标、运行、研究台账 | 事项、工作文件/周报、待决、长任务结果；supervisor 能转达编码状态和研究发现 | `src/loops/supervise/roles/{heartbeat,brief,supervisor}.md`；`weekly-report.ts:93–164`；`long-tasks.ts` 的 `upsertItem/addItemEvent` |
-| studies | 事项、流程、代码材料、试验台账、研究发现 | 方向/试验/发现、待决、事项阶段与编码修复关联 | `src/loops/studies/service.ts` 的 `proposeDirections/reportTrial/readLedger`（35/101/179）；`trials.ts`、`workspace.ts`、`auto-follow.ts` |
+| supervise | 材料、页面、记忆、事项/线、流程、人物、工作近况、指标、运行、研究记录 | 事项、工作文件/周报、待决、长任务结果；supervisor 能转达编码状态和研究发现 | `src/loops/supervise/roles/{heartbeat,brief,supervisor}.md`；`weekly-report.ts:93–164`；`long-tasks.ts` 的 `upsertItem/addItemEvent` |
+| studies | 事项、流程、代码材料、试验记录、研究发现 | 方向/试验/发现、待决、事项阶段与编码修复关联 | `src/loops/studies/service.ts` 的 `proposeDirections/reportTrial/readLedger`（35/101/179）；`trials.ts`、`workspace.ts`、`auto-follow.ts` |
 | designs | 材料、页面、记忆、需求、事项、技能、旧方案、评审历史 | 方案版本、意见、待决、工作/事项关联 | `src/loops/designs/roles/tech-designer.md`；`store.ts` 的版本存储与 anchorHolder；`tools/objects.ts` 的 `validateItemRefs` |
 | uidesign | 设计规范、快照、方案/原型、工作区、材料 | 规范提议、检查、原型版本、待决、编码/阶段关联 | 已有 `src/loops/uidesign/module.ts` 和 `module/{tools,hooks,start}.ts`，`tools/` 的 moduleDef 注册 |
 | mocks | 站点、Mock 集、工作区、原始抓取内容 | Mock 集、提议与站点关系；assist 可把内容导入材料 | 已有 `src/loops/mocks/module.ts`；`assist.ts` 的 `importText`；工具和预览钩子随模块 |
@@ -120,7 +120,7 @@
 | 问法/检索 | 无独立必开的问法补写任务 | asks-backfill | 写页面和记忆时更新问法。服务启动后定期补齐向量。见 `search/asks/*`、`main.ts` |
 | 记忆 | memory-review、memory-organize、dream | 无 | 写前校验；被引用记忆复核；digest 合并；`memory/jobs/review.ts`、`dream-consolidate.ts` |
 | 人物/工作近况 | work-state | 无 | 整理写共享画像；stale 是读取和维护时判定，不是独立“人物定时”。`sources/profiles.ts`、`work/work-state-job.ts` |
-| 事项/工作线/流程 | heartbeat、item-sweep、item-digest、item-provider-sync、object-poll | brief | 变化触发跟进、提交归属/对账、提醒；周报 weekly-report 默认开。`items/changes/*`、`loops/flows/engine.ts`、`loops/supervise/weekly-report.ts` |
+| 事项/工作线/流程 | heartbeat、item-sweep、item-digest、item-provider-sync、object-poll | brief | 变化触发跟进、提交归属/核对、提醒；周报 weekly-report 默认开。`items/changes/*`、`loops/flows/engine.ts`、`loops/supervise/weekly-report.ts` |
 | 技能/档案 | profile-review | 无 | profile-review 同时过期提议、检查技能晋升；Agent 技能整理是每分钟 loop，不在 DEFAULTS。`context/profiles/profile-jobs.ts`、`context/skills/agent-skills.ts`、`main.ts:60–65,326–339` |
 | 案例/指标/复盘 | outcome-review、learning-digest、eval-collect | replay | heartbeat 调 collectDue 并收集案例、触发 listen-coach；回扫写口径提名。`kernel/agent/jobs/periodic.ts:193–218`、`loops/intake/listen-coach.ts`、`context/metrics/metrics.ts:738`、`loops/improve/outcome-review.ts` |
 | 学习 | learn | 无 | 没目标不做；tutor 按目标/新材料触发。`loops/learn/jobs/cards.ts:55` |
@@ -516,7 +516,7 @@ G0 保留调用旧入口的 fixture 生成函数，先产出的 fixtures 是当�
 | supervise | 先不动整目录；长任务/简报可关消费者 | heartbeat 复合维护要拆，给每个消费者登记所需种类；不能为了停长任务停记忆或材料的维护 |
 | learn | 可关，第一批 | tutor/learn-feed、学习卡/目标工具和路由、定时；关闭后无目标卡或提醒 |
 | insights | 可关，第一批 | 洞察路由/权限、学习摘要通知；各来源统计插槽，关掉来源时返回清晰的缺省视图 |
-| studies | 可关，但先解流程/编码接缝 | 试验台账、方向/发现、工作区、runner、提问 handler 与流程对象接口；核心不认识“研究” |
+| studies | 可关，但先解流程/编码接缝 | 试验记录、方向/发现、工作区、runner、提问 handler 与流程对象接口；核心不认识“研究” |
 | designs | 可关，但先解编码启动接缝 | 方案版本/意见、工具/路由、tech-designer、确认 handler；关掉方案仍可直接编码 |
 | improve | 可关评测/回放/复盘，第一批 | 评分、arm、冻结证据、效果采纳、自动收题、coach；运行基础统计仍属内核 |
 | uidesign | 已是可关模块 | L0 只补消费者声明，复用 hooks/bound/bind，不新增知识种类或重做模块接口 |
@@ -630,7 +630,7 @@ X0 使用实际存在的 `loops/flows/definitions.ts`、`objects.ts`、`plugins/
 | X0 / 450–800 | 清理研究/方案的阶段和编码返回值接缝；只动现有 `loops/flows/{definitions,objects}.ts`、`flows/plugins/` 对应边界、`loops/coding/extension-points.ts` 与原交接处 `coding/code.ts:294`、`tasks/code-works.ts:8–9`、`loop/advance.ts:26`、`review/context.ts:25,180`；新边界测试 | 不新建 flows/api.ts/coding/api.ts，不建第二套注册表；不做模块开关、不改 study/design 业务、共享登记、主体/渠道 | 原 studies/design-work/flows/flow-objects-and-tools/编码任务测试不改就过；空/单处理者同旧实现；新测试验证 extensions 的 key 类型仍来自 kernel/modules/extension-points.ts，manifest.extends/extend 走同一注册表、关闭后不执行；依赖第一波 |
 | N1 learn / 350–650 | tutor/learn-feed、目标/卡/进度、工具/路由/任务登记 | 不改调度内核、全局角色表与 main；不修改学习算法 | `test/loops/learn/learn.test.ts` 原样通过；新 module-learn-off 验证旧 tutor 名、无目标卡/提醒、再开；依赖 E0，2a 可先做 |
 | N2 insights / 300–650 | 洞察接口、学习摘要、各来源统计贡献 | 不把统计 SQL 搬进内核；不改回复/记忆/事项记录 | 原 `test/loops/insights/{insights,insights-breakdown,learning-digest}.test.ts`；新 module-insights-off，来源关闭不会发摘要；依赖第一波，2a 可先做 |
-| N3 studies / 450–800 | 方向/试验/发现、台账、工作区、askHandlers/runInputKeys 与流程扩展登记 | 不改 flows/coding 文件、实际试验/修复算法和任务身份 | 原 studies/study-trials/study-fix/study-scope；新 module-studies-off 覆盖排队、旧 study-plan 卡、无 handler 时停阶段；依赖 X0/E0 |
+| N3 studies / 450–800 | 方向/试验/发现、记录、工作区、askHandlers/runInputKeys 与流程扩展登记 | 不改 flows/coding 文件、实际试验/修复算法和任务身份 | 原 studies/study-trials/study-fix/study-scope；新 module-studies-off 覆盖排队、旧 study-plan 卡、无 handler 时停阶段；依赖 X0/E0 |
 | N4 designs / 350–700 | 方案版本、意见、确认、tech-designer、工具/路由与编码阶段扩展 | 不改 coding 入口、全局 agents.design 配置、提议晋升 | 原 designs/design-assess/design-work；新 module-designs-off，直接编码仍可用，旧卡失效，数据不变；依赖 X0/E0 |
 | N5 improve / 500–800 | 评测/回放/复盘、judge/arm、冻结证据、结果采纳和收题登记 | 不改运行原始日志、记忆/技能写入契约，不改评分或采纳门槛 | 原 `test/loops/improve/{evals,replay,command-learning}.test.ts`；新 module-improve-off，停止采集/arm/自动效果，其他问答不受影响；依赖 E0/H0 |
 | R1 / 500–800 | 集成 N1–N5；独占本波所有共享登记文件，列于 3.5 | 不改各 N 的领域逻辑，不修 UI | 原 module-off/config/roles/routes/pull 和 ESM；新 context-module-integration，开启原测试过，关闭无工具/路由/任务/循环；依赖 N 项；N3/N4 等 X0 后再汇入 |

@@ -442,7 +442,7 @@ export async function ruleClaim(app: App, key: string, chatKey: string | null, s
   return fired.length ? { ...firing(fired[0]), failed: true } : null;
 }
 
-/** 台账还要展示已停用的规则和持续跟进的信号规则。 */
+/** 处理记录还要展示已停用的规则和持续跟进的信号规则。 */
 const ruleClaims = {
   addressed, claimedByRule, ruleClaim,
   name: async (app: App, id: string) => (await one<{ name: string }>(app.db, "select name from rules where id = ?", id))?.name ?? id,

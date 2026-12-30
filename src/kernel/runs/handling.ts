@@ -50,7 +50,7 @@ export type VerdictEntry = "rule" | "watch" | "situation" | "mention";
  * the 关注 reading the group (its batch only notes it); 有人找你 is for what nobody else took.
  */
 export const CLAIM_ORDER = ["direct", "rule", "situation", "watch", "mention"] as const;
-// 旧台账把持续跟进的信号算在规则里。
+// 以前的处理记录把持续跟进的信号算在规则里。
 export const REPLY_ORDER: readonly Handler[] = CLAIM_ORDER.filter(entry => entry !== "situation");
 export type HandlingDecision = "replied" | "drafted" | "noted" | "ignored" | "handed" | "acted" | "taken" | "read" | "yielded";
 export type Handling = { actor: Handler; label: string; decision: HandlingDecision; by: string | null; runId: string | null; changeId: string | null; reason: string | null; at: string };
@@ -145,7 +145,7 @@ export async function handlingOf(app: App, event: string | MessageQuery): Promis
   // 分发认领和补记的结论不占处理记录的 40 个名额。
   const out = (await seqMap(await all<Row>(app.db, "select * from handled_messages where message_id = ? and channel not like 'handled:%:verdict:%' and channel not like 'claim:lark:%' order by at limit 40", id), (r) => fromRow(app, r))).filter((h): h is Handling => !!h);
   const rules = ruleRecords();
-  // 台账把持续跟进的信号规则也列作规则，按原消息和 follow 两种键查。现状如此，统一见后续切片。
+  // 处理记录把持续跟进的信号规则也列作规则，按原消息和 follow 两种键查。现状如此，统一见后续切片。
   for (const { ruleId, at, direct, fired } of await rules.history(app, key)) {
     if (direct) {
       if (!out.some(h => h.actor === "direct")) out.push({ actor: "direct", label: HANDLERS.direct, decision: "taken", by: null, runId: null, changeId: null, reason: null, at });
@@ -226,7 +226,7 @@ function leaseOf(app: App, entry: Entry, c: Candidate): Lease {
 const RENEW_MS = 10 * minute;
 
 /**
- * 这个入口为这条消息起的运行还在排队或在跑（台账的结论行记着是哪次运行）。限额排队、同一个群排队都可能比
+ * 这个入口为这条消息起的运行还在排队或在跑（处理记录里有运行编号）。限额排队、同一个群排队都可能比
  * 认领的时间长，答复还会来。并进了别的运行、换了 AI 重跑的，看接着做的那一次。
  */
 async function atWork(app: App, entry: Entry, messageId: string) {
@@ -334,7 +334,7 @@ export async function replyCounts(app: App, userId: string) {
   return { claims7d: counts.claims, handoffs7d: counts.handoffs };
 }
 
-/** 只查调用方要看的记录。按人配置的群关注、整条消息的投递记录和处理台账可以同时有结果。 */
+/** 只查调用方要看的记录。按人配置的群关注、整条消息的投递记录和处理记录可以同时有结果。 */
 export function messageClaims(app: App, q: MessageQuery) {
   const { chatId, userId, messageId, entry } = q;
   const key = claimKey(q);
@@ -372,7 +372,7 @@ export function messageClaims(app: App, q: MessageQuery) {
       return (await seqFlatMap(extensions("watchContexts"), w => w.contextsOfChat(app, chatId, userId))).find(c => c.knobs.reply !== "none")?.id ?? null;
     },
     async delivery() {
-      // 有人找你沿用 SQL 的 LIKE，历史台账按字面前缀。现状如此，统一见后续切片。
+      // 有人找你沿用 SQL 的 LIKE，历史记录按字面前缀。现状如此，统一见后续切片。
       const row = await one<{ rule: string; reading: number }>(app.db,
         "select rule, rule like 'read:%' as reading from handled_messages where channel = ? and message_id = ?", q.channel, q.messageId);
       return row ? deliveryOf(row.rule, !!row.reading) : null;

@@ -192,7 +192,10 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
   const existing = await one<{ hash: string }>(app.db, "select hash from pages where id = ?", id);
   if (existing?.hash === hash) return false;
   await withinTx(app.db, async () => {
-    const was = new Map(keep ? (await all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", keep.fromId)).map((r) => [citeKey(r.source_id, r.entry_id), r.hash]) : []);
+    const cites = extractCites(body);
+    // 改别名或链接时，材料可能已改名。引用和行号都没变就沿用原记录，避免按旧路径重新查找时丢失引用。
+    const prior = keep?.fromId === id ? await one<{ body: string }>(app.db, "select body from pages where id = ?", id) : undefined;
+    const sameCites = prior && JSON.stringify(extractCites(prior.body)) === JSON.stringify(cites);
     await run(
       app.db,
       `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks,created_at,visibility,visibility_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -216,10 +219,13 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
     await indexPageLinks(app, id, spaceId, body);
     await run(app.db, "delete from page_aliases where space_id = ? and slug = ?", spaceId, slug);
     for (const a of aliasesOf(meta)) if (a !== slug) await run(app.db, "insert or replace into page_aliases(space_id,alias,slug) values(?,?,?)", spaceId, a, slug);
-    await run(app.db, "delete from page_cites where page_id = ?", id);
-    for (const c of extractCites(body)) {
-      const s = await resolveSourceRef(app, spaceId, c.ref);
-      if (s) await run(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash,entry_id) values(?,?,?,?,?,?)", id, s.id, c.lineStart, c.lineEnd, was.get(citeKey(s.id, s.entryId)) ?? s.hash, s.entryId ?? null);
+    if (!sameCites) {
+      const was = new Map(keep ? (await all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", keep.fromId)).map((r) => [citeKey(r.source_id, r.entry_id), r.hash]) : []);
+      await run(app.db, "delete from page_cites where page_id = ?", id);
+      for (const c of cites) {
+        const s = await resolveSourceRef(app, spaceId, c.ref);
+        if (s) await run(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash,entry_id) values(?,?,?,?,?,?)", id, s.id, c.lineStart, c.lineEnd, was.get(citeKey(s.id, s.entryId)) ?? s.hash, s.entryId ?? null);
+      }
     }
     // A save that is a re-check (written, edited) counts what it cites as it is now, as page_cites does above.
     if (keep) await anchorHolder(app, `page:${id}`);

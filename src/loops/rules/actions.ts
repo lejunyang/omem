@@ -31,12 +31,12 @@ import { ruleAction, type RuleActionKind, type RuleChannelIdentity } from "./cha
 
 export type ActionResult = { action: string; ok: boolean; detail: string; runId?: string };
 
-// 旧台账也把 watch 记作交给处理者，它只负责这个群之后的消息。
+// 以前的处理记录也把 watch 记作交给处理者，它只负责这个群之后的消息。
 export const answersTrigger = (type: string) => type !== "watch" && REPLY_ACTIONS.has(type);
 
 /** 规则按实际做完的动作记账。持续跟进的信号由持续跟进自己记。 */
 export async function noteRuleVerdict(app: App, rule: Rule, e: RuleEvent, stage: string, runId?: string) {
-  // 每个人自己的规则也不记：这份台账是这台机器主人的。
+  // 每个人自己的规则也不记：这里只记本机主人的处理结果。
   if (rule.userId || rule.origin && "kind" in rule.origin) return;
   if (e.kind !== "message" && e.kind !== "doc" && e.kind !== "meeting") return;
   const verdict = stage === "miss" || stage === "skip" ? "quiet"

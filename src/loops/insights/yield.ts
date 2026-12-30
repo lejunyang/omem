@@ -164,7 +164,7 @@ async function lineAsks(c: Ctx) {
   if (result.asked.length || result.noChat.length) return result;
 }
 
-// 日期按台账写入时间算。成员和带筛选的查询只计入能对上可见运行的记录。
+// 日期按记录写入时间算。成员和带筛选的查询只计入能对上可见运行的记录。
 const verdictsByContext = new WeakMap<Ctx, Section["verdicts7d"]>();
 async function verdicts7d(c: Ctx) {
   if (verdictsByContext.has(c)) return verdictsByContext.get(c);
@@ -324,7 +324,7 @@ async function results(c: Ctx, runs: Map<string, RunRow>) {
     if (m.supersedes) writes.add(m.run_id);
     else add(m.run_id, "memories");
   }
-  // 事项更新按每轮涉及的事项去重，精读中跟进写下的变化另按台账条数统计。
+  // 事项更新按每轮涉及的事项去重，精读中跟进写下的变化另按记录条数统计。
   for await (const i of iterate<{ run_id: string; space_id: string; user_id: string; kind: string; changes: number }>(db,
     `with period as (select id from runs where created_at >= ? and created_at < ?), changed as (
        select run_id, item_id, 0 as followed from item_events where run_id in (select id from period)
