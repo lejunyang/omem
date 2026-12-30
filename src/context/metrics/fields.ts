@@ -1,3 +1,4 @@
+import { entryLines, filled, rowKey } from "./definition/markdown.ts";
 import type { FieldValue } from "../../kernel/modules/context-objects.ts";
 import { definitionKey } from "./identity.ts";
 import { parseDefinition } from "./definitions.ts";
@@ -22,56 +23,32 @@ export function definitionFields(id: string, path: string, text: string, include
   if (head.lastConfirmed && Number.isFinite(Date.parse(head.lastConfirmed)))
     put("confirmed", head.lastConfirmed, lines.findIndex(s => s.includes("最近确认") && s.includes(head.lastConfirmed!)));
 
-  let section = "", fence = "", headers: string[] = [];
-  for (const [i, raw] of lines.entries()) {
-    const line = raw.trim();
-    const code = /^(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (code?.startsWith(fence) && code === line) fence = "";
-      continue;
-    }
-    if (code) { fence = code; continue; }
-    const heading = /^#{1,6}\s+(.+)$/.exec(line);
-    if (heading) {
-      const name = heading[1].replace(/[\s*#]/g, "");
-      section = /^(?:字段|列名)/.test(name) ? "column"
-        : includeOtherKinds && /^(?:是什么|定义|说明|简介)$/.test(name) ? "about"
-        : /^(?:适用|场景|用途|使用场景)/.test(name) ? "usage"
-        : /^(?:常见)?(?:问法|问题示例)/.test(name) ? "question"
-        : /^(?:怎么查|筛选|去重|过滤)/.test(name) ? "filter"
-        : /^(?:常见误用|易混|不适用|注意事项)/.test(name) ? "warning"
-        : name === "待确认" ? "pending" : "";
-      headers = [];
-      continue;
-    }
-    if (!section || !line || line.startsWith("<!--")) { if (!line) headers = []; continue; }
-    const body = line.replace(/^[-*+]\s+/, "").trim();
-    if (section !== "column") {
-      if (body) put(section, body, i, undefined, section === "pending" ? "conflict" : "reported");
-      continue;
-    }
-    if (line.includes("|")) {
-      const cells = line.replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(s => s.trim().replace(/\\\|/g, "|"));
-      if (cells.every(s => /^:?-+:?$/.test(s))) continue;
-      if (lines[i + 1]?.trim().match(/^\|?\s*:?-+:?\s*\|/)) {
-        headers = cells.map(h => h.replace(/[*\s`]/g, ""));
-        continue;
+  for (const row of entryLines(text)) {
+    const { index: i, section, cells, text: body } = row;
+    if (!filled(body) || !section || section === "basis") continue;
+    if (section === "pending") { put("pending", body, i, undefined, "conflict"); continue; }
+    if (cells) {
+      const key = rowKey(row);
+      if (section === "warning") { put("warning", body, i, key); continue; }
+      // A scenario table can describe the whole object. A row of an unrelated table is only a search hint.
+      if (section === "column" && !key || cells.column && !key) { put("note", body, i); continue; }
+      if (key) put("column", key, i, key);
+      let recognized = false;
+      for (const f of ["meaning", "values", "usage", "question", "filter", "warning"] as const) {
+        const value = cells[f];
+        if (!value || !key && (f === "meaning" || f === "values")) continue;
+        put(f, value, i, key);
+        recognized = true;
       }
-      const get = (pattern: RegExp) => cells[headers.findIndex(h => pattern.test(h))]?.trim();
-      const key = get(/^(?:字段名?|列名|字段名称|column|name)$/i)?.replace(/[`*]/g, "").trim();
-      if (!key) continue;
-      put("column", key, i, key);
-      const meaning = get(/^(?:含义|字段含义|说明|描述|释义|中文名|含义及取值|comment)$/i);
-      const domain = get(/^(?:常见)?(?:取值|枚举|枚举值|取值范围|示例值)$/);
-      const usage = get(/^(?:用途|适用场景|适用条件|使用场景)$/);
-      if (meaning) put("meaning", meaning, i, key);
-      if (domain) put("values", domain, i, key);
-      if (usage) put("usage", usage, i, key);
-    } else {
-      const pair = /^[`*]*([\p{L}_$][\p{L}\p{N}_.\-$]*)[`*]*\s*[:：]\s*(.+)$/u.exec(body);
-      if (pair) { put("column", pair[1], i, pair[1]); put("meaning", pair[2], i, pair[1]); }
-      headers = [];
+      if (!recognized) put(section === "column" ? "note" : section, body, i, key);
+      continue;
     }
+    if (section !== "column") { put(section, body, i); continue; }
+    const pair = /^[`*]*([\p{L}_$][\p{L}\p{N}_.\-$]*)[`*]*\s*[:：]\s*(.+)$/u.exec(body);
+    if (pair && filled(pair[2]) && !/^src:[\w-]+#L/.test(body)) {
+      put("column", pair[1], i, pair[1]);
+      put("meaning", pair[2], i, pair[1]);
+    } else put("note", body, i);
   }
   const meanings = new Map<string, Set<string>>();
   for (const v of values) {

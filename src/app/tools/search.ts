@@ -247,7 +247,7 @@ export function registerSourceSearchTools() {
     description: "读取一个来源的内容：材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
     schema: z.object({
       source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
-      pick: selection.optional().describe("表口径用 table:库.表 或 src:编号，可用 key 指定字段名，返回原文行段。短名只列候选"),
+      pick: selection.optional().describe("口径用 src:编号，表也可用 table:库.表，短名只列候选。key 指定字段名，按原文行段核对用途和问法"),
       from: z.number().int().min(1).optional(),
       to: z.number().int().min(1).optional(),
       space: z.string().optional(),

@@ -147,3 +147,22 @@ it("矛盾释义不擅自选一条，停用指标采集不影响口径查询", a
   expect(r.partial).toBe(true);
   expect(objectCatalog({ consumer: "definitions.inspect" })).toHaveLength(1);
 });
+
+it("事件和指标从原引用查场景、限制和字段，不获得表名。按键取值不串到另一个场景", async () => {
+  const input = { spaceId, path: "数据/口径/示例系统/退款申请.md", text: [
+    "# 退款申请", "- 种类：事件", "- 别名：orders.refund", "## 是什么", "前端提交",
+    "## 用途和适用场景", "字段 | 用途 | 问法 | 易混口径", "---|---|---|---",
+    "seen_at | 看曝光 | 几人看过？ | 不是申请", "sent_at | 看申请 | 几人提交？ | 未必成功",
+  ].join("\n") };
+  const source = await writeWorkFile(app, input);
+  const ref = "src:" + source.id;
+  const pick = { key: "seen_at", fields: ["column", "usage", "question", "warning", "about"] };
+  const result = await load({ source: ref, pick });
+  expect(result.status).toBe("found");
+  expect(result.records[0].values).toContainEqual(expect.objectContaining({ field: "usage", key: "seen_at",
+    value: "看曝光", state: "reported", evidence: ref + "#L9-L9" }));
+  expect(JSON.stringify(result)).not.toContain("几人提交");
+  expect((await load({ source: "table:orders.refund", pick })).status).toBe("unavailable");
+  await setVisibility(app, source.id, "restricted", []);
+  expect((await readObjects(scope(), [{ kind: "definitions", where: { ref } }]))[0].records).toEqual([]);
+});

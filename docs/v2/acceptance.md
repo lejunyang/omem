@@ -5881,6 +5881,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - `test/loops/flows/flow-follow.test.ts` 和 `test/loops/improve/meeting-outcomes.test.ts` 核对迟到的聊天与会议、改回原值、撤回原话和追加无关消息。有效卡片仍可决定，失效卡片不能写截止或发改期通知。
 - `test/context/items/lines/commitments.test.ts` 和 `test/loops/flows/requests/policy.test.ts` 验证原话唯一、先确认后复查、跨页补采、撤销、换人再交回和关闭后重开。只给日期不猜时刻，复查不发消息。事项私聊看得到承诺，跨用户或设备读取不带个人字段。
 - `test/loops/improve/knowledge-delivery.test.ts` 读同一份材料的错段、部分行和完整行。核对后端未回报、只回报一段与完整回报。模拟压缩、换会话、旧摘要引用落在截断之后、撤权、改稿和模块停用。`test/kernel/agent/acp/handover.test.ts` 经假 ACP 验证更换会话后收到原行段。
+- `test/context/metrics/definition-fields.test.ts` 和 `test/kernel/modules/context-reads.test.ts` 验证同一字段两个用途按行回查，转义竖线、重名表头、缺列、代码示例和待确认项不串入字段。事件和指标可按原引用读取，别名不注册成表。
 - `test/context/search/objects/objects.test.ts` 覆盖完整表名、短名、字段、用途、重复问法、三页续查、改稿、撤权、联合读者、停用和一层引用。原文检索不因入口改变次序。冻结副本上验证入口不能替代原文依据。
 - `test/loops/improve/knowledge-eval.test.ts` 覆盖同名错段、等价依据、全量找齐、干扰、调试和保留隔离、普通检索与工作专查、核实前试跑、旧报告复核和冻结库实跑。手机与电脑从报告打开题目，核实后另建一组并比较两次名次。
 

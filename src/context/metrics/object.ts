@@ -33,7 +33,7 @@ export const definitionReader: ObjectReader = {
       const source = await getSource(app, id);
       if (source.id !== id || source.deletedAt || source.kind !== "work" || !isDefinitionPath(source.uri) ||
           closedClassOf("sources", source) || (allowed && !allowed.includes(source.spaceId)) || (spaces && !spaces.includes(source.spaceId))) return [];
-      const values = definitionFields(id, source.uri, await sourceText(app, id));
+      const values = definitionFields(id, source.uri, await sourceText(app, id), true);
       if (!values.length) return [];
       const picked = values.filter(v => fields.includes(v.field) && (!candidates || ["title", "table", "alias"].includes(v.field))
         && (!key || !v.key || definitionKey(key) === definitionKey(v.key)));

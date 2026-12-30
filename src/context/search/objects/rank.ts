@@ -5,7 +5,7 @@ import type { Document, Location, Term } from "./catalog.ts";
 export const reasons = {
   reference: "原引用", path: "文件路径", table: "完整表名", column: "字段名", short: "短名", alias: "别名",
   title: "标题", question: "常见问法", usage: "适用场景", warning: "易混条件", pending: "待确认",
-  about: "说明", meaning: "字段含义", values: "字段取值", filter: "筛选条件", related: "已核对的原文",
+  about: "说明", note: "原文线索", meaning: "字段含义", values: "字段取值", filter: "筛选条件", related: "已核对的原文",
 };
 export type Match = Location & {
   matched: keyof typeof reasons; from?: number; to?: number; conflict?: boolean; hint?: string;
@@ -13,7 +13,7 @@ export type Match = Location & {
 export type Candidate = { match: Match; score: number; group: string };
 const weights: Record<string, number> = {
   title: 1.2, question: 1.3, usage: 1.2, alias: 1, meaning: 1, about: 0.9, values: 0.75,
-  filter: 0.8, warning: 0.65, pending: 0.5,
+  filter: 0.8, warning: 0.65, pending: 0.5, note: 0.6,
 };
 const identifier = /[a-z0-9_$.-]/i;
 function contains(input: string, name: string) {

@@ -155,3 +155,16 @@ it("工具只有点选对象入口时才附加，不改限定检索或原文次�
   for (const restricted of [{ scope: "memories" }, { source_kind: "code" }, { scope: "requirements" }])
     expect((await look({ objects: "usage", ...restricted })).text).not.toContain("对象入口");
 });
+
+it("原文中的配置说明只能作线索，命中场景问法和限制时分别指向那一行", async () => {
+  const { audience, add } = await library();
+  const body = ["# 工单出款", "- 种类：指标", "## 字段和取值", "| 配置 | 含义 |", "|---|---|", "| 汇总 | 复核跨月补记 |",
+    "## 适用场景", "| 场景 | 常见问法 | 易混口径 |", "|---|---|---|",
+    "| 核对出款 | 哪些退款还在排队？ | 不能作为实际到账时刻 |"].join("\n");
+  const { id } = await add("出款", body);
+  const first = async (query: string) => (await findObjects(audience, { query, mode: "usage" })).entries[0];
+  expect(await first("复核跨月补记")).toMatchObject({ id, matched: "note", from: 6, to: 6 });
+  expect((await findObjects(audience, { query: "汇总", mode: "exact" })).entries).toEqual([]);
+  expect(await first("哪些退款还在排队？")).toMatchObject({ id, matched: "question", from: 10 });
+  expect(await first("实际到账时刻")).toMatchObject({ id, matched: "warning", conflict: true, from: 10 });
+});

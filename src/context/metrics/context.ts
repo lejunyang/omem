@@ -11,6 +11,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       fields: [
         { id: "table", label: "完整表名", type: "text", compare: ["eq"], change: "read" },
         { id: "title", label: "标题", type: "text", compare: ["eq", "contains"], change: "source" },
+        { id: "about", label: "对象说明", type: "text", many: true, compare: ["contains"], change: "source" },
+        { id: "note", label: "未按字段拆分的说明", type: "text", many: true, compare: ["contains"], change: "source" },
         { id: "alias", label: "别名", type: "text", many: true, compare: ["eq"], change: "source" },
         { id: "column", label: "字段名", type: "text", many: true, compare: ["eq"], change: "source" },
         { id: "meaning", label: "字段含义", type: "text", many: true, compare: ["contains"], change: "source" },
