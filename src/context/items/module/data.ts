@@ -26,6 +26,7 @@ const schedules: ModuleManifest["schedules"] = [
 
 export const data: Partial<ModuleManifest> = {
   runKinds: {
+    "items-notice-send": async ctx => (await import("../notice-send/execute.ts")).runNoticeSend(ctx),
     // 到期前看一眼、看看哪些已经办了，和“从这件事学习”（situations/teaching.ts）共用这个运行种类。
     "item-settle": async ctx => (await periodic()).settleItems(ctx),
     "item-deadline-check": async ctx => (await import("../changes/deadline-check.ts")).runDeadlineCheck(ctx),

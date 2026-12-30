@@ -14,7 +14,7 @@ import { data } from "./module/data.ts";
 import { http } from "./module/http.ts";
 
 declare module "../../kernel/agent/run/run-kinds.ts" {
-  interface ModuleRunKinds { "item-settle": true; "item-deadline-check": true }
+  interface ModuleRunKinds { "items-notice-send": true; "item-settle": true; "item-deadline-check": true }
 }
 
 declare module "../../kernel/identity/capabilities.ts" {
@@ -48,7 +48,7 @@ export const itemsModule: ModuleManifest = {
   // 名字都是核心原有的：存下的运行和改过的定时接着用。
   adopts: { runKinds: ["item-settle", "item-deadline-check"], schedules: ["item-digest", "item-provider-sync"] },
   // “今天”卡（today.ts）和临期预查卡（changes/deadline-check.ts）；外部回写的确认卡 item-provider-write 留在核心。
-  askHandlers: ["today", "item-deadline-check"],
+  askHandlers: ["items-notice-join", "today", "item-deadline-check"],
   consumers: consumers.filter(c => !lines.has(c.id)),
   ...data, ...http,
 };

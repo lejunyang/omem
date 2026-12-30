@@ -56,7 +56,7 @@ const moved = {
   "POST /api/items-expiry/backlog": { g: "agents.manage" },
   "POST /api/items-expiry/sweep": { g: "agents.manage" },
 };
-const ownConsumers = ["item-settle", "item-deadline-check", "items.sweep", "items.digest", "items.provider-sync"];
+const ownConsumers = ["items-notice-send", "item-settle", "item-deadline-check", "items.sweep", "items.digest", "items.provider-sync"];
 type Request = { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; payload?: object };
 /** The module's own fifteen routes, filled in. */
 const ownRequests = (id: string): Request[] => Object.keys(moved).map(key => {
@@ -121,12 +121,12 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
   const http = await serve(app);
   try {
     expect(itemsModule.adopts).toEqual({ runKinds: ["item-settle", "item-deadline-check"], schedules: ["item-digest", "item-provider-sync"] });
-    expect(itemsModule.askHandlers).toEqual(["today", "item-deadline-check"]);
+    expect(itemsModule.askHandlers).toEqual(["items-notice-join", "today", "item-deadline-check"]);
     const tools = toolList();
     for (const name of own) expect(tools.find(t => t.name === name)?.module, name).toBe("items");
     for (const name of [...shared, ...requirementTools]) expect(tools.find(t => t.name === name)?.module, name).toBeUndefined();
     expect(tools.find(t => t.name === "split_requirements")?.module).toBe("coding");
-    for (const kind of ["item-settle", "item-deadline-check"]) expect(__testHandlers.has(kind), kind).toBe(true);
+    for (const kind of ["items-notice-send", "item-settle", "item-deadline-check"]) expect(__testHandlers.has(kind), kind).toBe(true);
     await ensureDefaultSchedules(app);
     expect(defaultSchedule("item-digest")).toMatchObject({ kind: "item-digest", cron: "30 9 * * *", enabled: true });
     expect(defaultSchedule("item-provider-sync")).toMatchObject({ kind: "item-provider-sync", cron: "8-59/10 * * * *", enabled: true });
@@ -141,7 +141,7 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
     expect(contextDeclaration("lines")?.owner).toBe("lines");
     expect(contextDeclaration("requirements")?.owner).toBe("requirements");
     expect(contextState().off).toEqual([]);
-    for (const handler of ["today", "item-deadline-check", "item-provider-write"]) expect(disabledAskModule(handler), handler).toBeUndefined();
+    for (const handler of ["items-notice-join", "today", "item-deadline-check", "item-provider-write"]) expect(disabledAskModule(handler), handler).toBeUndefined();
     const item = await upsertItem(app, undefined, { title: "核对项目 A 的验收单" }, "user");
     expect((await http.inject("/api/items?space=personal")).json().map((i: { id: string }) => i.id)).toContain(item.id);
     expect((await http.inject(`/api/items/${item.id}`)).statusCode).toBe(200);
@@ -219,7 +219,7 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     expect((await callTool(tool(app), "req_tree", { space: "personal" })).isError).toBe(false);
 
     // Runs, schedules, cards.
-    for (const kind of ["item-settle", "item-deadline-check"]) expect(__testHandlers.has(kind), kind).toBe(false);
+    for (const kind of ["items-notice-send", "item-settle", "item-deadline-check"]) expect(__testHandlers.has(kind), kind).toBe(false);
     const schedules = (await http.inject("/api/schedules")).json().schedules.map((s: { id: string }) => s.id);
     expect(schedules).not.toContain("item-digest");
     expect(schedules).not.toContain("item-provider-sync");
@@ -227,7 +227,7 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     expect(defaultSchedule("item-digest")).toBeUndefined();
     expect(await triggerSchedule(app, "item-digest")).toBe(false);
     expect(await triggerSchedule(app, "item-provider-sync")).toBe(false);
-    for (const handler of ["today", "item-deadline-check"]) expect(disabledAskModule(handler), handler).toBe("items");
+    for (const handler of ["items-notice-join", "today", "item-deadline-check"]) expect(disabledAskModule(handler), handler).toBe("items");
     expect(disabledAskModule("item-provider-write")).toBeUndefined();
 
     // Routes: the module's own fifteen are 404; the core's under /api/items/:id/ answer as with it on;

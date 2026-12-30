@@ -47,6 +47,16 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     ctx = { ...ctx, larkBot: situationQuestion.bot };
   }
   const chat = await larkGuard(ctx, t);
+  if (ctx.larkDraft && ctx.runId && ("text" in content || "markdown" in content)) {
+    const notice = (await getRun(ctx.app, ctx.runId)).input.fromNotice as { id: string } | undefined;
+    if (notice) {
+      if (!chat || t.user_id || t.reply_to || t.urgent?.length || t.only_to?.length)
+        throw new HttpError(403, "事项群提醒只能指定群、正文和要 @ 的人");
+      const draftNoticeSend = extensions("itemNoticeDraft")[0];
+      if (!draftNoticeSend) throw new HttpError(409, "事项模块已关闭");
+      return draftNoticeSend(ctx, notice.id, { chat_id: chat, text: "text" in content ? content.text : underTitle(content.title, content.markdown), mentions: t.mentions });
+    }
+  }
   const delivery = await larkDelivery(ctx, t, chat);
   const { resolveCitations, resolveCardCitations } = await import("../../../../kernel/channels/common.ts");
   const cite = { runId: ctx.runId, chatId: chat ?? undefined };

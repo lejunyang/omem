@@ -15,7 +15,7 @@ import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
 import { mayStayQuiet } from "../../loops/chat/quiet.ts";
 import { noteBatchAction } from "../../loops/intake/watch-trial.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
-import { nameIds, notify } from "../../kernel/asks/notify.ts";
+import { nameIds, notify, type NotifyOption } from "../../kernel/asks/notify.ts";
 import { one } from "../../core/db.ts";
 import { notOwnersBusiness } from "../../kernel/tools/turn.ts";
 
@@ -39,6 +39,9 @@ export function registerNotifyTool() {
       did: z.string().optional().describe("后台发 decide / act / result 必填：你已经查了什么、做了什么，两三句，引用贴在对应的话后面"),
       options: z.array(z.object({
         label: z.string().describe("按钮上的字，是动作本身：“照这个回复小王”“让助手去申请权限”“先不加”，不写“已处理/忽略”"),
+        send: z.object({
+          chat_id: z.string().regex(/^oc_[\w-]+$/), text: z.string().trim().min(1).max(1500), mentions: z.array(z.string().trim().min(1)).max(10).optional(),
+        }).strict().optional().describe("能确定群和文案时优先用 send，不能同时写 then。source_refs 引用该群消息，text 写将原样发出的纯文本，mentions 列要 @ 的个人。宿主发卡前核实授权、群和代拉人，卡片显示完整操作，点一次就批准入群和发送。查不清时改用 then 做调查，别承诺已经能发。"),
         then: z.string().optional().describe("本人点了以后助手接着做什么（“给这批账号加回白名单，加完记到事项里”）；本人自己去办、不用助手再做的不写"),
       })).max(4).optional().describe("decide 至少一个，act 可选：本人可以按的下一步，推荐的放第一个。点了带 then 的，助手接着去做（要审批的操作照常问本人）"),
       urgency: z.enum(["normal", "urgent", "later"]).optional().describe("紧急（高优先级、已过期、点名本人且限时）才传 urgent：可在免打扰时段推送。默认 normal。later：不需要本人现在做什么的进展或结果（后台的事做完了、你替他查清的结论、一条供了解的变化），不单独推送，和别的攒到固定时点一起发；要本人处理、决定、回复的不用 later"),
@@ -67,8 +70,11 @@ export function registerNotifyTool() {
       const notice = a.entity_id ? await import("../../context/items/notice.ts") : null;
       const need = a.entity_id ? a.need : undefined;
       const watched = from?.kind === "ingest" && (from.input.watchItems as { itemId: string }[] | undefined)?.some(i => i.itemId === a.entity_id);
+      const hasSend = a.options?.some(o => o.send);
+      if (hasSend && (!a.entity_id || !["decide", "act"].includes(need ?? "") || !a.ask?.trim() || a.options?.some(o => o.send && o.then)))
+        throw new HttpError(400, "send 只用于事项的 decide / act 选项，写清 ask，发送选项不同时填 then");
       if (notice && ctx.actor === "agent") {
-        notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });
+        notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options?.map(({ label, then }) => ({ label, then })) }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });
         // Another path already on this matter (a 有人找你 handling, a 持续跟进 round) tells the owner: this one writes it down.
         const busy = background && need !== "fyi" ? await notice.busyElsewhere(ctx.app, to, ctx.runId, a.entity_id, a.source_refs ?? []) : null;
         if (busy) throw new HttpError(409, `${busy}，由它告诉本人，这里不再提醒。你读到的新情况用 upsert_item 记到这件事项上（note，source_refs 带材料），在处理的那一路会看到；没有新情况就不用记。`);
@@ -96,11 +102,21 @@ export function registerNotifyTool() {
         const named = await nameIds(ctx.app, s, to, links ? {} : { links: false });
         return agent ? await withoutBareIds(ctx.app, named) || named : named;
       };
+      if (hasSend && stage) throw new HttpError(400, "流程进度卡不能批准群提醒");
+      const option = async (o: NonNullable<typeof a.options>[number]): Promise<NotifyOption> => {
+        if (o.send) {
+          const { prepareSend } = await import("../../context/items/notice-send/plan.ts");
+          const { plan } = await prepareSend(ctx.app, to, a.entity_id!, a.source_refs ?? [], o.send);
+          return { label: o.label, send: plan };
+        }
+        const then = await forPerson(o.then, false);
+        return { label: o.label, ...(then && { then }) };
+      };
       const structure = need && !stage ? {
         need,
         ...(await forPerson(a.ask, false) ? { ask: await forPerson(a.ask, false) } : {}),
         ...(await forPerson(a.did) ? { did: await forPerson(a.did) } : {}),
-        ...(a.options?.length ? { options: await seqMap(a.options, async (o) => ({ label: o.label, ...(await forPerson(o.then, false) ? { then: await forPerson(o.then, false) } : {}) })) } : {}),
+        ...(a.options?.length ? { options: await seqMap(a.options, option) } : {}),
       } : {};
       const replies = await requireReply(ctx.app, ctx.runId, { sourceRefs: a.source_refs });
       const n = await notify(ctx.app, {

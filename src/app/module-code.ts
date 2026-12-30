@@ -76,6 +76,8 @@ import "../context/items/tools/proposals.ts";
 import "./http/items.ts";
 // 团队跟踪（src/context/items/tracking/module.ts）：进群要问人的几张卡，重启以后还能接着答。
 import "../context/items/tracking/groups/asks.ts";
+import "../context/items/notice-send/execute.ts";
+import "./notice-send.ts";
 // 要发到群里的卡、新出现的提醒、群里的回应和负面表情（push/）。
 import "../context/items/tracking/push/round.ts";
 import "../context/items/tracking/push/outcome.ts";

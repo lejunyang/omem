@@ -81,6 +81,7 @@ const LABELS: Record<string, string> = {
   "operation.pack.enable": "启用规则包", "operation.pack.disable": "停用规则包", "operation.approve": "批准了一次操作",
   "agents.network-policies": "保存 AI 后端的网络条件", "agents.login.add": "加一个 AI 登录账号", "agents.login.remove": "去掉一个 AI 登录账号",
   "account.team-homing": "归到团队空间的提问设置", "member.capabilities": "成员能用的功能", "modules.update": "开关模块", "context.update": "开关知识种类", "settings.update": "改设置",
+  "items.notice-send": "确认事项群提醒",
   "ask.group-step": "在群里的卡片上点了一步", "asks.join_source_chat": "进提问来源的群", "notify.answer": "在通知出口回答提问",
   "browser.answer": "回答浏览器操作的审批", "browser.judge": "判断浏览器发出的请求", "browser.task": "让浏览器做一件事", "browser.skill-rules": "技能带的网站规则",
   "browser.login.propose": "回答登录一个网站的提议", "browser.tabs.plan": "整理标签页", "browser.tabs.propose": "提议整理标签页",

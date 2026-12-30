@@ -69,6 +69,7 @@
 <!-- groups: notifications -->
 
 - `notify(title, body, entity: "item", entity_id, source_refs?, event_id?, need?, ask?, did?, options?)`：本次变化的来源快照，事件必须属于指定事项；省略来源时用最近事件，绝不取全部历史引用。来源校验权限，通知接收者是本次用户。`need` 等字段决定推不推和卡片的样子，见 owner 分组的“事项通知”。
+- 让本人确认群提醒时，先查清群、收件人和正文。`notify` 的 `options[].send` 填 `chat_id`、`text` 和可选的 `mentions`，限本次 `source_refs` 引用的群，纯文本最多 1500 字，最多 @ 10 位个人。宿主核实谁能邀请主机器人，卡片点一次确认。只选了 `then` 或手写要求时，用 `lark_send` 提交草稿让本人确认，机器人不在群里也能提交。
 - 同一批聊天消息（`source_refs` 指向的那几行）6 小时内已经提醒过本人时，`notify` 拒绝（409）并给出那条通知的 id：不要换个说法再发；查到了新东西就用 `replaces` 更新那一条。定时提醒（事项的 remind_at）不受这条限制。
 - 飞书消息（`lark.replyClaim` 默认 `single`）由认领它的入口提醒本人。用 `notify` 提醒其中几条时，`source_refs` 写这几条的原文行。宿主会拦下由别的入口处理的消息。
 - `notify(…, replaces)`：同一件事有了新状态（授权完成、等待结束），传之前那条通知的 id（发通知时返回），飞书里改原卡片而不是再发一条；原通知标为已读。之前那条没发到飞书（夜间暂缓）时照常发新卡片。

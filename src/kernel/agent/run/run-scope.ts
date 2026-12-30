@@ -129,7 +129,7 @@ export type RelatedRun = {
 
 export const KIND_LABEL: Record<string, string> = {
   ask: "对话", front: "前台回应", agent: "Agent", heartbeat: "定时巡检", mention: "有人找你（分诊）", ingest: "整理新材料", "rule-fire": "规则", "rule-script": "规则脚本", "first-look": "帮你回复", "listen-triage": "关注分诊", "intake-meeting-check": "会议查证", probe: "预查",
-  code: "编码交办", review: "评审", dream: "整理记忆", "item-settle": "事项收尾", guest: "访客提问", "lark-command": "私聊指令", "wiki-write": "写 Wiki", "wiki-plan": "规划 Wiki",
+  code: "编码交办", review: "评审", dream: "整理记忆", "items-notice-send": "事项群提醒", "item-settle": "事项收尾", guest: "访客提问", "lark-command": "私聊指令", "wiki-write": "写 Wiki", "wiki-plan": "规划 Wiki",
 };
 
 /** Who did it, in a word: the profile, the built-in role, or the kind of run. */

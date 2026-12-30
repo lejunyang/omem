@@ -15,7 +15,7 @@ import { addItemEvent, getItem, isClosed, upsertItem } from "./store.ts";
  * result; or a word on the notice itself from the feedback list. 这件事办完了 / 不用再跟这件事 settle the
  * item (what 已处理 / 忽略 did); the others are recorded as the notice's outcome (core/notify-outcome.ts),
  * which the runs that tell the owner things read back as “本人对以往提醒的反应”, so the same kind gets rarer
- * or better. Pressing a step is not approving what it takes: tools that need approval still ask.
+ * or better. Only a reviewed send button approves an exact operation.
  */
 
 /** Recorded as the notification's outcome right away (the two-day labelling leaves it alone then). */
@@ -23,7 +23,7 @@ const OUTCOME: Record<NoticeFeedback | "option" | "text", "acted" | "known" | "n
 
 type Row = { id: string; title: string; body: string; user_id: string; context: string | null };
 
-export type NoticeAnswer = { option: number } | { feedback: NoticeFeedback } | { text: string };
+export type NoticeAnswer = { option: number; reviewed?: string } | { feedback: NoticeFeedback } | { text: string };
 
 /**
  * The owner answered on a notice's card. `by`: the person who did (only the item's own person may);
@@ -46,7 +46,12 @@ export async function answerNotice(app: App, notificationId: string, itemId: str
     if (!o) throw new HttpError(400, "没有这个选项");
     choice = "option";
     label = o.label;
-    if (o.then) {
+    if (o.send) {
+      if (answer.reviewed !== n.id || o.then || isClosed(item.status)) throw new HttpError(409, "请在最新提醒上核对群和正文后确认");
+      const { approveSend } = await import("./notice-send/execute.ts");
+      runId = await approveSend(app, item, n.id, answer.option);
+      said = o.send.invite?.mode === "ask" ? `已确认，等${o.send.invite.name}同意代拉后再发。` : `已确认，正在处理发往「${o.send.name}」的提醒。`;
+    } else if (o.then) {
       runId = await startStep(app, n, item.id, o.then, o.label, by);
       said = `${name}选了「${o.label}」，助手接着去做：${truncate(o.then, 120)}。做完把结果发给你。`;
     } else {
@@ -86,6 +91,13 @@ export async function answerNotice(app: App, notificationId: string, itemId: str
   return { toast: choice === "option" || choice === "text" ? (runId ? "已交给助手" : "好的") : label, said, ...(runId ? { runId } : {}) };
 }
 
+/** Only the groups whose messages the notice actually cites. */
+export async function noticeChats(app: App, refs: string[]) {
+  const ids = await chatMessagesOf(app, refs);
+  const chats = await seqMap(ids, async m => (await one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ?", m))?.chat_id);
+  return [...new Set(chats.filter((c): c is string => !!c))];
+}
+
 /** The step the owner set going: one next step on the item, started at once (items/lines.ts decideNext). */
 async function startStep(app: App, n: Notification, itemId: string, text: string, label: string, by: string): Promise<string | null> {
   const at = now();
@@ -94,6 +106,6 @@ async function startStep(app: App, n: Notification, itemId: string, text: string
   await run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values(?,?,?,?,?,'read','open',?,?,?)",
     id, itemId, truncate(text.trim(), 200), truncate(`本人在提醒「${n.title}」上${label ? `选了「${label}」` : "写了这一步"}`, 400), JSON.stringify(refs), n.runId ?? null, at, at);
   // The chats the notice cites: where a reply it asks for goes (as a draft the owner confirms).
-  const chats = [...new Set((await seqMap(await chatMessagesOf(app, refs), async (m) => (await one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ?", m))?.chat_id)).filter((c): c is string => !!c))];
+  const chats = await noticeChats(app, refs);
   return (await decideNext(app, id, "doing", by, "user", { id: n.id, label, title: n.title, ...(chats.length ? { chats } : {}) })).runId;
 }

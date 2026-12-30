@@ -66,7 +66,8 @@ export async function handleContextAction(context: CardActionContext): Promise<C
     }
     // An item notice's own answers (items/notice-actions.ts): a next step from its buttons, or the
     // feedback form (a choice from the list, or words for the assistant to go on with).
-    const opt = /^item:opt:(\d+)$/.exec(act);
+    const opt = /^item:opt:(\d+)(?::([\w-]+))?$/.exec(act);
+    if (opt?.[2] && opt[2] !== notificationId) return { toast: { type: "warning", content: "提醒已更新，请核对新卡片" } };
     const form = action.name === "submit" || action.form_value ? (typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value) as Record<string, unknown> | null : null;
     if (itemId && typeof notificationId === "string" && (opt || form)) {
       const current = await interactionForMessage(app, messageId);
@@ -76,7 +77,7 @@ export async function handleContextAction(context: CardActionContext): Promise<C
       if (!opt && !text && !feedback) return { toast: { type: "info", content: "先选一项，或写一句要助手做的" } };
       try {
         const { answerNotice } = await import("../../../../../context/items/notice-actions.ts");
-        const answer = opt ? { option: Number(opt[1]) } : text ? { text } : { feedback: feedback as import("../../../../../kernel/asks/notify.ts").NoticeFeedback };
+        const answer = opt ? { option: Number(opt[1]), reviewed: opt[2] } : text ? { text } : { feedback: feedback as import("../../../../../kernel/asks/notify.ts").NoticeFeedback };
         const by = await operatorUser();
         if (!by) return { toast: { type: "error", content: "只有这件事的本人能处理" } };
         const r = await answerNotice(app, notificationId, itemId, answer, by, opName === "本人" ? "你" : opName);

@@ -18,6 +18,15 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "sources", required: false }],
     files: ["item-role.ts"],
   },
+  // 事项群提醒只执行本人确认过的操作，需要代拉时另问成员。
+  {
+    id: "items-notice-send",
+    roles: [],
+    runs: ["items-notice-send"],
+    reads: [{ kind: "items", required: true }, { kind: "sources", required: false }, { kind: "chats", required: true }, { kind: "asks", required: false }],
+    writes: [{ kind: "items", required: true }, { kind: "asks", required: false }],
+    files: ["notice-send/plan.ts", "notice-send/execute.ts"],
+  },
   // changes/deadline-check.ts：assistant 的 investigationTools 白名单只读；宿主提供到期卡。
   {
     id: "item-deadline-check",

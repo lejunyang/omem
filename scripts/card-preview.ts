@@ -56,7 +56,7 @@ const files = args.filter((a) => a.startsWith("--json=")).map((a) => a.slice(7))
 /** `--site`: redraw the docs site's card pictures (site/features/lark-bot.md) instead. */
 const site = args.includes("--site");
 const SCREENS = resolve("site/public/screens");
-const SITE: Record<string, string> = { "guest-access": "lark-card-guest-access", "stage-blocked": "lark-card-stage", "stage-install": "lark-card-stage-install", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item", "chart-marks": "lark-card-charts" };
+const SITE: Record<string, string> = { "guest-access": "lark-card-guest-access", "stage-blocked": "lark-card-stage", "stage-install": "lark-card-stage-install", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item", "item-send": "lark-card-item-send", "chart-marks": "lark-card-charts" };
 
 let render: (dsl: Card) => string;
 let css: string;
@@ -280,6 +280,8 @@ async function samples(): Promise<Record<string, Card>> {
       const item0 = async (over: Record<string, unknown>) => itemNotificationCard(app, { id: `n_${Object.keys(cards).length}`, at: new Date().toISOString(), readAt: null, userId: "owner", entity: "item", entityId: item.id, sourceRefs: [await ref("om_demo1"), await ref("om_demo2")], runId: looked, link: `#/runs/${looked}`, ...over } as never);
       cards["item-decide"] = await item0({ need: "decide", title: "测试账号要不要现在加回白名单", body: said, ask: "现在把这批测试账号加回白名单吗？", did,
         options: [{ label: "现在加", then: "按上次的名单提交加白申请，提交后在群里回小王一句" }, { label: "等复测报告再加", then: "回小王：等复测报告出来再加" }, { label: "先不加" }] });
+      cards["item-send"] = await item0({ need: "decide", title: "合入前还差一位评审", body: "今天 17 点截止，自动检查已通过。", ask: "现在提醒评审人吗？",
+        options: [{ label: "提醒评审人", send: { chat: "oc_demo", name: "项目 A 评审群", text: "辛苦看一下退款改造的改动，今天 17 点前要合入，谢谢！", mentions: [{ name: "小王" }], invite: { name: "你", mode: "self" } } }, { label: "先不发" }] });
       cards["item-act"] = await item0({ need: "act", title: "加白名单要你在管理后台点一下", body: `${said}\n\n加白要管理员在后台操作，助手没有这个权限。`, ask: "在管理后台把这批账号加回白名单", did,
         options: [{ label: "我加好了，告诉小王", then: "在群里回小王：已经加回白名单" }] });
       cards["item-result"] = await item0({ need: "result", title: "测试账号已加回白名单", body: `已按上次的名单提交加白，管理员 10 分钟前通过了 [小王在项目 A 讨论群说的](${await ref("om_demo2")})。`, did: "提交了加白申请，在群里回了小王一句。" });

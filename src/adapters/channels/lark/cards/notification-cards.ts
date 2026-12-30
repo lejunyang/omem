@@ -4,7 +4,7 @@ import { one } from "../../../../core/db.ts";
 import { truncate, webLink } from "../../../../core/util.ts";
 import type { Notification, NotifyNeed } from "../../../../kernel/asks/notify.ts";
 import { resolveCitationsSync } from "../../../../kernel/channels/common.ts";
-import { citationUrl } from "../../../../kernel/channels/citations.ts";
+import { chatLink, citationUrl } from "../../../../kernel/channels/citations.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { artifactPath, artifactsByIds } from "../../../../kernel/agent/run/artifacts.ts";
 import { namedCitations, paragraphs, refName, splitFlowProgress, type NoticeAnswered } from "../../../../context/items/item-notification.ts";
@@ -213,7 +213,20 @@ export async function itemNotificationCard(app: App, n: Notification, images: Ca
   // 要你做, and the steps that answer it.
   if ((need === "decide" || need === "act") && n.ask) {
     blocks.push(askBlock(cardText(n.ask), "warning", need === "decide" ? "要你定" : "要你做"));
-    if (!answered && n.options?.length) blocks.push({ buttons: n.options.map((o, i) => ({ text: o.label, value: `item:opt:${i}`, style: i === 0 ? "primary" as const : "default" as const })) });
+    if (!answered && n.options?.some(o => o.send)) {
+      for (const [i, o] of n.options.entries()) {
+        const plan = o.send, who = plan?.invite;
+        if (plan) {
+          const join = !who ? "机器人已在群里" : who.mode === "ask" ? `先请${who.name}同意用自己的身份邀请主机器人`
+            : `用${who.name}的身份邀请机器人`;
+          const people = plan.mentions.map(m => "@" + m.name).join("　");
+          blocks.push({ markdown: `**发到「[${cardText(plan.name)}](${chatLink(plan.chat)})」**${who?.external ? "（可能有外部成员）" : ""}\n${cardText(join)}，由机器人发送。${people ? "\n提醒 " + cardText(people) : ""}` });
+          blocks.push({ markdown: cardText(plan.text) });
+        }
+        blocks.push({ buttons: [{ text: plan ? !who ? "确认发送" : who.mode === "ask" ? "请成员代拉后发送" : "确认邀请并发送" : o.label,
+          value: `item:opt:${i}:${n.id}`, style: i === 0 ? "primary" : "default" }] });
+      }
+    } else if (!answered && n.options?.length) blocks.push({ buttons: n.options.map((o, i) => ({ text: o.label, value: `item:opt:${i}`, style: i === 0 ? "primary" as const : "default" as const })) });
   }
   // The text: what fits a phone screen open, the rest folded, never cut.
   const ps = paragraphs(await resolve(n.body));

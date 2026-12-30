@@ -1,3 +1,4 @@
+import type { ToolContext } from "../tools/context.ts";
 import type { App } from "../../core/app.ts";
 import { extensions } from "../modules/extension-points.ts";
 
@@ -7,6 +8,12 @@ import { extensions } from "../modules/extension-points.ts";
  */
 export type BotInvites = {
   channel: string;
+  /** Bind a notice to the current application and stable recipient IDs, even before the bot joins. */
+  notice?: {
+    appId(app: App): string;
+    mentions(app: App, chat: string | null, names: string[]): Promise<{ name: string; id: string }[]>;
+    verify(chat: string, ids: string[]): Promise<void>;
+  };
   /** 用这个人自己的登录看这一个群。不是群、他不在里面、看不到，都是 null。`external`：有公司外的人，或者说不准有没有。 */
   look(app: App, userId: string, chatId: string): Promise<{ name: string | null; external: boolean } | null>;
   /** 他自己的登录现在能不能拉人进群。 */
@@ -24,6 +31,7 @@ export type BotInvites = {
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     botInvites: BotInvites;
+    itemNoticeDraft: (ctx: ToolContext, noticeId: string, args: { chat_id: string; text: string; mentions?: string[] }) => Promise<string>;
     /** 主机器人进了一个群。`by` 是把它拉进来的成员，认不出时为 null。 */
     botJoined: (app: App, channel: string, chatId: string, by: string | null) => Promise<void>;
   }

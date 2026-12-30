@@ -35,8 +35,12 @@ export type NotifyTone = "warning" | "done";
  * `fyi`: only for them to know — not pushed at all: the web list and the item's timeline.
  */
 export type NotifyNeed = "decide" | "act" | "result" | "fyi";
-/** A next step on a decide / act card: the button's words (the action itself), and what the assistant does once it is pressed. */
-export type NotifyOption = { label: string; then?: string };
+/** Only the host supplies the checked group, account and recipient IDs. */
+export type NoticeSend = {
+  chat: string; name: string; bot: string; text: string; mentions: { name: string; id: string }[];
+  invite?: { user: string; name: string; mode: "self" | "tracking" | "ask"; external: boolean };
+};
+export type NotifyOption = { label: string; then?: string; send?: NoticeSend };
 export const NOTIFY_NEEDS: NotifyNeed[] = ["decide", "act", "result", "fyi"];
 /** The owner's answer from a card's feedback list (notice-actions.ts). The last two settle the item, the others are lessons. */
 export type NoticeFeedback = "useful" | "known" | "mute" | "wrong" | "done" | "drop";
@@ -320,7 +324,7 @@ export async function notify(
     ...(input.need ? { need: input.need } : {}),
     ...(input.ask?.trim() ? { ask: input.ask.trim() } : {}),
     ...(input.did?.trim() ? { did: input.did.trim() } : {}),
-    ...(input.options?.length ? { options: input.options.slice(0, 4).map((o) => ({ label: truncate(o.label.trim(), 20), ...(o.then?.trim() ? { then: o.then.trim() } : {}) })) } : {}),
+    ...(input.options?.length ? { options: input.options.slice(0, 4).map((o) => ({ label: truncate(o.label.trim(), 20), ...(o.send ? { send: o.send } : o.then?.trim() ? { then: o.then.trim() } : {}) })) } : {}),
   };
   // Not for now: it waits for the next set time of day. (The newer state of a card already sent goes
   // straight to the channels, which edit that card without a ping; the newer state of one that never
