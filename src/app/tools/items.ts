@@ -1,3 +1,4 @@
+import { privateItemTurn } from "../../context/items/commitments/access.ts";
 import { itemFields, itemSelection } from "./object.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { seqEvery, seqFind, seqMap, seqReplace } from "../../core/seq.ts";
@@ -328,8 +329,10 @@ export function registerReadItemTool() {
       const waiting = also ? 0 : (await one<{ n: number }>(ctx.app.db, "select count(*) n from item_update_proposals where user_id = ? and status = 'pending' and item_id = ?", ctx.userId, item.id))!.n;
       const flow = contextActive("flows") && await seqEvery(readers, user => can(ctx.app, user, "flows.view", item.spaceId))
         ? flowForAgent(await (await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null;
+      const commitments = item.userId !== ctx.userId || also || !await privateItemTurn(ctx) ? undefined :
+        await (await import("../../context/items/commitments/store.ts")).commitmentView(ctx.app, item, ctx.userId);
       const summary = {
-        item: also ? { ...item, parentId: parent?.id ?? null } : item,
+        ...(commitments && { commitments }), item: also ? { ...item, parentId: parent?.id ?? null } : item,
         ...(waiting ? { toCheck: `有 ${waiting} 条别处来的进展等你核对，用 list_item_proposals 看` } : {}),
         ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}),
         ...(parent ? { parent } : {}), ...(children.length ? { children } : {}),

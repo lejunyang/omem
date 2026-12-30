@@ -9,6 +9,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["coach"],
     runs: ["profile-review"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },

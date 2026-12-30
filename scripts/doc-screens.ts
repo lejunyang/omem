@@ -2407,6 +2407,26 @@ await addMember(app, "shop", xiaolin.id, "contributor");
 await addMember(app, "refund", xiaolin.id, "reader");
 for (const [capability, kind, scope, effect] of [["work.view", "global", "", "allow"], ["items.operate", "global", "", "deny"], ["items.view", "space", "shop", "allow"]] as const)
   await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", xiaolin.id, capability, kind, scope, effect, new Date().toISOString(), "owner", new Date().toISOString());
+let commitmentDemo = "";
+if (serveOnly || !only || only.includes("item-commitment")) {
+  const { createProgressAsk } = await import("../src/context/items/members/member-progress.ts");
+  const { progressAnswers } = await import("../src/context/items/commitments/answers.ts");
+  const { submitProposal, decideProposal } = await import("../src/kernel/proposals/service.ts");
+  const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const target = await upsertItem(app, undefined, { title: "核对退款清单的导出结果", kind: "line", spaceId: "shop",
+    detail: "上线前核对导出数据、行数和金额。", dueAt: future(5) }, "user");
+  commitmentDemo = target.id;
+  const ask = await createProgressAsk(app, target.id, xiaolin.id, "导出到哪一步了？", { noCard: true, nudge: "shop" });
+  const day = (await import("../src/core/util.ts")).zonedParts(future(2), app.config.timezone).date;
+  const quote = `${day} 把导出样例交给你，等你对过金额再发正式版。`;
+  await answerAsk(app, ask, { by: xiaolin.id, text: quote });
+  const [answer] = await progressAnswers(app, target);
+  const caller = { userId: "owner", runId: null };
+  const p = await submitProposal(app, caller, { kind: "item-commitment", input: {
+    item_id: target.id, change: answer.change, quote, promised_at: day, check_at: future(3),
+  } });
+  await decideProposal(app, caller, p.ref, { version: p.version, action: "adopt", note: "" });
+}
 // Settings by area (src/kernel/identity/settings-sections.ts): 小林 sees and changes the assistant area; 小周 reads
 // the knowledge and assistant areas. The `settings-member` shot opens the page as 小林.
 for (const [user, capability] of [[xiaolin.id, "settings.assistant.view"], [xiaolin.id, "settings.assistant.edit"], [xiaozhou.id, "settings.knowledge.view"], [xiaozhou.id, "settings.assistant.view"]] as const)
@@ -3359,6 +3379,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "sources-kb", path: "/sources/kb", prepare: async (p) => { await p.getByRole("radio", { name: /已归入/ }).click(); await p.getByRole("button", { name: /没读到 3 篇/ }).click(); await p.waitForTimeout(600); } },
   { name: "sources-review", path: `/sources/${kbOld}`, space: "refund", prepare: async (p) => { await p.getByRole("button", { name: /待复核/ }).click(); await p.waitForTimeout(600); } },
   { name: "memory", path: "/memory" },
+  { name: "item-commitment", path: `/items/${commitmentDemo}`, prepare: async p => {
+    await p.getByRole("region", { name: "承诺与复查" }).scrollIntoViewIfNeeded();
+  } },
   { name: "items", path: `/items/${item.id}` },
   { name: "requirements-loading", path: `/code/reqs/${requirementPages.apply}`, prepare: async (p) => {
     await p.route(`**/api/requirements/${requirementPages.records}`, async (route) => {

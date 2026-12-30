@@ -64,7 +64,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   list_skills: "agents.view", read_skill: "agents.view", list_agents: "agents.view", list_ai_backends: "agents.view",
   run_agent: "runs.operate", ask_agent: "runs.operate", dispatch_work: "runs.operate", work_cancel: "runs.operate",
   work_review: "runs.operate", work_status: "runs.view", list_item_proposals: "items.view",
-  propose_item_update: "memory.write", resolve_item_proposal: "items.edit",
+  propose_item_update: "memory.write", propose_item_commitment: "items.edit", resolve_item_proposal: "items.edit",
   // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): reads filtered by what the reader may see, writes checked as the writer.
   record_findings: "memory.write", revise_source_finding: "memory.write", update_profile: "memory.write", read_findings: "sources.view", read_profile: "sources.view",
   // Everyone's own Feishu capture settings: the handler reads and changes only those of the person the run is for.

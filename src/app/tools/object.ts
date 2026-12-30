@@ -1,3 +1,4 @@
+import { privateItemTurn } from "../../context/items/commitments/access.ts";
 import { z } from "zod";
 import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { readersFor } from "../../kernel/identity/run-subjects.ts";
@@ -21,7 +22,8 @@ export const itemSelection = selection.extend({ kind: z.enum(["items", "flows"])
 async function show(ctx: ToolContext, tool: "read_source" | "read_item", spaces: string[] | null, query: ObjectQuery) {
   // A replay may replace or redact the original. Never consult the live projection for it.
   if (ctx.view) return JSON.stringify(missingObject("unknown-history"));
-  const [result] = await readObjects({ app: ctx.app, via: { tool }, spaces, readers: readersFor(ctx) }, [query]);
+  const personal = query.kind === "items" && await privateItemTurn(ctx);
+  const [result] = await readObjects({ app: ctx.app, via: { tool }, spaces, readers: readersFor(ctx), personal }, [query]);
   if (tool === "read_source" && !ctx.shadow && result.status === "found") {
     const refs = result.records.filter(r => r.values.some(v => v.value !== undefined)).map(r => r.ref);
     for (const ref of refs) await recordSearchOpen(ctx.app, ctx.runId, ref);

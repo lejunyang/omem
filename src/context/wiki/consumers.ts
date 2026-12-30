@@ -98,6 +98,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["distiller"],
     runs: ["digest"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
@@ -148,6 +149,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["file-scout"],
     runs: ["file-scout"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: true }, { kind: "people", required: false }, { kind: "work", required: false },

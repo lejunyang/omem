@@ -213,7 +213,7 @@ it("全开时六个模块的登记与各自单独测试记下的一致，关掉�
       ...learnModule.consumers!.map(c => `learn:${c.id}`), "insights:insights.statistics", "insights:insights.learning-digest",
       "studies:study-trial", "studies:studies.ledger", "studies:studies.auto-follow", "designs:design", "designs:designs.store",
       ...["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect", "improve.retrieval", "eval-author"].map(id => `improve:${id}`),
-      ...["improve.coach", "outcome-review", "ai-policy-draft", "improve.behavior-changes"].map(id => `improve:${id}`),
+      ...["improve.coach", "outcome-review", "ai-policy-draft", "improve.behavior-changes", "improve.meeting-outcomes"].map(id => `improve:${id}`),
       ...profilesModule.consumers!.map(c => `profiles:${c.id}`),
     ].sort());
     expect(Object.fromEntries(on.extensions)).toMatchObject({ briefSections: 1, studySummary: 1, codeDesigns: 1, flowObjectStages: 1, flowLedgers: 1 });

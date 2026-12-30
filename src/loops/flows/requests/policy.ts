@@ -8,6 +8,7 @@ import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { Item } from "../../../context/items/store.ts";
 import { includesConversation, pmoState, requirePmo, type PmoPermit } from "../../../context/items/tracking/pmo.ts";
+import { extend } from "../../../kernel/modules/extension-points.ts";
 import { requesterOf, type Facts } from "./draft.ts";
 
 /** Group turns stay in the named space. A private turn may explicitly target a team it can write. */
@@ -77,6 +78,8 @@ export async function requireItemAction(app: App, item: Item, tickets = false, s
     throw new HttpError(403, "负责人已没有办理这件事的权限，请重新核实");
   return permit;
 }
+
+extend("flows", "requestReviewScope", async (app, item) => (await requireItemAction(app, item))?.revision ?? null);
 
 export async function itemActionAllowed(app: App, item: Item, tickets = false, source?: Record<string, unknown>) {
   try { await requireItemAction(app, item, tickets, source); return true; }

@@ -29,7 +29,7 @@ export async function answerTeamLineReply(app: App, reply: GroupAnswer) {
   const together = (!named.length && batch.length > 1) || named.length > titles.size;
   const targets = (named.length ? named : batch).filter(q => q.status === "pending");
   for (const { id, context } of targets) {
-    await run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...context, replyId: reply.messageId, together }), id);
+    await run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...context, replyId: reply.messageId, replyAt: new Date(reply.at).toISOString(), together }), id);
     await answerAsk(app, id, { text: reply.text, by: reply.userId, viaMessage: true });
   }
   return targets.length > 0;

@@ -21,6 +21,7 @@ type ProgressContext = {
   noCard?: boolean;
   group?: SentRef;
   replyId?: string;
+  replyAt?: string;
   lapsedAs?: string;
 };
 

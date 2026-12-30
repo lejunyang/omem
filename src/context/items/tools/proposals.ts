@@ -1,3 +1,5 @@
+import { privateItemTurn } from "../commitments/access.ts";
+import { commitmentInput } from "../commitments/store.ts";
 import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -52,6 +54,19 @@ export function registerProposeItemUpdateTool() {
 }
 
 export function registerItemProposalTools() {
+  def({
+    name: "propose_item_commitment", write: true, readsOwnerData: true, schema: commitmentInput,
+    description: "从 read_item 的 commitments.answers 选 change，quote 填唯一的承诺原话。promised_at 填带时区时间或日期，check_at 可另约带时区的复查时刻。stage 只填对方负责的当前阶段。只提请事项本人核实，不改截止或催办。",
+    handler: async (ctx, input) => {
+      if (!await privateItemTurn(ctx))
+        throw new HttpError(403, "请由事项本人在自己的任务中核对进展");
+      const item = await requireItem(ctx.app, input.item_id, ctx.userId, "write");
+      await inScope(ctx, item.spaceId, "事项", "items.edit");
+      const { submitProposal } = await import("../../../kernel/proposals/service.ts");
+      const p = await submitProposal(ctx.app, { userId: ctx.userId, runId: ctx.runId }, { kind: "item-commitment", input });
+      return JSON.stringify({ ...p.ref, state: p.state, note: "等事项本人核实后才记录。未修改截止，未通知成员。" });
+    },
+  });
   def({
     name: "list_item_proposals",
     write: false,

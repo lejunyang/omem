@@ -9,6 +9,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["item-follow"],
     runs: ["item-settle"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
@@ -26,6 +27,15 @@ export const consumers: readonly ConsumerDeclaration[] = [
     reads: [{ kind: "items", required: true }, { kind: "sources", required: false }, { kind: "chats", required: true }, { kind: "asks", required: false }],
     writes: [{ kind: "items", required: true }, { kind: "asks", required: false }],
     files: ["notice-send/plan.ts", "notice-send/execute.ts"],
+  },
+  // 成员答复对应的事项变化，只有核实后的记录才可安排本地复查。
+  {
+    id: "items.commitments",
+    roles: [], runs: [],
+    reads: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: false },
+      { kind: "asks", required: true }],
+    writes: [{ kind: "items", required: true }, { kind: "lines", required: false }],
+    files: ["commitments/access.ts", "commitments/answers.ts", "commitments/store.ts", "commitments/proposal.ts"],
   },
   // 事项正式改期和旧卡片共用的有效性检查。
   {

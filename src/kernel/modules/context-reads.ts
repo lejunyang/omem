@@ -6,7 +6,7 @@ import { contextConsumer, contextDeclaration, contextDeclarations, objectReader 
 import { missingObject, type FieldValue, type ObjectAudience, type ObjectField, type ObjectQuery, type ObjectResult } from "./context-objects.ts";
 
 type Caller = { tool: string } | { consumer: string };
-export type ObjectScope = ObjectAudience & { via: Caller };
+export type ObjectScope = ObjectAudience & { via: Caller; personal?: boolean };
 
 function allowed(via: Caller, kind: string) {
   const object = contextDeclaration(kind)?.declaration.object;
@@ -44,8 +44,9 @@ async function resolve(scope: ObjectScope, query: ObjectQuery): Promise<ObjectRe
   const historical = query.knownAt !== undefined || query.effectiveAt !== undefined;
   const read = historical ? reader.history : reader.read;
   if (!read) return missingObject("unknown-history");
-  const requested = new Set(query.fields ?? spec.fields.map(f => f.id));
-  const available = spec.fields.filter(f => requested.has(f.id) && (!f.target || allowed(via, f.target)));
+  const publicFields = spec.fields.filter(f => !f.personal || scope.personal && readers.length === 1);
+  const requested = new Set(query.fields ?? publicFields.map(f => f.id));
+  const available = publicFields.filter(f => requested.has(f.id) && (!f.target || allowed(via, f.target)));
   const fields = available.map(f => f.id);
   if (!fields.length) return missingObject("unsupported");
   const result = await read({ app: scope.app, readers, spaces, fields, query });

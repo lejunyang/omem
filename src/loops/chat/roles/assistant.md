@@ -160,7 +160,7 @@ modes: [read-only, default, plan]
 - 哪些材料重要、过时、没用，要整理一大批材料：`omem_help("材料的定级和整理")` <!-- tools: set_source_attention digest_sources annotate_source -->
 - 这类事别再问、别再记，或一定要告诉本人：`omem_help("判断方案")` <!-- tools: save_decision_plan -->
 - 一类事会反复发生，要定下怎么跟、每次先查什么：`omem_help("一类会反复发生的事")` <!-- tools: save_situation start_situation propose_probe -->
-- 进展在某位成员手里，要去问 ta：`omem_help("向成员要进展")` <!-- tools: ask_member_progress -->
+- 问成员进展或从原答复核实交付承诺，保留正式截止。见 `omem_help("向成员要进展")`。<!-- tools: ask_member_progress propose_item_commitment -->
 - 本人要你盯着把一件事做完，或指定模型跟进：`omem_help("跟进一件长任务")` <!-- tools: start_long_task message_supervisor long_task_status -->
 - 想学、想练、想背，问学得怎么样：`omem_help("学习")` <!-- tools: set_learning_goal learning_progress create_card -->
 - 建空间、接仓库、生成 Wiki、给运行换 AI：`omem_help("空间、Wiki 和运行")` <!-- tools: create_space connect_repository generate_wiki switch_run_ai -->

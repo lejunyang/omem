@@ -108,3 +108,29 @@ it("确认后停用再开启，已受理事项留存，原队列及定时重试�
   expect(created(app)).toEqual([]);
   expect(await one(app.db, "select 1 from item_tickets where state='calling'")).toBeUndefined();
 });
+
+it("受理的本地工作在停用再开启之后，不自动确认和复查原承诺", async () => {
+  await choose("assist");
+  await propose(app, "wang", { tier: "none" });
+  await submit(app, await card(app));
+  const [item] = await items(app);
+  const { createProgressAsk } = await import("../../../../src/context/items/members/member-progress.ts");
+  const { submitProposal, decideProposal } = await import("../../../../src/kernel/proposals/service.ts");
+  const { commitmentView, checkDueCommitments } = await import("../../../../src/context/items/commitments/store.ts");
+  const target = await getItem(app, item.id);
+  const id = await createProgressAsk(app, item.id, "lin", "何时可以看？", { nudge: "team", noCard: true });
+  const quote = "明天下午给你看样例";
+  await answerAsk(app, id, { by: "lin", text: quote });
+  const view = () => commitmentView(app, target, target.userId);
+  const caller = { userId: target.userId, runId: null };
+  const input = { item_id: item.id, change: (await view())!.answers[0].change, quote, promised_at: new Date(Date.now() + 86400000).toISOString() };
+  const p = await submitProposal(app, caller, { kind: "item-commitment", input });
+  await decideProposal(app, caller, p.ref, { action: "adopt", version: p.version, note: "" });
+  const p2 = await submitProposal(app, caller, { kind: "item-commitment", input: { ...input, check_at: new Date(Date.now() + 3600000).toISOString() } });
+  await choose("observe");
+  await choose("assist");
+  await expect(decideProposal(app, caller, p2.ref, { action: "adopt", version: p2.version, note: "" })).rejects.toThrow();
+  await checkDueCommitments(app, new Date(Date.now() + 90000000));
+  expect((await view())!.current).toEqual([]);
+  expect(await one(app.db, "select 1 from item_events where kind='commitment-review'")).toBeUndefined();
+});

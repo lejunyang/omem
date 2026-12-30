@@ -116,8 +116,9 @@ registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
   }
   await run(app.db, "delete from kv where key = ?", COOL(item.id, ask.userId));
   // The answer word for word, once: keyed by this question.
-  await recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
+  const change = await recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
     summary: `${who}${ctx.together ? "（一起回答的）" : ""}：${said}`, detail: said, runId: null });
+  if (change?.created) await (await import("../commitments/store.ts")).newProgress(app, item, change.id);
   if (team) return; // 共同的线由 tellLineChanges 汇总通知，别的回答就在那个群里。
   await notify(app, { userId: asker, title: `${who}回了「${truncate(item.title, 30)}」的进展`, body: truncate(said, 1500), urgency: "later", link: `#/work/${item.id}` });
 }, (_app, ask, _ctx, by) => {

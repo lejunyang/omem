@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../core/db.ts";
 import { markReadIds, notify } from "../../kernel/asks/notify.ts";
 import { runImages } from "../../kernel/agent/run/artifacts.ts";
-import { HttpError, json, now, truncate } from "../../core/util.ts";
+import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addItemEvent, getItem } from "../../context/items/store.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import { emitOmem } from "../rules/omem-events.ts";
@@ -24,6 +24,8 @@ export type Acceptance = {
   decidedAt?: string;
 };
 export type StageControl = {
+  /** One uninterrupted assignment. Giving it back to the same person starts a new one. */
+  assignment?: string;
   acceptance?: Acceptance;
   gateReview?: import("./plugins/gates.ts").GateReview;
   gateReviewResult?: { review: import("./plugins/gates.ts").GateReview; askId: string };
@@ -112,6 +114,10 @@ export async function changeStage(app: App, itemId: string, id: string, state: S
     next.control = { ...next.control, reminders: 0, reminderAt: at, ...state !== "blocked" ? { choices: undefined,
       waitFor: state === "doing" && patch.control?.waitFor?.carrier === next.control.runId ? patch.control?.waitFor : undefined } : {} };
     next.doneAt = state === "done" || state === "skipped" ? at : null;
+  }
+  if (next.assignee || prev?.control.assignment) {
+    const keep = !changed && prev?.assignee === next.assignee && prev.round === next.round && prev.attempt === next.attempt;
+    next.control = { ...next.control, assignment: next.assignee ? keep ? prev?.control.assignment : newId("as") : undefined };
   }
   const definition = f.definition.stages.find((s) => s.id === id);
   if (definition?.acceptance) {

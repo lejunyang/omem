@@ -36,11 +36,13 @@ export const flowReader: ObjectReader = {
         values.push({ field: "deliverable", value: a?.version, key, state: a?.version ? "reported" : "unknown", evidence });
       }
       const assignee = flow.endedAt ? undefined : row?.assignee || undefined;
-      values.push({ field: "assignee", value: assignee, state: assignee ? "recorded" : "unknown", evidence, key });
+      const assignment = assignee && row?.control.assignment;
+      values.push({ field: "assignee", value: assignee, state: assignee ? "recorded" : "unknown",
+        evidence: assignment ? evidence + "&assignment=" + assignment : evidence, key });
     }
     const updatedAt = [flow.startedAt, flow.endedAt, latest?.at, ...rows.map(s => s.since)].filter((s): s is string => !!s).sort().at(-1)!;
     const revision = sha256(JSON.stringify([at, flow.endedAt, latest?.id, flow.definition.stages.map(s => [s.id, s.name]),
-      rows.map(s => [s.id, s.state, s.round, s.assignee, s.since, s.control.acceptance]).sort()]));
+      rows.map(s => [s.id, s.state, s.round, s.assignee, s.since, s.control.acceptance, s.control.assignment]).sort()]));
     return { status: "found", records: [{ ref, spaceId: item.spaceId, revision, updatedAt, values }] };
   },
 };

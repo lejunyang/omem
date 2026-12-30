@@ -6,6 +6,8 @@ export type ObjectField = {
   label: string;
   type: "text" | "number" | "date" | "reference" | "boolean";
   many?: boolean;
+  /** Restricted to one authorized person in a private view, even when the object itself is shared. */
+  personal?: boolean;
   unit?: string;
   /** A typed edge. The target is read again with the same audience. */
   target?: string;
