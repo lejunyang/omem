@@ -27,7 +27,8 @@ it("老空间已有级别仍默认关闭，观察不发卡。协助按话题、�
   expect(await offer()).toBe(false);
   await expect(saveTracking(app, "team", "wang", { pmo: { mode: "assist" } })).rejects.toMatchObject({ status: 403 });
   await choose("observe");
-  expect((await propose(app, "wang")).isError).toBe(true);
+  expect((await propose(app, "wang", { tier: "none" })).text).toContain("观察模式");
+  expect(await pending(app, "request-accept")).toEqual([]);
   expect(await offer()).toBe(false);
   const conversation = (await conversationOfRun(app, ctx.runId))!;
   await choose("assist", false, [conversation]);

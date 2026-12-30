@@ -92,16 +92,20 @@ async function samples(): Promise<Record<string, Card>> {
     }
     if (!only || only.includes("request-accept")) {
       const { saveTracking } = await import("../src/context/items/tracking/settings.ts");
-      const { proposeRequest } = await import("../src/loops/flows/requests/accept.ts");
+      const { previewRequest, offerPreview } = await import("../src/loops/flows/requests/preview.ts");
       const { saveFlow } = await import("../src/loops/flows/definitions.ts");
       await saveFlow(app, readFileSync(new URL("../flows/library/delivery.yaml", import.meta.url), "utf8"), "owner");
       const spaceId = "demo-team";
       await createSpace(app, { id: spaceId, kind: "project", name: "项目 A" });
-      const { createThread } = await import("../src/kernel/agent/session/threads.ts");
-      await createThread(app, { id: "demo-request", channel: "web", userId: "owner", spaceId });
-      const { pmo } = await saveTracking(app, spaceId, "owner", { pmo: { mode: "assist" } });
-      await proposeRequest(app, { spaceId, userId: "owner", ref: null, title: "订单列表加导出按钮", detail: "导出当前筛选结果",
-        done: "下载的表格与页面显示的列一致", tier: "tweak", pmo: { spaceId, revision: pmo!.revision!, conversationId: "demo-request" } });
+      const { createThread, addMessage } = await import("../src/kernel/agent/session/threads.ts");
+      const thread = await createThread(app, { id: "demo-request", channel: "web", userId: "owner", spaceId });
+      await saveTracking(app, spaceId, "owner", { pmo: { mode: "assist" } });
+      const title = "订单列表加导出按钮";
+      const msg = await addMessage(app, thread.id, "user", title + "，导出当前筛选结果，按小改动走交付流程");
+      const turn = await createRun(app, { kind: "ask", title, spaceId, userId: "owner", input: { conversationId: thread.id, messageIds: [msg], userId: "owner" } });
+      const ctx = { app, userId: "owner", spaceId, actor: "agent" as const, runId: turn.id, spaces: [spaceId], tools: null };
+      const seen = await previewRequest(ctx, { purpose: "delivery", quote: title, title, detail: "导出当前筛选结果", done: "下载的表格与页面显示的列一致", tier: "tweak" });
+      await offerPreview(ctx, /preview 填 (\w+)/.exec(seen)![1]);
       const pending = (await listAsks(app, { status: "pending" })).find(a => a.handler === "request-accept")!;
       cards["request-accept"] = await askCard(app, pending);
     }

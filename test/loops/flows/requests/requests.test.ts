@@ -94,7 +94,10 @@ it("没连接时卡上先给连接的入口，点了也不建；连上再点一�
 it("同标题、同一段话已经受理过的，不发第二张卡", async () => {
   await signIn(app, "wang");
   await propose(app, "wang");
-  expect((await propose(app, "lin")).text).toMatch(/没有发新的受理卡：「列表页加导出按钮」的受理卡已经发了，在等小王点/);
+  const duplicate = await propose(app, "lin");
+  expect(duplicate.text).toContain("没有发新的受理卡：已有相同范围的受理在确认");
+  expect(duplicate.text).not.toContain("#/ui/");
+  expect(await pending(app, "request-accept")).toHaveLength(1);
   await submit(app, await card(app));
   expect((await propose(app, "lin")).text).toMatch(/「列表页加导出按钮」已经有了，归小王/);
   expect(await pending(app, "request-accept")).toEqual([]);

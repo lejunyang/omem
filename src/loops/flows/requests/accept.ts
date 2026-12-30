@@ -60,20 +60,24 @@ const shownOf = (tier: Tier, list: Awaited<ReturnType<typeof drafts>>) => stable
 export type RequestInput = { pmo: PmoPermit; title: string; detail: string; done: string; owner?: string; due?: string; tier?: string; spaceId: string; userId: string; ref: string | null; another?: boolean };
 
 /** 同一个空间里同标题的、或者同一段话已经受理过的。 */
-async function same(app: App, input: RequestInput): Promise<string | null> {
+export async function same(app: App, input: Pick<RequestInput, "pmo" | "spaceId" | "userId" | "ref" | "title" | "another">): Promise<string | null> {
   const asked = (await all<{ id: string; user_id: string; context: string }>(app.db, "select id,user_id,context from asks where status='pending' and context like ?", `%"handler":"${ASK}"%`))
     .map((a) => ({ ...a, p: (JSON.parse(a.context) as { pending: Pending }).pending }))
     .find(({ p }) => p.pmo?.revision === input.pmo.revision && p.facts.spaceId === input.spaceId && (p.facts.title.trim() === input.title || !input.another && !!input.ref && p.ref === input.ref));
-  if (asked) return `「${asked.p.facts.title}」的受理卡已经发了，在等${asked.user_id === input.userId ? "他自己" : await nameForOthers(app, asked.user_id)}点：${webLink(app, `#/ui/${asked.id}`)}`;
+  if (asked && asked.user_id !== input.userId && asked.p.facts.requesterId !== input.userId) return "已有相同范围的受理在确认，请发起人核实进度";
+  if (asked) return asked.user_id === input.userId
+    ? `「${asked.p.facts.title}」的受理卡已经发了，等他自己点：${webLink(app, `#/ui/${asked.id}`)}`
+    : `「${asked.p.facts.title}」正在等${await nameForOthers(app, asked.user_id)}确认，提出人可以在原会话撤回`;
   const item = await one<{ id: string }>(app.db, `select id from items where space_id=? and (trim(title)=? and status not in ('done','cancelled','expired','candidate')
     or source_refs like ?) order by created_at desc limit 1`, input.spaceId, input.title, input.ref && !input.another ? `%"${input.ref}"%` : "");
   if (!item) return null;
   const it = await getItem(app, item.id), sees = await itemAccess(app, input.userId, it, "read");
-  return `「${it.title}」已经有了，归${await nameForOthers(app, it.userId)}${sees ? `，现在是 ${it.status}：${webLink(app, `#/items/${encodeURIComponent(it.id)}`)}` : ""}`;
+  if (!sees) return "当前范围内无法核实是否重复，请发起人确认";
+  return `「${it.title}」已经有了，归${await nameForOthers(app, it.userId)}，现在是 ${it.status}：${webLink(app, `#/items/${encodeURIComponent(it.id)}`)}`;
 }
 
 /** 受理一件需求：返回给助手的话。发了卡、已经有一样的、还要问他什么，都写在里面。 */
-export async function proposeRequest(app: App, raw: RequestInput): Promise<string> {
+export async function proposeRequest(app: App, raw: RequestInput, check: () => Promise<void>): Promise<string> {
   await requirePmo(app, raw.spaceId, raw.pmo);
   if (!await can(app, raw.userId, "items.edit", raw.spaceId)) throw new HttpError(403, "不能在目标空间受理需求");
   const input = { ...raw, title: raw.title.trim() };
@@ -95,12 +99,15 @@ export async function proposeRequest(app: App, raw: RequestInput): Promise<strin
     if (typeof found === "string") return `还没有发受理卡：拿不准这件需求算哪一级。用 ask_user 问他一次（算在三个问题里），选项是 ${tiers.map((t) => `${t.label}：${t.hint}`).join("；")}；他选了以后带上 tier（${tiers.map((t) => `${t.id}=${t.label}`).join("、")}）再调一次。`;
     tier = { id: found.tier, by: found.by };
   }
-  const ask = await sendCard(app, { pmo: input.pmo, chain: newId("rq"), facts, tier, tickets: [], agreed: [], ref: input.ref }), his = ask.userId === input.userId;
+  const ask = await sendCard(app, { pmo: input.pmo, chain: newId("rq"), facts, tier, tickets: [], agreed: [], ref: input.ref }, async () => {
+    await check();
+    if (await same(app, input)) throw new HttpError(409, "已有相同的受理，请核对现有记录");
+  }), his = ask.userId === input.userId;
   return `受理卡已经发给${his ? "他" : await nameForOthers(app, ask.userId)}（${ask.id}），上面写了级别、流程和会建哪几张单。告诉他${his ? "点一次头就开始" : `要${await nameForOthers(app, ask.userId)}点头才开始`}，${DAYS} 天没人点就作废；点之前什么都不会建，不要替他建事项或单子，也不用等。`;
 }
 
 /** 发给下一个要点头的人。第一张能改字段；后面的人只答行不行，要改就重提。 */
-async function sendCard(app: App, p: Pending): Promise<Ask> {
+async function sendCard(app: App, p: Pending, beforeFirst?: () => Promise<void>): Promise<Ask> {
   const tier = await tierIn(app, p), who = nodders(tier, p.facts).find((id) => !p.agreed.includes(id))!, creator = creatorOf(tier, p.facts);
   await requireRequest(app, p.facts, p.pmo, tier.create.length > 0);
   const { tiers } = await tiersOf(app, p.facts.spaceId), list = await drafts(app, tier, p), first = !p.agreed.length;
@@ -136,6 +143,7 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
   ];
   return withinTx(app.db, async () => {
     await requireRequest(app, f, p.pmo, list.length > 0);
+    await beforeFirst?.();
     return createAsk(app, {
       runId: null, conversationId: null, userId: who, question, allowText: !first,
       ...(first ? {} : { options: [{ label: YES }, { label: NO }] }),

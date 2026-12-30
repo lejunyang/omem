@@ -51,14 +51,16 @@ let seq = 0;
 export async function requestTurn(app: App, user: string, meta: Record<string, unknown> = {}, chat = "oc_req") {
   const { thread } = await resolveThread(app, { channel: "lark", chatId: chat, isGroup: true, title: "需求群", spaceId: "team", userId: user });
   await updateThread(app, thread.id, { settings: { ...thread.settings, group: true } });
-  const id = await addMessage(app, thread.id, "user", "列表页加个导出按钮，下周三前要", null, { externalId: `om_${++seq}`, ...meta });
+  const id = await addMessage(app, thread.id, "user", "列表页加个导出按钮，下周三前要", null, { externalId: `om_${++seq}`, ...(thread.userId !== user && { userId: user }), ...meta });
   const r = await createRun(app, { kind: "ask", spaceId: "team", title: "一轮", userId: user, input: { conversationId: thread.id, messageIds: [id], userId: user } });
   return { app, runId: r.id, spaceId: "team", spaces: ["team"], writable: ["team"], tools: null, actor: "agent" as const, role: "assistant" as const, userId: user };
 }
 
 export async function propose(app: App, user: string, args: Record<string, unknown> = {}, meta: Record<string, unknown> = {}, chat = "oc_req") {
-  return callTool(await requestTurn(app, user, meta, chat), "propose_request",
-    { title: "列表页加导出按钮", detail: "列表页右上角加一个导出按钮，导出当前筛选的结果", done: "点了能下载到 CSV，列和页面一致", due: "2026-12-30", tier: "tweak", ...args });
+  const ctx = await requestTurn(app, user, meta, chat);
+  const seen = await callTool(ctx, "preview_request", { purpose: "delivery", quote: "列表页加个导出按钮", title: "列表页加导出按钮", detail: "列表页右上角加一个导出按钮，导出当前筛选的结果", done: "点了能下载到 CSV，列和页面一致", due: "2026-12-30", tier: "tweak", ...args });
+  const preview = /preview 填 (\w+)/.exec(seen.text)?.[1];
+  return preview ? callTool(ctx, "propose_request", { preview }) : seen;
 }
 
 export const pending = async (app: App, handler: string, user?: string) => seqMap(await all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')=? ${user ? "and user_id=?" : ""} order by created_at,rowid`, handler, ...(user ? [user] : [])), (r) => getAsk(app, r.id));

@@ -12,7 +12,7 @@ import { extend } from "../../../kernel/modules/extension-points.ts";
 import { requesterOf, type Facts } from "./draft.ts";
 
 /** Group turns stay in the named space. A private turn may explicitly target a team it can write. */
-async function origin(app: App, runId?: string | null) {
+export async function origin(app: App, runId?: string | null) {
   if (!runId || !moduleEnabled("tracking") || !moduleEnabled("flows")) return null;
   const run = await one<{ space_id: string | null }>(app.db, "select space_id from runs where id=? and kind='ask'", runId);
   if (!run) return null;
@@ -22,7 +22,7 @@ async function origin(app: App, runId?: string | null) {
   return { conversationId, spaceId: run.space_id, group: !!thread.settings.group };
 }
 
-export async function canOfferRequest(app: App, userId: string, runId?: string | null) {
+export async function canOfferRequest(app: App, userId: string, runId?: string | null, preview = false) {
   const turn = await origin(app, runId);
   if (!turn) return false;
   const spaces = turn.group || turn.spaceId && (await findSpace(app, turn.spaceId))?.kind !== "personal"
@@ -31,14 +31,14 @@ export async function canOfferRequest(app: App, userId: string, runId?: string |
   for (const id of spaces) {
     if (!id || !await can(app, userId, "items.edit", id)) continue;
     const p = await pmoState(app, id);
-    if (p.enabled && includesConversation(p, turn.conversationId)) return true;
+    if ((p.enabled || preview && p.ready && p.mode === "observe") && includesConversation(p, turn.conversationId)) return true;
   }
   return false;
 }
 
 export async function requestPermit(app: App, runId: string, spaceId: string): Promise<PmoPermit> {
   const turn = await origin(app, runId);
-  if (!turn || turn.group && turn.spaceId !== spaceId) throw new HttpError(409, "请在目标空间对应的会话里提出需求");
+  if (!turn || turn.spaceId !== spaceId && (turn.group || !turn.spaceId || (await findSpace(app, turn.spaceId))?.kind !== "personal")) throw new HttpError(409, "请在目标空间对应的会话里提出需求");
   const { revision } = await pmoState(app, spaceId);
   const permit = { spaceId, conversationId: turn.conversationId, revision: revision ?? "" };
   await requirePmo(app, spaceId, permit);

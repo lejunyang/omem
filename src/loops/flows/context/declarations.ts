@@ -23,7 +23,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     ],
   },
   read: { tools: [
-    "list_flows", "read_item", "read_flow_object", "read_flow_reviews", "close_direction", "message_supervisor", "notify",
+    "list_flows", "preview_request", "read_item", "read_flow_object", "read_flow_reviews", "close_direction", "message_supervisor", "notify",
     "propose_directions", "read_ledger", "read_run", "record_finding", "record_follow_trial", "study_push", "supervise_report",
     "trial_report", "work_status",
   ], search: false, injections: [] },
