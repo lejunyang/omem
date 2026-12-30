@@ -22,9 +22,10 @@ import type { ToolContext } from "../../tools/context.ts";
 import { approvalOwnerId, approverByName, commandApprovals, type CommandCardState } from "./channel-points.ts";
 import { channelDirectId } from "../../identity/channel-ids/channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
-import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreMatch, type BrowserCheck, type Decision, signalDecision, listenForDecision, openCommandCardOnce, answerOf, record, useGrant, type CommandOp, preEligible, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk } from "../command-gate/requests.ts";
+import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreMatch, type BrowserCheck, type Decision, signalDecision, listenForDecision, openCommandCardOnce, answerOf, record, useGrant, type CommandOp, preEligible, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk, followTime } from "../command-gate/requests.ts";
 import { commandLoan, loanMessage, managedLoan } from "../../modules/plugins/loans/commands.ts";
 import { reviewCalls, type ApprovalCall, type FollowRequest } from "../command-gate/preflight.ts";
+import { followUpAgent } from "../command-gate/follow-up.ts";
 import { gateGuestCommand, requestGuestApproval } from "../command-gate/guest.ts";
 
 export { GATE_EXIT, gateBurst, gatePaths, remoteOnlyGit, syncCommandGate, GATE_SCRIPT, commandGateDir, withGatePath } from "../command-gate/wrapper.ts";
@@ -465,8 +466,8 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
   if (!preEligible(ctx) || !ctx.runId) throw new HttpError(403, "只有 Agent 自己的运行能请求命令审批（访客、旁观的运行不行）");
   const runId = ctx.runId;
   const chain = await chainOf(app, runId);
-  const { needed, later, skipped, commands, followUp } = await reviewCalls(app, who, a.calls, a.followUp);
-  if (followUp && !chain.startsWith("conv:")) throw new HttpError(400, "后续审批只能用于当前会话的定时唤醒");
+  const { needed, later, skipped, commands, followUp: plan } = await reviewCalls(app, who, a.calls, a.followUp);
+  const followUp = plan && { ...plan, agentSpec: await followUpAgent(app, runId, who.member) };
   const skippedNote = skipped.length ? `这些命令现在不需要审批，没有列上卡片，直接执行即可：${skipped.join("；")}。` : "";
   if (!needed.length) return `${skippedNote || "这些命令按现在的规则都不需要审批。"}没有发卡片。`;
   const bot = ctx.larkBot ?? null;
@@ -529,7 +530,7 @@ async function preAnswered(app: App, ask: Ask, c: GateContext, by: string) {
   if (signalDecision(fresh) || c.pre!.guestSpec) return;
   const list = calls.filter(x => !x.follow).map((x) => `\`${truncate(commandLine(x.command, x.shown), 300)}\`${x.cwd ? `（目录 ${x.cwd}）` : ""}`).join("、");
   const these = follow ? "本次命令" : calls.length > 1 ? `这 ${calls.length} 条命令` : "这条命令";
-  const next = ask.approved && follow ? `${follow.approved ? "后续也已批准，不能提前执行" : "只批了本次，到期后再申请审批"}。确认本次生效后用 wake(after=到期时刻, approval_id="${ask.id}", note=复核事项) 设定时唤醒。` : "";
+  const next = ask.approved && follow ? `${follow.approved ? "后续也已批准，不能提前执行" : "只批了本次，到期后再申请审批"}。本次生效 ${followTime(follow.afterMinutes)}后到期。核实生效时间后，在本轮用 wake(after=到期时刻, approval_id="${ask.id}", note=复核事项) 唤醒本任务。` : "";
   await tellRun(app, fresh, c, ask.approved
     ? `${by} 在群里批准了命令 ${list}。原样执行${these}（直接执行或由脚本执行都行，程序名和参数一字不差），每条只放行一次；用谁的登录执行由 omem 按批准人决定。不要再发审批卡片。${next}`
     : `${by} 在群里拒绝了命令 ${list}${ask.answer ? `，理由：${ask.answer}` : ""}。没有执行；不要换方式绕过，按理由调整做法，或把情况告诉提问的人。`);

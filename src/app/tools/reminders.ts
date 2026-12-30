@@ -187,7 +187,7 @@ export function registerWakeTools() {
     schema: z.object({
       note: z.string().optional().describe("必填（只有用 on_script: {} 列脚本时不用）：醒来后要做什么，查看什么、依据什么判断、接下来怎么办；写清楚，醒来时你可能已经不记得细节"),
       after: z.string().optional().describe("多久以后：20m、2h、1d，或带时区的 ISO 时间"),
-      approval_id: z.string().trim().min(1).max(100).optional().describe("本次命令已生效，用 request_command_approval 回执里的审批编号绑定同一会话的到期复核。只配 after 和 note，不能转交"),
+      approval_id: z.string().trim().min(1).max(100).optional().describe("本次生效后填 request_command_approval 回执编号。只配 after 和 note，限原会话或后台任务唤醒自己"),
       on_message: wakeOnMessage.optional().describe("出现符合条件的消息时唤醒"),
       on_script: wakeOnScript.optional().describe("脚本的输出满足条件时唤醒"),
       on_run_end: z.object({ run_id: z.string().min(1), purpose: z.string().trim().min(1).max(250).optional() }).optional().describe("等这个具体编码轮次结束；同会话同轮次同 purpose 合并，不填 purpose 用备注去重"),
@@ -200,7 +200,7 @@ export function registerWakeTools() {
     },
     handler: async (ctx, a) => {
       if (a.approval_id && (!a.after || a.agent !== undefined || a.skip_if_owner_replies || !preEligible(ctx)))
-        throw new HttpError(400, "审批只能绑定给自己在当前会话设置的定时唤醒，用 after 和 note");
+        throw new HttpError(400, "审批只能绑定本任务给自己设置的定时唤醒，用 after 和 note");
       if (!isToolOwner(ctx.userId)) {
         if (!a.after || a.agent !== undefined || a.on_message || a.on_script || a.on_run_end)
           throw new HttpError(403, "成员只能用 after 给自己设定时唤醒，不能指定 agent");

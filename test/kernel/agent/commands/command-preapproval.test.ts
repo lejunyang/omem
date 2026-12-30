@@ -221,11 +221,15 @@ it("批准人就是这次运行的调用者（本人）：执行时不再发卡�
   expect(await second).toMatchObject({ decision: "deny" });
 });
 
-it.skipIf(!linuxSandbox)("批准人是别的成员、他有可用的登录：用他的登录执行，不再找本人", async () => {
+it.skipIf(!linuxSandbox)("后台规则的本次和到期命令都用批准成员的登录执行，不再找本人", async () => {
   await hold("xiaowang");
   describeCall.mockImplementation(call => ({ op: "save", effect: "write", lendable: call.approvedBy === "xiaowang" }));
-  const group = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_duty", settings: { group: true } });
-  await run(app.db, "update runs set input=? where id=?", JSON.stringify({ conversationId: group.id }), runId);
+  const input = { spec: "assistant", rule: { id: "rule-demo", name: "值班处理" }, lark: { chats: ["oc_duty"] } };
+  await run(app.db, "update runs set input=? where id=?", JSON.stringify(input), runId);
+  const switchRun = async (runId: string) => {
+    await revokeToolToken(token);
+    token = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId, spaceId: "personal", spaces: null, tools: null, larkChats: ["oc_duty"] });
+  };
   const undo = ["remove", "--id", "42"];
   const sent = await request({ follow_up: { after_minutes: 1440, summary: "复核到期后移除", commands: [{ command: name, args: undo, cwd }] } });
   expect(sent.text).toContain("小王 批准后用他自己的登录执行");
@@ -233,6 +237,7 @@ it.skipIf(!linuxSandbox)("批准人是别的成员、他有可用的登录：用
   await decideCommandCard(app, { askId }, true, "xiaowang", "approve-follow");
   expect(JSON.stringify(patched.at(-1))).toContain("等待执行");
   expect(describeCall.mock.calls.every(([call]) => !call.approvedBy)).toBe(true);
+  await switchRun((await contextOf(app, askId)).retryRunId!);
   const ran = await gate(args, cwd, { approvedBy: "xiaolin", preApproval: { approvedBy: "xiaolin" } });
   expect(ran.preApproval).toBeUndefined();
   expect(describeCall.mock.calls.filter(([call]) => call.approvedBy)).toEqual([
@@ -255,8 +260,7 @@ it.skipIf(!linuxSandbox)("批准人是别的成员、他有可用的登录：用
     vi.setSystemTime(new Date(follow.at!));
     const timer = await getRun(app, follow.wakeId!);
     const due = await __testHandlers.get("wake")!({ app, run: timer } as never) as { runId: string };
-    await revokeToolToken(token);
-    token = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId: due.runId, spaceId: "personal", spaces: null, tools: null, larkChats: ["oc_duty"] });
+    await switchRun(due.runId);
     const removed = await gate(undo);
     expect(removed.execution?.code, JSON.stringify(removed)).toBe(0);
     expect(JSON.parse(Buffer.from(removed.execution.stdout, "base64").toString())).toMatchObject({ args: undo, login: "sample-xiaowang" });

@@ -6,7 +6,9 @@ import { all, run } from "../../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../../src/core/users.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../../../src/kernel/asks/asks.ts";
 import { callTool } from "../../../../../../src/agents/tools.ts";
-import { pendingWakes } from "../../../../../../src/loops/supervise/wakes.ts";
+import { pendingWakes, scheduleWake, wakeTime } from "../../../../../../src/loops/supervise/wakes.ts";
+import { dispatchRuleEvent } from "../../../../../../src/loops/rules/engine.ts";
+import { listFirings, saveRule } from "../../../../../../src/loops/rules/store.ts";
 import { createThread } from "../../../../../../src/kernel/agent/session/threads.ts";
 import { __testHandlers, getRun, createRun } from "../../../../../../src/kernel/agent/run/runs.ts";
 import { commandGate, expireCommandAsks, requestCommandApproval } from "../../../../../../src/kernel/agent/commands/command-gate.ts";
@@ -182,6 +184,67 @@ const start = { command: "acmectl", args: ["grant", "42"], cwd: "/srv/project-a"
 const later = { ...start, args: ["revoke", "42"] };
 const follow = { after_minutes: 1440, summary: "核对是否延期，仍到期才收回", commands: [later] };
 const fire = async (id: string) => __testHandlers.get("wake")!({ app, run: await getRun(app, id) } as never) as Promise<{ runId?: string; summary: string }>;
+
+it.each(["approve-follow", "approve"])("无会话的后台规则只能把审批绑定到本任务自己的唤醒（%s）", async action => {
+  rule("caller");
+  app.config.security.operationRules[0].approval!.waitSeconds = 0;
+  const saved = await saveRule(app, {
+    name: "项目 A 申请", description: "收到临时访问卡后请值班成员审批", enabled: true,
+    conditions: { field: "message.type", op: "equals", value: "interactive" },
+    actions: [{ type: "agent", spec: "assistant", task: "申请开通一天", ownTopic: true, reply: "auto" }],
+  });
+  const trigger = async (id: string) => {
+    await dispatchRuleEvent(app, { key: "lark:" + id, kind: "message", at: new Date().toISOString(), via: "test",
+      chat: { id: "oc_duty", name: "值班群", kind: "group" }, sender: { name: "提醒助手", email: "", kind: "bot" },
+      message: { id, text: "开通一天", type: "interactive", mentionsOwner: false, mentionsBot: false, topicId: null, cardTitle: "临时访问" } });
+    const [firing] = await listFirings(app, saved.id);
+    return getRun(app, firing.results[0].runId!);
+  };
+  const origin = await trigger("om_first");
+  const input = { spec: "assistant", rule: { id: saved.id }, replyAt: { chatId: "oc_duty", messageId: "om_first" },
+    lark: { chats: ["oc_duty"] }, assistantScope: { userId: "owner", spaces: ["personal"] } };
+  expect(origin.input).toMatchObject(input);
+  expect(origin.input.threadId ?? origin.input.conversationId).toBeUndefined();
+  const request = (id: string) => callTool({ ...ctxFor(id), larkChats: input.lark.chats }, "request_command_approval", {
+    ...start, chat_id: "oc_duty", approvers: ["本人"], title: "临时访问", summary: "开通一天", follow_up: follow,
+  });
+  expect((await request(await agentRun())).isError).toBe(true);
+  const response = await request(origin.id);
+  expect(response.isError, response.text).toBe(false);
+  const [row] = await interactions();
+  const id = (row.payload as { askId: string }).askId;
+  await run(app.db, "update runs set status='done' where id=?", origin.id);
+  await click(row.message_id, action, "ou_owner");
+  const retry = (await contextOf(app, id)).retryRunId!;
+  const resumed = await getRun(app, retry);
+  expect(resumed).toMatchObject({ kind: "agent", parentId: origin.id, input: { ...input, wake: true } });
+  expect(resumed.input.task).toContain("24 小时后到期");
+  expect(resumed.input.task).toContain(`approval_id="${id}"`);
+  expect(await commandGate(app, ctxFor(retry), start)).toMatchObject({ decision: "allow" });
+  const wake = (runId: string) => callTool(ctxFor(runId), "wake", { after: "24h", approval_id: id, note: "复核到期" });
+  const other = await trigger("om_second");
+  expect(other.input.replyAt).toMatchObject({ messageId: "om_second" });
+  expect((await wake(other.id)).isError).toBe(true);
+  expect((await wake(origin.id)).isError).toBe(true);
+  for (const target of [{ spec: "reviewer", resumeRunId: retry }, { spec: input.spec, resumeRunId: other.id }, { spec: input.spec }])
+    await expect(scheduleWake(app, { approvalId: id, at: wakeTime("24h"), setBy: { runId: retry, agent: input.spec }, note: "复核", target })).rejects.toThrow();
+  const planned = await wake(retry);
+  expect(planned.isError, planned.text).toBe(false);
+  const timers = await pendingWakes(app);
+  expect(timers).toHaveLength(1);
+  expect(timers[0].target).toEqual({ spec: input.spec, resumeRunId: retry });
+  vi.setSystemTime(new Date(timers[0].at!));
+  const { runId } = await fire(timers[0].id);
+  const due = await getRun(app, runId!);
+  expect(due).toMatchObject({ kind: "agent", parentId: retry, input: { ...input, wake: true } });
+  expect(due.input.task).toContain(action === "approve-follow" ? "acmectl revoke 42" : "重新申请审批");
+  const sibling = await createRun(app, { userId: "owner", kind: "agent", title: "同一任务的另一次唤醒", parentId: retry, input });
+  expect(await latestPre(app, (await contextOf(app, id)).chain, "owner",
+    { kind: "command", executable: later.command, argv: later.args, cwd: later.cwd }, true, sibling.id)).toBeUndefined();
+  expect(await commandGate(app, ctxFor(due.id), later)).toMatchObject({ decision: action === "approve-follow" ? "allow" : "pending" });
+  expect(sent).toHaveLength(action === "approve-follow" ? 1 : 2);
+  expect(await commandGate(app, ctxFor(due.id), later)).toMatchObject({ decision: "pending" });
+});
 
 async function scheduled(choice: "approve-follow" | "approve" | "decline" | "web") {
   rule("caller");

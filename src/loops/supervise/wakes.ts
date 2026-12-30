@@ -90,8 +90,8 @@ export async function scheduleWake(app: App, input: Omit<WakeInput, "setAt"> & {
   };
   const { approvalId, target, setBy, at } = input;
   if (!approvalId) return schedule();
-  if (!setBy.runId || !target.conversationId || target.spec || input.skipIfOwnerSpoke) throw new HttpError(400, "审批只能绑定本会话的定时唤醒");
-  return bindFollowUp(app, { approvalId, userId, runId: setBy.runId, conversationId: target.conversationId, at }, schedule);
+  if (!setBy.runId || input.skipIfOwnerSpoke) throw new HttpError(400, "审批只能绑定本任务的定时唤醒");
+  return bindFollowUp(app, { approvalId, userId, runId: setBy.runId, target, at }, schedule);
 }
 
 /** Wake when a saved script's output meets a condition: checked by the host, without a model, until then. */
@@ -231,6 +231,7 @@ async function deliverWake(app: App, w: WakeInput, userId: string, trigger?: str
   // Only a profile continuing its own run inherits that run's delivery scope.
   // Delegating a wake to another profile does not grant it the caller's channel permissions.
   const ownRun = origin && originInput.spec === target.spec && await runUser(app, origin.id) === userId;
+  if (w.approvalId && !ownRun) return { skipped: "原任务已变更，不能转交后续审批" };
   if (ownRun && origin.spaceId && !await can(app, userId, "space.read", origin.spaceId)) return { skipped: "已无权读取原运行的空间" };
   const prev = ownRun ? (origin?.output as { sessionId?: string } | undefined)?.sessionId : undefined;
   const delivery = ownRun ? Object.fromEntries(["lark", "replyAt", "silent", "rule", "assistantScope", "denyTools", "execution", "fullAccess"].filter(k => k in originInput).map(k => [k, originInput[k as keyof typeof originInput]])) : {};

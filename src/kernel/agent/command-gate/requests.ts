@@ -116,6 +116,8 @@ export type PreRequest = {
   /** Kept out of the ordinary per-conversation grants, including for older readers. */
   followUp?: {
     afterMinutes: number; summary: string; commands: (PreCommand & { policyHash: string })[];
+    /** A background agent without a conversation may only wake itself. */
+    agentSpec?: string;
     approved?: boolean;
     wakeId?: string; at?: string; runId?: string;
   };

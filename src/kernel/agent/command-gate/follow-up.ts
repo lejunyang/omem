@@ -3,9 +3,18 @@ import { one, run, withinTx } from "../../../core/db.ts";
 import { activeUser, findUser } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { audit } from "../../identity/permissions.ts";
-import { runUser, type Run } from "../run/runs.ts";
+import { getRun, runUser, type Run } from "../run/runs.ts";
 import { commandLine } from "./policy.ts";
 import { chainOf, safeJson, type GateContext } from "./requests.ts";
+
+/** Use the same destination as the approval decision and wake(after), never a profile supplied by the agent. */
+export async function followUpAgent(app: App, runId: string, userId: string) {
+  const { kind, input } = await getRun(app, runId);
+  if (input.conversationId || input.threadId) return undefined;
+  if (kind !== "agent" || typeof input.spec !== "string" || !input.spec.trim() || await runUser(app, runId) !== userId)
+    throw new HttpError(400, "后续审批需要当前会话，或能在原任务里唤醒自己的后台 Agent");
+  return input.spec;
+}
 
 /** The matching card, timer and consuming turn are all host records. A note or an ask id is never a grant. */
 async function plan(app: App, id: string, userId: string) {
@@ -23,15 +32,20 @@ async function plan(app: App, id: string, userId: string) {
   return { c, f, save, approver: row.answered_by, origin: row.run_id };
 }
 
-export async function bindFollowUp(app: App, input: { approvalId: string; userId: string; runId: string; conversationId: string; at: string },
+export async function bindFollowUp(app: App, input: { approvalId: string; userId: string; runId: string; at: string;
+  target: { conversationId?: string; spec?: string; resumeRunId?: string } },
   schedule: (at: string) => Promise<Run>) {
-  const { approvalId, userId, runId, conversationId } = input;
+  const { approvalId, userId, runId, target } = input;
   return withinTx(app.db, async () => {
     const { c, f, save, origin, approver } = await plan(app, approvalId, userId);
     if (f.wakeId) throw new HttpError(409, "该审批已经绑定唤醒 " + f.wakeId + "，不能再绑定");
-    if ((origin !== runId && c.retryRunId !== runId) || c.chain !== "conv:" + conversationId ||
+    if ((origin !== runId && c.retryRunId !== runId) ||
         await runUser(app, runId) !== userId || await chainOf(app, runId) !== c.chain || !c.grantUntil || c.grantUntil <= now())
       throw new HttpError(403, "只能在本任务执行本次命令的那一轮绑定有效审批");
+    const self = f.agentSpec
+      ? !target.conversationId && target.spec === f.agentSpec && target.resumeRunId === runId && await followUpAgent(app, runId, userId) === f.agentSpec
+      : !target.spec && !target.resumeRunId && target.conversationId && c.chain === "conv:" + target.conversationId;
+    if (!self) throw new HttpError(403, "后续审批只允许原任务唤醒自己，不能转交");
     const current = c.pre!.commands;
     if (!current?.length || current.some(p => !p.used || p.executionFailed || p.executedByRun !== runId || !p.releasedAt))
       throw new HttpError(409, "请先执行并核对本次命令。若改走了其他审批，请另设普通唤醒，到期再申请审批");
@@ -65,7 +79,8 @@ export async function deliverFollowUp(app: App, id: string, wakeId: string, user
       ? `审批 ${id} 的后续命令已由${by}批准，仅本轮有效，最迟 ${c.grantUntil} 失效。先核对是否仍需执行、范围和权限是否变化。无变化才原样执行，每条一次。变更后另请审批。\n原卡复核说明：${f.summary}\n${commands}`
       : `审批 ${id} 只批准了本次或后续授权已失效。到期复核后如仍需操作，重新申请审批。`);
     if (result.runId) {
-      if (approved && await chainOf(app, result.runId) !== c.chain) throw new HttpError(409, "原会话已变更，不能转交后续审批");
+      if (approved && (await chainOf(app, result.runId) !== c.chain || await followUpAgent(app, result.runId, userId) !== f.agentSpec))
+        throw new HttpError(409, "唤醒目标已变更，不能转交后续审批");
       f.runId = result.runId;
       if (!approved && f.approved && c.grantUntil && c.grantUntil > now()) c.grantUntil = now();
       await save();
