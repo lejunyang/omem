@@ -66,7 +66,8 @@ if (process.argv.includes("--many")) {
   unregister = await registerCredential("fixture", {
     id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
     provides: { commands: [{ name, state: ["state"], readOnly: [{ subcommand: ["show"] }],
-      describe: ({ argv }) => argv.includes("--non-lendable") ? { op: "project.show", effect: "read", lendable: false } : null,
+      describe: ({ argv }) => argv.includes("--non-lendable") ? { op: "project.show", effect: "read", lendable: false, ...(argv.includes("--saved") && { dynamic: true, why: "会保存查询记录。" }) } : null,
+      outcome: ({ output }) => output === "access refused" ? { reason: "denied" } : null,
       resource: [{ match: {}, key: "project:sample" }] }] },
     precheck: async () => ({ allowed: true, verifiedRead: true }),
   }, () => ({}), app);
@@ -164,6 +165,10 @@ it("插件标为不可借的调用，即使命中静态只读声明，认不出�
     const prior = await server!.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
       payload: { command: name, args: ["show", "--non-lendable"], code: 9, output, stderr: Buffer.from(output).toString("base64") } });
     expect(prior.json().retryUnknown).toBeFalsy();
+    const denied = await server!.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+      payload: { command: name, args: ["show", "--non-lendable", "--saved"], code: 9, output: "access refused" } });
+    expect(denied.json()).toMatchObject({ reason: "denied", notice: expect.stringMatching(/发起人自己的登录.*不允许.*借用.*保存查询记录.*准备申请/) });
+    expect(denied.json().retryDenied).toBeFalsy();
   } finally { await revokeToolToken(token); }
   expect(await outputEvent()).toEqual([]);
 });

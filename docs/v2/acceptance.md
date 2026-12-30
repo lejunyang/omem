@@ -938,6 +938,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 4. 同事在飞书群里提问、助手替他跑的命令要批准：卡片“发起”一行点开是群里那条提问（话题里没记下位置的消息打开那个话题）；唤醒和后台交办的命令也指向最初那条提问；网页对话里发起的打开 omem 的那段对话。`test/kernel/agent/commands/command-card-source.test.ts`
 - 并发发起 6 次只读判定，读取设置等 3.6 秒，每次回调耗时 2 秒。都按插件结果处理。读取设置超过 20 秒或回调超过 3 秒时仍请人核对，原因分开显示。见 `test/kernel/agent/commands/command-judge.test.ts`。
 - 两名成员在同一飞书群话题分别请求审批同一条命令，一人获批，另一人被拒。两张卡分别生效，不能共用批准。私聊、跨群的 `chat_id` 或 `reply_to`、草稿模式都不发卡。成员可在当前群加表情。主动发消息和发业务卡要分别授权，群命令审批不附带这两项权限。
+- 访客发文字让主助手送审。原群可发，跨群、未登记的命令和旁观运行都不发卡。拒绝不唤醒。批准本次和到期命令后，只有单独唤醒的助手能用本次批准，原访客和同群其他轮次不能用。
 - 一条要审批的凭据命令，助手调 `request_command_approval` 发到申请所在的话题，@ 当班的人：卡片上有说明和遮掉密钥的命令原文；不在名单里的人点了提示只有名单里的人能处理。当班的人批准后助手被唤醒，原样执行：批准人是本人时直接执行；批准人是有这类登录的成员时用他的登录执行，本人收不到卡片，审计和运行事件写“按 某某 在群里的批准，用 某某 的登录执行”；批准人没有登录时本人收到的卡片写着“某某 已在群里批准”。参数或目录不一样的命令、第二次执行都要重新审批；群里拒绝后执行被拒并带理由；规则改成拒绝后批准过的也不执行。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
 - 让另一位成员批准多条命令，插件只在执行前的 `describe` 收到 `approvedBy`，`member` 仍为发起人。分别模拟禁止借用、退出码非零、退出码为零但插件判定无权限、成功。卡片逐条写明结果，不显示原始输出或申请链接。每条审计的参数摘要和命令对应。重试失败的命令要重新批。
 - 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上先显示“等待执行”，再逐条写明谁的登录执行成功。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
@@ -1024,6 +1025,8 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 自动验证见 `test/kernel/agent/commands/command-executor.test.ts`、`test/kernel/agent/sandbox/own-sandbox.test.ts`、`test/kernel/agent/sandbox/own-sandbox-linux.test.ts`、`test/kernel/agent/sandbox/own-run.test.ts`、`test/context/work/workspace-mounts.test.ts`、`test/adapters/backends/doubao/doubao-cli.test.ts`、`test/kernel/agent/sandbox/full-access.test.ts` 和 `test/kernel/agent/accounts/agent-accounts.test.ts`。
 
 ## 只读命令没权限、没登录时借用（2026-12-03）
+
+插件确认只读查询无权但禁止借用时，核对回执写明用的是发起人的账号、不能借用的原因和准备申请的建议，未自动重试。
 
 1. **发起人有登录、资源服务拒绝**：用假只读命令返回 `denied`（含申请链接）。成员同次收到开放持有人的结果，不发卡；本人首次只在“直接借”时试用已共享且登录可用的成员账号。私有登录、预检未确认读取权、预检期间撤销共享时保留原错误，不代跑也不发卡。检查 `credential-loan-result` 的命令结果。核对预检对象是持有人，没有把持有人的权限记给发起人。预检只有 `allowed: true`、没有 `verifiedRead` 时不能代跑，给发起人申请链接。
 2. **需要持有人同意**：让无权的发起人查询，未开放的持有人没有历史权限记录。卡片发出前已用发起人的登录预检过这位持有人，预检说没有或查不出时不发卡，返回的说明写“没有发卡问他们”（2026-12-11）。同一轮同时发出两条同一资源的查询，只有一张卡；持有人拒绝后另一条直接结束，说明写“这一轮刚为同一资源找过人借登录”。卡片列出命令和资源；选“这次任务里都可以”后后续调用不再问，但仍预检。选拒绝或超时，看到申请链接，同一任务不重复发卡。启用本人兜底后让本人的登录也被拒，核对继续试第二位，最多两位。

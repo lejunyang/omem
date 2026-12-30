@@ -454,7 +454,10 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     const { read, uncertain } = await credentialReadOnly(app, entry, call, description, false);
     if (!current()) return superseded;
     // Preserve explicit write approvals. Ambiguous arguments alone only warrant a hint.
-    if (uncertain && description?.effect !== "write" && description?.lendable !== false) {
+    if (description?.effect === "read" && description.lendable === false && user === await runBeneficiary(app, runId)) {
+      notice = "本次用的是发起人自己的登录，插件不允许这条查询借用其他账号。" + (description.why ?? "") +
+        "请继续核对已有资料和允许的只读查询。仍缺权限时，说清要申请的最小范围，主动提出帮忙准备申请，提交前先征得确认。";
+    } else if (uncertain && description?.effect !== "write" && description?.lendable !== false) {
       notice = "当前账号没有这个资源的权限。" + uncertainArgs + "。";
     } else if (canAskOwner && !read && !description && gitRemoteRead(command.name, req.args)) {
       notice = "远端仓库拒绝了读取。请核对仓库地址和读取权限。";

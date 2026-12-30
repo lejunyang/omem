@@ -8,7 +8,7 @@ import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGate, commandGateDir, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
-import { contextOf, preCommands } from "../../../../src/kernel/agent/command-gate/requests.ts";
+import { chainOf, contextOf, latestPre, preCommands } from "../../../../src/kernel/agent/command-gate/requests.ts";
 import { __testHandlers, getRun, createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { callTool, contextToolNames, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
@@ -193,6 +193,43 @@ it("消息和业务卡分开授权，不能私发、跨群、加急或改别人�
   expect(patched).toHaveLength(1);
   await run(app.db, "update member_capability_overrides set revoked=1 where user_id=?", wang.userId);
   expect((await callTool(wang, "lark_card", edit)).isError).toBe(true);
+});
+
+it("主助手代访客在原群送审，只有批准后单独唤醒的那轮能用这张卡", async () => {
+  const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_duty#omt_topic", settings: { group: true } });
+  const turn = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "群友提问", input: { conversationId: thread.id } });
+  const guest = { ...await ctx(), role: "assistant", commandHomeUser: null, runId: turn.id, larkChats: ["oc_duty", "oc_other"] };
+  const card = { command: name, args, cwd, reply_to: "om_topic", approvers: ["xiaowang"], title: "改员工号审核状态", summary: "按申请恢复" };
+  const send = (extra = {}, overrides = {}) => callTool({ ...guest, ...overrides }, "request_command_approval", { ...card, ...extra });
+  expect((await send({ reply_to: "om_elsewhere" })).isError).toBe(true);
+  await send({}, { shadow: { parentRunId: null } }); // 旁观只记模拟调用，不发卡。
+  expect((await send({}, { role: "guest" })).isError).toBe(true);
+  expect((await send({ command: "other" })).isError).toBe(true);
+  const follow_up = { after_minutes: 1440, summary: "到期复核", commands: [{ command: name, args: ["remove", "42"], cwd }] };
+  expect((await send({ follow_up: { ...follow_up, commands: [{ command: "other", args }] } })).isError).toBe(true);
+  expect(posted).toHaveLength(0);
+  for (const withFollow of [false, true]) {
+    const sent = await send(withFollow ? { follow_up } : {});
+    expect(sent.isError, sent.text).toBeFalsy();
+    expect(JSON.stringify(posted.at(-1))).toContain("访客申请");
+    const askId = (await preAsk()).id;
+    const match = async (id: string) => latestPre(app, await chainOf(app, turn.id), "owner", { kind: "command", executable: name, argv: args, cwd }, false, id);
+    expect(await match(turn.id)).toMatchObject({ id: askId });
+    expect(await match(runId)).toBeUndefined();
+    await expect(decideCommandCard(app, { askId }, true, "xiaolin")).rejects.toThrow();
+    if (!withFollow) {
+      await decideCommandCard(app, { askId }, false, "xiaowang");
+      expect((await contextOf(app, askId)).retryRunId).toBeUndefined();
+      continue;
+    }
+    await decideCommandCard(app, { askId }, true, "xiaowang", "approve-follow");
+    const approved = await contextOf(app, askId);
+    expect(approved.pre?.followUp?.approved).toBe(true);
+    expect((await getRun(app, approved.retryRunId!)).input.commandApprovalTurn).toBe(true);
+    expect(await match(turn.id)).toBeUndefined();
+    expect(await match(runId)).toBeUndefined();
+    expect(await match(approved.retryRunId!)).toMatchObject({ id: askId });
+  }
 });
 
 it("不需要审批的命令不发卡片；规则不允许的报错", async () => {

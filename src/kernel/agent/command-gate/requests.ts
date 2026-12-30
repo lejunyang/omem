@@ -105,6 +105,8 @@ export type GateContext = Partial<OperationGrant> & {
 
 /** Who may answer a pre-request's card, where it was posted, and the calls one click approves (each runs once). */
 export type PreRequest = {
+  /** A visitor asked the assistant. Only the separate approval wake may consume this grant. */
+  guestTurn?: true;
   guestSpec?: string;
   approvers: { userId: string; name: string; lark: string; larkIds: string[] }[];
   title: string;
@@ -239,7 +241,7 @@ export async function useGrant(app: App, id: string, wrapperTurn: string | null,
 // ---- approvals asked for in advance (request_command_approval) ----------------------------------
 
 export type CommandOp = { kind: "command"; executable: string; argv: string[]; cwd: string };
-/** Runs an approval asked for in advance may speak for: an agent's own run, never a guest's, a shadow or a view. */
+/** Only these turns can consume a group approval or bind a wake, even if a visitor requested it. */
 export const preEligible = (ctx: ToolContext) => !!ctx.runId && ctx.actor === "agent" && ctx.role !== "guest" && ctx.commandHomeUser !== null && !ctx.shadow && !ctx.view && !ctx.boardAccess;
 /** The working directory as an approval binds it (a trailing slash does not make it another one). */
 export const cwdKey = (cwd: string) => cwd.trim().replace(/[\\/]+$/, "") || cwd.trim();
@@ -288,7 +290,7 @@ const preMatches = (p: PreCommand, op: CommandOp) =>
   p.command === executableName(op.executable) && p.argsHash === digest(op.argv) && (p.cwd === null || p.cwd === cwdKey(op.cwd));
 
 /** A group shares one conversation chain. Only the original requester can reuse its card or consume its grant. */
-export async function latestPre(app: App, chain: string, member: string, op: CommandOp, exactDirectory = false, runId?: string | null): Promise<PreMatch | undefined> {
+export async function latestPre(app: App, chain: string, member: string, op: CommandOp, exactDirectory = false, runId?: string | null, guestRequest = false): Promise<PreMatch | undefined> {
   const at = now();
   const rows = await all<{ id: string; run_id: string; status: string; context: string }>(app.db, `select id, run_id, status, context from asks where json_extract(context,'$.handler')='command-gate'
     and json_extract(context,'$.pre') is not null and json_extract(context,'$.chain')=?
@@ -297,6 +299,11 @@ export async function latestPre(app: App, chain: string, member: string, op: Com
     order by case when json_extract(context,'$.pre.followUp.runId')=? then 0 else 1 end, created_at desc limit 50`, chain, member, at, at, runId ?? null);
   for (const r of rows) {
     const c = safeJson(r.context) as GateContext, f = c.pre?.followUp;
+    if (guestRequest && !c.pre?.guestTurn) continue;
+    if (c.pre?.guestTurn) {
+      if (!runId) continue;
+      if (r.status === "pending" ? r.run_id !== runId : c.retryRunId !== runId && f?.runId !== runId) continue;
+    }
     const hit = preCommands(c).find(p => {
       if (p.follow) {
         if (!runId || !f?.approved || f.runId !== runId || !f.at || f.at > at || r.status !== "answered") return false;
@@ -451,7 +458,7 @@ export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) 
   if (!target) return fallback();
   try {
     const { fireWake } = await import("../../../loops/supervise/wakes.ts");
-    const w = await fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt, ...(c.pre?.followUp && { separate: true }) });
+    const w = await fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt, ...((c.pre?.followUp || c.pre?.guestTurn) && { separate: true }) });
     if (w.runId && ask.approved) await run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", w.runId, ask.id);
     if (w.skipped) await fallback();
   } catch (e) {

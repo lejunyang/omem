@@ -148,7 +148,10 @@ export async function inMemberGroup(app: App, userId: string, turn?: Pick<ToolCo
 }
 
 export async function currentGroupScope(ctx: ToolContext): Promise<ToolContext> {
-  if (isToolOwner(ctx.userId)) return ctx;
+  return isToolOwner(ctx.userId) ? ctx : requireCurrentGroup(ctx);
+}
+
+async function requireCurrentGroup(ctx: ToolContext): Promise<ToolContext> {
   const group = await memberGroup(ctx.app, ctx.userId, ctx.runId);
   if (!group || !ctx.larkChats?.includes(group) || ctx.role === "guest" || ctx.role === "gatekeeper")
     throw new HttpError(403, "成员只能在本次对话所在的飞书群操作");
@@ -182,9 +185,9 @@ export function registerRequestCommandApprovalTool() {
     name: "request_command_approval",
     available: inMemberGroup,
     description:
-      "受命令规则保护的写操作可以先请业务群里的人批准。成员只能在当前飞书群或其中的话题发起。宿主逐条核对规则，发出带说明和命令原文的审批卡片，只有 approvers 里的人点了才算。不要自己用 lark_card 做审批卡片。" +
+      "受命令规则保护的写操作可以先请业务群里的人批准。成员和代访客处理请求的主助手只能在当前飞书群或其中的话题发起。宿主逐条核对规则，发出带说明和命令原文的审批卡片，只有 approvers 里的人点了才算。不要自己用 lark_card 做审批卡片。" +
       "一件事要执行几条写命令（例如脚本先后改两次状态）时，用 commands 一次列全（最多 5 条，按执行顺序），一张卡片一次批准；之后由你直接执行或由脚本执行都行，每条只放行一次，没列上的命令不算。先用脚本的预演模式打印出它会执行的确切参数，照抄进来。" +
-      "批准或拒绝后宿主会唤醒你。批准人就是这些命令要用的身份时直接执行；批准人是别的成员、他在 omem 里有这类命令的登录时，命令用他的登录执行，不再找本人；他没有登录时，每条命令执行时还要本人再批一次（卡片上会写他已经批准）。" +
+      "代访客申请时，批准后单独唤醒助手执行。其他群申请在批准或拒绝后唤醒。批准人就是这些命令要用的身份时直接执行；批准人是别的成员、他在 omem 里有这类命令的登录时，命令用他的登录执行，不再找本人；他没有登录时，每条命令执行时还要本人再批一次（卡片上会写他已经批准）。" +
       "不需要审批的命令不上卡片（回执会说），都不需要就不发；规则不允许的会报错。",
     write: true,
     schema: z.object({
@@ -193,7 +196,7 @@ export function registerRequestCommandApprovalTool() {
         after_minutes: z.number().int().min(1).max(10080),
         summary: z.string().trim().min(1).max(400),
         commands: z.array(approvalCall).min(1).max(4),
-      }).optional().describe("同一任务到期后才执行的命令。填间隔分钟、复核条件和确切命令，与本次合计最多 5 条。可只批本次。确认本次生效后用 wake 的 approval_id 绑定一次定时唤醒。访客不可用"),
+      }).optional().describe("同一任务到期后才执行的命令。填间隔分钟、复核条件和确切命令，与本次合计最多 5 条。可只批本次。确认本次生效后用 wake 的 approval_id 绑定一次定时唤醒。专用访客档案不可用"),
       command: z.string().trim().min(1).max(200).optional().describe("只批一条时：程序名"),
       args: z.array(z.string().max(100_000)).max(10_000).optional().describe("只批一条时：参数"),
       cwd: z.string().trim().max(4000).optional().describe("只批一条时：执行目录，不写就不限"),
@@ -208,8 +211,8 @@ export function registerRequestCommandApprovalTool() {
     }),
     handler: async (ctx, a) => {
       if (ctx.larkDraft) throw new HttpError(400, "这次任务的飞书消息是草稿模式，不能发审批卡片");
-      if (!isToolOwner(ctx.userId)) {
-        ctx = await currentGroupScope(ctx);
+      if (!isToolOwner(ctx.userId) || (ctx.commandHomeUser === null && ctx.role !== "guest")) {
+        ctx = await requireCurrentGroup(ctx);
         if (!a.chat_id && !a.reply_to) a = { ...a, chat_id: ctx.larkChats![0] };
       }
       // Only this card may go to the guest's chat. Other tools keep the token's empty chat list.

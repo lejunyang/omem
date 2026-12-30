@@ -463,7 +463,10 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
   const who = await operationWho(ctx);
   if (a.followUp && who.guestSpec) throw new HttpError(403, "访客不能申请定时唤醒的审批");
   if (who.guestSpec) return requestGuestApproval(ctx, who, a);
-  if (!preEligible(ctx) || !ctx.runId) throw new HttpError(403, "只有 Agent 自己的运行能请求命令审批（访客、旁观的运行不行）");
+  const guestTurn = ctx.commandHomeUser === null && (ctx.role === "assistant" || (!!ctx.spec && !ctx.role)) && !ctx.view &&
+    ctx.larkChats?.length === 1 && ctx.larkChats[0] === a.chatId && a.calls.length > 0 &&
+    await seqEvery([...a.calls, ...(a.followUp?.commands ?? [])], async call => !!await guestCredential(ctx, call.command, call.args));
+  if (!ctx.runId || (!guestTurn && !preEligible(ctx))) throw new HttpError(403, "访客只能由主助手在当前群申请凭据插件登记的命令，旁观运行不能申请审批");
   const runId = ctx.runId;
   const chain = await chainOf(app, runId);
   const { needed, later, skipped, commands, followUp: plan } = await reviewCalls(app, who, a.calls, a.followUp);
@@ -479,7 +482,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
     if (!hit) throw new HttpError(400, `「${m}」不在审批人里：mentions 只能写 approvers 里的人`);
     return hit;
   });
-  const waiting = await seqFilter(await seqMap(needed, (n) => latestPre(app, chain, who.member, { ...n.op, cwd: n.cwd ?? "" }, n.policy.dynamic, runId)), async (w) => w && (await getAsk(app, w.id)).status === "pending");
+  const waiting = await seqFilter(await seqMap(needed, (n) => latestPre(app, chain, who.member, { ...n.op, cwd: n.cwd ?? "" }, n.policy.dynamic, runId, guestTurn)), async (w) => w && (await getAsk(app, w.id)).status === "pending");
   if (waiting.length && followUp) throw new HttpError(409, "本次命令已有待批卡片，未新增或更改后续审批。按原卡的决定处理");
   if (waiting.length === needed.length) return `这些命令已经有审批卡片在等 ${(await contextOf(app, waiting[0]!.id)).approverName} 批准，没有再发。批准后会唤醒你。${skippedNote}`;
   const hours = Math.min(a.expireHours ?? Infinity, ...[...needed, ...later].map((n) => n.rule.expireHours));
@@ -492,7 +495,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
     expiresAt: new Date(Date.now() + hours * 3600_000).toISOString(),
     judge: first.policy.plugin, judgeReason: first.policy.reason, member: who.member, kind: "command", ruleId: first.policy.rule.id, revision: first.policy.rule.revision,
     argsHash: commands[0].argsHash, runKey: "", ownerChoices: false,
-    pre: { approvers: people, title: truncate(a.title, 60), summary: truncate(a.summary, 1000), chatId: a.chatId, bot, commands, followUp },
+    pre: { ...(guestTurn && { guestTurn: true }), approvers: people, title: truncate(a.title, 60), summary: truncate((guestTurn ? "访客申请。" : "") + a.summary, 1000), chatId: a.chatId, bot, commands, followUp },
   };
   const ask = await createPreAsk(app, runId, people.find((p) => p.userId === who.member)?.userId ?? people[0].userId, context);
   const sent = await commandApprovals()!.sendPre(app, { askId: ask.id, context, runId, chatId: a.chatId, target: a.target, bot, mentions,
@@ -511,7 +514,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
   const where = commands.every((p) => p.cwd === null) ? "" : `；写了目录的要在那个目录执行`;
   return `已在群里发出审批卡片（${sent.messageId}），列了 ${commands.length} 条命令，等 ${names} 批准，${Math.round(hours * 10) / 10} 小时内有效。${(await seqMap(people, route)).join("；")}。` +
     (followUp ? `另列了 ${followUp.commands.length} 条后续命令。只执行本次命令，确认生效后用 wake(after=到期时刻, approval_id="${ask.id}", note=复核事项) 绑定一次唤醒。后续命令到期复核后再处理。拒绝则停止。${skippedNote}` :
-    `有人批准或拒绝后宿主会唤醒你：批准了就原样执行卡片上的命令（直接执行或由脚本执行都行，程序名和参数一字不差${where}），每条只放行一次；拒绝了就按理由处理。不要再自己发审批卡片。${skippedNote}`);
+    `${guestTurn ? "批准后宿主会单独唤醒助手" : "有人批准或拒绝后宿主会唤醒你"}：批准了就原样执行卡片上的命令（直接执行或由脚本执行都行，程序名和参数一字不差${where}），每条只放行一次；拒绝了就按理由处理。不要再自己发审批卡片。${skippedNote}`);
 }
 
 /** Someone on a pre-request's card answered: the decision is kept for the calls, and the run hears of it. */
@@ -527,7 +530,7 @@ async function preAnswered(app: App, ask: Ask, c: GateContext, by: string) {
     argsHash: x.argsHash, result: ask.approved ? `${by} 在群里批准` : `${by} 在群里拒绝${ask.answer ? `：${truncate(ask.answer, 200)}` : ""}`, rule: c.rule, askId: ask.id });
   const fresh = await getAsk(app, ask.id);
   await refreshCard(app, ask.id);
-  if (signalDecision(fresh) || c.pre!.guestSpec) return;
+  if (signalDecision(fresh) || c.pre!.guestSpec || (c.pre!.guestTurn && !ask.approved)) return;
   const list = calls.filter(x => !x.follow).map((x) => `\`${truncate(commandLine(x.command, x.shown), 300)}\`${x.cwd ? `（目录 ${x.cwd}）` : ""}`).join("、");
   const these = follow ? "本次命令" : calls.length > 1 ? `这 ${calls.length} 条命令` : "这条命令";
   const next = ask.approved && follow ? `${follow.approved ? "后续也已批准，不能提前执行" : "只批了本次，到期后再申请审批"}。本次生效 ${followTime(follow.afterMinutes)}后到期。核实生效时间后，在本轮用 wake(after=到期时刻, approval_id="${ask.id}", note=复核事项) 唤醒本任务。` : "";
@@ -670,7 +673,7 @@ export async function expireCommandAsks(app: App) {
     const c = safeJson((await one<{ context: string }>(app.db, "select context from asks where id = ?", r.id))?.context) as GateContext;
     await record(app, ask.runId, "omem", "command.expire", { command: c.command, args: c.shown ?? c.args, cwd: c.cwd, approver: c.approverName, result: "审批过期，没有放行", rule: c.rule, askId: r.id });
     await closeCard(app, ask, c).catch(() => {});
-    if (c.pre?.guestSpec) signalDecision(ask);
+    if (c.pre?.guestSpec || c.pre?.guestTurn) signalDecision(ask);
     else if (!c.browser) await tellRun(app, ask, c, `命令 ${c.pre ? preCommands(c).map((p) => `\`${truncate(commandLine(p.command, p.shown), 300)}\``).join("、") : `\`${truncate(commandLine(c.command, c.args), 300)}\``} 的审批过期了（${c.approverName === "本人" ? await nameForOthers(app, OWNER) : c.approverName} 没有批准）。没有执行；还需要的话再提一次。`);
   }
   return due.length;
