@@ -27,7 +27,7 @@ export const TWEAK = [
 ];
 
 /** 项目 A：小王提需求，小林做，两人都看得到这个空间的事项。实例主人是 owner。`follows`：示例系统声明往下跟哪几种单子。 */
-export async function setup(opts: { follows?: boolean } = {}) {
+export async function setup(opts: { follows?: boolean; enablePmo?: boolean } = {}) {
   const app = await testApp();
   app.config.timezone = "Asia/Shanghai";
   await installDemo(app, opts);
@@ -36,7 +36,7 @@ export async function setup(opts: { follows?: boolean } = {}) {
   for (const [id, name] of [["wang", "小王"], ["lin", "小林"]] as const) { await createUser(app, { id, name, email: `${id}@example.com` }); await addMember(app, "team", id, "teammate"); }
   await saveFlow(app, yaml("tweak", TWEAK), "owner");
   await saveFlow(app, yaml("plain", [{ id: "do", name: "做", by: "owner", done: "confirm" }]), "owner");
-  await saveTracking(app, "team", "owner", { tiers: TIERS });
+  await saveTracking(app, "team", "owner", { tiers: TIERS, ...(opts.enablePmo !== false ? { pmo: { mode: "assist" as const, tickets: true } } : {}) });
   return app;
 }
 export async function teardown(app: App) {
@@ -48,12 +48,16 @@ export async function teardown(app: App) {
 
 let seq = 0;
 /** `user` 在需求群里 @ 机器人说了一句，助手这一轮用 propose_request。`meta` 改写消息的来历（例如没 @ 的旁听）。 */
-export async function propose(app: App, user: string, args: Record<string, unknown> = {}, meta: Record<string, unknown> = {}, chat = "oc_req") {
+export async function requestTurn(app: App, user: string, meta: Record<string, unknown> = {}, chat = "oc_req") {
   const { thread } = await resolveThread(app, { channel: "lark", chatId: chat, isGroup: true, title: "需求群", spaceId: "team", userId: user });
   await updateThread(app, thread.id, { settings: { ...thread.settings, group: true } });
   const id = await addMessage(app, thread.id, "user", "列表页加个导出按钮，下周三前要", null, { externalId: `om_${++seq}`, ...meta });
   const r = await createRun(app, { kind: "ask", spaceId: "team", title: "一轮", userId: user, input: { conversationId: thread.id, messageIds: [id], userId: user } });
-  return callTool({ app, runId: r.id, spaceId: "team", spaces: ["team"], writable: ["team"], tools: null, actor: "agent", role: "assistant", userId: user }, "propose_request",
+  return { app, runId: r.id, spaceId: "team", spaces: ["team"], writable: ["team"], tools: null, actor: "agent" as const, role: "assistant" as const, userId: user };
+}
+
+export async function propose(app: App, user: string, args: Record<string, unknown> = {}, meta: Record<string, unknown> = {}, chat = "oc_req") {
+  return callTool(await requestTurn(app, user, meta, chat), "propose_request",
     { title: "列表页加导出按钮", detail: "列表页右上角加一个导出按钮，导出当前筛选的结果", done: "点了能下载到 CSV，列和页面一致", due: "2026-12-30", tier: "tweak", ...args });
 }
 

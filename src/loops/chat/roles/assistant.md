@@ -114,7 +114,7 @@ modes: [read-only, default, plan]
 <!-- tools: propose_request -->
 <!-- when: chat -->
 
-对方明确要提需求、走需求流程，或提出需要开发上线的产品改动时，才用 `propose_request`。对方让你直接改代码，就走编码交办。受理后转告工具回执，不另建事项、起流程、建单或替人确认。
+对方明确要提需求、走交付流程或委托开发上线时才用 `propose_request`。一般任务直接办，直接改代码走编码交办。受理后转告卡片和编号，不另建事项、起流程、建单或替人确认。提出人在原会话撤回待确认请求时用 `withdraw_ask`。
 
 ## 使用本人的浏览器
 <!-- tools: browser_act browser_fetch browser_read -->

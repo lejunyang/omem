@@ -2,17 +2,19 @@ import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
-import { HttpError, json, webLink } from "../../../core/util.ts";
+import { HttpError, json, sameJson, webLink } from "../../../core/util.ts";
 import { addItemEvent, getItem, type Item } from "../../../context/items/store.ts";
 import { createAsk, registerAskHandler, setAskResult } from "../../../kernel/asks/asks.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import type { ChatAddress } from "../../../kernel/channels/contract.ts";
 import { sendTo } from "../../../kernel/channels/registry.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { pluginObjectKind } from "../../../kernel/modules/plugins/catalog/objects.ts";
 import { linkedItems, objectRow } from "../plugins/object-read.ts";
 import { objectsOfKind } from "../plugins/objects.ts";
 import { requesterOf } from "./draft.ts";
+import { itemActionAllowed, requireItemAction } from "./policy.ts";
 import { ticketRows } from "./tickets.ts";
 
 /**
@@ -22,9 +24,9 @@ import { ticketRows } from "./tickets.ts";
 const TELL_ASK = "request-tell", FINISH_ASK = "request-finish", TOLD = "request-told";
 
 /** 他当初在群里说的那句话：机器人回到它下面。私聊、网页上说的没有。 */
-async function groupPlace(app: App, item: Item): Promise<ChatAddress | null> {
+async function groupPlace(app: App, item: Item, conversationId?: string): Promise<ChatAddress | null> {
   const id = item.sourceRefs.find((r) => r.startsWith("msg:"))?.slice(4);
-  const m = id ? await one<{ meta: string; channel: string; external_id: string | null; settings: string }>(app.db, "select m.meta,c.channel,c.external_id,c.settings from messages m join conversations c on c.id=m.conversation_id where m.id=?", id) : undefined;
+  const m = id ? await one<{ meta: string; channel: string; external_id: string | null; settings: string }>(app.db, "select m.meta,c.channel,c.external_id,c.settings from messages m join conversations c on c.id=m.conversation_id where m.id=? and c.id=?", id, conversationId ?? "") : undefined;
   const messageId = json<{ externalId?: string }>(m?.meta, {}).externalId;
   if (!m?.external_id || !messageId || !json<{ group?: boolean }>(m.settings, {}).group) return null;
   const [chatId, topicId] = m.external_id.split("#");
@@ -45,31 +47,47 @@ export async function noteShipped(app: App, objectId: string, status: string) {
     const requester = await requesterOf(app, itemId);
     if (!requester || await one(app.db, "select 1 from item_events where item_id=? and kind=? and text like '已上线%'", itemId, TOLD)) continue;
     const item = await getItem(app, itemId), result = `${def.label}《${r.title}》${def.statuses[r.status]}`;
+    if (!await itemActionAllowed(app, item) || !await can(app, requester, "space.read", item.spaceId)) continue;
     await addItemEvent(app, itemId, TOLD, `${out ? "已上线" : "没有上线"}：${result}，告诉${await nameForOthers(app, requester)}`, "host", [`object:${r.id}`]);
     await tellRequester(app, item, requester, `你提的「${item.title}」${out ? "上线了" : "这次没有上线"}：${result}。${r.link}`);
-    if (out) await offerFinish(app, item, result);
+    if (out && await itemActionAllowed(app, item, true)) await offerFinish(app, item, result);
   }
 }
 
 /** 群里的话先给实例主人看过再发；他是私聊或在网页上说的，就直接通知他本人。 */
 async function tellRequester(app: App, item: Item, requester: string, text: string) {
-  const to = await groupPlace(app, item);
+  const pmo = await requireItemAction(app, item);
+  const to = await groupPlace(app, item, pmo?.conversationId);
   if (!to) return void await notify(app, { userId: requester, title: item.title, body: text, link: `#/items/${encodeURIComponent(item.id)}` });
   await createAsk(app, {
     runId: null, conversationId: null, userId: (await hostAccount(app)).userId, allowText: false, options: [{ label: "发" }, { label: "不发" }],
     question: `回到${await nameForOthers(app, requester)}当初提需求的那句话下面，由机器人告诉他结果吗？\n\n${text}`,
     ui: { head: { title: "告诉提需求的人", subtitle: item.title } },
-    context: { handler: TELL_ASK, itemId: item.id, to, text },
+    context: { handler: TELL_ASK, pmo, itemId: item.id, to, text },
   });
+}
+async function checkReply(app: App, ctx: Record<string, unknown>) {
+  const item = await getItem(app, String(ctx.itemId));
+  const pmo = await requireItemAction(app, item, false, ctx);
+  if (!pmo || !sameJson(ctx.to, await groupPlace(app, item, pmo.conversationId)))
+    throw new HttpError(409, "原回执的目标已变化，请重新确认");
+  const requester = await requesterOf(app, item.id);
+  if (!requester || !await can(app, requester, "space.read", item.spaceId))
+    throw new HttpError(403, "提出人已无权查看这件需求，不能发送原回执");
 }
 registerAskHandler(TELL_ASK, async (app, ask, ctx) => {
   if (ask.choice !== 0) return;
+  await checkReply(app, ctx);
   const sent = await sendTo(app, ctx.to as ChatAddress, String(ctx.text), { plain: true, dedupeKey: ask.id }).catch((e: Error) => e);
   await setAskResult(app, ask.id, sent instanceof Error ? `没发出去：${sent.message}` : sent ? "告诉他了" : "没发出去：渠道没有连上");
-}, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有被问的人能回答"); });
+}, async (app, ask, ctx, by) => {
+  if (by !== ask.userId) throw new HttpError(403, "只有被问的人能回答");
+  await checkReply(app, ctx);
+});
 
 /** 替他建的单子还没到“上线了”的，问建单的那个人要不要推过去；用他自己的登录，点了才做。 */
 async function offerFinish(app: App, item: Item, result: string) {
+  const pmo = await requireItemAction(app, item, true);
   for (const t of await ticketRows(app, item.id)) {
     const o = t.object_id ? await objectRow(app, t.object_id) : undefined, def = o && pluginObjectKind(o.kind);
     const action = def?.actions?.find((a) => !a.ships && a.to && def.shipped?.includes(a.to) && (!a.statuses || a.statuses.includes(o!.status)));
@@ -78,13 +96,17 @@ async function offerFinish(app: App, item: Item, result: string) {
       runId: null, conversationId: null, userId: t.user_id, allowText: false, options: [{ label: action.label }, { label: "先不动" }],
       question: `${result}了，要把${def.label}《${o.title}》推到「${def.statuses[action.to!]}」吗？\n\n它现在是「${def.statuses[o.status]}」。点“${action.label}”就用你自己的登录改，只改这一张。${action.confirm ? `\n\n${action.confirm}` : ""}`,
       ui: { head: { title: `${def.label}该收尾了`, subtitle: `${(await findSpace(app, item.spaceId))?.name ?? item.spaceId} · ${item.title}` }, links: [{ text: `看${def.label}`, url: o.link }, { text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(item.id)}`) }] },
-      context: { handler: FINISH_ASK, itemId: item.id, object: o.id, action: action.id },
+      context: { handler: FINISH_ASK, pmo, itemId: item.id, object: o.id, action: action.id },
     });
   }
 }
 registerAskHandler(FINISH_ASK, async (app, ask, ctx) => {
   if (ask.choice !== 0) return;
+  await requireItemAction(app, await getItem(app, String(ctx.itemId)), true, ctx);
   const { pressAction } = await import("../object-actions.ts");
   const done = await pressAction(app, String(ctx.itemId), String(ctx.object), String(ctx.action), ask.userId).catch((e: Error) => ({ ok: false, message: e.message, object: null }));
   await setAskResult(app, ask.id, done.ok ? `改好了，现在是「${done.object?.statusLabel}」` : `没有改成：${done.message}`);
-}, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有用他登录建单的人能改这张单子"); });
+}, async (app, ask, ctx, by) => {
+  if (by !== ask.userId) throw new HttpError(403, "只有用他登录建单的人能改这张单子");
+  await requireItemAction(app, await getItem(app, String(ctx.itemId)), true, ctx);
+});

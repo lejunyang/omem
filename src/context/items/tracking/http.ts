@@ -20,6 +20,7 @@ import { foldedFrom, upgradeProblem } from "./plan/upgrade.ts";
 import { registerPushRoutes } from "./push/http.ts";
 import { pushSettings } from "./push/view.ts";
 import { reportChats, requireReportChat } from "./report-chats.ts";
+import { pmoState } from "./pmo.ts";
 import { trackingPatch } from "./schema.ts";
 import { saveTracking, trackingOf } from "./settings.ts";
 import { disputeInput, disputeSignal } from "./signals/dispute.ts";
@@ -37,7 +38,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
   const settings = async (id: string, viewer: string) => {
     const whole = await trackingOverview(app, id, null);
     return {
-      ...await trackingOf(app, id), sources: await teamSources(app, id), providers: await availableProviders(app, id, viewer),
+      ...await trackingOf(app, id), pmoState: await pmoState(app, id), sources: await teamSources(app, id), providers: await availableProviders(app, id, viewer),
       unmatched: await unmatchedPeople(app, id), assigned: await assignedPeople(app, id), members: await matchChoices(app, id),
       stages: whole.stages, changes: await trackingChanges(app, id), levels: await levelsView(app, id),
       joins: await recentJoins(app, id, viewer), signals: await standardOptions(app, id, whole), pushing: await pushSettings(app, id, viewer),

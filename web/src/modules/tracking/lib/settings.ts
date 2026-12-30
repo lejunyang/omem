@@ -12,7 +12,8 @@ type People = Record<string, Record<string, string>>;
 /** 流程里写的角色现在是谁：一个人，或按星期轮。 */
 export type Role = { id: string; label: string; who: string | Partial<Record<string, string>> };
 export const WEEK = [["mon", "周一"], ["tue", "周二"], ["wed", "周三"], ["thu", "周四"], ["fri", "周五"], ["sat", "周六"], ["sun", "周日"]].map(([id, label]) => ({ id, label }));
-type FlowBlock = { roles?: Role[] | null; autoFlow?: boolean | null };
+export type Pmo = { mode: "off" | "observe" | "assist"; tickets?: boolean; conversations?: string[]; revision?: string };
+type FlowBlock = { pmo?: Pmo | null; roles?: Role[] | null; autoFlow?: boolean | null };
 /** `asOwner`：能不能用主人的身份拉，只有他自己能改。 */
 type Join = { enabled: boolean; perDay: number; asOwner: boolean };
 type Block = FlowBlock & { columns?: BoardColumn[]; people?: People; report?: { chatId: string | null }; join?: Join; tiers?: Tier[] | null; tierList?: string | null; standards?: Standards; push?: Push };
@@ -28,6 +29,7 @@ export type Joined = {
   item: { id: string; title: string | null; canOpen: boolean; line: boolean } | null;
 };
 export type Settings = FlowBlock & {
+  pmoState?: { here: boolean; ready: boolean; enabled: boolean };
   columns: BoardColumn[]; people: People; report: { chatId: string | null }; join: Join; joins: Joined[]; sources: Source[]; providers: Provider[]; members: Named[];
   unmatched: { plugin: string; id: string; name: string; email: string | null; items: number }[];
   assigned: { plugin: string; id: string; name: string; user: Named }[];
@@ -120,6 +122,8 @@ export function changeText(c: Change, n: Names) {
     after.columns && columnsText(before.columns ?? [], after.columns, n),
     after.people && peopleText(before.people ?? {}, after.people, n),
     after.roles !== undefined && rolesText(before.roles ?? [], after.roles ?? [], n),
+    after.pmo !== undefined && (!after.pmo || after.pmo.mode === "off" ? "关闭需求受理" : after.pmo.mode === "observe"
+      ? "需求受理改为观察" : `在这台设备上协助受理需求（${after.pmo.conversations?.length ? `限 ${after.pmo.conversations.length} 个会话` : "本空间"}，${after.pmo.tickets ? "可确认后建单" : "仅本地办理"}）`),
     after.autoFlow !== undefined && (after.autoFlow ? "定级以后自己开始流程" : "定级以后不再自己开始流程"),
     after.report && (after.report.chatId ? `推送到${n.chat(after.report.chatId)}` : "不再指定推送到哪个群"),
     after.standards && standardsText(before.standards ?? { own: [], off: [] }, after.standards, n.signal),

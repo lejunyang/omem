@@ -3938,6 +3938,12 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "team-tracking-settings", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".loose").waitFor(); await p.waitForTimeout(300); } },
   // What waits to go into a group, and what the settings let it say.
   { name: "team-tracking-posts", path: "/tracking/project-a?tab=posts", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".posts .ask").first().waitFor(); await p.waitForTimeout(300); } },
+  { name: "team-tracking-requests", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async p => {
+    const settings = p.locator(".set-card").filter({ hasText: "助手怎样处理新需求" });
+    await settings.getByText("协助", { exact: true }).click();
+    await settings.scrollIntoViewIfNeeded();
+    await settings.evaluate(el => el.scrollIntoView({ block: "center" }));
+  } },
   { name: "team-tracking-push", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".signals").waitFor(); await p.locator(".signals").evaluate((e) => e.closest("section, .set-card, article")?.scrollIntoView({ block: "center" })); await p.waitForTimeout(300); } },
   // Its 级别 card being edited: a copy of the plugin's list, the last level open with two conditions.
   { name: "team-tracking-tiers", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => {

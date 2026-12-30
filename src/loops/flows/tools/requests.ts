@@ -5,6 +5,7 @@ import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
 import { getRun } from "../../../kernel/agent/runs/read.ts";
+import { canOfferRequest, requestPermit } from "../requests/policy.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /** 他这一轮说的最后一句：受理以后记在事项上，上线了回到它下面告诉他。 */
@@ -13,6 +14,7 @@ const saidIn = async (ctx: ToolContext) => { const id = ctx.runId && ((await get
 export function registerProposeRequestTool() {
   moduleDef("flows")({
     name: "propose_request",
+    available: (app, userId, turn) => canOfferRequest(app, userId, turn?.runId),
     description: "只在对方私聊或在群里 @ 你，明确要提需求、走需求流程，或提出需要开发上线的产品改动时受理。搭看板、改配置、写报告等直接用相应技能和工具办，直接交办编码用 delegate_code。宿主查重、定级，发一张受理卡给要点头的人，写明走什么流程、替他建哪几张外部单子和每个字段；点头以后才建事项、开始流程、用他自己的登录建单，全程不用你再建。说不清的先用 ask_user 问，标题、做什么、怎么算做完这几样都算在内最多问三个问题，能从话里定的不问。提问、讨论、查问题、只要记一笔的待办不用它；群里没有 @ 你的话不受理。",
     write: true,
     schema: z.object({
@@ -29,7 +31,8 @@ export function registerProposeRequestTool() {
       if (!moduleEnabled("tracking")) throw new HttpError(409, "团队跟踪模块关着，不能受理需求；要记一件事用 upsert_item");
       if (!ctx.runId || !await ownTurn(ctx)) throw new HttpError(403, "只受理正在和你说话的人这一轮亲口说的需求；群里没有 @ 你的话、规则和巡检看到的都不受理");
       const spaceId = await writeSpace(ctx, space, "items.edit");
-      return (await import("../requests/accept.ts")).proposeRequest(ctx.app, { ...a, spaceId, userId: ctx.userId, ref: await saidIn(ctx) });
+      const pmo = await requestPermit(ctx.app, ctx.runId, spaceId);
+      return (await import("../requests/accept.ts")).proposeRequest(ctx.app, { ...a, pmo, spaceId, userId: ctx.userId, ref: await saidIn(ctx) });
     },
   });
 }

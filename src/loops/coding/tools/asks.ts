@@ -2,6 +2,8 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { ASK_WAIT_MAX } from "../../../kernel/tools/display.ts";
+import { withdrawalFor } from "../../../kernel/asks/handlers.ts";
+import { ownTurn } from "../../../kernel/tools/turn.ts";
 import { space } from "../../../kernel/tools/scope.ts";
 
 export function registerAskControlTools() {
@@ -27,7 +29,7 @@ export function registerAskControlTools() {
   def({
     name: "withdraw_ask",
     description:
-      "撤回这次运行或这个会话里还没回答的问题。也可撤回这个会话发起或正在汇报的编码交办里的编码提问、转交给本人的提问和 Git 同步卡片。撤回后网页不再列出，飞书卡片不能再点，不会执行卡片选项。其他宿主决定卡片和待批准的操作不能撤回。",
+      "撤回这次运行或这个会话里还没回答的问题。也可撤回这个会话发起或正在汇报的编码交办里的编码提问、转交给本人的提问和 Git 同步卡片。撤回后网页不再列出，飞书卡片不能再点，不会执行卡片选项。提出需求的人可在原会话撤回仍待确认的受理卡。其他宿主决定卡片和待批准的操作不能撤回。",
     write: true,
     schema: z.object({
       ask_id: z.string().describe("提问或 Git 同步卡片的 id"),
@@ -39,6 +41,8 @@ export function registerAskControlTools() {
       const me = ctx.userId;
       // Its own question, or one asked earlier in the conversation this run works in, of this person or on their behalf.
       const conversation = await conversationOfRun(ctx.app, ctx.runId);
+      const withdraw = withdrawalFor(ask.handler);
+      if (withdraw && conversation && ctx.runId && await ownTurn(ctx)) return withdraw(ctx.app, ask, me, conversation, a.reason);
       const mine = ask.runId === ctx.runId || (!!conversation && ask.conversationId === conversation);
       const codeCard = ask.handler === "code-sync" || ask.handler === "code-question";
       const { codeRoundForQuestion, originalCodeQuestion } = await import("../code-questions.ts");

@@ -28,7 +28,7 @@ import { chromium } from "playwright";
 import { App } from "../src/core/app.ts";
 import { createUser } from "../src/core/users.ts";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
-import { ensurePersonalSpace } from "../src/core/spaces.ts";
+import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
 import { answerAsk, createAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { askCard, viewCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
 import { rewriteButtons } from "../src/adapters/channels/lark/cards/pair-rewrite.ts";
@@ -79,6 +79,21 @@ async function samples(): Promise<Record<string, Card>> {
   app.config.webUrl = "https://omem.example.test";
   try {
     const cards: Record<string, Card> = {};
+    if (!only || only.includes("request-accept")) {
+      const { saveTracking } = await import("../src/context/items/tracking/settings.ts");
+      const { proposeRequest } = await import("../src/loops/flows/requests/accept.ts");
+      const { saveFlow } = await import("../src/loops/flows/definitions.ts");
+      await saveFlow(app, readFileSync(new URL("../flows/library/delivery.yaml", import.meta.url), "utf8"), "owner");
+      const spaceId = "demo-team";
+      await createSpace(app, { id: spaceId, kind: "project", name: "项目 A" });
+      const { createThread } = await import("../src/kernel/agent/session/threads.ts");
+      await createThread(app, { id: "demo-request", channel: "web", userId: "owner", spaceId });
+      const { pmo } = await saveTracking(app, spaceId, "owner", { pmo: { mode: "assist" } });
+      await proposeRequest(app, { spaceId, userId: "owner", ref: null, title: "订单列表加导出按钮", detail: "导出当前筛选结果",
+        done: "下载的表格与页面显示的列一致", tier: "tweak", pmo: { spaceId, revision: pmo!.revision!, conversationId: "demo-request" } });
+      const pending = (await listAsks(app, { status: "pending" })).find(a => a.handler === "request-accept")!;
+      cards["request-accept"] = await askCard(app, pending);
+    }
     const stage = await createAsk(app, {
       userId: "owner",
       runId: null,

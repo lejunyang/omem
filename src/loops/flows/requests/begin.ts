@@ -4,6 +4,7 @@ import { HttpError, webLink } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed } from "../../../context/items/store.ts";
 import { createAsk, registerAskHandler, setAskResult } from "../../../kernel/asks/asks.ts";
 import { readFlow } from "../definitions.ts";
+import { requireItemAction } from "./policy.ts";
 import { itemFlow } from "../store.ts";
 import { agree, agreed, aiPrint, flowWords, KEEP } from "../team/consent.ts";
 
@@ -15,6 +16,7 @@ const ASK = "request-flow";
 export type Nods = { users: string[]; print: string };
 export async function beginFlow(app: App, itemId: string, flowId: string, nods?: Nods): Promise<{ started: boolean; note: string }> {
   const item = await getItem(app, itemId), f = await readFlow(app, flowId), print = aiPrint(f);
+  const pmo = nods ? await requireItemAction(app, item) : undefined;
   if ((await itemFlow(app, itemId))?.endedAt === null) return { started: false, note: "已经在走一个流程" };
   if (nods?.users.includes(item.userId) && nods.print === print || await agreed(app, item, f)) {
     try {
@@ -32,17 +34,19 @@ export async function beginFlow(app: App, itemId: string, flowId: string, nods?:
     runId: null, conversationId: null, userId: item.userId, allowText: false, options: [{ label: "开始，以后这份流程都自动开始" }, { label: "只这一次" }, { label: "不用" }],
     question: `「${item.title}」归你做，按「${f.name}」开始走流程，可以吗？\n\n${item.detail}\n\n${await flowWords(app, f)}\n\n点“不用”，事项照样留着，随时能在事项页上开始。${KEEP}`,
     ui: { head: { title: "有一件事归你做", subtitle: item.title }, links: [{ text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(itemId)}`) }, { text: `看「${f.name}」怎么走`, url: webLink(app, `#/flows?flow=${encodeURIComponent(flowId)}`) }] },
-    context: { handler: ASK, itemId, flowId, print },
+    context: { handler: ASK, pmo, itemId, flowId, print },
   });
   return { started: false, note: `在等事项主人同意按「${f.name}」开始` };
 }
 registerAskHandler(ASK, async (app, ask, ctx) => {
   const itemId = String(ctx.itemId), flowId = String(ctx.flowId), f = await readFlow(app, flowId), print = String(ctx.print);
   if (ask.choice === 2) return;
+  await requireItemAction(app, await getItem(app, itemId), false, ctx);
   if (ask.choice === 0 && aiPrint(f) === print) await agree(app, ask.userId, f);
   await setAskResult(app, ask.id, (await beginFlow(app, itemId, flowId, { users: [ask.userId], print })).note);
 }, async (app, ask, ctx, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有事项主人能决定开始流程");
   const item = await getItem(app, String(ctx.itemId));
+  await requireItemAction(app, item, false, ctx);
   if (item.userId !== ask.userId || isClosed(item.status)) throw new HttpError(409, "这件事已经换人或结束了");
 });

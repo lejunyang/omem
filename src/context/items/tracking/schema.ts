@@ -40,10 +40,20 @@ export type Role = z.infer<typeof roleSchema>;
 const rolesSchema = z.array(roleSchema).max(20).superRefine((roles, ctx) => roles.forEach((r, i) => {
   if (roles.findIndex(x => x.id === r.id) !== i) ctx.addIssue({ code: "custom", path: [i, "id"], message: `有两个角色的编号都是「${r.id}」` });
 }));
+/** 管理者选择范围，业务开关随空间保存。执行资格另在当前设备登记。 */
+const pmo = z.strictObject({
+  mode: z.enum(["off", "observe", "assist"]),
+  conversations: z.array(z.string().trim().min(1).max(180)).max(50).optional(),
+  tickets: z.boolean().optional(),
+  revision: z.string().max(80).optional(),
+});
+export type PmoSettings = z.infer<typeof pmo>;
+
 /** `tiers`：团队改过的级别清单，null 回到插件或内置的；`tierList`：几份插件清单里用哪一份（`plugin:id`）。 */
 export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSchema, report: reportSchema, join: joinSchema, tiers: tierListOf(tierSchema).nullable(), tierList: z.string().max(200).nullable(),
   // 没设过的记成空，撤回要写得回去。
   roles: rolesSchema.nullable(),
+  pmo: pmo.nullable(),
   /** 定级以后，还没有流程的事项自己按这一级的流程开始。 */
   autoFlow: z.boolean().nullable(),
   /** 什么情况给提醒（signals/）。 */
@@ -52,7 +62,7 @@ export const trackingPatch = z.object({ columns: columnsSchema, people: peopleSc
   push: pushPatch,
 }).partial().strict();
 export type TrackingPatch = z.infer<typeof trackingPatch>;
-export type Tracking = Required<Omit<TrackingPatch, "join" | "push" | "tiers" | "tierList" | "roles" | "autoFlow">> & { join: Required<z.infer<typeof joinSchema>>; push: Push; tiers?: Tier[] | null; tierList?: string | null; roles?: Role[] | null; autoFlow?: boolean | null };
+export type Tracking = Required<Omit<TrackingPatch, "join" | "push" | "tiers" | "tierList" | "roles" | "autoFlow" | "pmo">> & { pmo?: PmoSettings | null; join: Required<z.infer<typeof joinSchema>>; push: Push; tiers?: Tier[] | null; tierList?: string | null; roles?: Role[] | null; autoFlow?: boolean | null };
 /** 没设过的用默认值补齐；级别、角色、自动开始没设过就不写。 */
 export const fillTracking = ({ tiers, tierList, roles, autoFlow, push, ...t }: TrackingPatch): Tracking => ({
   columns: [], people: {}, report: { chatId: null }, standards: { own: [], off: [] }, ...t, join: { enabled: false, perDay: 10, asOwner: false, ...t.join }, push: fillPush(push),

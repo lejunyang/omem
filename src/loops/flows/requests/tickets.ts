@@ -1,3 +1,4 @@
+import { itemActionAllowed, requireItemAction } from "./policy.ts";
 import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
@@ -56,8 +57,9 @@ const working = async (app: App, r: Row) => !!r.run_id && ["queued", "running"].
 /** 排一次运行去建这几种单子；`flow` 是受理时一起开始的流程，先开始再建。 */
 export async function queueTickets(app: App, item: Item, kinds: string[], userId: string, start?: { flow: string; nods: Nods }) {
   return withinTx(app.db, async () => {
+    const pmo = await requireItemAction(app, item, !!kinds.length);
     const r = await createRun(app, { kind: "flows-request", spaceId: item.spaceId, userId, title: `${item.title} · ${start ? "受理以后" : `建${kinds.map(labelOf).join("、")}`}`,
-      input: { itemId: item.id, kinds, spaces: [item.spaceId], ...(start ? { start } : {}) } });
+      input: { itemId: item.id, kinds, pmo, spaces: [item.spaceId], ...(start ? { start } : {}) } });
     for (const kind of kinds) await run(app.db, "update item_tickets set run_id=? where item_id=? and kind=?", r.id, item.id, kind);
     return r;
   });
@@ -76,6 +78,15 @@ export async function sweepTickets(app: App) {
       continue;
     }
     const def = creatable(r.kind);
+    if (!await itemActionAllowed(app, item, true)) {
+      // An external request may have left this device. Only reconcile its known operation id.
+      if (r.state === "calling" && def && r.run_id && !await working(app, r) && await can(app, r.user_id, "space.read", item.spaceId)) {
+        const made = await findMade(app, def, { userId: r.user_id, spaceId: item.spaceId, runId: r.run_id },
+          ticketKey(item.id, r.kind)).catch(() => null);
+        if (made) await adopt(app, item, def, r, made, r.run_id, item.title);
+      }
+      continue;
+    }
     if (r.state === "asking" || !def || await working(app, r) || await waitsForStage(app, item.id, r.kind) || (await draftTicket(app, def, await factsOf(app, item), item, agreedOf(r))).waits.length) continue;
     await queueTickets(app, item, [r.kind], r.user_id);
   }
@@ -85,6 +96,9 @@ export async function sweepTickets(app: App) {
 
 export async function runRequestWork(ctx: RunContext) {
   const { app } = ctx, { itemId, kinds, start } = ctx.run.input as { itemId: string; kinds: string[]; start?: { flow: string; nods: Nods } };
+  const item = await getItem(app, itemId);
+  if (!await itemActionAllowed(app, item, !!kinds.length, ctx.run.input))
+    return { quiet: true, summary: "空间受理已暂停或授权已变化，保留事项，未开始流程或建单。" };
   if (start && !await itemFlow(app, itemId)) await beginFlow(app, itemId, start.flow, start.nods);
   for (const kind of kinds) await makeTicket(app, ctx.run.id, itemId, kind);
   const lines = await seqFlatMap(kinds, async (kind) => { const r = await ticketRow(app, itemId, kind); return r ? [await ticketState(app, r)] : []; });
@@ -108,7 +122,7 @@ async function makeTicket(app: App, runId: string, itemId: string, kind: string)
   const own = await attached(app, itemId, kind);
   if (own) return void await patch(app, r, "made", { object_id: own });
   if (!def) return; // 插件停用着：留着，启用以后接着建。
-  if (await waitsForStage(app, itemId, kind)) return;
+  if (!await itemActionAllowed(app, item, true) || await waitsForStage(app, itemId, kind)) return;
   const agreed = agreedOf(r), draft = await draftTicket(app, def, await factsOf(app, item), item, agreed);
   if (draft.waits.length) return;
   const who = { userId: r.user_id, spaceId: item.spaceId, runId }, key = ticketKey(itemId, kind), broken = r.state === "calling";
@@ -126,11 +140,13 @@ async function makeTicket(app: App, runId: string, itemId: string, kind: string)
   catch (e) { return ask(`查不了有没有建过：${(e as Error).message}`); }
   if (!found && broken && found === undefined) return ask(lost);
   if (!found) {
+    if (!await itemActionAllowed(app, item, true)) return;
     // 只有把它从“同意了”改成“正在建”的那一次能调工具。
     if ((await run(app.db, "update item_tickets set state='calling',updated_at=? where item_id=? and kind=? and run_id=? and state=?", now(), itemId, kind, runId, r.state)).changes !== 1) return;
     await say(`用${await userName(app, r.user_id)}自己的登录建${def.label}《${String(draft.values.title ?? item.title)}》`);
     const record = (ok: boolean, detail: Record<string, unknown>) => audit(app, r.user_id, "object.create", `${kind}`, { item: itemId, run: runId, ask: r.ask_id, tool: def.create.tool, key, ok, ...detail });
     try {
+      if (!await itemActionAllowed(app, item, true) || !await can(app, r.user_id, "space.read", item.spaceId)) return;
       found = (await callCreate(app, def, who, key, draft.values)).made;
       await record(true, { link: found?.link ?? null });
       if (!found) found = await findMade(app, def, who, key).catch(() => null);
@@ -165,6 +181,7 @@ async function adopt(app: App, item: Item, def: Creatable, r: Row, made: Made, r
 
 /** 没同意过的、字段变了的、没建成的：问要用谁的登录建的那个人，字段都能在卡上改。同一张单子只留一张卡。 */
 export async function askTicket(app: App, item: Item, def: Creatable, userId: string, draft: Draft, why: string, gap?: LoginGap): Promise<Ask> {
+  const pmo = await requireItemAction(app, item, true);
   const facts = await factsOf(app, item), old = await ticketRow(app, item.id, def.kind);
   const { kind, values, own } = draft;
   const ask = await createAsk(app, {
@@ -172,7 +189,7 @@ export async function askTicket(app: App, item: Item, def: Creatable, userId: st
     question: `要为「${item.title}」建一张${def.label}吗？\n\n${why.replace(/[。.]$/, "")}。\n\n${(await ticketLines(app, def, draft, facts)).join("\n")}\n\n点“${YES}”就用你自己的登录建，只建这一张。`,
     ui: { head: { title: `建${def.label}`, subtitle: item.title }, links: [...(gap?.link ? [gap.link] : []), { text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(item.id)}`) }], submitLabel: "确定",
       fields: [...ticketFields(def, draft, "f_", true), { id: "decide", type: "choice", label: "建不建", required: true, options: [YES, NO], default: YES }] },
-    context: { handler: ASK, itemId: item.id, kind, values, own },
+    context: { handler: ASK, pmo, itemId: item.id, kind, values, own },
   });
   if (old?.state === "asking" && old.ask_id) await cancelAsk(app, old.ask_id, "换了一张新的卡");
   if (!old) await agreeTickets(app, item.id, [{ kind, values, own }], userId, ask.id);
@@ -194,11 +211,14 @@ registerAskHandler(ASK, async (app, ask, ctx) => {
   await (await import("../engine.ts")).advance(app, item.id, "答了建单的卡");
 }, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有要用他登录建单的人能回答"); }, undefined, async (app, ask, ctx) => {
   const { item, yes, ticket } = await filledOf(app, ask, ctx);
+  await requireItemAction(app, item, true, ctx);
+  if (yes && !await can(app, ask.userId, "space.read", item.spaceId)) throw new HttpError(403, "你已不能访问这个空间");
   if (yes) await agreeTickets(app, item.id, [ticket], ask.userId, ask.id);
   else await patch(app, { item_id: item.id, kind: ticket.kind }, "declined");
   return undefined;
 }, async (app, ask, ctx, _by, answer) => {
   const { item, def, yes } = await filledOf(app, answer, ctx);
+  await requireItemAction(app, item, true, ctx);
   if (isClosed(item.status)) throw new HttpError(409, "这件事已经结束了");
   if ((await ticketRow(app, item.id, def.kind))?.ask_id !== ask.id) throw new HttpError(409, "这张卡已经换了新的");
   const gap = yes ? await loginGap(app, def, ask.userId) : null;
@@ -212,6 +232,7 @@ registerAskHandler(ASK, async (app, ask, ctx) => {
 export async function ticketTurn(app: App, item: Item, kind: string): Promise<{ note: string; waitingOn: string | null; askId: string | null }> {
   const def = creatable(kind), label = labelOf(kind), r = await ticketRow(app, item.id, kind);
   if (!def) return { note: `建不了${label}：插件停用了，或者它不支持建单`, waitingOn: null, askId: null };
+  if (!await itemActionAllowed(app, item, true)) return { note: "受理授权已变化，暂不建单。已有单据仍可手工关联。", waitingOn: null, askId: null };
   const facts = await factsOf(app, item);
   const asking = async (userId: string, askId: string | null) => ({ note: `建${label}之前要先答一张卡`, waitingOn: userId === item.userId ? "owner" : await nameForOthers(app, userId), askId });
   if (!r || r.state !== "made" && !here(app, r)) {
