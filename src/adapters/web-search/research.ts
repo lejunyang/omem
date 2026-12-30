@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx, dbLater, dbEvent } from "../../core/db.ts";
-import { HttpError, newId, now } from "../../core/util.ts";
+import { HttpError, newId, now, sha256 } from "../../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../../core/users.ts";
 import { can, canAccessRun } from "../../kernel/identity/permissions.ts";
 import { getRun, createRun, addRunEvent, runUser } from "../../kernel/agent/run/runs.ts";
@@ -10,7 +10,8 @@ import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
 import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { type WakeTarget } from "../../loops/supervise/wakes.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
-import { writeWorkFile } from "../../context/sources/work.ts";
+import { findSourceByUri } from "../../context/sources/store.ts";
+import { workUri, writeWorkFile } from "../../context/sources/work.ts";
 import { providers } from "./providers/index.ts";
 import { checkBlockTerms, providerKey, reserveUsage, recordWebError, researchMonth, selectProviders } from "./service.ts";
 import { isPlainHttpUrl, WebError } from "./http.ts";
@@ -227,13 +228,18 @@ export async function pollWebResearch(app: App, options: { wake?: Wake; stopped?
       continue;
     }
     const report = result.status === "completed" ? reportText(task, result) : null;
-    // Work files own their transaction; a crash before settlement rewrites this same source URI.
-    const denied = report && !await canFileReport(app, task.user_id, task.space_id);
-    const file = report && !denied ? await writeWorkFile(app, { spaceId: task.space_id, path: `research/${task.id}.md`, title: task.question, text: report.text, runId: task.run_id, process: true }) : null;
     await withinTx(app.db, async () => {
+      // A retry after an older version saved the report may reuse its own identical file, never replace a later edit.
+      const path = `research/${task.id}.md`;
+      const denied = report && !await canFileReport(app, task.user_id, task.space_id);
+      const existing = report && !denied ? await findSourceByUri(app, task.space_id, workUri(path)) : null;
+      const conflict = existing && (existing.deletedAt || existing.kind !== "work" || existing.meta.runId !== task.run_id
+        || existing.hash !== sha256(report!.text.replace(/\r\n?/g, "\n").trimEnd()));
+      const file = report && !denied && !conflict ? existing ?? await writeWorkFile(app, { spaceId: task.space_id, path, title: task.question,
+        text: report.text, runId: task.run_id, process: true }) : null;
       const status = timedOut ? "timeout" : file ? "completed" : "failed";
-      const error = file ? null : denied ? "调研报告所在空间的编辑权限已失效，未保存报告" : result.error ?? "提供方没有返回报告正文";
-      if (error && !denied) await recordWebError(app, task.provider, error);
+      const error = file ? null : denied ? "调研报告所在空间的编辑权限已失效，未保存报告" : conflict ? "调研报告路径已变化，未覆盖原文件" : result.error ?? "提供方没有返回报告正文";
+      if (error && !denied && !conflict) await recordWebError(app, task.provider, error);
       await run(app.db, "update web_research_tasks set status=?,report_id=?,error=?,updated_at=? where id=?", status, file?.id ?? null, error, now(), task.id);
       if (task.run_id) await addRunEvent(app, task.run_id, "web", { operation: "research-complete", taskId: task.id, provider: task.provider, query: task.question, count: report?.count ?? 0, elapsedMs: Date.now() - Date.parse(task.created_at), pollElapsedMs: Date.now() - start, estimatedUsd: 0, status, reportId: file?.id ?? null });
     });

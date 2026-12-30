@@ -536,13 +536,13 @@ describe("数据口径条目", () => {
     expect(definitionKey("db.Refund_Orders")).toBe("refund_orders");
     expect(definitionKey("「refund_orders」")).toBe("refund_orders");
     expect(definitionKey("v1.2")).toBe("v1.2");
-    await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 别名：退款单表\n- 最近确认：2026-11-20\n" });
+    const firstVersion = await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 别名：退款单表\n- 最近确认：2026-11-20\n" });
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/DB.REFUND_ORDERS.md", text: "# DB.REFUND_ORDERS\n" })).rejects.toThrow(/已经有口径条目.*refund_orders/);
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/报表/退款单.md", text: "# 退款单表\n" })).rejects.toThrow(/已经有口径条目/);
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "补一句", mode: "append" })).rejects.toThrow(/不追加/);
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/数源目录.md".replace("数源", "数据源"), text: "## 11 月 27 日核验补充", mode: "append" })).rejects.toThrow(/不追加/);
     // Rewriting the same entry is fine.
-    await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-12-01\n" });
+    await writeWorkFile(app, { base: firstVersion.revision, spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-12-01\n" });
     const [d] = await listDefinitions(app, ["shop"]);
     expect(d).toMatchObject({ system: "数仓", object: "refund_orders", kind: "表", lastConfirmed: "2026-12-01", uses: 0 });
     expect((await findDefinition(app, ["shop"], "Refund_Orders"))?.id).toBe(d.id);
@@ -709,7 +709,7 @@ describe("工作文件：成果和过程记录", () => {
     expect(await one(app.db, "select attention from sources where id = ?", kept.id)).toEqual({ attention: null });
     // The owner's own level is never overwritten.
     await run(app.db, "update sources set attention = 'focus', attention_by = 'owner' where id = ?", log.id);
-    await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-20 退款明细.md", text: "退款明细 第二版" });
+    await writeWorkFile(app, { base: log.revision, spaceId: "shop", path: "数据/查数/2026-11-20 退款明细.md", text: "退款明细 第二版" });
     expect(await one(app.db, "select attention, attention_by from sources where id = ?", log.id)).toEqual({ attention: "focus", attention_by: "owner" });
     // Expiry: a cited one is kept.
     const other = await writeWorkFile(app, { spaceId: "shop", path: "数据/采集/2026-11-01.md", text: "采集" });

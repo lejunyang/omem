@@ -9,7 +9,7 @@ import { shortcomings, shortcomingsText } from "../../../src/context/memory/gaps
 import { fireScheduledRule } from "../../../src/loops/rules/engine.ts";
 import { listFirings, saveRule } from "../../../src/loops/rules/store.ts";
 import { deleteSource, getSource, sourceText } from "../../../src/context/sources/store.ts";
-import { expireWorkFiles, expiryFrom, listWorkFiles, moveWorkFile } from "../../../src/context/sources/work.ts";
+import { writeWorkFile, expireWorkFiles, expiryFrom, listWorkFiles, moveWorkFile } from "../../../src/context/sources/work.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -36,7 +36,9 @@ describe("working files", () => {
     // Searchable like any original.
     expect((await callTool(ctx, "search", { query: "报警群清单" })).text).toContain(id);
     const content = await sourceText(app, id);
-    const rename = await callTool(ctx, "write_file", { path: "alerts/一年内的群", title: "报警群记录", content });
+    const opened = await callTool(ctx, "read_source", { source: id });
+    const base = /工作文件修订 (w\w+)/.exec(opened.text)![1];
+    const rename = await callTool(ctx, "write_file", { path: "alerts/一年内的群", base, title: "报警群记录", content });
     expect(rename.isError, rename.text).toBe(false);
     expect(await getSource(app, id)).toMatchObject({ title: "报警群记录", meta: { links: { item: item.id } } });
     expect(await sourceText(app, id)).toBe(content);
@@ -187,5 +189,51 @@ it("按字段或用途找工作文件，包括过程记录，受空间限制，�
   expect((await callTool(ctx, "list_sources", { query: "REFUND_ID" })).text).not.toContain(note);
   expect((await callTool(ctx, "read_source", { source: note })).text).toContain("run:" + r.id);
   expect((await callTool({ ...ctx, commandHomeUser: null }, "read_source", { source: note })).text).not.toContain("run:" + r.id);
+  app.db.close();
+});
+
+it("工作文件只接受读到的修订，并发新建、覆盖、改回原文和删后重建都不会误认", async () => {
+  const app = await testApp();
+  const ctx = await agentCtx(app);
+  const file = { spaceId: "personal", path: "报告/交接", text: "第一版" };
+  const attempts = await Promise.allSettled([writeWorkFile(app, file), writeWorkFile(app, file)]);
+  expect(attempts.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  expect(attempts.find(r => r.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+  const first = attempts.find(r => r.status === "fulfilled")!.value;
+  const opened = await callTool(ctx, "read_source", { source: first.id });
+  expect(opened.text).toContain(`工作文件修订 ${first.revision}`);
+  const missing = await callTool(ctx, "write_file", { path: file.path, content: "不能覆盖" });
+  expect(missing.isError).toBe(true);
+  expect(missing.text).toContain("read_source");
+  const update = (text: string) => writeWorkFile(app, { ...file, text, base: first.revision });
+  const results = await Promise.allSettled([update("第二版"), update("并发修改")]);
+  expect(results.find(r => r.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+  const current = results.find(r => r.status === "fulfilled")!.value;
+  const reset = await writeWorkFile(app, { ...file, base: current.revision });
+  expect(reset.revision).not.toBe(first.revision);
+  await expect(update("再次覆盖")).rejects.toMatchObject({ status: 409 });
+  await deleteSource(app, first.id);
+  const recreated = await writeWorkFile(app, file);
+  expect(recreated.id).toBe(first.id);
+  expect(recreated.revision).not.toBe(first.revision);
+  await expect(update("旧稿")).rejects.toMatchObject({ status: 409 });
+  expect(await sourceText(app, first.id)).toBe(file.text);
+  app.db.close();
+});
+
+it("相同正文只调整留存也更换修订，整份替换保留留存、挂靠和过程标记，追加不会互相覆盖", async () => {
+  const app = await testApp();
+  const file = { spaceId: "personal", path: "备查/汇总", text: "表头" };
+  const initial = await writeWorkFile(app, { ...file, process: true, links: { rule: "weekly" } });
+  const kept = await writeWorkFile(app, { ...file, base: initial.revision, expires: "never" });
+  expect(kept.revision).not.toBe(initial.revision);
+  const reset = await writeWorkFile(app, { ...file, text: "新表头", base: kept.revision });
+  expect(reset).toMatchObject({ expiresAt: null, process: true });
+  await Promise.all(["甲", "乙"].map(text => writeWorkFile(app, { ...file, text, mode: "append" })));
+  expect((await sourceText(app, initial.id)).split("\n\n").sort()).toEqual(["新表头", "甲", "乙"].sort());
+  expect(await getSource(app, initial.id)).toMatchObject({ meta: { writes: 5, keep: true, process: true, links: { rule: "weekly" } } });
+  await expect(writeWorkFile(app, { ...file, path: "别处", base: reset.revision })).rejects.toMatchObject({ status: 409 });
+  const fixed = await writeWorkFile(app, { ...file, path: "临时记录", process: true, expires: "5d" });
+  expect((await writeWorkFile(app, { ...file, path: "临时记录", mode: "append" })).expiresAt).toBe(fixed.expiresAt);
   app.db.close();
 });

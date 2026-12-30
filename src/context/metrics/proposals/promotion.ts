@@ -7,7 +7,7 @@ import { keptHere, sourceVisible } from "../../../kernel/identity/visibility.ts"
 import { checkLibraryLanding } from "../../../kernel/proposals/library-target.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { getSource, sourceText, type Source } from "../../sources/store.ts";
-import { workGuard, workUri, type WorkMeta } from "../../sources/work.ts";
+import { deletedWorkWrites, workGuard, workUri, type WorkMeta } from "../../sources/work.ts";
 import { isDefinitionPath, matchingDefinitions, parseDefinition } from "../definitions.ts";
 
 const text = z.string().trim().min(1);
@@ -20,7 +20,7 @@ export const metricPromotionSchema = z.object({ source: z.string().regex(/^src:[
   to: z.discriminatedUnion("level", [z.object({ level: z.literal("space"), spaceId: text }).strict(),
     z.object({ level: z.literal("library") }).strict()]),
   content: body.extend({ excerpt: range, draft: z.boolean().default(false) }).strict(), note: z.string().optional() }).strict();
-export const metricPromotionChange = z.object({ body, sourceId: text, sourceVersion: text, targetSpaceId: text, excerpt: range,
+export const metricPromotionChange = z.object({ body, sourceId: text, sourceVersion: text, targetSpaceId: text, excerpt: range, deletedWrites: z.number().int().nonnegative().optional(),
   target: guard.extend({ path: text, title: z.string(), text: z.string() }).nullable() }).strict();
 
 /** Freeze the source's body revision and location; its metadata stays private. */
@@ -117,6 +117,8 @@ export async function checkedPromotion(app: App, p: Proposal) {
   const uri = workUri(change.body.path);
   if (!isDefinitionPath(uri)) throw new HttpError(400, "团队版须写到数据/口径下");
   const target = await promotionTarget(app, change.targetSpaceId, source, change.body);
+  if (!target && await deletedWorkWrites(app, change.targetSpaceId, change.body.path) !== (change.deletedWrites ?? 0))
+    throw new HttpError(409, "目标口径在提议后被删除，请重新核实");
   if (target?.id !== change.target?.id || (target && stableJson(await workGuard(app, target.id)) !== stableJson({
     id: change.target!.id, hash: change.target!.hash, writes: change.target!.writes })))
     throw new HttpError(409, "目标同对象口径正文已变化，请重新提出晋升");

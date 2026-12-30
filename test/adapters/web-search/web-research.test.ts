@@ -9,6 +9,7 @@ import { webReady, webSettings } from "../../../src/adapters/web-search/service.
 import { startWebResearch, researchStatus, pollWebResearch } from "../../../src/adapters/web-search/research.ts";
 import { createRun, runUser, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { writeWorkFile } from "../../../src/context/sources/work.ts";
 import { sourceText } from "../../../src/context/sources/store.ts";
 import { createUser, addMember, removeMember } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -37,6 +38,18 @@ describe("persistent research tasks", () => {
     expect((await one<{ uri: string }>(app.db, "select uri from sources where id=?", done.reportId!))!.uri).toBe(`work/research/${task.id}.md`);
     expect(wake).toHaveBeenCalledTimes(1); expect(wake.mock.calls[0][1]).toMatchObject({ conversationId: task.threadId });
     await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(1);
+  });
+  it("报告路径在调研期间被占用，结算时保留已有正文", async () => {
+    const { app, origin } = await setup();
+    const f = vi.fn(async () => Response.json({ id: "remote-1" }));
+    setWebFetchForTests(f);
+    const task = await startWebResearch(app, input(origin.id));
+    const saved = await writeWorkFile(app, { spaceId: "personal", path: `research/${task.id}.md`, text: "人工核对过的内容" });
+    await due(app, task.id);
+    f.mockImplementation(async () => Response.json({ status: "completed", output: { text: "旧版报告" } }));
+    await pollWebResearch(app, { wake: vi.fn() });
+    expect(await researchStatus(app, task.id, "owner")).toMatchObject({ status: "failed", error: expect.stringContaining("未覆盖") });
+    expect(await sourceText(app, saved.id)).toBe("人工核对过的内容");
   });
   it("keeps usable citations and settles the rest of the batch when a report is malformed", async () => {
     const { app, origin } = await setup();

@@ -16,7 +16,7 @@ import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { findRule, saveRule, deleteRule } from "../rules/store.ts";
 import { contextRevision, getContext, restoreContextRevision } from "../intake/listen.ts";
 import { playbookPath } from "../intake/listen-cases.ts";
-import { workUri, writeWorkFile } from "../../context/sources/work.ts";
+import { workBase, workUri, writeWorkFile } from "../../context/sources/work.ts";
 import { deleteSource } from "../../context/sources/store.ts";
 import type { RunTrigger } from "../../kernel/runs/run-trigger.ts";
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
@@ -730,8 +730,9 @@ async function restore(app: App, { target, files }: Change) {
   }
   if (target.kind === "playbook") {
     const prior = json<Awaited<ReturnType<typeof playbook>>>(files.playbook.before.text, null);
+    const base = prior && await workBase(app, prior.space, prior.path);
     const current = await playbook(app, target.id);
-    if (prior) await writeWorkFile(app, { spaceId: prior.space, path: prior.path, title: prior.title, text: prior.text });
+    if (prior) await writeWorkFile(app, { base, spaceId: prior.space, path: prior.path, title: prior.title, text: prior.text });
     else if (current) await deleteSource(app, current.id);
     return;
   }

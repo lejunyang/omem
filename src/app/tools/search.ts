@@ -25,6 +25,7 @@ import { readReference } from "../../kernel/peers/live-citations.ts";
 import { liveEvidence } from "../../kernel/peers/live-output.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
 import { readerSources, readerAccess, readerAccessNow } from "../../kernel/identity/chat-readers.ts";
+import { workRevision } from "../../context/sources/work.ts";
 import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
 import { flagNote, sourceFlags } from "../../context/sources/guard.ts";
 import { terms } from "../../context/search/tokenize.ts";
@@ -340,6 +341,8 @@ export function registerSourceSearchTools() {
         }
       } else if (view?.asOf && s.updatedAt > view.asOf) replayNote = `\n注意：这份材料在提问之后更新过（${localStamp(s.updatedAt, ctx.app.config.timezone)}），这里只有最新版，内容可能包含提问之后的信息。`;
       const more = r.lineEnd < (s.lines ?? 0) ? `\n……还有 ${(s.lines ?? 0) - r.lineEnd} 行，继续用 from=${r.lineEnd + 1}` : "";
+      const revision = s.kind === "work" && !view && ctx.role !== "guest" && !ctx.shadow
+        ? `\n工作文件修订 ${workRevision(s)}。整份替换时传给 write_file 的 base，先读完需保留的内容。` : "";
       const writer = s.kind === "work" && !view && ctx.role !== "guest" && ctx.commandHomeUser !== null
         ? (s.meta as { runId?: string }).runId : undefined;
       const origin = writer && ctx.tools?.has("read_run") !== false &&
@@ -361,7 +364,7 @@ export function registerSourceSearchTools() {
       // A chat: which of these messages some path already handled, and what each became (core/handling.ts). Not for a guest.
       const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? await (await import("../../kernel/runs/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
       const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
-      return visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${origin}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`);
+      return visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${revision}${origin}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`);
     },
   });
 }

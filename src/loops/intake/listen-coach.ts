@@ -13,7 +13,7 @@ import { byHandRunInput } from "../../context/items/members/member-routine.ts";
 import { requireListen, requireObservable } from "./listen-member.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { createRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
-import { writeWorkFile } from "../../context/sources/work.ts";
+import { workBase, writeWorkFile } from "../../context/sources/work.ts";
 import { casesForMessage, casesText, demoLessonsDir, demoLessonsOf, playbookLocation, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
@@ -79,9 +79,9 @@ async function coachAccount(app: App, c: ListenContext, runId?: string) {
 export async function queueCoach(app: App, contextId: string) {
   if (!intakeEnabled()) return null;
   const c = await requireContext(app, contextId);
-  const { userId, spaceId } = await coachAccount(app, c);
+  const { userId, spaceId, fileSpace } = await coachAccount(app, c);
   if (await seqSome(await runsInLane(app, lane(c.id)), async r => r.kind === "listen-coach" && await runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
-  return createRun(app, { kind: "listen-coach", userId, spaceId, lane: lane(c.id), title: `整理关注「${c.name}」的经验`, input: { contextId: c.id, ...byHandRunInput(app, userId) } });
+  return createRun(app, { kind: "listen-coach", userId, spaceId, lane: lane(c.id), title: `整理关注「${c.name}」的经验`, input: { contextId: c.id, playbookBase: await workBase(app, fileSpace, playbookPath(c)), ...byHandRunInput(app, userId) } });
 }
 
 /** Heartbeat: 关注 with enough new cases and no lessons for a while get their coach run. */
@@ -187,7 +187,8 @@ export async function submitPlaybook(app: App, runId: string | null, input: { sc
   // 让它少回的几段先不写进去：原来有的照原来的留着。
   const text = render(c, scenes.flatMap((x) => held.has(x.name) ? held.get(x.name) ?? [] : [x.text]), input.notes);
   const path = playbookPath(c);
-  const r = await writeWorkFile(app, { spaceId: fileSpace, path, title: `关注「${c.name}」的经验`, text, runId });
+  const base = (await getRun(app, runId)).input.playbookBase;
+  const r = await writeWorkFile(app, { base: typeof base === "string" ? base : null, spaceId: fileSpace, path, title: `关注「${c.name}」的经验`, text, runId });
   for (const s of input.scenes) for (const id of s.cases ?? []) if (known.has(id)) await run(app.db, "update reply_samples set scene = ? where id = ?", s.name, id);
   for (const x of input.case_scenes ?? []) if (known.has(x.case)) await run(app.db, "update reply_samples set scene = ? where id = ?", x.scene, x.case);
   await saveContext(app, { id: c.id, kind: c.kind, playbookAt: now(), playbookFile: path });

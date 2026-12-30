@@ -5,7 +5,7 @@ import type { WatchBrief } from "../../kernel/agent/session/threads.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail, submitHostProposal } from "../../kernel/proposals/service.ts";
 import type { Proposal, ProposalKind } from "../../kernel/proposals/types.ts";
-import { writeWorkFile } from "../../context/sources/work.ts";
+import { workBase, writeWorkFile } from "../../context/sources/work.ts";
 import { playbookLocation, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { getContext, saveContext, type ListenContext } from "./listen.ts";
 
@@ -80,6 +80,7 @@ async function apply(app: App, p: Proposal, undo: boolean) {
       !await can(app, c.userId, "sources.edit", fileSpace)) throw new HttpError(403, "关注归属或授权已变化");
   const from = (x: { before: unknown; after: unknown }) => undo ? x.after : x.before, to = <T>(x: { before: T | null; after: T }) => undo ? x.before : x.after;
   if (brief && !sameJson(briefOf(c), from(brief))) throw new HttpError(409, "关注说明后来又改过，请到关注页直接改");
+  const base = await workBase(app, fileSpace, playbookPath(c));
   let text = await lessonsOf(app, c);
   const written = sections(text);
   if (scenes.some((s) => (written.get(s.name) ?? null) !== from(s))) throw new HttpError(409, "这几段经验后来又改过，请到关注页直接改");
@@ -88,7 +89,7 @@ async function apply(app: App, p: Proposal, undo: boolean) {
       const next = to(s), was = written.get(s.name);
       text = was ? text.replace(was, () => next ?? "") : `${text.trimEnd()}\n\n${next}`;
     }
-    await writeWorkFile(app, { spaceId: fileSpace, path: playbookPath(c), title: `关注「${c.name}」的经验`, text: text.replace(/\n{3,}/g, "\n\n") });
+    await writeWorkFile(app, { base, spaceId: fileSpace, path: playbookPath(c), title: `关注「${c.name}」的经验`, text: text.replace(/\n{3,}/g, "\n\n") });
   }
   if (brief) await saveBrief(app, c, to(brief));
 }
