@@ -11,6 +11,7 @@ import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { sourceRoute } from "../../../context/sources/intake/archive.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { ownTurn, turnLine } from "../../../kernel/tools/turn.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 
 export function registerWriteFileTool() {
@@ -71,13 +72,19 @@ export function registerWriteFileTool() {
             followed = `，跟着${m.why}放在空间 ${m.space}`;
           }
         }
-        return writeWorkFile(ctx.app, { spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, base,
+        return writeWorkFile(ctx.app, { readers: readersFor(ctx), spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, base,
           expires: a.expires, links: { item: a.item, rule }, runId: ctx.runId, process: a.process });
       });
       const eventItem = r.created ? a.item ?? (await ownTurn(ctx) && !closedClassOf("items", { kind: "line" }) ? (await turnLine(ctx, "items.operate"))?.id : undefined) : undefined;
       if (eventItem) await (await import("../../../context/items/store.ts")).addItemEvent(ctx.app, eventItem, "note", `工作文件 ${r.uri}`, ctx.actor, [`src:${r.id}`], ctx.runId ?? undefined);
       if (ctx.runId) await ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "source", id: r.id }, at: now() } });
-      return `${r.created ? "已新建" : r.status === "unchanged" ? "内容没变" : a.mode === "append" ? "已追加到" : "已更新"}工作文件 src:${r.id}（${r.uri}，${r.lines} 行${r.process ? "，过程记录：不进普通检索" : ""}${r.expiresAt ? `，${r.expiresAt.slice(0, 10)} 过期${r.process ? "（被引用就不过期）" : ""}` : "，永久"}${a.item ? `，挂在事项 ${a.item}` : ""}${rule ? `，挂在规则 ${rule}` : ""}${followed}）\n工作文件修订 ${r.revision}`;
+      let hint = "";
+      if (r.coverage) {
+        const { checks } = await import("../../../context/metrics/definition/quality.ts");
+        const gaps = r.coverage.gaps.map(i => checks[i]);
+        hint = gaps.length ? "\n口径写法建议（已保存）" + gaps.join("。") + "。只补有依据的部分。" : "\n已检查写法，业务含义需另行核实。";
+      }
+      return `${r.created ? "已新建" : r.status === "unchanged" ? "内容没变" : a.mode === "append" ? "已追加到" : "已更新"}工作文件 src:${r.id}（${r.uri}，${r.lines} 行${r.process ? "，过程记录：不进普通检索" : ""}${r.expiresAt ? `，${r.expiresAt.slice(0, 10)} 过期${r.process ? "（被引用就不过期）" : ""}` : "，永久"}${a.item ? `，挂在事项 ${a.item}` : ""}${rule ? `，挂在规则 ${rule}` : ""}${followed}）\n工作文件修订 ${r.revision}${hint}`;
     },
   });
 }

@@ -550,8 +550,10 @@ describe("数据口径条目", () => {
     expect(await findDefinition(app, ["shop"], "退款单表", "owner")).toBeNull();
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "补一句", mode: "append" })).rejects.toThrow(/不追加/);
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/数源目录.md".replace("数源", "数据源"), text: "## 11 月 27 日核验补充", mode: "append" })).rejects.toThrow(/不追加/);
-    // Rewriting the same entry is fine.
-    await writeWorkFile(app, { base: firstVersion.revision, spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# db.refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-12-01\n" });
+    // Dropping an alias cannot by itself re-confirm the facts. A substantive revision still replaces the same entry.
+    const next = { base: firstVersion.revision, spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# db.refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-12-01\n" };
+    await expect(writeWorkFile(app, next)).rejects.toThrow("保留原来的最近确认");
+    await writeWorkFile(app, { ...next, text: next.text + "\n## 怎么查\n按退款单号去重。" });
     const [d] = await listDefinitions(app, ["shop"], "owner");
     expect(d).toMatchObject({ system: "数仓", object: "db.refund_orders", kind: "表", lastConfirmed: "2026-12-01", uses: 0 });
     expect((await findDefinition(app, ["shop"], "DB.Refund_Orders", "owner"))?.id).toBe(d.id);

@@ -1,0 +1,121 @@
+import { beforeEach, afterEach, expect, it } from "vitest";
+import "../../../src/main.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
+import { readObjects } from "../../../src/kernel/modules/context-reads.ts";
+import { getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
+import { workBase, writeWorkFile } from "../../../src/context/sources/work.ts";
+import { insertEntry, markRevoked } from "../../../src/context/sources/shared/entries.ts";
+import { coverage } from "../../../src/context/metrics/definition/quality.ts";
+import { evidenceState, type CheckedDefinition } from "../../../src/context/metrics/definition/review.ts";
+import { testApp } from "../../helpers.ts";
+
+let app: Awaited<ReturnType<typeof testApp>>;
+const spaceId = "team";
+const path = "数据/口径/示例系统/订单.md";
+const original = "选申请日\n支付单号去重\n按到账日取数";
+const proof = async (text = original, space = spaceId, uri = "说明") =>
+  (await upsertSource(app, { spaceId: space, kind: "note", uri, title: "报表说明", text })).id;
+const header = ["# 订单", "- 种类：表", "- 完整表名：sales.orders", "- 最近确认：2026-12-01"];
+const body = (ref: string) => [...header, "## 问法", "- 今天到账几笔？", "## 字段和取值",
+  "| 字段 | 含义 | 用途 | 问法 | 筛选和去重 | 不适用 | 依据 |", "|---|---|---|---|---|---|---|",
+  `| paid_at | 到账日 | 核对入账 | 哪天到账？ | 支付单去重 | 申请量 | [说明](src:${ref}#L2-L3) |`].join("\n");
+const write = async (text: string, readers = ["owner"]) =>
+  writeWorkFile(app, { spaceId, path, text, readers, base: await workBase(app, spaceId, path) });
+const select = async (id: string, readers = ["owner"], revision?: string) =>
+  (await readObjects({ app, readers, spaces: [spaceId], via: { tool: "read_source" } },
+    [{ kind: "definitions", where: { ref: "src:" + id }, fields: ["usage", "meaning", "warning"], revision }]))[0];
+beforeEach(async () => {
+  app = await testApp();
+  for (const id of ["team", "other"]) await createSpace(app, { id, name: "空间 " + id });
+  await createUser(app, { id: "lin", name: "小林" });
+  await addMember(app, spaceId, "lin", "reader");
+});
+afterEach(() => app.db.close());
+
+it("旧格式允许保存。写入回执列缺项，缺少用途和行段时不把说明、示例或空表头算进去", async () => {
+  const text = [...header, "## 是什么", "用来核对到账。", "## 用途", "待确认", "## 依据", "~~~", "src:missing#L2", "~~~"].join("\n");
+  const ctx: ToolContext = { app, spaceId, spaces: [spaceId], userId: "owner", runId: null, actor: "agent", tools: null };
+  const result = await callTool(ctx, "write_file", { space: spaceId, path, content: text });
+  expect(result.isError, result.text).toBe(false);
+  expect(result.text).toMatch(/已新建工作文件.*\n工作文件修订 w\w+\n口径写法建议/);
+  expect(result.text).toContain("适用场景");
+  expect(coverage(path, text)).toMatchObject({ gaps: ["usage", "question", "anchor"], rows: 0, mapped: 0 });
+  expect(await workBase(app, spaceId, path)).toBeTruthy();
+  const raw = body(await proof());
+  expect(coverage(path, raw)).toMatchObject({ fields: 1, uses: 1, questions: 2, mapped: 1, anchored: 1, gaps: [] });
+  expect(coverage(path, raw.replace("哪天到账？", "待确认")).gaps).toContain("row");
+  const saved = await write(raw);
+  expect((await getSource(app, saved.id)).meta.definition).toMatchObject({ template: 1, discoveryOnly: false, proofs: [{ ref: expect.any(String), hash: expect.any(String) }] });
+});
+
+it("只补问法或别名不刷新最近确认，也不因补写而把变过的原文当新依据", async () => {
+  const text = body(await proof()), first = await write(text);
+  const later = text.replace("12-01", "12-09");
+  for (const question of [later.replace("几笔", "多少笔"), later.replace("哪天到账", "何时入账"), later.replace("## 问法", "- 别名：支付记录\n## 问法")]) {
+    await expect(write(question)).rejects.toThrow("保留原来的最近确认");
+    expect(await sourceText(app, first.id)).toBe(text);
+  }
+  await proof(original.replace("到账日", "申请日"));
+  const changed = await write(text.replace("几笔", "多少笔"));
+  const s = await getSource(app, first.id);
+  expect(s.meta.definition as CheckedDefinition).toMatchObject({ base: first.revision, fields: ["question"], discoveryOnly: true });
+  expect(changed.revision).not.toEqual(first.revision);
+  expect((await select(first.id)).records[0]).toMatchObject({ partial: true, values: [] });
+  const fixed = await write(later.replaceAll("到账日", "申请日").replace("核对入账", "统计申请"));
+  expect((await select(fixed.id)).records[0].values).toContainEqual(expect.objectContaining({ field: "usage", value: "统计申请" }));
+});
+
+it("新引用越界、倒序、已删、跨空间、自指或者联合读者无权均拒绝，报错保持一致且不透露原件", async () => {
+  const id = await proof(), other = await proof(original, "other");
+  await setVisibility(app, id, "restricted", []);
+  for (const text of [body(id), body(other), body("gone"), body(id).replace("#L2-L3", "#L9"), body(id).replace("#L2-L3", "#L3-L1")]) {
+    await expect(write(text, ["owner", "lin"])).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/^第 10 行的口径依据无法核实/) });
+  }
+  expect(await workBase(app, spaceId, path)).toBeNull();
+  await setVisibility(app, id, "space");
+  await expect(write(body(id).replace("#L2-L3", "#L9"))).rejects.toThrow("第 10 行");
+  const first = await write(body(id), ["owner", "lin"]);
+  await expect(write(body(first.id))).rejects.toThrow("依据");
+  expect(await workBase(app, spaceId, path)).toBe(first.revision);
+  await setVisibility(app, id, "restricted", []);
+  expect((await select(first.id, ["owner", "lin"])).records[0].values).toEqual([]);
+  expect((await select(first.id)).records[0].values.length).toBeGreaterThan(0);
+});
+
+it("共享入口按当前授权核对。原文无关追加不影响读取，引用段变化、撤回入口后不再提供原结论", async () => {
+  const other = await proof(original, "other");
+  const entry = await insertEntry(app, { sourceId: other, spaceId, createdBy: "owner", proposalId: null });
+  const text = body(entry.id);
+  const r = await write(text, ["owner", "lin"]);
+  const s = await getSource(app, r.id);
+  expect(await evidenceState(app, s, text, ["owner", "lin"])).toMatchObject({ total: 1, verified: 1 });
+  const revision = (await select(r.id)).records[0].revision;
+  await proof(original + "\n新增备注", "other");
+  expect((await select(r.id, ["owner"], revision)).status).toBe("found");
+  await proof(original.replace("到账", "结算"), "other");
+  expect((await select(r.id, ["owner"], revision)).status).toBe("changed");
+  await proof(original, "other");
+  expect((await select(r.id, ["lin"], revision)).status).toBe("found");
+  await markRevoked(app, entry.id, "owner", "不再使用");
+  expect((await select(r.id, ["lin"], revision)).status).toBe("changed");
+  expect(JSON.stringify(await select(r.id, ["lin"]))).not.toContain("核对入账");
+});
+
+it("同一张表的用途分别核查。未改动的引用行保留原修订，不能靠改另一行解除失效", async () => {
+  const a = await proof(), b = await proof(original, spaceId, "另一份");
+  const doc = body(a) + "\n| created_at | 申请日 | 核对申请 | 何时申请？ | 单号去重 | 到账量 | src:" + b + "#L1 |";
+  const r = await write(doc);
+  await proof("修改\n换了定义\n不再使用");
+  const changed = await write(doc.replace("核对申请", "复核申请"));
+  expect(changed.revision).not.toBe(r.revision);
+  const after = await select(r.id);
+  expect(after.partial).toBe(true);
+  expect(after.records[0].values.map(v => v.value)).toContain("复核申请");
+  expect(after.records[0].values.map(v => v.value)).not.toContain("核对入账");
+  const ctx: ToolContext = { app, spaceId, spaces: [spaceId], userId: "owner", runId: null, actor: "agent", tools: null };
+  const result = await callTool(ctx, "read_source", { source: "src:" + r.id });
+  expect(result.text).toContain("依据已变或无法核实");
+});

@@ -35,7 +35,7 @@ export type WorkLinks = { item?: string; rule?: string };
  * `process`: a process record (明细、清单、导出、逐日采集、排查中间稿), kept and citable, not searched.
  * `keep`: its writer asked to keep it (expires never), so the default expiry of process records does not apply.
  */
-export type WorkMeta = { expiresAt?: string | null; autoExpiry?: boolean; links?: WorkLinks; runId?: string | null; writes?: number; process?: boolean; keep?: boolean };
+export type WorkMeta = { definition?: import("../metrics/definition/review.ts").CheckedDefinition; expiresAt?: string | null; autoExpiry?: boolean; links?: WorkLinks; runId?: string | null; writes?: number; process?: boolean; keep?: boolean };
 
 const MAX = 400_000;
 const DAY = 86400_000;
@@ -108,6 +108,8 @@ type WorkInput = {
   expires?: string | number | null; links?: WorkLinks; runId?: string | null; process?: boolean;
   /** Omitted for new files or an atomic append. A replacement always names its base. */
   base?: string | null;
+  /** Authenticated readers of the writing turn. Not provided by the model. */
+  readers?: readonly string[];
 };
 
 const guardOf = (s: Pick<Source, "id" | "hash" | "meta">): WorkGuard =>
@@ -158,11 +160,15 @@ async function writeCurrent(app: App, input: WorkInput) {
   checkWorkBase(prev, input.mode, input.base);
   const alive = prev && !prev.deletedAt ? prev : undefined;
   const meta = (alive?.meta ?? {}) as WorkMeta;
-  const before = input.mode === "append" && alive ? await sourceText(app, alive.id) : "";
+  const before = (input.mode === "append" || isDefinitionPath(uri)) && alive ? await sourceText(app, alive.id) : "";
   const body = input.text.replace(/\r\n?/g, "\n").trimEnd();
   const text = input.mode === "append" && before ? `${before.trimEnd()}\n\n${body}` : body;
   if (text.length > MAX) throw new HttpError(400, `工作文件太长（${text.length} 字，上限 ${MAX}）：整理精简，或按时间拆成几个文件`);
   await checkDefinitionWrite(app, input.spaceId, uri.slice(5), text, input.mode);
+  const review = isDefinitionPath(uri) ? await (await import("../metrics/definition/review.ts")).prepareDefinition(app, {
+    path: uri, space: input.spaceId, self: alive?.id, base: input.base ?? null, readers: input.readers ?? [],
+    before, text, prior: meta.definition,
+  }) : undefined;
   // A data definition or the catalog is what others look up: never a process record.
   const looked = isDefinitionPath(uri) || isCatalogPath(uri);
   const process = !looked && (input.process ?? meta.process ?? processByDefault(uri, text.length));
@@ -176,7 +182,8 @@ async function writeCurrent(app: App, input: WorkInput) {
   const title = input.title?.trim() || alive?.title || uri.split("/").pop()!;
   // A tombstone may keep the same source id. Do not reuse a revision or restore any of its other metadata.
   const writes = (prev ? guardOf(prev).writes : 0) + 1;
-  const next = { ...meta, expiresAt, autoExpiry, links, runId: input.runId ?? meta.runId ?? null, writes, process, keep };
+  const next = { ...meta, expiresAt, autoExpiry, links, runId: input.runId ?? meta.runId ?? null, writes, process, keep,
+    ...(review && { definition: alive && before === text && meta.definition ? meta.definition : review.receipt }) };
   const r = await upsertSource(app, {
     spaceId: input.spaceId,
     kind: "work",
@@ -192,7 +199,7 @@ async function writeCurrent(app: App, input: WorkInput) {
   }
   await fileAsProcess(app, r.id, process);
   const revision = workRevision(await getSource(app, r.id));
-  return { ...r, revision, uri, created: !alive, expiresAt, lines: text.split("\n").length, process };
+  return { ...r, revision, uri, created: !alive, expiresAt, lines: text.split("\n").length, process, ...(review && { coverage: review.coverage }) };
 }
 
 /** Content revision used by a proposal and its undo. */
