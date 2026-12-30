@@ -181,7 +181,7 @@ omem eval show <评测id> --compare A,B                    # 逐题对照两个�
 omem eval case <题id>                                   # 查看参考答案、评分要点和冻结的材料
 omem eval edit <题id> | rm <题id>                        # 改参考答案和评分要点，或删掉一道题
 omem eval collect                                       # 现在就按每晚的规则收一次题
-omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
+omem eval retrieval [--experience] [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
 omem eval world freeze --space <空间id> [--from <备份目录>] # 把空间和相关空间这一刻的整份知识冻结下来，只读来源；--node、--chat、--source 只切一块
 omem eval world list | show <id> | rm <id>              # 看有哪些、一份里有什么、删掉
 omem eval world restore <id> <新目录> [--without pages]  # 独立恢复，渠道和定时都关着。--without 可选 pages、conversations、memories

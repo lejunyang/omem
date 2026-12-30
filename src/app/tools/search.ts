@@ -126,7 +126,10 @@ export function registerSourceSearchTools() {
       let searchedSpaces = underSpace ? [underSpace] : (onBranch?.spaces ?? await spacesFor(ctx, a.space));
       const scope = !a.space && ctx.role?.startsWith("wiki-") && ctx.spaces ? ctx.spaces : searchedSpaces;
       const remote = a.branch || a.under ? "" : await searchReferences(ctx, a.query, scope, a);
+      let partial = false;
+      const observe = (trace: { partial: boolean }) => { if (trace.partial) partial = true; };
       const hits = await viewSearch(ctx, a.query, {
+        observe,
         sourceSpaces: await querySourceSpaces(ctx),
         spaces: searchedSpaces,
         types: sourceKinds[a.scope ?? "all"],
@@ -144,7 +147,7 @@ export function registerSourceSearchTools() {
         unlisted = !extra.complete;
         if (extra.ids.length) {
           if (searchedSpaces) searchedSpaces = [...new Set([...searchedSpaces, ...extra.spaces])];
-          const more = await seqFlatMap(await search(ctx.app, a.query, { spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }), async (h) => {
+          const more = await seqFlatMap(await search(ctx.app, a.query, { observe, spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }), async (h) => {
               const access = h.sourceId ? await readerAccess(ctx.app, reader, h.sourceId) : null;
               if (!access) return [];
               if (access.kind === "doc" && access.allowed === "check") return [{ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）" }];
@@ -164,7 +167,8 @@ export function registerSourceSearchTools() {
           if (more.length) hits.splice(0, hits.length, ...[...hits, ...more].sort((x, y) => y.score - x.score).slice(0, a.limit ?? 12));
         }
       }
-      const head = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
+      const scopeNote = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
+      const head = scopeNote + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录、原引用或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
       await recordSearch(ctx.app, a.query, searchedSpaces, hits);
       if (!hits.length && remote) return head + remote;
       if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;

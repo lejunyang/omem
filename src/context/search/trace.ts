@@ -6,9 +6,14 @@ import { addRunEvent } from "../../kernel/agent/run/runs.ts";
 
 export const searchRun = new AsyncLocalStorage<string>();
 type Stage = { ms: number; rows?: number; status: "ok" | "timeout" | "error" };
-type Trace = { id: string; query: string; queryHash: string; spaces: number | "all"; totalMs: number; stages: Record<string, Stage>; partial: boolean };
-const current = new AsyncLocalStorage<Trace>();
-const recent = new WeakMap<App, Trace[]>();
+export type Selection = {
+  inspected: number; merged: number; capped: number; beforeLimit: number; returned: number;
+  /** We stopped at the rerank window. Never infer absence beyond it. */
+  windowFull: boolean;
+};
+export type SearchTrace = { id: string; query: string; queryHash: string; spaces: number | "all"; totalMs: number; stages: Record<string, Stage>; partial: boolean; selection?: Selection };
+const current = new AsyncLocalStorage<SearchTrace>();
+const recent = new WeakMap<App, SearchTrace[]>();
 
 export async function searchStage<T>(name: string, fn: () => Promise<T>): Promise<T> {
   const start = performance.now();
@@ -40,7 +45,7 @@ export const SLOW_SEARCH_MS = 3000;
 type Window = { n: number; slow: number; partial: number; ms: number; maxMs: number; stages: Map<string, { n: number; ms: number }> };
 const freshWindow = (): Window => ({ n: 0, slow: 0, partial: 0, ms: 0, maxMs: 0, stages: new Map() });
 let window = freshWindow();
-function count(trace: Trace) {
+function count(trace: SearchTrace) {
   window.n++;
   window.ms += trace.totalMs;
   window.maxMs = Math.max(window.maxMs, trace.totalMs);
@@ -60,27 +65,40 @@ export function takeSearchWindow() {
   return { n: w.n, slow: w.slow, partial: w.partial, ms: w.ms, maxMs: w.maxMs, stages: [...w.stages].map(([name, v]) => ({ name, ...v })) };
 }
 
-export async function traceSearch<T>(app: App, query: string, spaces: string[] | undefined, fn: () => Promise<T>): Promise<T> {
-  const trace: Trace = { id: randomUUID(), query: query.slice(0, 160), queryHash: createHash("sha256").update(query).digest("hex").slice(0, 16), spaces: spaces?.length ?? "all", totalMs: 0, stages: {}, partial: false };
+/** Counts start after the visibility checks, without keeping additional references or text. */
+export function recordSelection(selection: Selection) {
+  const trace = current.getStore();
+  if (trace) trace.selection = selection;
+}
+
+export type TraceOptions = { observe?: (trace: SearchTrace) => void; isolated?: boolean };
+export async function traceSearch<T>(app: App, query: string, spaces: string[] | undefined, fn: () => Promise<T>, options: TraceOptions = {}): Promise<T> {
+  const trace: SearchTrace = { id: randomUUID(), query: query.slice(0, 160), queryHash: createHash("sha256").update(query).digest("hex").slice(0, 16), spaces: spaces?.length ?? "all", totalMs: 0, stages: {}, partial: false };
   const started = performance.now();
   try { return await current.run(trace, fn); }
   finally {
     trace.totalMs = Math.round(performance.now() - started);
-    const list = recent.get(app) ?? [];
-    list.push(trace);
-    if (list.length > 30) list.shift();
-    recent.set(app, list);
-    const runId = searchRun.getStore();
-    for (const [stage, result] of Object.entries(trace.stages)) if (result.status !== "ok") {
-      trace.partial = true;
-      await recordIncident(app, { area: "search", code: `stage-${result.status}`, severity: "error", runId,
-        spaceId: spaces?.length === 1 ? spaces[0] : undefined, message: `检索阶段 ${stage}：${result.status}`, fingerprint: stage,
-        detail: { stage, ms: result.ms, queryHash: trace.queryHash } });
-    }
-    if (runId) await addRunEvent(app, runId, "search", trace);
-    count(trace);
-    if (trace.totalMs > SLOW_SEARCH_MS || trace.partial) console.warn(`[omem] 检索 ${trace.queryHash} 用了 ${trace.totalMs} ms${trace.partial ? "（部分通道未完成）" : ""}：${JSON.stringify(trace.stages)}`);
+    if (Object.values(trace.stages).some(stage => stage.status !== "ok")) trace.partial = true;
+    options.observe?.(trace);
+    if (!options.isolated) await publish(app, trace, spaces);
   }
+}
+
+async function publish(app: App, trace: SearchTrace, spaces: string[] | undefined) {
+  const list = recent.get(app) ?? [];
+  list.push(trace);
+  if (list.length > 30) list.shift();
+  recent.set(app, list);
+  const runId = searchRun.getStore();
+  for (const [stage, result] of Object.entries(trace.stages)) if (result.status !== "ok") {
+    trace.partial = true;
+    await recordIncident(app, { area: "search", code: `stage-${result.status}`, severity: "error", runId,
+      spaceId: spaces?.length === 1 ? spaces[0] : undefined, message: `检索阶段 ${stage}：${result.status}`, fingerprint: stage,
+      detail: { stage, ms: result.ms, queryHash: trace.queryHash } });
+  }
+  if (runId) await addRunEvent(app, runId, "search", trace);
+  count(trace);
+  if (trace.totalMs > SLOW_SEARCH_MS || trace.partial) console.warn(`[omem] 检索 ${trace.queryHash} 用了 ${trace.totalMs} ms${trace.partial ? "（部分通道未完成）" : ""}：${JSON.stringify(trace.stages)}`);
 }
 
 export function searchLatency(app: App) {

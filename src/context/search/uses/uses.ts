@@ -47,7 +47,11 @@ export async function embedUses(app: App, spaces: readonly string[] | undefined,
 
 export const anyUses = async (app: App) => !!await one(app.db, "select 1 from search_uses where embedding is not null limit 1");
 
-export type UseOptions = { limit: number; at: string; spaces?: readonly string[]; /** This conversation's own turns are left out: what they used is in it already. */ conversationId?: string | null; /** Only what came from this place, this near at least. */ from?: { origin: string; near: number } };
+/** The experience arm only compares a reader's own identified turns. No text or answers are read here. */
+export const hasExperience = async (app: App, reader: string, at: string) => !!await one(app.db,
+  "select 1 from search_uses where user_id = ? and at < ? and conversation_id is not null and conversation_id != '' and embedding is not null limit 1", reader, at);
+
+export type UseOptions = { reader?: string; limit: number; at: string; spaces?: readonly string[]; /** This conversation's own turns are left out: what they used is in it already. */ conversationId?: string | null; /** Only what came from this place, this near at least. */ from?: { origin: string; near: number } };
 /** A material used before, by the passage of it nearest the question now. */
 export type UseHit = { sourceId: string; chunkId: number; score: number };
 
@@ -56,7 +60,7 @@ export async function scanUses(db: Db, q: Float32Array, opts: UseOptions): Promi
   if (opts.spaces?.length === 0) return [];
   const near: { id: number; run: string; score: number }[] = [], { from } = opts;
   for await (const r of iterate<{ id: number; run_id: string; embedding: Uint8Array }>(db,
-    `select id, run_id, embedding from search_uses where ${from ? "origin = ? and " : ""}embedding is not null and at < ? and conversation_id is not ?`, ...(from ? [from.origin] : []), opts.at, opts.conversationId ?? "")) {
+    `select id, run_id, embedding from search_uses where ${opts.reader ? "user_id = ? and conversation_id is not null and conversation_id != '' and " : ""}${from ? "origin = ? and " : ""}embedding is not null and at < ? and conversation_id is not ?`, ...(opts.reader ? [opts.reader] : []), ...(from ? [from.origin] : []), opts.at, opts.conversationId ?? "")) {
     const score = storedScore(q, r.embedding);
     if (score >= (from?.near ?? NEAR)) near.push({ id: r.id, run: r.run_id, score });
   }

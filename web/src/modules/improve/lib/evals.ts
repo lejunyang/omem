@@ -54,7 +54,9 @@ export type EvalDetail = EvalItem & { rows: EvalRow[] };
 type CompareSide = { status: string; score: number | null; misses: number; live?: number; turns?: number; resolvedAt?: number | null; resolutionChecked?: boolean };
 export type CompareRow = { caseId: string; title: string; better: "a" | "b" | "tie" | null; by: "pair" | "score" | null; reason: string; a: CompareSide | null; b: CompareSide | null; points: { id: number; text: string; a: string; b: string; aReason: string; bReason: string }[] };
 export type Compare = { a: { key: string; label: string } & Partial<Resolution>; b: { key: string; label: string } & Partial<Resolution>; tally: { a: number; b: number; tie: number; none: number }; rows: CompareRow[] };
-export type RetrievalReport = { mode: string; cases: number; withoutEvidence: number; ndcg10: number; recall10: number; recall50: number; mrr10: number; avgMs: number; rows: { caseId: string; title: string; gold: number; found10: number; found50: number; firstAt: number | null; missed: string[] }[] };
+export type RetrievalReport = {
+  total: number; skipped: { caseId: string; title: string; message: string }[]; complete10: number; strictRecall10: number; empty: number; p95Ms: number;
+  mode: string; cases: number; withoutEvidence: number; ndcg10: number; recall10: number; recall50: number; mrr10: number; avgMs: number; rows: { caseId: string; title: string; gold: number; strict10: number; firstStrictAt: number | null; later: boolean; hits: number; found10: number; found50: number; firstAt: number | null; missed: string[] }[] };
 
 export const SIGNAL: Record<string, string> = { negative: "得到负面表情", correction: "被本人纠正过", notFound: "回答说没找到", timeout: "超时", slow: "慢", normal: "", positive: "得到正面表情", manual: "" };
 export const HEALTH: Record<string, string> = { stable: "材料稳定", frozen: "用了冻结副本", drifted: "已经漂了" };

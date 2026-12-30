@@ -501,7 +501,8 @@ export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
 
 /** The cases an evaluation runs when nothing else is said: active ones (stale ones only when pinned). */
 export async function defaultSet(app: App, userId: string) {
-  return (await all<Row>(app.db, "select * from eval_cases where user_id = ? and (status = 'active' or (status = 'stale' and pinned = 1)) order by created_at", userId)).map(toCase);
+  const cases = (await all<Row>(app.db, "select * from eval_cases where user_id = ? and (status = 'active' or (status = 'stale' and pinned = 1)) order by created_at", userId)).map(toCase);
+  return isToolOwner(userId) ? cases : seqFilter(cases, c => visibleCase(app, c));
 }
 
 /** `default`, `all`, `tag:<标签>`, or case ids separated by commas. */

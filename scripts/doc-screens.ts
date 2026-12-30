@@ -3386,6 +3386,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       await route.fulfill({ json: { ...real, judge: { profile: "claude", model: "judge-demo" }, notice: null } });
     });
   }, prepare: async (p) => { await p.locator(".rv .line").first().waitFor(); } },
+  { name: "evals-retrieval", path: "/evolution?tab=evals", prepare: async p => {
+    await p.getByRole("button", { name: "检索评测", exact: true }).click();
+    await p.locator(".retrieval").waitFor();
+  } },
   // 冻结库上的评测: two setups' figures, and what two of the replays did side by side.
   { name: "evals-worlds", path: `/evolution?tab=evals&result=${worldResult}`, prepare: async (p) => { await p.locator(".rv .totals").first().waitFor(); } },
   { name: "ai-network-conditions", path: "/settings?tab=agents&focus=network-conditions", before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.getByText("查询版本…").waitFor({ state: "hidden", timeout: 20_000 });

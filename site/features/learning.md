@@ -275,7 +275,11 @@ node scripts/eval-world-wiki.ts holdout --evals <目录> --world <冻结库id> -
 
 `zero` 换成 `update`、`growth`、`worth`，分别量更新、按周增长、有没有用；`update` 要先用 `changes` 出更新题。记忆和检索用 `eval-world-memory.ts`、`eval-world-retrieval.ts`，参数写在脚本开头。
 
-想先便宜地看一眼检索有没有变差，点“检索评测”：不起 Agent，只用每道题的问题去查现在的索引，看当时引用的证据排在第几（召回和 nDCG@10）。命令行是 `omem eval`，子命令见 [命令行](../guide/cli)。
+点“检索评测”可以直接查当前索引，无需重新回答。先看前 10 条能否找齐原答引用的行段。命中同一材料的其他段落，在旧指标里也有分。结果为空的题会拉低分数。查询超时、出错、只返回部分结果或缺少引用时，可展开未计分的题查看原因。
+
+<Shot src="evals-retrieval" caption="检索评测分别显示命中行段、找齐依据和未计分的题，点题目可回看原答" />
+
+默认不借用以往的搜索记录。想看历史经验能帮多少，用 [命令行](../guide/cli) 跑 `omem eval retrieval --experience`，只加上你提问前其他会话的记录。缺记录的题单列。今天的索引可能有变化，两次结果都无法还原当时的完整排名。
 
 ## 5. 周报和学习卡片
 

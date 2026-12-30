@@ -94,9 +94,14 @@ const lead = computed(() => {
 const filtered = computed(() => (scope.value !== "active" || tag.value || search.value.trim() ? shown.value.map((c) => c.id) : null));
 
 async function runRetrieval() {
+  if (filtered.value && filtered.value.length > 500) {
+    toast("筛选后超过 500 题，请按标签或关键词缩小范围再评测。", "error");
+    return;
+  }
+  retrieval.value = null;
   retrieving.value = true;
   try {
-    retrieval.value = await post<RetrievalReport>("/api/evals/retrieval", filtered.value ? { caseIds: filtered.value.slice(0, 500) } : { set: "default" });
+    retrieval.value = await post<RetrievalReport>("/api/evals/retrieval", filtered.value ? { caseIds: filtered.value } : { set: "default" });
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
@@ -108,13 +113,15 @@ const retrievalFigures = computed(() => {
   if (!r) return [];
   const n = (x: number) => (100 * x).toFixed(1);
   return [
+    { label: "前 10 条命中行段", value: n(r.strictRecall10), unit: "%", hint: "每道题命中原答引用行段的比例，按题平均" },
+    { label: "前 10 条找齐", value: r.complete10, unit: " 题", hint: "前 10 条覆盖所有引用的材料、页面和记忆，材料须命中引用行段" },
     { label: "nDCG@10", value: n(r.ndcg10), hint: "标准证据在前 10 条里排得多靠前，满分 100" },
     { label: "前 10 条找到", value: n(r.recall10), unit: "%", hint: "Recall@10：标准证据有多少出现在前 10 条" },
     { label: "前 50 条找到", value: n(r.recall50), unit: "%", hint: "Recall@50" },
     { label: "MRR@10", value: n(r.mrr10), hint: "第一条标准证据排第几，取倒数再平均，满分 100" },
   ];
 });
-const missedRows = computed(() => (retrieval.value?.rows ?? []).filter((r) => r.found10 < r.gold).slice(0, 12));
+const missedRows = computed(() => (retrieval.value?.rows ?? []).filter((r) => r.strict10 < r.gold).slice(0, 12));
 
 function started(id: string) {
   creating.value = false;
@@ -152,17 +159,26 @@ const runLine = (r: EvalItem) => {
     <div v-if="retrieval" class="retrieval">
       <div class="row">
         <strong class="small">检索评测</strong>
-        <span class="muted small">{{ retrieval.mode }} · {{ retrieval.cases }} 题有标准证据<template v-if="retrieval.withoutEvidence">，另有 {{ retrieval.withoutEvidence }} 题原回答没有引用，不计</template> · 平均 {{ retrieval.avgMs }} 毫秒</span>
+        <span class="muted small">{{ retrieval.cases }} / {{ retrieval.total }} 题计分，空结果 {{ retrieval.empty }} 题</span>
         <span class="spacer" />
         <button type="button" class="btn ghost sm" @click="retrieval = null">收起</button>
       </div>
+      <p class="muted small">{{ retrieval.mode }}<template v-if="retrieval.cases"> · 平均 {{ retrieval.avgMs }} 毫秒，P95 {{ retrieval.p95Ms }} 毫秒</template></p>
       <MetricRow v-if="retrieval.cases" :items="retrievalFigures" even />
-      <p v-if="retrieval.cases && !missedRows.length" class="muted small">每道题的标准证据都在前 10 条里。</p>
+      <p v-if="retrieval.cases" class="small">前两项要求命中引用行段，后四项沿用旧算法，命中同一材料的其他段落也有分。</p>
+      <details v-if="retrieval.skipped.length" class="small">
+        <summary>有 {{ retrieval.skipped.length }} 题未计分</summary>
+        <div v-for="r in retrieval.skipped.slice(0, 12)" :key="r.caseId" class="miss">
+          <button type="button" class="linkish title" @click="openCase = r.caseId">{{ r.title }}</button>
+          <span class="muted">{{ r.message }}</span>
+        </div>
+        <p v-if="retrieval.skipped.length > 12" class="muted">这里只列前 12 题。可按标签缩小范围，或在命令行查看完整结果。</p>
+      </details>
       <div v-for="r in missedRows" :key="r.caseId" class="miss small">
         <button type="button" class="linkish title" @click="openCase = r.caseId">{{ r.title }}</button>
-        <span class="muted">前 10 条里找到 {{ r.found10 }} / {{ r.gold }}<template v-if="r.missed.length">，前 50 条里也没有：{{ r.missed.slice(0, 3).join("、") }}</template></span>
+        <span class="muted">前 10 条命中行段 {{ r.strict10 }} / {{ r.gold }}，{{ !r.hits ? "空结果" : r.firstStrictAt ? "首次命中在第 " + r.firstStrictAt + " 条" : "前 50 条没有命中行段" }}<template v-if="r.later">，部分内容后来有改动</template><template v-if="r.missed.length">，未找到的材料有 {{ r.missed.slice(0, 3).join("、") }}</template></span>
       </div>
-      <p class="muted small">换向量或重排模型后先看这几个数：用命令行 <code>omem eval retrieval</code> 可以临时换重排模型、关掉某一路再比。</p>
+      <p class="muted small">当前索引无法还原历史排名。用 <code>omem eval retrieval --experience</code> 可单独对照提问前其他会话的使用记录。</p>
     </div>
 
     <Skeleton v-if="!cases && !failed" :rows="5" />
@@ -306,6 +322,12 @@ const runLine = (r: EvalItem) => {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+.retrieval > .row {
+  flex-wrap: wrap;
+}
+.retrieval > .row strong {
+  white-space: nowrap;
 }
 .retrieval code {
   overflow-wrap: anywhere;

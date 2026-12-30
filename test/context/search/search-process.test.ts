@@ -107,6 +107,10 @@ it("records bounded query context and per-stage timings on the calling run", asy
     const row = (await one<{ data: string }>(app.db, "select data from run_events where run_id=? and type='search'", r.id))!;
     expect(JSON.parse(row.data)).toMatchObject({ query: "退款", spaces: 1, partial: false, stages: { fts: { status: "ok" }, "fts.sql": { status: "ok" } } });
     expect(searchLatency(app)[0]).not.toHaveProperty("query");
+    expect(JSON.parse(row.data).selection).toEqual({ inspected: 1, merged: 0, capped: 0, beforeLimit: 1, returned: 1, windowFull: false });
+    const hidden = await search(app, "退款", { userId: "owner", spaces: ["personal"], types: ["chunk"], visible: async () => false });
+    expect(hidden).toEqual([]);
+    expect(searchLatency(app).at(-1)?.selection?.inspected).toBe(0);
   } finally { closeReadProcess(app); app.db.close(); }
 });
 

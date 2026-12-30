@@ -14,7 +14,7 @@ import { archiveSearches } from "./search-archive.ts";
 import { searchRun } from "./trace.ts";
 import { recordUses } from "./uses/uses.ts";
 
-export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[] };
+export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[]; lineStart?: number; lineEnd?: number };
 type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<string> };
 type Turn = {
   userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string>; opened: Set<string>;
@@ -137,7 +137,7 @@ export async function recordSearch(app: App, query: string, spaces: string[] | u
   if (!runId || !turn?.answers) return;
   try {
     const id = randomUUID();
-    const results: SearchResult[] = hits.slice(0, 10).map((h, i) => ({ kind: h.type, ref: searchResultRef(h), space: h.spaceId, rank: i + 1, score: h.score, via: h.via }));
+    const results: SearchResult[] = hits.slice(0, 10).map((h, i) => ({ kind: h.type, ref: searchResultRef(h), space: h.spaceId, rank: i + 1, score: h.score, via: h.via, ...(h.lineStart ? { lineStart: h.lineStart, lineEnd: h.lineEnd ?? h.lineStart } : {}) }));
     await run(app.db, `insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, spaces, results, top_score)
       values(?,?,?,?, 'answer',?,?,?,?,?)`, id, now(), runId, turn.userId, query.slice(0, 500), createHash("sha256").update(query).digest("hex"), spaces?.length ?? turn.spaces, JSON.stringify(results), hits[0]?.score ?? null);
     const refs = new Set(results.map(h => h.ref));

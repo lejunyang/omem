@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as db from "../../../src/core/db.ts";
+import { searchLatency, searchStage } from "../../../src/context/search/trace.ts";
 import * as searches from "../../../src/context/search/search.ts";
 import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
 import { collectCase, resolveSet } from "../../../src/loops/improve/evals/cases.ts";
@@ -61,4 +62,44 @@ it("收题后合并了重复材料，检索评测仍认得旧引用，分母按�
     const missing = await evalRetrieval(app, { userId: "owner", caseIds: [first.id] });
     expect(missing.rows[0].missed).toEqual(["旧版退款流程"]);
   } finally { search.mockRestore(); queried.mockRestore(); }
+});
+
+it("检索计分保留旧的首次材料名次，另找第一处正确行段。部分取数、缺记录、异常均不算漏搜", async () => {
+  const app = await testApp();
+  const id = await oldSource(app, "ref", "退货流程", "提交申请。\n包装好商品。\n附上小票。");
+  const ask = await pastAsk(app, "退货附件", `[原文](src:${id}#L3)`);
+  const c = await collectCase(app, ask.runId, { scope: "turn", userId: "owner", by: "owner" });
+  const request = { userId: "owner", caseIds: [c.id] };
+  const hit = (line: number): searches.Hit => ({
+    type: "chunk", id: String(line), sourceId: id, lineStart: line, lineEnd: line, spaceId: "personal", title: "退货流程", path: "", snippet: "", score: 1, via: [],
+  });
+  const before = searchLatency(app).length;
+  const search = vi.spyOn(searches, "search").mockResolvedValue([hit(1), hit(3)]);
+  try {
+    const report = await evalRetrieval(app, { ...request, routes: { uses: true } });
+    expect(search).toHaveBeenCalledWith(app, c.question, expect.objectContaining({
+      userId: "owner", entries: true, record: false, countNotes: false, routes: { uses: false, findings: false },
+    }));
+    expect(report).toMatchObject({ total: 1, cases: 1, complete10: 1, rows: [{ firstAt: 1, firstStrictAt: 2, strict10: 1, found10: 1 }] });
+    expect(report.ndcg10).toBeCloseTo(1 / 3);
+    search.mockResolvedValueOnce([hit(1)]);
+    expect(await evalRetrieval(app, request)).toMatchObject({ recall10: 1, strictRecall10: 0, rows: [{ firstStrictAt: null }] });
+    search.mockResolvedValueOnce([]);
+    expect(await evalRetrieval(app, request)).toMatchObject({ cases: 1, empty: 1, recall10: 0, skipped: [] });
+    for (const reason of ["timeout", "partial"]) {
+      search.mockImplementationOnce(async () => {
+        await searchStage("fts", async () => { throw Object.assign(new Error("私有查询"), { name: reason === "timeout" ? "SearchTimeout" : "Error" }); }).catch(() => {});
+        return [hit(3)];
+      });
+      expect(await evalRetrieval(app, request)).toMatchObject({ cases: 0, empty: 0, skipped: [{ reason, stages: ["fts"] }] });
+    }
+    search.mockRejectedValueOnce(new Error("私有查询"));
+    const failed = await evalRetrieval(app, request);
+    expect(failed).toMatchObject({ total: 1, cases: 0, skipped: [{ reason: "error" }] });
+    expect(JSON.stringify(failed)).not.toContain("私有查询");
+    expect(await evalRetrieval(app, { ...request, experience: true })).toMatchObject({ cases: 0, skipped: [{ reason: "history" }] });
+    expect(await evalRetrieval(app, { ...request, caseIds: [] })).toMatchObject({ total: 0 });
+    expect(searchLatency(app)).toHaveLength(before);
+    expect(await db.one(app.db, "select count(*) n from search_uses")).toEqual({ n: 0 });
+  } finally { search.mockRestore(); }
 });
