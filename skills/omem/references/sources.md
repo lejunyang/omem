@@ -24,6 +24,8 @@
 <!-- groups: read -->
 
 - `search`：检索材料片段、Wiki 页面、记忆。结果是线索，需要细节就用 `read_source`（带行号）或 `read_page`。换几种说法（中英文、同义词、标识符）多查几次。提示有检索通道未完成时，改用原引用、目录或工作文件专查核对，说明仍未查全的范围。页面标题后面跟着小节名的，对得上的正文就在那一节。片段第一行是“整理结果（日期）：……”的，是整理读这几行时记的一句话，下面是原文；要引用或下结论，先打开原文核对。消息或任务后面附了“可能用得上的材料和页面”时，对得上的先直接打开，没有再搜。“另有 N 份相同内容”是正文完全相同的其他材料，“同一个聊天或文档另有 N 处”是同一个群或文档在别的空间的副本（别人采集的、镜像来的）；都引用排在前面的那份即可。写着“分享条目 <id>”的是别人分享进这个空间的材料：用条目 id 读（`read_source`）和引用（`src:<条目id>#L起-L止`），行号是原件的。
+- `read_source(source: "table:sales.orders", pick: { key: "paid_at", fields: ["table", "column", "meaning", "usage"] })` 按表名核实一列。也可传 `source: "src:<id>"` 和 `pick`。名称默认查当前和关联空间，`space: "*"` 查这次可读的全部空间。短名或别名返回 `candidates`，核实完整名或原引用再读。无折叠的整篇替换仍须重读工作文件。
+- `pick.fields` 还可选 `title`、`alias`、`values`、`question`、`filter`、`warning`、`pending`、`confirmed`。返回原文行号，`reported` 只代表原文如此记载。遇到 `conflict` 或 `partial` 先核对原件。带 `revision` 复查时若返回 `changed` 就重读。时间条件 `effectiveAt` 或 `knownAt` 暂时返回 `unknown-history`。共享入口、按行或引用当时的内容仍按原来的方式读。
 - 合并过的重复材料（同一篇飞书文档的 docx / wiki 两份）旧 id 仍然能读，`read_source` 返回留下的那份；引用时用返回的新 id。
 - 读 Wiki 页面、记忆（包括 `search` 结果里的记忆）、方案、评审意见、整理结果、画像、以前的回答（`read_conversation`、`read_source("msg:<id>")`）和事项时间线（`read_item`）时，里面的引用已换成材料现在的行号；引用后标着“材料已改”“材料已删”的，那一段后来改了或材料没了。要看引用时的内容，用 `read_source(source: "<材料id>", as_cited: "<材料>", from?, to?)`：材料写 `finding:<…>`、`design:<方案id>@<版本>`、`sf:<id>`、`mem:<id>`、`page:<空间>/<路径>`、`msg:<回答id>`、`item-event:<…>`（读材料时末尾的提示里会给出，时间线那条的 `asCited` 就是它），from / to 填引用写的行。方案、评审意见、整理结果、回答和时间线存了引用时的原文；页面和记忆只记了段落哈希，读不到原文。
 - 规则切换到“为这位成员做”后，`search`、`scan`、`list_sources`、`read_source` 和 `recall` 只返回发起人和成员都能读的内容。按返回的范围报总数。看到“引用不可见”时，改用双方都能读的出处。摘要末尾放不下整条引用时会停在引用前，可按行号读原文核对。

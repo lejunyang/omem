@@ -1,5 +1,6 @@
 // 声明与绑定的进程级登记表；模块消费者随启用清单重算。
 import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, InjectionInput, InjectionPort, InjectionPredicate, Slot } from "./context-types.ts";
+import { validateObject, type ObjectReader } from "./context-objects.ts";
 import type { ModuleManifest } from "./manifest.ts";
 import { onModuleSync } from "./sync.ts";
 
@@ -13,6 +14,7 @@ type ToolKinds = { read: Set<ContextId>; write: Set<ContextId> };
 function emptyRegistry() {
   return {
     contexts: new Map<ContextId, RegisteredContext>(),
+    readers: new Map<ContextId, { owner: string; port: ObjectReader }>(),
     consumers: new Map<string, RegisteredConsumer>(),
     moduleConsumers: new Map<string, RegisteredConsumer>(),
     consumerOrder: new Map<string, number>(),
@@ -139,8 +141,17 @@ export function validateContextRegistry(): void {
     for (const parent of parents(declaration)) climb(parent, [...path, declaration.id]);
     subsets.set(declaration.id, "done");
   };
-  for (const { declaration } of registry.contexts.values()) climb(declaration, []);
+  for (const { declaration } of registry.contexts.values()) {
+    climb(declaration, []);
+    if (declaration.object) validateObject(declaration.id, declaration.object, declaration.read.tools ?? [], id => !!registry.contexts.get(id)?.declaration.object);
+  }
 }
+
+export function registerObjectReader(owner: string, kind: string, port: ObjectReader) {
+  if (registry.readers.has(kind)) throw new Error(`context 种类 ${kind} 的对象读取绑定了两次（提供方 ${owner}）`);
+  registry.readers.set(kind, { owner, port });
+}
+export const objectReader = (kind: string) => registry.readers.get(kind)?.port;
 
 function registerBinding<T>(table: Map<string, Map<Slot, Binding<T>>>, label: string,
   owner: string, id: string, slot: Slot, inputName: string, value: T): void {
@@ -183,6 +194,16 @@ export function contextPredicate<S extends Slot, I extends InjectionInput<S> = I
 
 /** 全部声明和绑定加载完后校验一次；只检查登记，不调用 renderer 或 predicate。 */
 export function sealContextBindings(): void {
+  validateContextRegistry();
+  for (const { owner, declaration: { id, object } } of registry.contexts.values()) {
+    if (!object) continue;
+    const binding = registry.readers.get(id);
+    if (!binding || binding.owner !== owner || !binding.port.read)
+      throw new Error(`context 种类 ${id} 缺少提供方 ${owner} 的对象读取实现`);
+    if (object.history !== !!binding.port.history) throw new Error(`context 种类 ${id} 的历史读取声明和实现不一致`);
+  }
+  for (const [id, { owner }] of registry.readers)
+    if (!registry.contexts.get(id)?.declaration.object) throw new Error(`context 种类 ${id} 未声明对象读取（提供方 ${owner}）`);
   const declarations: { kind: ContextId; injection: Injection }[] = [];
   for (const { declaration } of registry.contexts.values()) {
     for (const injection of declaration.read.injections) declarations.push({ kind: declaration.id, injection });

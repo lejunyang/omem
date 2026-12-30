@@ -5,7 +5,7 @@ import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
 import {
   clearContextRegistryForTests, contextConsumer, contextConsumers, contextDeclaration, contextDeclarations,
   contextInjection, contextKindsForTool, contextPredicate, registerConsumers, registerContext,
-  registerContextInjection, registerContextPredicate, sealContextBindings, validateContextRegistry,
+  registerContextInjection, registerContextPredicate, registerObjectReader, sealContextBindings, validateContextRegistry,
 } from "../../../src/kernel/modules/context-registry.ts";
 
 function kind(id: string, extra: Partial<ContextDeclaration> = {}): ContextDeclaration {
@@ -522,4 +522,36 @@ it.each(["context-types.ts", "context-registry.ts"])("%s 能作为原生 Node �
   expect(execFileSync(process.execPath, ["--input-type=module", "-e", `await import('./src/kernel/modules/${file}'); console.log('loaded')`], {
     encoding: "utf8", windowsHide: true,
   }).trim()).toBe("loaded");
+});
+
+describe("对象能力校验", () => {
+  const field = { id: "name", label: "名称", type: "text" as const, change: "read" as const };
+  const spec = { ref: "sample", tool: "sample_read", history: false, changes: "revision" as const, fields: [field] };
+  const port = { read: async () => ({ status: "unavailable" as const, records: [] }) };
+  it("要求字段编号唯一", () => {
+    registerContext("sample", [kind("test", { object: { ...spec, fields: [field, field] } })]);
+    expect(validateContextRegistry).toThrow(/test.*重复字段.*name/);
+  });
+  it("拒绝未知关系目标", () => {
+    registerContext("sample", [kind("test", { object: { ...spec, fields: [{ ...field, type: "reference", target: "other" }] } })]);
+    expect(validateContextRegistry).toThrow(/test.*关系目标.*other/);
+  });
+  it("每个声明只绑定一份实现，不能假称可读历史", () => {
+    registerContext("sample", [kind("test", { object: spec })]);
+    expect(validateContextRegistry).not.toThrow();
+    expect(sealContextBindings).toThrow(/缺少.*对象读取/);
+    registerObjectReader("sample", "test", port);
+    expect(sealContextBindings).not.toThrow();
+    expect(() => registerObjectReader("sample", "test", port)).toThrow(/两次/);
+  });
+  it("历史能力需要对应的读取实现", () => {
+    registerContext("sample", [kind("test", { object: { ...spec, history: true } })]);
+    registerObjectReader("sample", "test", port);
+    expect(sealContextBindings).toThrow(/历史读取/);
+  });
+  it("其他模块不能替已有声明登记实现", () => {
+    registerContext("sample", [kind("test", { object: spec })]);
+    registerObjectReader("unknown", "test", port);
+    expect(sealContextBindings).toThrow(/缺少提供方 sample/);
+  });
 });

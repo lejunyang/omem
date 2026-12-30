@@ -136,7 +136,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     files: [
       "engine.ts", "engine/actions.ts", "engine/advance.ts", "engine/execution.ts", "engine/questions.ts", "engine/retry.ts",
       "engine/state.ts", "engine/view.ts", "gates.ts", "objects.ts", "plugins/gates.ts", "plugins/objects.ts", "signals.ts",
-      "store.ts", "stages/dependencies.ts",
+      "store.ts", "stages/dependencies.ts", "context/object.ts",
     ],
   },
 ];

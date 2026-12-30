@@ -4,6 +4,10 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
   {
+    id: "definitions.inspect", roles: [], runs: [], files: ["object.ts", "fields.ts"],
+    reads: [{ kind: "definitions", required: true }, { kind: "sources", required: true }], writes: [],
+  },
+  {
     // 已有的材料与工作文件写入共用索引，按子类列出可能接触的内容。
     id: "metrics.promotion",
     roles: [], runs: [], files: ["proposals/promotion.ts", "proposals/provider.ts"],

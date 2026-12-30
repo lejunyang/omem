@@ -1,3 +1,4 @@
+import { selection, tableSelection } from "./object.ts";
 import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { join } from "node:path";
 import { z } from "zod";
@@ -226,12 +227,17 @@ export function registerSourceSearchTools() {
     description: "读取一个来源的内容：材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
     schema: z.object({
       source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
+      pick: selection.optional().describe("表口径用 table:库.表 或 src:编号，可用 key 指定字段名，返回原文行段。短名只列候选"),
       from: z.number().int().min(1).optional(),
       to: z.number().int().min(1).optional(),
       space: z.string().optional(),
       as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
     }),
     handler: async (ctx, a) => {
+      if (a.pick || a.source.startsWith("table:")) {
+        if (a.from || a.to || a.as_cited) throw new HttpError(400, "按字段查口径和按行读原文请分开调用");
+        return tableSelection(ctx, a.source, a.space, a.pick ?? {});
+      }
       // An id says itself where it is.
       if (a.space === "*") a = { ...a, space: undefined };
       const remote = /^(?:src:)?(fed_[a-f0-9]{24})(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(a.source);

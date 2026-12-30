@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
-import { all, one } from "../../../../core/db.ts";
+import { all, dbTurn, one } from "../../../../core/db.ts";
 import { seqMap } from "../../../../core/seq.ts";
-import { HttpError, sha256 } from "../../../../core/util.ts";
+import { HttpError, sha256, sliceLines } from "../../../../core/util.ts";
 import { sourceText } from "../../../../context/sources/store.ts";
 import { entryResolver } from "../../../../context/sources/shared/access.ts";
 import { can, canReadRun, requirePerm } from "../../../../kernel/identity/permissions.ts";
@@ -38,7 +38,7 @@ export async function questionScope(app: App, c: EvalCase, turn: string) {
 }
 
 /** Visible in both the original question's scope and today's. A check-only title is insufficient. */
-export async function inspectReference(app: App, userId: string, spaces: readonly string[], ref: Reference): Promise<Evidence> {
+async function resolveReference(app: App, userId: string, spaces: readonly string[], ref: Reference) {
   if (!contextActive(ref.kind === "source" ? "sources" : ref.kind === "page" ? "pages" : "memory")) throw new Unavailable();
   const entry = ref.kind === "source" ? await entryResolver(app)(ref.id) : null;
   const id = entry?.originalId ?? ref.id;
@@ -67,8 +67,28 @@ export async function inspectReference(app: App, userId: string, spaces: readonl
     if (ref.to > lines.length) throw new Unavailable("revision");
     anchor = sha256(lines.slice(ref.from - 1, ref.to).join("\n"));
   }
-  return { title: row.title, space, revision, anchor, object, work: "kind" in row && row.kind === "work",
-    ignored: "attention" in row && row.attention === "ignore" };
+  return { id, evidence: { title: row.title, space, revision, anchor, object, work: "kind" in row && row.kind === "work",
+    ignored: "attention" in row && row.attention === "ignore" } };
+}
+
+export async function inspectReference(app: App, userId: string, spaces: readonly string[], ref: Reference): Promise<Evidence> {
+  return (await resolveReference(app, userId, spaces, ref)).evidence;
+}
+
+/** Only open the original resolved by this permission check. Never resolve the share a second time. */
+export function openEvidence(app: App, userId: string, spaces: readonly string[], ref: Reference) {
+  return dbTurn(async () => {
+    const { id, evidence } = await resolveReference(app, userId, spaces, ref);
+    if (evidence.ignored) throw new HttpError(409, "过程记录请交给人工单独核实");
+    if (ref.kind === "source") {
+      if (!ref.from || !ref.to || ref.to - ref.from >= 80) throw new HttpError(400, "材料请指定不超过 80 行的依据");
+      return { evidence, text: sliceLines(await sourceText(app, id), ref.from, ref.to) };
+    }
+    const text = ref.kind === "page"
+      ? (await one<{ body: string }>(app.db, "select body from pages where id=?", id))?.body
+      : (await one<{ content: string }>(app.db, "select content from memories where id=? and status='active'", id))?.content;
+    return { evidence, text };
+  });
 }
 
 export const inspectAll = (app: App, userId: string, spaces: string[], key: Criteria) =>

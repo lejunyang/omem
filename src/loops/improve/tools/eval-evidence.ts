@@ -1,17 +1,15 @@
 import { z } from "zod";
-import { one, run, withinTx } from "../../../core/db.ts";
+import { run, withinTx } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
-import { HttpError, json, now, sliceLines, truncate } from "../../../core/util.ts";
+import { HttpError, json, now, truncate } from "../../../core/util.ts";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { taskTool } from "../../../kernel/tools/turn.ts";
-import { entryResolver } from "../../../context/sources/shared/access.ts";
-import { sourceText } from "../../../context/sources/store.ts";
 import { caseQuestions } from "../evals/turns.ts";
 import { citedIn } from "../evals/cases.ts";
 import { address, criteria, reference, references, type Reference, type Criteria } from "../evals/knowledge/score.ts";
 import { authorTask } from "../evals/knowledge/author.ts";
-import { inspectReference, type Evidence } from "../evals/knowledge/evidence.ts";
+import { inspectReference, openEvidence, type Evidence } from "../evals/knowledge/evidence.ts";
 import { lookup } from "../evals/knowledge/probe.ts";
 import { saveDraft } from "../evals/knowledge/expectations.ts";
 import type { Lead } from "../evals/knowledge/leads.ts";
@@ -36,17 +34,6 @@ async function store(app: App, l: Lead, data: Work | { revision: string }, done 
     where id=? and state='queued' and build_run=? and note=?`,
     done ? "checked" : "queued", JSON.stringify(data), now(), l.id, l.build_run, l.note);
   if (!ok.changes) throw new HttpError(409, "查证进度已变，请重新核对");
-}
-
-async function read(app: App, ref: Reference) {
-  if (ref.kind === "source") {
-    if (!ref.from || !ref.to || ref.to - ref.from >= 80) throw new HttpError(400, "材料请指定不超过 80 行的依据");
-    const sourceId = (await entryResolver(app)(ref.id))?.originalId ?? ref.id;
-    return sliceLines(await sourceText(app, sourceId), ref.from, ref.to);
-  }
-  return ref.kind === "page"
-    ? (await one<{ body: string }>(app.db, "select body from pages where id=?", ref.id))?.body
-    : (await one<{ content: string }>(app.db, "select content from memories where id=?", ref.id))?.content;
 }
 
 async function checkRead(app: App, l: Lead, spaces: string[], ref: Reference): Promise<Evidence> {
@@ -99,8 +86,7 @@ export function registerEvidenceTools() {
       }
       const ref = a.read!;
       return withinTx(ctx.app.db, async () => {
-        const evidence = await checkRead(ctx.app, lead, spaces, ref);
-        const text = await read(ctx.app, ref);
+        const { evidence, text } = await openEvidence(ctx.app, lead.user_id, spaces, ref);
         if (!text?.trim()) throw new HttpError(409, "没有读到内容");
         if (text.length > 20_000) throw new HttpError(409, "内容太长，请缩小行段或找能直接引用的原件");
         state.reads = [...state.reads.filter(r => r.address !== address(ref)), { address: address(ref), revision: evidence.revision }].slice(-80);

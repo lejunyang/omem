@@ -6221,6 +6221,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-04a | 回看曾留有临时明细的问答运行 | 本人或原提问者可见常见文件类型和数量。统计里没有文件名或正文。指引要求核对原运行，缺信息时说明已查范围和下一步 | `test/kernel/runs/read-run-steps.test.ts`、`test/kernel/agent/instructions.test.ts` |
 | ds-05 | `write_file` 换大小写或引号重复建表口径，给条目或目录追加 | 都被拒。完整表名重复时给原路径，受限条目隐去路径和引用 | `test/context/wiki/distill.test.ts` |
 | ds-05a | 两张表同短名、别名相同，旧稿缺库名，一份不可见 | 两张表各自可写可查。短名只列可读候选。旧稿保留引用，可筛待核实项，补名后按完整名合入 | `test/context/metrics/{table-identity,promotion}.test.ts` |
+| ds-05b | 对照按表名、引用、列名、阶段编号查询，改原文、撤权、停流程，指定过去时间 | 同一修订和证据行号。矛盾、缺失、空值分开。受限读者交集生效，停用流程仍能读事项。历史不明就留空，上一轮指派不代填 | `test/kernel/modules/context-reads.test.ts` |
+| ds-05c | 重复字段、缺实现、越权绑定、关系目标不存在、声明历史却未实现 | 指明错误种类和提供方，原生入口与工具调用仍可加载 | `test/kernel/modules/context-{registry,loading}.test.ts` |
 | ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`list_sources(kind="work", query=正文关键词)` 能找到，`read_source` 按 id 或路径读得到，有权时能回看写入运行；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/context/wiki/distill.test.ts` |
 | ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/context/wiki/distill.test.ts`、手动 |
 | ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/context/wiki/distill.test.ts` |

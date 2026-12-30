@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError, json } from "../../core/util.ts";
-import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
+import { spacesWithCapabilityFor } from "../../kernel/identity/visibility/readers.ts";
 import { readableSourceIds } from "../../kernel/identity/visibility.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { clashes, keysFor, matching, mention, nameIssues, tableName, tableOf, verifyIdentity, type Subject } from "./identity.ts";
@@ -43,13 +43,13 @@ function unsettledPoints(text: string) {
 export function parseDefinition(path: string, text: string): DefinitionHead {
   const p = clean(path).slice(DEF_DIR.length + 1).replace(/\.md$/i, "").split("/");
   // A blank field ends at the newline. In particular, the following date is never an alias.
-  const header = text.split(/^#{2,}\s/m, 1)[0];
+  const header = text.split(/^(?:#{2,}\s|[ \t]*(?:`{3,}|~{3,}))/m, 1)[0];
   const lines = (label: string) => [...header.matchAll(new RegExp(`^[ \\t]*[-*]?[ \\t]*\\**${label}\\**[ \\t]*[:：][ \\t]*\\**[ \\t]*(.*)$`, "gm"))].map(m => m[1].trim());
   const line = (label: string) => lines(label)[0] ?? "";
   const title = /^#[ \t]+(.+)$/m.exec(header)?.[1]?.trim() ?? "";
   const kind = line("种类");
   const table = tableOf(path, kind, title, [...lines("完整表名"), ...lines("表名")].filter(Boolean).join("\n"));
-  const confirmed = /最近确认\**[ \t]*[:：][ \t]*\**[ \t]*(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? null;
+  const confirmed = /^(\d{4}-\d{2}-\d{2})/.exec(line("最近确认"))?.[1] ?? null;
   return {
     system: line("系统") || (p.length > 1 ? p[0] : ""),
     object: title || p[p.length - 1],
@@ -73,9 +73,9 @@ const entries = async (app: App, spaces: string[] | null, forWrite = false) =>
     });
 
 /** Readers see neither names nor collisions from entries outside their current access. */
-export async function readableDefinitions(app: App, spaces: string[] | null, user: string) {
+export async function readableDefinitions(app: App, spaces: string[] | null, user: string | readonly string[]) {
   if (!contextActive("definitions") || spaces?.length === 0) return [];
-  const scope = await spacesWithCapability(app, user, "sources.view");
+  const scope = await spacesWithCapabilityFor(app, typeof user === "string" ? [user] : user, "sources.view");
   const allowed = scope ? scope.filter(s => !spaces || spaces.includes(s)) : spaces;
   if (allowed?.length === 0) return [];
   const list = await entries(app, allowed);

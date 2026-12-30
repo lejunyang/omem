@@ -125,6 +125,8 @@ it("HTTP 依照系统设置权限，返回当前及重启后的种类；未知�
   expect(response.statusCode, response.body).toBe(200);
   expect(response.json()).toMatchObject({ changed: true, restartRequired: true, unknown: ["old-kind"] });
   expect(kind(response.json(), "items")).toMatchObject({ configuredEnabled: false, effectiveEnabled: true, nextEnabled: false, nextReason: "config" });
+  expect(kind(response.json(), "definitions")?.object).toMatchObject({ ref: "src", tool: "read_source", history: false });
+  expect(kind(response.json(), "flows")?.object?.fields.map(f => f.id)).toContain("assignee");
   expect(kind(response.json(), "lines")).toMatchObject({ configuredEnabled: true, effectiveEnabled: true, nextEnabled: false, nextReason: "requires items" });
   expect(kind(response.json(), "requirements")).toMatchObject({ configuredEnabled: true, effectiveEnabled: true, nextEnabled: true });
   expect(contextActive("items")).toBe(true);

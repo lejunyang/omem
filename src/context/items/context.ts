@@ -8,6 +8,15 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     switchable: true,
     scopes: ["personal", "space"],
     storage: { tables: ["items", "item_events", "item_changes", "item_materials", "item_checks", "item_update_proposals", "item_links", "item_object_skips"] },
+    object: {
+      ref: "item", tool: "read_item", history: false, changes: "revision",
+      fields: [
+        { id: "title", label: "事项标题", type: "text", compare: ["contains", "eq"], change: "source" },
+        { id: "status", label: "事项状态", type: "text", compare: ["eq"], change: "source" },
+        { id: "owner", label: "事项所属用户", type: "text", compare: ["eq"], change: "read" },
+        { id: "due", label: "正式截止时间", type: "date", compare: ["range"], change: "source" },
+      ],
+    },
     read: {
       tools: [
         "list_items", "read_item", "read_line_overview", "list_item_proposals", "assess_design", "close_direction", "continue_code_run",

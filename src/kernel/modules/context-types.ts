@@ -1,3 +1,4 @@
+import type { ObjectDeclaration } from "./context-objects.ts";
 import type { App } from "../../core/app.ts";
 
 /** 种类由提供方声明，内核不维护具体种类名单。 */
@@ -49,6 +50,8 @@ export type ContextDeclaration = {
      */
     subsetOf?: readonly { kind: ContextId; tables: readonly string[]; where?: readonly string[] }[];
   };
+  /** Optional, structured read through an existing provider. */
+  object?: ObjectDeclaration;
   read: { tools?: readonly string[]; search: boolean; injections: readonly Injection[] };
   write: { tools: readonly string[]; check?: string; review?: string };
   /** 实现的定位名，登记表不按名字调用实现。 */
