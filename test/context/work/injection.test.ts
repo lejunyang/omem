@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { testApp } from "../../helpers.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, writePage } from "../../../src/context/wiki/store.ts";
 import { workStateBrief } from "../../../src/context/work/work-state.ts";
 import { registerWorkSummaryInjections, type WorkSummaryColdInput, type WorkSummaryTurnInput } from "../../../src/context/work/injection.ts";
 import { clearContextRegistryForTests, contextInjection, contextPredicate } from "../../../src/kernel/modules/context-registry.ts";
@@ -14,7 +14,7 @@ const bytes = (actual: string, expected: string) => expect(Buffer.from(actual)).
 it.each([500, 80])("cold/turn 独立沿用旧 brief 的 %i 字预算、工具提示和标题", async chars => {
   restore = clearContextRegistryForTests();
   registerWorkSummaryInjections();
-  await writePage(app, "personal", "state/work", { meta: { title: "工作近况", updated: "2026-12-13" }, body: `## 摘要\n\n${"项目 A 正在逐项验收。".repeat(70)}` }, { actor: "user" });
+  await writePage(app, "personal", "state/work", { meta: { title: "工作近况", updated: "2026-12-13" }, body: `## 摘要\n\n${"项目 A 正在逐项验收。".repeat(70)}` }, { base: pageBase(app, "personal", "state/work"), actor: "user" });
   app.config.workState.briefChars = chars;
   for (const withTools of [true, false]) {
     const brief = await workStateBrief(app, undefined, withTools);

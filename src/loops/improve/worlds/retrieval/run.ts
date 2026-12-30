@@ -3,7 +3,7 @@ import type { App } from "../../../../core/app.ts";
 import type { Config } from "../../../../core/config.ts";
 import { scopeFor } from "../../../../core/users.ts";
 import { newId } from "../../../../core/util.ts";
-import { beginSearchLog, finishSearchLog } from "../../../../context/search/search-log.ts";
+import { beginSearchLog, discardSearchLog } from "../../../../context/search/search-log.ts";
 import { search, type Hit, type SearchOptions } from "../../../../context/search/search.ts";
 import { searchRun, traceSearch, type Selection } from "../../../../context/search/trace.ts";
 import { entryResolver } from "../../../../context/sources/shared/access.ts";
@@ -77,7 +77,7 @@ export async function askAs(app: App, userId: string, text: string, spaces: stri
     if (app.config.rerank.enabled && options.rerank !== false && hits.length > 1 && !late.includes("rerank")
       && hits.slice(0, app.config.rerank.top).some(h => h.rerank === undefined)) late.push("rerank");
     return { hits: await visibleHits(app, userId, hits, entryOf), late, timeouts, selection, usedHistory };
-  } finally { await finishSearchLog(app, id); }
+  } finally { discardSearchLog(app, id); }
 }
 
 /** Every query under one configuration, one after another. A search with a part missing is run once more, then reported. */

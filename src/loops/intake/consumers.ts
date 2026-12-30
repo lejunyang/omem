@@ -14,8 +14,8 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: true }, { kind: "skills", required: false },
     ],
-    writes: [{ kind: "sources", required: false }, { kind: "cases", required: true }],
-    files: ["listen-coach.ts"],
+    writes: [{ kind: "sources", required: false }, { kind: "cases", required: true }, { kind: "people", required: false }],
+    files: ["listen-coach.ts", "watch-standard.ts"],
   },
   // listen-triage.ts：批量消息作输入，listen_triage 交分诊到运行；宿主把跳过结果写回会话。
   {

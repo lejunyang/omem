@@ -142,6 +142,16 @@ export async function writeWorkFile(app: App, input: WorkInput) {
   return withinTx(app.db, () => writeCurrent(app, input));
 }
 
+/** A retried background export may recover its own completed insert. A different file, including a tombstone, wins. */
+export async function createWorkFileOnce(app: App, input: Omit<WorkInput, "base" | "mode">) {
+  return withinTx(app.db, async () => {
+    const existing = await findSourceByUri(app, input.spaceId, workUri(input.path));
+    if (!existing) return (await writeCurrent(app, input)).id;
+    return !existing.deletedAt && existing.kind === "work" && existing.meta.runId === input.runId &&
+      existing.hash === sha256(input.text.replace(/\r\n?/g, "\n").trimEnd()) ? existing.id : null;
+  });
+}
+
 async function writeCurrent(app: App, input: WorkInput) {
   const uri = workUri(input.path);
   const prev = await findSourceByUri(app, input.spaceId, uri);

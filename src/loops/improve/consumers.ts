@@ -101,6 +101,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [],
     files: ["evals/run.ts"],
   },
+  {
+    // 搜索共用的入口也能记候选。独立评测显式关闭记录，不落使用历史。
+    id: "improve.retrieval",
+    roles: [], runs: [], files: ["evals/retrieval.ts", "worlds/retrieval/run.ts"],
+    reads: [{ kind: "search", required: true }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "work", required: false }, { kind: "definitions", required: false }],
+    writes: [{ kind: "search", required: false }],
+  },
   // evals/run.ts：按冻结上下文运行回答，生产知识只读。
   {
     id: "eval-arm",

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 import { callTool } from "../../../src/agents/tools.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, writePage } from "../../../src/context/wiki/store.ts";
 import { runWikiUpkeep, SETTLE_MS } from "../../../src/context/wiki/upkeep.ts";
 import { run, exec } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -272,7 +272,7 @@ it("留下了什么按当前状态列待改页，按实际写回时间列用到�
     expect(await counts({ ...period, space: "personal" })).toEqual([]);
     vi.setSystemTime(start + 86400_000);
     for (const page of [slug, slug, "other"]) {
-      await writePage(app, "personal", page, { meta: { title: "办理步骤" }, body: "新版" }, { commit: false, runId: lint.id });
+      await writePage(app, "personal", page, { meta: { title: "办理步骤" }, body: "新版" }, { base: pageBase(app, "personal", page), commit: false, runId: lint.id });
     }
     const next = new Date().toISOString().slice(0, 10);
     const updated = { from: next, to: next, space: "personal" };

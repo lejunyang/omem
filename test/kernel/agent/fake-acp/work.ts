@@ -159,7 +159,9 @@ export async function reportWorkState({ p, prompt, say, sessions }: Scenario): P
     const call = (name: string, args: Record<string, unknown>) => client.callTool(direct.has(name) ? { name, arguments: args } : { name: "omem_call", arguments: { tool: name, args } });
     const text = (r: Awaited<ReturnType<typeof call>>) => ((r.content as { text?: string }[]) ?? []).map((c) => c.text ?? "").join("");
     const chat = /src:([A-Za-z0-9_-]+)/.exec(prompt.split("# 事实")[1] ?? "")?.[1];
+    const revision = (read: string) => /页面修订 (p\w+)/.exec(read)?.[1];
     const state = await call("write_page", {
+      base: revision(text(await call("read_page", { page: "state/work", space: "personal" }))),
       space: "personal", page: "state/work", title: "工作近况", summary: "本人这几周在推进的事", kind: "topic",
       body: `## 摘要\n\n- 退款改造：接口联调中，下一步对账${chat ? `（[群](src:${chat})）` : ""}\n\n## 在推进的事\n\n### 退款改造\n\n- 目标：上线部分退款\n\n## 本人补充\n\n（整理时写的，应被替换）`,
     });
@@ -174,12 +176,12 @@ export async function reportWorkState({ p, prompt, say, sessions }: Scenario): P
         const r = await call("update_profile", { subject: m[3], aspect: "role", text: said[1], refs: [said[2]] });
         moved.push(r.isError ? text(r) : m[3]);
         if (!r.isError) {
-          await call("write_page", { space: "personal", page: m[1], title: m[1].slice(7), kind: "person", summary: "项目 A 后端，常找本人确认退款字段", body: "## 通常找本人要什么\n\n确认退款字段的口径" });
+          await call("write_page", { base: revision(old), space: "personal", page: m[1], title: m[1].slice(7), kind: "person", summary: "项目 A 后端，常找本人确认退款字段", body: "## 通常找本人要什么\n\n确认退款字段的口径" });
           cards.push(m[1]);
           continue;
         }
       }
-      const r = await call("write_page", { space: "personal", page: m[1], title: m[1].slice(7), kind: "person", summary: "项目 A 后端，常找本人确认退款字段", body: `## 团队和角色\n\n项目 A 后端${ref ? `（[消息](${ref})）` : ""}` });
+      const r = await call("write_page", { base: revision(old), space: "personal", page: m[1], title: m[1].slice(7), kind: "person", summary: "项目 A 后端，常找本人确认退款字段", body: `## 团队和角色\n\n项目 A 后端${ref ? `（[消息](${ref})）` : ""}` });
       cards.push(r.isError ? text(r) : m[1]);
     }
     const filled: string[] = [];

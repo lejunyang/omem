@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { del, get, post, put } from "../../../api";
+import { del, get, post } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import RangeChoice from "../../../ui/RangeChoice.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -29,27 +29,12 @@ import { useWikiPage } from "../lib/wiki-page";
 
 const {
   router, space, slug, canRead, canWrite, canReview, viewer, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
-  draft, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
+  draft, startEdit, saveEdit, editProblem, resumeEdit, priorDraft, savingEdit, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
   lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
   loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
   topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,
 } = useWikiPage();
 const outline = useWikiOutline({ space: () => space.value, canRead: () => canRead.value, empty: () => !pages.value.length, plan: () => (planOpen.value = true) });
-function startEdit() {
-  if (!page.value) return;
-  draft.value = { title: page.value.meta.title, summary: page.value.meta.summary ?? "", body: page.value.body, kind: page.value.meta.kind ?? "" };
-  editing.value = true;
-}
-async function saveEdit() {
-  if (!page.value) return;
-  try {
-    await put(`/api/wiki/${space.value}/page/${page.value.slug}`, { title: draft.value.title, summary: draft.value.summary, body: draft.value.body, kind: draft.value.kind || page.value.meta.kind });
-  } catch (e) {
-    return toast((e as Error).message, "error");
-  }
-  toast("已保存（已记入页面历史）", "ok");
-  await loadPage();
-}
 async function remove() {
   const before = page.value;
   if (!page.value || !(await confirmDialog(`删除页面「${page.value.meta.title}」？`, { message: "历史仍保留在 Git 中。", okText: "删除", danger: true }))) return;
@@ -227,6 +212,14 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       </div>
 
       <article v-else-if="editing" class="article editor">
+        <div v-if="editProblem" class="edit-conflict" role="alert">
+          <span>页面有变化，刚才的修改还在下面。读入新版后，可以对照这份草稿合并。</span>
+          <button type="button" class="btn sm" :disabled="savingEdit" @click="resumeEdit">读入新版并保留草稿</button>
+        </div>
+        <details v-if="priorDraft" class="edit-conflict" open>
+          <summary>上次未保存的草稿，合并到下方新版后再保存</summary>
+          <pre>{{ priorDraft }}</pre>
+        </details>
         <input v-model="draft.title" class="input title-input" />
         <input v-model="draft.summary" class="input" placeholder="摘要：用户读完能得到什么" />
         <div v-if="kinds.length" class="kind-row">
@@ -240,7 +233,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           <span class="muted small">支持 Markdown、[[页面链接]]、[说明](src:材料id#L1-L5) 引用、mermaid 图。</span>
           <span class="spacer" />
           <button class="btn" @click="editing = false">取消</button>
-          <button class="btn primary" @click="saveEdit">保存</button>
+          <button class="btn primary" :disabled="savingEdit || editProblem" @click="saveEdit">保存</button>
         </div>
       </article>
 
@@ -707,6 +700,13 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.edit-conflict {
+  padding: 12px;
+  background: var(--warn-soft);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.edit-conflict pre { max-height: 35vh; overflow: auto; white-space: pre-wrap; }
 .editor {
   display: grid;
   gap: 10px;

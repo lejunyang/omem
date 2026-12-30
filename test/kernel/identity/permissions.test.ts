@@ -506,7 +506,7 @@ describe("roles and permissions", async () => {
     const correction = { method: "POST", body: JSON.stringify({ slug: "intro", wrong: "旧说法", right: "新说法" }) };
     expect((await as("ann", "/api/wiki/team/corrections", correction)).status).toBe(403);
     expect((await as("bob", "/api/wiki/other/corrections", correction)).status).toBe(403);
-    const page = JSON.stringify({ title: "介绍", body: "改过了" });
+    const page = JSON.stringify({ base: (await (await as("bob", "/api/wiki/team/page/intro")).json() as { revision: string }).revision, title: "介绍", body: "改过了" });
     expect((await as("ann", "/api/wiki/team/page/intro", { method: "PUT", body: page })).status).toBe(403);
     expect((await as("bob", "/api/wiki/team/page/intro", { method: "PUT", body: page })).status).toBe(200);
     // A contributor writes memories but not pages.

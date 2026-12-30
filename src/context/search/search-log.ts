@@ -197,6 +197,11 @@ export async function recordSearchCites(app: App, runId: string | null | undefin
   } catch (e) { warn(e); }
 }
 
+/** Isolated measurements only need the in-memory turn. Do not run the settlement or write usage. */
+export function discardSearchLog(app: App, runId: string) {
+  turns.get(app)?.delete(runId);
+}
+
 export async function finishSearchLog(app: App, runId: string) {
   const turn = turns.get(app)?.get(runId);
   if (!turn) return;

@@ -139,16 +139,16 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   });
   server.put("/api/wiki/:space/asks/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
-    const b = q(z.object({ asks: z.array(z.string()) }), req.body);
+    const b = q(z.object({ asks: z.array(z.string()), base: z.string().optional() }), req.body);
     await requireEditable(app, who(req), space, slug);
     const before = await openPage(app, who(req), space, slug);
-    const saved = await replacePageAsks(app, space, slug, b.asks);
+    const saved = await replacePageAsks(app, space, slug, b.asks, undefined, b.base ?? before.revision);
     await audit(app, who(req), "wiki.asks", saved.id, { before: (before.meta.asks ?? []).length, after: (saved.meta.asks ?? []).length });
-    return { asks: saved.meta.asks ?? [] };
+    return { asks: saved.meta.asks ?? [], ...(b.base ? { revision: saved.revision } : {}) };
   });
   server.put("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
-    const b = q(z.object({ title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
+    const b = q(z.object({ base: z.string().min(1).max(100).nullable().optional(), title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
     await requireEditable(app, who(req), space, slug);
     const kind = b.kind ?? (pageExists(app, space, slug) ? (await openPage(app, who(req), space, slug)).meta.kind : undefined);
     const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body: b.body });
@@ -157,7 +157,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
       const live = await citeIssues(app, space, b.body, { userId: who(req), spaces: null }, true);
       if (live.length) throw new HttpError(400, live.map(i => i.text).join("\n"));
     }
-    return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind, asks: b.asks }, body: b.body }, { actor: "user", replaceAsks: b.replaceAsks });
+    return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind, asks: b.asks }, body: b.body }, { base: b.base, userId: who(req), actor: "user", replaceAsks: b.replaceAsks });
   });
   server.delete("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };

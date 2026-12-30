@@ -10,7 +10,7 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace, relateSpaces, updateSpace } from "../../../src/core/spaces.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { importText } from "../../../src/context/sources/import.ts";
-import { pageExists, readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, pageExists, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { nominate, nextBatch, settleWrites } from "../../../src/context/wiki/distill.ts";
 import { getGeneration, pageChecks, reportText, startGeneration } from "../../../src/context/wiki/verify.ts";
 import { getRun, ResumeRunAt } from "../../../src/kernel/agent/run/runs.ts";
@@ -218,7 +218,7 @@ it("材料不足时记下缺口，等所引材料有变化再规划", async () =
 it("核对后发现材料不足，保留旧页并结束本次写作", async () => {
   writeFileSync(checkFile, "once");
   writeFileSync(writeFile, "insufficient-after-check");
-  await writePage(app, "project", "overview", { meta: { title: "概览", kind: "guide" }, body: "原来的退款规则。" }, { commit: false });
+  await writePage(app, "project", "overview", { meta: { title: "概览", kind: "guide" }, body: "原来的退款规则。" }, { base: pageBase(app, "project", "overview"), commit: false });
   const before = await readPage(app, "project", "overview");
   const g = await generate("insufficient-revision", [{ slug: "overview", title: "概览" }]);
   writeFileSync(writeFile, "write");

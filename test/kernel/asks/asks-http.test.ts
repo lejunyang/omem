@@ -25,7 +25,15 @@ describe("question fields through the existing editor API", async () => {
     expect(write.statusCode).toBe(200);
     expect(write.json().meta.asks).toEqual([ask]);
     expect((await server.inject({ method: "GET", url })).json().meta.asks).toEqual([ask]);
-    const clear = await server.inject({ method: "PUT", url, payload: { ...payload, asks: [], replaceAsks: true } });
+    const base = write.json().revision;
+    expect(base).toMatch(/^p[0-9a-f]{32}$/);
+    expect((await server.inject({ method: "PUT", url, payload })).statusCode).toBe(409);
+    const clear = await server.inject({ method: "PUT", url, payload: { ...payload, base, asks: [], replaceAsks: true } });
+    expect(clear.statusCode).toBe(200);
+    const conflict = await server.inject({ method: "PUT", url, payload: { ...payload, body: "旧稿", base } });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.body).not.toContain(payload.body);
+    expect((await server.inject({ method: "GET", url })).json().revision).toBe(clear.json().revision);
     expect(clear.json()).toMatchObject({ meta: { asks: [] }, body: write.json().body });
   });
   it("writes, replaces and inherits memory questions through the editor routes", async () => {
@@ -64,6 +72,8 @@ describe("dedicated question replacement APIs", async () => {
     const saved = await server.inject({ method: "PUT", url, payload: { asks: [nextAsk] } });
     expect(saved.statusCode).toBe(200);
     expect(saved.json()).toEqual({ asks: [nextAsk] });
+    const stale = await server.inject({ method: "PUT", url, payload: { base: before.revision, asks: [] } });
+    expect(stale.statusCode).toBe(409);
     expect(await readPage(app, "personal", p.slug)).toMatchObject({ meta: { ...before.meta, asks: [nextAsk] }, body: before.body });
     expect(await one(app.db, "select updated_at from pages where id=?", p.id)).toEqual(row);
     expect(await all(app.db, "select * from page_cites where page_id=?", p.id)).toEqual(cites);

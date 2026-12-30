@@ -23,6 +23,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
   // wiki-writer.md：页面写作，revise_source_finding / add_asks。
   {
     id: "wiki-write",
+    files: ["pages/publish.ts"],
     roles: ["wiki-writer"],
     runs: ["wiki-write"],
     reads: [

@@ -12,7 +12,7 @@ import { rmSync } from "node:fs";
 import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, qualityOverview, randomPages, randomStats, updateFlags, verdictOf, type Candidate } from "../../../src/context/sources/quality/audit.ts";
 import { aiText, aiTextLabel } from "../../../src/kernel/agent/ai/model-names.ts";
 import { saveProbe } from "../../../src/loops/improve/probe.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, writePage } from "../../../src/context/wiki/store.ts";
 import { recordCheck } from "../../../src/context/wiki/verify.ts";
 import { advanceAndWait, testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
@@ -27,7 +27,7 @@ async function setup() {
   return app;
 }
 const write = (app: TestApp, slug: string, by: { runId?: string; actor?: "agent" | "user"; kind?: string } = {}) =>
-  writePage(app, "personal", slug, { meta: { title: slug, summary: "", kind: by.kind ?? "howto" }, body: `关于 ${slug} 的内容。` }, { actor: by.actor ?? "agent", runId: by.runId, commit: false });
+  writePage(app, "personal", slug, { meta: { title: slug, summary: "", kind: by.kind ?? "howto" }, body: `关于 ${slug} 的内容。` }, { base: pageBase(app, "personal", slug), actor: by.actor ?? "agent", runId: by.runId, commit: false });
 const runOf = async (app: TestApp, kind: string) => (await createRun(app, { userId: "owner", kind: kind as never, spaceId: "personal", title: kind })).id;
 let seq = 0;
 async function audited(app: TestApp, pipeline: string, verdict: string, extra: { target?: string; writerRun?: string; writtenAt?: string; at?: string } = {}) {

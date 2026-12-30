@@ -14,7 +14,7 @@ import { addMember, createApiToken, createUser } from "../../../src/core/users.t
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { correctionCandidates, correctionLessons, createCorrection, listCorrections, type Correction } from "../../../src/context/wiki/corrections.ts";
-import { readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = await testApp();
@@ -42,7 +42,7 @@ async function seed(space: string, slug: string, body = "正确的示例正文",
     await run(app.db, "update runs set status = 'done' where id = ?", writer.id);
     return writer;
   });
-  await writePage(app, space, slug, { meta: { title: slug, kind: "guide" }, body }, { actor: "agent", runId: writer.id, commit: false });
+  await writePage(app, space, slug, { meta: { title: slug, kind: "guide" }, body }, { base: pageBase(app, space, slug), actor: "agent", runId: writer.id, commit: false });
   return writer.id;
 }
 function correction(space = "choice", slug = "guides/original"): Correction {

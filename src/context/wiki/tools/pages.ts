@@ -31,6 +31,7 @@ import { checkOnUse } from "../upkeep.ts";
 import { nearPages, matchesShelved } from "../pages/near.ts";
 import { listShelved, openWikiPage, requireEditable } from "../pages/shelved.ts";
 import { requestedPage } from "../pages/kind.ts";
+import { pageConflict } from "../pages/revision.ts";
 import { pageSent } from "../local-edit.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
@@ -140,6 +141,7 @@ export function registerPageReadTools() {
       const unsettled = ctx.view ? "" : await (await import("../questions.ts")).readerNote(ctx.app, id, p.slug, { canAnswer, reviewer: canWrite ? undefined : ctx.userId, scope: ctx.spaces, canSettle: canWrite && !canAnswer && may("settle_wiki_question") && may("write_page") });
       return [
         `页面 ${id}/${p.slug}${instead || (p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : "")} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
+        !ctx.view && canWrite && p.revision && may("write_page") ? `页面修订 ${p.revision}。整页改写时传给 write_page 的 base。` : "",
         asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
         notice,
         stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => (s.entry ? `src:${s.sourceId}` : s.uri)).join(", ")}` : "",
@@ -214,11 +216,12 @@ export function registerPageWriteTools() {
   def({
     name: "write_page",
     description:
-      "创建一篇 Wiki 页面，或改已有的（Markdown，会进入 Git 历史）。只改几处用 edits，别的字不动；新页和改动大的用 body 交整页。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
+      "创建一篇 Wiki 页面，或改已有的（Markdown，会进入 Git 历史）。只改几处用 edits，别的字不动；新页和改动大的用 body 交整页。改已有整页先 read_page 并传 base，冲突要重读合并。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
     write: true,
     writes: { output: "wiki-page", kind: "document", label: "Wiki 页面", text: a => a.body ?? a.edits?.map(e => e.new).join("\n") ?? "", target: a => a.page },
     schema: z.object({
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
+      base: z.string().min(1).max(100).optional().describe("读到的页面修订。新建不传。"),
       title: z.string().optional().describe("写整页必填；用 edits 时不改就不填"),
       section: z.string().optional().describe("归哪个栏目（栏目 id）；空间有收录提纲时新页必填，改已有的页不填就保持原来的"),
       asks: z.array(z.string()).optional().describe("用户会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
@@ -246,11 +249,11 @@ export function registerPageWriteTools() {
     }),
     handler: async (ctx, sent) => {
       const id = await wikiSpace(ctx, sent.space);
-      const a = await pageSent(ctx.app, ctx.runId, checkSlug(sent.page), async () => {
-        if (!pageExists(ctx.app, id, sent.page)) return null;
-        const p = await openPage(ctx.app, ctx.userId, id, checkSlug(sent.page));
-        return { title: p.meta.title, summary: p.meta.summary ?? "", body: p.body };
-      }, sent);
+      const slug = checkSlug(sent.page);
+      const existed = pageExists(ctx.app, id, slug);
+      const previous = existed ? await openPage(ctx.app, ctx.userId, id, slug) : null;
+      const a = await pageSent(ctx.app, ctx.runId, slug, () => previous
+        ? { title: previous.meta.title, summary: previous.meta.summary ?? "", body: previous.body } : null, sent);
       const refuse = async (codes: string[], message: string, status = 400) => {
         // A write_page row records the submitting role and slug, without copying the draft.
         await logRejection(ctx.app, id, { tool: "write_page", kind: ctx.role ?? ctx.spec ?? "agent", content: a.page }, codes.map(code => ({ code })), provenance(ctx));
@@ -263,14 +266,15 @@ export function registerPageWriteTools() {
         const kept = await seqFilter(cited, (c) => isRestricted(ctx.app, c));
         if (kept.length) await refuse(["cite-restricted"], `共享空间的页面不能引用只对部分人开放的材料：${kept.join("、")}。换成可以公开给空间成员的依据，或写进个人空间。`);
       }
-      const existed = pageExists(ctx.app, id, a.page);
       // The host's checks (wiki/checks.ts): lost entries, citations that do not hold or others cannot open,
       // code named in plain text that could be cited, length. A writing run's own page is a draft until checked (wiki/verify.ts).
       const wc = await import("../checks.ts");
       const wv = await import("../verify.ts");
-      const slug = checkSlug(a.page);
       const draft = await wv.draftTarget(ctx.app, ctx.runId, id, slug);
-      const previous = existed ? await openPage(ctx.app, ctx.userId, id, slug) : null;
+      const job = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
+      const prior = draft ? await wv.draftOf(ctx.app, ctx.runId!) : null;
+      const started = job?.kind === "wiki-write" && job.spaceId === id && (job.input.brief as { slug?: string })?.slug === slug
+        ? job.output.wikiPageBase : undefined;
       const before = previous?.body ?? null;
       // A page whose evidence was deleted in part: only its covered paragraphs are taken.
       const only = await (await import("../../erasure/rewrite.ts")).coveredOnly(ctx.app, ctx.runId, previous, a);
@@ -286,7 +290,7 @@ export function registerPageWriteTools() {
       if (!existed && !draft && !forSomeone) await requireEditable(ctx.app, ctx.userId, id, slug);
       if (!existed && !forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
         await refuse(["nomination-required"], "后台运行里只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
-      const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, existed, run: ctx.runId ? await getRun(ctx.app, ctx.runId) : null });
+      const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, existed, run: job });
       const check = async (body: string) => wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body, before, readable: ctx.spaces, restoreLost: await wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       const checked = await check(only ? a.body : a.body.replace(/^#\s+.+\n+/, ""));
       if (!existed && forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && matchesShelved(await listShelved(ctx.app, ctx.userId, id), slug, a.title))
@@ -310,12 +314,18 @@ export function registerPageWriteTools() {
       if (checked.fixes.length) await wv.noteWriteCheck(ctx.app, ctx.runId, { restored: 1 });
       const questions = (a.questions ?? []).map((q) => (typeof q === "string" ? { question: q } : q)).filter((q) => q.question.trim());
       const notes = checked.notes.length ? `\n${checked.notes.map((n) => `- ${n}`).join("\n")}` : "";
+      // A local edit is applied to the exact text read above. Full rewrites must supply a base.
+      // A writer's revisions of its own draft never acquire a newer published base.
+      const base = prior ? prior.base : a.base !== undefined ? a.base
+        : typeof started === "string" || started === null ? started
+        : a.edits?.length || only ? previous?.revision ?? null : null;
+      if (base === undefined || (previous?.revision ?? null) !== base || (a.base && a.base !== base)) throw pageConflict();
       if (draft) {
-        await wv.saveDraft(ctx.app, ctx.runId!, { slug, title: a.title, summary: a.summary, kind, section: section?.id, body, reason: a.reason, questions, asks: a.asks, replaceAsks: a.replace_asks });
+        await wv.saveDraft(ctx.app, ctx.runId!, { slug, base, title: a.title, summary: a.summary, kind, section: section?.id, body, reason: a.reason, questions, asks: a.asks, replaceAsks: a.replace_asks });
         await setRunOutput(ctx.app, ctx.runId!, { writeNotes: checked.notes });
         return `已保存页面 ${id}/${slug} 的草稿（${wc.textLength(body)} 字）：写作结束后由核对角色对照材料和代码核对，有问题会交回给你改，通过后发布。${notes}`;
       }
-      const p = await writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, section: section?.id, asks: a.asks }, body }, { replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
+      const p = await writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, section: section?.id, asks: a.asks }, body }, { base, userId: ctx.userId, replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
       // The log is read by whoever reads the space: a page kept 仅私下 does not show in it.
       if (p.meta.visibility !== "private") appendLog(ctx.app, id, `${existed ? "更新" : "新建"} [[${p.slug}]]${a.reason ? "：" + a.reason : ""}`);
       if (ctx.runId) await ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: new Date().toISOString() } });

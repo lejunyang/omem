@@ -77,7 +77,7 @@ import { startServer } from "../src/app/http/server.ts";
 import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
-import { writePage } from "../src/context/wiki/store.ts";
+import { readPage, writePage } from "../src/context/wiki/store.ts";
 import { changeShelf } from "../src/context/wiki/pages/shelved.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
@@ -3260,6 +3260,18 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1200);
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
+  { name: "wiki-merge-edits", path: "/wiki/shop/refund/confirmation", prepare: async p => {
+    await p.getByRole("button", { name: "编辑", exact: true }).first().click();
+    const input = p.locator(".body-input");
+    await input.fill("先验收部分发货的订单，周四之前补齐剩余场景。");
+    const current = await readPage(app, "shop", "refund/confirmation");
+    await writePage(app, current.spaceId, current.slug, {
+      meta: current.meta, body: "周三验收运费分摊。剩余场景周五前由小林确认。",
+    }, { base: current.revision, actor: "user" });
+    await p.getByRole("button", { name: "保存", exact: true }).click();
+    await p.getByRole("button", { name: "读入新版并保留草稿" }).click();
+    await p.locator("details.edit-conflict pre").waitFor();
+  } },
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
   { name: "wiki-shelved", path: "/wiki/shop/refund/old-flow", prepare: async (p) => { await p.getByRole("button", { name: /收起的 \d+ 页/ }).click(); await p.waitForTimeout(500); } },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },

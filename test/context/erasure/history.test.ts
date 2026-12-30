@@ -6,7 +6,7 @@ import { confirm, erasure, goOn } from "../../../src/context/erasure/service.ts"
 import { carryOut } from "../../../src/context/erasure/history/carry-out.ts";
 import { findErased } from "../../../src/context/erasure/history/find.ts";
 import { conclude } from "../../../src/context/erasure/rewrite.ts";
-import { readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { member } from "./fixture.ts";
 import { testApp } from "../../helpers.ts";
 import { erase, files, gitWith, MARK, SPACE, written } from "./history-fixture.ts";
@@ -27,7 +27,7 @@ describe("知识库历史里还有什么", () => {
     const app = await open();
     await written(app);
     const lin = await member(app, "lin", "小林"), own = `小林自己也听说了，暗号定成${MARK}，先别告诉别人，周五之前名单发给你`;
-    for (const body of [own, "后来改掉了"]) await writePage(app, lin, "heard", { meta: { title: "听说" }, body }, { actor: "agent" });
+    for (const body of [own, "后来改掉了"]) await writePage(app, lin, "heard", { meta: { title: "听说" }, body }, { base: pageBase(app, lin, "heard"), actor: "agent" });
     const id = await erase(app);
     expect(gitWith(app.libraryDir, MARK).length).toBeGreaterThan(8);
     const before = files(app.libraryDir), plan = await findErased(app, app.libraryDir);
@@ -49,12 +49,12 @@ describe("知识库历史里还有什么", () => {
     expect((await findErased(app, app.libraryDir)).touched.size).toBe(0);
     // A run that was already going writes it once more.
     await writePage(app, SPACE, "late", { meta: { title: "迟到的" }, body: `又写了一遍：${MARK}。[聊天](src:${chat}#L1)` }, { actor: "agent" });
-    await writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `${(await readPage(app, SPACE, "duty")).body}\n\n暗号还是${MARK}。[聊天](src:${chat}#L1)` }, { actor: "agent" });
+    await writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `${(await readPage(app, SPACE, "duty")).body}\n\n暗号还是${MARK}。[聊天](src:${chat}#L1)` }, { base: pageBase(app, SPACE, "duty"), actor: "agent" });
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 25 * 3600_000);
     await goOn(app);
     expect(await one(app.db, "select status from erasures where id = ?", id)).toEqual({ status: "erased" });
-    await writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `值班两周一轮。[值班](src:${doc}#L1)\n\n周一上午十点交接。[值班](src:${doc}#L2)` }, { actor: "agent" });
+    await writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `值班两周一轮。[值班](src:${doc}#L1)\n\n周一上午十点交接。[值班](src:${doc}#L2)` }, { base: pageBase(app, SPACE, "duty"), actor: "agent" });
     const plan = await findErased(app, app.libraryDir);
     expect(slugs(plan.found)).toContain("late.md");
     // Covered, written into once more, written again: only what stood in between goes.

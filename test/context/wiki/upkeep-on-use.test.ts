@@ -6,7 +6,7 @@ import { searchRun } from "../../../src/context/search/trace.ts";
 import * as importer from "../../../src/context/sources/import.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { syncSpace } from "../../../src/context/wiki/jobs/pages.ts";
-import { confirmPage, listPages, staleDetail, writePage } from "../../../src/context/wiki/store.ts";
+import { readPage, confirmPage, listPages, staleDetail, writePage } from "../../../src/context/wiki/store.ts";
 import { runWikiUpkeep, SETTLE_MS, upkeepStatus } from "../../../src/context/wiki/upkeep.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { updateSpace } from "../../../src/core/spaces.ts";
@@ -92,7 +92,7 @@ it("read_page 首次打开只排一次，巡检写回后引用和提示一起恢
   await run(app.db, "update runs set status = 'running' where id = ?", lint.id);
   expect((await callTool(ctx, "read_page", { page: slug })).text).toContain(notice);
   const written = await callTool({ ...ctx, role: "wiki-linter", runId: lint.id }, "write_page",
-    { page: slug, title: "差旅报销", summary: "报销期限", body: `出差后三天内提交。${cite}` });
+    { base: (await readPage(app, spaceId, slug)).revision, page: slug, title: "差旅报销", summary: "报销期限", body: `出差后三天内提交。${cite}` });
   expect(written.isError, written.text).toBe(false);
   expect(await staleDetail(app, spaceId)).toEqual([]);
   const read = await callTool(ctx, "read_page", { page: slug });

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join, relative, sep } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, withinTx } from "../../../core/db.ts";
+import { all, one, run, tx, dbTurn, withinTx } from "../../../core/db.ts";
 import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { APPEND_ONLY } from "../../sources/links/anchor.ts";
 import { anchorHolder, dropHolder, refreshAnchors } from "../../sources/links/cite-anchors.ts";
@@ -18,7 +18,8 @@ import { pageOrigin } from "../origin.ts";
 import { isWikiKnowledgePage } from "./kind.ts";
 import { isHiddenPrivate, privateFilter, seesPrivateIn, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
 import { liveId } from "../../../kernel/peers/live-citations.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
+import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { installPage, pageConflict, requireRevision, snapshot } from "./revision.ts";
 
 export type PageMeta = {
   title: string;
@@ -39,7 +40,7 @@ export type PageMeta = {
   visibility_by?: string;
   [key: string]: unknown;
 };
-export type Page = { id: string; spaceId: string; slug: string; meta: PageMeta; body: string; updatedAt: string };
+export type Page = { id: string; spaceId: string; slug: string; meta: PageMeta; body: string; updatedAt: string; revision?: string };
 /**
  * Originals that only grow (chat lines are appended, never rewritten): new lines leave the cited ones as
  * they were, so such an original having grown is not "changed" for the page (not counted, not checked).
@@ -261,52 +262,90 @@ export async function removeIndex(app: App, id: string) {
   await dropHolder(app, `page:${id}`);
 }
 
+/** The current physical file. An old alias is never a blank path for a new page. */
+export function pageBase(app: App, space: string, path: string) {
+  const slug = checkSlug(path);
+  return snapshot(pageFile(app, space, slug), `${space}/${slug}`)?.revision ?? null;
+}
+
+type WritePageOptions = {
+  actor?: string; message?: string; commit?: boolean; replaceAsks?: boolean; runId?: string | null;
+  /** Omitted only for creation. A version is not a permission grant. */
+  base?: string | null; userId?: string;
+};
+
 export async function writePage(
-  app: App,
-  spaceId: string,
-  slugInput: string,
-  input: { meta: PageMeta; body: string },
-  opts: { actor?: string; message?: string; commit?: boolean; replaceAsks?: boolean; /** The run that wrote it, for the nightly audit (quality/audit.ts). */ runId?: string | null } = {},
+  app: App, spaceId: string, slugInput: string, input: { meta: PageMeta; body: string }, opts: WritePageOptions = {},
 ): Promise<Page> {
-  const slug = checkSlug(slugInput);
-  // Who wrote this version: an agent's run or the owner (a page mirrored from another node is neither).
-  let createdAt: string | undefined;
-  if (opts.actor !== "peer") {
-    const at = now();
-    const actor = opts.actor === "user" ? "user" : "agent";
-    const origin = actor === "agent" && opts.runId && isWikiKnowledgePage(spaceId, slug, input.meta.kind)
-      ? await pageOrigin(app, opts.runId, spaceId, slug) : null;
-    // 有来由的知识页用建页时间认出第一笔写入，改写时索引保留原建页时间。
-    if (origin) createdAt = at;
-    await run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)", spaceId, slug, at, actor, opts.runId ?? null, origin);
-  }
-  const file = pageFile(app, spaceId, slug);
-  mkdirSync(dirname(file), { recursive: true });
-  // A rewrite keeps the paths the page used to have (move_page records them): links and memories
-  // that point at an old path keep opening it. Writers only send title, summary and kind.
-  const before: PageMeta = existsSync(file) ? parsePage(readFileSync(file, "utf8")).meta : { title: input.meta.title };
-  // Its range too: the person's own choice, else 仅私下 while any of what it cites is.
-  const range = before.visibility_by ? { visibility: before.visibility, visibility_by: before.visibility_by }
-    : { visibility: await writtenPrivate(app, spaceId, pageRefs(input.body), opts.runId) ? "private" as const : undefined };
-  const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
-  const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
-  const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
-  writeFileSync(file, serializePage(meta, input.body));
-  await indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
-  if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);
-  return readPage(app, spaceId, slug);
+  const slug = checkSlug(slugInput), id = `${spaceId}/${slug}`, file = pageFile(app, spaceId, slug);
+  return dbTurn(async () => {
+    const prior = snapshot(file, id);
+    requireRevision(prior, opts.base);
+    if (!prior && (existsSync(shelvedFile(app, spaceId, slug)) || await resolveSlug(app, spaceId, slug) ||
+      await mergedPage(app, spaceId, slug) || await one(app.db, "select 1 from pages where id=?", id))) throw pageConflict();
+    const before: PageMeta = prior ? parsePage(prior.text).meta : { title: input.meta.title };
+    let receipt: { at: string; actor: string; origin: string | null } | undefined;
+    // Who wrote this version: an agent's run or the owner (a page mirrored from another node is neither).
+    let createdAt: string | undefined;
+    if (opts.actor !== "peer") {
+      const at = now();
+      const actor = opts.actor === "user" ? "user" : "agent";
+      const origin = actor === "agent" && opts.runId && isWikiKnowledgePage(spaceId, slug, input.meta.kind)
+        ? await pageOrigin(app, opts.runId, spaceId, slug) : null;
+      // 有来由的知识页用建页时间认出第一笔写入，改写时索引保留原建页时间。
+      if (origin) createdAt = at;
+      receipt = { at, actor, origin };
+    }
+    // Its range too: the person's own choice, else 仅私下 while any of what it cites is.
+    const range = before.visibility_by ? { visibility: before.visibility, visibility_by: before.visibility_by }
+      : { visibility: await writtenPrivate(app, spaceId, pageRefs(input.body), opts.runId) ? "private" as const : undefined };
+    const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
+    const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
+    const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
+    mkdirSync(dirname(file), { recursive: true });
+    let written: string | undefined;
+    try {
+      await tx(app.db, async () => {
+        if (opts.userId) {
+          await requirePerm(app, opts.userId, "wiki.write", spaceId);
+          if (prior && await isHiddenPrivate(app, opts.userId, "page", id)) throw new HttpError(404, "页面不存在或不可编辑");
+        }
+        if (receipt) await run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)",
+          spaceId, slug, receipt.at, receipt.actor, opts.runId ?? null, receipt.origin);
+        const saved = installPage(file, id, prior, serializePage(meta, input.body));
+        written = saved.revision;
+        await indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
+        requireRevision(snapshot(file, id), written);
+      });
+    } catch (e) {
+      // Roll back only our own installation. A manual edit during indexing belongs to its author.
+      const current = written && snapshot(file, id);
+      if (current && current.revision === written) {
+        if (prior) installPage(file, id, current, prior.text);
+        else rmSync(file);
+      }
+      throw e;
+    }
+    if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);
+    return readPage(app, spaceId, slug);
+  });
 }
 
 /** Append retrieval metadata without certifying the page's existing citations again. */
 export async function addPageAsks(app: App, spaceId: string, slug: string, asks: string[], reason?: string) {
   const page = await readPage(app, spaceId, slug);
-  const next = await replacePageAsks(app, spaceId, page.slug, [...(page.meta.asks ?? []), ...asks], `agent: add asks ${page.id}${reason ? ` — ${reason}` : ""}`);
+  const next = await replacePageAsks(app, spaceId, page.slug, [...(page.meta.asks ?? []), ...asks], `agent: add asks ${page.id}${reason ? ` — ${reason}` : ""}`, page.revision);
   return { page: next, changed: JSON.stringify(next.meta.asks ?? []) !== JSON.stringify(page.meta.asks ?? []) };
 }
 
 /** Replace retrieval metadata while keeping the page's writing and citation state. */
-export async function replacePageAsks(app: App, spaceId: string, slug: string, asks: string[], message?: string) {
+export async function replacePageAsks(app: App, spaceId: string, slug: string, asks: string[], message?: string, base?: string) {
+  return dbTurn(() => replaceCurrentAsks(app, spaceId, slug, asks, message, base));
+}
+
+async function replaceCurrentAsks(app: App, spaceId: string, slug: string, asks: string[], message?: string, base?: string) {
   const page = await readPage(app, spaceId, slug);
+  if (base && base !== page.revision) throw pageConflict();
   const meta = { ...page.meta, asks: cleanAsks(asks, page.meta.title, 8) };
   if (JSON.stringify(meta.asks) === JSON.stringify(page.meta.asks ?? [])) return page;
   writeFileSync(pageFile(app, spaceId, page.slug), serializePage(meta, page.body));
@@ -351,9 +390,10 @@ export async function readPage(app: App, spaceId: string, slugInput: string): Pr
   }
   const slug = resolved ?? asked;
   const file = pageFile(app, spaceId, slug);
-  if (!existsSync(file)) throw new HttpError(404, `页面不存在：${spaceId}/${asked}`);
-  const { meta, body } = parsePage(readFileSync(file, "utf8"));
-  return { id: `${spaceId}/${slug}`, spaceId, slug, meta, body, updatedAt: statSync(file).mtime.toISOString() };
+  const current = snapshot(file, `${spaceId}/${slug}`);
+  if (!current) throw new HttpError(404, `页面不存在：${spaceId}/${asked}`);
+  const { meta, body } = parsePage(current.text);
+  return { id: `${spaceId}/${slug}`, spaceId, slug, meta, body, updatedAt: current.updatedAt, revision: current.revision };
 }
 
 /** The page as `viewer` opens it by name; one kept from them (仅私下) is as missing as one that never was. */

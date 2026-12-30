@@ -10,7 +10,7 @@ import { citationKey, type RemoteTarget, type RemoteWindow } from "./live-citati
 import { invite, peerJson, syncPeer } from "./peers.ts";
 import { search, type SearchOptions } from "../../context/search/search.ts";
 import { deleteSource, sourceText, upsertSource } from "../../context/sources/store.ts";
-import { deletePage, readPage, writePage } from "../../context/wiki/store.ts";
+import { deletePage, pageBase, readPage, writePage } from "../../context/wiki/store.ts";
 import { getMemory, remember, retract, type MemoryKind } from "../../context/memory/store.ts";
 import { keptHere, keptHereIds } from "../identity/visibility.ts";
 import { contextActive } from "../modules/context-state.ts";
@@ -480,7 +480,8 @@ async function applyChange(app: App, s: SubRow, c: Change) {
       return;
     }
     const d = c.data as { slug: string; meta: { title: string } & Record<string, unknown>; body: string };
-    await writePage(app, space, d.slug, { meta: d.meta, body: await localRefs(app, s.peer, d.body) }, { actor: "peer", message: `peer ${s.peer}: sync ${d.slug}` });
+    const base = pageBase(app, space, d.slug);
+    await writePage(app, space, d.slug, { meta: d.meta, body: await localRefs(app, s.peer, d.body) }, { base, actor: "peer", message: `peer ${s.peer}: sync ${d.slug}` });
   } else if (c.entity === "memory") {
     const local = await aliasOf(app, s.peer, "memory", c.id);
     const d = c.data as { kind: MemoryKind; subject: string; content: string; status: string; sourceRefs: string[] } | undefined;

@@ -3,7 +3,7 @@ import type { App } from "../../../../src/core/app.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { definitionsNamed, listDefinitions, unsettledDefinitions } from "../../../../src/context/metrics/definitions.ts";
-import { writeWorkFile } from "../../../../src/context/sources/work.ts";
+import { workBase, writeWorkFile } from "../../../../src/context/sources/work.ts";
 import * as distill from "../../../../src/context/wiki/distill.ts";
 import { decideNomination } from "../../../../src/context/wiki/distill/nominations.ts";
 import { dataTask, rowsOf } from "../../../../src/context/wiki/distill/tasks.ts";
@@ -52,7 +52,8 @@ describe("提名的结果：不等人确认，也不因为等不到 AI 搁下", 
 
   it("口径条目的“待确认”读得出来：数据页、写作任务和精读都看得到，定下来就没有了", async () => {
     const app = await fresh();
-    const write = (extra: string) => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/埋点/退款提交.md", text: `# 退款提交\n\n- 系统：埋点\n- 别名：refund_submit\n- 最近确认：2026-12-20\n\n## 是什么\n用户点提交时上报。\n${extra}\n## 依据\n- 说明文档\n` });
+    const path = "数据/口径/埋点/退款提交.md";
+    const write = async (extra: string) => writeWorkFile(app, { spaceId: "shop", path, base: await workBase(app, "shop", path), text: `# 退款提交\n\n- 系统：埋点\n- 别名：refund_submit\n- 最近确认：2026-12-20\n\n## 是什么\n用户点提交时上报。\n${extra}\n## 依据\n- 说明文档\n` });
     await write("\n## 待确认\n- 按点击还是按成功算：报表写前者，字段说明写后者。\n  看到上报代码就能定。\n- 是否含测试账号\n");
     const points = ["按点击还是按成功算：报表写前者，字段说明写后者。", "是否含测试账号"];
     expect((await listDefinitions(app, ["shop"])).map(d => d.unsettled)).toEqual([points]);

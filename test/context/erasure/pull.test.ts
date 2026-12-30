@@ -244,7 +244,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const { here, there, chat, doc } = await two(), e = await forget(here, chat, true);
     await goOn(here);
     const [old] = await all<{ id: string }>(here.db, "select id from memories where subject = '值班'"), page = await readPage(here, "personal-mei", "duty");
-    await writePage(here, "personal-mei", "duty", { meta: page.meta, body: `值班两周一轮。[值班](src:${doc}#L1)\n\n周一上午交接。[值班](src:${doc}#L2)` });
+    await writePage(here, "personal-mei", "duty", { meta: page.meta, body: `值班两周一轮。[值班](src:${doc}#L1)\n\n周一上午交接。[值班](src:${doc}#L2)` }, { base: page.revision });
     await supersede(here, old.id, { content: "值班两周一轮", sourceRefs: [`src:${doc}#L1`] });
     await goOn(here);
     expect(await erasure(here, "mei", e.id)).toMatchObject({ toRewrite: 0, rewritten: 2 });

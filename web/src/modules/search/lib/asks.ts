@@ -38,7 +38,7 @@ export function askTargetOf(ref: string): AskTarget | null {
 }
 
 const pagePath = (t: { space: string; slug: string }) => `/api/wiki/${encodeURIComponent(t.space)}/page/${t.slug.split("/").map(encodeURIComponent).join("/")}`;
-type PageData = { meta: { title: string; summary?: string; kind?: string; asks?: string[] }; body: string };
+type PageData = { revision?: string; meta: { title: string; summary?: string; kind?: string; asks?: string[] }; body: string };
 export type Loaded = { title: string; asks: string[]; limit: number; save: (asks: string[]) => Promise<string[]> };
 
 /**
@@ -53,8 +53,9 @@ export async function loadAsks(t: AskTarget): Promise<Loaded> {
   return { title: page.meta.title, asks: page.meta.asks ?? [], limit: ASK_LIMIT.page, save: (asks) => savePageAsks(t, page, asks) };
 }
 
-export async function savePageAsks(t: { space: string; slug: string }, _page: PageData, asks: string[]): Promise<string[]> {
-  const saved = await put<{ asks: string[] }>(`/api/wiki/${encodeURIComponent(t.space)}/asks/${t.slug.split("/").map(encodeURIComponent).join("/")}`, { asks });
+export async function savePageAsks(t: { space: string; slug: string }, page: PageData, asks: string[]): Promise<string[]> {
+  const saved = await put<{ asks: string[]; revision?: string }>(`/api/wiki/${encodeURIComponent(t.space)}/asks/${t.slug.split("/").map(encodeURIComponent).join("/")}`, { asks, ...(page.revision ? { base: page.revision } : {}) });
+  if (saved.revision) page.revision = saved.revision;
   return saved.asks;
 }
 export const saveMemoryAsks = (id: string, asks: string[]) => put<{ asks: string[] }>(`/api/memories/${encodeURIComponent(id)}/asks`, { asks });

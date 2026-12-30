@@ -1,3 +1,4 @@
+import { pageBase } from "../../../src/context/wiki/pages/storage.ts";
 import { setImmediate } from "node:timers/promises";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,7 +54,7 @@ const adopt = (app: Awaited<ReturnType<typeof testApp>>, p: Proposal, userId = "
 const undo = (app: Awaited<ReturnType<typeof testApp>>, p: Proposal) =>
   decideProposal(app, caller("lead"), p.ref, { action: "undo", version: p.version });
 const put = (app: Awaited<ReturnType<typeof testApp>>, space: string, slug: string, body: string) =>
-  writePage(app, space, slug, { meta: { title: "参考页", kind: "guide" }, body }, { actor: "user" });
+  writePage(app, space, slug, { meta: { title: "参考页", kind: "guide" }, body }, { actor: "user", base: pageBase(app, space, slug) });
 function context(app: Awaited<ReturnType<typeof testApp>>, userId: string): ToolContext {
   return { app, userId, runId: null, spaceId: targetSpace, spaces: null, actor: "agent",
     tools: new Set(["propose_promotion", "list_proposals", "read_proposal", "read_page", "search"]) };

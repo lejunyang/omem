@@ -3,7 +3,7 @@ import type { App } from "../../../../core/app.ts";
 import { all } from "../../../../core/db.ts";
 import type { Section } from "../../../../context/wiki/outline/schema.ts";
 import { listSections, writeSections } from "../../../../context/wiki/outline/sections.ts";
-import { listPages, readPage, writePage, type PageMeta } from "../../../../context/wiki/store.ts";
+import { listPages, pageBase, readPage, writePage, type PageMeta } from "../../../../context/wiki/store.ts";
 
 /** Lines of a material; both null when the whole of it is meant. */
 export type Cite = { source: string; from: number | null; to: number | null };
@@ -28,7 +28,7 @@ export async function copyWiki(app: App, spaceId: string): Promise<WikiCopy> {
 /** Into a disposable copy, whose Git history nobody reads: written without a commit each. */
 export async function placeWiki(app: App, { spaceId, sections, pages }: WikiCopy, userId: string) {
   if (sections.length) await writeSections(app, spaceId, sections, userId, "放进评测用的副本");
-  for (const { slug, meta, body } of pages) await writePage(app, spaceId, slug, { meta, body }, { actor: "user", commit: false });
+  for (const { slug, meta, body } of pages) await writePage(app, spaceId, slug, { meta, body }, { base: pageBase(app, spaceId, slug), actor: "user", commit: false });
 }
 
 export function grouped<T>(items: readonly T[], keyOf: (item: T) => string): T[][] {

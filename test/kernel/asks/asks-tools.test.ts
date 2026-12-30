@@ -19,11 +19,11 @@ const ask = "按钮按下毫无反应";
 describe("question writing tools", () => {
   it("accepts questions on writes, merges page rewrites and replaces memory versions explicitly", async () => {
     const ctx = await context();
-    await writePage(ctx.app, "personal", "guides/protocol", { meta: { title: "入口校验" }, body: "检查协议入口" });
-    const page = { page: "guides/protocol", title: "入口校验", summary: "如何校验入口", body: "检查服务声明", asks: [ask] };
+    const first = await writePage(ctx.app, "personal", "guides/protocol", { meta: { title: "入口校验" }, body: "检查协议入口" });
+    const page = { base: first.revision, page: "guides/protocol", title: "入口校验", summary: "如何校验入口", body: "检查服务声明", asks: [ask] };
     expect((await callTool(ctx, "write_page", page)).isError).toBe(false);
     expect((await readPage(ctx.app, "personal", page.page)).meta.asks).toEqual([ask]);
-    expect((await callTool(ctx, "write_page", { ...page, asks: [], replace_asks: true })).isError).toBe(false);
+    expect((await callTool(ctx, "write_page", { ...page, base: (await readPage(ctx.app, "personal", page.page)).revision, asks: [], replace_asks: true })).isError).toBe(false);
     expect((await readPage(ctx.app, "personal", page.page)).meta.asks).toEqual([]);
     expect((await callTool(ctx, "remember", { content: "核对协议版本", kind: "experience", asks: [ask] })).isError).toBe(false);
     const id = (await all<{ id: string }>(ctx.app.db, "select id from memories"))[0].id;

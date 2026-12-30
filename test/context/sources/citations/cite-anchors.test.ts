@@ -14,7 +14,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { anchorSummary, citeText, findingHolder, gitBlobId, holderAnchors, type Anchor } from "../../../../src/context/sources/links/cite-anchors.ts";
 import { mergeSources } from "../../../../src/context/sources/links/duplicates.ts";
 import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
-import { writePage } from "../../../../src/context/wiki/store.ts";
+import { pageBase, writePage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 const app = await testApp();
@@ -193,12 +193,12 @@ describe("citation anchors", () => {
 
     await code("src/page-cited.ts", refund.replace("order.paid", "order.status === 'paid'"));
     expect((await anchor("page:shop/refund", id)).state).toBe("changed");
-    await writePage(app, "shop", "refund", { meta: { title: "退款流程" }, body: `已支付才退款，见 [退款](src:${id}#L2-L4)，另见 [常量](src:${other}#L1-L2)。` }, { commit: false });
+    await writePage(app, "shop", "refund", { meta: { title: "退款流程" }, body: `已支付才退款，见 [退款](src:${id}#L2-L4)，另见 [常量](src:${other}#L1-L2)。` }, { base: pageBase(app, "shop", "refund"), commit: false });
     // A save that is a re-check (cite-anchors.md §11): the changed passage is anchored again at the lines the page names.
     expect(await anchor("page:shop/refund", id)).toMatchObject({ state: "same", line_start: 2, line_end: 4, quote: "if (order.status === 'paid') { return issueRefund(order.id); }" });
     expect(await anchor("page:shop/refund", other)).toMatchObject({ state: "same" });
 
-    await writePage(app, "shop", "refund", { meta: { title: "退款流程" }, body: `另见 [常量](src:${other}#L1-L2)。` }, { commit: false });
+    await writePage(app, "shop", "refund", { meta: { title: "退款流程" }, body: `另见 [常量](src:${other}#L1-L2)。` }, { base: pageBase(app, "shop", "refund"), commit: false });
     expect((await holderAnchors(app, "page:shop/refund")).map((a) => a.source_id)).toEqual([other]);
   });
 

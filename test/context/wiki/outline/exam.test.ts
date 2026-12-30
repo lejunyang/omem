@@ -1,6 +1,7 @@
 /** 核对之前拿问题考页面（outline/exam.ts）：假角色交草稿和核对结论，假决策接口按页面里有没有“关键词”回答。 */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../../../src/main.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { getGeneration, pageChecks, reportText, saveDraft, settleWikiRun, startGeneration, writeAndVerify } from "../../../../src/context/wiki/verify.ts";
 import { run } from "../../../../src/core/db.ts";
@@ -74,6 +75,7 @@ const record = async () => (await pageChecks(app, "personal", "guide/refund"))[0
 
 it("都答得上：不多写一轮；问题取规划和页面现有的问法，开头单独考第一个，链接地址不给看", async () => {
   await writePage(app, "personal", "guide/refund", { meta: { title: "退款多久到账", summary: "示例", kind: "guide", asks: ["原来问过的「三天」问题"] }, body: "旧的示例正文。" }, { actor: "user" });
+  await upsertSource(app, { spaceId: "personal", kind: "note", uri: "abc", title: "到账依据", text: "到账\n三天" });
   bodies = ["[到账](src:abc#L1-L2)三天，见 [[guide/other|渠道单号]]。\n\n## 细节\n\n后面的内容。"];
   await work((await writeRun()).id);
   expect(slots()).toEqual(["wiki/initial", "wiki/check/1/1"]);

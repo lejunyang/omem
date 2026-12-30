@@ -39,10 +39,11 @@ import { json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
 import type { RoleName } from "../../core/config.ts";
-import { extractCites, folderOverview, listPages, pageExists, readPage, writePage, appendLog } from "./store.ts";
+import { extractCites, folderOverview, listPages, pageBase, pageExists, readPage, appendLog } from "./store.ts";
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
 import { liveId } from "../../kernel/peers/live-citations.ts";
-import { citeIssues, codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
+import { publishDraft } from "./pages/publish.ts";
+import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
 import { editTask, reviseTask } from "./local-edit.ts";
 import { writeSection, type gateAI } from "./outline/planning.ts";
@@ -63,7 +64,7 @@ export const isWrong = (f: Finding) => FACT_KINDS.has(f.kind) && (f.impact ?? "w
 
 export type PageBrief = { slug: string; title: string; kind: string; question: string; asks?: string[]; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 export type Finding = { quote: string; kind: string; impact?: "wrong" | "ref" | "gap"; problem: string; basis: string; fix?: string; question?: string };
-export type Draft = { slug: string; title: string; summary: string; kind: string; section?: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
+export type Draft = { base?: string | null; slug: string; title: string; summary: string; kind: string; section?: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
 export type CheckRecord = {
   runId: string;
   at: string;
@@ -104,7 +105,9 @@ export async function saveDraft(app: App, runId: string, draft: Draft) {
   const merged = new Map<string, QuestionInput>();
   for (const q of [...((await draftOf(app, runId))?.questions ?? []), ...(draft.questions ?? [])]) merged.set(q.question, q);
   const before = await draftOf(app, runId);
-  draft = { ...draft, questions: [...merged.values()],
+  const initial = (await getRun(app, runId)).output.wikiPageBase;
+  const base = before ? before.base : draft.base !== undefined ? draft.base : typeof initial === "string" ? initial : null;
+  draft = { ...draft, base, questions: [...merged.values()],
     asks: cleanAsks([...(draft.replaceAsks ? [] : before?.asks ?? []), ...(draft.asks ?? [])], draft.title, 8),
     replaceAsks: draft.replaceAsks ?? before?.replaceAsks };
   await setRunOutput(app, runId, { draft, drafts: (((await getRun(app, runId)).output.drafts as number | undefined) ?? 0) + 1 });
@@ -309,6 +312,8 @@ export async function writeAndVerify(ctx: RunContext) {
   const verify = await verifyOn(app, spaceId, input);
   if (indexes.synced.length) ctx.event("status", { text: `已同步代码索引：${indexes.synced.join("、")}` });
   const exists = pageExists(app, spaceId, brief.slug);
+  if (ctx.run.output.wikiPageBase === undefined && !input.draftFrom && !ctx.run.output.draft)
+    await setRunOutput(app, ctx.run.id, { wikiPageBase: pageBase(app, spaceId, brief.slug) });
   const pagesNow = await listPages(app, spaceId);
   const same = await sameTopicElsewhere(app, spaceId, brief.title, readSpaces);
   const pageQuestions = await listQuestions(app, { spaceId, page: brief.slug, status: ["open", "needs-owner", "answered"], limit: RESOLVE_LIMIT });
@@ -414,14 +419,10 @@ export async function writeAndVerify(ctx: RunContext) {
   }
   // Raised before a revision and no longer there afterwards (roughly: an open one may be an old one still standing).
   const fixed = status === "open" ? Math.max(0, raised - open.length) : raised;
-  await requirePerm(app, userId, "wiki.write", spaceId);
   const draft = (await draftOf(app, ctx.run.id))!;
-  if (draft.body.includes("src:fed_")) {
-    const issues = await citeIssues(app, spaceId, draft.body, { userId, spaces: await runReadScope(app, ctx.run.id, readSpaces) }, true);
-    if (issues.length) throw new Error(issues.map(issue => issue.text).join("\n"));
-  }
-  const existed = pageExists(app, spaceId, draft.slug);
-  const p = await writePage(app, spaceId, draft.slug, { meta: { title: draft.title, summary: draft.summary, kind: draft.kind, section: draft.section, asks: draft.asks }, body: draft.body }, { replaceAsks: draft.replaceAsks, actor: "agent", runId: ctx.run.id, message: `agent: ${existed ? "update" : "create"} ${spaceId}/${draft.slug}${draft.reason ? " — " + draft.reason : ""} (run ${ctx.run.id}; 核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""})` });
+  const { page: p, existed } = await publishDraft(app, {
+    userId, runId: ctx.run.id, spaceId, slug: brief.slug, readSpaces, draft, rounds: history.length, open: open.length,
+  });
   appendLog(app, spaceId, `${existed ? "更新" : "新建"} [[${p.slug}]]${draft.reason ? "：" + draft.reason : ""}（核对 ${history.length} 轮${open.length ? `，${open.length} 条未解决` : ""}）`);
   await app.emit({ type: "run-event", runId: ctx.run.id, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: now() } });
   // What was left out of the page goes to its open questions; answers this run was given to write in are done.
