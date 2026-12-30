@@ -40,7 +40,7 @@ const rules = {
   "GET /api/evals/results": owner, "GET /api/evals/results/:id": owner, "GET /api/evals/results/:id/file": owner, "DELETE /api/evals/results/:id": owner,
 };
 const kinds = ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"];
-const own = ["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect"];
+const own = ["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect", "improve.retrieval"];
 const core = ["improve.coach", "outcome-review", "ai-policy-draft", "improve.behavior-changes"];
 const commands = {
   replays: "只读：夜间复盘的状态（定时是否打开、replay-judge 的模型、上次结果或没跑的原因、近 28 天胜平负和评判一致数）和最近的复盘（问题、轴、结论、检查、建议）",

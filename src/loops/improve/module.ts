@@ -19,7 +19,7 @@ declare module "../../kernel/agent/run/run-kinds.ts" {
 }
 
 // 评测和夜间复盘的消费者跟着模块；coach、回扫回答、AI 规则草稿和助手改动的撤回留在核心（src/app/context-list.ts）。
-const own = new Set(["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect"]);
+const own = new Set(["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect", "improve.retrieval"]);
 
 export const improveModule: ModuleManifest = {
   id: "improve",
