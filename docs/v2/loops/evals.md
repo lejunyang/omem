@@ -267,14 +267,14 @@ API 在每个配置里传 `pairing: { mode: "off" }` 或 `pairing: { mode: "scou
 - **命令**：`omem eval list | add | case | edit | rm | run | show [--compare A,B] | retrieval | knowledge | collect`。服务在运行时，写操作交给服务。
 - **原接口**（个人题按 `improve.cases.edit` 鉴权，实例重答和冻结库结果只给本人）：`GET/POST /api/evals/cases`、`GET /api/evals/cases/preview?runId=...`（可传 `scope`、`from`、`to`）、`GET/PATCH/DELETE /api/evals/cases/:id`、`GET /api/evals/cases/:id/frozen`、`GET/POST /api/evals/runs`、`GET /api/evals/runs/:id`、`GET /api/evals/runs/:id/compare?a=&b=`、`POST /api/evals/retrieval`、`GET /api/evals/status`、`GET /api/evals/options`。
 - **独立知识评测**。在 `/api/evals` 下用 `cases/:id/expectations` 读写预期，`expectations/:id/review` 核实，`cohorts` 固定题组，`knowledge` 试跑或评测，`cohorts/:id/reports` 和 `knowledge/:id` 看历史与对照。都按题库授权和本人题目复核，使用冻结库另限实例本人。
-- **表**：`eval_expectations`、`eval_cohorts`、`eval_retrieval_reports` 只保存在本机。原有 `eval_cases`、`eval_runs`、`eval_results`（题 × 配置唯一）、`eval_pairs`（题 × 配置对唯一）。
+- **表**。独立预期用 `eval_expectations`，题组用 `eval_cohorts`，报告用 `eval_retrieval_reports`。原有 `eval_cases`、`eval_runs`、`eval_results`（题 × 配置唯一）、`eval_pairs`（题 × 配置对唯一）。
 - **运行类型**：`eval`（一次评测，父运行）、`eval-arm`（一次重答）、`eval-judge`（一次评判）。
 - **页面**：`web/src/modules/improve/components/EvalSets.vue`（题、评测、对照、检索评测）和运行页的 `EvalCollectButton`。
 
 ## 九 没做的
 
 - **训练集导出**：题的结构（问题、会话、证据、参考答案、要点）已经够导出，格式没定。
-- **跨设备**：评测集的四张表和 `evals/` 目录不随 `omem peer pull` 同步，题留在收它的那台设备上。冻结文件里是原文，也没有脱敏后拿到别的机器上跑的步骤。
+- **跨设备协作**。普通拉取不传评测表和 `evals/` 目录。明确备份设备自身数据时，题库、独立预期、题组、报告和冻结目录整份替换，保留原权限。待建题的线索留在原设备。冻结文件里是原文，目前没有脱敏后交给另一人跑的步骤。
 - **代你回复的样本**（`reply_samples`）和别的任务类型：`kind` 列留着，没有接。
 - **更多可变的轴**：检索参数、材料定级、记忆筛选在复盘里已有视图，评测的配置还没暴露它们。
 - **重答里不受管的 shell 命令**：重答时仍会真实执行，和原来那次问答一样受命令规则和沙箱约束。依赖这类命令的题，结果会受现在的外部数据影响。

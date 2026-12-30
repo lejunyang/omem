@@ -266,6 +266,10 @@ describe("the snapshot a pull takes", async () => {
     const question = (app: typeof A, id: string) => run(app.db, "insert into eval_cases(id,space_id,title,question,as_of,added_by,created_at,updated_at) values(?,'handbook','报销期限','报销期限是几天','2026-12-20','owner','2026-12-20','2026-12-20')", id);
     const frozen = (home: string, id: string) => { mkdirSync(join(home, "evals", id), { recursive: true }); writeFileSync(join(home, "evals", id, "case.json"), "{}"); };
     await kind("一"); await plan(A, "server-1"); await question(A, "ec-1"); frozen(homeA, "ec-1");
+    await run(A.db, `insert into eval_expectations(id,user_id,case_id,edition,state,run_id,family,body,evidence,spaces,note,created_at)
+      values('exp-1','owner','ec-1',1,'reviewed','run','退款','{}','[]','[]','','1')`);
+    await run(A.db, "insert into eval_cohorts(id,user_id,name,edition,purpose,revisions,created_at) values('set-1','owner','退款',1,'debug','[]','1')");
+    await run(A.db, "insert into eval_retrieval_reports(id,user_id,cohort_id,settings,outcomes,created_at) values('result-1','owner','set-1','{}','[]','1')");
     await plan(B, "laptop-1"); await question(B, "ec-laptop"); frozen(homeB, "ec-laptop");
     const pull = async (into: typeof A, own: boolean) => {
       const said: string[] = [], fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, ...(own ? { own: true } : {}) } });
@@ -273,7 +277,9 @@ describe("the snapshot a pull takes", async () => {
       return said.join("\n");
     };
     const ids = async (app: typeof A, table: string) => (await all<{ id: string }>(app.db, `select id from ${table} order by id`)).map((r) => r.id);
+    const knowledge = async (app: typeof A) => [await ids(app, "eval_expectations"), await ids(app, "eval_cohorts"), await ids(app, "eval_retrieval_reports")];
     await pull(B, false);
+    expect(await knowledge(B)).toEqual([[], [], []]);
     expect([await ids(B, "decision_plan_layers"), await ids(B, "eval_cases"), readdirSync(join(homeB, "evals"))]).toEqual([["laptop-1"], ["ec-laptop"], ["ec-laptop"]]);
     expect((await one<{ n: number }>(B.db, "select count(*) n from credential_kinds"))!.n).toBe(0);
 
@@ -281,11 +287,16 @@ describe("the snapshot a pull takes", async () => {
     try {
       expect(await pull(copy, true)).toContain("凭据类型 1、判断方案的改动 1、评测题 1");
       expect([await ids(copy, "decision_plan_layers"), await ids(copy, "eval_cases"), readdirSync(join(copy.home, "evals"))]).toEqual([["server-1"], ["ec-1"], ["ec-1"]]);
+      expect(await knowledge(copy)).toEqual([["exp-1"], ["set-1"], ["result-1"]]);
       // Changed, added and deleted there since: the copy is the same as the device again.
       await kind("二"); await plan(A, "server-2");
+      await run(A.db, "delete from eval_retrieval_reports");
+      await run(A.db, "delete from eval_cohorts");
+      await run(A.db, "delete from eval_expectations");
       await run(A.db, "delete from eval_cases where id = 'ec-1'");
       rmSync(join(homeA, "evals", "ec-1"), { recursive: true });
       await pull(copy, true);
+      expect(await knowledge(copy)).toEqual([[], [], []]);
       expect(await one(copy.db, "select kind, declaration from credential_kinds")).toEqual({ kind: "demo", declaration: "二" });
       expect([await ids(copy, "decision_plan_layers"), await ids(copy, "eval_cases"), readdirSync(join(copy.home, "evals"))]).toEqual([["server-1", "server-2"], [], []]);
       // A device that does not send them yet: what the copy has is kept, and it is said.
