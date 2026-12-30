@@ -6862,7 +6862,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 兼容矩阵 | 有结果时一行写什么时候跑的、用时、通过 / 失败 / 跳过几项（只有失败数标红），过期时写“之后升级过或改过设置，等重跑”；有失败的计划排前面并展开，组里失败在前、跳过在后，每项有名字和原因；`available` 为假时写原因；还没跑过时说明服务启动几分钟后在空闲时跑 | `test/kernel/agent/sandbox/web-sandbox.test.ts`、`test/kernel/agent/sandbox/sandbox-conformance.test.ts`（结果带检查项名字）；手动 |
 | 重新检查 | 点“重新检查”后按钮禁用并显示“检查中… N 秒”，过 10 秒下面说明最多两分钟；完成后换成新结果，失败时写原因 | 手动（演示里把 `POST /api/security/sandbox/conformance` 延迟 12 秒） |
 | 网页上的命令审批选项 | `command-gate` 的审批带选项时，网页卡片按顺序画每个选项（第一个是主按钮），点第 N 个发 `{ approved: true, choice: N }`，“拒绝”发 `{ approved: false, text? }`；回执里有写动词的提醒时以红色提示显示；没有选项的审批仍是“批准 / 拒绝”；沙箱挂载卡（普通提问）照常画选项 | 手动：`doc-screens.ts --serve` 打印的两张卡片 |
-| HOME 链接与旧数据目录 | HOME 是符号链接，数据目录经该链接访问；预建 `remote/profiles/默认/`、`remote/profiles/@member/`、`accounts/`、`library/`、`artifacts/`、`runs/`、`sandbox/`，两个浏览器资料各有文件；本人沙箱 prefer、writable/hidden 为空、有 includeKinds，出网 all-sandboxed，假凭据插件声明 12 个状态目录和 2 个文件。`own-rw`、`own-ro`、`account`、`executor` 均为 done，合成后端计划也为 done。 | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`，真实 bubblewrap |
+| HOME 链接与旧数据目录 | HOME 是符号链接，数据目录经该链接访问；预建 `remote/profiles/默认/`、`remote/profiles/@member/`、`accounts/`、`library/`、`artifacts/`、`runs/`、`sandbox/` 和有文件的 `secrets/`，两个浏览器资料各有文件；本人沙箱 prefer、writable/hidden 为空、有 includeKinds，出网 all-sandboxed，假凭据插件声明 12 个状态目录和 2 个文件。`own-rw`、`own-ro`、`account`、`executor` 均为 done，合成后端计划也为 done。 | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`，真实 bubblewrap |
 | 成员 Git 工作区经 HOME 链接访问 | 首次准备时挂载真实的私有 Git 目录和只读指针；沙箱内能解析原提交、正常创建私有提交。模拟旧别名指针后再次准备，指针恢复真实路径，成员的 HEAD、暂存区、接收登记、宿主原 Git 指针和分支不变；沙箱仍能读取私有提交。 | `test/context/work/workspace-mounts.test.ts`，真实 bubblewrap |
 | 检查失败白名单 | 两个新 HOME 故意缺 Git 作者名，只允许 own-rw 的 git-commit 因空作者名 fail；旧数据夹具配置虚构 Git 作者，所有检查禁止 fail。跳过只允许缺缓存、缺可选 Python、没有工作目录层、合成后端没有命令沙箱入口，并检查具体原因。 | 同上 |
 | 真实启动链对照 | 同一个旧数据夹具经 prepareRun、launchRun、launch 启动 Node 探针，确实得到本人沙箱并退出 0；不调用模型或真实后端。 | 同上 |
@@ -7079,6 +7079,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | kw-5 | 盯着时重启服务、取消、结束跟进、等到时间 | 重启后接着盯且不重复叫；后三种都停 | 测试覆盖 |
 | kw-6 | 规则 → 临时唤醒，点开一个接着盯的 | 看到接着盯的说明、叫醒过几次、异常开始时间和“量不够”；1440 和 390 宽不横向溢出 | 演示数据看过 1440 和 390 宽 |
 | kw-7 | 本人会话给 `on_script.temporary` 一段脚本，另有同名预查。调阈值后依次给低量、失败、重复和连续达标的数据 | 临时脚本直接试跑，独立保留检查记录，连续达标才唤醒。未达标到期静默结束，预查库不变 | `script-trial.test.ts` |
+| kw-7a | HOME 是符号链接，数据目录已有凭据，PATH 上的 Python 由版本管理器提供 | 试跑能用只读运行库和子进程。通过 HOME 和真实路径都不能列出或读取凭据 | `script-wake.test.ts`、`sandbox-linked-home.test.ts` |
 | kw-8 | 关闭本人日常沙箱，在临时观测里运行插件声明的查询，再试写命令和直接联网 | 脚本仍隔离，能查，不能写或直接联网。成员和访客不能设置 | `first-look.test.ts`、`script-trial.test.ts` |
 | mr-1 | 建规则选“工作指标越过门槛”，条件写指标名和差百分之几；给指标记一个越线的数，再记两个仍在外面的数，再记一个正常的 | 只触发一次；选了“回到门槛内”的规则在最后触发一次 | 测试覆盖，真实指标待验 |
 | mr-2 | 规则动作是通知本人，指标越线；再把规则停用，重来一次 | 前一次只收到规则的通知，后一次收到指标自己的提醒 | 测试覆盖 |

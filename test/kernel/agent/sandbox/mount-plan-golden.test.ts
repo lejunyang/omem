@@ -108,7 +108,7 @@ it.runIf(process.platform === "linux")("挂载外置身份层的父目录时只�
     }
     expect(() => args({ ...mode, pointers: [{ source: other, path: sub }] })).toThrow(/身份层/);
     for (const source of [sub, join(root, "alias")])
-      expect(() => args({ ...mode, commandMounts: ["--ro-bind", source, work] })).toThrow(/身份层/);
+      expect(() => args({ ...mode, commandMounts: [["--ro-bind", source, work]] })).toThrow(/身份层/);
   }
   // An unsafe private mount point must not turn into a writable bind over the fallback mask.
   fixture.mode = 0o755;

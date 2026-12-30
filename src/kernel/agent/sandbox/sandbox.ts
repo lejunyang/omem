@@ -135,9 +135,13 @@ export function detectSandbox(platform: NodeJS.Platform = process.platform, env:
   return { ok: true, bwrap, version };
 }
 
+/** One filesystem operation. Its final argument is always the destination inside the sandbox. */
+export type MountStep = [...operands: string[], destination: string];
+type ViewSource = (paths: string[], links: { path: string; target: string }[]) => string | undefined;
+
 export type SandboxPlan = {
   privateTmp?: string;
-  dataView?: { source: string; path: string };
+  dataView?: { source: string | ViewSource; path: string };
   overlay?: import("./sandbox-home.ts").HomeOverlay;
   /**
    * A read-only workspace mounted with a throwaway layer on top (over HOME's layer when there is one): a
@@ -147,7 +151,7 @@ export type SandboxPlan = {
    */
   workLayer?: string;
   minimalRoot?: boolean;
-  commandMounts?: string[];
+  commandMounts?: MountStep[];
   masked?: string[];
   network?: SandboxNetwork;
   /** Empty directories created in the sandbox with mode 0700. */

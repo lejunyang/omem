@@ -5,13 +5,13 @@ import { sandboxNpmrc } from "../sandbox/sandbox-npmrc.ts";
 import { openDataView } from "../sandbox/sandbox-view.ts";
 import { openHomeLayer } from "../sandbox/sandbox-home.ts";
 import { withPinnedBinds } from "../sandbox/bwrap-spawn.ts";
-import { commandMounts, mountTargets } from "../commands/command-mounts.ts";
+import { commandMounts } from "../commands/command-mounts.ts";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
 import { withAgentPath } from "../../../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
-import { SandboxStartError, bwrapArgs, privateTmpAlias, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "../sandbox/sandbox.ts";
+import { SandboxStartError, bwrapArgs, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { HostedChild, prepareHostedSandbox, startHosted, type HostLaunch } from "./hosted.ts";
 import { commandPath, shownIn } from "../sandbox/mount-plan.ts";
 import { MissingProgram } from "../commands/program-path.ts";
@@ -139,13 +139,18 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
         } catch (error) { box.onSandboxStatus?.("本轮 HOME 回退到只读挂载：" + (error as Error).message); }
       }
       const commands = commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH, shownIn(plan));
-      if (box.dataView) {
-        // A guarded command installed under the data directory is covered by its wrapper: the view needs a mount point there.
-        try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...[...(box.masked ?? []), ...desktopPrivate].filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands), ...[privateTmpAlias(plan.privateTmp)].filter(p => p !== undefined)], plan.links, resources && join(resources.dir, "data-view")); }
-        catch (error) { box.onSandboxStatus?.("数据只读视图不可用，保留私有数据遮罩：" + (error as Error).message); }
-      }
+      const data = box.dataView;
+      const dataView: import("../sandbox/sandbox.ts").SandboxPlan["dataView"] = data && {
+        path: box.data,
+        source(paths, links) {
+          try {
+            view = openDataView(data, paths, links, resources && join(resources.dir, "data-view"));
+            return view.dir;
+          } catch (error) { box.onSandboxStatus?.("数据只读视图不可用，保留私有数据遮罩：" + (error as Error).message); }
+        },
+      };
       boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv, opts.scriptInputs),
-        ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, workLayer: box.workLayer, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
+        ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView, overlay: layer?.overlay, workLayer: box.workLayer, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
     } else boxed = opts.sandbox ? sandboxCommand(resolved, args, { ...runEnv, PATH: env.PATH }, opts.cwd, { ...opts.sandbox, masked: [...(opts.sandbox.masked ?? []), ...desktopPrivate] }, opts.workspace, base, ...configFiles) : null;
     // Restore only the selected command's declared values after the sandbox has stripped ambient credentials.
     if (opts.commandLogin) {

@@ -6,7 +6,7 @@ import { delimiter, dirname, isAbsolute, join, posix, resolve, win32 } from "nod
 import { fileURLToPath } from "node:url";
 import type { Config } from "../../../core/config.ts";
 import type { OwnMountConfig } from "./own-sandbox.ts";
-import type { SandboxPlan, SandboxAccount, WorkspaceMounts } from "./sandbox.ts";
+import type { MountStep, SandboxPlan, SandboxAccount, WorkspaceMounts } from "./sandbox.ts";
 import type { AppliedGrants } from "./sandbox-grants.ts";
 import type { HomeOverlay } from "./sandbox-home.ts";
 import { commandMounts } from "../commands/command-mounts.ts";
@@ -345,16 +345,43 @@ function homeStoreMask(plan: SandboxPlan) {
   };
   for (const path of roots) source(path, true);
   for (const path of [plan.privateTmp, plan.network?.socket, plan.network?.bundle]) if (path) source(path);
-  for (const { source: from, path } of [...(plan.pointers ?? []), ...(plan.binds ?? []), ...(plan.installView ?? []),
-    ...(plan.dataView ? [plan.dataView] : [])]) mapped(from, path);
+  for (const { source: from, path } of [...(plan.pointers ?? []), ...(plan.binds ?? []), ...(plan.installView ?? [])]) mapped(from, path);
   // A wrapper's installation directory may itself be a link.
-  const commands = plan.commandMounts ?? [];
-  for (let i = 0; i < commands.length; i++) {
-    if (commands[i] !== "--ro-bind") continue;
-    mapped(commands[i + 1], commands[i + 2]);
-    i += 2;
+  for (const [op, from, dest] of plan.commandMounts ?? []) if (op === "--ro-bind") mapped(from, dest);
+  return { mask, mapped };
+}
+
+/** Build the view from the final operations, including the masks and wrappers added after ordinary binds.
+ * Only the destination is a mount point. Keep sources, symlink values and the program's argv untouched. */
+function mountArguments(steps: MountStep[], plan: SandboxPlan, store: ReturnType<typeof homeStoreMask>) {
+  const home = homedir();
+  const alias = plan.links?.find(link => link.path === home && link.target !== home);
+  if (alias && canonical(home) !== alias.target) throw new Error("沙箱启动前 HOME 链接已改变");
+  const paths = new Set<string>();
+  const links: { path: string; target: string }[] = [];
+  const view = plan.dataView;
+  let slot: number | undefined;
+  for (const [index, step] of steps.entries()) {
+    const last = step.length - 1;
+    let path = step[last];
+    // During setup bubblewrap cannot follow an absolute HOME link into its new root.
+    if (alias && path.startsWith(home + "/")) {
+      path = alias.target + path.slice(home.length);
+      steps[index] = [...step.slice(0, last), path];
+    }
+    if (view && path === view.path && step[0] === "--tmpfs") slot = index;
+    if (!view || !path.startsWith(view.path + "/")) continue;
+    if (step[0] === "--symlink") links.push({ path, target: step[1] });
+    else paths.add(path);
   }
-  return mask;
+  if (view && slot !== undefined) {
+    const source = typeof view.source === "string" ? view.source : view.source([...paths], links);
+    if (source) {
+      store?.mapped(source, view.path);
+      steps[slot] = ["--ro-bind", source, view.path];
+    }
+  }
+  return steps.flat();
 }
 
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
@@ -371,8 +398,8 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   for (const p of plan.privateDirs ?? []) add(p, "dir");
   for (const p of [...plan.hide, "/tmp"]) add(p, "tmpfs");
   if (plan.overlay) add(plan.overlay.home, "overlay");
-  const storeMask = homeStoreMask(plan);
-  if (storeMask) add(storeMask, "tmpfs");
+  const store = homeStoreMask(plan);
+  if (store?.mask) add(store.mask, "tmpfs");
   if (!plan.network && !plan.minimalRoot && process.platform === "linux") {
     const runtime = runtimeDir();
     if (runtime) add(runtime, "runtime");
@@ -399,7 +426,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const masked = [...new Set((plan.masked ?? []).map(canonicalPath))];
   const credentials = masked.filter(path => !masked.some(parent => parent !== path && inside(path, parent)));
   const snapshots = new Map<string, "ro" | "rw">();
-  const snapshotLinks: string[] = [];
+  const snapshotLinks: MountStep[] = [];
   for (const path of credentials) {
     let parent = dirname(path);
     while (!existsSync(parent)) parent = dirname(parent);
@@ -421,13 +448,13 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
         if (++count > 4096) throw new Error("登录路径父目录条目过多，请指定专用的登录目录");
         const path = join(parent, entry.name);
         if (ops.has(path) || credentials.includes(path)) continue;
-        if (entry.isSymbolicLink()) snapshotLinks.push("--symlink", readlinkSync(path), path);
+        if (entry.isSymbolicLink()) snapshotLinks.push(["--symlink", readlinkSync(path), path]);
         else { add(path, access); pinned.add(path); }
       }
     } finally { dir.closeSync(); }
   }
   const sorted = [...ops.values()].sort((a, b) => depth(a.path) - depth(b.path) || rank[a.kind] - rank[b.kind] || a.path.localeCompare(b.path));
-  const mounts = sorted.flatMap(({ kind, path, layer: part, source }) => {
+  const mounts = sorted.map<MountStep>(({ kind, path, layer: part, source }) => {
     if (kind === "overlay") {
       const layer = part ?? plan.overlay!;
       return [...layer.sources.flatMap(src => ["--overlay-src", src]), "--overlay", layer.upper, layer.work, path];
@@ -439,22 +466,21 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     }
     if (kind === "dir") return ["--perms", "0700", "--dir", path];
     if (kind === "runtime") return ["--perms", "0700", "--tmpfs", path];
-    if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];
     if (kind === "tmpfs" && path === "/tmp" && plan.privateTmp) return ["--bind", plan.privateTmp, path];
     if (kind === "tmpfs") return ["--tmpfs", path];
     return [kind === "ro" ? "--ro-bind-try" : "--bind", source ?? path, path];
   });
-  const links = (plan.links ?? []).flatMap(({ path, target }) => ["--symlink", target, path]);
-  const pointers = (plan.pointers ?? []).flatMap(p => ["--ro-bind", p.source, p.path]);
-  const binds = (plan.binds ?? []).flatMap(p => ["--bind", p.source, p.path]);
+  const links = (plan.links ?? []).map<MountStep>(({ path, target }) => ["--symlink", target, path]);
+  const pointers = (plan.pointers ?? []).map<MountStep>(p => ["--ro-bind", p.source, p.path]);
+  const binds = (plan.binds ?? []).map<MountStep>(p => ["--bind", p.source, p.path]);
   // Apply credential masks last, including inside writable caches or a mounted account HOME.
   const configs = configFiles.filter(path => credentials.includes(path) && unlessDenied(() => statSync(path, { throwIfNoEntry: false }))?.isFile());
-  const masks = credentials.filter(path => !configs.includes(path)).flatMap(path => {
+  const masks = credentials.filter(path => !configs.includes(path)).flatMap<MountStep>(path => {
     const stat = unlessDenied(() => statSync(path, { throwIfNoEntry: false }));
     if (!stat) return [];
-    return stat.isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path];
+    return [stat.isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]];
   });
-  const installView = (plan.installView ?? []).flatMap(({ source, path }) => {
+  const installView = (plan.installView ?? []).map<MountStep>(({ source, path }) => {
     if (plan.rw.some(root => under(source, root) || under(root, source)) ||
         (plan.binds ?? []).some(bind => under(source, bind.source) || under(bind.source, source)))
       throw new Error("共享安装文件不能位于命令可写的目录");
@@ -462,17 +488,27 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     return ["--ro-bind", source, path];
   });
   const n = plan.network;
+
   const ca = n?.bundle ? ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"]
     .flatMap(key => ["--setenv", key, "/tmp/omem-ca.pem"]) : [];
   const relay = n ? [process.execPath, egressRelayPath, String(n.callbackPort ?? 0)] : [];
   // A read-only host root still exposes live filesystem sockets. Networked runs start with
   // the runtime directories and explicit run mounts, leaving host service sockets outside.
-  const root = n || plan.minimalRoot ? ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].flatMap(p => ["--ro-bind-try", p, p]) : ["--ro-bind", "/", "/"];
-  const args = ["--die-with-parent", "--unshare-pid", "--unshare-user", ...root, "--proc", "/proc", "--dev", "/dev", ...mounts, ...pointers, ...binds, ...installView, ...links, ...snapshotLinks, ...masks, ...(plan.commandMounts ?? []),
-    ...configs.flatMap((path, i) => ["--ro-bind-data", String(3 + i), path]),
-    ...[...snapshots].flatMap(([p, access]) => access === "ro" ? ["--remount-ro", p] : []),
-    ...(n ? ["--unshare-net", "--tmpfs", "/run", ...(n.secrets && existsSync(n.secrets) ? ["--tmpfs", n.secrets] : []), "--ro-bind", n.socket, "/tmp/omem-egress.sock", ...(n.bundle ? ["--ro-bind", n.bundle, "/tmp/omem-ca.pem"] : [])] : []),
+  const root: MountStep[] = n || plan.minimalRoot ? ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].map(p => ["--ro-bind-try", p, p]) : [["--ro-bind", "/", "/"]];
+  const steps: MountStep[] = [
+    ...root, ["--proc", "/proc"], ["--dev", "/dev"], ...mounts, ...pointers, ...binds, ...installView,
+    ...links, ...snapshotLinks, ...masks, ...(plan.commandMounts ?? []),
+  ];
+  configs.forEach((path, i) => steps.push(["--ro-bind-data", String(3 + i), path]));
+  for (const [path, access] of snapshots) if (access === "ro") steps.push(["--remount-ro", path]);
+  if (n) {
+    steps.push(["--unshare-net", "--tmpfs", "/run"]);
+    // The cover must not be listable, including through a separately linked data directory.
+    if (n.secrets && existsSync(n.secrets)) steps.push(["--perms", "0000", "--tmpfs", realpathSync(n.secrets)]);
+    steps.push(["--ro-bind", n.socket, "/tmp/omem-egress.sock"]);
+    if (n.bundle) steps.push(["--ro-bind", n.bundle, "/tmp/omem-ca.pem"]);
+  }
+  const args = ["--die-with-parent", "--unshare-pid", "--unshare-user", ...mountArguments(steps, plan, store),
     ...ca, "--chdir", plan.cwd, "--", ...relay, plan.command, ...plan.args];
   return { args, pinned, configs };
 }
-

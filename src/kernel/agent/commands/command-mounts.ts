@@ -3,6 +3,7 @@
 import { accessSync, closeSync, constants, openSync, readSync, existsSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import type { MountStep } from "../sandbox/sandbox.ts";
 import { commandMountHandlers } from "./channel-points.ts";
 
 function entryHeader(file: string) {
@@ -24,23 +25,10 @@ function pythonPackages(file: string, module: string) {
 export const sandboxGate = (dir?: string): dir is string => !!dir?.endsWith("/bin/sandbox/bin/guarded");
 
 /**
- * The paths `commandMounts` mounts over (a bind's destination, a hidden package directory). A read-only data
- * view (sandbox-view.ts) must list the ones under the data directory, or bubblewrap has no mount point there.
- */
-export function mountTargets(args: string[]) {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--tmpfs") out.push(args[++i]);
-    else if (args[i] === "--ro-bind") out.push(args[(i += 2)]);
-  }
-  return out;
-}
-
-/**
  * `visible`: whether a folder is there in the sandbox at all (not under a hidden one, or mounted back). A
  * PATH folder rebuilt by `relinkMultiName` is only rebuilt where the run would see it anyway.
  */
-export function commandMounts(guarded: string | undefined, path: string | undefined, visible: (dir: string) => boolean = () => true) {
+export function commandMounts(guarded: string | undefined, path: string | undefined, visible: (dir: string) => boolean = () => true): MountStep[] {
   if (!sandboxGate(guarded)) return [];
   const binds = new Map<string, string>([["/tmp/.omem-programs/node", process.execPath]]);
   const packages = new Set<string>();
@@ -101,8 +89,8 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
     }
   }
   // The rebuilt folders go first: a bind below may land inside one of them.
-  return [...relinkMultiName(path, multiName, new Set(names), visible), ...[...packages].flatMap(root => ["--tmpfs", root]),
-    ...[...binds].flatMap(([dest, source]) => ["--ro-bind", source, dest])];
+  return [...relinkMultiName(path, multiName, new Set(names), visible), ...[...packages].map<MountStep>(root => ["--tmpfs", root]),
+    ...[...binds].map<MountStep>(([dest, source]) => ["--ro-bind", source, dest])];
 }
 
 /**
@@ -116,7 +104,7 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
  */
 function relinkMultiName(path: string | undefined, multiName: Map<string, string>, guarded: Set<string>, visible: (dir: string) => boolean) {
   if (!multiName.size) return [];
-  const out: string[] = [];
+  const out: MountStep[] = [];
   const seen = new Set<string>();
   for (const dir of (path ?? "").split(":").filter(isAbsolute)) {
     let real: string;
@@ -127,17 +115,17 @@ function relinkMultiName(path: string | undefined, multiName: Map<string, string
     try { entries = readdirSync(real, { withFileTypes: true }); } catch { continue; }
     // A system folder of thousands of programs is left alone.
     if (entries.length > 2000) continue;
-    const ops: string[] = [];
+    const ops: MountStep[] = [];
     let relinked = false;
     for (const entry of entries) {
       const file = join(real, entry.name);
-      if (!entry.isSymbolicLink()) { ops.push("--ro-bind", file, file); continue; }
+      if (!entry.isSymbolicLink()) { ops.push(["--ro-bind", file, file]); continue; }
       let copy: string | undefined;
       try { copy = multiName.get(realpathSync(file)); } catch { /* a broken link stays broken */ }
-      if (copy && !guarded.has(entry.name)) { relinked = true; ops.push("--symlink", copy, file); }
-      else ops.push("--symlink", readlinkSync(file), file);
+      if (copy && !guarded.has(entry.name)) { relinked = true; ops.push(["--symlink", copy, file]); }
+      else ops.push(["--symlink", readlinkSync(file), file]);
     }
-    if (relinked) out.push("--tmpfs", real, ...ops);
+    if (relinked) out.push(["--tmpfs", real], ...ops);
   }
   return out;
 }

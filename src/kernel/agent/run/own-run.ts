@@ -73,6 +73,8 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
 }
 
 type MountContext = { observationOnly?: boolean; userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
+  /** Read-only installations of the host-selected script interpreter. */
+  scriptRoots?: string[];
   /** A cleanup process still follows the run's isolation policy, without reopening scratch or artifacts. */
   sessionCleanup?: boolean;
   /** A repository script has a worktree but no Agent login, skill folders or data view. */
@@ -209,7 +211,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   }
   // A member account's install mount (the Doubao CLI's app folder) lies in the backend's own state
   // here, which it writes (its runtime lock): only the executable's folder stays read-only (ownMounts).
-  const runtime = [join(data, "bin"), ...machineSkills, omemInstallDir(), dirname(dirname(process.execPath)),
+  const runtime = [join(data, "bin"), ...machineSkills, omemInstallDir(), dirname(dirname(process.execPath)), ...(context.scriptRoots ?? []),
     ...mounts.map(p => canonical(expandPath(p))).filter(p => !checked.writable.some(dir => under(p, dir)))].map(canonical);
   const isolatedNetwork = context.observationOnly || !!profile && egressRequested(app.config, profile, true);
   const dependencies = join(omemInstallDir(), "node_modules");

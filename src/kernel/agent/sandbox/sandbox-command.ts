@@ -1,12 +1,15 @@
 import { dbTurn } from "../../../core/db.ts";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { delimiter, join } from "node:path";
+import { existsSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
+import { withAgentPath } from "../../../core/tools.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { issueToolToken, revokeToolToken } from "../../../agents/tools.ts";
 import { catalogProfile } from "../backends/catalog.ts";
 import { commandGateDir } from "../commands/command-gate.ts";
+import { hostProgram } from "../commands/program-path.ts";
 import { sandboxPackageEnv } from "../credentials/downloads.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import { launch, SandboxStartError, stop } from "../host/spawn.ts";
@@ -14,7 +17,7 @@ import { artifactInbox } from "../run/artifacts.ts";
 import { ownCommandWorkspace, ownRun } from "../run/own-run.ts";
 import { acquireSandboxTmp } from "./sandbox-tmp.ts";
 import { defaultLoginPaths, normalizeSandbox, type OwnSandbox } from "./own-sandbox.ts";
-import { publicEnv, type WorkspaceMounts } from "./sandbox.ts";
+import { egressRequested, publicEnv, type WorkspaceMounts } from "./sandbox.ts";
 
 export type StartedCommand = Omit<ChildProcessWithoutNullStreams, "stdin">;
 export type SandboxedCommand = { app: App; runId: string; userId: string; member: boolean; spaceId: string; workspace: WorkspaceMounts };
@@ -47,16 +50,24 @@ export async function runSandboxedScript<T>(scope: CommandScope, script: {
   const { app, runId, userId, spaceId } = scope;
   const { command, file, cwd, env, signal } = script;
   const profile = catalogProfile({ id: "rule-script", name: "脚本", command });
+  const guarded = commandGateDir(app, true)!;
+  // A minimal root needs the interpreter and its libraries. Starting a shared shim by
+  // real path loses the interpreter name. An explicitly guarded name still goes to the gate.
+  const runtime = (script.observationOnly || egressRequested(app.config, profile, true)) &&
+    !isAbsolute(command) && !existsSync(join(guarded, command))
+    ? hostProgram(command, { path: withAgentPath(env).PATH, writable: [cwd], keepOut: [app.home] }) : undefined;
+  if (runtime) profile.command = runtime.real;
   // This is the isolated single-command plan with an empty login declaration. The real run
   // identifies the gate request only: its scratch, artifacts and AI login are not script inputs.
-  const { box, note } = await ownRun(app, profile, cwd, false, null, { userId, spaceId, kind: null, credentialState: { state: [] }, observationOnly: script.observationOnly });
+  const { box, note } = await ownRun(app, profile, cwd, false, null, { userId, spaceId, kind: null, credentialState: { state: [] },
+    observationOnly: script.observationOnly, scriptRoots: runtime?.roots });
   if (!box) throw new SandboxStartError(note);
   // A custom login list can relax masking for the owner's Agent. It does not grant that login to a script.
   if (app.config.agents.ownSandbox.loginPaths) {
     const standard = normalizeSandbox({ mode: "require", writable: [], hidden: defaultLoginPaths }, box.home, box.data).hidden;
     box.plan.masked = box.masked = [...new Set([...(box.masked ?? []), ...standard])];
   }
-  box.guarded = commandGateDir(app, true)!;
+  box.guarded = guarded;
   const base = app.baseUrl ? new URL(app.baseUrl) : undefined;
   if (base && box.isolatedNetwork) base.hostname = "127.0.0.1";
   const { token, release } = await commandAccess(scope, profile, box, "script", script.observationOnly);
@@ -65,7 +76,7 @@ export async function runSandboxedScript<T>(scope: CommandScope, script: {
     const child = await launchRun(profile, { app, ownSandbox: box, runId, signal, mcp, observationOnly: script.observationOnly }, (_account, ownSandbox) => {
       if (!ownSandbox) throw new SandboxStartError("脚本没有可用的沙箱");
       signal?.throwIfAborted();
-      return launch(command, [file], { cwd, ownSandbox, directOnly: true, baseEnv: env, scriptInputs: { ...script.inputs, OMEM_WORKDIR: cwd },
+      return launch(profile.command, [file], { cwd, ownSandbox, directOnly: true, baseEnv: env, scriptInputs: { ...script.inputs, OMEM_WORKDIR: cwd },
         env: base && { OMEM_URL: base.origin, OMEM_TOKEN: token } });
     });
     return await collect(child, () => stop(child, "immediate"));

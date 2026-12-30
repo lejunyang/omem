@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
@@ -8,7 +8,7 @@ import { OWNER, createUser } from "../../../src/core/users.ts";
 import { __testHandlers, cancelRun, createRun, getRun, listRuns, queueReason, ResumeRunAt, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { describeOutput, outputCondition, outputHolds, type OutputCondition } from "../../../src/kernel/runs/script-watch.ts";
-import { decideProposal, deleteProbe, getProbe, saveProbe } from "../../../src/loops/rules/probes/probes.ts";
+import { decideProposal, deleteProbe, getProbe, saveProbe, tryProbeOnce } from "../../../src/loops/rules/probes/probes.ts";
 import { egressSupport, setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { cancelWake, pendingWakes } from "../../../src/loops/supervise/wakes.ts";
 import { testApp } from "../../helpers.ts";
@@ -42,6 +42,36 @@ describe("conditions on a script's output", () => {
     expect(outputCondition.safeParse({ field: "stdout", op: "contains", value: "x" }).success).toBe(false);
     expect(describeOutput({ all: [{ field: "json.errors", op: "gte", value: "10" }, { not: { field: "text", op: "contains", value: "正常" } }] })).toBe("errors 至少 10，并且 输出里没有「正常」");
   });
+});
+
+it.skipIf(!egressSupport().ok || !existsSync("/usr/bin/python3"))("临时观测在链接 HOME 下使用版本管理器选中的 Python，读不到凭据", async ({ onTestFinished }) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "watch-runtime-")));
+  const home = join(root, "home"), alias = join(root, "alias");
+  for (const dir of ["shims", "runtime/bin", "runtime/lib", ".omem/secrets"]) mkdirSync(join(home, dir), { recursive: true });
+  symlinkSync(home, alias);
+  vi.stubEnv("HOME", alias);
+  vi.stubEnv("PATH", join(alias, "shims") + ":" + process.env.PATH);
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const app = await testApp(join(alias, ".omem"));
+  onTestFinished(() => app.db.close());
+  writeFileSync(join(app.home, "secrets", "fixture"), "private");
+  writeFileSync(join(home, "manager"), '#!/bin/sh\n[ "$*" = "which python3" ] && echo "$HOME/runtime/bin/python3"\n', { mode: 0o755 });
+  symlinkSync(join(home, "manager"), join(home, "shims", "python3"));
+  writeFileSync(join(home, "runtime/lib/marker"), "ready");
+  writeFileSync(join(home, "runtime/bin/python3"), '#!/bin/sh\nexport MARKER="$HOME/runtime/lib/marker"\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 });
+  const code = [
+    "import os, pathlib, subprocess",
+    "home = pathlib.Path.home()",
+    "for base in (home, home.resolve()):",
+    "    assert not os.access(base / '.omem/secrets', os.R_OK)",
+    "    assert not os.access(base / '.omem/secrets/fixture', os.R_OK)",
+    "marker = os.environ['MARKER']",
+    "assert not os.access(marker, os.W_OK)",
+    "print(subprocess.check_output(['cat', marker], text=True))",
+  ].join("\n");
+  const trial = await tryProbeOnce(app, "临时:检查", {}, { spaceId: "personal", userId: "owner", parentId: null, title: "临时观测" },
+    { name: "检查", runtime: "python", code, timeout_sec: 15 });
+  expect(trial, trial.error).toMatchObject({ ok: true, output: "ready" });
 });
 
 describe("a wake that waits on a script", () => {

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { withPinnedBinds } from "../../../../src/kernel/agent/sandbox/bwrap-spawn.ts";
 import { bwrapArgs } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 
@@ -9,6 +9,29 @@ import { bwrapArgs } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 describe.skipIf(process.platform !== "linux")("sandbox with a linked HOME", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omem-linked-home-")));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it("出网沙箱的所有挂载目标和只读视图共用真实路径，保留程序看到的 HOME", ({ onTestFinished }) => {
+    const home = join(root, "real"), alias = join(root, "alias");
+    const data = join(home, ".omem"), secrets = join(data, "secrets");
+    mkdirSync(secrets, { recursive: true });
+    symlinkSync(home, alias);
+    vi.stubEnv("HOME", alias);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    const network = { socket: "/dev/null", secrets: join(alias, ".omem", "secrets") };
+    const extra = join(alias, ".omem", "extra");
+    const { args } = bwrapArgs({ hide: [data], ro: [], rw: [], links: [{ path: alias, target: home }],
+      binds: [{ source: "/fixture", path: extra }], network, cwd: "/tmp", command: "/bin/true", args: [extra],
+      dataView: { path: data, source(paths) {
+        expect(paths.sort()).toEqual([join(data, "extra"), secrets]);
+        return join(root, "view");
+      } } });
+    expect(args).toContain(join(root, "view"));
+    expect(args.slice(0, args.indexOf("--"))).not.toContain(extra);
+    expect(args.at(-1)).toBe(extra);
+    expect(args).not.toContain(network.secrets);
+    expect(args.join(" ")).toContain(`--symlink ${home} ${alias}`);
+    expect(args.join(" ")).toContain(`--perms 0000 --tmpfs ${secrets}`);
+  });
 
   it("masks logins by their real path, so pinned mounts start", () => {
     const real = join(root, "data", "home");

@@ -5,10 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { agentProfileSchema } from "../../../../../src/core/config.ts";
 import * as points from "../../../../../src/kernel/agent/commands/channel-points.ts";
 import { executorMounts } from "../../../../../src/kernel/agent/commands/command-executor.ts";
-import { commandMounts } from "../../../../../src/kernel/agent/commands/command-mounts.ts";
+import { commandMounts as steps } from "../../../../../src/kernel/agent/commands/command-mounts.ts";
 import * as cliPath from "../../../../../src/adapters/channels/lark/lark-cli-path.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { testApp } from "../../../../helpers.ts";
+
+const commandMounts = (...args: Parameters<typeof steps>) => steps(...args).flat();
 
 let app: Awaited<ReturnType<typeof testApp>>, root: string, home: string, guarded: string;
 let installed: { root: string; binary: string; script: string };

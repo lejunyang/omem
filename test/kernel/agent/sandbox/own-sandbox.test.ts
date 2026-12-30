@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { normalizeSandbox, ownMounts, ownSandboxEnv } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
 import { bwrapArgs } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
-import { mountTargets } from "../../../../src/kernel/agent/commands/command-mounts.ts";
 
 it("normalizes grants and rejects ancestors, private data and system roots", () => {
   const dirs = (...writable: string[]) => normalizeSandbox({ mode: "prefer", writable, hidden: [] }, "/home/me", "/store/data", p => p);
@@ -63,10 +62,19 @@ it("retains login variables and replaces service credentials with turn-scoped ac
   expect(ownSandboxEnv({ OMEM_AI_KEY: "service" }, { OMEM_AI_KEY: "relay-token", OMEM_AI_BASE_URL: "https://ark.example.com" }, [])).toEqual({ TMPDIR: "/tmp", OMEM_AI_KEY: "relay-token", OMEM_AI_BASE_URL: "https://ark.example.com" });
 });
 
-it("lists where the command wrappers are mounted, so a read-only data view can give them mount points", () => {
-  expect(mountTargets(["--tmpfs", "/data/node_modules/sample", "--ro-bind", "/gate/sample", "/data/tools/sample", "--ro-bind", "/usr/bin/node", "/tmp/.omem-programs/node"]))
-    .toEqual(["/data/node_modules/sample", "/data/tools/sample", "/tmp/.omem-programs/node"]);
-  expect(mountTargets([])).toEqual([]);
+it("只读视图按最终挂载留位置，包括命令垫片、独立绑定和链接，启动参数里的路径不算", () => {
+  const { args } = bwrapArgs({
+    hide: ["/data"], ro: ["/data/bin"], rw: ["/data/work"], cwd: "/data/work", command: "/bin/sh", args: ["--tmpfs", "/data/ignored"],
+    commandMounts: [["--tmpfs", "/data/node_modules/sample"], ["--ro-bind", "/gate/sample", "/data/tools/sample"],
+      ["--ro-bind", "/usr/bin/node", "/tmp/.omem-programs/node"], ["--symlink", "../bin/tool", "/data/tools/link"]],
+    binds: [{ source: "/data/source", path: "/data/dest" }],
+    dataView: { path: "/data", source(paths, links) {
+      expect(paths.sort()).toEqual(["/data/bin", "/data/dest", "/data/node_modules/sample", "/data/tools/sample", "/data/work"]);
+      expect(links).toEqual([{ path: "/data/tools/link", target: "../bin/tool" }]);
+      return "/view";
+    } },
+  });
+  expect(args.join(" ")).toContain("--ro-bind /view /data");
 });
 
 it.skipIf(process.platform === "win32")("also mounts the private /tmp's folder at its own path, where mountinfo names it", () => {

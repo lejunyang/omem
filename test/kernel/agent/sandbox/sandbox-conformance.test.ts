@@ -522,8 +522,9 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
       app.config.agents.ownSandbox.includeKinds = ["ask", "archive"];
       app.config.security.egress.mode = "all-sandboxed";
       for (const dir of [".npm", ".cache"]) mkdirSync(join(home, dir));
-      for (const dir of ["remote/profiles/默认", "remote/profiles/@member", "accounts", "library", "artifacts/inbox", "runs", "sandbox"])
+      for (const dir of ["remote/profiles/默认", "remote/profiles/@member", "accounts", "library", "artifacts/inbox", "runs", "sandbox", "secrets"])
         mkdirSync(join(app.home, dir), { recursive: true });
+      writeFileSync(join(app.home, "secrets", "fixture"), "fixture");
       for (const dir of ["默认", "@member"]) writeFileSync(join(app.home, "remote/profiles", dir, "fixture"), "fixture");
       const states = Array.from({ length: 12 }, (_, i) => `.fixture-login-${i}`);
       const files = [".fixture-auth/token", ".fixture-auth/session"];
