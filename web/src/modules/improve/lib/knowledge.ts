@@ -6,7 +6,9 @@ export type LabelInfo = {
   id: string; caseId: string; edition: number; family: string; state: "draft" | "reviewed"; query: string; stale: boolean;
   critical: boolean; diagnostic: boolean; mode: "search" | "work";
 };
+export type Delivery = { returned: string; echoed: string; firstRead: number | null };
 export type Label = LabelInfo & {
+  delivery?: { compact: number; restored: number; chars: number; results: (Delivery | null)[] };
   turn: string; at: string; note: string; asOf: string; origin: "manual" | "cited" | "opened" | "selected" | "independent";
   key: { required: { label: string; anyOf: Ref[] }[]; gap: boolean; distractors: Ref[] };
   evidence: { title: string; revision: string; savedRevision: string; space: string }[];

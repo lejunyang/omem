@@ -30,6 +30,7 @@ import { space, canRead } from "../../kernel/tools/scope.ts";
 import { readerSources, readerAccess, readerAccessNow } from "../../kernel/identity/chat-readers.ts";
 import { workRevision } from "../../context/sources/work.ts";
 import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
+import { returnedRange } from "../../kernel/agent/runs/source-receipts.ts";
 import { flagNote, sourceFlags } from "../../context/sources/guard.ts";
 import { terms } from "../../context/search/tokenize.ts";
 import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
@@ -348,7 +349,7 @@ export function registerSourceSearchTools() {
         if (!lines.length) return `材料 ${s.id} 第 ${r.lineStart}-${r.lineEnd} 行在你飞书里能看到的历史之前，不提供；能看的从第 ${Math.min(...visible)} 行起。`;
         const body = lines.map((x) => `${String(x.n).padStart(5)}│${x.l}`).join("\n");
         chatText = `材料 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
-      } else await noteRead(ctx, range, s.updatedAt);
+      }
       if (!view && !ctx.shadow) await recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
       await markCarried(ctx.app, ctx.runId, [`src:${s.id}`]);
       if (chatText) return chatText;
@@ -389,7 +390,12 @@ export function registerSourceSearchTools() {
       // A chat: which of these messages some path already handled, and what each became (core/handling.ts). Not for a guest.
       const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? await (await import("../../kernel/runs/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
       const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
-      return visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${revision}${origin}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`);
+      const numbered = fmtLines(r.text, r.lineStart);
+      const output = await visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${revision}${origin}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${numbered}${more}`);
+      const direct = !asReader && !view && !ctx.shadow && ctx.role !== "guest" && s.visibility !== "private" &&
+        r.lineEnd >= r.lineStart && !flagged && readers.length === 1;
+      await noteRead(ctx, range, s.updatedAt, undefined, direct ? returnedRange(s, output, numbered) : undefined);
+      return output;
     },
   });
 }

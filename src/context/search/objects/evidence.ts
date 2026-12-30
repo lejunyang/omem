@@ -8,15 +8,16 @@ import { notesOf } from "../../sources/intake/attention.ts";
 import { permitted, revision, suppressed, type Audience } from "./catalog.ts";
 import type { Candidate, Match } from "./rank.ts";
 
-type Address = { id: string; from?: number; to?: number; hash?: string; passage?: string };
+type Address = { id: string; version?: string; historical?: { at: string | null }; from?: number; to?: number; hash?: string; passage?: string };
 
 /** No reauthorization, alias substitution, personal rows, entry expansion, or historical fallbacks here. */
-async function original(audience: Audience, spaces: string[], r: Address): Promise<Match | undefined> {
+export async function original(audience: Audience, spaces: string[], r: Address): Promise<Match | undefined> {
   const { app, readers } = audience;
   if (!spaces.length) return;
   const source = await getSource(app, r.id).catch(e => { if (!(e instanceof HttpError && e.status === 404)) throw e; });
-  if (!source || source.id !== r.id || !spaces.includes(source.spaceId) || source.deletedAt || source.visibility === "private" ||
-      source.kind === "conversation" || source.kind === "code" || source.level?.level === "ignore" || closedClassOf("sources", source)) return;
+  if (!source || source.id !== r.id || r.version && r.version !== source.updatedAt || !spaces.includes(source.spaceId) || source.deletedAt || source.visibility === "private" ||
+      r.historical?.at && source.updatedAt > r.historical.at ||
+      source.kind === "conversation" || source.kind === "code" && !r.historical || source.level?.level === "ignore" || closedClassOf("sources", source)) return;
   for (const reader of readers) if (await sourceVisible(app, reader, source.id) !== true) return;
   const flags = suppressed({ meta: JSON.stringify(source.meta) }, (await notesOf(app, [r.id])).get(r.id));
   if (flags(r.from, r.to)) return;

@@ -27,7 +27,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [],
-    files: ["objects/catalog.ts", "objects/evidence.ts"],
+    files: ["objects/catalog.ts", "objects/evidence.ts", "opening/recovery.ts"],
   },
   // 派生索引重建与问法向量，按回答检索记录统计知识页的使用情况。
   {

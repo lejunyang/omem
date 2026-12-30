@@ -117,7 +117,7 @@ export function keptInput(input: unknown): unknown {
   if (typeof input === "object" && !Array.isArray(input) && Object.keys(input).length === 0) return undefined;
   return cut(input, 0);
 }
-export function toolOutput(content: unknown, raw: unknown): string {
+export function toolOutput(content: unknown, raw: unknown, beforeClip?: (text: string) => void): string {
   const parts: string[] = [];
   for (const c of Array.isArray(content) ? content : []) {
     const inner = (c as { content?: { type?: string; text?: string } })?.content;
@@ -129,6 +129,7 @@ export function toolOutput(content: unknown, raw: unknown): string {
     text = typeof raw === "string" ? raw : String(r.formatted_output ?? r.output ?? r.stdout ?? "") || JSON.stringify(raw);
   }
   text = withoutLiveEvidence(text.trim());
+  beforeClip?.(text);
   return text.length > OUTPUT_KEEP ? `…${text.slice(-OUTPUT_KEEP)}` : text;
 }
 

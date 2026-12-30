@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, dbTurn } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
+import "./recovery.ts";
 import type { TurnLead, TurnLeadsInput } from "../../../kernel/agent/session/leads.ts";
 import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
@@ -94,10 +95,18 @@ const pageLine = (h: Hit, r: Row) => `页面 ${r.id}「${clip(r.title, 60)}」�
 const materialLine = (h: Hit, r: Row) => r.kind === "code" ? `src:${r.id}「${clip(h.uri ?? r.title, 100)}」（代码）：以前同样的处理打开过` : `src:${r.id}#L${h.lineStart}-L${h.lineEnd}「${clip(r.title, 60)}」（${KIND_GROUPS[r.kind] ?? r.kind}，${day(r.at)}）：${h.snippet.startsWith(NOTED) ? clip(h.snippet.split("\n")[0], NOTE) : said(h, h.snippet)}`;
 
 const BY = { task: "按这次任务的内容", turn: "按这条消息和它的前文" };
-export const openingBlock = (slot: keyof typeof BY, leads: readonly TurnLead[]) => `## 可能用得上的材料和页面
+export function openingBlock(slot: keyof typeof BY, leads: readonly TurnLead[]): string {
+  const prior = leads.filter(l => l.recovered);
+  if (prior.length) {
+    const rest = leads.filter(l => !l.recovered);
+    return ["## 上次查过的依据", "沿用前用 read_source 核对适用条件、例外和时点。", ...prior.map(l => "- " + l.text),
+      ...(rest.length ? ["", openingBlock(slot, rest)] : [])].join("\n");
+  }
+  return `## 可能用得上的材料和页面
 
 ${BY[slot]}自动找到的，每条只有一行，还没读过：对得上的先直接打开（材料用 read_source，页面用 read_page），不用再搜一遍；对不上的忽略，也不用提起。这里没有不等于没有，照常用 search 找。
 
 ${leads.map((l) => `- ${l.text}`).join("\n")}`;
+}
 
 extend("search", "turnLeads", openingLeads);

@@ -51,6 +51,7 @@ import { peopleChatsPayload, speakersOfChat } from "../../../context/sources/run
 import { awarenessNote } from "../../../loops/chat/awareness.ts";
 import type { Execution } from "../execution.ts";
 import { type Live, live, liveFor, closeAll, release, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
+import { resumedLeads } from "./recovery.ts";
 import { recallForTurn, turnHits } from "./recall.ts";
 import { answerTurn, coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
 import { conversationAnswer, NOTHING_SEEN, seenOf } from "../answer/runs.ts";
@@ -88,10 +89,7 @@ export async function watchedNote(app: App, t: Thread, messages: ThreadMessage[]
 /** `refused`: a backend's safeguards declined this turn before another answered it (said under the answer, jobs.ts). */
 export type TurnResult = { text: string; agent: string; profileId: string; mode: "live" | "resumed" | "fresh"; refused?: string };
 
-/**
- * Answer the newest messages of a thread, continuing its agent session when
- * possible. One turn per thread at a time (the run lane guarantees it).
- */
+/** Answer new messages in the thread’s agent session. The thread lane serializes turns. */
 export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId: string, promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
   const app = ctx.app;
   const t = await getThread(app, threadId);
@@ -357,7 +355,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     if (!promptOverride) ctx.event("focus", { ...resolved.context, blocks: sentFocus ? focus!.blocks : [], chars: sentFocus ? focus!.text.length : 0 });
     // The registered context injections for this turn and a new session's background (context-inputs.ts).
     const base = injectionBase(app, selected);
-    const recalled = await turnRecalled(base, { hits: await turnHits(app, hits), withTools, skillSuggest: !!prep.skillSuggest, replay: false, text: said, skillHits, leads });
+    const recalled = await turnRecalled(base, { hits: await turnHits(app, hits), withTools, skillSuggest: !!prep.skillSuggest, replay: false, text: said, skillHits,
+      leads: withTools && !promptOverride ? await resumedLeads(app, ctx.run.id, selected, threadId, fresh, said, leads) : leads });
     const briefNew = await workTurn(base, { ...work, brief, currentBrief, canResume, stamp: briefStamp, workStateSeen });
     const groupReply = await channelThread?.notes?.(t, scene.chat, messages, actor) ?? "";
     const newPart = promptOverride ?? (!withTools && (coordinate || handoff || woken)
@@ -380,7 +379,7 @@ ${WAKE_NOTE}`
         : watched
         ? (withTools ? watchedText!.full : watchedText!.facts)
         : `# ${userId === "owner" ? "本人新消息" : `${await userName(app, userId)}的新消息`}\n\n${await renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n${briefNew}` : ""}`) + (promptOverride ? "" : withTools ? awareness : await awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "") + (earlier ? `\n\n${earlier}` : "");
-    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${await coldContext(app, await getThread(app, threadId), messages[0], await coldBlocks(base, { ...work, brief: currentBrief }, { chatId, hasReader: !!groupReader, context: known }), withTools, guestTurn ? null : userId)}\n\n---\n\n` : "";
+    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${await coldContext(app, await getThread(app, threadId), messages[0], await coldBlocks(base, { ...work, brief: currentBrief }, { chatId, hasReader: !!groupReader, context: known }), withTools, guestTurn ? null : userId, selected.token)}\n\n---\n\n` : "";
     const reverts = promptOverride ? [] : await all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and json_extract(meta,'$.behaviorReverted') is not null
       and created_at >= coalesce((select max(started_at) from runs where id != ? and lane = ? and status = 'done'), '') order by created_at desc limit 6`, threadId, ctx.run.id, threadId);
     const reverted = reverts.length ? `\n\n# 本人撤回的设置改动\n\n${reverts.reverse().map((m) => m.text).join("\n")}` : "";

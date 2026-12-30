@@ -140,7 +140,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [{ kind: "cases", required: false }],
-    files: ["evals/cases.ts", "evals/knowledge/evidence.ts", "evals/knowledge/expectations.ts", "evals/knowledge/cohorts.ts", "evals/knowledge/leads.ts", "evals/knowledge/diagnostics.ts"],
+    files: ["evals/cases.ts", "evals/knowledge/evidence.ts", "evals/knowledge/delivery.ts", "evals/knowledge/expectations.ts", "evals/knowledge/cohorts.ts", "evals/knowledge/leads.ts", "evals/knowledge/diagnostics.ts"],
   },
   // prompt/ai-policy-proposal.ts：propose_ai_policy 起确认卡；AI 配置本身不另起知识种类。
   {

@@ -9,6 +9,7 @@ import { findAgentSpec } from "../prompt/specs.ts";
 import { backgroundThreads, describeThread, handedReportAgent, threadMessages, type Thread, type ThreadMessage } from "./threads.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, progressMessages, refreshWork } from "../../../context/work/agent-work.ts";
 import { personOfMessage, type PersonSession } from "./person-sessions.ts";
+import { safeBackground } from "./recovery.ts";
 import { attachmentText } from "../run/attachments.ts";
 
 export function threadActor(app: App, t: Thread): { actor: Actor; label: string } {
@@ -63,21 +64,35 @@ export async function renderMessages(msgs: ThreadMessage[], app?: App) {
 }
 
 /** Background for a session that does not remember this thread yet. */
-export async function coldContext(app: App, t: Thread, first: ThreadMessage | undefined, owner: string[], withTools: boolean, userId: string | null) {
+export async function coldContext(app: App, t: Thread, first: ThreadMessage | undefined, owner: string[], withTools: boolean, userId: string | null, token?: string) {
+  const safe = (text: string, time: string | null) => safeBackground(app, token, text, time);
+  const priorMessage = async (m: ThreadMessage) => {
+    if (m.role !== "assistant") return m;
+    const text = await safe(m.text, m.createdAt);
+    return text === m.text ? m : { ...m, text, meta: {} };
+  };
+  const prior = async (thread: Thread) => thread.summary ? safe(thread.summary, thread.summaryAt)
+    : renderMessages(await seqMap(await threadMessages(app, thread.id, { limit: 6 }), priorMessage), app);
   const parts: string[] = [];
   parts.push(`这是会话 ${t.id}（${t.channel}${t.key ? ` ${t.key}` : ""}）。${withTools ? "之前的完整记录可用 read_conversation 读取；其他会话用 list_conversations 查找。" : ""}`);
   parts.push(...owner);
-  if (t.summary) parts.push(`## 本会话到目前为止的摘要\n\n${t.summary}`);
+  if (t.summary) parts.push(`## 本会话到目前为止的摘要\n\n${await safe(t.summary, t.summaryAt)}`);
   const { parent: p, links } = await backgroundThreads(app, t, userId);
-  if (p) parts.push(`## 上一段会话（${p.id}）\n\n${p.summary || await renderMessages(await threadMessages(app, p.id, { limit: 6 }), app)}`);
+  if (p) parts.push(`## 上一段会话（${p.id}）\n\n${await prior(p)}`);
   for (const l of links) {
-    parts.push(`## 关联会话 ${describeThread(l, app.config.timezone).split("\n")[0]}\n\n${l.summary || await renderMessages(await threadMessages(app, l.id, { limit: 6 }), app)}`);
+    parts.push(`## 关联会话 ${describeThread(l, app.config.timezone).split("\n")[0]}\n\n${await prior(l)}`);
   }
   if (t.channel === "listen" && first && (t.summary || p || links.length)) {
     await recordWatchMaterial(app, first.id, p || links.length ? null : summaryOrigins(t));
   }
   const recent = (await threadMessages(app, t.id, { before: first?.createdAt ?? new Date().toISOString(), limit: 12 })).filter((m) => !m.meta.command);
-  if (recent.length) parts.push(`## 最近的对话\n\n${(await seqMap(recent.map((m) => ({ ...m, text: truncate(m.text, 1500) })), (m) => renderMessages([m], app))).join("\n\n")}`);
+  if (recent.length) {
+    const messages = await seqMap(recent, async m => {
+      const safe = await priorMessage(m);
+      return renderMessages([{ ...safe, text: truncate(safe.text, 1500) }], app);
+    });
+    parts.push(`## 最近的对话\n\n${messages.join("\n\n")}`);
+  }
   return parts.join("\n\n");
 }
 

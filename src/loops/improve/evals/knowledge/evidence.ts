@@ -19,7 +19,7 @@ export type Stamp = {
   /** Identifies two entries for the same object without revealing an inaccessible original id. */
   object: string;
 };
-export type Evidence = Stamp & { title: string };
+export type Evidence = Stamp & { title: string; returnedRevision?: string; updatedAt?: string };
 export class Unavailable extends HttpError {
   constructor(publicReason: "revision" | "access" = "access") {
     super(publicReason === "access" ? 404 : 409, publicReason === "access"
@@ -67,7 +67,8 @@ async function resolveReference(app: App, userId: string, spaces: readonly strin
     if (ref.to > lines.length) throw new Unavailable("revision");
     anchor = sha256(lines.slice(ref.from - 1, ref.to).join("\n"));
   }
-  return { id, evidence: { title: row.title, space, revision, anchor, object, work: "kind" in row && row.kind === "work",
+  return { id, evidence: { title: row.title, space, revision, anchor, object,
+    ...(!entry && ref.kind === "source" && { returnedRevision: sha256(JSON.stringify([id, row.hash])), updatedAt: row.at }), work: "kind" in row && row.kind === "work",
     ignored: "attention" in row && row.attention === "ignore" } };
 }
 
@@ -93,7 +94,7 @@ export function openEvidence(app: App, userId: string, spaces: readonly string[]
 
 export const inspectAll = (app: App, userId: string, spaces: string[], key: Criteria) =>
   seqMap(references(key), ref => inspectReference(app, userId, spaces, ref));
-export const stamps = (seen: Evidence[]): Stamp[] => seen.map(({ title: _title, ...stamp }) => stamp);
+export const stamps = (seen: Evidence[]): Stamp[] => seen.map(({ title: _title, returnedRevision: _returned, updatedAt: _at, ...stamp }) => stamp);
 export function sameEvidence(before: Stamp[], after: Stamp[]) {
   return before.length === after.length && before.every((r, i) => r.revision === after[i].revision &&
     r.anchor === after[i].anchor && r.object === after[i].object && r.space === after[i].space);

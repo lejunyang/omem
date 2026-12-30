@@ -6,6 +6,7 @@ import { HttpError, json, newId, now } from "../../../../core/util.ts";
 import { requirePerm } from "../../../../kernel/identity/permissions.ts";
 import { getCase, type EvalCase } from "../cases.ts";
 import { inspectAll, questionScope, sameEvidence, stamps, Unavailable, type Stamp } from "./evidence.ts";
+import { delivery } from "./delivery.ts";
 import { criteria, references, type Outcome } from "./score.ts";
 
 export const keyId = z.string().regex(/^ek[0-9a-z]{6,40}$/);
@@ -56,8 +57,16 @@ export async function labelHistory(app: App, user: string, caseId: string) {
   await requirePerm(app, user, "improve.cases.edit");
   await getCase(app, caseId, user);
   const rows = await all<Label>(app.db, "select * from eval_expectations where case_id=? and user_id=? order by edition desc", caseId, user);
+  const cache = new Map<string, Awaited<ReturnType<typeof delivery>>>();
   return seqMap(rows, async r => {
-    try { return await readLabel(app, user, r.id); }
+    try {
+      const label = await readLabel(app, user, r.id);
+      if (label.stale) return label;
+      const trace = cache.get(label.turn) ?? await delivery(app, label.turn);
+      cache.set(label.turn, trace);
+      return { ...label, delivery: { compact: trace.compact, restored: trace.restored, chars: trace.chars,
+        results: references(label.key).map((ref, i) => trace.match(ref, label.evidence[i]) ?? null) } };
+    }
     catch (e) {
       if (e instanceof HttpError && [403, 404, 409].includes(e.status))
         return { id: r.id, edition: r.edition, unavailable: true as const };

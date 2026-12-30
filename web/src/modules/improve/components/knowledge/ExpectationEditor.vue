@@ -10,6 +10,7 @@ import type { CaseDetail } from "../../lib/evals";
 import { readRefs, refText, rank, skipped, type Label, type LabelRow, type Report, type Ref } from "../../lib/knowledge";
 import EvidenceLink from "./EvidenceLink.vue";
 
+const coverage: Record<string, string> = { unknown: "未知", object: "有记录", all: "覆盖全部标注行", some: "只覆盖部分行", elsewhere: "只在其他行" };
 const props = defineProps<{ detail: CaseDetail }>();
 const emit = defineEmits<{ changed: [] }>();
 const c = props.detail.case, root = "/api/evals/cases/" + c.id + "/expectations";
@@ -128,7 +129,15 @@ async function act(what: "save" | "trial" | "review") {
           <div v-for="(r, i) of [...current.key.required.flatMap(g => g.anyOf), ...current.key.distractors]" :key="refText(r)">
             <EvidenceLink :entry="r" :title="current.evidence[i]?.title" />
             <span class="muted small"> · 修订 {{ current.evidence[i]?.savedRevision.slice(0, 8) }}</span>
+            <div v-if="current.delivery?.results[i]" class="muted small">
+              原轮工具返回 {{ coverage[current.delivery.results[i]!.returned] }} · 后端回报 {{ coverage[current.delivery.results[i]!.echoed] }}
+              <span v-if="current.delivery.results[i]!.firstRead"> · 第 {{ current.delivery.results[i]!.firstRead }} 次有凭据的读取命中</span>
+            </div>
           </div>
+          <p v-if="current.delivery?.results.some(Boolean)" class="muted small">
+            <template v-if="current.delivery.compact || current.delivery.restored">记录到 {{ current.delivery.compact }} 次压缩，补充 {{ current.delivery.restored }} 条引用（{{ current.delivery.chars }} 字符）。</template>
+            后端回报只说明原轮工具内容完整返回。是否采用了正确条件还需核对回答。
+          </p>
         </div>
         <template v-if="result && !edited">
           <p v-if="!result.result" class="warn small">{{ skipped(result) }}</p>
