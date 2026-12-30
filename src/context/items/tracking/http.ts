@@ -30,7 +30,7 @@ import { standardOptions } from "./signals/options.ts";
 import { refreshSignals } from "./signals/round.ts";
 import { standardInput } from "./signals/schema.ts";
 import { signalViewer } from "./signals/store.ts";
-import { availableProviders, requireSource, saveSource, sourceInput, teamSources, trackedSpaces } from "./sources.ts";
+import { availableProviders, requireSource, saveSource, sourceInput, teamSources, trackedSpaces, subscriptionSpaces } from "./sources.ts";
 
 /** 团队跟踪的接口（docs/v2/loops/team-tracking.md 第 13 节），权限在 module.ts。 */
 export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
@@ -77,7 +77,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     await syncTeamTarget(app, id);
     return { ok: true };
   });
-  server.get("/api/tracking/:space/overview", async req => ({ ...await trackingOverview(app, space(req), who(req)), hasSources: (await trackedSpaces(app, who(req))).some(s => s.id === space(req)) }));
+  server.get("/api/tracking/:space/overview", async req => ({ ...await trackingOverview(app, space(req), who(req)), hasSources: (await subscriptionSpaces(app, who(req))).some(s => s.id === space(req)) }));
   // 一件事项现在的提醒，事项页用；要“看别人的事项”，在 module.ts。
   server.get("/api/tracking/-/items/:id/signals", async req => (await signalViewer(app, (await item(req)).spaceId, who(req)))((await item(req)).id, true));
   server.post("/api/tracking/:space/signals/dispute", async req => {

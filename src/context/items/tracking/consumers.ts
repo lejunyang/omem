@@ -18,7 +18,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: true }, { kind: "lines", required: false }, { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "people", required: false }, // 新群先占一份空的材料；存材料的函数也会写人物。
     ],
-    files: ["tracking/pmo.ts", "tracking/overview.ts", "tracking/people.ts", "tracking/groups/find.ts", "tracking/groups/join.ts", "tracking/groups/asks.ts",
+    files: ["tracking/local.ts", "tracking/pmo.ts", "tracking/overview.ts", "tracking/people.ts", "tracking/groups/find.ts", "tracking/groups/join.ts", "tracking/groups/asks.ts",
       "tracking/signals/facts.ts", "tracking/signals/round.ts", "tracking/signals/store.ts", "tracking/signals/options.ts", "tracking/signals/dispute.ts",
       "tracking/push/changes.ts", "tracking/push/confirm.ts", "tracking/push/direct.ts", "tracking/push/nudge.ts", "tracking/push/outcome.ts", "tracking/push/round.ts",
       "tracking/push/send.ts", "tracking/push/status.ts", "tracking/push/view.ts",

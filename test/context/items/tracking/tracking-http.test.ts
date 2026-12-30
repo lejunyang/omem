@@ -12,6 +12,9 @@ import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { can, saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { createHookSecret } from "../../../../src/kernel/modules/plugins/hooks/hooks.ts";
+import { addItemEvent, upsertItem } from "../../../../src/context/items/store.ts";
+import { startFlow } from "../../../../src/loops/flows/engine.ts";
+import { trackingOverview } from "../../../../src/context/items/tracking/overview.ts";
 import { syncItemProviders } from "../../../../src/context/items/providers.ts";
 import { addPost, setPost } from "../../../../src/context/items/tracking/push/posts.ts";
 import { signalRound } from "../../../../src/context/items/tracking/signals/round.ts";
@@ -81,6 +84,12 @@ it("总览：空间管理者和普通成员都看得到全部团队单子，打�
   const whole = (await server.inject("/api/tracking/team/overview")).json();
   expect(whole.hasSources).toBe(true);
   expect(whole.rows).toHaveLength(2);
+  const imported = whole.rows.find((r: { item: { title: string } }) => r.item.title === "甲");
+  await addItemEvent(app, imported.item.id, "request", "受理", "lin");
+  const mixed = (await call("lin", "GET", "/overview")).json().rows;
+  expect(mixed).toHaveLength(2);
+  expect(mixed.find((r: { item: { id: string } }) => r.item.id === imported.item.id).request).toBeTruthy();
+  expect(JSON.stringify((await call("lead", "GET", "/overview")).json().rows)).not.toContain("acceptedAt");
   // 别的页面的入口：设了来源、他又进得去的空间。
   const tracked = async (user: string) => (await server.inject({ url: "/api/tracking/-/spaces", headers: await as(user) })).json();
   expect(await tracked("lin")).toEqual([{ id: "team", name: "项目 A" }]);
@@ -225,4 +234,30 @@ it("效果：只有管团队跟踪的人看得到，时间段只有三档；看�
   // 群归到这个空间以后，管的人就看得到了。
   await setChatSettings(app, "lark", "oc_team", { spaceId: "team" });
   expect((await call("lead", "GET", "/effects?days=182")).json().pushes[1].rows[0].line).toMatchObject({ title: "产研群", note: "上线了" });
+});
+
+it("没有外部来源也能看到自己受理的本地事项。只订阅、未受理和别人看不到的内容分开", async () => {
+  const list = async (user: string) => (await call(user, "GET", "/overview")).json();
+  const spaces = async (user: string) => (await server.inject({ url: "/api/tracking/-/spaces", headers: await as(user) })).json();
+  const plain = await upsertItem(app, undefined, { spaceId: "team", title: "普通待办", userId: "lin" }, "user");
+  const local = await upsertItem(app, undefined, { spaceId: "team", title: "核对退款清单", userId: "lin" }, "user");
+  await addItemEvent(app, local.id, "request", "已受理", "lead");
+  await addItemEvent(app, local.id, "request", "补充受理记录", "lead");
+  expect((await list("lin")).rows).toHaveLength(1);
+  expect(await list("lin")).toMatchObject({ hasSources: false, columns: [{ key: "@local" }], rows: [{
+    item: { id: local.id, canOpen: true }, owner: { id: "lin" }, objects: [], unreadable: false, request: { current: [] },
+  }] });
+  expect(JSON.stringify(await list("lin"))).not.toContain(plain.id);
+  expect(await spaces("lin")).toEqual([{ id: "team", name: "项目 A" }]);
+  expect(await spaces("lead")).toEqual([]);
+  expect((await list("lead")).rows).toEqual([]);
+  expect((await trackingOverview(app, "team", null)).rows).toEqual([]);
+  await startFlow(app, local.id, { name: "核实", stages: [
+    { id: "review", name: "逐项核对", by: "wait", fixed: false },
+  ] }, { actor: "owner", userId: "lin" });
+  const whole = (await server.inject("/api/tracking/team/overview")).json();
+  expect(whole.rows[0].request).toMatchObject({ round: 1, current: [{ id: "review", name: "逐项核对" }] });
+  await upsertItem(app, local.id, { status: "done" }, "user");
+  expect((await list("lin")).rows).toHaveLength(1);
+  expect((await trackingOverview(app, "team", "lin", Date.now() + 8 * 86400000)).rows).toEqual([]);
 });

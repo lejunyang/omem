@@ -2887,6 +2887,17 @@ async function seedScenarioB() {
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
+if (serveOnly || !only || only.includes("team-tracking-local")) {
+  const spaceId = "shipping";
+  await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
+  for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
+    const item = await upsertItem(app, undefined, { spaceId, title, kind: "todo", dueAt: new Date(Date.now() + 4 * 86_400_000).toISOString() }, "user");
+    await addItemEvent(app, item.id, "request", "已确认范围和交付时间", "owner");
+    if (step) await startFlow(app, item.id, { name: "交付跟踪", stages: [
+      { id: "review", name: step, by: "wait", fixed: false },
+    ] }, { actor: "owner", userId: item.userId });
+  }
+}
 const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
   status: "ready", at: new Date().toISOString(), space: "shop", command: "workkit install", origin: "agent", evidence: ["AGENTS.md", "package.json"],
@@ -3978,6 +3989,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
+  { name: "team-tracking-local", path: "/tracking/shipping", space: "shipping", prepare: async (p) => {
+    await p.getByText("核对字段", { exact: true }).first().waitFor();
+    await p.mouse.move(4, 4);
+  } },
   { name: "team-tracking", path: "/tracking/project-a", space: "project-a", before: seedTeamTracking },
   { name: "team-tracking-settings", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".loose").waitFor(); await p.waitForTimeout(300); } },
   // What waits to go into a group, and what the settings let it say.

@@ -17,7 +17,13 @@ export type Ticket = {
   links: { kind: string; kindLabel: string; key: string; title: string; url: string | null; status: Status | null }[];
   readAt: string | null; unreadable: { since: string; error: string } | null;
 };
+export type RequestSummary = {
+  acceptedAt: string;
+  current: { id: string; name: string; state: string; assignee: { id: string; name: string } | null }[];
+  round?: number;
+};
 export type Row = {
+  request?: RequestSummary;
   item: { id: string; title: string; canOpen: boolean; canEdit: boolean; status: string | null; dueAt: string | null; parentId: string | null };
   owner: { id: string; name: string } | null; unmatchedOwner: { id: string; name: string } | null;
   stages: Stage[]; columns: string[]; objects: Ticket[]; readAt: string | null; unreadable: boolean; signals: Signal[];
@@ -44,12 +50,15 @@ export function day(at: string, now = Date.now()) {
 }
 
 /** 这一行自己的那张单子；事项不是导入来的，取先挂上的那张。 */
-export const mainTicket = (r: Row) => r.objects.find(o => o.own) ?? r.objects[0];
-export const dueOf = (r: Row) => mainTicket(r).dueAt ?? r.item.dueAt;
+export const mainTicket = (r: Row): Ticket | undefined => r.objects.find(o => o.own) ?? r.objects[0];
+export const dueOf = (r: Row) => mainTicket(r)?.dueAt ?? r.item.dueAt;
 export const ownerText = (r: Row) => (r.unmatchedOwner ? `${r.unmatchedOwner.name}（未对应）` : r.owner?.name ?? "没写负责人");
 const ownerKey = (r: Row) => (r.unmatchedOwner ? `x:${r.unmatchedOwner.id}` : r.owner?.id ?? "");
 export function ownerOptions(rows: Row[]) {
   const seen = new Map(rows.map(r => [ownerKey(r), ownerText(r)]));
+  for (const r of rows) for (const { assignee } of r.request?.current ?? []) {
+    if (assignee) seen.set("stage:" + assignee.id, "当前阶段 · " + assignee.name);
+  }
   return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => Number(!a.value) - Number(!b.value) || a.label.localeCompare(b.label, "zh"));
 }
 
@@ -63,6 +72,7 @@ export type Related = {
 /** 关联的单子：外部系统里连着的在前，再是事项上另外挂的。 */
 export function related(r: Row): Related[] {
   const main = mainTicket(r), at = new Map(r.objects.map(o => [`${o.kind}:${o.key}`, o]));
+  if (!main) return [];
   const along = (o: Ticket | undefined) => (o?.follows ? { id: o.id, of: o.follows.id === main.id ? o.follows.kindLabel : `${o.follows.kindLabel}《${o.follows.title}》` } : null);
   const linked = main.links.map(l => { const key = `${l.kind}:${l.key}`; return { key, kindLabel: l.kindLabel, title: l.title, url: l.url, status: l.status?.label ?? null, lost: at.get(key)?.unreadable?.error ?? null, along: along(at.get(key)) }; });
   const others = r.objects.filter(o => o !== main && !linked.some(l => l.key === `${o.kind}:${o.key}`));
@@ -85,11 +95,16 @@ export function tierOptions(rows: Row[], tiers: Overview["tiers"]) {
 }
 const inTier = (r: Row, tier: string) => !tier || (tier === UNSET ? !r.tier?.id : tier === GONE ? !!r.tier?.missing : r.tier?.id === tier);
 
-export type Filter = { column: string; owner: string; tier: string; signal: string; unreadable: boolean; q: string };
+const stagesOf = (r: Row) => [...r.stages.map(s => s.label), ...(r.request?.current.map(s => s.name) ?? [])];
+export const stageOptions = (rows: Row[]) => [...new Set(rows.flatMap(stagesOf))]
+  .sort((a, b) => a.localeCompare(b, "zh")).map(label => ({ value: label, label }));
+const byOwner = (r: Row, owner: string) => owner === "any" || ownerKey(r) === owner ||
+  r.request?.current.some(s => s.assignee && "stage:" + s.assignee.id === owner);
+export type Filter = { column: string; stage?: string; owner: string; tier: string; signal: string; unreadable: boolean; q: string };
 /** `owner` 为 `any` 不筛；空串是没写负责人的。`signal` 见 signals.ts。 */
 export function filterRows(rows: Row[], f: Filter) {
   const q = f.q.trim().toLowerCase();
-  return rows.filter(r => (!f.column || r.columns.includes(f.column)) && (f.owner === "any" || ownerKey(r) === f.owner) && inTier(r, f.tier) && hasSignal(r, f.signal) && (!f.unreadable || r.unreadable)
+  return rows.filter(r => (!f.column || r.columns.includes(f.column)) && byOwner(r, f.owner) && (!f.stage || stagesOf(r).includes(f.stage)) && inTier(r, f.tier) && hasSignal(r, f.signal) && (!f.unreadable || r.unreadable)
     && (!q || r.item.title.toLowerCase().includes(q) || r.objects.some(o => o.key.toLowerCase().includes(q))));
 }
 /** 看板从左到右；一次都没读到的没有阶段，单独放在最后。 */
