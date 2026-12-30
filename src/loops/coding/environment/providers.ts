@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { publishTool } from "../../../kernel/agent/install/publish.ts";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { credentialMethods } from "../../../kernel/agent/credentials/credential-registry.ts";
@@ -31,18 +32,5 @@ export function pluginLocation(app: App, need: PrivateTool) {
 export async function installFromPlugin(app: App, tool: PrivateTool) {
   const source = registered(tool);
   if (!source) throw new Error("私有安装器未启用");
-  const directory = mkdtempSync(join(toolsDir(app, "plugin"), ".new-"));
-  const signal = AbortSignal.any([source.lifetime, AbortSignal.timeout(10 * 60_000)]);
-  try {
-    await source.provider.install({ directory, version: tool.version, signal });
-    signal.throwIfAborted();
-    const bin = join(directory, "bin");
-    if (realpathSync(bin) !== bin || readdirSync(bin).some(file => file !== tool.name) || !executable(join(bin, tool.name), directory))
-      throw new Error("安装器没有提供约定的命令");
-    for (const name of readdirSync(directory, { recursive: true, encoding: "utf8" })) {
-      const f = lstatSync(join(directory, name));
-      if (!f.isDirectory() && (!f.isFile() || f.nlink !== 1)) throw new Error("工具目录中只允许独立的文件和目录");
-    }
-    renameSync(directory, location(app, tool));
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  await publishTool(location(app, tool), source.provider, tool.version, source.lifetime);
 }

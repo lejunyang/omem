@@ -52,8 +52,8 @@ registerAskHandler(ownerWrite, async (_app, ask) => { signalDecision(ask); }, (_
 
 export async function expireCredentialAsks(app: App) {
   for (const { id, h } of await all<{id: string; h: string}>(app.db, `select id, json_extract(context,'$.handler') h from asks where status='pending'
-    and json_extract(context,'$.handler') in ('credential-confirm','credential-owner-write') and json_extract(context,'$.expiresAt')<=? limit 200`, now())) {
-    await cancelAsk(app, id, h === ownerWrite ? "本人没批准" : "持有人没同意");
+    and json_extract(context,'$.handler') in ('credential-confirm','credential-owner-write','command-install') and json_extract(context,'$.expiresAt')<=? limit 200`, now())) {
+    await cancelAsk(app, id, h === "command-install" ? "安装申请已过期" : h === ownerWrite ? "本人没批准" : "持有人没同意");
   }
 }
 

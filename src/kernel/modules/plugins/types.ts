@@ -353,6 +353,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
   supportsMemberCommandEnv?: true;
   supportsOwnerCommandEnv?: true;
   supportsMemberInstallView?: true;
+  supportsCommandTool?: true;
   supportsDynamicCommandDescription?: true;
   supportsLoanCapabilities?: true;
   supportsDynamicGroup?: true;

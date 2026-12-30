@@ -742,3 +742,14 @@ it.each([{ allowed: true }, { allowed: false }, { allowed: null }])("有资源�
   expect(await fallbackAudits()).toHaveLength(0);
   expect(await knownAccess(app, kind, resource, "reader")).toBeUndefined();
 });
+
+it("缺少本机依赖时不尝试本人的账号，也不把查询结果里的报错当成本地失败", async () => {
+  await readyUnknown();
+  for (const msg of ["sh: helper: command not found", "Cannot find module 'sample'", "spawn helper ENOENT",
+    JSON.stringify({ status: "error", error: { code: "HELPER_INSTALL_PATH_ERROR", message: "helper installed but not found in PATH" } })]) {
+    expect(await unknownOutcome(msg)).toMatchObject({ reason: "failed" });
+    expect(executedCommands(runId, name, args)[0]?.loginBlocked).toBe(true);
+  }
+  expect(await unknownOutcome("sh: helper: command not found", args, 0)).toEqual({});
+  expect(verify).not.toHaveBeenCalled();
+});

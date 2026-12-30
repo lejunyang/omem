@@ -1,3 +1,4 @@
+import type { CommandToolMount } from "../install/command-tool.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,7 +33,7 @@ import { sandboxSupport } from "../sandbox/sandbox.ts";
 import { type Entry, collect, commandEnv, launchLent, withNotice, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
 
 export const OWNER_COMMAND_SETUP_FAILED = "这条命令没有启动：omem 未能准备所选账号的命令隔离环境。请检查凭据声明中的目录和文件类型。";
-export type Caller = RunCaller & { userId: string; exactHolderApproval?: string; onOwnerSetupFailure?: () => void };
+export type Caller = RunCaller & { commandTool?: CommandToolMount; userId: string; exactHolderApproval?: string; onOwnerSetupFailure?: () => void };
 
 /** Apply the holder's rules to this command. A precheck never carries a launch approval. */
 export async function holderAllows(ctx: Caller, entry: Entry, args: string[], holder: string, cwd = ctx.commandCwd, approved = false) {
@@ -60,6 +61,8 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
   const { app, runId } = ctx, { method, command } = entry, owner = holder === OWNER;
   if (!owner && !sandboxSupport().ok) return "unavailable";
   const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
+  // A second login for a query is private to the requester, including on re-entry after a report.
+  if (!ctx.commandTool && command.requiresTool?.([...args])) return;
   const guest = ctx.role === "guest" || ctx.commandHomeUser === null;
   const borrowed = (guest || holder !== ctx.userId) && !actingAs(runId) && event?.audited !== "credentials.owner-write" && ctx.operation?.effect !== "write";
   let once = !!event?.holderApproved || holder === ctx.exactHolderApproval;
@@ -96,10 +99,11 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
     // Audit and status listeners can outlive a grant. Reuse this call's approval without consuming another one.
     if (holder !== ctx.userId || guest) await checkLaunch(cwd);
   };
+  if (ctx.commandTool && (borrowed || !inRunExecutor(ctx, holder))) return;
   if (inRunExecutor(ctx, holder)) {
     try {
       const call = { command: command.name, args, cwd: ctx.commandCwd ?? "" };
-      const { child, shared } = await collectedExecution(ctx, call, command, method, signal, start);
+      const { child, shared } = await collectedExecution(ctx, call, command, method, signal, start, ctx.commandTool);
       const { execution, output } = await collect(child, signal);
       return { execution: shared ? execution : withNotice(execution, ISOLATED_CWD_NOTICE), output, aborted: signal.aborted };
     } catch (error) {

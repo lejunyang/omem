@@ -744,6 +744,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | `state`、`stateFiles` | 它会写的目录和文件，相对主目录。登录文件写在 `stateFiles` |
 | `loginEnv` | 登录用的环境变量名 |
 | `memberCommandEnv`、`ownerCommandEnv` | 执行这一条命令时才提供上面这些变量的值，Agent 看不到 |
+| `requiresTool(argv)` | 只读查询需要辅助程序时，返回同一插件的凭据编号和可选的登录文件名，见下文 |
 | `memberInstallView` | 每条命令把共享安装内容挂到成员的状态目录 |
 | `hosts` | 只用于 `git`：这份登录管哪些代码托管主机。写了它，没登录的成员从这些主机拉代码时才能用主人的登录 |
 | `queries` | 列出有查询的子命令组，给使用者选访客能跑哪些 |
@@ -804,6 +805,8 @@ return {
 ### 其他供给
 
 - **`provides.backends`**：这份登录同时供给哪些 AI 后端，写全名。
+- **`provides.commandTool`**。先检查 `api.supportsCommandTool`。给辅助程序单独登记一份凭据，声明 `{ name, version, install }`。安装回调和项目工具相同，版本由插件固定。查询命令的 `requiresTool(argv)` 返回 `{ id: "helper" }` 指向这份凭据，其他调用和帮助返回 `null`。问答第一次用到该版本时由主人批准安装。
+- **辅助程序的个人授权**。返回值带 `loginFile: "sample-login"` 时，宿主先让发起人完成这份凭据的授权。插件从 `ctx.commandTool.executable` 启动程序，在 `ctx.commandTool.directory` 下写入名为 `session` 的个人登录文件，退出时清除。执行器单独挂载程序和只读的 `/tmp/sample-login`。不要把账号数据写进安装目录。
 - **`provides.codingTools`**。宿主支持 `api.supportsCodingTools` 时，可为项目专用工具登记安装器。每项写 `name` 和 `install({ directory, version, signal })`。仅在主人允许后调用，输出目录中的 `bin` 只放所声明的可执行文件。工具要支持 `--version`。不写登录信息，不用链接，收到取消信号就退出。插件停用后不可再加载此工具。
 - **`provides.downloads`**：私有依赖源。写 `origin`、`env`（`{url}` 换成本机地址）、`accepts(path)` 和 `authorization(ctx)`，成员在沙箱里用包管理器时由 omem 代为鉴权，令牌不进沙箱。索引里有绝对链接时加 `index`。
 - **`precheck(ctx, req)`**：查某个人对某份资源有没有权限，返回 `{ allowed: true | false | null, verifiedRead?, missing?, applyUrl? }`。只在确认 `req.user` 能读取完整结果、`req.command` 的全部参数只读取指定资源时，同时返回 `allowed: true` 和 `verifiedRead: true`。单独的 `allowed: true` 只能作提示。查不出写 `allowed: null`。

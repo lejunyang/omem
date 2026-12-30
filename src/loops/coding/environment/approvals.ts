@@ -3,7 +3,8 @@ import type { App } from "../../../core/app.ts";
 import { all, one, setKv, withinTx } from "../../../core/db.ts";
 import { HttpError, json, now, sha256 } from "../../../core/util.ts";
 import { addRunEvent, getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
-import { createAsk, getAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
+import { askInstallation, requireInstallDecision } from "../../../kernel/agent/install/approval.ts";
+import { getAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { hostAccount, requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
@@ -100,12 +101,8 @@ export async function authorize(work: Work, project: string, tool: Need, setup?:
     ].filter(Boolean).join("\n\n");
     const [flowCard] = extensions("flowQuestionCard");
     const stageCard = userId === r.person && await flowCard?.(app, job, userId, "等你批准安装", question);
-    const created = await createAsk(app, {
-      userId, runId: null, conversationId: null, allowText: false,
-      question: stageCard ? question : `${question}\n\n申请人 ${r.person}，运行 ${r.job}。`,
-      options: ["只允许这次", "允许这个仓库", "允许所有仓库", "不允许"].map(label => ({ label })),
-      context: { handler, request: r, blockingRunId: job.id, ...(stageCard && { stageCard }) },
-    });
+    const created = await askInstallation(app, job.id, stageCard ? question : `${question}\n\n申请人 ${r.person}，运行 ${r.job}。`,
+      { handler, request: r, ...(stageCard && { stageCard }) }, true);
     await setKv(app.db, key, created.id);
     await audit(app, r.person, "code.install.request", job.id, { space: r.space, ask: created.id, intent: wanted });
     return created;
@@ -144,11 +141,11 @@ export async function installationBlocker(app: App, job: Run): Promise<{
 }
 
 async function guard(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
-  await requireHostAccount(app, by);
+  const choice = await requireInstallDecision(app, ask, by, answer);
   const r = request.parse(context.request);
-  if (ask.userId !== by || answer.choice === null || !actions[answer.choice] || await read(app, pendingKey(r)) !== ask.id)
+  if (!actions[choice] || await read(app, pendingKey(r)) !== ask.id)
     throw new HttpError(409, "请由这台机器的主人在原安装申请中选择。");
-  if (actions[answer.choice] !== "deny") await validate(app, r);
+  if (actions[choice] !== "deny") await validate(app, r);
 }
 
 registerAskHandler(handler, async (app, ask, context) => {

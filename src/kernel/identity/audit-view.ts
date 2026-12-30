@@ -91,6 +91,8 @@ const LABELS: Record<string, string> = {
   "capture.rule.add": "添加采集规则", "capture.rule.change": "改采集规则", "capture.rule.order": "调整采集规则的顺序", "capture.rule.remove": "删除采集规则",
   "capture.everyone.add": "添加全局采集规则", "capture.everyone.change": "改全局采集规则", "capture.everyone.order": "调整全局采集规则的顺序", "capture.everyone.remove": "删除全局采集规则", "materials.filter": "材料过滤设置",
   "cloud-identity.whoami": "核对云端登录是谁", "cloud-tools.issue": "给云端 Agent 发工具令牌", "cloud-tools.revoke": "收回云端 Agent 的工具令牌",
+  "command.install.request": "申请查询工具", "command.install.decide": "决定安装查询工具",
+  "command.install.run": "开始安装查询工具", "command.install.result": "查询工具安装结果",
   "code.install.request": "申请交办工具", "code.install.decide": "决定安装工具", "code.install.revoke": "撤回安装决定",
   "code.install.run": "为交办安装工具", "code.install.result": "交办工具安装结果", "code.install.report": "编码时请求补齐工具",
   "code.recheck": "请求重查当前提交", "code.recheck.result": "完成仓库重查",
@@ -245,7 +247,7 @@ export async function auditRows(app: App, viewer: string, o: { group?: AuditGrou
   const rows = await seqMap(raw.slice(0, limit), async (r) => {
     const d = json<Record<string, unknown>>(r.detail, {});
     // What a rule decided happened in someone's run, not by their hand; an approval or a refusal is the person's own.
-    const byRule = /^(command|http|file|tool)\./.test(r.action) && !(/\.(approve|reject)$/.test(r.action) && d.result !== "策略判定");
+    const byRule = /^(command|http|file|tool)\./.test(r.action) && !r.action.startsWith("command.install.") && !(/\.(approve|reject)$/.test(r.action) && d.result !== "策略判定");
     const who = await n.user(r.actor), told = await describe(app, r, d, n, rules);
     // Something done to oneself (a login, one's own connection) needs no “to whom”.
     if (told.target === who) told.target = "";

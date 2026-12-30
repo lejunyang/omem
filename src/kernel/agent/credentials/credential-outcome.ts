@@ -394,6 +394,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     // diagnostics out of the requester's command output, even on the fallback path.
     if (hook?.reason === "failed" && hook.why)
       return user === await runBeneficiary(app, runId) ? { ...result, notice: hook.why } : { reason: "failed" };
+    if (!hook && !declaredResult && common?.dependency && recorded)
+      return { reason: "failed", notice: `缺少命令依赖，未更换登录。用 report_command_trouble 报告 missing_tool（command=${command.name}，execution_id=${recorded.executionId}，target 填缺少的程序名）。` };
     if (!hook && !declaredResult && common?.authentication)
       return { reason: "failed", notice: "这条命令未通过认证，不能据此判断账号已过期。" };
     if (!hook && !declaredResult && common?.network)

@@ -1,3 +1,4 @@
+import { withCommandTool } from "../install/command-tool.ts";
 import { commandLoan, loanMessage, managedLoan } from "../../modules/plugins/loans/commands.ts";
 import { seqFlatMap } from "../../../core/seq.ts";
 import { dbBegun, dbTurn } from "../../../core/db.ts";
@@ -496,6 +497,8 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   if (!runId || !await live() || !activeUser(await findUser(app, requester))) return;
   const checked = await readOnlyCall(ctx, entry, args, cwd);
   const caller: Caller = { ...ctx, userId: requester, runId, commandCwd: cwd, operation: checked.operation };
+  const prepared = await withCommandTool(caller, entry, args, checked.read && !retryDenied && !retryUnknown && !ownerWrite, live, runSignal);
+  if (prepared) return prepared;
   const facts = await collectCredentialFacts(caller, entry, args, checked, executor, retryDenied, retryUnknown);
   if (ownerWrite) {
     if (ownerWrite.key !== writeLoanKey(runId, requester, kind, command.name, args, cwd) ||

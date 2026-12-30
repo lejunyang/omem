@@ -7,7 +7,7 @@ import { applicationUrl } from "./credential-access.ts";
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return undefined; } };
-export type CommandError = { reason: "failed" | "denied"; applyUrl: string | null; definitive: boolean; limited?: boolean; authentication?: boolean; network?: boolean; local?: boolean };
+export type CommandError = { reason: "failed" | "denied"; applyUrl: string | null; definitive: boolean; limited?: boolean; authentication?: boolean; network?: boolean; local?: boolean; dependency?: boolean };
 const failed = (definitive = false): CommandError => ({ reason: "failed", applyUrl: null, definitive });
 
 // Read complete, top-level JSON frames between the CLI's progress lines; never promote a
@@ -80,6 +80,8 @@ export function priorMessageDenial(o: Obj | undefined, exit: number) {
   return messages.some(m => typeof m === "string" && m.length <= 2000 && deniedText.test(m));
 }
 const typed = /(?:^|[,;\s])(?:type|code)\s*[:=]\s*(AccessForbidden|NoPermission|PermissionDenied|AccessDenied)\b/i;
+// Diagnose a missing dependency only from a process diagnostic or the protocol's own error fields.
+const missingDependency = /\b(?:MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|[A-Z0-9_]+_INSTALL_PATH_ERROR|cannot find (?:module|package)|no module named|executable file not found in \$PATH|not found in (?:the )?\$?PATH|command not found|spawn \S+ ENOENT)\b/i;
 const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation not permitted)\b|\[Errno (?:1|13|30)\]|(?:^|\s)(?:open|mkdir|stat|exec|unlink|write|chmod|chown|scandir)\s+['"]?(?:\.?\.?\/|[a-z]:\\)|(?:^|\s)(?:\.?\.?\/|[a-z]:\\)\S+:\s*permission denied|permission denied\s*[:(]\s*['"]?publickey|只读文件系统/i;
 // A service can name a resource as a path. A path alone is weaker evidence than a
 // transport status or an explicit denial code, unlike an errno or a failed syscall.
@@ -135,6 +137,7 @@ function errorFields(e: Obj, depth: number, refused = false): CommandError {
   const texts = msgKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 12000)
     .map(s => s.replace(/\[omem\][^\n]*/g, "").trim());
   const status = ["httpStatus","http_status","statusCode","status_code","status","code"].map(k=>statusNumber(e[k])).find(v=>v!==undefined);
+  if ([...codes, ...texts].some(t => missingDependency.test(t))) return { ...failed(true), dependency: true, local: true };
   if (codes.some(c => authCode.test(c))) return authentication();
   // A local OS failure is not the service refusing access to a resource.
   const denied = codes.some(c => denialCode.test(c)) || status === 403;
@@ -196,6 +199,7 @@ function terminalError(output: string, afterFrame = false) {
   const lines = stripVTControlCharacters(output).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("[omem]"));
   if (!lines.length || (afterFrame ? lines.length < 2 : lines.some(l => /^(?:\{|\[\s*[{["\]])/.test(l)))) return;
   // A final machine-readable reason can veto a retry even when a generic refusal came first.
+  if (!afterFrame && lines.some(l => /^(?:Error: |ModuleNotFoundError: |code: )/.test(l) && missingDependency.test(l))) return { ...failed(true), dependency: true, local: true };
   const reason = /^reason[ _-]?code\s*[:=]\s*(?:[\w.-]{1,64}\/){0,4}([\w.-]{1,64})$/i.exec(lines.at(-1)!)?.[1];
   if (reason && authCode.test(reason)) return authentication();
   if (reason && limitedText.test(reason)) return statusOf(429);
@@ -217,6 +221,7 @@ function terminalLine(line: string, explicitOnly: boolean) {
   const marked = /^(?:(?:[\w.-]+\s+){0,4}(?:api|rpc|http|request|server)\s+)?(?:error|failed|fatal|错误|失败)\s*[:：]\s*/i;
   const body = msg.replace(marked, "");
   const http = /^(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?[\s:=]+|(?:API\s+)?returned\s+(?:error\s+)?status\s+|(?:status(?:_code)?|code)\s*[:=]\s*|(?=40[13]\s+(?:unauthorized|forbidden)))([45]\d\d)\b/i.exec(body);
+  if (missingDependency.test(msg)) return { ...failed(true), dependency: true, local: true };
   if (explicitOnly && !http && !marked.test(msg) && !/^(?:EACCES|EPERM|EROFS)\b/i.test(msg)) return;
   // A service may use 403 for throttling or a stale token. Honor the specific
   // diagnostic before triggering a resource check on a different login.
@@ -262,6 +267,7 @@ export function ambiguousStatus(output: string, frame: Obj) {
 }
 
 export function commandError(output: string, exit: number, frame = resultFrame(output, exit)): CommandError | undefined {
+  if (exit === 127 && /(?:^|:\s)[\w.+-]+: not found\s*$/im.test(output)) return { ...failed(true), dependency: true, local: true };
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
     // Without a failing process, require an explicit protocol failure; a row can have an error, code or status column.

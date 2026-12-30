@@ -49,11 +49,13 @@ const outcome = z.union([
   z.object({ json: z.string().startsWith("$."), contains: z.string().min(4).max(200), credential: otherLogin }).strict(),
 ]);
 const hostPattern = (message: string) => z.string().max(253).regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i, message);
+const installer = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/),
+  install: z.custom<NonNullable<CredentialDef["provides"]["codingTools"]>[number]["install"]>(v => typeof v === "function"),
+}).strict();
 const providesSchema = z.object({
-  codingTools: z.array(z.object({
-    name: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/),
-    install: z.custom<NonNullable<CredentialDef["provides"]["codingTools"]>[number]["install"]>(v => typeof v === "function"),
-  }).strict()).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "工具不能重复声明").optional(),
+  commandTool: installer.extend({ version: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){0,3}$/) }).optional(),
+  codingTools: z.array(installer).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "工具不能重复声明").optional(),
   browser: z.object({
     origin: z.string().url().refine(value => {
       if (!URL.canParse(value)) return false;
@@ -88,6 +90,7 @@ const providesSchema = z.object({
     state: z.array(z.string().min(1).max(1024)).max(32).default([]),
     stateFiles: z.array(z.string().min(1).max(1024)).max(32).default([]),
     loginEnv: loginEnvSchema.optional(),
+    requiresTool: z.custom<NonNullable<CredentialCommand["requiresTool"]>>(v => typeof v === "function").optional(),
     memberInstallView: z.custom<NonNullable<CredentialCommand["memberInstallView"]>>(v => typeof v === "function").optional(),
     ownerCommandEnv: z.custom<NonNullable<CredentialCommand["ownerCommandEnv"]>>(v => typeof v === "function").optional(),
     memberCommandEnv: z.custom<NonNullable<CredentialCommand["memberCommandEnv"]>>(v => typeof v === "function").optional(),

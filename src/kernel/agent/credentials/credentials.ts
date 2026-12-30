@@ -1,3 +1,4 @@
+import { commandToolContext } from "../install/locations.ts";
 import { seqFilter, seqFind, seqMap, seqSome } from "../../../core/seq.ts";
 import { checkResult, loginResult, refreshResult, stepSchema } from "./credential-schemas.ts";
 import { randomUUID } from "node:crypto";
@@ -193,7 +194,7 @@ async function context(app: App, id: string, m: CredentialMethod, signal: AbortS
     } else accountStatePaths(app, id, provision.paths);
   }
   const env = id === OWNER ? process.env : credentialMemberEnv(app, id, m);
-  return { userId: id, home, env: { ...env, HOME: home }, signal, settings: await m.settings(), userSettings: await m.userSettings(id), secret: {
+  return { userId: id, home, ...(m.provides.commandTool && { commandTool: commandToolContext(app, m, id) }), env: { ...env, HOME: home }, signal, settings: await m.settings(), userSettings: await m.userSettings(id), secret: {
     async get() { signal.throwIfAborted(); const c = await findConnection(app, id, secretProvider(m.kind)); return c ? (await connectionSecrets(app, c.id))?.accessToken ?? null : null; },
     async set(value) {
       signal.throwIfAborted();
@@ -334,7 +335,7 @@ const quietHold = async (app: App, id: string, m: CredentialMethod, s: Hold) => 
   ![s.lastUsedAt, s.notified.login].some(at => at && Date.now() - Date.parse(at) < IDLE_REMINDERS));
 async function remindHold(app: App, id: string, m: CredentialMethod) {
   const s = await credentialHold(app, id, m.kind);
-  if (renewableLogin(id, m, s) || await quietHold(app, id, m, s)) return;
+  if (m.provides.commandTool || renewableLogin(id, m, s) || await quietHold(app, id, m, s)) return;
   if (s.state === "expired" || s.expiresAt !== undefined && s.expiresAt <= Date.now()) await reminder(app, id, m, "expired");
   else if (s.state === "logged-in" && s.expiresAt !== undefined && s.expiresAt - Date.now() <= THREE_DAYS) await reminder(app, id, m, "expiring");
 }
@@ -384,6 +385,10 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
   return (await beginLogin(app, id, kind, why, notifyPrivate, card)).reply;
 }
 export type PreparedLogin = NonNullable<Awaited<ReturnType<NonNullable<CredentialBrowser["prepareLogin"]>>>>;
+export async function loginForCommand(app: App, id: string, kind: string, why: string, signal: AbortSignal) {
+  const attempt = await beginLogin(app, id, kind, why, true, undefined, undefined, signal);
+  await untilAbort(signal, async () => { await attempt.reply; await attempt.finished; });
+}
 async function beginLogin(app: App, id: string, kind: string, why?: string, notifyPrivate = true, card?: string,
     prepared?: PreparedLogin, cancel?: AbortSignal): Promise<Pending> {
   const m = requireCredential(kind);

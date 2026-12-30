@@ -1,5 +1,6 @@
 // An approval is consumed by a single streaming connection. Only host-selected programs,
 // mounts and environment reach the child. The client supplies stdin, argv and a working directory.
+import type { CommandToolMount } from "../install/command-tool.ts";
 import { dbTurn } from "../../../core/db.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -300,18 +301,24 @@ export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mo
  * runWith), in the same executor as the calls it streams: this turn's /tmp, the workspace, the same
  * working-directory rule. `check` runs right before the process starts.
  */
-export async function collectedExecution(ctx: ToolContext, call: Call, command: CredentialCommand, method: CredentialMethod, signal: AbortSignal, check: (cwd: string) => unknown) {
+export async function collectedExecution(ctx: ToolContext, call: Call, command: CredentialCommand, method: CredentialMethod, signal: AbortSignal, check: (cwd: string) => unknown, tool?: CommandToolMount) {
   const scope = ctx.commandSandbox;
   if (!scope) throw new Error("本轮没有命令执行器");
   const user = ctx.userId;
   const isolatedLogin = !!commandLoginProvider(user, command);
-  const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
+  const executionScope = isolatedLogin || tool?.session ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
   const place = executorCwd(executionScope, call.cwd);
   const run = { ...call, cwd: place.cwd };
   const git = call.command === "git" && remoteGit(call.args), npm = call.command === "npm" || call.command === "pnpm";
   const mounts = await executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method)
     .catch(error => explainMissing(ctx, executionScope, call.command, error));
   if (isolatedLogin) Object.assign(mounts.env, await commandLogin(ctx.app, user, method, command, call.args, signal));
+  if (tool) {
+    const bin = "/opt/omem-command-tool";
+    mounts.installView.push({ source: tool.executable, path: join(bin, tool.name) });
+    if (tool.session) mounts.installView.push(tool.session);
+    mounts.env.PATH = bin + ":" + mounts.env.PATH;
+  }
   const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, async () => await check(place.cwd));
   return { child, shared: place.shared };
 }
