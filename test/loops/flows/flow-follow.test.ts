@@ -372,11 +372,40 @@ describe("流程上下文跟进", () => {
     await run(t.app.db, "update item_changes set status='asked',ask_id=? where id=?", ask.id, proposal.id);
     return { proposal, ask };
   }
+  it("改期卡发完后手工改了再改回，同样的日期也要按新修订重新判断", async () => {
+    const t = await setup(); const { r, ref } = await t.processing();
+    const { ask } = await oldDeadlineCard(t, r, ref);
+    await upsertItem(t.app, t.item.id, { dueAt: "2026-12-07" }, "user");
+    await upsertItem(t.app, t.item.id, { dueAt: "2026-12-01" }, "user");
+    await expect(answerAsk(t.app, ask.id, { choice: 0, by: "owner" })).rejects.toThrow("已有新的决定");
+    expect((await getAsk(t.app, ask.id)).status).toBe("pending");
+    expect((await getItem(t.app, t.item.id)).dueAt).toBe("2026-12-01");
+    await answerAsk(t.app, ask.id, { choice: 1, by: "owner" });
+  });
+
+  it("原话改过或依据已失效的改期卡不能采纳，追加无关聊天不会撤掉有效卡片", async () => {
+    const t = await setup(); const { r, ref } = await t.processing();
+    const { ask } = await oldDeadlineCard(t, r, ref);
+    await t.message();
+    await run(t.app.db, "update sources set text=? where id=?", "原来的需求\n撤回改期\n补充", t.src.id);
+    await expect(answerAsk(t.app, ask.id, { choice: 0, by: "owner" })).rejects.toThrow("依据已变");
+    expect((await getItem(t.app, t.item.id)).dueAt).toBe("2026-12-01");
+  });
+
+  it("原话早于后来的手动决定，即使在之后才处理，也不能回填旧日期", async () => {
+    const t = await setup(); const { r, ref } = await t.processing();
+    await upsertItem(t.app, t.item.id, { dueAt: "2026-12-12" }, "user");
+    const later = await noteItemChange(t.app, r.id, { item: t.item.id, refs: [ref], type: "deadline", due: "2026-12-04", summary: "旧消息提到四号交付" });
+    expect(later.status).toBe("dismissed");
+    expect((await getItem(t.app, t.item.id)).dueAt).toBe("2026-12-12");
+  });
+
   it.each([0, 1])("已经发出的旧改期卡仍能回答 %s", async (choice) => {
     const t = await setup(); const { r, ref } = await t.processing();
     const { proposal, ask } = await oldDeadlineCard(t, r, ref);
     await expect(settleChange(t.app, t.item.id, proposal.id, "split", "owner")).rejects.toThrow("改或不改");
     await expect(answerAsk(t.app, ask.id, { choice, by: "other" })).rejects.toThrow("本人");
+    if (choice === 0) await t.message("user", 0, "另外一条进展");
     if (choice === 0) await answerAsk(t.app, ask.id, { choice, by: "owner" });
     else await settleChange(t.app, t.item.id, proposal.id, "dismiss", "owner");
     expect(await getAsk(t.app, ask.id)).toMatchObject({ status: "answered", choice });

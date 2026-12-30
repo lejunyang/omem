@@ -3,6 +3,15 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
+  // 会后整理核对关联事项、来源和已有的截止决定。
+  {
+    id: "improve.meeting-outcomes",
+    roles: [], runs: [],
+    reads: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "sources", required: true },
+      { kind: "chats", required: false }, { kind: "requirements", required: false }],
+    writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "asks", required: false }],
+    files: ["meeting-outcomes.ts"],
+  },
   // coach.md：复盘写记忆、档案/技能提议、流程、回复结果和仓库经验。
   {
     id: "improve.coach",

@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql。
--- SQLite 最终结构版本 334；MySQL 8.0.31+。
+-- SQLite 最终结构版本 335；MySQL 8.0.31+。
 -- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0
 
 
@@ -1380,6 +1380,7 @@ create table "items" (
   "tier" longtext,
   "tier_by" longtext,
   "tier_at" longtext,
+  "due_revision" longtext,
   "rowid" bigint not null auto_increment unique,
   key "items_visibility" ("visibility","space_id"),
   key "items_parent" ("parent_id"),
@@ -1722,6 +1723,7 @@ create table "item_changes" (
   "source_key" longtext,
   "sources" longtext,
   "added" longtext,
+  "due_guard" longtext,
   "rowid" bigint not null auto_increment unique,
   key "item_changes_run" ("run_id"),
   unique key "item_changes_source" ((case when "source_key" is not null then "item_id" end),(case when "source_key" is not null then "type" end),(case when "source_key" is not null then cast(unhex(sha2("source_key",256)) as binary(32)) end)),

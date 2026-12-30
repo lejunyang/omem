@@ -27,6 +27,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "items", required: true }, { kind: "asks", required: false }],
     files: ["notice-send/plan.ts", "notice-send/execute.ts"],
   },
+  // 事项正式改期和旧卡片共用的有效性检查。
+  {
+    id: "items.deadlines",
+    roles: [], runs: [],
+    reads: [{ kind: "items", required: true }, { kind: "sources", required: false }, { kind: "chats", required: false }],
+    writes: [{ kind: "items", required: true }],
+    files: ["changes/due.ts"],
+  },
   // changes/deadline-check.ts：assistant 的 investigationTools 白名单只读；宿主提供到期卡。
   {
     id: "item-deadline-check",
