@@ -2,7 +2,7 @@
  * Keeps identifying information and runtime data out of a public repository.
  * A private term list (OMEM_REDACT_TERMS or ~/.config/omem/redact-terms.txt)
  * stays outside the repository. Git identity consent is separate: list
- * explicitly approved public addresses in local git config omem.publicEmail.
+ * optionally approved public addresses in local git config omem.publicEmail.
  * Reports contain locations and reasons, never the matching line or value.
  */
 import { spawnSync } from "node:child_process";
@@ -56,7 +56,7 @@ function safePath(path: string, patterns: Pattern[]): string {
   return patterns.some((p) => p.re.test(path)) ? "文件名已隐藏" : path;
 }
 
-/** Public identities must be explicitly opted in. Platform-generated GitHub
+/** An optional local public identity allowlist is enforced once configured. Platform-generated GitHub
  * no-reply addresses are public by design. A private term still overrides an
  * entire allowlist, including a name matched by the term list. */
 export function publicEmails(cwd = process.cwd()): Set<string> {
@@ -68,7 +68,7 @@ function identityHits(raw: string, where: string, patterns: Pattern[], allowed: 
   const hits = scan(raw, () => where, patterns);
   const match = raw.match(/<([^<>\s]+@[^<>\s]+)>/);
   const address = match?.[1]?.toLowerCase();
-  if (!address || !(allowed.has(address) || /^[a-z0-9_+.-]+@users\.noreply\.github\.com$/i.test(address))) {
+  if (!address || (allowed.size > 0 && !(allowed.has(address) || /^[a-z0-9_+.-]+@users\.noreply\.github\.com$/i.test(address)))) {
     hits.push({ where, why: "邮箱未列为公开提交身份（git config --local --add omem.publicEmail <公开邮箱>）" });
   }
   return hits;

@@ -89,6 +89,8 @@ it("requires an explicitly public identity, checks raw commit metadata and mixed
   const privateAuthor = clean.replace("author Public <w@example.com>", "author Public <leak@private.example>");
   expect(rawCommitHits(privateAuthor, "commit", patterns, allowed).some((h) => h.where.includes("作者"))).toBe(true);
   const unknown = clean.replace("committer Public <w@example.com>", "committer Public <not-approved@example.net>");
+  expect(rawCommitHits(unknown, "commit", patterns, new Set())).toHaveLength(0);
+  expect(rawCommitHits(privateAuthor, "commit", patterns, new Set()).length).toBeGreaterThan(0);
   expect(rawCommitHits(unknown, "commit", patterns, allowed).some((h) => h.where.includes("提交者"))).toBe(true);
   expect(trailerHits("CO-authored-BY: Tool <other@example.net>", "message", patterns, allowed)).toHaveLength(1);
   expect(trailerHits("Signed-off-by: Public <w@example.com>", "message", patterns, allowed)).toHaveLength(0);
