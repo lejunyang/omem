@@ -73,8 +73,8 @@
 ## 公开仓库脱敏红线
 
 - 文档、角色说明、技能、测试、代码注释和提交信息里**严禁包含本人和他人的真实信息**（姓名、同事名、公司、群名、主机名、真实聊天或记忆内容、Agent 档案名）。举例一律用虚构名称（项目 A、小王、小林、《差旅报销制度》）。
-- 同样严禁带入：本机绝对路径（`/Users/<名>/…`、`C:\Users\<名>\…`，一律写相对路径或 `~`）、公司内网地址（内部 npm 源、内部文档和 Wiki 链接，锁文件里的 `resolved` 也算；飞书示例链接用 `tenant.larkoffice.com`）、公司工具自动加的 `Co-authored-by`、运行记录或 Agent 日志的原样导出。
-- 提交前必须用 `git diff --cached` 检查一遍上面这些。`.githooks/` 的 pre-commit、commit-msg 和 pre-push（`git config core.hooksPath .githooks`）用 `scripts/redact-check.ts` 自动查新增的行、提交说明和要推送的提交（一次推送带着三百个以上远程没有的提交时直接拒绝，防止把改写前的旧历史推回去）：本机家目录、主机名，和仓库外私有词表 `~/.config/omem/redact-terms.txt` 里的词（公司、同事、内部工具，一行一个正则；词表本身不进仓库）。被拦下时改成虚构名称；确认不是泄露才用 `--no-verify`，并在提交说明里写原因。
+- 同样严禁带入：本机绝对路径（`/Users/<名>/…`、`C:\Users\<名>\…`，一律写相对路径或 `~`）、公司内网地址（内部 npm 源、内部文档和 Wiki 链接，锁文件里的 `resolved` 也算；飞书示例链接用 `tenant.larkoffice.com` 与虚构文档标识，仅改租户域名不算脱敏）、公司工具自动加的 `Co-authored-by`、运行记录或 Agent 日志的原样导出。
+- 提交前必须用 `git diff --cached` 检查一遍上面这些。`.githooks/` 的 pre-commit、commit-msg 和 pre-push（`git config core.hooksPath .githooks`）用 `scripts/redact-check.ts` 自动查新增的行、原始作者与提交者邮箱、尾注、文件名及数据库特征、提交说明和要推送的提交（一次推送带着三百个以上远程没有的提交时直接拒绝，防止把改写前的旧历史推回去）：本机家目录、主机名，和仓库外私有词表 `~/.config/omem/redact-terms.txt` 里的词（公司、同事、内部工具，一行一个正则；词表本身不进仓库）。本地 Git 用 `git config --local --add omem.publicEmail <公开邮箱>` 明确允许公开的提交身份；平台自动生成的 GitHub no-reply 地址例外。不得把公司邮箱列入允许项。诊断只显示位置和原因，不打印命中原文。数据库及运行时数据不提交；被拦下时改成虚构名称或通用说法，确认可公开也要逐项核对。
 
 ## 界面
 

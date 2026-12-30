@@ -1600,7 +1600,7 @@ await saveRule(app, {
   judge: "code", actions: [{ type: "context", context: drill.id }],
 } as never, "user", "owner", { origin: { kind: "situation", contextId: drill.id, name: drill.name, manual: true } });
 // Its firings: one a bot's card (its whole JSON, with a long link), the way real ones look.
-const drillCard = JSON.stringify({ header: { title: "演练开始 · 项目 A 退款链路" }, elements: [{ tag: "div", text: "切换到备用退款通道，预计 40 分钟" }, { tag: "action", actions: [{ tag: "button", text: "打开演练记录表", url: "https://tenant.larkoffice.com/base/demo-resource?table=tbl0123456789abcdef&view=vew0123456789abcdef" }] }] });
+const drillCard = JSON.stringify({ header: { title: "演练开始 · 项目 A 退款链路" }, elements: [{ tag: "div", text: "切换到备用退款通道，预计 40 分钟" }, { tag: "action", actions: [{ tag: "button", text: "打开演练记录表", url: "https://tenant.larkoffice.com/base/demoEfGhIjKlMnOpQrStUvWxYz0123456789?table=tbl0123456789abcdef&view=vew0123456789abcdef" }] }] });
 await recordFiring(app, { ruleId: `situation:${drill.id}`, eventKey: "lark:om_demo_drill_1", summary: `群「项目 A 演练群」里 演练机器人 发了卡片：${drillCard}`, judgedBy: "code", reason: "", results: [{ action: "context", ok: true, detail: "开始一次跟进 sit_demo_1" }] });
 await recordFiring(app, { ruleId: `situation:${drill.id}`, eventKey: "lark:om_demo_drill_2", summary: "群「项目 A 演练群」里 演练机器人：演练开始，回切排在 16:00", judgedBy: "code", reason: "", results: [{ action: "context", ok: true, detail: "并入正在进行的跟进 sit_demo_1" }] });
 const drillRound = async (about: string, started: string, until: string, current: string, ended?: { at: string; summary: string }) => {
