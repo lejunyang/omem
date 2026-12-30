@@ -101,3 +101,28 @@ it("保留多段限定名，不把版本号和非表的字段说明认作表", (
   expect(parseDefinition(folder + "v1.2.md", "# v1.2").table).toBeUndefined();
   expect(parseDefinition(folder + "sales.orders.md", "# sales.orders\n- 种类：事件\n- 表名：archive.orders").table).toBeUndefined();
 });
+
+it("盘点只返回有权看的条目和少量示例，隐去其他出处和链接，标错后不再展示正文预览", async () => {
+  const id = (await legacy("最初的订单", [entry("sales.orders"), "## 问法",
+    "- 昨天到账多少？[另一个标题](src:other#L2-L3)", "- 用哪个日期？ run:hidden",
+    "## 用途和适用场景", "按天核对入账", "## 字段和取值", "- paid_at：到账日",
+    "## 依据", "- src:other#L2-L3",
+  ].join("\n"))).id;
+  const secret = await legacy("隐藏", "# 另一种统计\n## 问法\n- 哪位员工发起？");
+  await setVisibility(app, secret.id, "restricted", []);
+  const server = Fastify();
+  registerMetricRoutes(server, app, () => "reader");
+  try {
+    const response = await server.inject({ method: "GET", url: "/api/metrics/files" });
+    expect(response.statusCode).toBe(200);
+    const [record] = response.json();
+    expect(record).toMatchObject({ id, layout: { fields: 1, questions: 2, uses: 1, anchored: 1, gaps: [] } });
+    expect(record.layout.examples[0]).toContain("昨天到账多少");
+    expect(response.body).not.toMatch(/另一个标题|other#|run:hidden|员工发起/);
+    const { addSourceNote } = await import("../../../src/context/sources/intake/attention.ts");
+    await addSourceNote(app, { sourceId: id, lineStart: 6, kind: "wrong", note: "日期不准确", by: "owner" });
+    const after = await server.inject({ method: "GET", url: "/api/metrics/files" });
+    expect(after.json()[0].layout).toBeNull();
+    expect(after.body).not.toContain("昨天到账多少");
+  } finally { await server.close(); }
+});

@@ -43,6 +43,7 @@ it("旧格式允许保存。写入回执列缺项，缺少用途和行段时不�
   expect(result.text).toMatch(/已新建工作文件.*\n工作文件修订 w\w+\n口径写法建议/);
   expect(result.text).toContain("适用场景");
   expect(coverage(path, text)).toMatchObject({ gaps: ["usage", "question", "anchor"], rows: 0, mapped: 0 });
+  expect(coverage(path, text + "\n## 问法\n- 哪笔已到账？ src:report#L2")).toMatchObject({ anchored: 0, gaps: ["usage", "anchor"] });
   expect(await workBase(app, spaceId, path)).toBeTruthy();
   const raw = body(await proof());
   expect(coverage(path, raw)).toMatchObject({ fields: 1, uses: 1, questions: 2, mapped: 1, anchored: 1, gaps: [] });

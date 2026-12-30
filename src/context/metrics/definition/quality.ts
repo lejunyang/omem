@@ -52,10 +52,12 @@ export function coverage(path: string, text: string): Coverage {
   const values = definitionFields("local", path, text, true);
   const count = (field: string) => new Set(values.filter(v => v.field === field && v.value).map(v => v.value)).size;
   const fields = count("column"), questions = count("question"), uses = count("usage");
-  const anchored = citations(text).filter(c => c.from && !c.malformed);
+  const entries = [...entryLines(text)];
+  const facts = new Set(entries.filter(r => r.section !== "question").map(r => r.index + 1));
+  const anchored = citations(text).filter(c => c.from && !c.malformed && facts.has(c.line));
   const locations = new Set(anchored.map(c => c.line));
   const withMeaning = new Set(values.filter(v => v.field === "meaning" && v.key).map(v => v.key));
-  const rows = [...entryLines(text)].filter(r => (r.section === "column" || r.section === "usage") && r.cells &&
+  const rows = entries.filter(r => (r.section === "column" || r.section === "usage") && r.cells &&
     (rowKey(r) || r.cells.usage) && (r.cells.usage || r.cells.question));
   const mapped = rows.filter(r => filled(r.cells?.usage) && filled(r.cells?.question) && locations.has(r.index + 1)).length;
   const gaps: Issue[] = [];
@@ -92,4 +94,23 @@ export function layoutDelta(path: string, before: string, after: string) {
   if (discoveryOnly && old && old.lastConfirmed !== next.lastConfirmed)
     throw new HttpError(400, "只改了问法或别名，请保留原来的最近确认日期。核实了事实再连同新依据一起更新");
   return { fields, discoveryOnly, revision: sha256(after), template: 1 as const };
+}
+
+/** The list shows a few discovery phrases, without the addresses, labels or ids of other sources. */
+export function preview(path: string, text: string) {
+  const examples = new Set<string>();
+  const fields = definitionFields("local", path, text, true);
+  for (const kind of ["question", "usage"]) {
+    let count = 0;
+    for (const v of fields) {
+      if (v.field !== kind || typeof v.value !== "string") continue;
+      const phrase = v.value.replace(/\[[^\]]*]\([^)]*\)|\[\[[^\]]*]]|(?:src|mem|page|item|run):[^\s）)]+|https?:\/\/[^\s]+/gi, "…")
+        .replace(/[*`]/g, "").trim().slice(0, 140);
+      if (phrase && phrase !== "…" && !examples.has(phrase)) {
+        examples.add(phrase);
+        if (++count === 4) break;
+      }
+    }
+  }
+  return { ...coverage(path, text), examples: [...examples] };
 }

@@ -1929,9 +1929,18 @@ const rewriteThread = await seedPairRewrite(app);
   const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
   const memId = async (subject: string) => (await one<{ id: string }>(app.db, "select id from memories where subject = ? and status = 'active'", subject))!.id;
   if (serveOnly || !only || only.includes("insights-table-names")) {
+    const terms = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "note:order-columns", title: "订单报表的日期",
+      text: "按下单日取数看新增订单，用 created_at。\n按实际到账日对账，用 paid_at。" });
     for (const [title, name, alias] of [["订单", "sales.orders", "下单记录"], ["历史订单", "archive.orders", "下单记录"], ["退款明细", "", "退款流水"]]) {
       const text = [`# ${title}`, "- 种类：表", name && `- 完整表名：${name}`, `- 别名：${alias}`, "- 最近确认：2026-12-13"].filter(Boolean).join("\n");
-      await upsertSource(app, { spaceId: "shop", kind: "work", uri: `work/数据/口径/订单系统/${title}.md`, title, mime: "text/markdown", text });
+      const detail = name === "sales.orders" ? [
+        "## 字段和取值", "- created_at：下单日期", "- paid_at：到账日期",
+        "## 用途和适用场景", "字段 | 用途 | 问法 | 不适用 | 依据", "---|---|---|---|---",
+        `paid_at | 核对入账 | 上周实际到账的订单有几笔？ | 不能按下单日统计 | src:${terms.id}#L2-L2`,
+        `created_at | 跟踪新订单 | 昨天一共下了多少单？ | 不能代替到账时间 | src:${terms.id}#L1-L1`,
+      ] : name ? ["## 是什么", "包含上个月以前的订单。", "## 问法", "- 怎么查上个季度的历史订单？"]
+        : ["## 用途和适用场景", "核对每笔退款的支付状态。", "## 字段和取值", "- refunded_at：实际退款时间"];
+      await upsertSource(app, { spaceId: "shop", kind: "work", uri: `work/数据/口径/订单系统/${title}.md`, title, mime: "text/markdown", text: [text, ...detail].join("\n") });
     }
   }
   const rate = (await upsertSource(app, { spaceId: "shop", kind: "work", uri: "work/数据/口径/退款率.md", title: "退款率", mime: "text/markdown", text: "# 退款率\n\n- 对象：退款率\n- 算法：当天发起退款的订单数 ÷ 当天支付成功的订单数\n" })).id;

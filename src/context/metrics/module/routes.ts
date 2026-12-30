@@ -119,7 +119,7 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     const entries = definitions.map(d => ({
       id: d.id, title: d.object, path: d.path, kind: "definition", charts: false, spaceId: d.spaceId, itemId: d.item, updatedAt: d.updatedAt,
       ...(d.table && { tableName: d.table.name, nameIssues: d.nameIssues }), aliases: d.aliases,
-      system: d.system || "其他", lastConfirmed: d.lastConfirmed, unsettled: d.unsettled.length, uses: d.uses,
+      system: d.system || "其他", layout: d.layout, lastConfirmed: d.lastConfirmed, unsettled: d.unsettled.length, uses: d.uses,
     }));
     return [...files, ...entries].filter(f => !under || (f.itemId !== null && under.has(f.itemId)));
   });

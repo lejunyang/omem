@@ -63,30 +63,46 @@ export function parseDefinition(path: string, text: string): DefinitionHead {
 type EntryRow = { id: string; space_id: string; uri: string; title: string; text: string; updated_at: string; visibility: string; meta: string };
 export type Definition = DefinitionHead & { id: string; spaceId: string; path: string; updatedAt: string; keys: string[]; restricted: boolean; item: string | null };
 
-const entries = async (app: App, spaces: string[] | null, forWrite = false) =>
+type Bodies = Map<string, Pick<EntryRow, "text" | "meta">>;
+const entries = async (app: App, spaces: string[] | null, forWrite = false, bodies?: Bodies) =>
   (await all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at, visibility, meta from sources where kind = 'work' and deleted_at is null and (? = 1 or visibility <> 'private') and uri like 'work/${DEF_DIR}/%'
     ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri`, forWrite ? 1 : 0, ...(spaces ? [JSON.stringify(spaces)] : [])))
     .map((r): Definition => {
       const path = r.uri.slice(5);
       const head = parseDefinition(path, r.text);
+      bodies?.set(r.id, { text: r.text, meta: r.meta });
       return { ...head, id: r.id, spaceId: r.space_id, path, updatedAt: r.updated_at, keys: keysFor(head, path), item: json<{ links?: { item?: string } }>(r.meta, {}).links?.item ?? null, restricted: r.visibility !== "space" };
     });
 
 /** Readers see neither names nor collisions from entries outside their current access. */
-export async function readableDefinitions(app: App, spaces: string[] | null, user: string | readonly string[]) {
+async function accessible(app: App, spaces: string[] | null, user: string | readonly string[], bodies?: Bodies) {
   if (!contextActive("definitions") || spaces?.length === 0) return [];
   const scope = await spacesWithCapabilityFor(app, typeof user === "string" ? [user] : user, "sources.view");
   const allowed = scope ? scope.filter(s => !spaces || spaces.includes(s)) : spaces;
   if (allowed?.length === 0) return [];
-  const list = await entries(app, allowed);
+  const list = await entries(app, allowed, false, bodies);
   const ids = await readableSourceIds(app, user, list.map(d => d.id));
   return list.filter(d => ids.has(d.id));
 }
 
+export const readableDefinitions = (app: App, spaces: string[] | null, user: string | readonly string[]) =>
+  accessible(app, spaces, user);
+
 export async function listDefinitions(app: App, spaces: string[] | null, user: string) {
-  const list = await readableDefinitions(app, spaces, user);
-  const uses = await citeCounts(app, list.map(d => d.id)), issues = nameIssues(list);
-  return list.map(d => ({ ...d, uses: uses.get(d.id) ?? 0, nameIssues: issues.get(d.id) ?? [] }));
+  const bodies: Bodies = new Map();
+  const list = await accessible(app, spaces, user, bodies);
+  const ids = list.map(d => d.id);
+  const uses = await citeCounts(app, ids), issues = nameIssues(list);
+  const { preview } = await import("./definition/quality.ts");
+  const { flagsFromMeta } = await import("../sources/guard.ts");
+  const { notesOf } = await import("../sources/intake/attention.ts");
+  const notes = await notesOf(app, ids);
+  return list.map(d => {
+    const body = bodies.get(d.id)!;
+    const held = flagsFromMeta(body.meta).length || notes.get(d.id)?.some(n => ["wrong", "exclude", "outdated"].includes(n.kind));
+    return { ...d, uses: uses.get(d.id) ?? 0, nameIssues: issues.get(d.id) ?? [],
+      layout: held ? null : preview(d.path, body.text) };
+  });
 }
 
 /** The entries with something in their 待确认 section, latest first. */
