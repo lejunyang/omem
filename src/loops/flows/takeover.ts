@@ -1,3 +1,4 @@
+import { cardTools, checkPlan, prepareCard, planText, type CardPlan } from "../../kernel/asks/actions/plan.ts";
 import { seqEvery, seqFilter, seqFlatMap, seqMap, seqSome } from "../../core/seq.ts";
 import type { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -270,10 +271,12 @@ export async function submitItemStep(app: App, runId: string, input: StepReport,
     if (!worth.ask || mode === "suggest") { await writeState(app, s, "suggested", `${details}${worth.why ? `\n\n（${worth.why}）` : ""}`, refs, runId); return "已存建议，不发执行卡。"; }
     const conversationId = await privateThread(app, c.conversationId, item.userId);
     if (note && !conversationId) throw new HttpError(409, "没有归本人所有的事项会话，不能安排执行");
-    const body = `${details}${op ? `\n\n${operationBody(op)}` : ""}\n\n${input.refs.join(" ")}`;
+    const plan = op && await prepareCard(app, { userId: item.userId, spaceId: item.spaceId, chats: larkScopeOf(c).chats,
+      itemId: item.id, module: "flows" }, [op]);
+    const body = `${details}${plan ? `\n\n${planText(plan)}` : ""}\n\n${input.refs.join(" ")}`;
     const ask = await createAsk(app, { runId, conversationId, userId: item.userId, allowText: false,
-      question: `要执行「${s.step}」吗？\n\n${body}`, options: [{ label: "执行" }, { label: "不执行" }],
-      context: { handler: HANDLER, itemId: item.id, stepId: s.id, ...(note ? { operationNote: note } : { operation: op }) } });
+      question: `要执行「${s.step}」吗？\n\n${body}`, ...(plan && { ui: { body: `要执行「${s.step}」吗？\n\n${body}` } }), options: [{ label: "执行" }, { label: "不执行" }],
+      context: { handler: HANDLER, itemId: item.id, stepId: s.id, ...(note ? { operationNote: note } : { operation: plan!.calls[0], plan }) } });
     await run(app.db, "update item_change_steps set ask_id=? where id=?", ask.id, s.id);
     await writeState(app, s, "proposed", details, refs, runId);
     return note ? "已问本人；只有点执行，主助手才会在事项会话里接着做这一步。" : "已问本人；只有点执行，宿主才会用原参数接着做。";
@@ -310,6 +313,11 @@ registerAskHandler(HANDLER, async () => {}, async (app, ask, ctx, by, answer) =>
   const { s, item, mode } = await answerStep(app, ctx.stepId, ask.id);
   if (by !== item.userId || by !== ask.userId) throw new HttpError(403, "只有事项本人能回答");
   if (answer.choice === null) throw new HttpError(400, "请选卡片上的一个选项");
+  if (ctx.plan && answer.choice === 0) {
+    checkPlan(ctx.plan as CardPlan, by);
+    if (answer.answer !== ask.options[0].label || !ask.question.includes(planText(ctx.plan as CardPlan)))
+      throw new HttpError(409, "请单独确认卡上的原操作，补充要求需要重新核对");
+  }
   if (s.who === "me-write" && (s.state !== "proposed" || answer.choice === 0 && mode !== "act")) throw new HttpError(409, "主动推进已改档，不能执行这项操作");
 });
 registerAskAction(HANDLER, async (app, ask, ctx) => {
@@ -452,12 +460,17 @@ export async function runTakeover(ctx: RunContext) {
       await writeState(app, s, "uncertain", `上次执行中断。${needsCheck}`, json<string[]>(s.refs, []), r.id);
       return { quiet: true };
     }
-    const op = json<{ operation?: StepOperation }>((await one<{ context: string }>(app.db, "select context from asks where id=?", s.ask_id))?.context, {}).operation;
+    const { operation: op, plan } = json<{ operation?: StepOperation; plan?: CardPlan }>((await one<{ context: string }>(app.db, "select context from asks where id=?", s.ask_id))?.context, {});
     if (!op) return { quiet: true };
     // The run queue recovers interrupted work. Never repeat a write of unknown outcome.
     await setRunOutput(app, r.id, { stepExecutionStartedAt: now() });
     ctx.event("tool", { name: op.tool, args: op.args });
-    const out = await callOperation(app, r.id, a.item, a.c, op, s.id);
+    const out = await (async () => {
+      if (!plan) return callOperation(app, r.id, a.item, a.c, op, s.id);
+      checkPlan(plan, a.item.userId);
+      if (plan.scope.spaceId !== a.item.spaceId || plan.scope.itemId !== a.item.id || !sameJson(plan.calls[0], op)) throw new HttpError(409, "原操作已变化");
+      return cardTools().execute(app, plan.scope, plan.calls[0], r.id, s.id);
+    })().catch((e: Error) => ({ text: e.message, isError: true }));
     const latest = await row(app, s.id);
     if (latest && latest.state === "approved") await writeState(app, s, out.isError ? "blocked" : "submitted", truncate(out.text, 1800), json<string[]>(s.refs, []), r.id);
     return { quiet: true, text: out.text };

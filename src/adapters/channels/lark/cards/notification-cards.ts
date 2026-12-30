@@ -1,3 +1,4 @@
+import { planText } from "../../../../kernel/asks/actions/plan.ts";
 import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
@@ -213,8 +214,9 @@ export async function itemNotificationCard(app: App, n: Notification, images: Ca
   // 要你做, and the steps that answer it.
   if ((need === "decide" || need === "act") && n.ask) {
     blocks.push(askBlock(cardText(n.ask), "warning", need === "decide" ? "要你定" : "要你做"));
-    if (!answered && n.options?.some(o => o.send)) {
+    if (!answered && n.options?.some(o => o.send || o.plan)) {
       for (const [i, o] of n.options.entries()) {
+        if (o.plan) blocks.push({ markdown: `**${cardText(o.label)}**\n${planText(o.plan)}` });
         const plan = o.send, who = plan?.invite;
         if (plan) {
           const join = !who ? "机器人已在群里" : who.mode === "ask" ? `先请${who.name}同意用自己的身份邀请主机器人`
@@ -223,7 +225,7 @@ export async function itemNotificationCard(app: App, n: Notification, images: Ca
           blocks.push({ markdown: `**发到「[${cardText(plan.name)}](${chatLink(plan.chat)})」**${who?.external ? "（可能有外部成员）" : ""}\n${cardText(join)}，由机器人发送。${people ? "\n提醒 " + cardText(people) : ""}` });
           blocks.push({ markdown: cardText(plan.text) });
         }
-        blocks.push({ buttons: [{ text: plan ? !who ? "确认发送" : who.mode === "ask" ? "请成员代拉后发送" : "确认邀请并发送" : o.label,
+        blocks.push({ buttons: [{ text: o.plan ? `确认 · ${truncate(o.label, 16)}` : plan ? !who ? "确认发送" : who.mode === "ask" ? "请成员代拉后发送" : "确认邀请并发送" : o.label,
           value: `item:opt:${i}:${n.id}`, style: i === 0 ? "primary" : "default" }] });
       }
     } else if (!answered && n.options?.length) blocks.push({ buttons: n.options.map((o, i) => ({ text: o.label, value: `item:opt:${i}`, style: i === 0 ? "primary" as const : "default" as const })) });

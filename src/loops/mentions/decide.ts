@@ -1,3 +1,5 @@
+import { reviewOptions, type DecisionOption } from "../../kernel/asks/actions/options.ts";
+import { personalSpaceId } from "../../core/users.ts";
 import type { App } from "../../core/app.ts";
 import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
@@ -18,7 +20,7 @@ import { ledger, requireMentionRun } from "./subject.ts";
  */
 export const MENTION_DECIDE = "mention-decide";
 
-export type DecideOption = { label: string; then?: string };
+export type DecideOption = DecisionOption;
 type Context = { handler: string; mentionRun: string; options: DecideOption[] };
 
 /** The card's text: what the handler wrote, the question in bold, and what each choice sets off. */
@@ -29,19 +31,28 @@ function decisionBody(body: string, question: string, options: DecideOption[]) {
 }
 
 /** Put the decision before the owner; the caller's notification (`askId`) shows it. */
+export async function reviewMention(app: App, runId: string, m: MentionInfo, options: DecisionOption[]) {
+  const userId = (await requireMentionRun(app, runId)).userId;
+  const source = await getRun(app, runId);
+  const chats = (m.channel ?? "lark") === "lark" && m.chatKind === "group" && m.reply !== "off" ? [m.chatId] : [];
+  return reviewOptions(app, { userId, spaceId: source.spaceId ?? personalSpaceId(userId), chats, module: "mentions" }, options);
+}
+
 export async function askDecision(app: App, runId: string, m: MentionInfo, d: { title: string; body: string; question: string; options: DecideOption[]; links?: { text: string; url: string }[] }): Promise<Ask> {
+  const userId = (await requireMentionRun(app, runId)).userId;
+  const reviewed = d.options.some(o => o.operations) ? await reviewMention(app, runId, m, d.options.slice(0, 4)) : null;
   const options = d.options.slice(0, 4).map((o) => ({ label: truncate(o.label.trim(), 20), ...(o.then?.trim() ? { then: o.then.trim() } : {}) }));
   return createAsk(app, {
     runId,
     conversationId: null,
-    userId: (await requireMentionRun(app, runId)).userId,
+    userId,
     kind: "question",
-    question: d.question,
+    question: reviewed ? d.question + "\n\n" + reviewed.details : d.question,
     options: options.map((o) => ({ label: o.label })),
     // The owner may want something none of the choices says.
     allowText: true,
-    context: { handler: MENTION_DECIDE, notificationOnly: true, mentionRun: runId, options, asker: m.senderName } satisfies Context & Record<string, unknown>,
-    ui: { body: decisionBody(d.body, d.question, options), ...(d.links?.length ? { links: d.links } : {}) },
+    context: { ...(reviewed && { cardPlans: reviewed.plans }), handler: MENTION_DECIDE, notificationOnly: true, mentionRun: runId, options, asker: m.senderName } satisfies Context & Record<string, unknown>,
+    ui: { body: [decisionBody(d.body, d.question, options), reviewed?.details].filter(Boolean).join("\n\n"), ...(d.links?.length ? { links: d.links } : {}) },
   });
 }
 

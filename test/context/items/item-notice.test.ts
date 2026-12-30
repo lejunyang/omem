@@ -189,7 +189,7 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
     const scope = JSON.parse(step.input).assistantScope;
     expect(scope.lark).toEqual({ chats: ["oc_team"], draft: true });
     expect(scope.denyTools).not.toContain("lark_send");
-    expect(scope.denyTools).toContain("lark_invite");
+    expect(scope.denyTools).toEqual([]);
     expect((await one<{ outcome: string }>(app.db, "select outcome from notifications where id = ?", n.id))!.outcome).toBe("acted");
     // Answered once: the card is done.
     expect((await press({ value: { action: "item:opt:1" } })).toast.type).not.toBe("success");
@@ -312,8 +312,31 @@ describe("事项卡片确认群提醒", () => {
       await expect(answerNotice(app, id, item.id, { option: 0, reviewed: id }, "owner")).rejects.toThrow("已经处理");
       return { app, run: await getRun(app, answer.runId!) };
     };
-    return { app, item, ref, group, writes, undo, propose, approve };
+    return { app, item, ctx, ref, group, writes, undo, propose, approve };
   }
+
+  it("普通操作选项核实群、机器人和收件人后再发卡，确认即批准这次发送", async () => {
+    const { app, item, ctx, ref, group, writes, undo } = await ready();
+    try {
+      app.config.approvals.tools = ["lark_send"];
+      const post = async (chat_id: string) => callTool(ctx, "notify", { entity: "item", entity_id: item.id, title: "进展", body: "评审完成",
+        need: "decide", did: "查过进度", ask: "通知评审人吗？", source_refs: [await ref("om_a")],
+        options: [{ label: "通知评审人", operations: [{ tool: "lark_send", args: { chat_id, text: "已经合入", mentions: ["小王"] } }] }] });
+      expect((await post("oc_team")).isError).toBe(true);
+      group.inside = true;
+      expect((await post("oc_other")).isError).toBe(true);
+      const result = await post("oc_team");
+      expect(result.isError, result.text).toBe(false);
+      const { id } = (await latest(app))!;
+      expect(writes).toEqual([]);
+      const answer = await answerNotice(app, id, item.id, { option: 0, reviewed: id }, "owner");
+      const { executeCard } = await import("../../../src/kernel/asks/actions/execute.ts");
+      const out = await executeCard({ app, run: await getRun(app, answer.runId!), signal: new AbortController().signal });
+      expect(out.completed, out.summary).toBe(1);
+      expect(writes).toEqual(['oc_team <at user_id="ou_wang">小王</at> 已经合入']);
+      expect(await listAsks(app, { runId: answer.runId! })).toHaveLength(0);
+    } finally { undo(); }
+  });
 
   it("只读预查，按卡上身份拉自己再用机器人发，重复执行不再发", async () => {
     const { app, writes, undo, propose, approve } = await ready();

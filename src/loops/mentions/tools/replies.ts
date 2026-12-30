@@ -1,3 +1,4 @@
+import { operations } from "../../../kernel/asks/actions/schema.ts";
 import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { taskInput } from "../../../kernel/tools/turn.ts";
@@ -29,7 +30,7 @@ export function registerMentionTools() {
         question: z.string().trim().min(1).max(120).describe("要本人定的问题，一句话"),
         options: z.array(z.object({
           label: z.string().trim().min(1).max(20).describe("按钮上的字，如“现在加”“先不加”"),
-          then: z.string().trim().max(300).optional().describe("本人选了以后你接着做什么；不用你再做就不写"),
+          operations, then: z.string().trim().max(300).optional().describe("本人选了以后你接着做什么；不用你再做就不写"),
         })).min(2).max(4).describe("两到四个本人会选的做法，推荐的放第一个"),
       }).optional().describe("要本人拍板才能往下走时带上"),
       later: z.boolean().optional().describe("本人不用现在知道、也没有要他做的（一个进展、一句知会）：true，进当天的汇总，不单独推"),

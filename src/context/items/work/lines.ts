@@ -1,3 +1,6 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
+import { prepareCard, planText, planId, type CardPlan } from "../../../kernel/asks/actions/plan.ts";
+import { queueCard } from "../../../kernel/asks/actions/execute.ts";
 import { seqFilter, seqFind, seqMap, seqSome } from "../../../core/seq.ts";
 import type { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -141,15 +144,24 @@ export async function submitLineState(app: App, runId: string, input: z.input<ty
   }
   const at = now();
   const state: LineNow = { ...(item.now?.summary ? { summary: item.now.summary, summaryAt: item.now.summaryAt } : {}), text: a.now, people: a.people.map((p) => ({ name: p.name, ...(p.open_id ? { openId: p.open_id } : {}), role: p.role })), weeks: a.weeks, at, runId };
+  const plans = await seqMap(a.next, async n => {
+    if (!n.operations) return null;
+    const sourceRefs = n.refs.filter(r => /^(src|mem|msg):/.test(r));
+    const { noticeChats } = await import("../notice-actions.ts");
+    return prepareCard(app, { userId: item.userId, spaceId: item.spaceId, chats: await noticeChats(app, sourceRefs),
+      sourceRefs, itemId: item.id, module: "lines" }, n.operations);
+  });
   const ids: string[] = [];
   const closed = isClosed(item.status);
   await tx(app.db, async () => {
     await run(app.db, "update items set now = ? where id = ?", JSON.stringify(state), item.id);
     if (closed) return;
     await run(app.db, "update item_next set status = 'expired', updated_at = ? where item_id = ? and status = 'open'", at, item.id);
-    for (const n of a.next) {
+    for (const [index, n] of a.next.entries()) {
+      const plan = plans[index];
       const id = newId("nx");
-      await run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values(?,?,?,?,?,?,'open',?,?,?)", id, item.id, n.text, n.why, withAsk(n.refs, n.ask), n.kind, runId, at, at);
+      await run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values(?,?,?,?,?,?,'open',?,?,?)", id, item.id, n.text, n.why, withAsk(n.refs, n.ask || (plan ? n.text : undefined)), n.kind, runId, at, at);
+      if (plan) await setKv(app, planKey(id), JSON.stringify(plan));
       ids.push(id);
     }
   });
@@ -191,6 +203,29 @@ const cardAt = (userId: string) => userId === OWNER ? CARD_AT : `${CARD_AT}:${us
 const kv = async (app: App, key: string) => (await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? null;
 const setKv = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
 const CHOICES = ["就这么做", "不用"];
+const planKey = (id: string) => "line-next-plan:" + id;
+const stepPlan = async (app: App, id: string) => json<CardPlan | null>(await kv(app, planKey(id)), null);
+
+/** Large batches show overflow plans in their own confirmation, never approve a shortened preview. */
+export async function nextPreviews(app: App, rows: NextLite[]) {
+  const reviews: Record<string, string> = {};
+  const blocks: string[] = [];
+  let bytes = 0;
+  for (const [i, row] of rows.entries()) {
+    const plan = await stepPlan(app, row.id);
+    if (!plan) continue;
+    const text = `**第 ${i + 1} 项 · ${nextAsk(row)}**\n\n${planText(plan)}`;
+    if (bytes + Buffer.byteLength(text) > 10000) {
+      blocks.push(`第 ${i + 1} 项选“就这么做”后，另发完整操作让你确认。`);
+      continue;
+    }
+    blocks.push(text);
+    bytes += Buffer.byteLength(text);
+    reviews[row.id] = planId(plan);
+  }
+  return { reviews, details: blocks.length ? "\n\n" + blocks.join("\n\n") : "" };
+}
+export const nextReview = (ctx: Record<string, unknown>, id: string) => (ctx.reviews as Record<string, string> | undefined)?.[id];
 /** When the day's card goes out: the first set time of `notify.laterTimes`, else 10:00. */
 function cardMinute(app: App) {
   const minutes = app.config.notify.laterTimes.flatMap((t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t); return m ? [Number(m[1]) * 60 + Number(m[2])] : []; });
@@ -230,16 +265,18 @@ export async function lineNextDue(app: App, at = new Date(), userId: string) {
   for (const r of rows) byLine.set(r.item_id, [...byLine.get(r.item_id) ?? [], r]);
   const body = [...byLine.values()].map((list) => [`**${list[0].title}**`, ...list.map((n) => `- ${nextAsk(n)}`)].join("\n")).join("\n\n");
   const single = rows.length === 1;
+  const preview = await nextPreviews(app, rows);
+  const question = `这几步要你点头我才做（${rows.length} 条）。就这么做的，我接着去做；不用的，以后少提这类。\n\n${body}${preview.details}`;
+  const full = preview.details ? { body: question } : null;
   return createAsk(app, {
-    runId: null, conversationId: null, userId, allowText: false,
-    question: `这几步要你点头我才做（${rows.length} 条）。就这么做的，我接着去做；不用的，以后少提这类。\n\n${body}`,
+    runId: null, conversationId: null, userId, allowText: false, question,
     options: single ? CHOICES.map((label) => ({ label })) : [],
-    ui: single ? null : { fields: rows.map((n) => ({ id: n.id, type: "choice" as const, label: truncate(`「${truncate(n.title, 30)}」${nextAsk(n)}`, 200), required: false, options: CHOICES })) },
-    context: { handler: "line-next", next: rows.map((r) => r.id) },
+    ui: single ? full : { ...full, fields: rows.map((n) => ({ id: n.id, type: "choice" as const, label: truncate(`「${truncate(n.title, 30)}」${nextAsk(n)}`, 200), required: false, options: CHOICES })) },
+    context: { handler: "line-next", next: rows.map((r) => r.id), reviews: preview.reviews },
   });
 }
 
-/** Tools a next step's run may not use: it does not post, invite, make rules or watches; it codes only when the step is coding. */
+/** Tools an unattended next step may not use: it does not post, invite, make rules or watches; it codes only when the step is coding. */
 export const nextDenied = (kind: NextKind) => ["lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "save_rule", "set_chat_watch", "notify", ...(kind === "code" ? [] : CODE_STARTERS)];
 
 async function nextTask(app: App, n: NextLite, line: Awaited<ReturnType<typeof getItem>>, actor: "user" | "agent" = "user", notice?: NoticeStep) {
@@ -269,7 +306,7 @@ async function nextTask(app: App, n: NextLite, line: Awaited<ReturnType<typeof g
     notice ? (notice.chats?.length
       ? `先核对目标群。可用 lark_send(chat_id, text, mentions) 给本人提交群提醒草稿，限这些引用群：${notice.chats.join("、")}。机器人没进群也可以提交，宿主会核对谁能邀请它。本人确认后才邀请和发送，没收到回执别说已发。`
       : "提醒没有引用群消息，不能发群消息。查清后给本人文案，说明还缺什么。") : how[n.kind],
-    notice ? "先 read_item 读这件事和工作项。能查的查清，能办的办掉，按工具权限和审批执行。只用 upsert_item 的 note 记进展，不改状态。"
+    actor === "user" ? "先 read_item 读这件事和工作项。未展示具体参数的操作仍要按权限确认。能查的查清，能办的办掉，按工具权限和审批执行。只用 upsert_item 的 note 记进展，不改状态。"
       : "先 read_item 读这件事和它下面的工作项。不在群里发消息、不拉人、不建规则；要改事项的只记进展（upsert_item 的 note），不改它的状态。",
     `最后写一段结论：做了什么、看到了什么、还剩什么要本人定。它会记在这件事的时间线和会话里${actor === "user" ? "，并告诉本人" : "；不另外通知本人，明早的卡片上会有一句"}。`,
   ].filter((x) => x !== "").join("\n");
@@ -283,7 +320,7 @@ async function nextTask(app: App, n: NextLite, line: Awaited<ReturnType<typeof g
  * becomes a real one when the owner takes up its step, and a line the assistant put together is theirs
  * from then on. An answer the card still waits for is settled there too.
  */
-export async function decideNext(app: App, id: string, status: "doing" | "declined" | "done", by: string, actor: "user" | "agent" = "user", notice?: NoticeStep) {
+export async function decideNext(app: App, id: string, status: "doing" | "declined" | "done", by: string, actor: "user" | "agent" = "user", notice?: NoticeStep, review?: string) {
   const n = await getNext(app, id);
   let line = await getItem(app, n.itemId);
   if (!await leadsLine(app, line, by)) throw new HttpError(403, "只有这条线本人能定它的下一步");
@@ -292,13 +329,23 @@ export async function decideNext(app: App, id: string, status: "doing" | "declin
   const at = now();
   let runId: string | null = null;
   if (status === "doing") {
+    const plan = await stepPlan(app, id);
+    if (plan && (actor !== "user" || plan.scope.userId !== by || line.spaceId !== plan.scope.spaceId || isClosed(line.status)))
+      throw new HttpError(403, "只有本人能确认仍在跟进的下一步");
+    if (plan && !review) {
+      await createAsk(app, { userId: by, runId: null, conversationId: null, allowText: false,
+        question: `${nextAsk(n)}\n\n${planText(plan)}`, ui: { body: `${nextAsk(n)}\n\n${planText(plan)}` }, options: CHOICES.map(label => ({ label })),
+        context: { handler: "line-next", next: [id], reviews: { [id]: planId(plan) } } });
+      return { ...n, confirmationPending: true };
+    }
+    if (plan && review !== planId(plan)) throw new HttpError(409, "下一步的操作有变化，请重新确认");
     if (actor === "user") {
       if (line.status === "candidate") line = await upsertItem(app, line.id, { status: line.kind === "waiting" ? "waiting" : "open", note: "本人让我动手做它的一步，这件事留下了" }, "user");
       if (await clearTentative(app, await rootOf(app, line.id))) await addItemEvent(app, await rootOf(app, line.id), "note", "本人定了这条线的一步：它不再是暂定的", "user");
     }
     // Whoever decides it has it done as themselves; what the assistant starts by itself runs as the 主人.
     const userId = actor === "user" ? by : line.userId;
-    const r = await createRun(app, {
+    const r = plan ? { id: await queueCard(app, by, { kind: "next", id, option: 0 }, plan) } : await createRun(app, {
       kind: "agent", spaceId: line.spaceId, lane: `line-next:${line.id}`, userId,
       title: `下一步「${truncate(n.text, 40)}」`,
       input: {
@@ -306,8 +353,8 @@ export async function decideNext(app: App, id: string, status: "doing" | "declin
         // A member's line runs on the account sources the owner allows for them, in order; what the assistant
         // starts by itself is a routine run, counted against their daily cap (items/member-routine.ts).
         ...(actor === "agent" ? routineRunInput(app, userId) : byHandRunInput(app, userId)),
-        // Set going from a notice card: it may answer in the chats the notice is about, as drafts the owner confirms first.
-        assistantScope: { spaces: [...new Set([line.spaceId, "personal"])], userId, denyTools: notice?.chats?.length ? nextDenied(n.kind).filter((t) => t !== "lark_send" && t !== "lark_card") : nextDenied(n.kind), lark: { chats: notice?.chats ?? [], draft: true } },
+        // Only unattended work uses the background exclusions. Newly discovered actions require an exact preview.
+        assistantScope: { spaces: [...new Set([line.spaceId, "personal"])], userId, denyTools: actor === "agent" || !moduleEnabled("actions") ? nextDenied(n.kind) : [], lark: { chats: notice?.chats ?? (actor === "user" ? await (await import("../notice-actions.ts")).noticeChats(app, n.refs) : []), draft: true } },
       },
     });
     runId = r.id;
@@ -329,7 +376,7 @@ registerAskHandler("line-next", async (app, ask, ctx) => {
     const n = await one<NextRow>(app.db, "select * from item_next where id = ?", id);
     if (!n || n.status !== "open") continue;
     const picked = ids.length === 1 ? (ask.choice === null ? null : CHOICES[ask.choice]) : String(ask.value?.[id] ?? "");
-    if (picked === CHOICES[0]) await decideNext(app, id, "doing", ask.answeredBy ?? ask.userId);
+    if (picked === CHOICES[0]) await decideNext(app, id, "doing", ask.answeredBy ?? ask.userId, "user", undefined, nextReview(ctx, id));
     else if (picked === CHOICES[1]) await decideNext(app, id, "declined", ask.answeredBy ?? ask.userId);
   }
 }, (_app, ask, _ctx, by) => {
@@ -341,18 +388,19 @@ registerAskHandler("line-next", async (app, ask, ctx) => {
  * conversation. The owner is told when they started it; what the assistant started itself is a sentence on
  * the next morning's card (items/today.ts), not a notification.
  */
-export async function nextRunDone(app: App, nextId: string, runId: string, answer: string) {
+export async function nextRunDone(app: App, nextId: string, runId: string, answer: string, completed = true) {
   const n = await one<NextRow>(app.db, "select * from item_next where id = ?", nextId);
   if (!n || n.status !== "doing" || n.run_id !== runId) return;
   const at = now();
-  await run(app.db, "update item_next set status = 'done', updated_at = ? where id = ?", at, nextId);
+  if (!(await run(app.db, "update item_next set status = ?, updated_at = ? where id = ? and status = 'doing' and run_id = ?", completed ? "done" : "expired", at, nextId, runId)).changes) return;
+  const result = completed ? "下一步做完" : "下一步未完成";
   const line = await getItem(app, n.item_id);
-  await addItemEvent(app, line.id, "note", `下一步做完：${n.text}\n${truncate(answer, 600)}`, "agent", [], runId);
+  await addItemEvent(app, line.id, "note", `${result}：${n.text}\n${truncate(answer, 600)}`, "agent", [], runId);
   const { itemContext } = await import("../../../loops/intake/listen.ts");
   const c = await itemContext(app, line.id);
   if (c?.conversationId) {
     const { addMessage } = await import("../../../kernel/agent/session/threads.ts");
-    await addMessage(app, c.conversationId, "user", `（下一步做完：${n.text}）\n\n${truncate(answer, 4000)}`, null, { command: true, lineNext: nextId, runId });
+    await addMessage(app, c.conversationId, "user", `（${result}：${n.text}）\n\n${truncate(answer, 4000)}`, null, { command: true, lineNext: nextId, runId });
   }
   const input = (await getRun(app, runId)).input as { lineNextAuto?: boolean; fromNotice?: NoticeStep };
   if (input.lineNextAuto) return;
@@ -362,7 +410,7 @@ export async function nextRunDone(app: App, nextId: string, runId: string, answe
     await notify(app, { userId: line.userId, title: `「${truncate(line.title, 30)}」：${truncate(input.fromNotice.label || n.text, 30)}，做完了`, body: truncate(answer, 1500), urgency: "normal", need: "result", entity: "item", entityId: line.id, sourceRefs: [], graceDone: true, link: `#/runs/${runId}`, runId });
     return;
   }
-  await notify(app, { userId: await runUser(app, runId), title: `「${truncate(line.title, 30)}」的下一步做完了`, body: `**${n.text}**\n\n${truncate(answer, 1500)}`, urgency: "later", link: `#/work/${line.id}`, runId });
+  await notify(app, { userId: await runUser(app, runId), title: `「${truncate(line.title, 30)}」的${completed ? "下一步做完了" : result}`, body: `**${n.text}**\n\n${truncate(answer, 1500)}`, urgency: completed ? "later" : "normal", link: `#/work/${line.id}`, runId });
 }
 
 // ------------------------------------------------------------------ proposed lines

@@ -15,7 +15,7 @@ import type { UiField } from "../../kernel/asks/ui-blocks.ts";
 import { decideCandidate } from "./work/auto.ts";
 import { digestFor, isLineEnded, keepItem, markDigestSent } from "./changes/expiry.ts";
 import { LINE_END_CHOICES } from "./changes/lifecycle.ts";
-import { decideNext, decideProposal, lineNextDue, markNextShown, needsOwner, newNextSteps, nextAsk, NEXT_CHOICES, openLines, type Proposal } from "./work/lines.ts";
+import { decideNext, decideProposal, lineNextDue, markNextShown, needsOwner, newNextSteps, nextAsk, nextPreviews, nextReview, NEXT_CHOICES, openLines, type Proposal } from "./work/lines.ts";
 import { pendingProfileProposals } from "./pending.ts";
 import { getItem, isClosed, UTC } from "./store.ts";
 import { tentativeAmong } from "./tentative.ts";
@@ -100,6 +100,8 @@ async function decidePart(app: App, userId: string, fields: UiField[]) {
     fields.push({ id: `n_${n.id}`, type: "choice", label: `「${cardLine(title, 20)}」${cardLine(nextAsk(n), 90)}`, required: false, options: [...NEXT_CHOICES] });
   }
   ctx.next = offered.map((n) => n.id);
+  const preview = await nextPreviews(app, offered);
+  if (preview.details) ctx.reviews = preview.reviews;
 
   // Line-end questions asked at night (today-time.ts holdForToday); none while the lines module is off.
   const ends = !contextActive("lines") ? [] : await all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
@@ -120,7 +122,7 @@ async function decidePart(app: App, userId: string, fields: UiField[]) {
   if (!n) return { text: "", ctx, more: 0 };
   const links = [...where].slice(0, 4).map(([id, t]) => link(app, cardLine(t, 16), `#/work/${id}`));
   return {
-    text: `**要你定的（${n}）**：${PICK}${links.length ? `来龙去脉在 ${links.join("、")}。` : ""}`,
+    text: `**要你定的（${n}）**：${PICK}${links.length ? `来龙去脉在 ${links.join("、")}。` : ""}${preview.details}`,
     ctx, more: steps.length - offered.length,
   };
 }
@@ -402,7 +404,7 @@ export async function sendToday(app: App, at = new Date(), userId: string): Prom
     runId: null, conversationId: null, userId, allowText: false, question: built.question,
     // Nothing to choose: one button to put it away.
     options: built.fields.length ? [] : [{ label: "知道了" }],
-    ui: built.fields.length ? { fields: built.fields, submitLabel: "提交选了的" } : null, context: built.context,
+    ui: built.fields.length ? { ...(!!built.context.reviews && { body: built.question }), fields: built.fields, submitLabel: "提交选了的" } : null, context: built.context,
   });
   await markToday(app, built, ask.id, at, userId);
   return ask;
@@ -424,7 +426,7 @@ async function settle(app: App, ask: Ask, ctx: Record<string, unknown>) {
     if (!p) continue;
     const n = await one<{ status: string }>(app.db, "select status from item_next where id = ?", id);
     if (n?.status !== "open") continue; // Decided on the line's page meanwhile.
-    await tryOne("下一步", async () => { await decideNext(app, id, p === NEXT_CHOICES[0] ? "doing" : "declined", by); count(p === NEXT_CHOICES[0] ? "开始做" : "不用"); });
+    await tryOne("下一步", async () => { await decideNext(app, id, p === NEXT_CHOICES[0] ? "doing" : "declined", by, "user", undefined, nextReview(ctx, id)); count(p === NEXT_CHOICES[0] ? "开始做" : "不用"); });
   }
   const props = ctx.proposals as { list: Proposal[]; lines: { id: string; label: string }[] } | undefined;
   for (const prop of props?.list ?? []) {

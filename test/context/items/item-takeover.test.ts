@@ -1,3 +1,4 @@
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { seqFind } from "../../../src/core/seq.ts";
 import { readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -27,7 +28,7 @@ import { buildToday } from "../../../src/context/items/today.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 const apps: App[] = [];
@@ -125,10 +126,13 @@ it("off 不接手、suggest 只存写入建议，未定范围不推进", async (
   }
 });
 
-it("只重放同意的原参数，执行仍需要工具审批；拒绝不启动", async () => {
+it("只重放同意的原参数，确认已包含这一次工具审批，拒绝不启动", async () => {
   const t = await setup("act"); await setItemListening(t.app, t.item.id, true, { reply: "auto" });
   const send = vi.fn(async () => ({ code: 0, data: { message_id: "om_demo" } }));
   setLarkClient({ im: { message: { create: send } } });
+  Object.assign(testLarkConfig(t.app), { enabled: true, appId: "cli_demo" });
+  const undo = registerChannel(t.app, { id: "lark", provider: "lark", label: "飞书", maxLength: 4000, caps: {}, send: async () => null, direct: () => null,
+    inChat: async () => true, chat: async () => ({ name: "项目 A", kind: "group" }) });
   t.app.config.approvals.tools = ["lark_send"];
   t.app.config.approvals.waitSeconds = 0;
   const r = await t.batch();
@@ -149,15 +153,12 @@ it("只重放同意的原参数，执行仍需要工具审批；拒绝不启动"
   const execution = await t.mark((await t.takeovers()).find(x => x.id !== inspection.id)!.id, "running");
   expect(execution.lane).toBe(inspection.lane);
   expect(execution.input.threadId).toBe(inspection.input.threadId);
-  expect((await t.work(execution)).text).toContain("需要");
-  expect(send).not.toHaveBeenCalled();
+  expect((await t.work(execution)).text).toContain("已发送");
   await t.mark(execution.id, "done");
-  const approval = (await listAsks(t.app, { runId: execution.id }))[0];
-  expect(approval).toMatchObject({ kind: "approval", status: "pending" });
-  await answerAsk(t.app, approval.id, { approved: true, by: "owner" });
   await t.work(await t.mark(execution.id, "running"));
   expect(send).toHaveBeenCalledTimes(1);
-  expect(await listAsks(t.app, { runId: execution.id })).toHaveLength(1);
+  expect(await listAsks(t.app, { runId: execution.id })).toHaveLength(0);
+  undo();
   expect(JSON.stringify(send.mock.calls)).toContain(operation.args.text);
   expect((await stepViews(t.app, allow.id))[0].result).toContain("已发送");
 });

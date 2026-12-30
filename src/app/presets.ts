@@ -9,7 +9,7 @@ import { defaultSchedule } from "../kernel/runs/scheduler.ts";
 import { moduleList } from "./module-list.ts";
 
 const moduleIds = [
-  "skills", "memory", "wiki", "work", "learn", "insights", "improve", "profiles", "studies", "designs",
+  "actions", "skills", "memory", "wiki", "work", "learn", "insights", "improve", "profiles", "studies", "designs",
   "mocks", "uidesign", "metrics", "items", "lines", "tracking", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries",
 ] as const;
 const contextIds = [
@@ -47,13 +47,13 @@ type Preset = {
 const schedules = (...enabled: BusinessId[]): Preset["schedules"] =>
   businessIds.map(id => ({ id, kind: id, enabled: enabled.includes(id) }));
 const coreContext = ["sources", "search", "asks", "answers"] as const;
-const workModules = ["memory", "wiki", "skills", "items", "lines", "work", "profiles", "rules", "situations", "intake", "supervise", "queries"] as const;
+const workModules = ["actions", "memory", "wiki", "skills", "items", "lines", "work", "profiles", "rules", "situations", "intake", "supervise", "queries"] as const;
 const workContext = [...coreContext, "chats", "people", "pages", "memory", "definitions", "items", "lines", "work", "skills", "agents", "cases"] as const;
 
 export const presets = [
   {
     id: "personal-notes", label: "个人笔记",
-    modules: ["memory", "wiki"], context: [...coreContext, "pages", "memory"],
+    modules: ["actions", "memory", "wiki"], context: [...coreContext, "pages", "memory"],
     settings: { embeddings: { provider: "none" }, rerank: { enabled: false }, memory: { review: { enabled: false } },
       notes: { review: { enabled: false } }, replies: { outcome: { enabled: false } } },
     schedules: schedules(),

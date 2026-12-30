@@ -1,3 +1,5 @@
+import { operations } from "../../kernel/asks/actions/schema.ts";
+import { prepareCard, checkPlans } from "../../kernel/asks/actions/plan.ts";
 import { seqMap } from "../../core/seq.ts";
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
@@ -39,6 +41,7 @@ export function registerNotifyTool() {
       did: z.string().optional().describe("后台发 decide / act / result 必填：你已经查了什么、做了什么，两三句，引用贴在对应的话后面"),
       options: z.array(z.object({
         label: z.string().describe("按钮上的字，是动作本身：“照这个回复小王”“让助手去申请权限”“先不加”，不写“已处理/忽略”"),
+        operations,
         send: z.object({
           chat_id: z.string().regex(/^oc_[\w-]+$/), text: z.string().trim().min(1).max(1500), mentions: z.array(z.string().trim().min(1)).max(10).optional(),
         }).strict().optional().describe("能确定群和文案时优先用 send，不能同时写 then。source_refs 引用该群消息，text 写将原样发出的纯文本，mentions 列要 @ 的个人。宿主发卡前核实授权、群和代拉人，卡片显示完整操作，点一次就批准入群和发送。查不清时改用 then 做调查，别承诺已经能发。"),
@@ -51,6 +54,9 @@ export function registerNotifyTool() {
     handler: async (ctx, a) => {
       // A 有人找你 handling tells the owner through its hand-in (mention_result): a notify it calls all the same
       // is taken as that, so the reminder goes out once, on the handling's card (mentions.ts notifyAsResult).
+      const hasOperations = a.options?.some(o => o.operations);
+      if (hasOperations && ctx.runId && (await getRun(ctx.app, ctx.runId)).input.mention)
+        throw new HttpError(400, "有人找你请用 mention_result 的 decide.options 交操作选项");
       const handedIn = await (await import("../../loops/mentions/mentions.ts")).notifyAsResult(ctx.app, ctx.runId, { title: a.title, body: a.body, later: a.urgency === "later" });
       if (handedIn) return handedIn;
       // In a rule working for the member it switched to (runAsFor member), that member gets it (their private chat).
@@ -64,15 +70,22 @@ export function registerNotifyTool() {
         const event = a.event_id === undefined ? events.at(-1) : events.find(e => e.id === a.event_id);
         await validateItemRefs(ctx.app, a.source_refs ?? event?.sourceRefs ?? [], to, ctx.spaces);
       } else await validateItemRefs(ctx.app, a.source_refs ?? [], to, ctx.spaces);
+      if (hasOperations && !a.entity_id) {
+        if (a.replaces || a.options?.some(o => o.then || o.send)) throw new HttpError(400, "普通操作提醒不混用替换、回答任务或群提醒");
+        const { askOperations } = await import("../../kernel/asks/actions/options.ts");
+        const ask = await askOperations(ctx, a.options!, [a.title, a.ask, a.body].filter(Boolean).join("\n\n"));
+        return `已提交操作提醒（${ask.id}），本人选定的操作由宿主执行一次。`;
+      }
       const from = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       // An item notice from work nobody waits on hands in what it is; the host decides whether it pings (items/notice.ts).
       const background = ctx.actor === "agent" && !!from && await isBackgroundNotification(ctx.app, from);
       const notice = a.entity_id ? await import("../../context/items/notice.ts") : null;
       const need = a.entity_id ? a.need : undefined;
       const watched = from?.kind === "ingest" && (from.input.watchItems as { itemId: string }[] | undefined)?.some(i => i.itemId === a.entity_id);
-      const hasSend = a.options?.some(o => o.send);
+      const hasSend = a.options?.some(o => o.send || o.operations);
+      if (a.options?.some(o => o.operations && (o.then || o.send))) throw new HttpError(400, "operations 不能和 send 或 then 同时填写");
       if (hasSend && (!a.entity_id || !["decide", "act"].includes(need ?? "") || !a.ask?.trim() || a.options?.some(o => o.send && o.then)))
-        throw new HttpError(400, "send 只用于事项的 decide / act 选项，写清 ask，发送选项不同时填 then");
+        throw new HttpError(400, "send 和 operations 只用于事项的 decide / act 选项，写清 ask，发送选项不同时填 then");
       if (notice && ctx.actor === "agent") {
         notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options?.map(({ label, then }) => ({ label, then })) }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });
         // Another path already on this matter (a 有人找你 handling, a 持续跟进 round) tells the owner: this one writes it down.
@@ -104,6 +117,14 @@ export function registerNotifyTool() {
       };
       if (hasSend && stage) throw new HttpError(400, "流程进度卡不能批准群提醒");
       const option = async (o: NonNullable<typeof a.options>[number]): Promise<NotifyOption> => {
+        if (o.operations) {
+          const { noticeChats } = await import("../../context/items/notice-actions.ts");
+          const item = await requireItem(ctx.app, a.entity_id!, to, "write");
+          const sourceRefs = a.source_refs ?? [];
+          const plan = await prepareCard(ctx.app, { userId: to, itemId: item.id, spaceId: item.spaceId, sourceRefs,
+            chats: await noticeChats(ctx.app, sourceRefs), module: "items" }, o.operations);
+          return { label: o.label, plan };
+        }
         if (o.send) {
           const { prepareSend } = await import("../../context/items/notice-send/plan.ts");
           const { plan } = await prepareSend(ctx.app, to, a.entity_id!, a.source_refs ?? [], o.send);
@@ -112,12 +133,13 @@ export function registerNotifyTool() {
         const then = await forPerson(o.then, false);
         return { label: o.label, ...(then && { then }) };
       };
-      const structure = need && !stage ? {
+      const structure: Partial<import("../../kernel/asks/notify.ts").NotifyInput> = need && !stage ? {
         need,
         ...(await forPerson(a.ask, false) ? { ask: await forPerson(a.ask, false) } : {}),
         ...(await forPerson(a.did) ? { did: await forPerson(a.did) } : {}),
         ...(a.options?.length ? { options: await seqMap(a.options, option) } : {}),
       } : {};
+      if (structure.options) checkPlans(structure.options.map(o => o.plan));
       const replies = await requireReply(ctx.app, ctx.runId, { sourceRefs: a.source_refs });
       const n = await notify(ctx.app, {
         ...structure,

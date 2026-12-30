@@ -56,7 +56,7 @@ export type Outcome = { outcome: OutcomeKind; text: string; evidence?: string; n
   /** by host: what the fast model had done when it stopped (its tool calls and their results, its last words), for whoever takes over. */
   partial?: string;
   /** 有人找你: the sentence for the reminder's title, and (owner) the choices that become its buttons (mentions/first-look.ts). */
-  point?: string; options?: { label: string; then?: string }[] };
+  point?: string; options?: import("../../asks/actions/options.ts").DecisionOption[] };
 export type LookMessage = { id: string; text: string; sender: string; topicId?: string | null; at: string };
 export type FirstLookInput = {
   source: "rule" | "listen" | "situation" | "mention";

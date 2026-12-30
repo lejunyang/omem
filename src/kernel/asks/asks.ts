@@ -3,7 +3,7 @@ import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx, dbTurn, dbStart, dbBegun, dbEvent, dbAfter } from "../../core/db.ts";
-import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
+import { HttpError, json, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
@@ -44,6 +44,7 @@ export type Ask = {
   status: "pending" | "answered" | "cancelled";
   answer: string | null;
   choice: number | null;
+  cardChoice?: boolean;
   approved: boolean | null;
   /** What the approved tool returned, or the host's receipt for its own decision. */
   result: string | null;
@@ -97,7 +98,7 @@ type Row = {
 };
 
 export function toAsk(r: Row, requester?: string): Ask {
-  const context = JSON.parse(r.context ?? "{}") as { answerPolicy?: AnswerPolicy; steps?: GroupSteps; operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; lapsedAs?: string; handler?: string; stageCard?: Ask["stageCard"] };
+  const context = JSON.parse(r.context ?? "{}") as { cardPlans?: Record<number, unknown>; answerPolicy?: AnswerPolicy; steps?: GroupSteps; operationApproval?: unknown; askedBy?: string; toName?: string; supervisorTaskId?: string; codeQuestionWorkId?: string; lapsed?: string; lapsedAs?: string; handler?: string; stageCard?: Ask["stageCard"] };
   // A delegated approver sees the decision, not data returned using the requester's privileges.
   const hidePayload = context.operationApproval && context.askedBy !== r.user_id && requester !== context.askedBy;
   return {
@@ -116,6 +117,7 @@ export function toAsk(r: Row, requester?: string): Ask {
     status: r.status,
     answer: r.answer,
     choice: r.choice,
+    ...(r.choice != null && context.cardPlans?.[r.choice] ? { cardChoice: true } : {}),
     approved: r.approved === null ? null : !!r.approved,
     result: hidePayload && r.result ? (r.result.startsWith("失败：") ? "失败：详情仅向发起人显示" : "详情仅向发起人显示") : r.result,
     consumed: !!r.consumed,
@@ -510,7 +512,6 @@ export async function answerAsk(app: App, id: string, input: AnswerInput): Promi
     throw new HttpError(409, `模块 ${off} 已关闭，这张卡不能再回答`);
   }
   const scope = before.handler && askHandlers.get(before.handler)?.scope;
-  // An answer tied to a flow must be saved and acted on under the same item lock.
   if (scope) return scope(app, context, async () => recordAnswer(app, await getAsk(app, id), context, { ...input, deferEffects: false }));
   return recordAnswer(app, before, context, input);
 }
@@ -521,7 +522,6 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
   const option = input.choice !== undefined && input.choice !== null ? before.options[input.choice] : undefined;
   if (input.choice !== undefined && input.choice !== null && !option) throw new HttpError(400, "没有这个选项");
   const text = input.text?.trim() || null;
-  // A form's answers are checked here, whichever client sent them; a text reply still answers it.
   const fields = before.ui?.fields;
   // A question shown with an interactive page takes what the page hands in (omem.submit), as it is.
   const pageAsk = !fields?.length && !!before.ui?.view?.some((c) => c.type === "page");
@@ -539,7 +539,8 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
   const handler = before.handler ? askHandlers.get(before.handler) : undefined;
   await handler?.guard?.(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by }, input.viaCommandCard);
   if (handler?.prepare) await handler.prepare(app, before, context, input.by, { ...before, answer, value, choice: option ? input.choice! : null, answeredBy: input.by });
-  const action = before.handler ? askActions.get(before.handler) : undefined;
+  const planned = context.cardPlans ? (await import("./actions/options.ts")).cardChoice(context, input.choice, text, input.viaMessage) : undefined;
+  const action = planned ?? (before.handler ? askActions.get(before.handler) : undefined);
   const changed = await tx(app.db, async () => {
     if ((await getAsk(app, id)).status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
     await requireAnswerer(app, context, input.by);
@@ -563,7 +564,6 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
   if (!changed) throw new HttpError(409, "这个提问已经回答过了");
   emitTelemetry(app, "ask.answered", async () => ({ ...await telemetryRunScope(app, before.runId), userId: before.userId,
     entity: { kind: "ask", id }, fields: { metrics: { kind: before.kind, approved }, meta: { title: before.question } } }));
-  // Whatever the place it was answered in, the person's choice on a proposal is kept in one record (items/choices.ts).
   try { await noteChoices(app, await getAsk(app, id), context); } catch (e) { console.warn(`[omem] 提问 ${id} 的取舍没有记下：${(e as Error).message}`); }
   // Persist and acknowledge a channel click before running effects that may block on Git.
   const finish = async (): Promise<Ask> => {
@@ -578,6 +578,7 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
     }
     const ask = await getAsk(app, id);
     if (!context.notificationOnly) await closed(app, ask);
+    if (planned) { if (context.notificationOnly) await closed(app, ask); await wakeWaiters(ask); return ask; }
     if (action) return ask;
     if (handler) {
       await handler.handle(app, ask, context);
@@ -641,6 +642,7 @@ export function describeAnswer(a: Ask): string {
     return a.approved
       ? `${who}批准了 ${a.tool}${a.answer ? `（附言：${a.answer}）` : ""}。执行结果：${a.result ?? "（无）"}`
       : `${who}拒绝了 ${a.tool}${a.answer ? `，理由：${a.answer}` : "（没有说理由）"}。按理由调整做法，不要换个方式绕过。`;
+  if (a.cardChoice) return `本人已确认卡上的操作，由宿主执行，请勿重复调用。${a.result ?? ""}`;
   if (a.value) return `${who}${a.ui?.fields?.length ? "填好了" : "在交互页里选好了"}「${truncate(a.question, 80)}」：\n${a.answer ?? ""}\n结构化的值：${truncate(JSON.stringify(a.value), 4000)}`;
   return `${who}回答了「${truncate(a.question, 80)}」：${a.answer ?? "（空）"}`;
 }
@@ -759,7 +761,7 @@ export async function answerFromMessage(app: App, conversationId: string, text: 
 }
 
 async function takeAnswer(app: App, conversationId: string, text: string, userId: string): Promise<boolean> {
-  const open =(await all<Row>(app.db, "select * from asks where conversation_id = ? and user_id = ? and status = 'pending' and shown_at is not null order by created_at desc", conversationId, userId)).map(r => toAsk(r));
+  const open = (await all<Row>(app.db, "select * from asks where conversation_id = ? and user_id = ? and status = 'pending' and shown_at is not null order by created_at desc", conversationId, userId)).filter(r => !json<{ plan?: unknown }>(r.context, {}).plan).map(r => toAsk(r));
   if (!open.length) return false;
   const pick = /^\s*(\d{1,2})\s*[.。、)）]?\s*$/.exec(text);
   if (pick) {

@@ -1,3 +1,4 @@
+import { operations } from "../../kernel/asks/actions/schema.ts";
 import { z } from "zod";
 import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { getRun, setRunOutput, addRunEvent } from "../../kernel/agent/run/runs.ts";
@@ -41,13 +42,17 @@ export function registerIntakeTools() {
       point: z.string().trim().max(40).optional().describe("任务是“有人找本人”时：提醒标题里的一句话要点（对方要本人做什么，或结论），不带对方名字、引用和链接"),
       options: z.array(z.object({
         label: z.string().trim().min(1).max(20).describe("按钮上的字，如“现在加”“先不加”"),
-        then: z.string().trim().max(300).optional().describe("本人选了以后助手接着做什么；不用再做就不写"),
+        operations, then: z.string().trim().max(300).optional().describe("本人选了以后助手接着做什么；不用再做就不写"),
       })).max(4).optional().describe("owner 且任务是“有人找本人”时：给本人选的两到四个做法，推荐的放第一个，会做成卡片按钮"),
     }),
     handler: async (ctx, a) => {
       const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       if (!r || r.kind !== "first-look") throw new HttpError(409, "只有“帮你回复”的运行用这个工具交结果");
       if (!a.text && a.outcome !== "escalate") throw new HttpError(400, "text 不能空：只有 escalate 在还没查实任何东西时可以留空");
+      if (a.options?.some(o => o.operations)) {
+        if (a.outcome !== "owner" || !r.input.mention || a.options.length < 2) throw new HttpError(400, "只有要本人决定的提醒能带操作，请至少给两个选项");
+        await (await import("../../loops/mentions/decide.ts")).reviewMention(ctx.app, r.id, r.input.mention as import("../../loops/mentions/channel.ts").MentionInfo, a.options);
+      }
       await setRunOutput(ctx.app, r.id, { firstLook: { outcome: a.outcome, text: a.text, ...(a.evidence ? { evidence: a.evidence } : {}), ...(a.next ? { next: a.next } : {}), ...(a.point ? { point: a.point } : {}), ...(a.outcome === "owner" && a.options?.length ? { options: a.options } : {}) } });
       return "已交。用一句很短的话结束这一轮。";
     },

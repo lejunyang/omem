@@ -101,7 +101,7 @@ const metaArgs = { omem_help: z.object({ topic: z.string().optional() }), omem_c
 /** Tools whose write into a mirror space goes to the space's home (core/mesh-write.ts FORWARDED). */
 const MIRROR_FORWARDED = new Set(["remember", "supersede", "forget", "save_note", "write_page"]);
 
-function approvalKey(who: OperationWho, op: Operation, rule: OperationRule) {
+export function approvalKey(who: OperationWho, op: Operation, rule: OperationRule) {
   return digest([who, rule.id, rule.revision, fingerprint(op, rule)]);
 }
 
@@ -293,7 +293,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
       const { checkStepOperation } = await import("../loops/flows/takeover.ts");
       const op = await itemStepOperation(ctx.app, ctx.userId, ctx.spaceId, { tool: name, args: parsed.data as Record<string, unknown> });
       const c = await checkStepOperation(ctx.app, ctx.runId, ctx.userId, ctx.itemStepOperation.id, name, op.args, ctx.itemStepOperation.recheck);
-      ctx = { ...ctx, larkChats: c.knobs.reply === "none" ? [] : c.chats, larkDraft: c.knobs.reply !== "auto" };
+      ctx = { ...ctx, larkChats: c.knobs.reply === "none" ? [] : c.chats, larkDraft: !ctx.approved && c.knobs.reply !== "auto" };
     } catch (e) { return { text: (e as Error).message, isError: true }; }
   }
   const larkIdentity = toolChannelIdentity(name, parsed.data);
@@ -315,6 +315,12 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   // What people will read is looked over before it is written, and before anyone is asked to approve it (kernel/agent/answer/check/).
   const checked = await checkCall(ctx, tool, parsed.data, () => callTool(ctx, name, args));
   if (checked.stop) return checked.stop;
+  if (ctx.runId && !ctx.approved && extensions("cardTools")[0]?.confirmDiscovered(name)) {
+    try {
+      const text = await (await import("../kernel/asks/actions/options.ts")).confirmDiscovered(ctx, name, parsed.data as Record<string, unknown>);
+      if (text) return { text, isError: false };
+    } catch (e) { return { text: (e as Error).message, isError: true }; }
+  }
   const op = { kind: "tool" as const, name, args: parsed.data };
   const who = await operationWho(ctx);
   const decision = ctx.actor === "agent" ? decide(ctx.app, op, who) : undefined;

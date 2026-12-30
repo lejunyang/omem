@@ -2,6 +2,7 @@
 // this one list, so no entry point can forget a module. Keep what a manifest imports thin: argument
 // schemas, constants and types; implementations are imported inside the handlers.
 import type { ModuleManifest } from "../kernel/modules/manifest.ts";
+import { cardActionsModule } from "../kernel/asks/actions/module.ts";
 import { situationsModule } from "../loops/situations/module.ts";
 import { announceModules } from "../kernel/modules/sync.ts";
 import { skillsModule } from "../context/skills/module.ts";
@@ -35,7 +36,7 @@ import { codingModule } from "../loops/coding/module.ts";
 
 import { superviseModule } from "../loops/supervise/module.ts";
 
-export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, emulatorModule, queriesModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, trackingModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule, intakeModule, superviseModule];
+export const moduleList: readonly ModuleManifest[] = [cardActionsModule, skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, emulatorModule, queriesModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, trackingModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule, intakeModule, superviseModule];
 
 // Whichever loads first, this list or the host: the host takes the list from here once both are loaded.
 announceModules(moduleList);

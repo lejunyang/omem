@@ -1,3 +1,4 @@
+import { queueCard } from "../../kernel/asks/actions/execute.ts";
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { one, run, dbAfter } from "../../core/db.ts";
@@ -15,7 +16,7 @@ import { addItemEvent, getItem, isClosed, upsertItem } from "./store.ts";
  * result; or a word on the notice itself from the feedback list. 这件事办完了 / 不用再跟这件事 settle the
  * item (what 已处理 / 忽略 did); the others are recorded as the notice's outcome (core/notify-outcome.ts),
  * which the runs that tell the owner things read back as “本人对以往提醒的反应”, so the same kind gets rarer
- * or better. Only a reviewed send button approves an exact operation.
+ * or better. Only a button bound to the reviewed notification approves an exact operation.
  */
 
 /** Recorded as the notification's outcome right away (the two-day labelling leaves it alone then). */
@@ -46,7 +47,12 @@ export async function answerNotice(app: App, notificationId: string, itemId: str
     if (!o) throw new HttpError(400, "没有这个选项");
     choice = "option";
     label = o.label;
-    if (o.send) {
+    if (o.plan) {
+      if (answer.reviewed !== n.id || o.then || o.send || isClosed(item.status) || o.plan.scope.itemId !== itemId ||
+          (n as { replacedBy?: string }).replacedBy) throw new HttpError(409, "请在有效的提醒上核对操作后确认");
+      runId = await queueCard(app, by, { kind: "notice", id: n.id, option: answer.option }, o.plan);
+      said = `${name}确认了「${o.label}」，已安排卡上的 ${o.plan.calls.length} 项操作。完成后告诉你结果。`;
+    } else if (o.send) {
       if (answer.reviewed !== n.id || o.then || isClosed(item.status)) throw new HttpError(409, "请在最新提醒上核对群和正文后确认");
       const { approveSend } = await import("./notice-send/execute.ts");
       runId = await approveSend(app, item, n.id, answer.option);

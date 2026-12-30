@@ -1,5 +1,5 @@
 import { extend } from "../kernel/modules/extension-points.ts";
-import { decide, operationWho } from "../kernel/agent/commands/operation-policy.ts";
+import { cardPolicy } from "./card-actions.ts";
 import { HttpError } from "../core/util.ts";
 import { draftNoticeSend } from "../context/items/notice-send/plan.ts";
 
@@ -12,8 +12,8 @@ extend("items", "itemNoticeTools", {
     const args = { chat_id: plan.chat, text: plan.text, mentions: plan.mentions.map(m => m.id) };
     await itemStepOperation(ctx.app, ctx.userId, ctx.spaceId, { tool: "lark_send", args });
     const check = async (name: string, args: Record<string, unknown>, userId: string) => {
-      const decision = decide(ctx.app, { kind: "tool", name, args }, await operationWho({ ...ctx, userId }));
-      if (!["allow", "log"].includes(decision.action)) throw new HttpError(403, `操作规则要求另行处理 ${name}，不能从提醒卡直接执行`);
+      const decision = await cardPolicy({ ...ctx, userId }, name, args);
+      if (decision.extraApproval) throw new HttpError(403, `操作规则要求另行处理 ${name}，不能从提醒卡直接执行`);
     };
     await check("lark_send", args, ctx.userId);
     if (plan.invite) {
@@ -28,6 +28,7 @@ extend("items", "itemNoticeTools", {
   },
   async send(ctx, args) {
     const { callTool } = await import("../agents/tools.ts");
-    return callTool({ ...ctx, approved: true, approvedBy: ctx.userId }, "lark_send", args);
+    const { operationGrant } = await cardPolicy(ctx, "lark_send", args);
+    return callTool({ ...ctx, operationGrant, approved: true, approvedBy: ctx.userId }, "lark_send", args);
   },
 });

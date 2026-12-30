@@ -1,3 +1,4 @@
+import { operations } from "../../../kernel/asks/actions/schema.ts";
 import { z } from "zod";
 import { CHANGE_TYPES } from "../changes/change-step-store.ts";
 
@@ -24,6 +25,7 @@ export const lineStateSchema = z.object({
     text: z.string().trim().min(1).max(200).describe("这一周一句话；没动就写“暂无进展”"),
   })).max(4).default([]),
   next: z.array(z.object({
+    operations,
     text: z.string().trim().min(1).max(200).describe("具体要做的一步"),
     why: z.string().trim().max(400).default("").describe("为什么现在做它"),
     refs: z.array(z.string().trim().max(200)).max(10).default([]).describe("依据：src:…#L…、mem:…、事项 id、阶段、指标名"),

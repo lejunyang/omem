@@ -69,8 +69,13 @@ export function registerAskUserTool() {
       // A form asked again in the same run (a retried turn, a corrected form) replaces the one not yet filled in.
       if (a.fields?.length && ctx.runId) for (const old of await all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) await cancelAsk(ctx.app, old.id);
       const ui = a.fields || a.view ? { ...(a.fields ? { fields: a.fields } : {}), ...(a.view ? { view: a.view } : {}), ...(a.submit_label ? { submitLabel: a.submit_label } : {}) } : null;
-      const askQuestion = !a.to && ctx.role !== "supervisor" ? createWorkerAsk : createAsk;
-      const ask = await askQuestion(ctx.app, { runId: ctx.runId, userId: target, kind: "question", question: a.question, options: toOptions(a.options), allowText: a.allow_text ?? true, ui, ...(context ? { context } : {}) });
+      const choices = toOptions(a.options);
+      const planned = choices.some(o => "operations" in o && o.operations);
+      if (planned && (a.to || ui)) throw new HttpError(400, "操作选项只能向本人单独提问，不混用表单、视图或指定其他人");
+      const askQuestion = !planned && !a.to && ctx.role !== "supervisor" ? createWorkerAsk : createAsk;
+      const ask = await askQuestion(ctx.app, planned
+        ? await (await import("../../../kernel/asks/actions/options.ts")).operationQuestion(ctx, choices, a.question)
+        : { runId: ctx.runId, userId: target, kind: "question", question: a.question, options: choices, allowText: a.allow_text ?? true, ui, ...(context ? { context } : {}) });
       for (const claim of replies) await claim.finish();
       if (ask.toName === "助手" && !a.to) {
         const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? 40) * 1000);
@@ -80,7 +85,8 @@ export function registerAskUserTool() {
         const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? 0) * 1000);
         return got.status === "pending" ? `已去问 ${context.toName}（${ask.id}），问题只发给了 ta。告诉本人你去问了谁、问了什么；ta 回答后会作为新消息回到这个会话。` : describeAnswer(got);
       }
-      const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? 40) * 1000);
+      const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? (planned ? 0 : 40)) * 1000);
+      if (planned && got.status === "pending") return `已发操作确认卡（${ask.id}），本人选定后宿主执行，不要重复调用。`;
       return got.status === "pending"
         ? `已问本人（${ask.id}），还没回答。可以先做不依赖答案的部分，再 wait_answer(ask_id="${ask.id}") 接着等；这一轮结束时还没答，回答会作为新消息回到这个会话。问题和背景本人在提问卡片上看得到：这一轮的回答不要再写一遍，只写卡片上没有的（先做了什么、查到的新情况）；没有就一句话。`
         : describeAnswer(got);

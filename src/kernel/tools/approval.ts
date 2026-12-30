@@ -28,7 +28,7 @@ export async function confirmAction(ctx: ToolContext, name: string, args: Record
 }
 
 /** Ordinary approvals keep the call's scope. A temporary delegation also requires a live assignment. */
-export async function held(ctx: ToolContext, name: string, args: Record<string, unknown>, question?: string, extraContext?: Record<string, unknown>, rule?: OperationRule, identityOwner?: string): Promise<{ text: string; isError: boolean }> {
+export async function held(ctx: ToolContext, name: string, args: Record<string, unknown>, question?: string, extraContext?: Record<string, unknown>, rule?: OperationRule, identityOwner?: string): Promise<{ text: string; isError: boolean; pendingApproval?: boolean }> {
   const { createAsk, describeAnswer, waitForAnswer } = await import("../asks/asks.ts");
   const { app, tools: allowed, ...rest } = ctx;
   const requester = ctx.userId;
@@ -47,6 +47,6 @@ export async function held(ctx: ToolContext, name: string, args: Record<string, 
   });
   const got = await waitForAnswer(app, ask.id, (rule?.approval?.waitSeconds ?? app.config.approvals.waitSeconds) * 1000, requester);
   if (got.status === "pending")
-    return { text: `${name} 需要${ask.toName ?? "本人"}批准（${ask.id}），还在等。可以先做别的，再 wait_answer(ask_id="${ask.id}") 看结果；批准后宿主会执行并把结果告诉你，不要自己重复调用。`, isError: false };
+    return { text: `${name} 需要${ask.toName ?? "本人"}批准（${ask.id}），还在等。可以先做别的，再 wait_answer(ask_id="${ask.id}") 看结果；批准后宿主会执行并把结果告诉你，不要自己重复调用。`, isError: false, pendingApproval: true };
   return { text: describeAnswer(got), isError: !got.approved || !!got.result?.startsWith("失败：") };
 }

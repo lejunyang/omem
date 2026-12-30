@@ -1,3 +1,4 @@
+import { operations } from "../asks/actions/schema.ts";
 import { extensions } from "../modules/extension-points.ts";
 import { isAbsolute, join, basename } from "node:path";
 import { readFileSync, statSync } from "node:fs";
@@ -17,6 +18,7 @@ export const askOption = z.union([
   z.string(),
   z.object({
     label: z.string().describe("按钮上的字，几个字"),
+    operations,
     message: z.string().optional().describe("点了以后替本人说的话（写成本人的口吻，具体到能直接照做）；不填就用 label"),
   }),
 ]);
@@ -34,6 +36,12 @@ export function registerDisplayTools() {
     schema: z.object({ options: z.array(askOption).min(1).max(3), question: z.string().optional().describe("一句话说明要本人选什么（可省）") }),
     handler: async (ctx, a) => {
       if (ctx.shadow) return "（对比运行）不附建议按钮。";
+      const choices = toOptions(a.options);
+      if (choices.some(o => "operations" in o && o.operations)) {
+        const { askOperations } = await import("../asks/actions/options.ts");
+        const ask = await askOperations(ctx, choices, a.question || "确认要执行的操作");
+        return `已发完整操作确认卡（${ask.id}）。本人确认后由宿主执行，不要再调用。`;
+      }
       const inGroup = await extensions("groupSteps")[0]?.(ctx.app, ctx.runId, ctx.userId, toOptions(a.options), a.question ?? "");
       if (inGroup) return inGroup;
       const { createAsk, conversationOfRun } = await import("../asks/asks.ts");

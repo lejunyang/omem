@@ -399,7 +399,7 @@ export type MentionResult = {
   /** What the owner reads. */
   body: string;
   /** What is the owner's to decide: the choices become buttons (decide.ts). */
-  decide?: { question: string; options: { label: string; then?: string }[] };
+  decide?: { question: string; options: import("../../kernel/asks/actions/options.ts").DecisionOption[] };
   /** Nothing in it for the owner to do or to know now: the day's summary. */
   later?: boolean;
 };
@@ -410,6 +410,7 @@ export async function submitMentionResult(app: App, runId: string | null | undef
   if (!r || r.kind !== "agent" || !r.input.mention) throw new HttpError(403, "只有处理“有人找你”的运行用这个工具交结果");
   if (/\n|\]\(|\b(?:src|mem|msg):/.test(a.point.trim())) throw new HttpError(400, "point 是标题里的一句话：不换行，不带引用和链接。改好再交。");
   if (/(?<![A-Za-z0-9_:/#=-])[ir]0[a-z0-9]{8}[0-9a-f]{10}(?![A-Za-z0-9_-])/.test(`${a.body}\n${a.decide?.question ?? ""}`)) throw new HttpError(400, "正文里有事项或运行的 id：本人不认识它们。提到事项就写它的标题，运行不用提。改好再交。");
+  if (a.decide?.options.some(o => o.operations)) await (await import("./decide.ts")).reviewMention(app, r.id, r.input.mention as MentionInfo, a.decide.options);
   await setRunOutput(app, r.id, { mentionResult: a });
   const held = (r.output.mentionReply as { pending?: string } | undefined)?.pending;
   return `已交${r.output.mentionResult ? "（替换了之前交的）" : ""}。${a.decide && held ? "带了 decide：之前拟的回复不会发出，本人选了以后你再回复对方。" : ""}用一句很短的话结束这一轮，那句话不会发给本人。`;
