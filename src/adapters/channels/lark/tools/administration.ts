@@ -1,13 +1,13 @@
-import { seqMap } from "../../../../core/seq.ts";
+import { seqMap, seqSome } from "../../../../core/seq.ts";
 import { def as coreDef, moduleDef } from "../../../../kernel/tools/registry.ts";
 import { z } from "zod";
-import { one, all } from "../../../../core/db.ts";
+import { one, all, withinTx } from "../../../../core/db.ts";
 import { writeSpace, space, runThread } from "../../../../kernel/tools/scope.ts";
 import { requireMembershipSpace } from "../../../../core/users.ts";
 import { isToolOwner } from "../../../../kernel/identity/tools.ts";
 import { ownTurn } from "../../../../kernel/tools/turn.ts";
-import { audit } from "../../../../kernel/identity/permissions.ts";
-import { requireMemberAction, requireMemberSpaceGrant } from "../../../../kernel/identity/member-management.ts";
+import { audit, can } from "../../../../kernel/identity/permissions.ts";
+import { memberRolePlan, requireMemberAction, requireMemberSpaceGrant } from "../../../../kernel/identity/member-management.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { findSpace } from "../../../../core/spaces.ts";
@@ -129,22 +129,26 @@ export function registerLarkAdministrationTools() {
   coreDef({
     name: "add_users", readsOwnerData: true,
     description:
-      "按当前用户自己的要求，把消息里点名（@）的人登记为 omem 的用户。管理成员的人可以按邮箱登记和分配自己能管理的空间，不能替别人改登录身份。实例主人可同步核实的飞书身份。空间权限（reader 只读、contributor 可补充、editor 可写、manager 管理）。已经是用户的人只补空间权限和邮箱。只在本人自己的消息里要求时用。",
+      "按当前用户自己的要求，把消息里点名（@）的人登记为 omem 的用户。管理成员的人可以按邮箱登记和分配自己能管理的空间，不能替别人改登录身份。实例主人可同步核实的飞书身份。主人可给新老成员指定全局角色和空间角色。要求权限同某人时用 copy_from，连同只读空间一起分配。只要相同全局角色时另传 spaces: []。只在本人自己的消息里要求时用。",
     write: true,
     schema: z.object({
-      people: z.array(z.string().min(1).max(100)).min(1).max(20).describe("要登记的人：本人消息里 @ 的名字，或邮箱、飞书 open_id"),
-      spaces: z.array(z.object({ space: z.string().min(1), role: z.enum(["reader", "contributor", "editor", "manager"]).default("reader") })).max(20).optional().describe("给他们的空间和权限；不给就只登记，只有自己的个人空间"),
+      people: z.array(z.string().min(1).max(100)).min(1).max(20).describe("本人消息里 @ 的名字、邮箱、飞书 open_id，或已有成员的 user:账号ID"),
+      role: z.string().trim().min(1).optional().describe("全局角色 ID 或名称，含自定义角色。默认沿用参照成员的角色。无参照或指定 copy_spaces_as 时保留原角色，新人默认 member"),
+      copy_from: z.string().trim().min(1).optional().describe("参照成员的 ID、姓名或邮箱。复制全局角色和直接加入的共享空间及角色，不复制个人空间、单独授权或登录身份"),
+      copy_spaces_as: z.literal("reader").optional().describe("仅参照共享空间且全部只读时填 reader。不复制全局角色"),
+      spaces: z.array(z.object({ space: z.string().min(1), role: z.string().trim().min(1).default("reader") })).max(50).optional().describe("指定空间和空间角色 ID 或名称，默认 reader 只读。传了就只分配这里列的空间，不再从参照成员复制空间，不移除其他空间"),
     }),
     handler: async (ctx, a) => {
       await requireMemberAction(ctx.app, ctx.userId, "manage");
-      if (!await ownTurn(ctx)) throw new HttpError(403, "登记用户只听本人这轮的要求");
+      if (ctx.commandHomeUser === null || !await ownTurn(ctx)) throw new HttpError(403, "登记用户只听本人这轮的要求");
       const identity = isToolOwner(ctx.userId);
       // A colleague's words in the group do not add people or hand out spaces.
       const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const said = r?.kind === "ask" ? ((r.input.messageIds as string[] | undefined) ?? []) : [];
       if (said.length && (await all<{ asker: string | null }>(ctx.app.db, `select json_extract(meta, '$.asker') asker from messages where id in (${said.map(() => "?").join(",")}) and role = 'user'`, ...said)).every((m) => m.asker))
         throw new HttpError(403, "登记用户只听本人的：这一轮的消息来自群里的同事");
-      const spaces = await seqMap(a.spaces ?? [], async (s) => {
+      const plan = await memberRolePlan(ctx.app, ctx.userId, a);
+      const spaces = await seqMap(plan.spaces, async (s) => {
         const found = await findSpace(ctx.app, s.space) ?? await one<{ id: string }>(ctx.app.db, "select id from spaces where name = ?", s.space);
         if (!found) throw new HttpError(400, `没有空间「${s.space}」；用 list_spaces 查看`);
         await requireMembershipSpace(ctx.app, found.id);
@@ -152,7 +156,8 @@ export function registerLarkAdministrationTools() {
         await requireMemberSpaceGrant(ctx.app, ctx.userId, found.id, s.role);
         return { id: found.id, role: s.role };
       });
-      const { addMember, createUser, emailHolder, getUser, identityOwner, linkIdentity, updateUser } = await import("../../../../core/users.ts");
+      if (new Set(spaces.map(s => s.id)).size !== spaces.length) throw new HttpError(400, "同一空间只能指定一个角色");
+      const { addMember, createUser, emailHolder, getUser, identityOwner, linkIdentity, setUserRole, updateUser } = await import("../../../../core/users.ts");
       const { resolveMention } = await import("../identity/lark-people.ts");
       // The chat this turn is in: names are looked up among its members, as an @ would be.
       const conv = await runThread(ctx);
@@ -161,7 +166,8 @@ export function registerLarkAdministrationTools() {
       const lines: string[] = [];
       for (const who of a.people) {
         try {
-          const p = await resolveMention(ctx.app, who, chat);
+          const account = who.startsWith("user:") ? await getUser(ctx.app, who.slice(5)) : null;
+          const p = account ? { name: account.name, userId: "", email: account.email } : await resolveMention(ctx.app, who, chat);
           if ("all" in p) throw new HttpError(400, "不能登记“所有人”");
           let email = p.email;
           if (!email && p.userId.startsWith("ou_")) {
@@ -173,27 +179,43 @@ export function registerLarkAdministrationTools() {
               email = u?.enterprise_email || u?.email || null;
             } catch { /* no email: they can still log in with Feishu */ }
           }
-          const existing = await identityOwner(ctx.app, "lark", p.userId) ?? (await emailHolder(ctx.app, email))?.id ?? null;
+          const existing = account?.id ?? await identityOwner(ctx.app, "lark", p.userId) ?? (await emailHolder(ctx.app, email))?.id ?? null;
           if (existing) await requireMemberAction(ctx.app, ctx.userId, "manage", existing);
           if (!existing && !identity && !email) throw new HttpError(403, "请提供可核实的登录邮箱，绑定飞书身份需另行核实");
-          const user = existing ? await getUser(ctx.app, existing) : await createUser(ctx.app, { name: p.name, email: email ?? null });
-          // An account added earlier by email takes the bot's open_id too: they are not a guest from the first message.
-          if (identity && p.userId.startsWith("ou_") && !await identityOwner(ctx.app, "lark", p.userId)) await linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: larkConfig(ctx.app).appId ?? null, display: p.name });
-          const { rememberPerson } = await import("../identity/lark-people.ts");
-          if (identity) await rememberPerson(ctx.app, p.userId.startsWith("ou_") ? { botOpenId: p.userId, email, name: p.name } : { userId: p.userId, email, name: p.name });
-          if (identity && existing && email && !user.email && !await emailHolder(ctx.app, email, user.id)) await updateUser(ctx.app, user.id, { email });
-          if (!existing) await audit(ctx.app, ctx.userId, "user.create", user.id, { spaces, runId: ctx.runId });
-          for (const s of spaces) {
-            await requireMemberAction(ctx.app, ctx.userId, "manage", user.id);
-            await requireMemberSpaceGrant(ctx.app, ctx.userId, s.id, s.role);
-            await addMember(ctx.app, s.id, user.id, s.role);
-            await audit(ctx.app, ctx.userId, "space.member", s.id, { userId: user.id, role: s.role, runId: ctx.runId });
-          }
-          lines.push(`- ${existing ? "已是用户" : "已登记"} ${user.name}（${user.id}${identity ? email ? `，${email}` : "，没拿到邮箱，用飞书登录" : "，未改登录身份"}）${spaces.length ? `：${spaces.map((s) => `${s.id} ${s.role}`).join("、")}` : ""}`);
+          const saved = await withinTx(ctx.app.db, async () => {
+            const user = existing ? await getUser(ctx.app, existing) : await createUser(ctx.app, { name: p.name, email: email ?? null, role: plan.role });
+            if (user.kind !== "person" || (plan.role && isToolOwner(user.id))) throw new HttpError(403, "不能为这个账号分配角色");
+            if (existing && plan.role && user.role !== plan.role) {
+              await setUserRole(ctx.app, user.id, plan.role);
+              await audit(ctx.app, ctx.userId, "user.role", user.id, { role: plan.role, source: plan.source, runId: ctx.runId });
+            }
+            // An account added earlier by email takes the bot's open_id too: they are not a guest from the first message.
+            if (identity && p.userId.startsWith("ou_") && !await identityOwner(ctx.app, "lark", p.userId)) await linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: larkConfig(ctx.app).appId ?? null, display: p.name });
+            const { rememberPerson } = await import("../identity/lark-people.ts");
+            if (identity && !account) await rememberPerson(ctx.app, p.userId.startsWith("ou_") ? { botOpenId: p.userId, email, name: p.name } : { userId: p.userId, email, name: p.name });
+            if (identity && existing && email && !user.email && !await emailHolder(ctx.app, email, user.id)) await updateUser(ctx.app, user.id, { email });
+            if (!existing) await audit(ctx.app, ctx.userId, "user.create", user.id, { role: user.role, spaces, source: plan.source, runId: ctx.runId });
+            for (const s of spaces) {
+              await requireMemberAction(ctx.app, ctx.userId, "manage", user.id);
+              await requireMemberSpaceGrant(ctx.app, ctx.userId, s.id, s.role);
+              await addMember(ctx.app, s.id, user.id, s.role);
+              await audit(ctx.app, ctx.userId, "space.member", s.id, { userId: user.id, role: s.role, source: plan.source, runId: ctx.runId });
+            }
+            if (a.copy_spaces_as && await seqSome(spaces, s => seqSome(
+              ["source.write", "memory.write", "wiki.write", "space.manage"] as const, perm => can(ctx.app, user.id, perm, s.id))))
+              throw new HttpError(403, "全局或上级空间角色仍允许写入，无法按只读分配，已取消本次变更");
+            return getUser(ctx.app, user.id);
+          });
+          if (plan.role || spaces.length) await ctx.app.events.emit("member-access", saved.id);
+          const assigned = spaces.map(s => `${s.id} ${s.role}（${plan.label(s.role)}）`).join("、");
+          const login = identity && !account ? email ? `，${email}` : "，没拿到邮箱，用飞书登录" : "，未改登录身份";
+          lines.push(`- ${existing ? "已是用户" : "已登记"} ${saved.name}（${saved.id}${login}）。全局角色 ${plan.label(saved.role)}（${saved.role}）。` +
+            (assigned ? "本次分配 " + assigned : "本次未指定共享空间") + (plan.source ? "。未复制单独授权或个人空间" : ""));
         } catch (e) {
           lines.push(`- ${who}：没登记（${(e as Error).message}）`);
         }
       }
+      if (plan.globalGrants.length) lines.push("全局角色还授予所有共享空间 " + plan.globalGrants.join("、") + "，单个空间的只读角色不能收窄这些权限。");
       const base = ctx.app.config.webUrl?.trim().replace(/\/+$/, "");
       return `${lines.join("\n")}${base ? `\n登录地址：${base}（用飞书登录）` : ""}${ctx.app.config.auth.enabled ? "" : "\n注意：omem 还没打开多人登录（设置 → 成员），他们现在还登录不了"}`;
     },

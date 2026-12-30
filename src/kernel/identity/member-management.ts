@@ -1,10 +1,10 @@
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import { all, one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { getUser, OWNER, type User } from "../../core/users.ts";
+import { activeUser, getUser, listUsers, OWNER, requireAssignableRole, type User } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { capabilityAccess, capabilityCatalog, globalCapability, legacyCapabilities, PROFILE_PROPOSALS_DECIDE, type Capability, type Override } from "./capabilities.ts";
-import { can, findRole, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
+import { can, findRole, listRoles, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 
 const ordinaryRoles = ["member", "viewer", "observer"];
 // Deciding changes to the owner's profiles is the owner's to hand out, as a custom role or one person at a time.
@@ -77,4 +77,45 @@ export async function requireMemberSpaceGrant(app: App, actor: string, space: st
         throw new HttpError(403, `不能在空间 ${s.id} 授予自己没有的权限：${perm}`);
     }
   }
+}
+
+/** Resolve the requested roles before registering anyone. Only direct, shared memberships are transferable. */
+export async function memberRolePlan(app: App, actor: string, input: {
+  role?: string; copy_from?: string; copy_spaces_as?: "reader"; spaces?: { space: string; role: string }[];
+}) {
+  if ((input.role || input.copy_from) && !instanceOwner(actor))
+    throw new HttpError(403, "只有主人能分配全局角色或参照其他成员授权");
+  if (input.copy_spaces_as && (!input.copy_from || input.spaces))
+    throw new HttpError(400, "copy_spaces_as 只和 copy_from 一起用，不能同时指定 spaces");
+  const roles = await listRoles(app);
+  const resolve = (value: string, scope: "space" | "global") => {
+    const candidates = roles.filter(r => r.scope === scope);
+    const byId = candidates.find(r => r.id === value);
+    if (byId) return byId;
+    const matches = candidates.filter(r => r.name === value);
+    if (matches.length !== 1) throw new HttpError(400, `找不到唯一的${scope === "space" ? "空间" : "全局"}角色「${value}」，请指定角色 ID`);
+    return matches[0];
+  };
+  let source: User | undefined;
+  let spaces = input.spaces ?? [];
+  if (input.copy_from) {
+    const key = input.copy_from.replace(/^@/, "").toLowerCase();
+    const people = (await listUsers(app)).filter(u => u.kind === "person" && activeUser(u));
+    const matches = people.filter(u => u.id === key || u.name.toLowerCase() === key ||
+      u.email?.toLowerCase() === key || u.email?.split("@")[0].toLowerCase() === key);
+    if (matches.length !== 1 || instanceOwner(matches[0].id))
+      throw new HttpError(400, "请指定唯一的在用成员作为参照，不能复制主人权限。重名时用完整邮箱");
+    source = matches[0];
+    if (!input.spaces) {
+      const memberships = await all<{ space_id: string; role: string }>(app.db,
+        "select m.space_id,m.role from space_members m join spaces s on s.id=m.space_id where m.user_id=? and s.kind not in ('personal','worktree') order by m.space_id", source.id);
+      spaces = memberships.map(m => ({ space: m.space_id, role: input.copy_spaces_as ?? (m.role === "owner" ? "manager" : m.role) }));
+    }
+  }
+  // Asking for the same spaces read-only must not import a global role that grants writes everywhere.
+  const global = input.role ?? (input.copy_spaces_as ? undefined : source?.role);
+  const role = global ? await requireAssignableRole(app, resolve(global, "global").id) : undefined;
+  const policy = roles.find(r => r.id === role);
+  return { role, source: source?.id, globalGrants: policy?.permissions.filter(p => p.endsWith("@*")) ?? [], spaces: spaces.map(s => ({ space: s.space, role: resolve(s.role, "space").id })),
+    label: (id: string) => roles.find(r => r.id === id)?.name ?? id };
 }

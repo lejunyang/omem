@@ -64,3 +64,53 @@ it("管理成员和管理空间分别验证，分配成员不能替别人改登�
   expect(await one(app.db, "select actor from audit_events where action='space.member' and target='proj'")).toEqual({ actor: "manager" });
   app.db.close();
 });
+
+it("主人按名字指定全局角色，参照成员时包含直接加入的只读空间，不复制个人空间", async () => {
+  const app = await testApp();
+  const { addMember, createUser, getUser } = await import("../../../src/core/users.ts");
+  const { saveRole } = await import("../../../src/kernel/identity/permissions.ts");
+  const { rememberPerson } = await import("../../../src/adapters/channels/lark/identity/lark-people.ts");
+  await saveRole(app, { id: "project-team", name: "项目组", scope: "global", permissions: ["memory.write@*"] });
+  await saveRole(app, { id: "project-write", name: "项目编辑", scope: "space", permissions: ["space.read", "memory.write"] });
+  await createUser(app, { id: "lead", name: "小林", email: "lin@example.com", role: "project-team" });
+  await createUser(app, { id: "manager", name: "小李", role: "admin" });
+  await createSpace(app, { id: "proj", name: "项目 A" });
+  await createSpace(app, { id: "docs", name: "文档" });
+  await addMember(app, "proj", "lead", "project-write");
+  await addMember(app, "docs", "lead", "reader");
+  await rememberPerson(app, { botOpenId: "ou_wang", name: "小王", email: "wang@example.com" });
+  const ctx = { app, runId: null, userId: "owner", spaceId: "personal", spaces: null, tools: null, actor: "user" as const };
+  const add = (options: object, extra = {}) => callTool({ ...ctx, ...extra }, "add_users", { people: ["ou_wang"], ...options });
+  const target = () => one<{ id: string }>(app.db, "select id from users where email='wang@example.com'");
+  for (const options of [{ role: "主人" }, { role: "reader" }, { copy_from: "owner" }, { copy_from: "不存在" },
+    { role: "项目组", spaces: [{ space: "docs", role: "admin" }] }])
+    expect((await add(options)).isError).toBe(true);
+  for (const options of [{ role: "admin" }, { copy_from: "lead" }])
+    expect((await add(options, { userId: "manager" })).isError).toBe(true);
+  expect((await add({ copy_from: "lead" }, { writable: ["proj"] })).isError).toBe(true);
+  expect(await target()).toBeFalsy();
+  const readOnly = await add({ copy_from: "小林", copy_spaces_as: "reader" });
+  expect(readOnly.text).toContain("全局角色 成员");
+  expect(readOnly.text).toContain("proj reader");
+  const copied = await add({ copy_from: "lin" });
+  expect(copied.text).toContain("项目组");
+  expect(copied.text).toContain("docs reader");
+  expect(copied.text).toContain("proj project-write");
+  expect(copied.text).toContain("所有共享空间");
+  const id = (await target())!.id;
+  expect((await getUser(app, id)).role).toBe("project-team");
+  const memberships = () => all(app.db, "select space_id,role from space_members where user_id=? order by space_id", id);
+  const before = await memberships();
+  expect(before).not.toContainEqual(expect.objectContaining({ space_id: "personal-lead" }));
+  expect((await add({ copy_from: "小林", copy_spaces_as: "reader" })).text).toContain("无法按只读分配");
+  expect(await memberships()).toEqual(before);
+  const limited = await add({ role: "成员", copy_from: "小林", copy_spaces_as: "reader" });
+  expect(limited.text).toContain("proj reader");
+  expect((await getUser(app, id)).role).toBe("member");
+  expect(await one(app.db, "select actor from audit_events where action='user.role' and target=?", id)).toEqual({ actor: "owner" });
+  const changed = await add({ people: ["user:" + id], role: "项目组", spaces: [{ space: "项目 A", role: "项目编辑" }] });
+  expect(changed.text).toContain("proj project-write");
+  expect((await getUser(app, id)).role).toBe("project-team");
+  expect(await memberships()).toEqual(before);
+  app.db.close();
+});
