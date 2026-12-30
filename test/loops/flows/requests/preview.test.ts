@@ -97,3 +97,52 @@ it("新消息、预览更正、设置修订和分级条件变化后不能沿用�
   expect(await pending(app, "request-accept")).toEqual([]);
   expect(await items(app)).toEqual([]);
 });
+
+it("同一话题按实际回执复核，包括没有试算的轮次。只给能看原运行的人，不因没有确认就判为误受理", async () => {
+  const { trialReport, decideTrial } = await import("../../../../src/context/items/tracking/effects/requests.ts");
+  const a = await requestTurn(app, "wang"), conversation = (await conversationOfRun(app, a.runId))!;
+  const close = async (turn: Turn) => {
+    await run(app.db, "update runs set status='done',started_at=created_at,finished_at=? where id=?", new Date().toISOString(), turn.runId);
+  };
+  const view = (viewer = "owner") => trialReport(app, "team", viewer, { conversation });
+  await policy("observe", conversation);
+  await preview(a);
+  await close(a);
+  await policy("assist", conversation);
+  const b = await requestTurn(app, "wang"), c = await requestTurn(app, "wang");
+  const { addRunEvent } = await import("../../../../src/kernel/agent/runs/events.ts");
+  await addRunEvent(app, b.runId, "usage", { input: 2, output: 3 });
+  await addRunEvent(app, b.runId, "usage", { input: 50, output: 5 });
+  await close(b);
+  const id = /preview 填 (\w+)/.exec((await preview(c)).text)![1];
+  await send(c, id);
+  await close(c);
+  await close(await requestTurn(app, "wang", { speaker: "小王" }));
+  await close(await requestTurn(app, "wang", {}, "oc_forum"));
+  const report = await view();
+  expect(report.measures).toMatchObject({ turns: 3, accepted: 0, proposed: 1, labeled: 0, tokens: 55, metered: 1, falseOffers: 0, missed: 0 });
+  const first = report.rows.find(r => r.run === a.runId)!;
+  expect(first).toMatchObject({ mode: "observe", stage: "preview" });
+  expect(report.rows.find(r => r.run === b.runId)).toMatchObject({ stage: "unseen" });
+  const pendingRow = report.rows.find(r => r.run === c.runId)!;
+  expect(pendingRow).toMatchObject({ mode: "assist", stage: "pending" });
+  const review = (row: typeof first, score: Parameters<typeof decideTrial>[3]["score"]) =>
+    decideTrial(app, "team", "owner", { conversation, base: row.base, run: row.run, score });
+  await review(first, { expected: "delivery", issues: [] });
+  await review(report.rows.find(r => r.run === b.runId)!, { expected: "delivery", issues: [] });
+  await review(pendingRow, { expected: "skip", issues: ["person"] });
+  expect((await view()).measures).toMatchObject({ missed: 1, falseOffers: 1, falseAccepts: 0, wrongPerson: 1 });
+  await submit(app, await card(app));
+  const done = (await view()).rows.find(r => r.run === c.runId)!;
+  expect(done).toMatchObject({ stage: "accepted", score: null, outdated: true });
+  await expect(review(pendingRow, { expected: "skip", issues: [] })).rejects.toMatchObject({ status: 409 });
+  await review(done, { expected: "delivery", issues: ["handoff", "duplicate"] });
+  expect((await view()).measures).toMatchObject({ accepted: 1, labeled: 3, missed: 1, falseAccepts: 0, handoff: 1, duplicate: 1, wrongPerson: 0 });
+  await expect(review(done, null)).rejects.toMatchObject({ status: 409 });
+  await review((await view()).rows.find(r => r.run === c.runId)!, null);
+  expect((await view()).measures.labeled).toBe(2);
+  await expect(view("wang")).rejects.toMatchObject({ status: 403 });
+  await policy("off", conversation);
+  await expect(view()).rejects.toMatchObject({ status: 404 });
+  await expect(review(done, null)).rejects.toMatchObject({ status: 404 });
+});

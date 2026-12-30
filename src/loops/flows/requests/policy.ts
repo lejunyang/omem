@@ -3,24 +3,12 @@ import { all, one, setKv } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError, json, sameJson } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { conversationOfRun } from "../../../kernel/asks/asks.ts";
+import { origin } from "../../../context/items/tracking/request-turn.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
-import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { Item } from "../../../context/items/store.ts";
 import { includesConversation, pmoState, requirePmo, type PmoPermit } from "../../../context/items/tracking/pmo.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
 import { requesterOf, type Facts } from "./draft.ts";
-
-/** Group turns stay in the named space. A private turn may explicitly target a team it can write. */
-export async function origin(app: App, runId?: string | null) {
-  if (!runId || !moduleEnabled("tracking") || !moduleEnabled("flows")) return null;
-  const run = await one<{ space_id: string | null }>(app.db, "select space_id from runs where id=? and kind='ask'", runId);
-  if (!run) return null;
-  const conversationId = await conversationOfRun(app, runId);
-  const thread = conversationId ? await findThread(app, conversationId) : null;
-  if (!thread || !conversationId || thread.settings.group && thread.spaceId !== run.space_id) return null;
-  return { conversationId, spaceId: run.space_id, group: !!thread.settings.group };
-}
 
 export async function canOfferRequest(app: App, userId: string, runId?: string | null, preview = false) {
   const turn = await origin(app, runId);

@@ -2954,7 +2954,7 @@ async function seedScenarioB() {
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
 let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
-if (serveOnly || !only || only.some(s => ["team-tracking-local", "flow-acceptance"].includes(s))) {
+if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-trial", "flow-acceptance"].includes(s))) {
   const spaceId = "shipping";
   await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
   for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
@@ -2965,6 +2965,32 @@ if (serveOnly || !only || only.some(s => ["team-tracking-local", "flow-acceptanc
     ] }, { actor: "owner", userId: item.userId });
   }
   acceptance = await seedAcceptance(app, spaceId);
+  if (serveOnly || !only || only.includes("team-tracking-trial")) {
+    const { saveTracking } = await import("../src/context/items/tracking/settings.ts");
+    const { previewRequest } = await import("../src/loops/flows/requests/preview.ts");
+    const { trialReport, decideTrial } = await import("../src/context/items/tracking/effects/requests.ts");
+    const thread = await createThread(app, { userId: "owner", spaceId, title: "履约小组 · 交付讨论", channel: "web" });
+    const questions = [
+      "新签收单上要能看预计送达日，这期排进去，按订单页的日期验。",
+      "这次只帮我做昨天的对账报表。",
+      "把物流查询加到订单详情，验收时核对承运商和单号。",
+      "发货提醒现在到哪一步了？",
+    ];
+    for (const [i, text] of questions.entries()) {
+      if (i === 0 || i === 2) await saveTracking(app, spaceId, "owner", { pmo: { mode: i === 0 ? "observe" : "assist", conversations: [thread.id] } });
+      const mid = await addMessage(app, thread.id, "user", text);
+      const r = await createRun(app, { kind: "ask", spaceId, userId: "owner", title: text,
+        input: { conversationId: thread.id, messageIds: [mid], userId: "owner" }, notBefore: "2999-01-01T00:00:00Z" });
+      if (i !== 1) await previewRequest({ app, userId: "owner", actor: "agent", spaces: [spaceId], tools: null, runId: r.id, spaceId },
+        { purpose: i === 3 ? "progress" : "delivery", quote: text, title: text.slice(0, 12), detail: text, done: text.split("，").at(-1) });
+      await addRunEvent(app, r.id, "usage", { input: 2000 - i * 111, output: 100 + i * 4 });
+      await run(app.db, "update runs set status='done', created_at=?, started_at=?, finished_at=? where id=?", ago(4 - i), ago(4 - i), new Date(Date.parse(ago(4 - i)) + 8000).toISOString(), r.id);
+    }
+    for (const row of (await trialReport(app, spaceId, "owner", { conversation: thread.id })).rows.slice(1)) {
+      await decideTrial(app, spaceId, "owner", { conversation: thread.id, run: row.run, base: row.base,
+        score: { expected: row.purpose === "delivery" ? "delivery" : "skip", issues: [] } });
+    }
+  }
 }
 const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
@@ -4081,6 +4107,13 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
+  { name: "team-tracking-trial", path: "/tracking/shipping?tab=settings", space: "shipping", prepare: async p => {
+    await p.getByRole("button", { name: "复核试点" }).click();
+    const sheet = p.getByRole("dialog", { name: "交付试点复核" });
+    await sheet.getByText("发货提醒现在到哪一步了？").waitFor();
+    await sheet.getByRole("button", { name: "复核", exact: true }).first().click();
+    await p.mouse.move(4, 4);
+  } },
   { name: "team-tracking-local", path: "/tracking/shipping", space: "shipping", prepare: async (p) => {
     await p.getByText("核对字段", { exact: true }).first().waitFor();
     await p.mouse.move(4, 4);

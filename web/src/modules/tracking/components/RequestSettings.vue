@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { get } from "../../../api";
+import RequestTrial from "./RequestTrial.vue";
 import { confirmDialog } from "../../../lib/dialog";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -13,6 +14,9 @@ const modes = [{ value: "off", label: "关闭" }, { value: "observe", label: "�
 const mode = ref<Pmo["mode"]>("off"), tickets = ref(false), selected = ref<string[]>([]);
 const conversations = ref<{ id: string; title: string }[]>([]), error = ref(""), loading = ref(false);
 const saved = computed(() => props.settings.pmo);
+const reviewing = ref(false);
+const readable = computed(() => saved.value && saved.value.mode !== "off" && props.settings.pmoState?.ready
+  ? conversations.value.filter(c => !saved.value?.conversations?.length || saved.value.conversations.includes(c.id)) : []);
 watch(saved, p => {
   mode.value = p?.mode ?? "off";
   tickets.value = !!p?.tickets;
@@ -48,7 +52,7 @@ async function apply() {
     <div class="set-row">
       <div class="set-row-text"><div class="set-row-label">助手怎样处理新需求</div>
         <div class="set-row-hint" v-if="mode === 'off'">不提供受理工具。普通任务仍然可以直接办。</div>
-        <div class="set-row-hint" v-else-if="mode === 'observe'">只看现有工作和分级依据，不发受理卡，不建单。</div>
+        <div class="set-row-hint" v-else-if="mode === 'observe'">只试算交付范围、级别和需要谁确认，不发受理卡，不建单。</div>
         <div class="set-row-hint" v-else>明确交办时才给出受理卡。确认后建本地事项并按所选级别启动流程。</div>
       </div>
       <div class="set-row-ctl"><UiSegmented v-model="mode" size="sm" aria-label="需求受理方式" :options="[...modes]" /></div>
@@ -81,11 +85,16 @@ async function apply() {
         <template v-else-if="saved?.mode === 'assist'">缺少受理所需的模块，当前暂停。</template>
         <template v-else>当前{{ saved?.mode === "observe" ? "只观察" : "已关闭" }}。</template>
       </div>
-      <button type="button" class="btn sm" :disabled="disabled" @click="apply">保存受理设置</button>
+      <div class="review-actions">
+        <button v-if="readable.length" type="button" class="btn sm ghost" @click="reviewing = true">复核试点</button>
+        <button type="button" class="btn sm" :disabled="disabled" @click="apply">保存受理设置</button>
+      </div>
     </div>
   </SetCard>
+  <RequestTrial v-if="reviewing && readable.length" :key="saved?.revision" :space="space" :conversations="readable" @close="reviewing = false" />
 </template>
 
 <style scoped>
+.review-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .chosen { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 </style>

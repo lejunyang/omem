@@ -1,13 +1,12 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { one } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
-import { HttpError, json, newId, sha256, stableJson } from "../../../core/util.ts";
+import { HttpError, newId, sha256, stableJson } from "../../../core/util.ts";
 import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
-import { getRun } from "../../../kernel/agent/runs/read.ts";
+import { requestMessage } from "../../../context/items/tracking/request-turn.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { readersFor, runUser } from "../../../kernel/identity/run-subjects.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
@@ -17,7 +16,7 @@ import { tiersOf } from "../../../context/items/tracking/tiers.ts";
 import { usablePerson } from "../people.ts";
 import type { RequestInput } from "./accept.ts";
 import { composeDetail, DAY } from "./draft.ts";
-import { origin, requestPermit } from "./policy.ts";
+import { requestPermit } from "./policy.ts";
 
 export const previewInput = z.strictObject({
   purpose: z.enum(["delivery", "progress", "once", "discussion", "unclear"]).describe("本轮是明确交付、查进度、只做一次、讨论或指代不清"),
@@ -47,25 +46,6 @@ function active(app: App) {
 
 function expire(map: Map<string, Draft>, runId: string, id: string) {
   setTimeout(() => { if (map.get(runId)?.id === id) map.delete(runId); }, TTL).unref();
-}
-
-/** One specific message in the current turn, including steering. A different message invalidates the preview. */
-export async function requestMessage(app: App, runId: string, user: string) {
-  const turn = await origin(app, runId);
-  if (!turn || await runUser(app, runId) !== user) return;
-  const r = await getRun(app, runId);
-  if (!["queued", "running"].includes(r.status) || r.input.coordinate || r.input.handoff || r.input.userId && r.input.userId !== user) return;
-  const ids = [r.input.messageIds, r.output.steered].flatMap(a => Array.isArray(a) ? a : []);
-  const id = ids.at(-1);
-  if (typeof id !== "string") return;
-  const m = await one<{ text: string; meta: string; user_id: string }>(app.db,
-    "select m.text,m.meta,c.user_id from messages m join conversations c on c.id=m.conversation_id where m.id=? and m.role='user' and m.conversation_id=?",
-    id, turn.conversationId);
-  if (!m?.text) return;
-  const meta = json<Record<string, unknown> | null>(m.meta, null);
-  if (!meta || (meta.userId ?? m.user_id) !== user || m.user_id !== user && !turn.group ||
-    ["speaker", "asker", "wake", "command", "agentReport", "codeResult", "itemStepApproval", "fromAsk", "submission"].some(k => meta[k] != null)) return;
-  return { ...turn, ref: `msg:${id}`, text: m.text, stamp: sha256(JSON.stringify([user, turn, id, m.text, meta])) };
 }
 
 export async function readyToOffer(app: App, user: string, runId?: string | null) {
@@ -117,7 +97,7 @@ async function inspect(ctx: ToolContext, a: Input, runId: string, latest: () => 
     if (!latest() || !live.ready || live.revision !== pmo.revision || (await requestMessage(app, runId, userId))?.stamp !== source.stamp ||
         !await can(app, userId, "items.edit", spaceId)) throw new HttpError(409, "消息或受理范围已变化，请重新核实");
     await addRunEvent(app, runId, "request-preview", {
-      spaceId, mode: grant.mode, revision: pmo.revision, purpose: a.purpose, outcome,
+      spaceId, mode: grant.mode, revision: pmo.revision, purpose: a.purpose, outcome, stamp: source.stamp,
     });
     if (draft) {
       if (!latest()) throw new HttpError(409, "本轮已有更新的预览");
