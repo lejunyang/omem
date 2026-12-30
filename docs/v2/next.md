@@ -194,6 +194,7 @@ Chrome 扩展从“往 omem 送材料”变成助手在本人浏览器里的眼�
 
 | 方向 | 文档 | 状态 |
 | --- | --- | --- |
+| 让 Wiki、口径和工作成果能按业务问题找到，依据变了能复核 | [知识写入和检索方案](context/knowledge-retrieval.md) | 讨论稿。先用现有对象和检索记录回放，分开验证对象查找、问法和关联证据 |
 | 用户用自然语言定义专题，场景按任务选择工具和说明 | [用户自定义 Context](context/custom-context.md) | 讨论稿。含团队 PMO 的拆分、启用、页面和迁移方案，以及个人保修推演，尚未实施 |
 | 插件上报运行数据和错误，敏感数据要声明并由本人打开 | [plugin-telemetry.md](kernel/plugin-telemetry.md) | 设计已定，宿主部分在做，网页未做 |
 | 整理标签页（扩展） | [browser-extension.md](adapters/browser-extension.md) 第十节 | omem、扩展后台和界面都已做（2026-12-05）；还没在日常 Chrome 里走过 |
