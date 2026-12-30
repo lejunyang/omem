@@ -92,7 +92,9 @@ describe("状态类种类声明", () => {
     expect(contextKindsForTool("split_requirements", "write")).toEqual(["items", "lines", "requirements"]);
     expect(contextKindsForTool("line_people", "write")).toEqual(["lines"]);
     expect(contextKindsForTool("upsert_item", "read")).toEqual([]);
-    expect(contextKindsForTool("read_item", "read")).toEqual(["items", "lines", "flows"]);
+    // 个人复查要核实本人的原提问和答复，提议和决定仍走待决。
+    expect(contextKindsForTool("read_item", "read")).toEqual(["items", "lines", "flows", "asks"]);
+    expect(contextKindsForTool("propose_item_commitment", "write")).toEqual(["items", "lines", "asks"]);
   });
 
   it("核心待决不可关闭，草稿仍存 asks，不新增知识晋升", () => {

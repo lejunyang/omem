@@ -51,7 +51,7 @@ const rules = {
 };
 const kinds = ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "eval-author"];
 const own = ["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect", "improve.retrieval", "eval-author"];
-const core = ["improve.coach", "outcome-review", "ai-policy-draft", "improve.behavior-changes"];
+const core = ["improve.meeting-outcomes", "improve.coach", "outcome-review", "ai-policy-draft", "improve.behavior-changes"];
 const commands = {
   replays: "只读：夜间复盘的状态（定时是否打开、replay-judge 的模型、上次结果或没跑的原因、近 28 天胜平负和评判一致数）和最近的复盘（问题、轴、结论、检查、建议）",
   "replay-run": "立即排一次夜间复盘：不带参数按选题规则挑 replay.max 题；run_id 复盘那一次运行（问答或档案运行），axis 指定轴（R1 R2 R3 S1 S2 M1 M2 M3 W1 W2 A1 A2 K1）。没给 replay-judge 选模型时不运行并返回原因",

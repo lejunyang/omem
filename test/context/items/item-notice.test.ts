@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -229,22 +229,27 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
 });
 
 describe("宿主自己发的事项通知", () => {
-  it("截止时间改晚只记下；提前到一天以内才推，要你做", async () => {
+  it("截止时间改晚只记下；提前到一天以内才推，要你做", async ({ onTestFinished }) => {
     const { app, item, ref } = await fixture();
     const { decidedDeadline } = await import("../../../src/context/items/changes/change-deadline.ts");
-    const change = async (id: string, due: string, summary: string) => {
-      const at = new Date().toISOString();
-      await run(app.db, `insert into item_changes(id,item_id,at,type,summary,refs,run_id,status,updated_at,due,origin) values(?,?,?,'deadline',?,?,'r_follow','noted',?,?,'follow')`, id, item.id, at, summary, JSON.stringify([await ref("om_a")]), at, due);
-      return (await one<{ id: string; item_id: string; due: string | null; summary: string; refs: string; ask_id: string | null }>(app.db, "select id,item_id,due,summary,refs,ask_id from item_changes where id=?", id))!;
+    const { recordChange } = await import("../../../src/context/items/changes/changes.ts");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const change = async (message: string, due: string, summary: string) => {
+      vi.setSystemTime(Date.now() + 1000);
+      const c = await recordChange(app, { itemId: item.id, type: "deadline", summary, due, origin: "follow",
+        refs: [await ref(message)], decisionTime: { at: new Date().toISOString() } });
+      expect(c?.created).toBe(true);
+      return (await one<{ id: string; item_id: string; due: string | null; summary: string; refs: string; ask_id: string | null }>(app.db, "select id,item_id,due,summary,refs,ask_id from item_changes where id=?", c!.id))!;
     };
     const far = new Date(Date.now() + 10 * 86400_000).toISOString().slice(0, 10);
     await upsertItem(app, item.id, { dueAt: new Date(Date.now() + 5 * 86400_000).toISOString().slice(0, 10) });
-    expect(await decidedDeadline(app, await change("ic_1", far, "小王说推迟一周"))).toBe(true);
+    expect(await decidedDeadline(app, await change("om_a", far, "小王说推迟一周"))).toBe(true);
     let n = JSON.parse((await latest(app))!.context);
     expect(n.urgency).toBe("silent");
     expect((await one<{ body: string }>(app.db, "select body from notifications order by rowid desc limit 1"))!.body).not.toContain("原话");
     const soon = new Date(Date.now() + 6 * 3600_000).toISOString();
-    expect(await decidedDeadline(app, await change("ic_2", soon, "小王说提前到今天"))).toBe(true);
+    expect(await decidedDeadline(app, await change("om_b", soon, "小王说提前到今天"))).toBe(true);
     n = JSON.parse((await latest(app))!.context);
     expect(n).toMatchObject({ need: "act", urgency: "normal" });
     expect(n.ask).toContain("提前");

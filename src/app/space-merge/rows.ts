@@ -157,9 +157,15 @@ export async function mergeRows(app: App, pair: Pair, apply: boolean) {
   await table("distill_leads", stmt(db, "select count(*) n from distill_leads where space_id = ?"),
     stmt(db, "update distill_leads set space_id = ? where space_id = ?"));
   await table("distill_nominations", stmt(db, "select count(*) n from distill_nominations where space_id = ?"),
-    stmt(db, "update distill_nominations set space_id = ? where space_id = ?"));
+    stmt(db, "update distill_nominations set space_id = ?, ready_since = null where space_id = ?"));
   await table("erasure_items", stmt(db, "select count(*) n from erasure_items where space_id = ?"),
     stmt(db, "update erasure_items set space_id = ? where space_id = ?"));
+  // 来源空间和运行范围都会变化。保留旧范围摘要作审计，未完成的线索不自动带到新范围建题。
+  await table("eval_leads", stmt(db, "select count(*) n from eval_leads where space_id = ?"),
+    stmt(db, `update eval_leads set space_id = ?,
+      note = case when state in ('waiting','candidate','queued') then '来源空间已合并，需按当前范围重新核实' else note end,
+      updated_at = case when state in ('waiting','candidate','queued') then ? else updated_at end,
+      state = case when state in ('waiting','candidate','queued') then 'blocked' else state end where space_id = ?`), now());
   await table("eval_cases", stmt(db, "select count(*) n from eval_cases where space_id = ?"),
     stmt(db, "update eval_cases set space_id = ? where space_id = ?"));
   await table("git_commit_cursors", stmt(db, "select count(*) n from git_commit_cursors where space_id = ?"),
