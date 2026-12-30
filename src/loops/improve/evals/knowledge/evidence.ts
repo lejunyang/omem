@@ -1,0 +1,80 @@
+import type { App } from "../../../../core/app.ts";
+import { all, one } from "../../../../core/db.ts";
+import { seqMap } from "../../../../core/seq.ts";
+import { HttpError, sha256 } from "../../../../core/util.ts";
+import { sourceText } from "../../../../context/sources/store.ts";
+import { entryResolver } from "../../../../context/sources/shared/access.ts";
+import { can, canReadRun, requirePerm } from "../../../../kernel/identity/permissions.ts";
+import { runSpaceLimit, runSubjects } from "../../../../kernel/identity/run-subjects.ts";
+import { closedClassOf } from "../../../../kernel/modules/context-classes.ts";
+import { contextActive } from "../../../../kernel/modules/context-state.ts";
+import { privatelyHeld } from "../../../../kernel/identity/visibility/private.ts";
+import { sourceVisible, sourceVisibleViaEntry } from "../../../../kernel/identity/visibility.ts";
+import type { EvalCase } from "../cases.ts";
+import { references, type Criteria, type Reference } from "./score.ts";
+
+/** Never duplicate the answer, excerpts or a recording in the independent key. */
+export type Stamp = {
+  space: string; revision: string; anchor: string; work: boolean; ignored: boolean;
+  /** Identifies two entries for the same object without revealing an inaccessible original id. */
+  object: string;
+};
+export type Evidence = Stamp & { title: string };
+export class Unavailable extends HttpError {
+  constructor(publicReason: "revision" | "access" = "access") {
+    super(publicReason === "access" ? 404 : 409, publicReason === "access"
+      ? "原题或依据不可用，请核对阅读范围" : "依据已改变，请重新打开核实后再保存");
+  }
+}
+
+export async function questionScope(app: App, c: EvalCase, turn: string) {
+  await requirePerm(app, c.userId, "improve.cases.edit");
+  if (turn !== c.baseRunId && !c.turns.some(t => t.runId === turn) || !turn || !await canReadRun(app, c.userId, turn))
+    throw new Unavailable();
+  const { identityId, beneficiaryId } = await runSubjects(app, turn);
+  if (identityId !== c.userId || beneficiaryId !== c.userId) throw new Unavailable();
+  const limit = await runSpaceLimit(app, turn);
+  return (limit ?? (await all<{ id: string }>(app.db, "select id from spaces")).map(s => s.id)).sort();
+}
+
+/** Visible in both the original question's scope and today's. A check-only title is insufficient. */
+export async function inspectReference(app: App, userId: string, spaces: readonly string[], ref: Reference): Promise<Evidence> {
+  if (!contextActive(ref.kind === "source" ? "sources" : ref.kind === "page" ? "pages" : "memory")) throw new Unavailable();
+  const entry = ref.kind === "source" ? await entryResolver(app)(ref.id) : null;
+  const id = entry?.originalId ?? ref.id;
+  if (!entry && (await privatelyHeld(app, ref.kind, [id])).size) throw new Unavailable();
+  const row: { space: string; hash: string; title: string; at: string; kind?: string; uri?: string; slug?: string; attention?: string | null } | undefined = ref.kind === "source"
+    ? await one<{ space: string; hash: string; title: string; at: string; kind: string; uri: string; attention: string | null }>(app.db,
+      "select space_id as space,hash,title,updated_at as at,kind,uri,attention from sources where id=? and deleted_at is null", id)
+    : ref.kind === "page"
+      ? await one<{ space: string; hash: string; title: string; at: string; kind: string; slug: string }>(app.db,
+        "select space_id as space,hash,title,updated_at as at,kind,slug from pages where id=?", id)
+      : await one<{ space: string; hash: string; title: string; at: string }>(app.db,
+        "select space_id as space,content as hash,subject as title,updated_at as at from memories where id=? and status='active'", id);
+  const space = entry?.entrySpaceId ?? row?.space;
+  if (!space || !row || !spaces.includes(space) || !await can(app, userId, "space.read", space) ||
+      !await can(app, userId, ref.kind === "source" ? "sources.view" : ref.kind === "page" ? "wiki.view" : "memories.view", space))
+    throw new Unavailable();
+  if ("uri" in row && closedClassOf("sources", row) ||
+      "slug" in row && closedClassOf("pages", row)) throw new Unavailable();
+  if (ref.kind === "source" && (entry ? await sourceVisibleViaEntry(app, userId, id, space)
+    : await sourceVisible(app, userId, id)) !== true) throw new Unavailable();
+  const object = sha256(JSON.stringify([ref.kind, id]));
+  const revision = sha256(JSON.stringify([object, space, row.at, row.hash]));
+  let anchor = revision;
+  if (ref.from && ref.to) {
+    const lines = (await sourceText(app, id)).split("\n");
+    if (ref.to > lines.length) throw new Unavailable("revision");
+    anchor = sha256(lines.slice(ref.from - 1, ref.to).join("\n"));
+  }
+  return { title: row.title, space, revision, anchor, object, work: "kind" in row && row.kind === "work",
+    ignored: "attention" in row && row.attention === "ignore" };
+}
+
+export const inspectAll = (app: App, userId: string, spaces: string[], key: Criteria) =>
+  seqMap(references(key), ref => inspectReference(app, userId, spaces, ref));
+export const stamps = (seen: Evidence[]): Stamp[] => seen.map(({ title: _title, ...stamp }) => stamp);
+export function sameEvidence(before: Stamp[], after: Stamp[]) {
+  return before.length === after.length && before.every((r, i) => r.revision === after[i].revision &&
+    r.anchor === after[i].anchor && r.object === after[i].object && r.space === after[i].space);
+}

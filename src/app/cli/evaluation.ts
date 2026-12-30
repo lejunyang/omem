@@ -4,6 +4,7 @@ import { waitForRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { knowledgeCommands } from "./knowledge-eval.ts";
 import { worldCommands } from "./worlds.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { aiLine } from "../../kernel/agent/ai/model-names.ts";
@@ -256,5 +257,6 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
       const r = await (await import("../../loops/improve/evals/cases.ts")).collectNightly(await open());
       console.log(`收了 ${r.added.length} 题${r.added.length ? `：${r.added.join(" ")}` : ""}${r.retired ? `，淘汰 ${r.retired} 道最早的` : ""}${r.swept ? `，清掉 ${r.swept} 份过期的工具录像` : ""}`);
     });
+  knowledgeCommands(evals, open, evalApi);
   worldCommands(evals, runtime);
 }

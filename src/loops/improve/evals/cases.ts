@@ -7,7 +7,7 @@ import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { sourceText } from "../../../context/sources/store.ts";
@@ -569,8 +569,11 @@ async function judgeOriginal(app: App, c: EvalCase): Promise<EvalCase> {
 /** Removes a case: its frozen files go, the row stays (as deleted) so earlier results still name it. */
 export async function deleteCase(app: App, id: string, userId: string) {
   await requirePerm(app, userId, "improve.cases.edit");
-  const result = await run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ? and user_id = ? and status != 'deleted'", now(), id, userId);
-  if (!result.changes) throw new HttpError(404, "没有这道评测题");
+  await withinTx(app.db, async () => {
+    const result = await run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ? and user_id = ? and status != 'deleted'", now(), id, userId);
+    if (!result.changes) throw new HttpError(404, "没有这道评测题");
+    await (await import("./knowledge/expectations.ts")).forgetLabels(app, userId, id);
+  });
   rmSync(caseDir(app, id), { recursive: true, force: true });
 }
 

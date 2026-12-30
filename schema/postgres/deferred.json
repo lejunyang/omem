@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 332,
+  "sqliteVersion": 333,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1127,12 +1127,27 @@
       "references": []
     },
     {
+      "table": "eval_cohorts",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_expectations",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "eval_pairs",
       "column": "rowid",
       "references": []
     },
     {
       "table": "eval_results",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_retrieval_reports",
       "column": "rowid",
       "references": []
     },

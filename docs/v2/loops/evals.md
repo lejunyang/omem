@@ -211,11 +211,40 @@ API 在每个配置里传 `pairing: { mode: "off" }` 或 `pairing: { mode: "scou
 
 命令行也支持 `--no-rerank`、`--rerank-model <id>`、`--rerank-top <n>`、`--no-vector`、`--no-fts`、`--fts-weight <w>`，只影响这一次命令。换向量模型要重建向量，重建后再跑一次比较。
 
+### 用独立预期做知识回归
+
+[独立预期](../context/knowledge-evaluation.md)沿用原题编号。题目详情的“独立检索预期”与原答引用、参考答案分开保存。多轮题按所选轮次的身份、空间上限和业务时点检查。旧命令 `omem eval retrieval` 保留原评分。
+
+`omem eval knowledge draft <题号> <文件>` 接受以下格式。新建用 `base: null`，再次修改带上一版的修订编号。指定 `turn` 可选题中的另一轮。
+
+```json
+{
+  "base": null,
+  "query": "上周申请的退款到账了吗",
+  "family": "退款到账",
+  "key": {
+    "required": [
+      { "label": "申请时间", "anyOf": [{ "kind": "source", "id": "example", "from": 2, "to": 4 }] },
+      { "label": "支付终态", "anyOf": [{ "kind": "page", "id": "shop/payments" }, { "kind": "memory", "id": "rule" }] }
+    ],
+    "distractors": [{ "kind": "source", "id": "applications" }]
+  },
+  "critical": true,
+  "note": "确认到账要看支付终态"
+}
+```
+
+- `key.gap` 为真时不填必要项，填可见的干扰项。只报告它出现的位置。普通检索跳过默认忽略的工作记录。`mode: "work"` 按工作文件专查的正文、标题和路径核对整份文件。
+- `run --revision` 试跑后用 `review` 说明核实依据，得到新的已核实修订。`fix` 只接收已核实的修订，按用途隔离整件事、问题组和目标对象。标签、参考答案和后来的修订不改变已固定题组。
+- `run --cohort` 选当前索引或 `--world` 选择的现有冻结库。原时点模式 `--moment original` 遇到副本缺失或时间过晚时不评分。副本恢复到临时目录，查完清除。原题、候选和实际返回不会写入使用记录。
+- `history` 列历史，`show --baseline` 对照同一题组修订、时点和检索环境，逐题列首个有效名次和找齐情况。当前库对照只用于排查，固定副本才控制材料和索引输入。报告保存编号、名次、耗时和未测原因，查阅时按当前权限重新读取题面。删除原题一起删除独立预期。
+
 ## 八 接口、命令、表
 
-- **命令**：`omem eval list | add | case | edit | rm | run | show [--compare A,B] | retrieval | collect`。服务在运行时，写操作交给服务。
-- **接口**（都只给本人）：`GET/POST /api/evals/cases`、`GET /api/evals/cases/preview?runId=...`（可传 `scope`、`from`、`to`）、`GET/PATCH/DELETE /api/evals/cases/:id`、`GET /api/evals/cases/:id/frozen`、`GET/POST /api/evals/runs`、`GET /api/evals/runs/:id`、`GET /api/evals/runs/:id/compare?a=&b=`、`POST /api/evals/retrieval`、`GET /api/evals/status`、`GET /api/evals/options`。
-- **表**：`eval_cases`、`eval_runs`、`eval_results`（题 × 配置唯一）、`eval_pairs`（题 × 配置对唯一）。
+- **命令**：`omem eval list | add | case | edit | rm | run | show [--compare A,B] | retrieval | knowledge | collect`。服务在运行时，写操作交给服务。
+- **原接口**（个人题按 `improve.cases.edit` 鉴权，实例重答和冻结库结果只给本人）：`GET/POST /api/evals/cases`、`GET /api/evals/cases/preview?runId=...`（可传 `scope`、`from`、`to`）、`GET/PATCH/DELETE /api/evals/cases/:id`、`GET /api/evals/cases/:id/frozen`、`GET/POST /api/evals/runs`、`GET /api/evals/runs/:id`、`GET /api/evals/runs/:id/compare?a=&b=`、`POST /api/evals/retrieval`、`GET /api/evals/status`、`GET /api/evals/options`。
+- **独立知识评测**。在 `/api/evals` 下用 `cases/:id/expectations` 读写预期，`expectations/:id/review` 核实，`cohorts` 固定题组，`knowledge` 试跑或评测，`cohorts/:id/reports` 和 `knowledge/:id` 看历史与对照。都按题库授权和本人题目复核，使用冻结库另限实例本人。
+- **表**：`eval_expectations`、`eval_cohorts`、`eval_retrieval_reports` 只保存在本机。原有 `eval_cases`、`eval_runs`、`eval_results`（题 × 配置唯一）、`eval_pairs`（题 × 配置对唯一）。
 - **运行类型**：`eval`（一次评测，父运行）、`eval-arm`（一次重答）、`eval-judge`（一次评判）。
 - **页面**：`web/src/modules/improve/components/EvalSets.vue`（题、评测、对照、检索评测）和运行页的 `EvalCollectButton`。
 

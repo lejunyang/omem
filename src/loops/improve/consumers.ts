@@ -104,7 +104,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
   {
     // 搜索共用的入口也能记候选。独立评测显式关闭记录，不落使用历史。
     id: "improve.retrieval",
-    roles: [], runs: [], files: ["evals/retrieval.ts", "worlds/retrieval/run.ts"],
+    roles: [], runs: [], files: ["evals/retrieval.ts", "worlds/retrieval/run.ts", "evals/knowledge/probe.ts", "evals/knowledge/reports.ts", "evals/knowledge/experiment.ts", "worlds/jobs/knowledge.ts"],
     reads: [{ kind: "search", required: true }, { kind: "sources", required: false }, { kind: "pages", required: false },
       { kind: "memory", required: false }, { kind: "work", required: false }, { kind: "definitions", required: false }],
     writes: [{ kind: "search", required: false }],
@@ -133,7 +133,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [{ kind: "cases", required: false }],
-    files: ["evals/cases.ts"],
+    files: ["evals/cases.ts", "evals/knowledge/evidence.ts", "evals/knowledge/expectations.ts", "evals/knowledge/cohorts.ts"],
   },
   // prompt/ai-policy-proposal.ts：propose_ai_policy 起确认卡；AI 配置本身不另起知识种类。
   {

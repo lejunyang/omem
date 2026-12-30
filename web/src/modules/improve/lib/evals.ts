@@ -20,7 +20,7 @@ export type EvalCase = {
   signal: string | null;
   complete: boolean;
   missing: string[];
-  materials: { tape: "recorded" | "events" | "none"; calls: { live: number; outside: number; commands: number; writes: number; lost: number }; sources: number; memories: number; pages: number; gold: { sources: { id: string }[]; memories: string[]; pages: string[] } };
+  materials: { tape: "recorded" | "events" | "none"; calls: { live: number; outside: number; commands: number; writes: number; lost: number }; sources: number; memories: number; pages: number; gold: { sources: { id: string; ranges?: [number, number][] }[]; memories: string[]; pages: string[] } };
   driftStreak: number;
   pinned: boolean;
   createdAt: string;

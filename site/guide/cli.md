@@ -182,6 +182,15 @@ omem eval case <题id>                                   # 查看参考答案、
 omem eval edit <题id> | rm <题id>                        # 改参考答案和评分要点，或删掉一道题
 omem eval collect                                       # 现在就按每晚的规则收一次题
 omem eval retrieval [--experience] [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
+omem eval knowledge labels [--case <题号>]                  # 查看独立预期和修订
+omem eval knowledge draft <题号> <文件>                     # 从 JSON 保存预期草稿
+omem eval knowledge run --revision <预期编号>               # 先试跑
+omem eval knowledge review <预期编号> --trial <报告编号> --note <核实理由>
+omem eval knowledge fix <题组名> <修订编号...> [--holdout]   # 同名换版加 --base <上版题组编号>
+omem eval knowledge sets                                  # 列出固定题组
+omem eval knowledge run --cohort <题组编号> [--world <冻结库编号>] [--arm text] [--moment original]
+omem eval knowledge history <题组编号>                     # 列出报告
+omem eval knowledge show <报告编号> [--baseline <参照报告编号>]
 omem eval world freeze --space <空间id> [--from <备份目录>] # 把空间和相关空间这一刻的整份知识冻结下来，只读来源；--node、--chat、--source 只切一块
 omem eval world list | show <id> | rm <id>              # 看有哪些、一份里有什么、删掉
 omem eval world restore <id> <新目录> [--without pages]  # 独立恢复，渠道和定时都关着。--without 可选 pages、conversations、memories

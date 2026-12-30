@@ -5,6 +5,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import { HEALTH, HOW, STANDING, origin, took, type CaseDetail } from "../lib/evals";
 import { aiLine } from "../../agent/lib/model-names";
 import { fmtTime, toast } from "../../../store";
+import ExpectationEditor from "./knowledge/ExpectationEditor.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -138,6 +139,8 @@ watch(() => props.id, () => (openAnswers.value = new Set()));
       <ul v-if="detail.case.missing.length" class="missing small">
         <li v-for="m in detail.case.missing" :key="m">收题时：{{ m }}</li>
       </ul>
+
+      <ExpectationEditor :key="detail.case.id" :detail="detail" @changed="emit('changed')" />
 
       <label class="field">
         <span>参考答案</span>
@@ -349,6 +352,7 @@ section {
   font-size: 12.5px;
   word-break: break-all;
 }
+.expect :deep(.linkish),
 .linkish {
   padding: 0;
   border: 0;
@@ -357,6 +361,7 @@ section {
   font: inherit;
   cursor: pointer;
 }
+.expect :deep(.linkish:hover),
 .linkish:hover {
   text-decoration: underline;
 }

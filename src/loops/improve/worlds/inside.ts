@@ -7,6 +7,7 @@ import { cancelRun, getRun, stopWorker, waitForRun, type Run, type RunKind } fro
 import { releaseBackgroundSessions } from "../../../kernel/agent/session/background-sessions.ts";
 import { TAPED_KINDS } from "../evals/tape.ts";
 import type { ChildJob, JobResult } from "./host.ts";
+import { knowledge } from "./jobs/knowledge.ts";
 import { ingest } from "./jobs/ingest.ts";
 import { memoryAnswer } from "./jobs/memory-answer.ts";
 import { memoryRecall } from "./jobs/memory-recall.ts";
@@ -40,6 +41,7 @@ export type World = {
 type Boot = (home: string, opts: { port: number; host: string; quiet: boolean; background: boolean }) => Promise<{ app: App }>;
 
 const jobs = {
+  knowledge,
   "wiki-plan": wikiPlan, "wiki-write": wikiWrite, "wiki-check": wikiCheck, ingest, "task-text": taskText,
   "wiki-zero": wikiZero, "wiki-draft": wikiDraft, "wiki-exam": wikiExam, "wiki-update": wikiUpdate, "wiki-points": wikiPoints, "wiki-changes": wikiChanges,
   "memory-recall": memoryRecall, "memory-write": memoryWrite, "memory-review": memoryReview, "memory-answer": memoryAnswer,

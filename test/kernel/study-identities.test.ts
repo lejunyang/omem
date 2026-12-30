@@ -137,6 +137,22 @@ it("个人题库只收自己的会话与当前可读材料，撤权后不能读�
   expect((await resolveSet(app, "default", userId)).map(x => x.id)).toEqual([c.id]);
   expect(c.materials.access).toEqual([{ kind: "source", space: spaceId, id: own.id }]);
   expect(loadFrozen(app, c.id).tape).toEqual([]);
+  const { saveDraft, readLabel } = await import("../../src/loops/improve/evals/knowledge/expectations.ts");
+  const { runKnowledge, readReport } = await import("../../src/loops/improve/evals/knowledge/reports.ts");
+  const criteria = (id: string) => ({
+    base: null, family: "报销", query: "自己的资料", note: "补充报销依据",
+    key: { required: [{ label: "报销步骤", anyOf: [{ kind: "source" as const, id }] }] },
+  });
+  await expect(saveDraft(app, userId, c.id, criteria(secret.id))).rejects.toMatchObject({ status: 404 });
+  const extra = await doc(spaceId, "补充的核对材料");
+  const label = await saveDraft(app, userId, c.id, criteria(extra.id));
+  const trial = await runKnowledge(app, userId, { revision: label.id, arm: "text" });
+  expect(trial.totals.tested).toBe(1);
+  await expect(readLabel(app, "owner", label.id)).rejects.toMatchObject({ status: 404 });
+  await expect(readReport(app, "owner", trial.id)).rejects.toMatchObject({ status: 404 });
+  await run(app.db, "update sources set deleted_at=? where id=?", new Date().toISOString(), extra.id);
+  expect((await readReport(app, userId, trial.id)).rows[0]).toMatchObject({ reason: "access", result: null });
+  expect((await getCase(app, c.id, userId)).id).toBe(c.id);
   await expect(getCase(app, c.id, "owner")).rejects.toMatchObject({ status: 404 });
   await run(app.db, "update sources set deleted_at=? where id=?", new Date().toISOString(), own.id);
   expect(await listCases(app, { userId })).toEqual([]);

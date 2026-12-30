@@ -2631,6 +2631,21 @@ let demoEval = "";
     recordCommand(app, id, { command: "shopctl", args: ["refund", "show", "--order", "1024"], code: 0, stdout: "order 1024\nline 1 refunded 40.00\nline 2 refunded 49.90\nline 3 not shipped\n", stderr: "" });
   }), { userId: "owner", by: "owner", reference: "两行已退，第三行未发货，走取消流程。", rubric: ["说出两行已退", "说出第三行未发货、走取消"], tags: ["退款口径", "要查线上"] });
   const c4 = await collectCase(app, await asked("满减券在部分退款时怎么分摊？", `按各行实付金额比例分摊（[需求](src:${prd}#L8-L8)）。`, (id) => read(id, prd, "满减 分摊")), { userId: "owner", by: "assistant", signal: "negative", tags: ["负面表情"] });
+  if (serveOnly || !only || only.includes("evals-knowledge")) {
+    const { saveDraft, reviewDraft } = await import("../src/loops/improve/evals/knowledge/expectations.ts");
+    const { runKnowledge } = await import("../src/loops/improve/evals/knowledge/reports.ts");
+    const { saveCohort } = await import("../src/loops/improve/evals/knowledge/cohorts.ts");
+    const revisions = [];
+    for (const [c, label, from, to] of [[c1, "已发货的行和分摊办法", 7, 9], [c2, "金额精度", 10, 10], [c4, "订单级优惠", 8, 8]] as const) {
+      const draft = await saveDraft(app, "owner", c.id, { turn: c.baseRunId!, base: null, query: c.question, family: "部分退款", critical: c === c2,
+        key: { required: [{ label, anyOf: [{ kind: "source", id: prd, from, to }] }] }, note: "按退款需求的规则逐项核实" });
+      const trial = await runKnowledge(app, "owner", { revision: draft.id, arm: "text" });
+      revisions.push((await reviewDraft(app, "owner", draft.id, { trial: trial.id, note: "已按产品确认的退款规则核对" })).id);
+    }
+    const group = await saveCohort(app, "owner", { base: null, name: "退款金额和分摊规则", purpose: "debug", revisions });
+    await runKnowledge(app, "owner", { cohort: group.id, arm: "text" });
+    await runKnowledge(app, "owner", { cohort: group.id });
+  }
   // An older answer: its outside lookup is only in the run's events, cut short, so it cannot be answered again.
   const c5 = await collectCase(app, await asked("测试群上周对回放结果是怎么说的？", "测试群里说回放脚本在测试环境跑通了，差额订单还有两笔没对上。", async (id) => {
     await addRunEvent(app, id, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "in_progress", input: { command: ["im", "+chat-messages-list", "--chat-id", "oc_demo_refund_qa"] } });
@@ -3398,6 +3413,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       await route.fulfill({ json: { ...real, judge: { profile: "claude", model: "judge-demo" }, notice: null } });
     });
   }, prepare: async (p) => { await p.locator(".rv .line").first().waitFor(); } },
+  { name: "evals-knowledge", path: "/evolution?tab=evals", prepare: async p => {
+    await p.getByRole("radio", { name: "知识回归" }).click();
+    await p.locator(".knowledge-result .question").first().waitFor();
+  } },
   { name: "evals-retrieval", path: "/evolution?tab=evals", prepare: async p => {
     await p.getByRole("button", { name: "检索评测", exact: true }).click();
     await p.locator(".retrieval").waitFor();
