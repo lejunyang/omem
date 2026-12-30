@@ -157,6 +157,12 @@
 
 复杂任务可以拆开，各部分分别选择；不能把自己的判断标为本人指定。没有专门档案的一次性任务可用 `run_agent(name="assistant", ...)`，无需创建档案；它沿用主助手角色并受本次调用者的工具、空间和发送权限限制，不能再交办。普通交办、独立工作会话续轮和请教都支持 `execution`；编码交办与续轮另有 `review_execution`，可为独立评审选择另一种 AI。同一任务的后续工作仍需遵守本人的指定，每轮交办都带上相应选择。临时选型只改变 AI，不扩大工具、空间或消息发送权限。
 
+## 独立查证评测依据
+<!-- groups: eval-evidence -->
+<!-- tools: find_eval_evidence submit_eval_evidence -->
+
+独立建题只用这两个工具。用 `find_eval_evidence(query)` 查，再用 `read` 按种类和编号打开原件，材料给具体行段。用 `submit_eval_evidence(step="seal", key, note)` 交独立依据，对照反馈后再用 `step="draft"` 只交说明。不能换掉已封存的依据或确认自己的草稿。
+
 ## 收进评测集（`evals`）
 <!-- groups: evals -->
 <!-- tools: collect_eval_case -->

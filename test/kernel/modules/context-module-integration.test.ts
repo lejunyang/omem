@@ -183,17 +183,17 @@ it("全开时六个模块的登记与各自单独测试记下的一致，关掉�
     expect(insightsModule.adopts).toEqual({ schedules: ["learning-digest"] });
     expect(studiesModule.adopts).toEqual({ runKinds: ["peer-trial"] });
     expect(designsModule.adopts).toEqual({ roles: ["tech-designer"], runKinds: ["design"] });
-    expect(improveModule.adopts).toEqual({ roles: ["replay-judge", "eval-judge"], runKinds: ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"], schedules: ["replay", "eval-collect"] });
+    expect(improveModule.adopts).toEqual({ roles: ["replay-judge", "eval-judge", "eval-author"], runKinds: ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "eval-author"], schedules: ["replay", "eval-collect"] });
     expect(profilesModule.adopts).toEqual({ runKinds: ["profile-review", "role-merge"] });
     expect(on.groups.map(([id]) => id).filter(id => ["learning", "evals", "study", "design"].includes(id))).toEqual(["learning", "evals", "study", "design"]);
     expect(TOOL_GROUPS.find(g => g.id === "code-handin")?.tools).toContain("submit_design");
     expect(ROLE_TOOLS).toContain("submit_design");
     expect(roleGroupOf("tutor")).toMatchObject({ id: "wiki" });
     expect(roleGroupOf("tutor")!.roles.at(-1)).toBe("tutor");
-    expect(roleGroupOf("replay-judge")!.roles.slice(-2)).toEqual(["replay-judge", "eval-judge"]);
+    expect(roleGroupOf("replay-judge")!.roles.slice(-3)).toEqual(["replay-judge", "eval-author", "eval-judge"]);
     expect(roleGroupOf("tech-designer")?.id).toBe("code");
-    for (const role of ["tutor", "replay-judge", "eval-judge"]) expect(upkeepRoles.has(role)).toBe(true);
-    for (const kind of ["tutor", "learn-feed", "peer-trial", "design", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "profile-review", "role-merge"]) expect(__testHandlers.has(kind)).toBe(true);
+    for (const role of ["tutor", "replay-judge", "eval-judge", "eval-author"]) expect(upkeepRoles.has(role)).toBe(true);
+    for (const kind of ["tutor", "learn-feed", "peer-trial", "design", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "eval-author", "profile-review", "role-merge"]) expect(__testHandlers.has(kind)).toBe(true);
     expect(on.schedules.filter(k => ["learn", "learning-digest", "replay", "eval-collect"].includes(k))).toEqual(["learn", "learning-digest", "replay", "eval-collect"]);
     expect(defaultSchedule("learn")).toMatchObject({ cron: "12-59/15 * * * *", enabled: true });
     expect(defaultSchedule("learning-digest")).toMatchObject({ cron: "20 9 * * *", enabled: true });
@@ -212,7 +212,7 @@ it("全开时六个模块的登记与各自单独测试记下的一致，关掉�
     expect(on.consumers.filter(c => /^(learn|insights|studies|designs|improve|profiles):/.test(c)).sort()).toEqual([
       ...learnModule.consumers!.map(c => `learn:${c.id}`), "insights:insights.statistics", "insights:insights.learning-digest",
       "studies:study-trial", "studies:studies.ledger", "studies:studies.auto-follow", "designs:design", "designs:designs.store",
-      ...["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect", "improve.retrieval"].map(id => `improve:${id}`),
+      ...["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect", "improve.retrieval", "eval-author"].map(id => `improve:${id}`),
       ...["improve.coach", "outcome-review", "ai-policy-draft", "improve.behavior-changes"].map(id => `improve:${id}`),
       ...profilesModule.consumers!.map(c => `profiles:${c.id}`),
     ].sort());
@@ -327,7 +327,7 @@ it("六个一起关走真实重启：入口都撤下，排队的运行取消并�
     await queue("learn", "tutor", { goalId: goal.id }), await queue("learn", "learn-feed", { goalId: goal.id }, later()),
     await queue("studies", "peer-trial"), await queue("studies", "code", { itemId: study.item.id, studyFindingId: "sf-example" }),
     [(await createRun(app, { kind: "design", spaceId: "project-a", userId: "owner", title: "评估方案：示例方案", input: { designId: external.id, mode: "assess", readSpaces: ["project-a"] } })).id, "designs"] as const,
-    ...await seqMap(["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"], kind => queue("improve", kind)),
+    ...await seqMap(["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "eval-author"], kind => queue("improve", kind)),
   ];
   const watched = [trialRun, writeRun, ...cancelled.map(([id]) => id)];
   await run(app.db, `update runs set status='done',finished_at=? where status='queued' and id not in (${watched.map(() => "?").join(",")})`, now(), ...watched);
@@ -386,7 +386,7 @@ it("六个一起关走真实重启：入口都撤下，排队的运行取消并�
     for (const name of on.tools.filter(([, m]) => (SIX as string[]).includes(m)).map(([name]) => name)) {
       expect((await callTool(ctx, name, {})).isError, name).toBe(true);
     }
-    for (const [role, module] of [["tutor", "learn"], ["tech-designer", "designs"], ["replay-judge", "improve"], ["eval-judge", "improve"]]) {
+    for (const [role, module] of [["tutor", "learn"], ["tech-designer", "designs"], ["replay-judge", "improve"], ["eval-judge", "improve"], ["eval-author", "improve"]]) {
       expect(() => loadRole(role, app)).toThrow(`模块 ${module} 已关闭`);
     }
     for (const m of Object.values(manifests)) for (const key of Object.keys(m.routes?.rules ?? {})) {

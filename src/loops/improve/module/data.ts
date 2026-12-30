@@ -18,6 +18,7 @@ export const data: Partial<ModuleManifest> = {
     "replay-judge": interrupted("复盘"),
     eval: async ctx => (await import("../evals/run.ts")).runEval(ctx),
     "eval-arm": interrupted("评测"),
+    "eval-author": async ctx => (await import("../evals/knowledge/author.ts")).runAuthor(ctx),
     "eval-judge": interrupted("评测"),
   },
   schedules: [
@@ -31,10 +32,11 @@ export const data: Partial<ModuleManifest> = {
       },
     },
     {
-      id: "eval-collect", kind: "eval-collect", cron: "50 4 * * *", enabled: true, label: "评测集收题：每晚把最近被本人纠正过、得到负面表情的问答收进评测集，标“助手挑的”，冻结当时引用的证据和外部查询的返回（每晚最多 3 题，不调模型）；顺手清掉过期的工具录像",
-      // No model: the questions the owner corrected or reacted badly to (evals/cases.ts).
+      id: "eval-collect", kind: "eval-collect", cron: "50 4 * * *", enabled: true, label: "评测集收题：每晚归并知识线索，挑被纠正或收到负面反馈的问答，每晚最多 3 题。给 eval-author 单独选了模型后，才会另起运行查证候选、起草预期。清理过期录像。",
+      // Discovery is deterministic. Independent drafting is opt-in through the role's AI setting.
       run(app) {
-        void import("../evals/cases.ts").then(m => dbAfter(() => m.collectNightly(app))).catch(e => dbAfter(() => failed(app, e, "评测集收题失败")));
+        void Promise.all([import("../evals/cases.ts"), import("../evals/knowledge/author.ts")]).then(([cases, author]) =>
+          dbAfter(async () => { await cases.collectNightly(app); await author.queueAuthors(app); })).catch(e => dbAfter(() => failed(app, e, "评测集收题失败")));
       },
     },
   ],

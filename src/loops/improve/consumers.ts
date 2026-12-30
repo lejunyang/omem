@@ -48,6 +48,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [],
   },
+  {
+    id: "eval-author", roles: ["eval-author"], runs: ["eval-author"],
+    reads: [{ kind: "search", required: true }, { kind: "chats", required: true }, { kind: "sources", required: false },
+      { kind: "pages", required: false }, { kind: "memory", required: false }, { kind: "cases", required: false }, { kind: "work", required: false }],
+    writes: [],
+    files: ["evals/knowledge/author.ts", "tools/eval-evidence.ts"],
+  },
   // evals/scoring.ts / judgeCall：无工具、按冻结输入判分，评分写评测/运行记录。
   {
     id: "eval-judge",
