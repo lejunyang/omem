@@ -156,7 +156,7 @@ export type CredentialCommand = {
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
   /**
    * The input files this command line names (`--file query.sql`), at most 4, spelled as in argv. The host reads each
-   * where the run sees it (UTF-8, up to 256 KB) and passes the text to `describe` and `judge` as `call.inputs`; an
+   * where the run sees it (UTF-8, up to 1 MiB total) and passes the text to `describe` and `judge` as `call.inputs`; an
    * approval is bound to that content.
    */
   inputs?(argv: readonly string[]): readonly string[];

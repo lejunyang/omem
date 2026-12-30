@@ -64,3 +64,17 @@ export function shownArgv(argv: readonly string[], max = 600): string[] {
   }
   return out;
 }
+
+/** Display only the SQL structure on the caller's private card. Never replay or authorize from this text. */
+export function sqlInputPreview(text: string, limit = 1600) {
+  // Do not copy data lists, comments, or quoted values. Stop at an incomplete literal.
+  const sql = text.replace(/--[^\r\n]*|#[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|\\[\s\S]|[^'\\])*(?:'|$)|"(?:""|\\[\s\S]|[^"\\])*(?:"|$)|\b\d{7,}\b/g,
+    token => token.startsWith("--") || token.startsWith("#") || token.startsWith("/*") ? " " : "…").trim();
+  if (!/^(select|with|update|insert|delete|merge|alter|drop|create|replace|truncate|show|explain|describe|set|use|grant|revoke)\b/i.test(sql)) return;
+  const shown = sql.replace(JWT, REDACTED).replace(/\b[A-Za-z0-9_]{40,}\b/g, REDACTED)
+    .replace(/\b(?:password|passwd|token|secret|authorization|api[_-]?key)\s*[:=]\s*[^\s,;]+/gi, REDACTED)
+    .replace(/(?:…\s*,\s*){3,}…/g, "…").replace(/[ \t]+/g, " ");
+  if (shown.length <= limit) return shown;
+  const half = Math.floor(limit / 2);
+  return shown.slice(0, half) + "\n…（中间省略）…\n" + shown.slice(-half);
+}

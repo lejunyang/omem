@@ -13,7 +13,7 @@ import { pathAccess, sandboxView } from "../sandbox/sandbox-access.ts";
  */
 export type CommandInput = { path: string; text: string };
 type Scope = NonNullable<ToolContext["commandSandbox"]>;
-const MAX_FILES = 4, MAX_BYTES = 256 * 1024;
+const MAX_FILES = 4, MAX_BYTES = 1024 * 1024;
 
 /** The host's path of `file` as the run sees it; null when the run sees something else there, or nothing. */
 export function inputPath(scope: Scope | undefined, cwd: string, file: string): string | null {
@@ -42,13 +42,17 @@ export function commandInputs(ctx: Pick<ToolContext, "commandSandbox">, command:
   let named: readonly string[];
   try { named = [...new Set(command.inputs?.([...argv]) ?? [])]; } catch { return { inputs: [], unread: true }; }
   if (named.length > MAX_FILES) return { inputs: [], unread: true };
+  let remaining = MAX_BYTES;
   const inputs = named.flatMap(path => {
     try {
       const host = typeof path === "string" ? inputPath(ctx.commandSandbox, cwd, path) : null;
       if (!host) return [];
       const file = statSync(host);
-      if (!file.isFile() || file.size > MAX_BYTES) return [];
-      return [{ path, text: new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(host)) }];
+      if (!file.isFile() || file.size > remaining) return [];
+      const bytes = readFileSync(host);
+      if (bytes.length > remaining) return [];
+      remaining -= bytes.length;
+      return [{ path, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }];
     } catch { return []; }
   });
   return { inputs, unread: inputs.length < named.length };

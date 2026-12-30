@@ -1,3 +1,5 @@
+import { registerCredential } from "../../../../../../src/kernel/agent/credentials/credential-registry.ts";
+import { join } from "node:path";
 import { seqMap } from "../../../../../../src/core/seq.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -378,4 +380,33 @@ it("各种命令审批卡的卡面（待批、已批、已拒、过期）逐字�
   for (const [name, c] of Object.entries(faces)) for (const withRun of [runId, null])
     out[`${name}${withRun ? "" : "-norun"}`] = await seqMap(states, async (s) => buildCard(await commandCard(app, c, withRun, s) as never));
   same("faces", stable(out, [runId]));
+});
+
+it("调用者私聊卡片展示核对过的 SQL 结构，隐藏名单、注释和口令，不把正文写进审批记录", async () => {
+  const drop = await registerCredential("fixture", {
+    id: "db", name: "示例", login: async () => ({ user: "demo" }),
+    provides: { commands: [{ name: "sample-db", inputs: argv => [argv[1]],
+      describe: ({ inputs }) => ({ op: "sample.import", effect: inputs?.length ? "write" : "unknown", dynamic: true }),
+      judge: () => ({ action: "approve", approver: "caller", title: "确认修改" }) }] },
+  });
+  try {
+    const id = await agentRun();
+    const sql = "/* hidden comment */ UPDATE sample_records SET note='" + "12345678,".repeat(90000) +
+      "' WHERE password='sample-private' AND id=123456789";
+    writeFileSync(join(app.home, "batch.sql"), sql);
+    const ask = (file: string) => commandGate(app, ctxFor(id), { command: "sample-db", args: ["--file", file], cwd: app.home });
+    rule("caller");
+    app.config.security.operationRules[0].match = { kind: "command", executable: "sample-db" };
+    const first = await ask("batch.sql");
+    expect(first.decision).toBe("pending");
+    const card = JSON.stringify(sent.at(-1));
+    expect(card).toContain("SQL 预览");
+    expect(card).toContain("UPDATE sample_records");
+    expect(card).toContain("WHERE");
+    expect(card).not.toMatch(/hidden comment|12345678|sample-private/);
+    expect(JSON.stringify(await getAsk(app, first.askId!))).not.toContain("sample_records");
+    expect(JSON.stringify(await contextOf(app, first.askId!))).not.toContain("sample_records");
+    await ask("missing.sql");
+    expect(JSON.stringify(sent.at(-1))).toContain("未能读取");
+  } finally { drop(); }
 });

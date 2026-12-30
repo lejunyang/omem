@@ -163,7 +163,10 @@ it("只读得到这一轮看得见的普通文本文件", () => {
   mkdirSync(join(app.home, "folder"));
   writeFileSync(join(app.home, "a.sql"), "select 1");
   writeFileSync(join(app.home, "binary"), Buffer.from([0xff, 0xfe, 0x00]));
-  writeFileSync(join(app.home, "large"), "x".repeat(256 * 1024 + 1));
+  writeFileSync(join(app.home, "large"), "x".repeat(1024 * 1024 + 1));
+  writeFileSync(join(app.home, "batch.sql"), "x".repeat(1024 * 1024));
+  expect(read("batch.sql").inputs[0]?.text.length).toBe(1024 * 1024);
+  expect(read("a.sql", "batch.sql")).toEqual({ inputs: [{ path: "a.sql", text: "select 1" }], unread: true });
   expect(read("a.sql")).toEqual({ inputs: [{ path: "a.sql", text: "select 1" }], unread: false });
   expect(read("a.sql", "a.sql").inputs).toHaveLength(1);
   for (const file of ["folder", "binary", "large", "missing", "-", "~/a.sql"]) expect(read(file), file).toEqual({ inputs: [], unread: true });

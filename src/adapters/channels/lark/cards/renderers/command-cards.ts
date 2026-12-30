@@ -3,7 +3,8 @@ import { truncate } from "../../../../../core/util.ts";
 import { commandLine, fence } from "../../../../../kernel/agent/command-gate/policy.ts";
 import { commandChoices, followTerms, followTime, preCommands, runInfo, type GateContext, type PreCommand } from "../../../../../kernel/agent/command-gate/requests.ts";
 import type { CommandCardState } from "../../../../../kernel/agent/commands/channel-points.ts";
-import { operationFactText } from "../../../../../kernel/agent/commands/operation-facts.ts";
+import { sqlInputPreview } from "../../../../../kernel/agent/commands/command-args.ts";
+import { loanInputs, operationFactText } from "../../../../../kernel/agent/commands/operation-facts.ts";
 import { cardText } from "../../messages/lark-send.ts";
 
 /**
@@ -84,6 +85,17 @@ export async function commandCard(app: App, c: GateContext, runId: string | null
     { markdown: `\`\`\`\n${fence(c.operation ? line : truncate(line, 1500))}\n\`\`\`` },
     { fields: [{ label: c.kind === "http" ? "页面" : "目录", value: truncate(c.cwd || "（未知）", 200) }, { label: "规则", value: c.browser?.rule ?? c.judge ?? (guest ? "替群里的同事运行" : c.lendChoice ? "借出的浏览器资料：写请求逐条批准" : c.kind === "http" ? `第 ${c.rule + 1} 条` : `第 ${c.rule + 1} 条（${c.command}）`) }] },
   ];
+  // Only the live, direct caller approval receives the snapshot held by describeCall.
+  if (!state && c.callerOnly && c.operation) {
+    const texts = loanInputs(c.operation);
+    for (const [index, text] of texts.entries()) {
+      const sql = sqlInputPreview(text, Math.floor(1800 / texts.length));
+      const label = `输入文件 ${index + 1}（${Buffer.byteLength(text)} 字节）`;
+      if (sql) blocks.push({ markdown: `**${label}** · SQL 预览，已遮盖引号内的值、长数字和注释\n\n\`\`\`\n${fence(sql)}\n\`\`\`` });
+      else blocks.push({ note: label + "，未识别为可预览的 SQL" });
+    }
+    if (c.operation.unread) blocks.push({ note: "有输入文件未能读取，无法核对完整内容。请先确认文件和范围。" });
+  }
   if (c.operation) blocks.push({ note: cardText(operationFactText(c.operation)) });
   if (c.judgeReason) blocks.push({ note: "插件判定：" + cardText(c.judgeReason) });
   if (c.fieldSummary) blocks.push({ note: `规则检查的字段：${cardText(c.fieldSummary)}` });

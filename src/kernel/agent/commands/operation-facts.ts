@@ -44,7 +44,7 @@ export type DescribedOperation = z.infer<typeof descriptionSchema> & {
   unread?: true;
 };
 
-/** The texts behind `inputs`, for the judge: kept beside the description so they never reach a card or the database. */
+/** The full input stays in memory for the judge. Only a masked SQL excerpt may go to the caller’s private card. */
 const inputsOf = new WeakMap<DescribedOperation, CommandInput[]>();
 
 export const loanInputs = (operation?: DescribedOperation | null) => operation && inputsOf.get(operation)?.map(i => i.text) || [];
