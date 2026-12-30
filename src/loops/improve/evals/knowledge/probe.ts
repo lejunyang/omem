@@ -1,12 +1,13 @@
 import type { App } from "../../../../core/app.ts";
 import { seqMap } from "../../../../core/seq.ts";
 import { listSources, SOURCE_KINDS } from "../../../../context/sources/store.ts";
+import { findObjects, isPage, modes } from "../../../../context/search/objects/lookup.ts";
 import { contextActive } from "../../../../kernel/modules/context-state.ts";
 import { askAs, spacesOf } from "../../worlds/retrieval/run.ts";
 import { inspectAll, sameEvidence, stamps, type Stamp } from "./evidence.ts";
 import type { Criteria, Ranked, Reason } from "./score.ts";
 
-export const arms = ["index", "text"] as const;
+export const arms = ["index", "text", ...modes] as const;
 export type Arm = typeof arms[number];
 export type Lookup = { user: string; spaces: string[]; query: string; mode: "work" | "search"; arm: Arm };
 export type Probe = {
@@ -35,10 +36,18 @@ export async function lookup(app: App, input: Lookup): Promise<Probe> {
       rerank: plain ? false : undefined,
     });
     if (output.late.length) return result([], output.timeouts.length ? "timeout" : "partial", output.late);
-    return result(output.hits.map(h => ({
+    const hits: Ranked[] = output.hits.map(h => ({
       kind: h.type === "memory" || h.type === "page" ? h.type : "source", id: h.sourceId ?? h.id,
       from: h.lineStart, to: h.lineEnd, titleOnly: h.access === "check",
-    })));
+    }));
+    if (input.arm === "index" || input.arm === "text") return result(hits);
+    const extra = await findObjects({ app, readers: [input.user], spaces }, { query: input.query, mode: input.arm });
+    const entries: Ranked[] = extra.entries.map(m => ({
+      kind: isPage(m) ? "page" : "source", id: m.id, from: m.from, to: m.to, route: "entry",
+    }));
+    const links: Ranked[] = [...extra.entries.filter(m => m.matched === "reference" && m.from), ...extra.related]
+      .map(m => ({ kind: "source", id: m.id, from: m.from, to: m.to, route: "verified" }));
+    return result([...entries, ...links, ...hits]);
   } catch (e) {
     return result([], (e as Error)?.name === "SearchTimeout" ? "timeout" : "error");
   }

@@ -29,7 +29,7 @@ export const criteria = z.strictObject({
 export type Criteria = z.infer<typeof criteria>;
 export const references = (c: Criteria) => [...c.required.flatMap(g => g.anyOf), ...c.distractors];
 
-export type Ranked = Reference & { later?: boolean; titleOnly?: boolean };
+export type Ranked = Reference & { route?: "entry" | "verified"; later?: boolean; titleOnly?: boolean };
 const first = (a: readonly Ranked[], accept: (r: Ranked) => boolean) => {
   const i = a.findIndex(accept);
   return i < 0 ? null : i + 1;
@@ -37,6 +37,7 @@ const first = (a: readonly Ranked[], accept: (r: Ranked) => boolean) => {
 const meets = (r: Ranked, ref: Reference) => !r.later && !r.titleOnly && keyOf(r) === keyOf(ref) &&
   (!ref.from || !!r.from && r.from <= ref.to! && (r.to ?? r.from) >= ref.from);
 export type Scores = {
+  entries: number; linked: number; entryAt: number | null; originalAt: number | null;
   objectAt: number | null; firstAt: number | null; complete10: boolean | null; coverage10: number | null;
   ranks: (number | null)[]; distractions: (number | null)[]; returned: number;
 };
@@ -46,13 +47,21 @@ export function score(c: Criteria, hits: readonly Ranked[]): Scores {
   const objects = new Map<string, Ranked>();
   for (const h of hits) if (!objects.has(keyOf(h))) objects.set(keyOf(h), h);
   const wanted = new Set(c.required.flatMap(g => g.anyOf.map(keyOf)));
-  const ranks = c.required.map(g => first(hits, h => g.anyOf.some(r => meets(h, r))));
+  // A matching title, alias or sample question helps find the object. It does not establish any evidence.
+  const entries = hits.filter(h => h.route === "entry");
+  const originals = [...new Set(hits.filter(h => !h.route).map(keyOf))];
+  const verified = new Set(hits.filter(h => h.route === "verified").map(address));
+  const evidence = hits.filter(h => h.route !== "entry" && (h.route === "verified" || !verified.has(address(h))));
+  const ranks = c.required.map(g => first(evidence, h => g.anyOf.some(r => meets(h, r))));
   const met = ranks.filter((r): r is number => r !== null);
   const found = met.filter(n => n <= 10).length;
   return {
+    entries: entries.length, linked: evidence.filter(h => h.route === "verified").length,
+    entryAt: first(entries, h => wanted.has(keyOf(h))),
+    originalAt: (originals.findIndex(k => wanted.has(k)) + 1) || null,
     objectAt: first([...objects.values()], h => wanted.has(keyOf(h))), firstAt: met.length ? Math.min(...met) : null,
     complete10: c.gap ? null : found === ranks.length, coverage10: c.gap ? null : found / ranks.length,
-    ranks, distractions: c.distractors.map(r => first(hits, h => meets(h, r))), returned: hits.length,
+    ranks, distractions: c.distractors.map(r => first(evidence, h => meets(h, r))), returned: entries.length + evidence.length,
   };
 }
 

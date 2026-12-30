@@ -3,9 +3,9 @@ import { definitionKey } from "./identity.ts";
 import { parseDefinition } from "./definitions.ts";
 
 /** Line anchors refer to the unchanged Markdown. A code sample is not a declaration. */
-export function definitionFields(id: string, path: string, text: string): FieldValue[] {
+export function definitionFields(id: string, path: string, text: string, includeOtherKinds = false): FieldValue[] {
   const head = parseDefinition(path, text);
-  if (!head.table) return [];
+  if (!head.table && !includeOtherKinds) return [];
   const ref = "src:" + id;
   const values: FieldValue[] = [];
   const lines = text.split(/\r?\n/);
@@ -16,7 +16,7 @@ export function definitionFields(id: string, path: string, text: string): FieldV
   const title = lines.findIndex(s => /^#\s+/.test(s));
   const declared = lines.findIndex(s => /^\s*[-*]?\s*\**(?:完整)?表名\**\s*[:：]/.test(s));
   put("title", head.object, title);
-  put("table", head.table.name, declared >= 0 ? declared : definitionKey(head.object) === head.table.name ? title : -1);
+  if (head.table) put("table", head.table.name, declared >= 0 ? declared : definitionKey(head.object) === head.table.name ? title : -1);
   const alias = lines.findIndex(s => /^\s*[-*]?\s*\**别名\**\s*[:：]/.test(s));
   for (const name of head.aliases) put("alias", name, alias);
   if (head.lastConfirmed && Number.isFinite(Date.parse(head.lastConfirmed)))
@@ -35,6 +35,7 @@ export function definitionFields(id: string, path: string, text: string): FieldV
     if (heading) {
       const name = heading[1].replace(/[\s*#]/g, "");
       section = /^(?:字段|列名)/.test(name) ? "column"
+        : includeOtherKinds && /^(?:是什么|定义|说明|简介)$/.test(name) ? "about"
         : /^(?:适用|场景|用途|使用场景)/.test(name) ? "usage"
         : /^(?:常见)?(?:问法|问题示例)/.test(name) ? "question"
         : /^(?:怎么查|筛选|去重|过滤)/.test(name) ? "filter"

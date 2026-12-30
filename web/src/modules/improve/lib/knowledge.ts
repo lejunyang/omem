@@ -14,9 +14,13 @@ export type Label = LabelInfo & {
 export type LabelRow = Label | { id: string; edition: number; unavailable: true };
 export type Cohort = { name: string; edition: number; purpose: "debug" | "holdout"; id: string; revisions: string[] };
 export type World = { id: string; name: string; at: string };
-export const methods = [{ label: "当前检索", value: "index" }, { label: "只用全文", value: "text" }];
+export const methods = [
+  { label: "A · 当前检索", value: "index" }, { label: "B · 精确对象", value: "exact" },
+  { label: "C · 用途和问法", value: "usage" }, { label: "D · 再查引用", value: "linked" },
+  { label: "B 加引用", value: "relations" }, { label: "只用全文", value: "text" },
+];
 export type Head = { id: string; at: string; settings: { world?: string; at?: string; arm: string; moment: string } };
-type Scores = { objectAt: number | null; firstAt: number | null; ranks: (number | null)[]; distractions: (number | null)[]; returned: number; complete10: boolean | null };
+type Scores = { entries?: number; linked?: number; originalAt?: number | null; entryAt?: number | null; objectAt: number | null; firstAt: number | null; ranks: (number | null)[]; distractions: (number | null)[]; returned: number; complete10: boolean | null };
 export type Row = { revision: string; ms: number; label?: Label; result: Scores | null; previous?: Scores | null; reason?: string; stages?: string[] };
 type Changes = { gains: string[]; losses: string[]; difference: { low: number; high: number; told: boolean } | null };
 export type Report = Head & {

@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.ts";
 import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
+import { findObjects, modes, type ObjectResults } from "../../context/search/objects/lookup.ts";
+import { forAssistant } from "../../context/search/objects/present.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { matchLines, needsLower, type ScanLinesResult } from "../../context/search/scan-lines.ts";
@@ -117,12 +119,15 @@ export function registerSourceSearchTools() {
       query: z.string().describe("自然语言问题或关键词，中英文均可"),
       space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间；默认当前空间加上它的相关空间"),
       scope: z.enum(["all", "sources", "pages", "memories", "requirements"]).optional(),
+      objects: z.enum(modes).optional().describe("另列对象入口。指定表、字段或引用用 exact，按业务问题找口径、Wiki 或成果用 usage。linked 在明确页面时核对直接引用，relations 只给精确匹配补引用。"),
+      object_cursor: z.string().min(1).max(128).optional().describe("续查对象入口，同一条件沿用上次返回的游标"),
       source_kind: z.enum(["doc", "code", "chat", "note", "web"]).optional(),
       limit: z.number().int().min(1).max(40).optional(),
       branch: z.string().optional().describe("查代码仓库某个分支上的代码（space 填仓库空间）：分支改过的文件按分支上的版本，其余按仓库；第一次查时建索引"),
       under: z.string().optional().describe("只查某个目录节点下面的材料（list_sources 看节点 key，如 wiki:<知识库>、chat:<会话id>）；节点属于 space（默认当前空间）"),
     }),
     handler: async (ctx, a) => {
+      if (a.object_cursor && !a.objects) throw new HttpError(400, "续查时请保留 objects 参数和原条件");
       const onBranch = a.branch ? await branchSpaces(ctx, a.space, a.branch) : null;
       const underSpace = a.under ? await space(ctx, a.space && a.space !== "*" ? a.space : undefined) : null;
       let searchedSpaces = underSpace ? [underSpace] : (onBranch?.spaces ?? await spacesFor(ctx, a.space));
@@ -140,6 +145,19 @@ export function registerSourceSearchTools() {
         ...(underSpace ? { under: { space: underSpace, node: a.under! } } : {}),
         ...(onBranch ? {} : { overlays: await runOverlays(ctx) }),
       }, true);
+      let objects: ObjectResults | undefined;
+      // Directly readable spaces only. Group document exceptions below never widen the directory.
+      const objectScope = a.scope ?? "all";
+      if (a.objects && !a.branch && !a.under && !a.source_kind && !ctx.view &&
+          (objectScope === "all" || objectScope === "pages" || objectScope === "sources")) {
+        try {
+          objects = await findObjects({ app: ctx.app, readers: readersFor(ctx), spaces: searchedSpaces },
+            { query: a.query, mode: a.objects, scope: objectScope, cursor: a.object_cursor });
+        } catch (e) {
+          if (e instanceof HttpError && e.status === 409) throw e;
+          partial = true;
+        }
+      } else if (a.object_cursor) throw new HttpError(409, "当前查询范围不支持续查对象入口");
       // Their groups' chats and the documents linked there, filed in spaces they cannot read (auth/chat-readers.ts).
       const reader = !a.branch && !a.under && (!a.space || a.space === "*") && (a.scope ?? "all") !== "pages" && (a.scope ?? "all") !== "memories" && (a.scope ?? "all") !== "requirements" ? readerOf(ctx) : null;
       let unlisted = false;
@@ -170,9 +188,10 @@ export function registerSourceSearchTools() {
         }
       }
       const scopeNote = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
-      const head = scopeNote + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录、原引用或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
-      await recordSearch(ctx.app, a.query, searchedSpaces, hits);
+      const head = scopeNote + (objects ? forAssistant(objects) : "") + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录、原引用或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
+      await recordSearch(ctx.app, a.query, searchedSpaces, hits, objects);
       if (!hits.length && remote) return head + remote;
+      if (!hits.length && objects?.entries.length) return head + "普通检索没有命中，可按上面的引用回读。";
       if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;
       // Memories a search turned up count as looked up, like recall's (recall-stats.ts); a replay arm's are its own business.
       const found = hits.flatMap((h) => (h.type === "memory" ? [h.id] : []));

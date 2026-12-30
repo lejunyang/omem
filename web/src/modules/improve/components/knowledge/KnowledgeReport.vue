@@ -10,11 +10,14 @@ const emit = defineEmits<{ show: [caseId: string] }>();
 const tab = ref("all");
 const lost = (r: Row) => !!r.previous?.complete10 && r.result?.complete10 === false;
 const improved = (r: Row) => r.previous?.complete10 === false && !!r.result?.complete10;
-const changed = (r: Row) => lost(r) || improved(r);
+const entered = (at?: number | null) => !!at && at <= 3;
+const entryChange = (r: Row) => r.previous && r.result && r.result.complete10 !== null &&
+  entered(r.previous.objectAt) !== entered(r.result.objectAt);
+const changed = (r: Row) => lost(r) || improved(r) || entryChange(r);
 const missing = (r: Row) => r.result?.complete10 === false;
 const displayed = computed(() => props.report.rows.filter(r =>
   tab.value === "all" || (tab.value === "missed" ? missing(r) : tab.value === "changed" ? changed(r) : !r.result)));
-const critical = computed(() => props.report.rows.filter(r => r.label?.critical && lost(r)).length);
+const critical = computed(() => props.report.rows.filter(r => r.label?.critical && (lost(r) || entryChange(r) && !entered(r.result?.objectAt))).length);
 const refs = (l: Label) => [...l.key.required.flatMap(g => g.anyOf), ...l.key.distractors];
 const pct = (n: number) => (100 * n).toFixed(1) + "%";
 const method = computed(() => methods.find(m => m.value === props.report.settings.arm)?.label);
@@ -32,9 +35,10 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
       <div><strong>{{ report.totals.skipped }}</strong>未评分</div>
       <div><strong>{{ report.totals.p95Ms === null ? "—" : report.totals.p95Ms + " ms" }}</strong>检索耗时 P95</div>
     </div>
+    <p v-if="report.rows.some(r => r.result?.entries)" class="small muted">对象按入口在前、原文在后的顺序去重。标题和问法只计入口，原文和核对过的引用才计依据。</p>
     <p v-if="report.totals.negative" class="small muted">{{ report.totals.negative }} 道缺口题只核对干扰项。没有有效依据时，检索分数无法判断回答是否误用。</p>
     <div v-if="report.comparison" class="comparison small">
-      <strong>{{ report.comparison.paired }} 道可比</strong> · 新找齐 {{ report.comparison.complete10.gains.length }} 道，退步 {{ report.comparison.complete10.losses.length }} 道
+      <strong>{{ report.comparison.paired }} 道可比</strong> · 前 3 新增 {{ report.comparison.objects3.gains.length }} 道，退出 {{ report.comparison.objects3.losses.length }} 道 · 新找齐 {{ report.comparison.complete10.gains.length }} 道，退步 {{ report.comparison.complete10.losses.length }} 道
       <template v-if="delta">。找齐比例的差值区间为 {{ pct(delta.low) }} 至 {{ pct(delta.high) }}（95%）{{ delta.told ? "。" : "，样本或差异不足以下结论。" }}</template>
       <p v-if="critical" class="warn">有 {{ critical }} 道标记为不可退步的题退步了。</p>
     </div>
@@ -56,6 +60,9 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
           <template v-if="row.result && row.label && !row.label.key.gap">
             <div class="small">目标对象 <span v-if="row.previous" class="muted">{{ rank(row.previous.objectAt) }} → </span>{{ rank(row.result.objectAt) }}　
               首条有效依据 <span v-if="row.previous" class="muted">{{ rank(row.previous.firstAt) }} → </span>{{ rank(row.result.firstAt) }}</div>
+            <div v-if="row.result.entries" class="small muted">
+              单看入口 {{ rank(row.result.entryAt) }} · 单看原文 {{ rank(row.result.originalAt) }} · 补充 {{ row.result.linked || 0 }} 处引用
+            </div>
             <div v-for="(g,i) in row.label.key.required" :key="g.label" class="small" :class="(row.result.ranks[i] ?? 51) > 10 ? 'warn' : 'muted'">
               {{ g.label }} · <span v-if="row.previous">{{ rank(row.previous.ranks[i]) }} → </span>{{ rank(row.result.ranks[i]) }}
             </div>

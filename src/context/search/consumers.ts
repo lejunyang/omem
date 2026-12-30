@@ -16,6 +16,19 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "search", required: true }],
     files: ["asks/asks-backfill.ts"],
   },
+  // 仅为明确请求的检索重建可见对象词表。对象或关联依据停用时，原文检索仍然可用。
+  {
+    id: "search.objects",
+    roles: [],
+    runs: [],
+    reads: [
+      { kind: "sources", required: false }, { kind: "definitions", required: false }, { kind: "chats", required: false },
+      { kind: "pages", required: false }, { kind: "cases", required: false }, { kind: "people", required: false },
+      { kind: "work", required: false },
+    ],
+    writes: [],
+    files: ["objects/catalog.ts", "objects/evidence.ts"],
+  },
   // 派生索引重建与问法向量，按回答检索记录统计知识页的使用情况。
   {
     id: "search.indexes",

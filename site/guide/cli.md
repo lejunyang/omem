@@ -189,7 +189,7 @@ omem eval knowledge run --revision <预期编号>               # 先试跑
 omem eval knowledge review <预期编号> --trial <报告编号> --note <核实理由>
 omem eval knowledge fix <题组名> <修订编号...> [--holdout]   # 同名换版加 --base <上版题组编号>
 omem eval knowledge sets                                  # 列出固定题组
-omem eval knowledge run --cohort <题组编号> [--world <冻结库编号>] [--arm text] [--moment original]
+omem eval knowledge run --cohort <题组编号> [--world <冻结库编号>] [--arm index|exact|usage|linked|relations|text] [--moment original]
 omem eval knowledge history <题组编号>                     # 列出报告
 omem eval knowledge show <报告编号> [--baseline <参照报告编号>]
 omem eval world freeze --space <空间id> [--from <备份目录>] # 把空间和相关空间这一刻的整份知识冻结下来，只读来源；--node、--chat、--source 只切一块

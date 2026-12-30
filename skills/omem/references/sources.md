@@ -23,6 +23,8 @@
 ## 检索与阅读
 <!-- groups: read -->
 
+- 查资料时给 `search` 加 `objects` 可单列入口。知道表名、字段或原引用用 `exact`，按业务问题找口径、Wiki 和工作成果用 `usage`。需要顺着明确页面查直接引用用 `linked`，只在精确匹配上查引用用 `relations`。原条件加 `object_cursor` 接着翻。分支、限定目录、限定材料类型、只搜记忆或需求点仍走原通道。
+- 入口里的问法只帮助定位。短名和别名要回读原文核实，核对完整表名、适用条件和易混点。想续查过程记录，用 `list_sources(kind="work", query=业务词)` 单独查正文。不能拿前三个入口推断总数。
 - `search`：检索材料片段、Wiki 页面、记忆。结果是线索，需要细节就用 `read_source`（带行号）或 `read_page`。换几种说法（中英文、同义词、标识符）多查几次。提示有检索通道未完成时，改用原引用、目录或工作文件专查核对，说明仍未查全的范围。页面标题后面跟着小节名的，对得上的正文就在那一节。片段第一行是“整理结果（日期）：……”的，是整理读这几行时记的一句话，下面是原文；要引用或下结论，先打开原文核对。消息或任务后面附了“可能用得上的材料和页面”时，对得上的先直接打开，没有再搜。“另有 N 份相同内容”是正文完全相同的其他材料，“同一个聊天或文档另有 N 处”是同一个群或文档在别的空间的副本（别人采集的、镜像来的）；都引用排在前面的那份即可。写着“分享条目 <id>”的是别人分享进这个空间的材料：用条目 id 读（`read_source`）和引用（`src:<条目id>#L起-L止`），行号是原件的。
 - `read_source(source: "table:sales.orders", pick: { key: "paid_at", fields: ["table", "column", "meaning", "usage"] })` 按表名核实一列。也可传 `source: "src:<id>"` 和 `pick`。名称默认查当前和关联空间，`space: "*"` 查这次可读的全部空间。短名或别名返回 `candidates`，核实完整名或原引用再读。无折叠的整篇替换仍须重读工作文件。
 - `pick.fields` 还可选 `title`、`alias`、`values`、`question`、`filter`、`warning`、`pending`、`confirmed`。返回原文行号，`reported` 只代表原文如此记载。遇到 `conflict` 或 `partial` 先核对原件。带 `revision` 复查时若返回 `changed` 就重读。时间条件 `effectiveAt` 或 `knownAt` 暂时返回 `unknown-history`。共享入口、按行或引用当时的内容仍按原来的方式读。
