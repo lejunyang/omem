@@ -1,3 +1,4 @@
+import { productInput } from "../../../context/sources/products/manifest.ts";
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { requireItem } from "../../../context/items/access.ts";
@@ -30,6 +31,7 @@ export function registerWriteFileTool() {
       title: z.string().optional(),
       expires: z.string().optional(),
       process: z.boolean().optional().describe("true：过程记录（明细、清单、导出、逐日采集），不进普通检索；false：成果；不传按路径判断"),
+      product: productInput.optional().describe("可复用报告的预期批次和留存文件。start 记全量，continue 补未完成批次，correct 明确更正。重算另存，previous 指原结果。"),
       item: z.string().optional().describe("挂到这个事项"),
       rule: z.string().optional().describe("挂到这条规则"),
       space: z.string().optional(),
@@ -73,7 +75,7 @@ export function registerWriteFileTool() {
           }
         }
         return writeWorkFile(ctx.app, { readers: readersFor(ctx), spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, base,
-          expires: a.expires, links: { item: a.item, rule }, runId: ctx.runId, process: a.process });
+          expires: a.expires, product: a.product, links: { item: a.item, rule }, runId: ctx.runId, process: a.process });
       });
       const eventItem = r.created ? a.item ?? (await ownTurn(ctx) && !closedClassOf("items", { kind: "line" }) ? (await turnLine(ctx, "items.operate"))?.id : undefined) : undefined;
       if (eventItem) await (await import("../../../context/items/store.ts")).addItemEvent(ctx.app, eventItem, "note", `工作文件 ${r.uri}`, ctx.actor, [`src:${r.id}`], ctx.runId ?? undefined);
@@ -84,7 +86,7 @@ export function registerWriteFileTool() {
         const gaps = r.coverage.gaps.map(i => checks[i]);
         hint = gaps.length ? "\n口径写法建议（已保存）" + gaps.join("。") + "。只补有依据的部分。" : "\n已检查写法，业务含义需另行核实。";
       }
-      return `${r.created ? "已新建" : r.status === "unchanged" ? "内容没变" : a.mode === "append" ? "已追加到" : "已更新"}工作文件 src:${r.id}（${r.uri}，${r.lines} 行${r.process ? "，过程记录：不进普通检索" : ""}${r.expiresAt ? `，${r.expiresAt.slice(0, 10)} 过期${r.process ? "（被引用就不过期）" : ""}` : "，永久"}${a.item ? `，挂在事项 ${a.item}` : ""}${rule ? `，挂在规则 ${rule}` : ""}${followed}）\n工作文件修订 ${r.revision}${hint}`;
+      return `${r.created ? "已新建" : r.productChanged ? "已更新批次清单和" : r.status === "unchanged" ? "内容没变" : a.mode === "append" ? "已追加到" : "已更新"}工作文件 src:${r.id}（${r.uri}，${r.lines} 行${r.process ? "，过程记录：不进普通检索" : ""}${r.expiresAt ? `，${r.expiresAt.slice(0, 10)} 过期${r.process ? "（被引用就不过期）" : ""}` : "，永久"}${a.item ? `，挂在事项 ${a.item}` : ""}${rule ? `，挂在规则 ${rule}` : ""}${followed}）\n工作文件修订 ${r.revision}${hint}`;
     },
   });
 }

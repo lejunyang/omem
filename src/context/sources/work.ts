@@ -110,6 +110,7 @@ type WorkInput = {
   base?: string | null;
   /** Authenticated readers of the writing turn. Not provided by the model. */
   readers?: readonly string[];
+  product?: import("./products/manifest.ts").ProductInput;
 };
 
 const guardOf = (s: Pick<Source, "id" | "hash" | "meta">): WorkGuard =>
@@ -172,6 +173,9 @@ async function writeCurrent(app: App, input: WorkInput) {
   // A data definition or the catalog is what others look up: never a process record.
   const looked = isDefinitionPath(uri) || isCatalogPath(uri);
   const process = !looked && (input.process ?? meta.process ?? processByDefault(uri, text.length));
+  const { prepareProduct, saveProduct } = await import("./products/store.ts");
+  const report = await prepareProduct(app, { uri, space: input.spaceId, before: alive, readers: input.readers,
+    value: input.product, process, base: input.base });
   const keep = input.expires === null || input.expires === "never" || input.expires === 0 ? true : input.expires !== undefined ? false : !!meta.keep;
   // A process record expires PROCESS_DAYS after its last write unless its writer said otherwise.
   const given = expiryFrom(input.expires);
@@ -194,12 +198,15 @@ async function writeCurrent(app: App, input: WorkInput) {
     meta: next,
   });
   // upsertSource skips a matching body/title. Explicit changes to expiry, links or classification still count.
-  if (r.status === "unchanged" && alive && !sameJson([meta.expiresAt ?? null, meta.links ?? {}, !!meta.process, !!meta.keep], [expiresAt, links, process, keep])) {
+  const metadataChanged = report.changed || !sameJson([meta.expiresAt ?? null, meta.links ?? {}, !!meta.process, !!meta.keep], [expiresAt, links, process, keep]);
+  if (r.status === "unchanged" && alive && metadataChanged) {
     await run(app.db, "update sources set meta=?, updated_at=? where id=?", JSON.stringify(next), now(), r.id);
   }
   await fileAsProcess(app, r.id, process);
-  const revision = workRevision(await getSource(app, r.id));
-  return { ...r, revision, uri, created: !alive, expiresAt, lines: text.split("\n").length, process, ...(review && { coverage: review.coverage }) };
+  const saved = await getSource(app, r.id);
+  if (!alive || r.status !== "unchanged" || metadataChanged) await saveProduct(app, saved, report, !alive, input.runId ?? null);
+  const revision = workRevision(saved);
+  return { ...r, revision, productChanged: report.changed, uri, created: !alive, expiresAt, lines: text.split("\n").length, process, ...(review && { coverage: review.coverage }) };
 }
 
 /** Content revision used by a proposal and its undo. */

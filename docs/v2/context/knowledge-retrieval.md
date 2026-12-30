@@ -30,7 +30,7 @@
 | [通用检索](../../../src/context/search/search.ts) | 全文、向量、以往使用、整理结果等按名次融合，可选重排，按范围过滤和去重 | 片段与问题相似，无法证明它适用这个版本、分母或业务动作。重排只能处理进了候选的内容 |
 | [Wiki 和记忆的问法](asks.md) | 问法有独立存储和向量，能按口语找到对象。[考页面](wiki-verify.md)拿规划时的问题检查部分草稿，另有核对和[抽检](quality.md) | 给定页面能答，和只给问题能找到该页面，是两项不同的检查 |
 | [数据口径](../../../src/context/metrics/context.ts) | 是业务空间里的工作文件。[模板](../../../skills/library/data-sources/SKILL.md)用 Markdown 写场景、问法、字段和取值。[写入检查](../../../src/context/metrics/definitions.ts)识别对象、完整表名、别名、最近确认和待确认。表按空间内的完整表名查重，短名和别名只列候选 | 问法和字段保留在正文，加查时按词匹配，没有单独的口径向量。条目可能只在某一段提到关键字段。普通写入不保证经过第二位核查者 |
-| [工作文件](../../../src/context/sources/work.ts) | 成果进普通检索。过程记录默认忽略，按留存规则过期。指定工作文件时可[查正文](../../../src/app/tools/search.ts)，有权时可追到最近写入运行 | 最新一次修订可能只改了总结。原始产物、哪个批次可续用、条件是否相同，还要逐项核实 |
+| [工作文件](../../../src/context/sources/work.ts) | 成果进普通检索。过程记录默认忽略，按留存规则过期。指定工作文件时可[查正文](../../../src/app/tools/search.ts)，有权时可追到首次产出和最近写入运行 | 最新一次修订可能只改了总结。原始产物、哪个批次可续用、条件是否相同，还要逐项核实 |
 | [检索记录](../../../src/context/search/search-log.ts)与[漏搜核查](../../../src/context/wiki/miss-leads.ts) | 能记候选、展示、打开和引用。核查从未打开结果等信号中挑线索，也会看后续纠正 | 打开一份相关材料就选错口径，可能没有任何一次搜索符合“没打开”。打开次数也不能证明答对 |
 
 [回扫角色](../../../src/loops/improve/roles/outcome-reviewer.md)记录实际查数的问题、口径、来源和结果。整理材料也能发现定义。[口径核查](../../../src/context/wiki/roles/distill-scout.md)和[旧文件核查](../../../src/context/wiki/roles/file-scout.md)提交草稿，[写作角色](../../../src/context/wiki/roles/wiki-writer.md)核对依据再合并。有权的助手也能直接更新。两条路径都需要验收可检索性。

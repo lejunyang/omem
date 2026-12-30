@@ -3,6 +3,13 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
+  {
+    id: "sources.products", roles: [], runs: [],
+    files: ["products/manifest.ts", "products/links.ts", "products/read.ts", "products/store.ts"],
+    reads: [{ kind: "sources", required: true }, { kind: "definitions", required: false }, { kind: "items", required: false },
+      { kind: "pages", required: false }, { kind: "memory", required: false }],
+    writes: [{ kind: "sources", required: true }],
+  },
   // jobs/ingest.ts / ingest.md：材料专门整理；画像、页面、记忆、事项是可选产物。
   {
     id: "ingest",

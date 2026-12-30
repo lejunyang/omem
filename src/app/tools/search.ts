@@ -11,7 +11,7 @@ import { forAssistant } from "../../context/search/objects/present.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { matchLines, needsLower, type ScanLinesResult } from "../../context/search/scan-lines.ts";
-import { canAccessRun, runAudienceFor } from "../../kernel/identity/permissions.ts";
+import { productSummary, readProduct, workAudience } from "../../context/sources/products/read.ts";
 import { readersFor } from "../../kernel/identity/run-subjects.ts";
 import { hitFilter } from "../../kernel/identity/visibility.ts";
 import {
@@ -248,6 +248,7 @@ export function registerSourceSearchTools() {
     description: "读取一个来源的内容：材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
     schema: z.object({
       source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
+      product: z.boolean().optional().describe("对工作文件原引用查首次产出、最近改写、统计范围、口径修订、逐批进度和明细可用性"),
       pick: selection.optional().describe("口径用 src:编号，表也可用 table:库.表，短名只列候选。key 指定字段名，按原文行段核对用途和问法"),
       from: z.number().int().min(1).optional(),
       to: z.number().int().min(1).optional(),
@@ -255,6 +256,20 @@ export function registerSourceSearchTools() {
       as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
     }),
     handler: async (ctx, a) => {
+      if (a.product) {
+        const audience = workAudience(ctx);
+        if (!audience || a.pick || a.from || a.to || a.as_cited || !/^(?:src:)?[\w-]+$/.test(a.source))
+          throw new HttpError(400, "请在当前任务用工作文件原编号单独核对批次");
+        const id = a.source.replace(/^src:/, "");
+        const s = await getSource(ctx.app, id).catch(e => {
+          if (e instanceof HttpError && e.status === 404) throw new HttpError(404, "找不到可核对的工作文件");
+          throw e;
+        });
+        if (s.id !== id || s.kind !== "work" || s.deletedAt || a.space && a.space !== "*" && a.space !== s.spaceId || !await canRead(ctx, s.spaceId))
+          throw new HttpError(404, "找不到可核对的工作文件");
+        const product = await readProduct(audience, s, ctx.tools?.has("read_run") !== false);
+        return visibleRefText(ctx, JSON.stringify(product));
+      }
       if (a.pick || a.source.startsWith("table:")) {
         if (a.from || a.to || a.as_cited) throw new HttpError(400, "按字段查口径和按行读原文请分开调用");
         return tableSelection(ctx, a.source, a.space, a.pick ?? {});
@@ -377,11 +392,8 @@ export function registerSourceSearchTools() {
         if (proof.invalid.size) evidenceNote = `\n口径第 ${[...proof.invalid].slice(0, 12).join("、")} 行等处的依据已变或无法核实。先查原件，不能据此断言当前口径。`;
         else if (proof.verified < proof.total) evidenceNote = "\n部分旧引用没有保存当时的行段版本，使用前请回到原件核对。";
       }
-      const writer = s.kind === "work" && !view && ctx.role !== "guest" && ctx.commandHomeUser !== null
-        ? (s.meta as { runId?: string }).runId : undefined;
-      const origin = writer && ctx.tools?.has("read_run") !== false &&
-        await canAccessRun(ctx.app, readers.at(-1)!, writer, "runs.view", await runAudienceFor(ctx.app, readers, "runs.view", ctx.spaces))
-        ? `\n最近写入：run:${writer}，用 read_run 核对当时的结果和临时文件。` : "";
+      const audience = s.kind === "work" && !asReader ? workAudience(ctx) : undefined;
+      const origin = audience ? productSummary(await readProduct(audience, s, ctx.tools?.has("read_run") !== false)) : "";
       const original = (s.meta as { original?: string }).original;
       const stored = original ? await storedPath(ctx.app, original) ?? join(ctx.app.filesDir, original) : "";
       const file = original ? `\n原始文件：${runVisibleFile(ctx, stored)}${s.kind === "image" ? "（图片，可用你的文件或图片工具查看）" : ""}` : "";

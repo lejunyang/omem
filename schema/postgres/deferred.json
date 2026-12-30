@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 336,
+  "sqliteVersion": 337,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2474,6 +2474,11 @@
     },
     {
       "table": "wiki_spaces",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "work_products",
       "column": "rowid",
       "references": []
     },
