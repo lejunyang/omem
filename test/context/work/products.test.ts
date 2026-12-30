@@ -185,3 +185,30 @@ it("老文件不推断首次产出。反查当前原件要按读者、运行和�
   await expect(readProduct(audience(["owner", "lin"]), source, true)).rejects.toThrow();
   expect((await callTool({ ...ctx(), role: "guest" }, "read_source", { source: r.id, product: true })).isError).toBe(true);
 });
+
+it("材料详情的批次、明细与运行入口分开验权。收回明细权限后不在接口返回地址", async () => {
+  const { default: Fastify } = await import("fastify");
+  const { registerSourceReadRoutes } = await import("../../../src/context/sources/http/read.ts");
+  const { source, file, runId } = await initial();
+  const server = Fastify();
+  let userId = "owner";
+  server.addHook("onRequest", async request => { Object.assign(request, { userId }); });
+  registerSourceReadRoutes(server, app);
+  const get = () => server.inject({ url: "/api/sources/" + source.slice(4) });
+  try {
+    const mine = await get();
+    expect(mine.statusCode, mine.body).toBe(200);
+    expect(mine.json().product).toMatchObject({ firstRun: "run:" + runId, result: { planned: 3, currentFiles: 1 } });
+    userId = "lin";
+    await setVisibility(app, file.id, "restricted", []);
+    const theirs = await get();
+    expect(theirs.statusCode, theirs.body).toBe(200);
+    expect(theirs.json().product.result.batches[0].file).toEqual({ state: "unavailable" });
+    expect(theirs.body).not.toContain(file.id);
+    expect(theirs.body).not.toContain(runId);
+    await deleteSource(app, source.slice(4));
+    const gone = await get();
+    expect(gone.body).not.toContain("按退款单号去重");
+    expect(gone.body).not.toContain(runId);
+  } finally { await server.close(); }
+});

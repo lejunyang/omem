@@ -2416,6 +2416,20 @@ await addMember(app, "shop", xiaolin.id, "contributor");
 await addMember(app, "refund", xiaolin.id, "reader");
 for (const [capability, kind, scope, effect] of [["work.view", "global", "", "allow"], ["items.operate", "global", "", "deny"], ["items.view", "space", "shop", "allow"]] as const)
   await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", xiaolin.id, capability, kind, scope, effect, new Date().toISOString(), "owner", new Date().toISOString());
+let productDemo = "";
+if (serveOnly || !only || only.includes("source-product")) {
+  const task = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "按批核对退款申请", input: {} });
+  const file = await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/本月第一批.md", text: "样例订单 01、02、03，均有退款申请。", runId: task.id });
+  const basis = await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/示例系统/退款申请.md", text: "# 退款申请\n\n## 是什么\n按申请单号去重。\n\n## 用途\n核对每期退款申请。\n\n## 问法\n- 上旬有多少笔申请？" });
+  const report = await writeWorkFile(app, { spaceId: "shop", path: "报告/退款申请分批核对.md", title: "退款申请分批核对",
+    text: "第一批有 3 笔申请，第三批没有新申请。\n\n第二批查询失败。补查中旬以后，再核对整月申请数。", runId: task.id, readers: ["owner"],
+    product: { mode: "start", question: "十一月共收到多少笔退款申请？", scope: "按申请单号去重", as_of: "2026-11-30",
+      definitions: [{ source: "src:" + basis.id, revision: basis.revision }],
+      batches: [{ id: "上旬", state: "done", rows: 3, file: { source: "src:" + file.id, revision: file.revision } },
+        { id: "中旬", state: "failed" }, { id: "下旬", state: "done", rows: 0 }] } });
+  productDemo = report.id;
+  await run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), task.id);
+}
 let commitmentDemo = "";
 if (serveOnly || !only || only.includes("item-commitment")) {
   const { createProgressAsk } = await import("../src/context/items/members/member-progress.ts");
@@ -3388,6 +3402,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "sources-kb", path: "/sources/kb", prepare: async (p) => { await p.getByRole("radio", { name: /已归入/ }).click(); await p.getByRole("button", { name: /没读到 3 篇/ }).click(); await p.waitForTimeout(600); } },
   { name: "sources-review", path: `/sources/${kbOld}`, space: "refund", prepare: async (p) => { await p.getByRole("button", { name: /待复核/ }).click(); await p.waitForTimeout(600); } },
   { name: "memory", path: "/memory" },
+  { name: "source-product", path: `/sources/${productDemo}`, space: "shop", prepare: async p => {
+    await p.getByRole("region", { name: "产出与批次" }).getByText("仅有汇总").waitFor();
+  } },
   { name: "item-commitment", path: `/items/${commitmentDemo}`, prepare: async p => {
     await p.getByRole("region", { name: "承诺与复查" }).scrollIntoViewIfNeeded();
   } },

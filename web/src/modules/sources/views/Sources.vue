@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkProduct from "../components/WorkProduct.vue";
 import { featureOn, moduleOn } from "../../../lib/caps";
 import RichText from "../../../ui/RichText.vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
@@ -491,6 +492,8 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
         <div v-if="detail.source.deletedAt" class="card pad muted">这份材料已于 {{ fmtTime(detail.source.deletedAt) }} 移除，只保留了身份记录。</div>
         <div v-else class="body">
           <div class="text">
+            <WorkProduct v-if="detail.product && (detail.product.result || detail.product.firstRun || detail.product.lastRun || detail.product.expired)"
+              :key="detail.source.id" :product="detail.product" />
             <div v-if="detail.lineStart > 1 || detail.lineEnd < (detail.source.lines ?? 0)" class="partial muted small">
               显示第 {{ detail.lineStart }}–{{ detail.lineEnd }} 行，共 {{ detail.source.lines }} 行
               <button class="btn ghost sm" :disabled="detailLoading" @click="loadAll">加载全部</button>

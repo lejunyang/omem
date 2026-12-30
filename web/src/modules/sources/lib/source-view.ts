@@ -12,7 +12,18 @@ import { fmtTime, toast } from "../../../store";
 import type { Ref, ComputedRef } from "vue";
 import type { Router, RouteLocationNormalizedLoaded } from "vue-router";
 
+type FileRef = { source?: string; state: "current" | "unavailable" | "expired" | "changed" | "review" | "summary" };
+export type WorkProduct = {
+  expired: boolean; firstRun?: string; firstAt: string | null; lastRun?: string; lastAt: string;
+  result?: {
+    question: string; scope: string; as_of: string; previous?: FileRef; definitions: FileRef[];
+    planned: number; done: number; currentFiles: number; complete: boolean; definitionsChanged: boolean;
+    batches: { id: string; state: "done" | "missing" | "failed" | "pending"; rows?: number; file?: FileRef }[];
+  };
+};
+
 export type Detail = {
+  product?: WorkProduct;
   source: Source & { lines: number; hash: string };
   lineStart: number;
   lineEnd: number;
