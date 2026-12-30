@@ -17,6 +17,7 @@ const rules: Record<string, RouteRule> = {
   "GET /api/wiki/outlines": cap("wiki.view", "list"),
   "GET /api/wiki/outline-samples": "self",
   "GET /api/wiki/:space/sections": cap("wiki.view", "p.space"),
+  "POST /api/wiki/:space/sections/:id/preview": s("wiki.write", "p.space"),
   "PUT /api/wiki/:space/sections/:id": s("wiki.write", "p.space"),
   "DELETE /api/wiki/:space/sections/:id": s("wiki.write", "p.space"),
   "POST /api/wiki/:space/sections/order": s("wiki.write", "p.space"),

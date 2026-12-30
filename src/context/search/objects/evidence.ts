@@ -45,6 +45,20 @@ export async function references(audience: Audience, query: string) {
 
 type Link = { source_id: string; line_start: number; line_end: number; hash: string | null;
   state: string | null; cur_start: number | null; cur_end: number | null; quote_hash: string | null };
+/** Shared by evidence search and the Wiki field reader. A share entry is not a direct citation. */
+export function pageAnchors(app: Audience["app"], id: string) {
+  return all<Link>(app.db, `select c.source_id,c.line_start,c.line_end,c.hash,
+        a.state,a.cur_start,a.cur_end,a.quote_hash from page_cites c left join cite_anchors a
+        on a.holder=? and c.source_id=a.source_id and c.line_start=a.line_start and c.line_end=a.line_end
+        where c.page_id=? and c.entry_id is null and c.line_start>0 and c.line_end>=c.line_start
+        order by c.source_id,c.line_start,c.line_end`, "page:" + id, id);
+}
+export function anchoredAddress(r: Link) {
+  if (r.state && r.state !== "same" && r.state !== "moved" || !r.quote_hash && !r.hash) return;
+  return { id: r.source_id, from: r.cur_start ?? r.line_start, to: r.cur_end ?? r.line_end,
+    hash: r.hash ?? undefined, passage: r.quote_hash ?? undefined };
+}
+
 export type EvidenceLink = Match & { via: string };
 
 /** Only live, direct Wiki citations. A mention, an unverified link, or another page never adds a second hop. */
@@ -58,16 +72,10 @@ export async function neighbors(audience: Audience, choices: Match[]) {
     if (m.type !== "page" && m.type !== "case") continue;
     const page = await one<{ hash: string }>(app.db, "select hash from pages where id=? and space_id=?", m.id, m.space);
     if (!page || revision(m.id, page.hash) !== m.revision) throw new HttpError(409, "页面已更新，请重新查询");
-    const rows = await all<Link>(app.db, `select c.source_id,c.line_start,c.line_end,c.hash,
-        a.state,a.cur_start,a.cur_end,a.quote_hash from page_cites c left join cite_anchors a
-        on a.holder=? and c.source_id=a.source_id and c.line_start=a.line_start and c.line_end=a.line_end
-        where c.page_id=? and c.entry_id is null and c.line_start>0 and c.line_end>=c.line_start
-        order by c.source_id,c.line_start,c.line_end`, "page:" + m.id, m.id);
     let n = 0;
-    for (const r of rows) {
-      if (r.state && r.state !== "same" && r.state !== "moved" || !r.quote_hash && !r.hash) continue;
-      const address = { id: r.source_id, from: r.cur_start ?? r.line_start, to: r.cur_end ?? r.line_end,
-        hash: r.hash ?? undefined, passage: r.quote_hash ?? undefined };
+    for (const r of await pageAnchors(app, m.id)) {
+      const address = anchoredAddress(r);
+      if (!address) continue;
       const distinct = [address.id, address.from, address.to].join(":");
       if (keys.has(distinct)) continue;
       const found = await original(audience, spaces, address);

@@ -292,6 +292,21 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
+if (serveOnly || !only || only.includes("wiki-section-fields")) {
+  const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
+  const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
+    body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
+  const section = "rules";
+  for (const [slug, title, body] of [
+    ["receipts", "退款到账日期", "## 什么时候用\n\n对账按实际到账日统计。\n\n## 注意事项\n\n原路退回可能晚一天到账。"],
+    ["parts", "部分发货退款", "## 什么时候用\n\n部分发货时只退未发的部分。"],
+    ["cost", "退回运费", "## 注意事项\n\n已发货的包裹单独算运费。"],
+  ]) await writePage(app, "shop", "refund/" + slug, { meta: { title, kind: "guide", section }, body }, { actor: "user" });
+  await saveSection(app, "shop", section, { ...opt, mappings: [
+    { field: "usage", heading: "什么时候用", mode: "required" }, { field: "warning", heading: "注意事项", mode: "hint" },
+  ] }, "owner");
+}
+
 // ---- Wiki: one page drawing on several kinds of material ----------------------------------------
 await writePage(app, "shop", "refund/amount", {
   meta: { title: "退款金额怎么算", summary: "部分发货、优惠分摊和尾差的规则，以及它们在代码里的位置", kind: "concept", tags: ["退款"], asks: ["部分发货的订单能退多少钱", "优惠分摊的尾差算在哪一行", "退款金额为什么少了几分钱"] },
@@ -3382,6 +3397,14 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: "保存", exact: true }).click();
     await p.getByRole("button", { name: "读入新版并保留草稿" }).click();
     await p.locator("details.edit-conflict pre").waitFor();
+  } },
+  { name: "wiki-section-fields", path: "/wiki/shop/refund/receipts?outline=1", space: "shop", prepare: async p => {
+    await p.locator(".sec").filter({ hasText: "退款规则" }).getByRole("button", { name: "改", exact: true }).click();
+    await p.getByRole("button", { name: "按现有页面预览" }).click();
+    await p.getByText(/本批 3 页/).waitFor();
+    await p.locator(".mappings").evaluate(el => el.scrollIntoView({ block: "center" }));
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(420);
   } },
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
   { name: "wiki-shelved", path: "/wiki/shop/refund/old-flow", prepare: async (p) => { await p.getByRole("button", { name: /收起的 \d+ 页/ }).click(); await p.waitForTimeout(500); } },

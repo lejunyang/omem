@@ -3,6 +3,11 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
+  {
+    id: "wiki.fields", roles: [], runs: [], files: ["outline/inspection.ts", "outline/fields.ts"],
+    reads: [{ kind: "pages", required: true }, { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "search", required: true }],
+    writes: [{ kind: "search", required: false }],
+  },
   // jobs/pages.ts：规划、读画像及整理结果，write_page / move_page。
   {
     id: "wiki-plan",

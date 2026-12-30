@@ -1,3 +1,6 @@
+import { readPageFields } from "../outline/inspection.ts";
+import { selection } from "../../../kernel/modules/context-selection.ts";
+import { applies, mappingIssues } from "../outline/fields.ts";
 import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
@@ -84,7 +87,8 @@ export function registerPageReadTools() {
     name: "read_page",
     write: false,
     description: "读取 Wiki 页面全文，以及反向链接、引用材料和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
-    schema: z.object({ page: z.string().describe("页面路径（slug），可写成 space/slug"), space: z.string().optional() }),
+    schema: z.object({ page: z.string().describe("页面路径（slug），可写成 space/slug"), space: z.string().optional(),
+      pick: selection.optional().describe("按原路径只看指定字段。普通知识页的 title、question 和栏目映射的小节，例如 usage、warning。旧页或依据有变时留空") }),
     also: { slug: "page", path: "page" },
     handler: async (ctx, a) => {
       const larkHint = "page 填 omem Wiki 的路径（slug）。手里是飞书知识库节点 token 时，用 lark_doc_fetch 的 doc 参数传完整飞书链接；已收录的文档可用 search 找到材料 id，再用 read_source。";
@@ -94,6 +98,7 @@ export function registerPageReadTools() {
       if (!sp && slug.includes("/") && await findSpace(ctx.app, slug.split("/")[0])) [sp, slug] = [slug.split("/")[0], slug.split("/").slice(1).join("/")];
       if (ctx.view?.noPages) throw new HttpError(404, "这次不看 Wiki 页面");
       let id = await space(ctx, sp);
+      if (a.pick) return readPageFields(ctx, id, checkSlug(slug), a.pick);
       const frozenPage = await ctx.view?.frozen?.page(ctx.app, id, slug, ctx.view.cutFrozen ? ctx.view.asOf : undefined);
       if (frozenPage) return frozenPage;
       // The page this writing run is drafting: its draft (wiki/verify.ts).
@@ -305,6 +310,11 @@ export function registerPageWriteTools() {
       // Check the text that will be saved, including the owner's own section.
       const body = before !== null && ctx.actor === "agent" ? keepOwnerSection(before, checked.body) : checked.body;
       const ownerKept = body !== checked.body;
+      if (section?.mappings && applies(id, slug, kind)) {
+        const mapped = mappingIssues(section, body, previous?.meta.section === section.id ? before ?? undefined : undefined);
+        checked.notes.push(...mapped.notes);
+        checked.errors.push(...mapped.errors.map(text => ({ kind: "section" as const, text })));
+      }
       checked.errors.push(...await checkKind(ctx.app, id, ctx.userId, kind, { slug, title: a.title, body }));
       if (checked.errors.length) {
         const rejected = [...new Set(checked.errors.map((e) => e.kind))];

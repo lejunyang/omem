@@ -68,7 +68,8 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
     expect(wikiModule.routes!.legacy).toEqual(legacy);
     const shelf = ["POST /api/wiki/:space/shelve", "POST /api/wiki/:space/unshelve", "GET /api/wiki/:space/shelved"];
     for (const key of shelf) expect(wikiModule.routes!.rules[key]).toEqual(wikiModule.routes!.rules["DELETE /api/wiki/:space/page/*"]);
-    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(32 + shelf.length + legacy.length);
+    expect(wikiModule.routes!.rules["POST /api/wiki/:space/sections/:id/preview"]).toEqual(wikiModule.routes!.rules["PUT /api/wiki/:space/sections/:id"]);
+    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(33 + shelf.length + legacy.length);
     expect(ROUTE_RULES["GET /api/graph"]).toEqual({ cap: "search.use", at: "q.space" });
     expect(ROUTE_RULES["PUT /api/wiki/:space/asks/*"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     for (const key of Object.keys(wikiModule.routes!.rules)) {

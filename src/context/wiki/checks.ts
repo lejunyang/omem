@@ -27,7 +27,7 @@ export const SOFT_LENGTH = 6000;
 
 export type Issue = {
   kind: "lost-entries" | "cite-missing" | "cite-deleted" | "cite-revoked" | "cite-range" | "cite-unreachable" | "plain-code" | "too-long" | "mermaid" | "plugin-kind"
-    | "empty" | "no-source" | "process-log" | "event-log" | "hedge" | "duplicate";
+    | "empty" | "section" | "no-source" | "process-log" | "event-log" | "hedge" | "duplicate";
   text: string;
 };
 

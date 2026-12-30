@@ -10,13 +10,8 @@ import { recordSearchOpen } from "../../context/search/search-log.ts";
 import { spacesFor } from "../../kernel/tools/turn.ts";
 import { HttpError } from "../../core/util.ts";
 
-export const selection = z.strictObject({
-  fields: z.array(z.string().min(1).max(48)).min(1).max(16).optional(),
-  key: z.string().trim().min(1).max(180).optional(),
-  revision: z.string().min(1).max(128).optional(),
-  effectiveAt: z.iso.datetime({ offset: true }).optional(),
-  knownAt: z.iso.datetime({ offset: true }).optional(),
-});
+import { selection } from "../../kernel/modules/context-selection.ts";
+export { selection };
 export const itemSelection = selection.extend({ kind: z.enum(["items", "flows"]) });
 
 async function show(ctx: ToolContext, tool: "read_source" | "read_item", spaces: string[] | null, query: ObjectQuery) {

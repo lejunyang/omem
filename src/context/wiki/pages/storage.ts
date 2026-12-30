@@ -29,6 +29,8 @@ export type PageMeta = {
   order?: number;
   /** 收录提纲里的栏目 id（wiki/outline/）。 */
   section?: string;
+  /** 所用栏目模板与小节映射的修订。确认事实另看独立核查。 */
+  mappingRevision?: string;
   tags?: string[];
   /** Questions a reader might ask; independent of former paths in aliases. */
   asks?: string[];
@@ -302,6 +304,8 @@ export async function writePage(
     const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
     const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
     const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
+    delete meta.mappingRevision;
+    const outline = meta.section && opts.actor !== "peer" ? await import("../outline/inspection.ts") : undefined;
     mkdirSync(dirname(file), { recursive: true });
     let written: string | undefined;
     try {
@@ -312,9 +316,16 @@ export async function writePage(
         }
         if (receipt) await run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)",
           spaceId, slug, receipt.at, receipt.actor, opts.runId ?? null, receipt.origin);
+        if (outline && meta.section) {
+          const oldBody = prior && before.section === meta.section ? parsePage(prior.text).body : undefined;
+          const stamp = await outline.checkSectionWrite(app, spaceId, slug, meta.kind, meta.section, input.body, oldBody, opts.userId);
+          if (stamp) meta.mappingRevision = stamp;
+        }
         const saved = installPage(file, id, prior, serializePage(meta, input.body));
         written = saved.revision;
-        await indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), undefined, createdAt);
+        // 改别的小节不重新确认旧行段。换了引用会建新锚点，原行段仍要由 confirm_page 明确核对。
+        const keep = prior && meta.mappingRevision ? { fromId: id } : undefined;
+        await indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), keep, createdAt);
         requireRevision(snapshot(file, id), written);
       });
     } catch (e) {

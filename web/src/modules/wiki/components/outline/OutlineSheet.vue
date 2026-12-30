@@ -13,6 +13,7 @@ import OutlineStart from "./OutlineStart.vue";
 import OutlineStep from "./OutlineStep.vue";
 import SectionCard from "./SectionCard.vue";
 import SectionForm from "./SectionForm.vue";
+import SectionMappings from "./SectionMappings.vue";
 
 /**
  * 收录提纲（docs/v2/context/wiki-outline.md）：有哪些栏目，各收什么、多少页、照哪页写；能写这个空间的人在这里改、加、删、排序。
@@ -72,7 +73,7 @@ async function save() {
     return toast(problem, "error");
   }
   const id = editing.value || newSectionId(form.value.folder, [...sections.value, ...props.outline!.problems].map((s) => s.id));
-  if (await act(() => put(at(id), sectionPatch(form.value, before)), before ? "已保存，以后写的页照新的来" : `加上了“${form.value.name.trim()}”`)) editing.value = null;
+  if (await act(() => put(at(id), { ...sectionPatch(form.value, before), base: before ? before.base : null }), before ? "已保存，以后写的页照新的来" : `加上了“${form.value.name.trim()}”`)) editing.value = null;
 }
 async function remove(s: Section & { pages: number }) {
   const message = [s.pages ? `已有的 ${s.pages} 页留在原处，只是不再归在这个栏目下。` : "", "助理以后不往这里写新页。", sections.value.length === 1 ? "这是最后一个，删掉后这个空间就没有收录提纲了。" : ""].join("");
@@ -114,6 +115,7 @@ async function move(i: number, by: 1 | -1) {
         <div v-for="(s, i) in sections" :key="s.id" class="item">
           <form v-if="editing === s.id" class="editing" @submit.prevent="save">
             <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
+            <SectionMappings v-model="form" :space="space" :before="before" />
             <p v-if="form.folder !== s.folder && s.pages" class="small hint">换目录只管以后写的页，已有的 {{ s.pages }} 页不会挪过去。</p>
             <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">保存</button></div>
           </form>
@@ -130,6 +132,7 @@ async function move(i: number, by: 1 | -1) {
         <form v-if="editing === NEW" class="item editing" @submit.prevent="save">
           <h3>新加一个栏目</h3>
           <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
+          <SectionMappings v-model="form" :space="space" :before="null" />
           <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">加上</button></div>
         </form>
       </template>

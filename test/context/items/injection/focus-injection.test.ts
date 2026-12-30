@@ -22,7 +22,7 @@ import { contextDeclarations as memory } from "../../../../src/context/memory/co
 import { contextDeclarations as skills } from "../../../../src/context/skills/context.ts";
 import { contextDeclarations as agents } from "../../../../src/kernel/agent/prompt/context.ts";
 import type { ContextDeclaration, InjectionInput } from "../../../../src/kernel/modules/context-types.ts";
-import { clearContextRegistryForTests, contextInjection, contextPredicate, registerContext, registerContextInjection, registerContextPredicate, sealContextBindings } from "../../../../src/kernel/modules/context-registry.ts";
+import { clearContextRegistryForTests, contextInjection, contextPredicate, registerContext, registerContextInjection, registerContextPredicate, registerObjectReader, sealContextBindings } from "../../../../src/kernel/modules/context-registry.ts";
 import { focusBlock } from "../../../../src/kernel/agent/session/turn-focus.ts";
 import { itemFocus } from "../../../../src/kernel/agent/session/turn-context.ts";
 
@@ -215,7 +215,10 @@ it("清空表、登记五类提供方及其他首批声明的最小假绑定后�
   restore = clearContextRegistryForTests();
   const providers = [work, sources, items, metrics, cases];
   const other = [...memory, ...skills, ...agents];
-  for (const declarations of providers) registerContext("W0", declarations);
+  for (const declarations of providers) {
+    registerContext("W0", declarations);
+    for (const d of declarations) if (d.object) registerObjectReader("W0", d.id, { read: async () => ({ status: "unavailable", records: [] }) });
+  }
   registerContext("other", other);
   const existing = new Set([...providers.flat(), ...other].map(d => d.id));
   const required = new Set([...providers.flat(), ...other].flatMap(d => d.requires ?? []));

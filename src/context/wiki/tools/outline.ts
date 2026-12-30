@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { wikiSpace } from "../../../kernel/tools/turn.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { submitProposal } from "../../../kernel/proposals/service.ts";
 import { takeGate } from "../outline/gate.ts";
+import { previewSection } from "../outline/inspection.ts";
 import { sectionCounts } from "../outline/pages.ts";
-import { OUTLINE_KIND, outlineSchema, sectionIdSchema, sectionPatch } from "../outline/schema.ts";
-import { listSections, saveSection, serializeSection } from "../outline/sections.ts";
+import { OUTLINE_KIND, outlineSchema, sectionIdSchema, sectionEdit, sectionPatch } from "../outline/schema.ts";
+import { listSections, saveSection, sectionBase, serializeSection } from "../outline/sections.ts";
 
 // 收录提纲的工具（docs/v2/context/wiki-outline.md）：规划角色交提纲提议，对话里看栏目、改栏目，判断一页该不该单独成页。
 const def = moduleDef("wiki");
@@ -31,14 +33,21 @@ export function registerWikiOutlineTools() {
     name: "list_wiki_sections",
     write: false,
     description: "看空间收录提纲里的栏目：回答什么、收什么、不收什么、多少页；传 section 看一个栏目的全文，包括页面模板。改栏目之前先看。",
-    schema: z.object({ space: z.string().optional(), section: z.string().optional().describe("栏目 id，看这一个的全文") }),
+    schema: z.object({ space: z.string().optional(), section: sectionIdSchema.optional().describe("栏目 id，看这一个的全文"),
+      preview: sectionPatch.optional().describe("传要改的字段，按已有页面试算差异和依据，传空对象看当前缺项"),
+      after: z.string().min(1).max(500).optional().describe("预览返回的下一批起点") }),
     handler: async (ctx, a) => {
       const id = await wikiSpace(ctx, a.space), sections = listSections(ctx.app, id);
+      if (a.preview) {
+        if (ctx.view) throw new HttpError(400, "回放不能预览当前栏目");
+        if (!a.section) throw new HttpError(400, "预览时要给出栏目 id");
+        return JSON.stringify(await previewSection({ app: ctx.app, spaces: [id], readers: readersFor(ctx) }, id, a.section, a.preview, a.after));
+      }
       if (!sections.length) return "这个空间还没有收录提纲。";
       if (a.section) {
         const s = sections.find(s => s.id === a.section);
         if (!s) throw new HttpError(404, `没有栏目 ${a.section}：现有 ${sections.map(s => s.id).join("、")}`);
-        return `栏目 ${s.id}\n${serializeSection(s)}`;
+        return `栏目 ${s.id}，修订 ${sectionBase(s)}\n${serializeSection(s)}`;
       }
       const counts = await sectionCounts(ctx.app, id);
       return sections.map(s => `- ${s.id}「${s.name}」（${s.folder}/，${counts.get(s.id) ?? 0} 页）\n  回答：${s.answers}${s.collect ? `\n  收：${s.collect}` : ""}${s.skip ? `\n  不收：${s.skip}` : ""}`).join("\n");
@@ -49,9 +58,9 @@ export function registerWikiOutlineTools() {
     name: "save_wiki_section",
     description: "改收录提纲里的一个栏目，或者加一个（一份提纲最多六个）。只写要改的字段，其余保持原样；对方在对话里说要改哪个栏目、加什么规定时用。已经写好的页面不会跟着改。",
     write: true,
-    schema: sectionPatch.extend({ space: z.string().optional(), id: sectionIdSchema.describe("栏目 id；没有这个 id 就是新加，要写全 name、answers、when、folder 和 body") }),
-    handler: async (ctx, { space, id, ...patch }) => {
-      const spaceId = await wikiSpace(ctx, space), s = await saveSection(ctx.app, spaceId, id, patch, ctx.userId);
+    schema: sectionEdit.extend({ space: z.string().optional(), id: sectionIdSchema.describe("栏目 id；没有这个 id 就是新加，要写全 name、answers、when、folder 和 body") }),
+    handler: async (ctx, { space, id, base, ...patch }) => {
+      const spaceId = await wikiSpace(ctx, space), s = await saveSection(ctx.app, spaceId, id, patch, ctx.userId, base);
       return `已保存空间 ${spaceId} 的栏目 ${s.id}「${s.name}」，之后规划和写作照新的来。`;
     },
   });

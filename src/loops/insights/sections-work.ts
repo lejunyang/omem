@@ -466,7 +466,8 @@ export async function distillSection(c: Ctx): Promise<Section> {
       const xs = st.rows.filter((n) => n.status === status);
       const why = xs.flatMap((n) => st.waits.get(n.id) ?? []), held = why.length;
       const reasons = [...new Set(why)].map((w) => [w, why.filter((x) => x === w).length] as const).sort((x, y) => y[1] - x[1]);
-      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条先等着：${reasons.map(([w, n]) => `${w} ${n} 条`).join("；")}。明细里写了每条在等什么。` : undefined));
+      const pagesOnly = xs.every(n => !st.waits.has(n.id) || n.kind === "knowledge" || n.kind === "case");
+      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条${pagesOnly ? "要写成页面的" : ""}先等着：${reasons.map(([w, n]) => `${w} ${n} 条`).join("；")}。明细里写了每条在等什么。` : undefined));
     }
     const records = await seqMap(st.used, async u => {
       const item = ref(u.n);

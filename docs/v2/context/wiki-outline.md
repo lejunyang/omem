@@ -35,11 +35,28 @@ order: 1
 | `recheck` | 多少天没核对就复查 |
 | `limits` | 宿主检查篇幅，比全局上限更严时用它 |
 | `sample` | 写作时照着写的那一页 |
+| `mappings` | 普通知识页的小节名、[字段](../../../src/context/wiki/outline/field-list.ts)和检查方式，可省略 |
 | 正文 | 写作者照着填的模板 |
 
 `name`、`answers`、`when`、`folder` 和正文必填，`kind` 默认 `guide`，其余可以不写。一份提纲最多六个栏目。写坏的文件不影响别的栏目，规划和写作时不算，栏目接口的 `problems` 里列出原因。
 
 页面的 frontmatter 加 `section: <id>`，数据库不加列：页数和复查周期按 `pages.hash` 缓存着从文件读。`SPACE.md` 继续写整个空间的范围和给谁看。
+
+### 小节检查
+
+例如一个对账栏目要写清适用场景和易混条件。栏目文件头可选用 `pages` 已登记的字段，小节名写模板里的原话。
+
+```yaml
+mappings:
+  - { field: usage, heading: 什么时候用, mode: evidence }
+  - { field: warning, heading: 注意事项, mode: hint }
+```
+
+- `hint` 在缺项时提示。`required` 要有小节和正文。`evidence` 还要求本节有本空间的可核对原文行段。重复字段、一个小节映射到两个字段都不收。案例、人物、工作近况和插件页沿用各自的检查。
+- [检查器](../../../src/context/wiki/outline/fields.ts)按 Markdown 标题定位，小节遇下一标题结束。代码块里的标题或引用不算。原先的缺项没变时仍可编辑别处。写作角色提交草稿和实际落盘时分别检查。
+- 预览用 `POST /api/wiki/:space/sections/:id/preview` 或 `list_wiki_sections(section, preview)`。只读这一批看得到的页面，输出按字段计数的缺项、冲突和页内行号。把 `next` 传给 `after` 继续。改已有映射时提交 `base`，修订不同先重读。`mappings: null` 取消检查。
+- 按模板保存的页面文件头记 `mappingRevision`。`read_page(pick)` 只读当前路径，校验页面和模板修订，重新核对引用。改无关小节时沿用原引用的检查结果。原话变了且结论仍成立，须核对后再 `confirm_page`。旧页只有命名相符的小节时，预览列为可提取，字段读取返回未知。
+- 形态检查只能说明写过哪些内容。独立核对仍要回到材料。当前小节字段的原文依据支持本空间的直接材料编号和行号，其他引用类型继续按原阅读入口核实。
 
 ### 目录改名
 
