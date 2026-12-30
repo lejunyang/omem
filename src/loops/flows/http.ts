@@ -77,8 +77,14 @@ async function view(app: App, id: string, userId: string, payloadGiven?: Awaited
   // Which of the steps this reader may change now: the same rule the change itself goes by (team/steps.ts).
   const may = (op: "remove" | "by" | "gate", stage: string) => !!flow && !flow.endedAt && !payload.flow?.study
     && !stepRefused(rights, op, flow.definition.stages.find((d) => d.id === stage), rows.find((r) => r.id === stage));
+  const reviewCard = (stage: string) => {
+    const row = rows.find(r => r.id === stage);
+    const review = row?.control.acceptance;
+    if (!review || !row?.askId || flow?.endedAt) return;
+    if (review.status === "assign" && item.userId === userId || review.status === "review" && review.reviewer === userId) return row.askId;
+  };
   return { ...payload, owner, addStep: !!flow && !flow.endedAt && !payload.flow?.study && !stepRefused(rights, "add"),
-    stages: payload.stages.map((s) => ({ ...s, ...(owner && s.carrier.kind === "owner" ? { carrier: { ...s.carrier, label: owner } } : {}), question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id), may: { remove: may("remove", s.id), by: may("by", s.id), gate: may("gate", s.id) } })) };
+    stages: payload.stages.map((s) => ({ ...s, reviewCard: reviewCard(s.id), ...(owner && s.carrier.kind === "owner" ? { carrier: { ...s.carrier, label: owner } } : {}), question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id), may: { remove: may("remove", s.id), by: may("by", s.id), gate: may("gate", s.id) } })) };
 }
 
 function body<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {

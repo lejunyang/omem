@@ -23,7 +23,14 @@ export const aiStages = (f: FlowDefinition): FlowStage[] => f.stages.filter((s) 
 /** 这些阶段交代给 AI 的内容：谁来做、技能、说明、做到什么算完、工具、模型。改名字、关卡、先后、人做的阶段都不变。 */
 export function aiPrint(f: FlowDefinition) {
   const told = aiStages(f).map(({ by, note, done, tools, ai, escalate }) => stableJson({ by, note, done: done === "confirm" ? undefined : done, tools, ai, escalate: escalate?.to }));
+  const review = reviewScope(f);
+  if (review) told.push(review);
   return createHash("sha256").update(told.sort().join("\n")).digest("hex");
+}
+
+/** An accepted request cannot silently switch to a version without its independent review. */
+export function reviewScope(f: FlowDefinition) {
+  return f.stages.some(s => s.acceptance) ? createHash("sha256").update(stableJson(f.stages)).digest("hex") : undefined;
 }
 
 export const KEEP = "选了以后都自动开始，之后这些步骤的内容改了会再问你；在账号页能收回。";
@@ -34,6 +41,7 @@ export async function flowWords(app: App, f: FlowDefinition, who = "你", own = 
     by ? `这份流程是${await nameForOthers(app, by)}最后改的。` : "没有记下这份流程是谁最后改的。",
     stages.length ? `由 AI 跑的这几段，会用${who}的身份、${who}的 AI 账号和${who}连着的飞书：\n${(await seqMap(stages, async (s) => `- 「${s.name}」：${(await describeStage(s, label)).carrier}${s.tiers ? `（只有${s.tiers.map((t) => names.get(t) ?? t).join("、")}才有）` : ""}${s.note ? `。${truncate(s.note.replace(/\s+/g, " "), 300)}` : ""}`)).join("\n")}`
       : "里面没有由 AI 跑的步骤，只是到了哪一段就找哪一段的人。",
+    ...own.filter(s => s.acceptance).map(s => `「${s.name}」由${who}在交付后指定本次验收人和版本。只由独立验收人决定，上线另行确认。`),
   ].join("\n");
 }
 

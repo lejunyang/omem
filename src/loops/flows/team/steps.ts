@@ -38,6 +38,7 @@ export type StepRights = Awaited<ReturnType<typeof stepRights>>;
 /** 能不能这样改，不能时说为什么。页面的按钮、接口和助手的提议都问这一处。 */
 export function stepRefused(rights: StepRights, op: Op, d?: FlowStage, s?: StageRow): { status: 403 | 409; why: string } | null {
   const no = (status: 403 | 409, why: string) => ({ status, why });
+  if (d?.acceptance && op !== "add") return no(409, "本次独立验收不能删改。要换人或换版本请重开验收阶段");
   const kept = d?.fixed && (op === "remove" || op === "gate");
   if (kept ? !rights.manage : !rights.own)
     return no(403, kept ? `「${d.name}」是团队定下必须有的一段，只有空间的管理者能${op === "remove" ? "去掉" : "改它的关卡"}` : "只有事项本人能改这件事的步骤");

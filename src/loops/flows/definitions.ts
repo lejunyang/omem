@@ -55,6 +55,8 @@ export const stageFields = z.object({
   tools: z.array(z.string().refine((n) => declaredGroupTools("study").includes(n), "阶段 tools 只允许 study 分组里的工具")).max(6).optional(),
   done: z.union([text(300), z.object({ signal: z.union([z.enum(["git.pushed", "git.merged"]), providerId]), with: providerParams }).strict(), z.object({ object: objectName, status: z.union([text(100), z.array(text(100)).min(1, "至少写一个状态")]) }).strict()], { error: "完成规则只能是 confirm、Git 信号、对象状态或一句话；其他规则在后续阶段实现" }).optional(),
   gate: gateSchema.default("auto"), fixed: z.boolean().default(false),
+  /** The item owner assigns one independent reviewer to a named deliverable. */
+  acceptance: z.object({ independent: z.literal(true), role: slug.optional() }).strict().optional(),
   confirm: z.literal("supervisor").optional(),
   ai: z.union([tierSchema, aiChoice]).optional(), at: clock.optional(),
   window: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/, "时间段必须写成 HH:mm-HH:mm").refine((s) => s.slice(0, 5) !== s.slice(6), "时间段的开始和结束不能相同").optional(),
@@ -78,6 +80,8 @@ export const flowSchema = z.object({
 }).strict().superRefine((f, ctx) => {
   const seen = new Set<string>();
   f.stages.forEach((s, i) => {
+    if (s.acceptance && (s.by !== "wait" || s.when || s.done || s.gate !== "auto" || s.at || s.window || s.tiers || s.budget || s.tools || s.confirm || s.ai || s.escalate))
+      ctx.addIssue({ code: "custom", path: ["stages", i, "acceptance"], message: "独立验收用 by: wait，单独指派和决定。不能按条件跳过、自动完成或交给模型" });
     const kinds = [typeof s.by === "object" && "object" in s.by ? s.by.object : null, typeof s.done === "object" && "object" in s.done ? s.done.object : null];
     for (const kind of new Set(kinds)) if (kind?.includes(":")) {
       const def = pluginObjectKind(kind);
@@ -103,7 +107,7 @@ export const flowSchema = z.object({
   if (f.repeat && !seen.has(f.repeat.from)) ctx.addIssue({ code: "custom", path: ["repeat", "from"], message: "下一轮的起点必须是清单里的阶段 id" });
   if (f.stages.every((s) => s.tiers)) ctx.addIssue({ code: "custom", path: ["stages"], message: "至少有一段不写 tiers：没定级的事项也要有事可做" });
   if (f.repeat && f.stages.find((s) => s.id === f.repeat!.from)?.tiers) ctx.addIssue({ code: "custom", path: ["repeat", "from"], message: "下一轮的起点每一级都要有，不能写 tiers" });
-}).transform((f) => ({ ...f, stages: f.stages.map((s, i) => ({ ...s, needs: s.needs ?? (i ? [f.stages[i - 1].id] : []) })) }));
+}).transform((f) => ({ ...f, stages: f.stages.map((s, i) => ({ ...s, fixed: !!s.acceptance || s.fixed, needs: s.needs ?? (i ? [f.stages[i - 1].id] : []) })) }));
 export type FlowDefinition = z.infer<typeof flowSchema>;
 export type FlowStage = FlowDefinition["stages"][number];
 export const ordinaryOwnerTurn = (stage: FlowStage) => stage.by === "owner" && stage.done !== "confirm" && typeof stage.done !== "object";
@@ -138,9 +142,9 @@ export async function describeStage(s: FlowStage, person: (ref: string) => strin
   const doer = byPerson(s), starter = gatePerson(s);
   const who = doer ? await person(doer) : "";
   return {
-    carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? `${you}来做` : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? creates(s) ? `替人建一张${object}，建好跟着它走` : `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
+    carrier: s.acceptance ? "事项主人指定本次验收人和交付版本" : typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? `${you}来做` : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? creates(s) ? `替人建一张${object}，建好跟着它走` : `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
     gate: starter ? `开始前先问${await person(starter)}，${await person(starter)}点了才开始` : s.gate === "confirm" ? `开始前先问${you}` : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? `轮到就来找${you}` : doer ? `轮到就发卡片给${who}` : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
-    done: typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? `改动推到远端就算做完（${doer ? `${who}或${you}` : you}也可以自己点做完）` : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + `（${doer ? `${who}或${you}` : you}也可以自己点做完）` : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? doer ? `${who}说做完了还要${you}点头` : `做完要${you}点头` : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : doer ? `${who}说做完了就算做完` : "交了结果就算做完",
+    done: s.acceptance ? "由指定的验收人确认通过。上线另行确认" : typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? `改动推到远端就算做完（${doer ? `${who}或${you}` : you}也可以自己点做完）` : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + `（${doer ? `${who}或${you}` : you}也可以自己点做完）` : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? doer ? `${who}说做完了还要${you}点头` : `做完要${you}点头` : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : doer ? `${who}说做完了就算做完` : "交了结果就算做完",
     when: s.when ? `只在需要时做：${bare(s.when)}` : "",
     ai: s.ai || s.escalate ? `${aiWords(s.ai)}${s.escalate ? `；拿不准时最多请${aiWords(s.escalate.to).replace(/^用/, "")}看 ${s.escalate.max} 次` : ""}` : "",
     time: [s.at ? `这一轮 ${s.at} 以后开始` : "", s.window ? `只在 ${s.window.replace("-", "–")} 之间开始` : ""].filter(Boolean).join("；"),

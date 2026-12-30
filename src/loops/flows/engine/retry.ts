@@ -97,6 +97,9 @@ export async function reopenNow(app: App, itemId: string, stageId: string, reaso
     if (roundGate(f, row)) continue;
     if (row.state === "gated" && row.control.question === "gate") {
       await withdrawStartGate(app, row, stage.name, by, refs);
+    } else if (d.acceptance && row.state !== "pending") {
+      await withdraw(app, row);
+      await changeStage(app, itemId, d.id, "stale", { askId: null, assignee: null, waitingOn: null, control: {} }, by, "上游重开，原验收只适用于此前的交付版本", refs, "stale");
     } else if (row.state === "doing" && !humanStage(d) && !row.control.gateReview && !f.endedAt) {
       await pauseDownstream(app, f, d, row, stageName(f, stageId), reason, refs, by);
     } else if (row.state === "done" || row.control.gateReview || row.state === "doing" && humanStage(d)) {

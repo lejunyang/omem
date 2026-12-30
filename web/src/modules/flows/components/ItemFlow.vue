@@ -3,7 +3,7 @@ import { aiLine } from "../../agent/lib/model-names";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, onServerEvent, onServerResync, patch, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
-import { actorWords, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, handedTo, readBy, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageNameIn, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
+import { actorWords, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, reviewWords, objectStatusWords, ownerTurn, handedTo, readBy, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageNameIn, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import FlowStagePlugin from "./FlowStagePlugin.vue";
 import FlowStartAsk from "./FlowStartAsk.vue";
 import FlowSteps from "./FlowSteps.vue";
@@ -259,6 +259,7 @@ async function stop() {
       </div>
       <div v-for="s in waiting" :key="s.id" class="turn" :class="{ theirs: !mine(s) && (!!who || !!heldBy(s) && s.state !== 'blocked') }">
         <p>{{ nextWords(s, who, me) }}</p>
+        <router-link v-if="s.reviewCard" class="btn primary sm" :to="`/ui/${s.reviewCard}`">{{ s.acceptance?.status === "assign" ? "指定本次验收人" : "核对并验收" }}</router-link>
         <FlowStagePlugin v-if="s.gateReview" :item-id="itemId" :stage="s" :editable="editable && !who" :who="who" flat @changed="(v) => (v ? (data = v) : load())" />
         <div v-if="editable || mine(s)" class="row wrap"><button v-for="(a, i) in stageActions(s, me)" :key="a.label" type="button" class="btn sm" :class="i === 0 ? 'primary' : 'ghost'" :disabled="busy" @click="act(s, a)">{{ a.label }}</button></div>
       </div>
@@ -285,6 +286,9 @@ async function stop() {
           <template v-if="stage.object">
             <dt>跟着</dt>
             <dd><a :href="stage.object.link" :target="stage.object.statusLabel ? '_blank' : undefined" rel="noopener noreferrer">{{ stage.object.title }}</a> <span class="badge" :title="stage.object.status">{{ stage.object.statusLabel ?? objectStatusWords(stage.object.status) }}</span><span v-if="stage.object.disabled" class="muted">（读它的插件停用了）</span><span v-if="stage.object.fields?.length" class="muted object-fields">{{ stage.object.fields.map((f) => `${f.label} ${f.value}`).join(" · ") }}</span></dd>
+          </template>
+          <template v-if="stage.acceptance">
+            <dt>业务验收</dt><dd>{{ reviewWords(stage) }}<p v-if="stage.acceptance.version">{{ stage.acceptance.version }}</p></dd>
           </template>
           <template v-if="stage.links?.length">
             <dt>交给你看</dt>
@@ -348,7 +352,7 @@ async function stop() {
           </details>
         </div>
         <button v-if="editable && ['done', 'skipped', 'stale'].includes(stage.state)" type="button" class="link small" :disabled="busy" @click="act(stage, { action: 'reopen', label: '重开这一段', reason: true })">重开这一段</button>
-        <button v-if="editable && !data.flow.endedAt && ['pending', 'gated'].includes(stage.state)" type="button" class="link small" :disabled="busy" @click="record(stage)">这一段已经做过了…</button>
+        <button v-if="editable && !stage.acceptance && !data.flow.endedAt && ['pending', 'gated'].includes(stage.state)" type="button" class="link small" :disabled="busy" @click="record(stage)">这一段已经做过了…</button>
         <button v-if="editable && !data.flow.endedAt && stage.state === 'doing' && stage.autoStarted" type="button" class="link small" :disabled="busy" @click="act(stage, { action: 'hold', label: '先停下' })">它是直接开始的：先停下，以后轮到这一段还是先问我</button>
         <PluginSlots at="flow.stage" :item-id="itemId" :stage="stage.id" />
       </div>

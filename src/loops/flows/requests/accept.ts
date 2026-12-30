@@ -20,7 +20,7 @@ import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { readFlow } from "../definitions.ts";
 import { usablePerson } from "../people.ts";
 import { creatable, loginGap, needLogin } from "../plugins/object-create.ts";
-import { aiPrint, flowWords } from "../team/consent.ts";
+import { aiPrint, flowWords, reviewScope } from "../team/consent.ts";
 import { stagesFor } from "../team/stages.ts";
 import { composeDetail, DAY, draftTicket, dueAtOf, readTicket, ticketFields, ticketLines, type Facts, type Ticket } from "./draft.ts";
 import type { PmoPermit } from "../../../context/items/tracking/pmo.ts";
@@ -40,7 +40,7 @@ type Picked = { id: string; by: string };
  * `agreed`：已经点过头的人。`ref`：他当初那句话，`msg:<id>`。发卡时记下的：`print` 是那份流程里 AI 的步骤（team/consent.ts），
  * `shown` 是走哪份流程、谁点头、建哪几张单和每个字段。点头时对不上，就是他没看过的内容，要重新发。
  */
-type Pending = { pmo: PmoPermit; chain: string; facts: Facts; tier: Picked; tickets: Ticket[]; agreed: string[]; ref: string | null; print?: string; shown?: string };
+type Pending = { pmo: PmoPermit; chain: string; facts: Facts; tier: Picked; tickets: Ticket[]; agreed: string[]; ref: string | null; print?: string; review?: string; shown?: string };
 
 const tierIn = async (app: App, p: Pending): Promise<Tier> => {
   const tier = (await tiersOf(app, p.facts.spaceId)).tiers.find((t) => t.id === p.tier.id);
@@ -140,7 +140,7 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
       runId: null, conversationId: null, userId: who, question, allowText: !first,
       ...(first ? {} : { options: [{ label: YES }, { label: NO }] }),
       ui: { head: { title: first ? "受理一件需求" : "一件需求等你点头", subtitle: f.title }, ...(links.length ? { links } : {}), ...(first ? { fields, submitLabel: "确定" } : {}) },
-      context: { handler: ASK, pmo: p.pmo, pending: { ...p, print: aiPrint(flow), shown: shownOf(tier, list) }, expiresAt: new Date(Date.now() + DAYS * 86_400_000).toISOString() },
+      context: { handler: ASK, pmo: p.pmo, pending: { ...p, print: aiPrint(flow), review: reviewScope(flow), shown: shownOf(tier, list) }, expiresAt: new Date(Date.now() + DAYS * 86_400_000).toISOString() },
     });
   });
 }
@@ -167,7 +167,7 @@ type Outcome = { to: "no" } | { to: "again" | "next" | "go"; p: Pending };
 async function outcome(app: App, ask: Ask, ctx: Record<string, unknown>): Promise<Outcome> {
   const p = ctx.pending as Pending;
   await requireRequest(app, p.facts, p.pmo, p.tickets.length > 0);
-  const agreed = [...p.agreed, ask.userId], tier = await tierIn(app, p), list = await drafts(app, tier, p), same = shownOf(tier, list) === p.shown;
+  const agreed = [...p.agreed, ask.userId], tier = await tierIn(app, p), list = await drafts(app, tier, p), same = shownOf(tier, list) === p.shown && reviewScope(await readFlow(app, tier.flow)) === p.review;
   let next: Pending;
   if (p.agreed.length) {
     if (ask.choice !== 0) return { to: "no" };
@@ -206,7 +206,7 @@ async function accept(app: App, p: Pending, ask: Ask) {
   const creator = creatorOf(tier, f);
   await agreeTickets(app, item.id, p.tickets, creator, ask.id);
   const kinds = p.tickets.map((t) => t.kind), line = await splits(app, tier, f.spaceId) ? await upgrade(app, item.id, f.ownerId) : null;
-  if (!line) await queueTickets(app, item, kinds, creator, { flow: tier.flow, nods: { users: p.agreed, print: p.print! } });
+  if (!line) await queueTickets(app, item, kinds, creator, { flow: tier.flow, nods: { users: p.agreed, print: p.print!, review: p.review } });
   else if (kinds.length) await queueTickets(app, item, kinds, creator);
   await audit(app, ask.userId, "request.accept", item.id, { ask: ask.id, requester: f.requesterId, agreed: p.agreed, tier: tier.id, tickets: p.tickets, creator });
   if (!line) return `受理了：[${item.title}](${webLink(app, `#/items/${encodeURIComponent(item.id)}`)})`;

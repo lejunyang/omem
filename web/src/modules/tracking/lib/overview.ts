@@ -17,7 +17,11 @@ export type Ticket = {
   links: { kind: string; kindLabel: string; key: string; title: string; url: string | null; status: Status | null }[];
   readAt: string | null; unreadable: { since: string; error: string } | null;
 };
+export const approvalStates: Record<string, string> = {
+  pending: "未到验收", stopped: "已停止", assign: "待指派", review: "待验收", passed: "验收通过", failed: "验收未通过",
+};
 export type RequestSummary = {
+  reviews?: { id: string; stage: string; status: string; reviewer: { id: string; name: string } | null }[];
   acceptedAt: string;
   current: { id: string; name: string; state: string; assignee: { id: string; name: string } | null }[];
   round?: number;
@@ -59,6 +63,9 @@ export function ownerOptions(rows: Row[]) {
   for (const r of rows) for (const { assignee } of r.request?.current ?? []) {
     if (assignee) seen.set("stage:" + assignee.id, "当前阶段 · " + assignee.name);
   }
+  for (const r of rows) for (const { reviewer } of r.request?.reviews ?? []) {
+    if (reviewer) seen.set("review:" + reviewer.id, "本次验收 · " + reviewer.name);
+  }
   return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => Number(!a.value) - Number(!b.value) || a.label.localeCompare(b.label, "zh"));
 }
 
@@ -99,12 +106,15 @@ const stagesOf = (r: Row) => [...r.stages.map(s => s.label), ...(r.request?.curr
 export const stageOptions = (rows: Row[]) => [...new Set(rows.flatMap(stagesOf))]
   .sort((a, b) => a.localeCompare(b, "zh")).map(label => ({ value: label, label }));
 const byOwner = (r: Row, owner: string) => owner === "any" || ownerKey(r) === owner ||
-  r.request?.current.some(s => s.assignee && "stage:" + s.assignee.id === owner);
-export type Filter = { column: string; stage?: string; owner: string; tier: string; signal: string; unreadable: boolean; q: string };
+  r.request?.current.some(s => s.assignee && "stage:" + s.assignee.id === owner) ||
+  r.request?.reviews?.some(s => s.reviewer && "review:" + s.reviewer.id === owner);
+export type Filter = { column: string; stage?: string; approval?: string; owner: string; tier: string; signal: string; unreadable: boolean; q: string };
 /** `owner` 为 `any` 不筛；空串是没写负责人的。`signal` 见 signals.ts。 */
 export function filterRows(rows: Row[], f: Filter) {
   const q = f.q.trim().toLowerCase();
-  return rows.filter(r => (!f.column || r.columns.includes(f.column)) && byOwner(r, f.owner) && (!f.stage || stagesOf(r).includes(f.stage)) && inTier(r, f.tier) && hasSignal(r, f.signal) && (!f.unreadable || r.unreadable)
+  return rows.filter(r => (!f.column || r.columns.includes(f.column)) && byOwner(r, f.owner) &&
+    (!f.approval || (f.approval === "unknown" ? !!r.request && !r.request.reviews?.length : r.request?.reviews?.some(s => s.status === f.approval))) &&
+    (!f.stage || stagesOf(r).includes(f.stage)) && inTier(r, f.tier) && hasSignal(r, f.signal) && (!f.unreadable || r.unreadable)
     && (!q || r.item.title.toLowerCase().includes(q) || r.objects.some(o => o.key.toLowerCase().includes(q))));
 }
 /** 看板从左到右；一次都没读到的没有阶段，单独放在最后。 */

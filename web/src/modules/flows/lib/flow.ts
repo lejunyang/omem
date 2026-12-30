@@ -3,6 +3,8 @@ import { dayKey, toWallDate } from "../../../lib/time.js";
 import type { GateReview, PluginEvidence, WaitingSignal } from "./flow-hooks.js";
 export type StageState = "pending" | "gated" | "doing" | "blocked" | "done" | "skipped" | "stale";
 export type FlowStage = {
+  acceptance?: { status: "pending" | "assign" | "review" | "passed" | "failed" | "stopped"; version?: string; reviewer?: string | null; decidedAt?: string };
+  reviewCard?: string;
   id: string; name: string; instruction: string; state: StageState; attempt: number;
   since: string; enteredAt: string | null; doneAt: string | null; by: string | null;
   waitingOn: string | null; evidence: string[]; note: string; gate: string; fixed: boolean;
@@ -232,6 +234,10 @@ export type FlowAction = { action: "confirm" | "hold" | "skip" | "done" | "reope
  * (做完了, 开始 / 先别做, 确认); one handed to someone else gets the owner's “替 小王 …”, recorded as done for him.
  */
 export function stageActions(s: FlowStage, me?: string | null): FlowAction[] {
+  if (s.acceptance && s.state !== "gated") {
+    if (heldByMe(s, me)) return [];
+    return ["blocked", "doing"].includes(s.state) ? [{ action: "reopen", label: "重新指派", reason: true }] : [];
+  }
   const holder = heldBy(s);
   if (holder && heldByMe(s, me)) {
     if (s.state === "gated") return [{ action: "confirm", label: "开始" }, { action: "hold", label: "先别做" }];
@@ -257,7 +263,17 @@ export function stageActions(s: FlowStage, me?: string | null): FlowAction[] {
   if (s.state === "doing" && s.by === "owner") return [{ action: "done", label: s.card?.askId === null ? "我做完了" : "做完了" }, { action: "skip", label: "跳过这一段", reason: true }];
   return [];
 }
+export function reviewWords(s: FlowStage): string {
+  const a = s.acceptance;
+  if (!a) return "";
+  if (a.status === "stopped") return "流程已停止，未形成验收决定";
+  if (a.status === "assign") return "待事项主人指定独立验收人和交付版本";
+  if (a.status === "review") return `等${a.reviewer || "验收人"}核对本次交付`;
+  if (a.status === "passed" || a.status === "failed") return [a.reviewer, a.status === "passed" ? "验收通过" : "验收未通过", a.decidedAt && clockTime(a.decidedAt)].filter(Boolean).join(" · ");
+  return s.state === "blocked" ? s.note : "待交付后指派验收人";
+}
 export function nextWords(s: FlowStage, who?: string | null, me?: string | null) {
+  if (s.acceptance && s.state !== "gated") return [s.name, reviewWords(s), s.acceptance.version].filter(Boolean).join(" · ");
   const task = (s.instruction || s.name).replace(/[。！？\s]+$/, "");
   // A stage handed to a person: theirs to do, let start or confirm; the item's owner may still click for them.
   const holder = s.state === "blocked" ? null : heldBy(s);

@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import type { RequestSummary } from "../lib/overview";
+import { approvalStates, type RequestSummary } from "../lib/overview";
 
-defineProps<{ request: RequestSummary; status: string | null }>();
+const props = defineProps<{ request: RequestSummary; status: string | null }>();
+const reviewing = (id: string) => props.request.reviews?.some(r => r.id === id);
 const states: Record<string, string> = { doing: "进行中", gated: "等确认", blocked: "受阻", stale: "待复核" };
 </script>
 
 <template>
   <div class="request">
-    <span v-if="!request.current.length" class="muted">{{ status === "done" ? "事项已完成" : "已受理" }}</span>
-    <div v-for="s in request.current" :key="s.id">
+    <span v-if="!request.current.length && !request.reviews?.length" class="muted">{{ status === "done" ? "事项已完成" : "已受理" }}</span>
+    <div v-for="s in request.current.filter(s => !reviewing(s.id))" :key="s.id">
       <strong>{{ s.name }}</strong> · {{ states[s.state] ?? s.state }}<template v-if="s.assignee"> · {{ s.assignee.name }}</template>
+    </div>
+    <div v-for="r in request.reviews" :key="r.id" class="approval">
+      <strong>{{ r.stage }}</strong> · {{ approvalStates[r.status] ?? r.status }}<template v-if="r.reviewer"> · {{ r.reviewer.name }}</template>
     </div>
   </div>
 </template>

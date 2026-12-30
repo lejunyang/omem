@@ -86,7 +86,7 @@ import { seedMaterial } from "./doc-screens-material.ts";
 import { seedOwnRules } from "./doc-screens-own-rules.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
-import { seedFlowDecision } from "./doc-screens-flow.ts";
+import { seedAcceptance, seedFlowDecision } from "./doc-screens-flow.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
 import { seedWorldResults } from "./doc-screens-worlds.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
@@ -2887,7 +2887,8 @@ async function seedScenarioB() {
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
-if (serveOnly || !only || only.includes("team-tracking-local")) {
+let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
+if (serveOnly || !only || only.some(s => ["team-tracking-local", "flow-acceptance"].includes(s))) {
   const spaceId = "shipping";
   await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
   for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
@@ -2897,6 +2898,7 @@ if (serveOnly || !only || only.includes("team-tracking-local")) {
       { id: "review", name: step, by: "wait", fixed: false },
     ] }, { actor: "owner", userId: item.userId });
   }
+  acceptance = await seedAcceptance(app, spaceId);
 }
 const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
@@ -3172,6 +3174,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "item-flow", path: `/items/${flowItem.id}`, width: 1440, prepare: async (p) => { await p.getByRole("region", { name: "事项流程", exact: true }).scrollIntoViewIfNeeded(); } },
   // 流程里的插件: the checks of `local-check` on the flows page, and the item the check stopped (its card on top).
   { name: "flow-plugin-checks", path: "/flows", prepare: async (p) => { await p.getByRole("button", { name: /本机检查/ }).first().click(); await p.waitForTimeout(800); await p.locator("#flow-checks-title").evaluate((el) => el.closest("section")?.scrollIntoView({ block: "end" })); await p.waitForTimeout(400); } },
+  { name: "flow-acceptance", path: `/work/${acceptance?.item.id}?tab=flow`, space: "shipping", prepare: async p => {
+    await p.getByRole("link", { name: "指定本次验收人" }).first().waitFor();
+    await p.mouse.move(4, 4);
+  } },
   { name: "flow-stage-action", path: `/work/${flowDecision?.item.id}?tab=flow`, prepare: async (p) => {
     await p.getByRole("button", { name: "允许这个仓库", exact: true }).first().waitFor();
     await p.waitForTimeout(400);

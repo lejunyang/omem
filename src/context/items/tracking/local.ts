@@ -16,6 +16,7 @@ import type { Levels } from "./tiers.ts";
 export const RECENT = 7 * 86_400_000;
 export type RequestSummary = {
   acceptedAt: string;
+  reviews: { id: string; stage: string; status: string; reviewer: { id: string; name: string } | null }[];
   current: { id: string; name: string; state: string; assignee: { id: string; name: string } | null }[];
   round?: number;
 };
@@ -40,7 +41,7 @@ export async function accepted(app: App, reader: string, space = "", at = Date.n
 }
 
 async function summary(app: App, reader: string, r: RequestRow): Promise<RequestSummary> {
-  const request: RequestSummary = { acceptedAt: r.accepted_at, current: [] };
+  const request: RequestSummary = { acceptedAt: r.accepted_at, current: [], reviews: [] };
   const [flow] = await readObjects({ app, readers: [reader], spaces: [r.space_id], via: { consumer: "tracking" } },
     [{ kind: "flows", where: { ref: "item:" + r.id } }]);
   const record = flow.records[0];
@@ -49,8 +50,14 @@ async function summary(app: App, reader: string, r: RequestRow): Promise<Request
   const round = values.find(v => v.field === "round")?.value;
   if (typeof round === "number") request.round = round;
   for (const stage of values) {
-    if (stage.field !== "state" || !stage.key || typeof stage.value !== "string" || !["doing", "blocked", "gated", "stale"].includes(stage.value)) continue;
+    if (!stage.key || typeof stage.value !== "string") continue;
     const at = (field: string) => values.find(v => v.field === field && v.key === stage.key)?.value;
+    if (stage.field === "acceptance") {
+      const id = at("reviewer");
+      request.reviews.push({ id: stage.key, stage: String(at("stage") ?? stage.key), status: stage.value,
+        reviewer: typeof id === "string" ? { id, name: await nameForOthers(app, id) } : null });
+    }
+    if (stage.field !== "state" || !["doing", "blocked", "gated", "stale"].includes(stage.value)) continue;
     const id = at("assignee");
     request.current.push({ id: stage.key, name: String(at("stage") ?? stage.key), state: stage.value,
       assignee: typeof id === "string" ? { id, name: await nameForOthers(app, id) } : null });

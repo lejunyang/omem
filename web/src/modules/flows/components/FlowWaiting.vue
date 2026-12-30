@@ -8,7 +8,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import RichText from "../../../ui/RichText.vue";
 import { readableIds } from "../../work/lib/work";
 import { state } from "../../../store";
-import { heldBy, heldByMe, nextWords, ownerTurn, stageActions, stageWords, type FlowAction, type FlowStage, type FlowView } from "../lib/flow";
+import { heldBy, reviewWords, heldByMe, nextWords, ownerTurn, stageActions, stageWords, type FlowAction, type FlowStage, type FlowView } from "../lib/flow";
 
 /**
  * The stages of an item's flow waiting for the owner (their turn, a question, or stuck), answered in
@@ -159,7 +159,14 @@ async function answer(s: FlowStage, choice?: number) {
     </p>
     <p v-if="error" class="error small" role="alert">{{ error }}</p>
     <section v-for="s in waiting" :key="`w-${s.id}`" class="turn" :class="{ theirs: theirs(s), following: s.card?.linked && s.state === 'doing' && !s.card.askId }" :aria-label="`${head(s)}：${s.name}`">
-      <template v-if="s.card && !theirs(s)">
+      <template v-if="s.acceptance && s.state !== 'gated'">
+        <div class="turn-head"><strong>{{ s.name }}</strong></div>
+        <p>{{ reviewWords(s) }}</p>
+        <p v-if="s.acceptance.version">{{ s.acceptance.version }}</p>
+        <router-link v-if="s.reviewCard" class="btn primary sm" :to="`/ui/${s.reviewCard}`">{{ s.acceptance.status === "assign" ? "指定本次验收人" : "核对并验收" }}</router-link>
+        <router-link v-else class="link small" :to="`/items/${item.id}/flow`">查看流程</router-link>
+      </template>
+      <template v-else-if="s.card && !theirs(s)">
         <div class="turn-head"><Icon :name="s.state === 'blocked' ? 'alert' : s.card.linked ? 'clock' : 'check'" :size="16" /><strong>{{ s.card.title }}</strong></div>
         <router-link class="small" :to="s.card.flowUrl.slice(s.card.flowUrl.indexOf('#') + 1)">事项流程页：{{ s.card.itemTitle }}</router-link>
         <div v-for="(section, index) in s.card.sections" :key="`${index}-${section.label}`" class="words">

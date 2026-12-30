@@ -144,6 +144,11 @@ stages:
 | `person: <人>` | 交给指定的一个人做（见下文“交给某个人”） | 那个人说做完了；也可写 Git 信号 |
 | `role: <角色>` | 交给团队跟踪设置里这个角色现在的人，其余和 `person` 一样 | 同 `person` |
 | `wait` | 什么都不做，只等 | 信号 |
+| `wait` 并声明 `acceptance: { independent: true }` | 事项主人指定本次验收人和版本，可在 `acceptance.role` 填预选角色 | 仅限本版验收卡上的决定。不得另配条件、完成信号或助手执行 |
+
+**独立验收。** [可选模板](../../../flows/library/local-delivery.yaml)只到验收。原有交付和普通角色规则不变。[验收处理](../../../src/loops/flows/engine/acceptance.ts)使用原来的提问和阶段控制记录。没有验收人就只等指派，其他分支可以继续。提交时核对当前权限、事项范围、开始时间、轮次、尝试、上游阶段、验收人和交付版本。
+
+上游重开会撤回旧卡，之前的决定仅留作历史。验收未通过时等事项主人重新交付。每次指派、验收和重开都保留在阶段记录中。验收回执和发布回执分别处置，详见[团队跟踪](team-tracking.md)。
 
 **替人建单（`create: true`）**：插件的对象写了 `create` 才能用（[plugins.md](../plugins.md) “替人建单”），实现在 `src/loops/flows/requests/tickets.ts`。
 

@@ -27,6 +27,10 @@ describe("总览怎么读", () => {
     expect(filterRows([r], filter)).toEqual([r]);
     expect(filterRows([r], { ...filter, owner: "stage:wang" })).toEqual([r]);
     expect(filterRows([r], { ...filter, stage: "测试" })).toEqual([]);
+    expect(filterRows([r], { ...filter, approval: "unknown" })).toEqual([r]);
+    r.request!.reviews = [{ id: "r", stage: "核实", status: "passed", reviewer: { id: "c", name: "小陈" } }];
+    expect(filterRows([r], { ...filter, approval: "unknown" })).toEqual([]);
+    expect(filterRows([r], { ...filter, owner: "review:c", approval: "passed" })).toEqual([r]);
   });
   it("停了几天写服务端算好的工作日；只有日期的不按时区挪", () => {
     expect(stayed(stage("fe", "研发", "2026-12-18", 3), now)).toBe("停了 3 个工作日");

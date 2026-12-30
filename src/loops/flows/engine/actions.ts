@@ -126,6 +126,8 @@ export async function stageCaller(app: App, itemId: string, stageId: string, use
   const d = f?.definition.stages.find((x) => x.id === stageId);
   const s = d ? await getStage(app, itemId, stageId) : null;
   if (f && s && roundGate(f, s) && userId !== item.userId) throw new HttpError(403, "开始新一轮需要事项本人确认");
+  if (d?.acceptance && action !== "reopen" && !(f && s && roundGate(f, s) && (action === "confirm" || action === "hold")))
+    throw new HttpError(403, "独立验收请使用本次验收卡，不能代点、补录或跳过");
   const named = !!d && (!!byPerson(d) || !!gatePerson(d));
   if (userId === item.userId || userId === OWNER && named) {
     const holder = s?.assignee && s.assignee !== userId && s.assignee !== item.userId ? s.assignee : null;
@@ -235,6 +237,8 @@ export async function actionNow(app: App, itemId: string, stageId: string, actio
   if (!f) throw new HttpError(409, "事项没有流程");
   const d = definition(f, stageId);
   let s = await getStage(app, itemId, stageId);
+  if (d.acceptance && action !== "reopen" && !(roundGate(f, s) && (action === "confirm" || action === "hold")))
+    throw new HttpError(403, "独立验收请使用本次验收卡");
   // The owner's own turn done needs no reason: doing it was the point.
   if (action === "done" && humanStage(d) && s.state === "doing" && !note.trim()) note = "本人做完了";
   if (["skip", "done", "reopen"].includes(action) && !note.trim()) throw new HttpError(400, "需要写明原因或说明");
@@ -293,6 +297,8 @@ export function reopenStage(app: App, itemId: string, stageId: string, reason: s
     if (opts.startedAt && ((await itemFlow(app, itemId))?.startedAt !== opts.startedAt || (await itemFlow(app, itemId))?.endedAt)) throw new HttpError(409, "流程已有新的状态");
     if (!reason.trim()) throw new HttpError(400, "重开需要原因");
     const f = await itemFlow(app, itemId);
+    if (f && definition(f, stageId).acceptance && (by.actor !== "owner" || by.userId !== (await getItem(app, itemId)).userId))
+      throw new HttpError(403, "独立验收要由事项主人重新指派");
     if (f && await assertReconcileStage(app, f, await getStage(app, itemId, stageId), by, refs)) {
       const s = await getStage(app, itemId, stageId);
       const d = definition(f, stageId);

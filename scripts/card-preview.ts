@@ -79,6 +79,17 @@ async function samples(): Promise<Record<string, Card>> {
   app.config.webUrl = "https://omem.example.test";
   try {
     const cards: Record<string, Card> = {};
+    if (!only || only.some(name => ["acceptance-assign", "acceptance-review"].includes(name))) {
+      const { seedAcceptance } = await import("./doc-screens-flow.ts");
+      const { answerAsk } = await import("../src/kernel/asks/asks.ts");
+      const spaceId = "sample-acceptance";
+      await createSpace(app, { id: spaceId, name: "结算小组", kind: "project" });
+      const demo = await seedAcceptance(app, spaceId);
+      const assignment = await demo.ask();
+      cards["acceptance-assign"] = await askCard(app, assignment);
+      await answerAsk(app, assignment.id, { by: "owner", value: { reviewer: demo.reviewer, version: "第 3 版，对照退款清单核对三笔拆单。" } });
+      cards["acceptance-review"] = await askCard(app, await demo.ask());
+    }
     if (!only || only.includes("request-accept")) {
       const { saveTracking } = await import("../src/context/items/tracking/settings.ts");
       const { proposeRequest } = await import("../src/loops/flows/requests/accept.ts");

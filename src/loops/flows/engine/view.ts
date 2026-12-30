@@ -135,6 +135,11 @@ export async function flowView(app: App, id: string) {
         ? [...(s.control.pluginEvidence ?? s.evidence.map(text => ({ text }))), ...review.failed.flatMap(v => v.evidence ?? [])]
         : s.control.pluginEvidence ?? [];
       return { id: d.id, name: d.name, instruction: d.note ?? "", state: s.state, recorded: !!s.control.recorded, autoStarted: !!s.control.grantedGate, attempt: s.attempt, since: s.since, enteredAt: s.enteredAt, doneAt: s.doneAt, by: s.by, waitingOn: s.waitingOn, evidence: s.evidence, links: s.control.links ?? [], pluginEvidence, gateReview: review ? { ...review, ask: reviewAskId ? gateAsks.get(reviewAskId) ?? null : null } : undefined, note: ROUTINE.has(s.note) || WAITING_NOTE.test(s.note) ? "" : s.note, result: await stageResult(app, id, s), gate: typeof d.gate === "object" ? "person" as const : d.gate, fixed: d.fixed,
+        ...(d.acceptance && { acceptance: {
+          status: f?.endedAt && !s.control.acceptance?.decision ? "stopped" : s.control.acceptance?.status ?? "pending", version: s.control.acceptance?.version,
+          reviewer: s.control.acceptance?.reviewer ? await displayName(app, s.control.acceptance.reviewer) : null,
+          decidedAt: s.control.acceptance?.decidedAt,
+        } }),
         ...await people(app, item, d, s),
         round: s.round, ai: d.ai ?? null, execution: s.control.execution ?? null, actualAI: await actualStageAI(app, s), waitUntil: s.control.waitUntil ?? null, at: d.at ?? null, window: d.window ?? null, budget: d.budget ?? null, usedMinutes: await stageDriver(d)?.usedMinutes?.(app, s, new Date()) ?? await usedMinutes(app, s, new Date()), escalate: d.escalate ?? null, escalations: s.control.escalations ?? 0, descriptions: await describeStage(d, personLabel(app, false, item.spaceId)),
         carrier: { kind, ...(typeof d.by === "object" && "runner" in d.by ? { runner: runnerIdentity(d.by.runner) } : {}), label: typeof d.by === "object" && "runner" in d.by ? (await describeStage(d)).carrier : kind === "trials" ? "助手，一个一个去试" : kind === "fixes" ? "助手，一条一条去改" : kind === "person" ? await personLabel(app, false, item.spaceId)(byPerson(d)!) : objectKind(kind)?.label ?? (kind === "owner" ? "你" : kind === "wait" ? "只等进展" : typeof d.by === "object" && "run" in d.by && d.by.run.agent && d.by.run.agent !== "assistant" ? d.by.run.agent : "助手"), ...(object ? { link: object.link } : (s.by === s.control.runId && !!s.by) ? { link: `#/runs/${s.by}` } : {}) },
@@ -155,6 +160,7 @@ export async function flowStageCards(app: App, itemId: string, userId: string) {
   if (!f || f.endedAt) return cards;
   const owner = item.userId === userId;
   for (const s of await itemStages(app, itemId)) {
+    if (s.control.acceptance) continue;
     // The person a stage is handed to sees only the card put to them.
     if (!owner) {
       const ask = s.assignee === userId && s.askId ? await getAsk(app, s.askId) : undefined;

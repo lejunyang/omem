@@ -6,6 +6,7 @@ import { nameForOthers, userName } from "../../../core/users.ts";
 import { HttpError, json, now, truncate, webLink } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { addRunEvent, createRun, getRun } from "../../../kernel/agent/run/runs.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { cancelAsk, createAsk, registerAskHandler, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import type { RunContext } from "../../../kernel/runs/handlers.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
@@ -20,7 +21,7 @@ import { beginFlow, type Nods } from "./begin.ts";
 /**
  * 替人建的单子（docs/v2/loops/team-tracking.md 3.2、5.4）。`item_tickets` 一件事项一种单子一行，先写下“正在建”再调工具；
  * 每次动手之前都按同一个幂等键查一遍有没有建过，所以重试、重启、别的设备都不会建出第二张。只用点头那个人自己的登录，
- * 没同意过的、和同意时不一样的都先问。状态：agreed 同意了还没建，calling 正在建，made 建好并挂上，asking 等人看，declined 他说不建。
+ * 没同意过的、和同意时不一样的都先问。状态：agreed 同意了还没建，calling 正在建，made 建好并挂上，asking 等人看，declined 不再建，用户拒绝或受理依据已变（fields.reviewExpired）。
  */
 type State = "agreed" | "calling" | "made" | "asking" | "declined";
 type Row = { item_id: string; kind: string; user_id: string; node: string; state: State; fields: string; run_id: string | null; ask_id: string | null; object_id: string | null };
@@ -30,6 +31,7 @@ const YES = "建", NO = "不建";
 export const ticketRow = (app: App, itemId: string, kind: string) => one<Row>(app.db, "select * from item_tickets where item_id=? and kind=?", itemId, kind);
 export const ticketRows = (app: App, itemId: string) => all<Row>(app.db, "select * from item_tickets where item_id=? order by created_at,kind", itemId);
 const agreedOf = (r: Row): Ticket => ({ kind: r.kind, ...json<Omit<Ticket, "kind">>(r.fields, { values: {}, own: [] }) });
+const reviewExpired = (r: Row) => r.state === "declined" && !!json<{ reviewExpired?: boolean }>(r.fields, {}).reviewExpired;
 const here = (app: App, r: Row) => r.node === nodeId(app);
 const labelOf = (kind: string) => creatable(kind)?.label ?? kind;
 
@@ -99,7 +101,23 @@ export async function runRequestWork(ctx: RunContext) {
   const item = await getItem(app, itemId);
   if (!await itemActionAllowed(app, item, !!kinds.length, ctx.run.input))
     return { quiet: true, summary: "空间受理已暂停或授权已变化，保留事项，未开始流程或建单。" };
-  if (start && !await itemFlow(app, itemId)) await beginFlow(app, itemId, start.flow, start.nods);
+  if (start && !await itemFlow(app, itemId)) {
+    const plan = await beginFlow(app, itemId, start.flow, start.nods);
+    if (plan.expired) {
+      // The periodic ticket sweep must not resume a create on the now obsolete consent.
+      await withinTx(app.db, async () => {
+        for (const row of await ticketRows(app, itemId)) {
+          if (row.run_id !== ctx.run.id || row.state !== "agreed") continue;
+          const fields = { ...json<Record<string, unknown>>(row.fields, {}), reviewExpired: true };
+          await run(app.db, "update item_tickets set state='declined',fields=?,run_id=null,updated_at=? where item_id=? and kind=? and run_id=? and state='agreed'",
+            JSON.stringify(fields), now(), itemId, row.kind, ctx.run.id);
+        }
+        await addItemEvent(app, itemId, "stage", plan.note, "host");
+        await notify(app, { userId: item.userId, title: item.title, body: plan.note, link: `#/items/${encodeURIComponent(item.id)}/flow` });
+      });
+      return { quiet: true, summary: plan.note };
+    }
+  }
   for (const kind of kinds) await makeTicket(app, ctx.run.id, itemId, kind);
   const lines = await seqFlatMap(kinds, async (kind) => { const r = await ticketRow(app, itemId, kind); return r ? [await ticketState(app, r)] : []; });
   return { text: lines.join("\n"), summary: lines.join("；") };
@@ -108,6 +126,7 @@ export async function runRequestWork(ctx: RunContext) {
 /** 一张单子现在怎么样，一句话。 */
 async function ticketState(app: App, r: Row) {
   const label = labelOf(r.kind), o = r.object_id ? await objectRow(app, r.object_id) : undefined;
+  if (reviewExpired(r)) return `${label}的原确认已失效，请重新核对流程`;
   if (r.state === "made") return `${label}建好了${o ? `：[${o.title || o.key}](${o.link})${o.read_at ? "" : "，还没读到它的状态"}` : ""}`;
   return r.state === "agreed" ? `${label}还没建，条件齐了就建` : r.state === "calling" ? `${label}正在建` : r.state === "asking" ? `${label}没建成，另发了一张卡问你` : `${label}按你说的没有建`;
 }
@@ -235,10 +254,10 @@ export async function ticketTurn(app: App, item: Item, kind: string): Promise<{ 
   if (!await itemActionAllowed(app, item, true)) return { note: "受理授权已变化，暂不建单。已有单据仍可手工关联。", waitingOn: null, askId: null };
   const facts = await factsOf(app, item);
   const asking = async (userId: string, askId: string | null) => ({ note: `建${label}之前要先答一张卡`, waitingOn: userId === item.userId ? "owner" : await nameForOthers(app, userId), askId });
-  if (!r || r.state !== "made" && !here(app, r)) {
+  if (!r || reviewExpired(r) || r.state !== "made" && !here(app, r)) {
     const draft = await draftTicket(app, def, facts, item);
     if (draft.waits.length) return { note: `${waitsText(draft.waits)}，再问你要不要建${label}`, waitingOn: null, askId: null };
-    const gap = r ? "这张单子是在另一台设备上同意的，那边会去建；要在这台上建就点“建”" : "流程走到了这一步，这张单子还没有人同意过建";
+    const gap = r && reviewExpired(r) ? "验收流程已经变化，请核对后重新确认这张单子" : r ? "这张单子是在另一台设备上同意的，那边会去建；要在这台上建就点“建”" : "流程走到了这一步，这张单子还没有人同意过建";
     return asking(item.userId, (await askTicket(app, item, def, item.userId, draft, gap)).id);
   }
   if (r.state === "asking") return asking(r.user_id, r.ask_id);

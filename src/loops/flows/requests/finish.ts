@@ -1,8 +1,9 @@
 import type { App } from "../../../core/app.ts";
-import { one } from "../../../core/db.ts";
+import { one, withinTx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, json, sameJson, webLink } from "../../../core/util.ts";
+import { itemAccess } from "../../../context/items/access.ts";
 import { addItemEvent, getItem, type Item } from "../../../context/items/store.ts";
 import { createAsk, registerAskHandler, setAskResult } from "../../../kernel/asks/asks.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
@@ -15,6 +16,7 @@ import { linkedItems, objectRow } from "../plugins/object-read.ts";
 import { objectsOfKind } from "../plugins/objects.ts";
 import { requesterOf } from "./draft.ts";
 import { itemActionAllowed, requireItemAction } from "./policy.ts";
+import { getStage, type Acceptance } from "../store.ts";
 import { ticketRows } from "./tickets.ts";
 
 /**
@@ -46,6 +48,7 @@ export async function noteShipped(app: App, objectId: string, status: string) {
     const r = together ? rows.find((x) => def.shipped!.includes(x.status)) ?? read : read, out = def.shipped.includes(r.status);
     const requester = await requesterOf(app, itemId);
     if (!requester || await one(app.db, "select 1 from item_events where item_id=? and kind=? and text like '已上线%'", itemId, TOLD)) continue;
+    if (!out && await one(app.db, "select 1 from item_events where item_id=? and kind=? and text like '没有上线%' and source_refs=?", itemId, TOLD, JSON.stringify([`object:${r.id}`]))) continue;
     const item = await getItem(app, itemId), result = `${def.label}《${r.title}》${def.statuses[r.status]}`;
     if (!await itemActionAllowed(app, item) || !await can(app, requester, "space.read", item.spaceId)) continue;
     await addItemEvent(app, itemId, TOLD, `${out ? "已上线" : "没有上线"}：${result}，告诉${await nameForOthers(app, requester)}`, "host", [`object:${r.id}`]);
@@ -54,21 +57,43 @@ export async function noteShipped(app: App, objectId: string, status: string) {
   }
 }
 
+type Reviewed = { stageId: string; decision: string };
+/** This result only speaks for the version the reviewer saw. A later release is a separate fact. */
+export async function noteAcceptance(app: App, item: Item, stageId: string, review: Acceptance) {
+  const { decision, status } = review;
+  if (!decision || status !== "passed" && status !== "failed") return;
+  await withinTx(app.db, async () => {
+    const current = await getStage(app, item.id, stageId);
+    if (current.control.acceptance?.decision !== decision || current.control.acceptance.status !== status) return;
+    const requester = await requesterOf(app, item.id);
+    if (!requester || item.visibility === "private" || !await itemActionAllowed(app, item) ||
+        !await can(app, requester, "space.read", item.spaceId)) return;
+    const refs = ["ask:" + decision];
+    if (await one(app.db, "select 1 from item_events where item_id=? and kind=? and source_refs=?", item.id, TOLD, JSON.stringify(refs))) return;
+    const result = status === "passed" ? "已通过业务验收，上线情况另行确认" : "本次业务验收未通过，等待处理";
+    await tellRequester(app, item, requester, `你提的「${item.title}」${result}。`, { stageId, decision });
+    await addItemEvent(app, item.id, TOLD, `第 ${current.round} 轮${result}，已准备回执`, "host", refs);
+  });
+}
+
 /** 群里的话先给实例主人看过再发；他是私聊或在网页上说的，就直接通知他本人。 */
-async function tellRequester(app: App, item: Item, requester: string, text: string) {
+async function tellRequester(app: App, item: Item, requester: string, text: string, review?: Reviewed) {
   const pmo = await requireItemAction(app, item);
   const to = await groupPlace(app, item, pmo?.conversationId);
-  if (!to) return void await notify(app, { userId: requester, title: item.title, body: text, link: `#/items/${encodeURIComponent(item.id)}` });
+  if (!to) return void await notify(app, { userId: requester, title: item.title, body: text, ...(await itemAccess(app, requester, item, "read") && { link: `#/items/${encodeURIComponent(item.id)}` }) });
   await createAsk(app, {
     runId: null, conversationId: null, userId: (await hostAccount(app)).userId, allowText: false, options: [{ label: "发" }, { label: "不发" }],
     question: `回到${await nameForOthers(app, requester)}当初提需求的那句话下面，由机器人告诉他结果吗？\n\n${text}`,
     ui: { head: { title: "告诉提需求的人", subtitle: item.title } },
-    context: { handler: TELL_ASK, pmo, itemId: item.id, to, text },
+    context: { handler: TELL_ASK, pmo, itemId: item.id, to, text, review },
   });
 }
 async function checkReply(app: App, ctx: Record<string, unknown>) {
   const item = await getItem(app, String(ctx.itemId));
   const pmo = await requireItemAction(app, item, false, ctx);
+  const review = ctx.review as Reviewed | undefined;
+  if (review && (item.visibility === "private" || !await (await import("../engine/acceptance.ts")).currentDecision(app, item, review.stageId, review.decision)))
+    throw new HttpError(409, "验收结果已变化，请核实当前版本，不能发送这张回执");
   if (!pmo || !sameJson(ctx.to, await groupPlace(app, item, pmo.conversationId)))
     throw new HttpError(409, "原回执的目标已变化，请重新确认");
   const requester = await requesterOf(app, item.id);

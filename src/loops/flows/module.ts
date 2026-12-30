@@ -104,7 +104,7 @@ export const flowsModule: ModuleManifest = {
       void import("../../context/items/tracking/signals/round.ts").then(m => dbAfter(() => m.signalRound(app))).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },
   }],
-  askHandlers: ["flow-stage", "flow-auto-start", "flow-plugin-gate", "flow-save", "flow-reconcile-step", "request-accept", "request-ticket", "request-flow", "request-tell", "request-finish"],
+  askHandlers: ["flow-stage", "flow-auto-start", "flow-plugin-gate", "flow-save", "flow-reconcile-step", "request-accept", "request-acceptance", "request-ticket", "request-flow", "request-tell", "request-finish"],
   // 本地试验仍用 study-trial；与某一轮阶段绑定的旧队列也不能在流程关闭后跑。
   runInputKeys: ["flowStartedAt"],
   consumers: consumers.filter(c => c.id.startsWith("flow-") || c.id === "flows.engine"),
