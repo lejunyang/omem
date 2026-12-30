@@ -6115,6 +6115,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ig-16 | 同一条线从 1 件增到 300 件未结事项 | 查询次数相同。接口按逾期、卡住天数、临期排序，返回前 200 件和 `more: true`，汇总仍计 300 件。工具先列每人的汇总，全文最多 3000 字。 | `test/context/items/lines/line-overview.test.ts` |
 | ig-17 | 实例主人打开团队线问进度，给小王挂上 4 件逾期、卡住或临期的事。再让空间管理员关掉其中一条线 | 默认关闭时零提问。开启后每人每天最多问 3 件，同群合并。单线关闭后跳过。私聊要同时满足总设置、找不到可用群和成员开启推送。免打扰结束再问 | `test/context/items/lines/team-line-ask.test.ts`、`line-ask-settings.test.ts`、`test/kernel/config/team-lines.test.ts` |
 | ig-18 | 小王引用群里的进度提问，或在 24 小时内接话。2 个工作日后查看提问和近况 | 只收被问者的回答，点名标题时只记对应事项，分不清时逐件注明“一起回答的”。未答的记为“没回答”。线近况和数据页能核对提问、已答、没回答和没处问的数 | `test/context/items/lines/team-line-ask.test.ts`、`test/adapters/channels/lark/lark-instance.test.ts` |
+| ig-18a | 私聊询问后换群、到阶段提醒时间、换人、出现新风险或进入放行。两群并发，确认期间撤权或转交。见 `test/context/items/lines/reminder-budget.test.ts` | 同一人同一事项同一决定只收到一次。其他决定各自核实，跨入口合计不超过每天上限。原交接卡保留。无权继续问时不升级成没答，不抬高提醒间隔 |
 | ig-19 | 一条共同的线没有建关注，主人是没开例行推进的成员，主助手角色配了共享后端；线上记一条新变化，等一次巡检 | 这条线被看了一眼，用的是共享后端，不走他自己的账号；同一天不看第二次；没有变化、也没有临期的线不看 | `test/loops/intake/listen-assist.test.ts`、`test/kernel/agent/accounts/background-shared.test.ts` |
 | ig-20 | 线上小林有一件标了“等待”的事项，主人小王和小周分别看近况 | 两人看到的按人件数一样，和小林自己事项页的数对得上；读不到内容的只写还有几件 | `test/context/items/lines/line-overview.test.ts` |
 | ig-21 | 周五晚上到周一早上之间到了该问进度的时候；另一位成员关了“问进度时在群里 @ 我” | 周末和 10 点前不问；关了的那位在群里收不到 @，工作页和下一张事项卡上有这个问题 | `test/context/items/lines/team-line-ask.test.ts` |

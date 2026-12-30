@@ -12,7 +12,7 @@ export type PostItem = {
   /** 说的是哪一次：同一次说过、或者说了不发的，不再提。 */
   key: string;
   /** 推进：找谁，和回答记到哪里要用的几样。 */
-  userId?: string; title?: string; lineId?: string | null; runId?: string | null;
+  userId?: string; lastProgressAt?: string; title?: string; lineId?: string | null; runId?: string | null;
 };
 /** 发出去以后：谁在群里回应了、有人回了负面表情、被撤回、更新不了了。 */
 export type Outcome = { reply?: { by: string; at: string }; disliked?: string; recalled?: string; stuck?: string };

@@ -74,6 +74,9 @@ it("成员原话和提议版本都要核实，确认后只安排一次只读复�
     confirmedBy: "owner", state: "reported", evidence: "item:" + item.id + "#change=" + input.change }));
   expect((await fields({ boardAccess: "read" })).records).toEqual([]);
   expect((await getItem(app, item.id)).dueAt).toBe(item.dueAt);
+  const { holdingProgress } = await import("../../../../src/context/items/commitments/store.ts");
+  expect(await holdingProgress(app, item, "lin", new Date(at(25)))).toBe(true);
+  expect(await holdingProgress(app, item, "other", new Date(at(25)))).toBe(false);
   const counts = async () => (await one<{ n: number }>(app.db, "select count(*) n from asks"))!.n;
   const before = await counts();
   await checkDueCommitments(app, new Date(at(29)));
@@ -81,6 +84,7 @@ it("成员原话和提议版本都要核实，确认后只安排一次只读复�
   await checkDueCommitments(app, new Date(at(31)));
   await checkDueCommitments(app, new Date(at(32)));
   expect((await view())!.current[0].state).toBe("review");
+  expect(await holdingProgress(app, item, "lin", new Date(at(32)))).toBe(false);
   expect((await fields()).records[0].revision).not.toBe(current.revision);
   expect(await all(app.db, "select id from item_events where kind='commitment-review'")).toHaveLength(1);
   expect(await counts()).toBe(before);

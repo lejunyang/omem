@@ -1,17 +1,16 @@
 import { seqFind } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { activeUser, findUser } from "../../../core/users.ts";
-import { zoneMidnight, zonedParts } from "../../../core/util.ts";
+import { askedSoFar, blocked, decisionOf, delivering, lookBack, reminderAllowed, reminderKey, repeated } from "./reminder-budget.ts";
+import { HttpError } from "../../../core/util.ts";
 import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import type { SentRef } from "../../../kernel/channels/contract.ts";
 import { channelOf, sendTo } from "../../../kernel/channels/registry.ts";
 import { selfAssist } from "../../../kernel/identity/member-assist.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
-import { workdayHour, workdaysSince } from "../../../kernel/runs/work-hours.ts";
+import { workdayHour } from "../../../kernel/runs/work-hours.ts";
 import { itemPushOn } from "../item-push.ts";
-import { createProgressAsk, isTeamAsk, unableSince } from "./member-progress.ts";
-import { DAY, NO_ANSWER, progressQuestions } from "./team-line-results.ts";
+import { createProgressAsk } from "./member-progress.ts";
 
 /**
  * 在群里找一个人问一件事（docs/v2/loops/team-tracking.md 5.2、5.3）：每天问进度（team-line-ask.ts）和团队跟踪的推进
@@ -61,38 +60,10 @@ declare module "../../../kernel/modules/extension-points.ts" {
 
 export const groupText = (items: { question: string }[]) => items.map(i => i.question).join("\n") + (items.length > 1 ? "\n" : "") + "直接回复这条消息就行。";
 
-/** 他今天已经问了几件，和这些事上次是什么时候问的。`waiting` 为真时，还在等人看的也算。 */
-export async function askedSoFar(app: App, now: number, since: number, waiting: boolean) {
-  const { repeatDays } = app.config.work.teamLines;
-  const midnight = zoneMidnight(zonedParts(now, app.config.timezone).date, app.config.timezone).toISOString();
-  const recent = new Set<string>(), ignored = new Map<string, string>(), counts = new Map<string, number>(), dropped = new Set<string>();
-  const count = (userId: string) => counts.set(userId, (counts.get(userId) ?? 0) + 1);
-  for (const q of await progressQuestions(app, since, now + 1)) {
-    const team = isTeamAsk(q.context);
-    if ((team && q.status === "pending") || await workdaysSince(app, q.created_at, now) < repeatDays) recent.add(q.context.progressItem);
-    // 新的在前，留最近一次。
-    if (q.context.lapsedAs === NO_ANSWER && !ignored.has(q.context.progressItem)) ignored.set(q.context.progressItem, q.created_at);
-    if (team && q.created_at >= midnight) count(q.user_id);
-  }
-  if (waiting) for (const n of extensions("groupNudges")) for (const d of await n.drafted(app, new Date(since).toISOString())) {
-    if (d.waiting && d.at >= midnight) count(d.userId);
-    if (d.waiting || await workdaysSince(app, d.at, now) < repeatDays) recent.add(d.itemId);
-    if (d.dropped) dropped.add(`${d.itemId} ${d.userId} ${d.key}`);
-  }
-  return { recent, ignored, counts, dropped };
-}
-/** 往前看多久：到这些事最早的那次进展，至少够数出 repeatDays 个工作日。 */
-export const lookBack = (app: App, now: number, progress: string[]) => Math.min(now - (2 * app.config.work.teamLines.repeatDays + 14) * DAY, ...progress.map(p => Date.parse(p)));
-/** 能不能问他：在用的成员，不是只读的观察者。 */
-export async function askable(app: App, userId: string) {
-  const member = await findUser(app, userId);
-  return activeUser(member) && member.kind === "person" && member.role !== "observer";
-}
-
 // 同一群消息按事项各留一条提问。私聊由原来的提问卡送达，群里已经问过的只登记；`quiet` 的只留在网页和他的每日事项卡上。
-async function record(app: App, runId: string | null, w: Pick<Wanted, "itemId" | "userId" | "question" | "title" | "lineId" | "spaceId">, group: SentRef | null, quiet = false, post?: string) {
+async function record(app: App, runId: string | null, w: Pick<Wanted, "itemId" | "userId" | "question" | "title" | "lineId" | "spaceId" | "key" | "lastProgressAt">, group: SentRef | null, quiet = false, post?: string) {
   const askId = await createProgressAsk(app, w.itemId, w.userId, w.question, {
-    ...(w.lineId ? { teamLineId: w.lineId } : { nudge: w.spaceId }), ...(post ? { post } : {}), fromRun: runId ?? "", title: w.title,
+    ...(w.lineId ? { teamLineId: w.lineId } : { nudge: w.spaceId }), ...(post ? { post } : {}), fromRun: runId ?? "", title: w.title, decision: decisionOf(w.key),
     ...group ? { noCard: true, group } : quiet ? { noCard: true } : {},
   });
   const data = { lineId: w.lineId, itemId: w.itemId, userId: w.userId, askId, runId, group };
@@ -100,25 +71,32 @@ async function record(app: App, runId: string | null, w: Pick<Wanted, "itemId" |
   if (runId) await addRunEvent(app, runId, "team-line.ask", data);
 }
 /** 在群里 @ 他说这几件，每件登记成一条问他的提问。`post` 是给人看过的那一条（tracking/push/）。 */
-export async function sayInGroup(app: App, g: Pick<AskGroup, "chatId" | "mention">, text: string, items: Parameters<typeof record>[2][], from: { runId: string | null; post?: string }) {
-  const sent = await sendTo(app, { channel: CHANNEL, chatId: g.chatId, kind: "group" }, g.mention(text), { plain: true, ...(from.runId ? { runId: from.runId } : { dedupeKey: from.post }) });
-  if (sent) for (const item of items) await record(app, from.runId, item, sent, false, from.post);
-  return sent;
+export async function sayInGroup(app: App, g: Pick<AskGroup, "chatId" | "mention">, text: string, items: Parameters<typeof record>[2][], from: { runId: string | null; post?: string; at: Date }) {
+  if (!items.length) return null;
+  const result = await delivering(app, items[0].userId, async () => {
+    const why = await blocked(app, items, from.at, true);
+    if (why || !await talkingHours(app, new Date(Math.max(Date.now(), from.at.getTime()))) || (await selfAssist(app, items[0].userId)).groupAsk === false) {
+      if (from.post) throw new HttpError(409, why || "当前时间或成员偏好不允许在群里提醒");
+      return null;
+    }
+    const sent = await sendTo(app, { channel: CHANNEL, chatId: g.chatId, kind: "group" }, g.mention(text), { plain: true, ...(from.runId ? { runId: from.runId } : { dedupeKey: from.post }) });
+    if (sent) for (const item of items) await record(app, from.runId, item, sent, false, from.post);
+    return sent;
+  });
+  if (result === undefined && from.post) throw new HttpError(409, "正在给这位成员发送提醒，请核对送达记录");
+  return result ?? null;
 }
 
 /** 按先后问，返回没处问的。 */
 export async function askPeople(app: App, wanted: Wanted[], { at, runId }: { at: Date; runId: string | null }): Promise<NoPlace[]> {
   const now = at.getTime(), { perPersonDay } = app.config.work.teamLines, nowhere: NoPlace[] = [];
-  const { recent, ignored, counts, dropped } = await askedSoFar(app, now, lookBack(app, now, wanted.map(w => w.lastProgressAt)), true);
+  const history = await askedSoFar(app, now, lookBack(app, now, wanted.map(w => w.lastProgressAt)), true);
   const bot = channelOf(app, CHANNEL);
   const gateOf = (spaceId: string) => seqFind(extensions("groupNudges"), async n => await n.holds(app, spaceId));
   const groups = new Map<string, AskGroup | null>();
   for (const w of wanted) {
-    const { userId, itemId } = w, count = counts.get(userId) ?? 0;
-    if (recent.has(itemId) || dropped.has(`${itemId} ${userId} ${w.key}`) || await unableSince(app, itemId, userId, now)) continue;
-    // 问过没人回答、之后也没有进展的，已经告诉线的主人了，不再问。
-    if ((ignored.get(itemId) ?? "") > w.lastProgressAt) continue;
-    if (!await askable(app, userId)) continue;
+    const { userId, itemId } = w, count = history.counts.get(userId) ?? 0;
+    if (repeated(history, w) || !await reminderAllowed(app, w, at, true)) continue;
     const quiet = (await selfAssist(app, userId)).groupAsk === false;
     let group: AskGroup | null = null;
     if (!quiet) for (const chatId of w.chats) {
@@ -137,14 +115,21 @@ export async function askPeople(app: App, wanted: Wanted[], { at, runId }: { at:
     }
     if (count >= perPersonDay) continue;
     if (group) group.items.push(w);
-    else await record(app, runId, w, null, quiet);
-    counts.set(userId, count + 1);
+    else await delivering(app, userId, async () => {
+      if (!await blocked(app, [w], at, true)) await record(app, runId, w, null, quiet);
+    });
+    history.recent.add(reminderKey(w));
+    history.counts.set(userId, count + 1);
   }
   for (const group of groups.values()) {
     if (!group?.items.length) continue;
     const gate = await gateOf(group.spaceId);
-    if (gate) await gate.take(app, group, runId, at);
-    else await sayInGroup(app, group, groupText(group.items), group.items, { runId });
+    if (gate) await delivering(app, group.userId, async () => {
+      const current = await askedSoFar(app, now, lookBack(app, now, group.items.map(w => w.lastProgressAt)), true, group.userId);
+      if ((current.counts.get(group.userId) ?? 0) + group.items.length <= perPersonDay && !group.items.some(t => repeated(current, t)))
+        await gate.take(app, group, runId, at);
+    });
+    else await sayInGroup(app, group, groupText(group.items), group.items, { runId, at });
   }
   return nowhere;
 }

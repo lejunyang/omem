@@ -395,6 +395,20 @@ describe("问进度并进来", () => {
     expect(sent).toEqual([{ chat: "oc_need", text: expect.stringContaining("「对账」已经 14 个工作日没有新进展了，现在到哪了？"), meta: { plain: true, runId: "beat1" } }]);
     expect(JSON.parse((await one<{ context: string }>(app.db, "select context from asks where user_id='lin' and json_extract(context,'$.handler')='member-progress'"))!.context)).toMatchObject({ progressItem: "t1", fromRun: "beat1", teamLineId: expect.any(String), post: expect.any(String) });
   });
+  it.each(["关闭问进度", "更换负责人", "已在私聊问过"])("确认时重新检查群里的对象和送达情况，%s就不再发送", async change => {
+    app.config.work.teamLines.ask = "group";
+    await line(); await push({ nudge: { on: true } });
+    at(21); await beat(1); await pushRound(app);
+    const [card] = await cards();
+    if (change === "关闭问进度") app.config.work.teamLines.ask = "off";
+    else if (change === "更换负责人") await run(app.db, "update items set user_id='wang' where id='t1'");
+    else {
+      const { createProgressAsk } = await import("../../../../src/context/items/members/member-progress.ts");
+      await createProgressAsk(app, "t1", "lin", "今天到哪一步？", { askedBy: "wang", noCard: true });
+    }
+    expect((await answer(card)).result).toContain("没发");
+    expect(sent).toHaveLength(0);
+  });
   it("没打开推进：当场就问，不过确认", async () => {
     app.config.work.teamLines.ask = "group"; await line(); at(21); await beat(1);
     expect(sent).toHaveLength(1); expect(await posts()).toEqual([]);

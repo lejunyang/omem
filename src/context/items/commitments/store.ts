@@ -170,6 +170,16 @@ export async function newProgress(app: App, item: Item, change: string) {
   }
 }
 
+/** No details leave the personal record. A date alone covers that day, without inventing a review hour. */
+export async function holdingProgress(app: App, item: Item, member: string, at: Date) {
+  const day = zonedParts(at, app.config.timezone).date;
+  for (const r of await stored(app, item.id)) {
+    if (r.member !== member || r.state !== "waiting" || await stateOf(app, item, r) !== "waiting") continue;
+    if (r.checkAt ? r.checkAt > at.toISOString() : r.promised >= day) return true;
+  }
+  return false;
+}
+
 /** Re-read local state once at the scheduled time. No send, model call, or transition to “done” on silence. */
 export async function checkDueCommitments(app: App, at: Date) {
   if (!contextActive("items")) return;

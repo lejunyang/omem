@@ -12,6 +12,7 @@ import { keptFacts } from "../tracking/signals/facts.ts";
 import { teamLineProgressItems } from "./line-overview.ts";
 import { linePeople, sharedLine } from "./people.ts";
 import { seenBy } from "./shared-lines.ts";
+import { reminderAllowed } from "./reminder-budget.ts";
 import { DAY, NO_ANSWER } from "./team-line-results.ts";
 
 /** 问出去满这么多个工作日没人回答，就不再问，告诉线的主人。 */
@@ -31,6 +32,10 @@ export async function lapseUnanswered(app: App, now: number) {
     new Date(now - DAY).toISOString())) {
     const { teamLineId, nudge, post, progressItem, title } = JSON.parse(r.context);
     if (!teamLineId && !nudge || await workdaysSince(app, r.created_at, now) < ANSWER_WORKDAYS) continue;
+    if (!await reminderAllowed(app, { itemId: progressItem, userId: r.user_id }, new Date(now), false)) {
+      await lapseAsk(app, r.id, "原询问的适用条件已变，不再等答复");
+      continue;
+    }
     if (!await lapseAsk(app, r.id, `${ANSWER_WORKDAYS} 个工作日没有回答`, NO_ANSWER)) continue;
     const asked = { title, userId: r.user_id, at: r.created_at, pushed: !!post };
     if (teamLineId) put(lines, teamLineId, progressItem, asked);
