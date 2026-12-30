@@ -6228,6 +6228,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-02a | 收录、主助手和 Wiki 写作者分别尝试新建知识页，另在网页手工建页 | 收录可改已有页，新知识页由写作角色创建，其他角色提名，回执带查看位置。空知识页、流水账和免责话被退回，新知识页还查出处和同空间知识页重复。拒绝按角色和模型计数。短定义、表格和手工建页通过 | `test/context/wiki/page-admission.test.ts`、`test/context/wiki/page-shape.test.ts` |
 | ds-02b | 首次整理近况和人物卡，规划首页和目录，写入案例页和插件登记的页面 | 这些页面按原有规则直接写入，跳过知识页形态检查和查重。带日期的工作近况可以保存。规划角色直接写首页，计划只列概览时启动一次写作。插件检查照常生效 | `test/context/wiki/page-admission.test.ts`、`test/context/wiki/page-shape.test.ts`、`test/context/wiki/wiki-generation.test.ts`、`test/context/work/work-state.test.ts`、`test/kernel/modules/providers/plugin-formats.test.ts` |
 | ds-02c | 给知识点和案例分别留 5、1、0 次相近查询，推进时钟，再补写重点文档 | 批次和规划任务按 5、1、0 排，没人问的等多久都还在队里。0 分文档跳过，满 30 天后仅更新过的文档重排 | `test/context/wiki/distill.test.ts`、`test/context/wiki/wiki-coverage.test.ts` |
+| ds-02d | 占满写作并发，暂缓后恢复一条提名，另有上期提名本期写成和不可见来源 | 可排队计时重新开始，进度分组不重复，旧提名计入期间完成量。不可见来源不进列表。失败率排除取消和未结束，用量不计无关写页 | `test/context/wiki/distill/held.test.ts`、`test/loops/insights/insights-sections.test.ts` |
 | ds-03 | 个人空间的件提名到业务空间 | 改写在材料原来的个人空间，照常待写，草稿里写明原来要改哪一份；原空间那份不动 | `test/context/wiki/distill.test.ts` |
 | ds-04 | 在有查数记录的空间和没有的空间各开一次对话 | 普通会话也会检查数据场景，前者的说明里有“查数前看口径”，后者没有。访客不自动加载 | `test/kernel/agent/instructions.test.ts`、`test/context/wiki/distill.test.ts` |
 | ds-04a | 回看曾留有临时明细的问答运行 | 本人或原提问者可见常见文件类型和数量。统计里没有文件名或正文。指引要求核对原运行，缺信息时说明已查范围和下一步 | `test/kernel/runs/read-run-steps.test.ts`、`test/kernel/agent/instructions.test.ts` |

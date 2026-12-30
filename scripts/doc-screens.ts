@@ -1928,6 +1928,14 @@ const rewriteThread = await seedPairRewrite(app);
 {
   const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
   const memId = async (subject: string) => (await one<{ id: string }>(app.db, "select id from memories where subject = ? and status = 'active'", subject))!.id;
+  if (serveOnly || !only || only.includes("insights-queue")) {
+    const samples = ["退款未到账先核对收款渠道", "退回运费按发货状态算", "部分退款如何分摊", "订单金额按实付汇总", "发货后如何处理地址变更"];
+    for (const [i, note] of samples.entries()) {
+      await run(app.db, `insert into distill_nominations(id,kind,conclusion,space_id,origin_space,status,origin,created_at,updated_at,tries,written_at,ready_since)
+        values(?,?,?,'personal','personal',?,'sweep',?,?,?,?,?)`, "demo-lead-" + i, i === 3 ? "method" : "experience", note,
+        i === 4 ? "written" : "pending", ago(i === 3 ? 0.1 : 5), ago(i === 3 ? 0.1 : 4), Number(i === 2), i === 4 ? ago(1) : null, i < 3 ? ago(0.5 - 0.05 * i) : null);
+    }
+  }
   if (serveOnly || !only || only.includes("insights-table-names")) {
     const terms = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "note:order-columns", title: "订单报表的日期",
       text: "按下单日取数看新增订单，用 created_at。\n按实际到账日对账，用 paid_at。" });
@@ -3297,6 +3305,12 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // One number opened in the drawer: by day, split by scene / space / model / who, then its records.
   { name: "insights-detail", path: "/insights?tab=omem&detail=usage%3Atotal", space: "personal", prepare: async (p) => {
     await p.locator(".sheet .splits").waitFor();
+    await p.waitForTimeout(600);
+  } },
+  // 沉淀队列按目前的进度列出，包括所选日期前的提名。
+  { name: "insights-queue", path: "/insights?tab=omem&section=distill", space: "personal", prepare: async (p) => {
+    await p.getByText("现在等在哪一步", { exact: true }).first().waitFor();
+    await p.mouse.move(4, 4);
     await p.waitForTimeout(600);
   } },
   // 知识用上了没有: the search funnel for pages, memories and definitions, and the knowledge never found, listed.

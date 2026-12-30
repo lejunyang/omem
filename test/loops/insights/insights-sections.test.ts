@@ -6,7 +6,7 @@ import { pageBase, writePage } from "../../../src/context/wiki/store.ts";
 import { runWikiUpkeep, SETTLE_MS } from "../../../src/context/wiki/upkeep.ts";
 import { run, exec } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
+import { addMember, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { recordRecalls } from "../../../src/context/memory/recall-stats.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
@@ -235,6 +235,38 @@ it("页面漏斗按现有页面去重，明细累加期间次数，按空间筛�
   expect(funnel(await knowledge("owner", { from: "2026-11-02", to: "2026-11-03" })).labels).toHaveLength(4);
   expect(funnel(await knowledge("member-a")).labels).toHaveLength(4);
   expect((await knowledge("owner", { ...filters, by: "user:owner" })).metrics.some(m => m.key === "knowledge:helped:page")).toBe(false);
+});
+
+it("待写按当前进度分组，重排不重复计数，写成、失败和用量分别看写入和运行日期", async () => {
+  const app = await testApp();
+  apps.push(app);
+  await createSpace(app, { id: "shop", name: "示例商店" });
+  await createUser(app, { id: "member-a", name: "小林" });
+  app.config.members.ownerSeesPersonal = false;
+  const at = "2026-11-04T00:00:00.000Z", earlier = "2026-09-02T00:00:00.000Z";
+  const since = new Date(Date.now() - 7200000).toISOString();
+  for (const id of ["old", "writing", "retry", "hidden"]) {
+    await run(app.db, `insert into distill_nominations(id,kind,conclusion,space_id,origin_space,status,origin,created_at,updated_at,tries,written_at,ready_since)
+      values(?,'experience',?,'shop',?,?,'sweep',?,?,?,?,?)`, id, id, id === "hidden" ? personalSpaceId("member-a") : "shop",
+      id === "old" ? "written" : "pending", earlier, earlier, Number(id === "retry"), id === "old" ? at : null, since);
+  }
+  for (const [id, status] of [["batch", "done"], ["child", "failed"], ["other", "failed"], ["active", "running"]]) {
+    await run(app.db, "insert into runs(id,kind,user_id,space_id,created_at,status,parent_id,scope) values(?,?,'owner','shop',?,?,?,'[\"shop\"]')",
+      id, id === "child" || id === "other" ? "wiki-write" : "distill", at, status, id === "child" ? "batch" : null);
+    await run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,1,?,'usage',?)", id, at, JSON.stringify({ input: 42, output: 8 }));
+  }
+  await run(app.db, "update distill_nominations set batch_run='active' where id='writing'");
+  const f = { ...filters, space: "shop" };
+  const report = (await insights(app, "owner", f, { sections: ["distill"] })).sections[0];
+  const metrics = Object.fromEntries(report.metrics.map(m => [m.key, m.value]));
+  expect(metrics).toMatchObject({
+    "distill:queue:ready": 1, "distill:queue:running": 1, "distill:waitHours": 2, "distill:retry": 1,
+    "distill:completed": 1, "distill:failureRate": 50, "distill:tokens": 150,
+  });
+  expect(metrics["distill:nominated"]).toBeUndefined();
+  expect((await insightRecords(app, "owner", f, "distill:queue:ready")).records.map(r => r.id)).toEqual(["retry"]);
+  expect((await insightRecords(app, "owner", f, "distill:completed")).records[0]).toMatchObject({ id: "old", at });
+  expect((await insightRecords(app, "owner", f, "distill:failureRate")).records.map(r => r.id)).toEqual(["child"]);
 });
 
 it("留下了什么按当前状态列待改页，按实际写回时间列用到后补改的页", async () => {

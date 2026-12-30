@@ -68,7 +68,7 @@ export type NominationRow = {
   corrected: number; wrong: string | null; refs: string; existing: string; status: NominationStatus; note: string; result: string;
   target: string | null; detail: string;
   batch_run: string | null; write_run: string | null; origin: Origin; by: string | null; run_id: string | null; tries: number;
-  created_at: string; updated_at: string; written_at: string | null;
+  created_at: string; updated_at: string; written_at: string | null; ready_since?: string | null;
 };
 
 const runsOf = async (app: App, taskId: string) => (await all<{ run_id: string }>(app.db, "select run_id from reply_outcomes indexed by reply_outcomes_task where task_id = ? order by at", taskId)).map((r) => r.run_id);
@@ -539,7 +539,7 @@ export async function decideNomination(app: App, id: string, b: { status: "pendi
   const apart = n.target && !n.target.startsWith("skill:") && space !== n.space_id;
   const target = b.status === "pending" && page ? `page:${space}/${page}` : apart ? null : n.target;
   const note = b.status === "pending" ? b.wait ? b.note ?? "" : [RELEASED, b.note].filter(Boolean).join("：") : b.note ?? { rejected: "本人否了", merged: "本人说已经在这页了" }[b.status];
-  await run(app.db, "update distill_nominations set status = ?, space_id = ?, origin_space = ?, note = ?, target = ?, refs = ?, existing = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
+  await run(app.db, "update distill_nominations set status = ?, space_id = ?, origin_space = ?, note = ?, target = ?, refs = ?, existing = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, ready_since = null, tries = 0, updated_at = ? where id = ?",
     b.status, space, moved.origin_space, note, target, moved.refs, moved.existing, moved === n ? apart ? truncate(apartFrom(n.detail, n.target!), 2000) : n.detail : truncate(moved.detail, 4000),
     b.status === "merged" ? JSON.stringify([`page:${space}/${page}`]) : "[]", b.status === "merged" ? at : null, at, id);
   return one<NominationRow>(app.db, "select * from distill_nominations where id = ?", id);
