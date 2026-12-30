@@ -1928,6 +1928,12 @@ const rewriteThread = await seedPairRewrite(app);
 {
   const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
   const memId = async (subject: string) => (await one<{ id: string }>(app.db, "select id from memories where subject = ? and status = 'active'", subject))!.id;
+  if (serveOnly || !only || only.includes("insights-table-names")) {
+    for (const [title, name, alias] of [["订单", "sales.orders", "下单记录"], ["历史订单", "archive.orders", "下单记录"], ["退款明细", "", "退款流水"]]) {
+      const text = [`# ${title}`, "- 种类：表", name && `- 完整表名：${name}`, `- 别名：${alias}`, "- 最近确认：2026-12-13"].filter(Boolean).join("\n");
+      await upsertSource(app, { spaceId: "shop", kind: "work", uri: `work/数据/口径/订单系统/${title}.md`, title, mime: "text/markdown", text });
+    }
+  }
   const rate = (await upsertSource(app, { spaceId: "shop", kind: "work", uri: "work/数据/口径/退款率.md", title: "退款率", mime: "text/markdown", text: "# 退款率\n\n- 对象：退款率\n- 算法：当天发起退款的订单数 ÷ 当天支付成功的订单数\n" })).id;
   const partial = (await upsertSource(app, { spaceId: "shop", kind: "work", uri: "work/数据/口径/部分退款占比.md", title: "部分退款占比", mime: "text/markdown", text: "# 部分退款占比\n\n- 对象：部分退款占比\n- 算法：部分退款单数 ÷ 全部退款单数\n" })).id;
   // Written weeks ago; the rest of the demo knowledge counts as three weeks old.
@@ -3242,6 +3248,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1400);
   } },
   // The proposals to decide, by line; one opened: its chart by device, why it exists, where it came from, 保留 / 改 / 不要.
+  { name: "insights-table-names", path: "/insights?tab=work", space: "shop", prepare: async (p) => {
+    await p.getByRole("button", { name: /口径条目/ }).first().click();
+    await p.locator(".sheet .entry").filter({ hasText: "缺少完整表名" }).waitFor();
+    await p.mouse.move(4, 4);
+  } },
   { name: "insights-work", path: "/insights?tab=work", space: "shop", prepare: async (p) => {
     await p.locator("button.c-name", { hasText: "退款申请完成率" }).click();
     await p.waitForTimeout(900);

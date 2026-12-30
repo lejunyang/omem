@@ -9,7 +9,8 @@ import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
-import { findDefinition } from "../../metrics/definitions.ts";
+import { tableName } from "../../metrics/identity.ts";
+import { findDefinition, readableDefinitions } from "../../metrics/definitions.ts";
 import { readShelved, SLUG_RULE, validSlug } from "../pages/storage.ts";
 import { pageExists } from "../store.ts";
 import { evidenceIn } from "./move.ts";
@@ -306,10 +307,16 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
     }
   }
   // A data object that has an entry is changed there, not started again.
-  const object = input.object?.trim() || null;
+  const submitted = input.object?.trim() || null;
+  const object = input.kind === "data" && submitted ? tableName(submitted) ?? submitted : submitted;
   if (input.kind === "data" && !input.target?.trim() && (input.origin === "run" || input.origin === "scout") && !object) throw new HttpError(400, "数据口径要写 object（事件、表、指标……的名字）");
+  if (input.kind === "data" && target && object && tableName(object)) {
+    const current = (await readableDefinitions(app, [space], user)).find(d => target?.ref === `src:${d.id}`);
+    if (current?.table?.name && current.table.name !== tableName(object))
+      throw new HttpError(409, "指定的表与原引用的完整表名不同，请先核实目标");
+  }
   if (input.kind === "data" && !target && object && input.origin !== "queries" && input.origin !== "ingest") {
-    const had = await findDefinition(app, [space], object);
+    const had = await findDefinition(app, [space], object, user);
     if (had && wide) target = { ref: `src:${had.id}`, space };
     else if (had) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
   }
@@ -341,8 +348,8 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
   const same = input.queryId ? await one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where query_id = ?", input.queryId)
     : input.findingId ? await one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where finding_id = ?", input.findingId)
     : target ? await one<Same>(app.db, `${waiting} and target = ?`, input.kind, target.ref)
-    : (input.kind === "data" && object && await one<Same>(app.db, `${waiting} and target is null and space_id = ? and lower(object) = lower(?)`, input.kind, space, object))
-      || await one<Same>(app.db, `${waiting} and ((? is not null and task_id = ?) or (? is not null and item_id = ?))`, input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
+    : input.kind === "data" && object ? await one<Same>(app.db, `${waiting} and target is null and space_id = ? and lower(object) = lower(?)`, input.kind, space, object)
+    : await one<Same>(app.db, `${waiting} and ((? is not null and task_id = ?) or (? is not null and item_id = ?))`, input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
   // 整理 counts the data objects apart, so a document full of definitions leaves room for the rest.
   const reading = input.origin === "run" && self!.kind === "ingest", data = input.kind === "data";
   const cap = reading && data ? PER_RUN.scout : PER_RUN[input.origin];

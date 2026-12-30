@@ -188,7 +188,7 @@
 | --- | --- | --- |
 | **记忆** | `remember` 可指定目标空间、新 id、sourceRefs；`supersede` 固定在原空间并保留版本链；目录移动也是空间内 | 可写来源 `mem:<个人id>`，底层不拒绝，但团队读者仍没有读个人记忆的权限。要新增提议、团队版正文与受控出处；旧 mem id 因保留原记录仍可用。出处：`src/context/memory/store.ts` · `remember/supersede` · 111–207；`src/context/memory/tools/notes.ts` · `remember` · 39–106 |
 | **Wiki 页** | `writePage` 可写任意给定空间；同空间 `movePages` 建 aliases、改 links、保留引用观测 | 没有跨空间晋升。复制后裸 `[[slug]]` 会改指目标空间；跨空间 links 要逐个映射或保留显式空间。原页保留就保住旧链接；同空间 aliases 不提供跨空间权限。出处：`src/context/wiki/pages/storage.ts` · `writePage/linkTarget/resolveSlug` · 114–120、178–201、235–253；`src/context/wiki/store.ts` · `rewriteLinks/movePages` · 143–165、200–286 |
-| **口径** | 当前口径是 `sources.kind=work`，`work/数据/口径/...`，不是 Wiki 页。`checkDefinitionWrite` 按对象和别名去重；`writeWorkFile` 写 sources.text 并重建索引，保留最新版 | 可写一份目标空间团队版，使用新的 src id；旧 src id 保留。必须对同对象先查重，替换现有目标时校验其 hash；不能直接用 Wiki 别名替代口径查重。出处：`src/context/metrics/definitions.ts` · `findDefinition/checkDefinitionWrite` · 102–134；`src/context/sources/work.ts` · `writeWorkFile/moveWorkFile` · 90–124、158–181 |
+| **口径** | 当前口径是 `sources.kind=work`，`work/数据/口径/...`，不是 Wiki 页。`checkDefinitionWrite` 按完整表名去重，其他对象按名称和别名去重；`writeWorkFile` 写 sources.text 并重建索引，保留最新版 | 可写一份目标空间团队版，使用新的 src id；旧 src id 保留。必须对同对象先查重，替换现有目标时校验其 hash；不能直接用 Wiki 别名替代口径查重。出处：`src/context/metrics/definitions.ts` · `findDefinition/checkDefinitionWrite` · 102–134；`src/context/sources/work.ts` · `writeWorkFile/moveWorkFile` · 90–124、158–181 |
 | **材料** | `moveSource` 改 space_id，保留 id/chunks/行号，记 `source_moves/source_routes/source_locations`；`source_aliases` 合并重复材料 | 没有两个空间共享正文的条目。`upsertSource` 每空间 URI 一条，`sourceText` 直接读 sources.text；复制会另存正文。移动后旧 src id 能解析，读权限随新空间改变；alias 指向保留原件，不是分享授权。出处：`src/context/sources/intake/archive.ts` · `moveSource` · 338–361；`src/context/sources/store.ts` · `upsertSource/getSource/sourceText` · 128–208、325–329、356–357；`src/context/sources/links/duplicates.ts` · 合并写 aliases · 130–139 |
 
 **引用完整与可读性分开处理**：材料行级引用通过 cite_anchors 标记 same/moved/changed/gone；这不授予读取权。技能现行分享会拒绝个人空间 `src:/mem:`，没有检查 `[[slug]]`。出处：`src/context/sources/links/cite-anchors.ts` · 锚说明与 `canonicalSourceId` · 10–35；`src/kernel/proposals/share-review.ts` · `shareRefsOutside/checkShare` · 25–41。
@@ -588,7 +588,7 @@ P12 同时给 `hitFilter/visibleHits` 增加可选的条目解析回调，最小
 
 #### P11 口径晋升（约 350–550 行）
 
-- **目标**：按对象/别名查重，确认完整团队版定义，写目标 work 材料，保存新 src 与原来源链。
+- **目标**：按完整表名或其他对象的名称、别名查重，确认完整团队版定义，写目标 work 材料，保存新 src 与原来源链。
 - **只动**：新增 `src/context/metrics/proposals/{promotion,provider}.ts`；`definitions.ts` 查重边界；`sources/work.ts` 给带 guard 的 replace 和受限 undo；新 `test/context/metrics/promotion.test.ts`。
 - **不要动**：Wiki 存储、材料原件 store、数据采集/查数流程、核心迁移、网页；不移动源 work、不复制 expires/私人 item 链接。
 - **验收**：`test/context/work/work-files.test.ts`、`test/context/metrics/metrics.test.ts` 不改就过；新测对象别名撞名、目标 hash409、原记录留存、新目标进 listDefinitions、源与目标 src 可读范围不同、撤销不影响原文件。

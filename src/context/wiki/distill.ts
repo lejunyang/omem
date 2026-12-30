@@ -297,7 +297,7 @@ export async function scout(ctx: RunContext) {
         || await sourceVisible(app, userId, source) !== true)) throw new HttpError(403, "核查材料已移走或不可见");
   }
   const alsoRead = readScope ?? (await all<{ id: string }>(app.db, "select id from spaces")).map(s => s.id);
-  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: await scoutTask(app, space, leads, ctx.run.kind), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
+  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: await scoutTask(app, space, leads, ctx.run.kind, userId), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
   const after = await all<{ outcome: string | null }>(app.db, "select outcome from distill_leads where id in (select value from json_each(?))", JSON.stringify(ids));
   const count = (o: string) => after.filter((l) => l.outcome === o).length;
   return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), notKnowledge: count("not_knowledge"), nothing: count("nothing"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
@@ -572,7 +572,7 @@ export async function runDistill(ctx: RunContext) {
   } else if (list.length) {
     const method = group === "method";
     const files = group === "data" || group === "file";
-    const task = method ? await methodTask(app, space, list) : group === "data" ? await dataTask(app, space, list) : group === "file" ? await fileTask(app, space, list) : await experienceTask(app, space, list);
+    const task = method ? await methodTask(app, space, list) : group === "data" ? await dataTask(app, space, list, userId) : group === "file" ? await fileTask(app, space, list) : await experienceTask(app, space, list);
     const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : files ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
     const scope = method ? { investigationTools: [...tools, "search", "read_source"] } : { denyTools: NO_METHOD_TOOLS };
     const r = await runRole(app, { role: "wiki-writer", stageKey: "distill/write", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });

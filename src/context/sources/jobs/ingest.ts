@@ -580,7 +580,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput, judging: { candida
     }
   });
   const known = await knownNearMaterial(ctx.app, user, spaceId, spaces, sourceIds, sourceStarts);
-  const defined = await knownDefinitions(ctx.app, spaceId, reading);
+  const defined = await knownDefinitions(ctx.app, spaceId, reading, user);
   // Someone looking for the owner in these lines: triaged and maybe handled apart (mentions/mentions.ts), which tells the owner.
   const handed = await handedToMentions(ctx.app, user, sourceIds);
   const mentions = handed.length ? `\n\n有人找本人的这几条消息另有“有人找你”的运行分诊、需要时查背景后提醒本人，不要为它们 notify（记忆、事项照常处理）：${handed.join("、")}。别的消息里读到要本人定或做的，照角色说明第 6 步用 notify 交出（need=decide/act），宿主交给同一个处理先查清再问本人。` : "";
@@ -679,11 +679,11 @@ async function knownNearMaterial(app: App, userId: string, spaceId: string, spac
 }
 
 /** 有人查数的空间里，新内容提到的对象已经有哪些口径条目：说法变了是改那一份，不是新提一条；条目里待确认的点一起给出来，读到依据就能定。 */
-async function knownDefinitions(app: App, spaceId: string, reading: Reading[]) {
+async function knownDefinitions(app: App, spaceId: string, reading: Reading[], user: string) {
   if (!await dataActive(app, [spaceId])) return "";
   const text = (await seqMap(reading, async r => (await sourceText(app, r.sourceId)).split("\n").slice(r.from - 1, r.to).join("\n"))).join("\n");
-  const found = await definitionsNamed(app, spaceId, text);
-  return found.length ? `\n\n这些材料提到的对象已经有口径条目：\n${found.map(d => `- src:${d.id} ${d.path}「${d.object}」${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}${d.unsettled.length ? `；待确认：${truncate(d.unsettled.join("；"), 200)}` : ""}`).join("\n")}` : "";
+  const found = await definitionsNamed(app, spaceId, text, user);
+  return found.length ? `\n\n这些材料提到的对象已有以下候选。表只按完整表名核实，不能按短名合并：\n${found.map(d => `- src:${d.id} ${d.path}「${d.table?.name ?? d.object}」${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}${d.unsettled.length ? `；待确认：${truncate(d.unsettled.join("；"), 200)}` : ""}`).join("\n")}` : "";
 }
 
 export async function runIngestShadow(ctx: RunContext) {

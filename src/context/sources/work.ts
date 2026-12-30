@@ -268,12 +268,15 @@ export async function moveWorkFile(app: App, id: string, target: string, reason:
   if ((await getSpace(app, target)).kind === "worktree") throw new HttpError(400, "不能放进临时工作区");
   const uri = path ? workUri(path) : s.uri;
   if (s.spaceId === target && uri === s.uri) return s;
-  // A deleted file still holds its path (the tombstone): it makes way for the one moving in.
-  const there = await one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id = ? and uri = ? and id != ?", target, uri, id);
-  if (there && !there.deleted_at) throw new HttpError(409, `目标空间已有同路径的工作文件：${uri}`);
-  if (there) await purgeSource(app, there.id);
   const oldName = s.uri.split("/").pop() ?? "";
   await tx(app.db, async () => {
+    const current = await getSource(app, id);
+    if (current.deletedAt || workRevision(current) !== workRevision(s)) throw new HttpError(409, "原文件已变化，请重新核实");
+    const there = await one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id = ? and uri = ? and id != ?", target, uri, id);
+    if (there && !there.deleted_at) throw new HttpError(409, `目标空间已有同路径的工作文件：${uri}`);
+    if (isDefinitionPath(uri)) await checkDefinitionWrite(app, target, uri, await sourceText(app, id), "replace", current);
+    // The destination tombstone makes way only after all checks pass.
+    if (there) await purgeSource(app, there.id);
     await run(app.db, "update sources set space_id = ?, uri = ?, title = case when title = ? then ? else title end where id = ?", target, uri, oldName, uri.split("/").pop() ?? oldName, id);
     await run(app.db, "update chunks set space_id = ? where source_id = ?", target, id);
     await run(app.db, "insert into source_moves(source_id, from_space, to_space, reason, at, mode) values(?,?,?,?,?,?)", id, s.spaceId, target, uri === s.uri ? reason : `${reason}（${s.uri.slice(5)} → ${uri.slice(5)}）`, now(), mode);

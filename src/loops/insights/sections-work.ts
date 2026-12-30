@@ -412,7 +412,7 @@ export async function distillSection(c: Ctx): Promise<Section> {
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
     return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status}${st.waits.has(n.id) ? `（${st.waits.get(n.id)}）` : ""} · ${truncate(n.conclusion, 60)}`, link };
   };
-  const unsettled = await unsettledDefinitions(c.app, spaces);
+  const unsettled = await unsettledDefinitions(c.app, spaces, c.viewer);
   if (unsettled.length) s.metrics.push(metric(c, "distill:unsettled", "写着待确认的口径条目", unsettled.length,
     unsettled.map(d => ({ id: d.id, label: d.title, at: d.updated_at, link: `#/sources/${encodeURIComponent(d.id)}` })), "份", "按当前状态统计。已经能搜到，两边的说法都写着；有新依据时助手会接着改，不用你确认。"));
   if (st.rows.length) {

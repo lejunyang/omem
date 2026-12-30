@@ -13,6 +13,7 @@ import { metricProviders } from "../../../kernel/modules/plugins/hooks/process-h
 import { getItem } from "../../items/store.ts";
 import { visibleBranchIds } from "../../items/members/member-work.ts";
 import { rootOf } from "../../items/tree.ts";
+import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { listDefinitions } from "../definitions.ts";
 import { wakeScripts } from "../../../kernel/runs/script-watch.ts";
 import { nextTake } from "../collect.ts";
@@ -99,24 +100,28 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     const under = q.item ? new Set(await visibleBranch(q.item, req)) : null;
     const filter = await restrictedSourceFilter(app, who(req));
     const sources = await spacesWithCapability(app, who(req), "sources.view");
-    const allowed = spaces?.filter(id => !sources || sources.includes(id));
+    const allowed = spaces ? spaces.filter(id => !sources || sources.includes(id)) : sources;
     const rows = await all<{ id: string; title: string; uri: string; space_id: string; meta: string; updated_at: string; charts: number }>(
       app.db,
       `select id, title, uri, space_id, meta, updated_at, instr(text, '\`\`\`chart') > 0 charts from sources
-       where kind = 'work' and deleted_at is null and ${filter.sql} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (uri like 'work/数据/%' or uri like 'work/观测/%' or instr(text, '\`\`\`chart') > 0) order by updated_at desc limit 300`, ...filter.params, ...(allowed ? [JSON.stringify(allowed)] : []),
+       where kind = 'work' and deleted_at is null and ${filter.sql} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and uri not like 'work/数据/口径/%' and (uri like 'work/数据/%' or uri like 'work/观测/%' or instr(text, '\`\`\`chart') > 0) order by updated_at desc limit 300`, ...filter.params, ...(allowed ? [JSON.stringify(allowed)] : []),
     );
-    // Data definitions (one per object, data/definitions.ts): which system, last confirmed, how often cited.
-    const defs = new Map((await listDefinitions(app, allowed ?? null)).map((d) => [d.id, d]));
-    return rows.map((r) => {
+    // Collection notes must never push the only definition for a table out of the catalog.
+    const definitions = await listDefinitions(app, allowed ?? null, who(req));
+    const files = rows.filter(r => !closedClassOf("sources", { kind: "work", uri: r.uri })).map(r => {
       const path = r.uri.replace(/^work\//, "");
-      const def = defs.get(r.id);
-      const kind = def ? "definition" : /数据源目录/.test(path) ? "catalog" : /^观测\//.test(path) ? "plan" : /^数据\/报表\//.test(path) || r.charts ? "report" : "note";
+      const kind = /数据源目录/.test(path) ? "catalog" : /^观测\//.test(path) ? "plan" : /^数据\/报表\//.test(path) || r.charts ? "report" : "note";
       const meta = json<{ links?: { item?: string }; process?: boolean }>(r.meta, {});
       return {
-        id: r.id, title: def?.object ?? r.title, path, kind, charts: !!r.charts, spaceId: r.space_id, itemId: meta.links?.item ?? null, updatedAt: r.updated_at, process: !!meta.process,
-        ...(def ? { system: def.system || "其他", lastConfirmed: def.lastConfirmed, unsettled: def.unsettled.length, uses: def.uses } : {}),
+        id: r.id, title: r.title, path, kind, charts: !!r.charts, spaceId: r.space_id, itemId: meta.links?.item ?? null, updatedAt: r.updated_at, process: !!meta.process,
       };
-    }).filter((f) => !under || (f.itemId !== null && under.has(f.itemId)));
+    });
+    const entries = definitions.map(d => ({
+      id: d.id, title: d.object, path: d.path, kind: "definition", charts: false, spaceId: d.spaceId, itemId: d.item, updatedAt: d.updatedAt,
+      ...(d.table && { tableName: d.table.name, nameIssues: d.nameIssues }), aliases: d.aliases,
+      system: d.system || "其他", lastConfirmed: d.lastConfirmed, unsettled: d.unsettled.length, uses: d.uses,
+    }));
+    return [...files, ...entries].filter(f => !under || (f.itemId !== null && under.has(f.itemId)));
   });
 
   /** One metric to look at, by its id in the address. */
