@@ -6207,9 +6207,10 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-02b | 首次整理近况和人物卡，规划首页和目录，写入案例页和插件登记的页面 | 这些页面按原有规则直接写入，跳过知识页形态检查和查重。带日期的工作近况可以保存。规划角色直接写首页，计划只列概览时启动一次写作。插件检查照常生效 | `test/context/wiki/page-admission.test.ts`、`test/context/wiki/page-shape.test.ts`、`test/context/wiki/wiki-generation.test.ts`、`test/context/work/work-state.test.ts`、`test/kernel/modules/providers/plugin-formats.test.ts` |
 | ds-02c | 给知识点和案例分别留 5、1、0 次相近查询，推进时钟，再补写重点文档 | 批次和规划任务按 5、1、0 排，没人问的等多久都还在队里。0 分文档跳过，满 30 天后仅更新过的文档重排 | `test/context/wiki/distill.test.ts`、`test/context/wiki/wiki-coverage.test.ts` |
 | ds-03 | 个人空间的件提名到业务空间 | 改写在材料原来的个人空间，照常待写，草稿里写明原来要改哪一份；原空间那份不动 | `test/context/wiki/distill.test.ts` |
-| ds-04 | 在有查数记录的空间和没有的空间各开一次对话 | 前者的说明里有“查数前看口径”，后者没有 | `test/context/wiki/distill.test.ts` |
+| ds-04 | 在有查数记录的空间和没有的空间各开一次对话 | 普通会话也会检查数据场景，前者的说明里有“查数前看口径”，后者没有。访客不自动加载 | `test/kernel/agent/instructions.test.ts`、`test/context/wiki/distill.test.ts` |
+| ds-04a | 回看曾留有临时明细的问答运行 | 本人或原提问者可见常见文件类型和数量。统计里没有文件名或正文。指引要求核对原运行，缺信息时说明已查范围和下一步 | `test/kernel/runs/read-run-steps.test.ts`、`test/kernel/agent/instructions.test.ts` |
 | ds-05 | `write_file` 用不同大小写或带库名前缀新建同一对象的条目；对条目或目录用 append | 都被拒，前者给出已有条目的路径 | `test/context/wiki/distill.test.ts` |
-| ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`read_source` 按 id 或路径读得到；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/context/wiki/distill.test.ts` |
+| ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`list_sources(kind="work", query=正文关键词)` 能找到，`read_source` 按 id 或路径读得到，有权时能回看写入运行；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/context/wiki/distill.test.ts` |
 | ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/context/wiki/distill.test.ts`、手动 |
 | ds-08 | `POST /api/distill/backlog {"start":["tasks"]}`，等回扫空闲或回扫跑完一批 | 排出补提名运行，从最新的件开始，不交 `review_reply_outcomes`；下一批接着上一批，每天不超过 6 批 | `test/context/wiki/distill.test.ts` |
 | ds-09 | `POST /api/distill/backlog {"start":["files"]}` 后等一次巡检；再 `POST /api/work-files/records {"action":"undo"}` | 过程记录变成不进检索，再巡检不重复；退回后全部恢复原样 | `test/context/wiki/distill.test.ts` |
@@ -6329,7 +6330,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | add_asks 追加已有对象 | 按目标检查 Wiki / 记忆写权限及空间范围；写事件齐全，记忆版本和复核状态不变 | test/kernel/asks/asks-tools.test.ts |
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/kernel/agent/role-tools.test.ts、test/kernel/agent/prompt-budget.test.ts |
 | 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/kernel/agent/prompt-budget.test.ts；人工核对两份“写法”一致 |
-| 按技能直接写口径条目 | data-sources 模板含“问法”小节，别名和适用问题改写成用户会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、src/context/wiki/roles/distill-scout.md、src/context/wiki/roles/file-scout.md 与 src/context/wiki/distill.ts |
+| 按技能直接写口径条目 | data-sources 模板含“用途和适用场景”“问法”小节，问法包括不带表名的业务问题，别名和适用问题改写成用户会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、src/context/wiki/roles/distill-scout.md、src/context/wiki/roles/file-scout.md 与 src/context/wiki/distill.ts |
 | 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/kernel/asks/asks-search.test.ts |
 | 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/kernel/asks/asks-backfill.test.ts |
 | 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/kernel/asks/asks-backfill.test.ts |

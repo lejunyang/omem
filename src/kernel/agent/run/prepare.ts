@@ -1,3 +1,4 @@
+import { dataActive } from "../../../context/metrics/definitions.ts";
 import { delimiter } from "node:path";
 import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../../core/seq.ts";
 import { memberGitEnv } from "../git/owner-git.ts";
@@ -481,7 +482,11 @@ export async function prepareRun(
   const unavailable = access?.mode ? new Set([...toolList().map(t => t.name), "omem_call", "omem_help"].filter(name => !tools.has(name))) : undefined;
   const searchTools = ["search", "scan", "find_symbol"].filter(t => tools.has(t)).join("、");
   const awareness = await input.awarenessNote?.(tools.size > 0) ?? "";
-  const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n"),
+  // Sessions prepare their own scene, bypassing the background runner. Check only the requested, readable spaces.
+  const data = input.scene?.data ?? (!!input.scene && !guestTurn && input.scene.kind !== "guest" && !input.shadow && !input.replay &&
+    await dataActive(app, [space.id, ...(input.spaces ?? []), ...(input.alsoRead ?? [])].filter(id =>
+      (!readable || readable.includes(id)) && (!sourceSpaces || sourceSpaces.includes(id)))));
+  const scene = sceneWords({ chat: false, ...input.scene, data, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n"),
     help: !access?.mode && (tools.size > DIRECT_ALL || capabilities.omemAccess === "shell-bridge") }, tools);
   // The sections from the registered context injections, each at its old place in the environment (context-inputs.ts).
   const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents, roleSkills: roleSkillsBlock, answerTemplate } = await environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"), own: learns,

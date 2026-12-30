@@ -1,3 +1,5 @@
+import { lstat, opendir } from "node:fs/promises";
+import { join } from "node:path";
 import { seqFilter, seqMap, seqSome } from "../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
@@ -22,6 +24,27 @@ async function toolRunAudience(ctx: ToolContext) {
   return { spaceIds: ctx.spaces ?? undefined, visibleTo, reviewAudience };
 }
 
+/** Never read arbitrary scratch content or follow links. Even a filename can contain private input. */
+async function scratchSummary(ctx: ToolContext, id: string) {
+  if (!/^r[a-z0-9]+$/.test(id)) return "";
+  const dir = join(ctx.app.runsDir, id);
+  const scratch = join(dir, "scratch");
+  const counts = new Map<string, number>();
+  try {
+    if (!(await lstat(dir)).isDirectory() || !(await lstat(scratch)).isDirectory()) return "";
+    let seen = 0;
+    for await (const entry of await opendir(scratch)) {
+      if (++seen > 2000) break;
+      if (!entry.isFile() || entry.name.startsWith(".")) continue;
+      const ext = /\.(csv|jsonl?|tsv|sql|xlsx|parquet|txt|md|zip)$/i.exec(entry.name)?.[1].toUpperCase();
+      if (ext) counts.set(ext, (counts.get(ext) ?? 0) + 1);
+    }
+    if (!counts.size) return "";
+    const summary = [...counts].map(([ext, count]) => `${ext} ${count} 份`).join("、");
+    return `原运行临时目录 scratch 仍有${summary}${seen > 2000 ? "（仅检查前 2000 项）" : ""}。先核对能否复用。只统计文件类型和数量，未核对内容。\n`;
+  } catch { return ""; }
+}
+
 export function registerRunHistoryTools() {
   def({
     name: "list_runs",
@@ -41,7 +64,7 @@ export function registerRunHistoryTools() {
   def({
     name: "read_run",
     write: false,
-    description: "读取一次运行的进展或结果：总结、检查输出、评审结论、diff 和子运行。本人读问答运行时附带编号的调用目录（录像优先）；calls_from 续列目录，call 读某次调用的全文。任务板报告按提示传 offset 续读。",
+    description: "读取一次运行的进展或结果。核对之前是否留有明细时，也看原问答运行的临时文件统计。包括总结、检查输出、评审结论、diff 和子运行。本人读问答运行时附带编号的调用目录（录像优先）；calls_from 续列目录，call 读某次调用的全文。任务板报告按提示传 offset 续读。",
     schema: z.object({
       run: z.string().min(1).optional().describe("运行 id（r 开头，也可传 run:<id>）"),
       run_id: z.string().min(1).optional().describe("run 的旧参数名"),
@@ -68,11 +91,14 @@ export function registerRunHistoryTools() {
       if (await seqSome(readers, reader => runKeptFrom(ctx.app, reader, r.id))) throw new HttpError(403, "这次运行用到了设成仅私下的内容，只有它的主人私下能看");
       if (["code", "review"].includes(r.kind) && !await reviewable(r.id)) return `运行 ${r.id} [${r.kind}/${r.status}] ${await visibleRefText(ctx, r.title)}`;
       const ownerCalls = readers.length === 1 && user === OWNER && ctx.commandHomeUser !== null && !actingMember(ctx);
+      const scratch = r.kind === "ask" && readers.length === 1 && !ctx.view && !ctx.shadow && !ctx.boardAccess &&
+        ctx.role !== "guest" && ctx.role !== "front-desk" && ctx.commandHomeUser !== null && !actingMember(ctx) &&
+        (ownerCalls || user === await runUser(ctx.app, r.id)) ? await scratchSummary(ctx, r.id) : "";
       const onlyCalls = a.call !== undefined || a.calls_from !== undefined;
       if ((a.call_offset !== undefined && a.call === undefined) || (a.call !== undefined && a.calls_from !== undefined) || (onlyCalls && a.offset !== undefined))
         throw new HttpError(400, "offset、calls_from、call 不能混用；call_offset 只和 call 一起传");
       if (onlyCalls && ownerCalls) {
-        return (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, a);
+        return (a.call === undefined ? scratch : "") + await (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, a);
       }
       if (a.offset !== undefined) {
         if (!r.input.boardTaskId || typeof r.output.answer !== "string") throw new HttpError(400, "该运行没有任务板报告");
@@ -126,7 +152,7 @@ export function registerRunHistoryTools() {
       const shown = (await visibleRefFields(ctx, fields)).clean(fields);
       const current = liveText(shown.live);
       const childText = shown.children.length ? `\n子运行：\n${shown.children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
-      return `${onlyCalls ? "单次调用的内容只有本人能看，下面是这次运行的结果。\n" : ""}${shown.progress ? `飞书进度投递：${JSON.stringify(shown.progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(shown.output.thinkingDelivery)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${shown.title}\n输出：${truncate(JSON.stringify(shown.output, null, 1), 3000)}\n${shown.error ? "错误：" + shown.error + "\n" : ""}${shown.findingText}${shown.outcomeText}${childText}${current ? `${current}\n` : ""}${callDirectory}${runSteps(shown.steps, r.status)}${answer}最后的说明：\n${truncate(shown.text.slice(-3000), 3000)}`;
+      return `${onlyCalls ? "单次调用的内容只有本人能看，下面是这次运行的结果。\n" : ""}${scratch}${shown.progress ? `飞书进度投递：${JSON.stringify(shown.progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(shown.output.thinkingDelivery)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${shown.title}\n输出：${truncate(JSON.stringify(shown.output, null, 1), 3000)}\n${shown.error ? "错误：" + shown.error + "\n" : ""}${shown.findingText}${shown.outcomeText}${childText}${current ? `${current}\n` : ""}${callDirectory}${runSteps(shown.steps, r.status)}${answer}最后的说明：\n${truncate(shown.text.slice(-3000), 3000)}`;
     },
   });
 }

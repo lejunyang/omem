@@ -1,3 +1,4 @@
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { describe, expect, it } from "vitest";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
@@ -166,4 +167,25 @@ describe("shortcomings", () => {
     expect(text).toContain("msg:m5");
     app.db.close();
   });
+});
+
+it("按字段或用途找工作文件，包括过程记录，受空间限制，可从原文回到写入运行", async () => {
+  const app = await testApp();
+  await createSpace(app, { id: "proj", name: "项目 A" });
+  const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查退款", input: {} });
+  const ctx = await agentCtx(app, r.id);
+  const note = idOf((await callTool(ctx, "write_file", { path: "数据/查数/分批结果", content: "refund_id 核对退款人数" })).text);
+  const other = idOf((await callTool(ctx, "write_file", { space: "proj", path: "数据/口径/平台/订单", content: "refund_id 核对退款人数" })).text);
+  const lookup = { kind: "work", query: "REFUND_ID", space: "*" };
+  expect((await callTool(ctx, "list_sources", lookup)).text).toContain(other);
+  const scoped = { ...ctx, spaces: ["personal"] };
+  const found = await callTool(scoped, "list_sources", lookup);
+  expect(found.text).toContain(note);
+  expect(found.text).not.toContain(other);
+  expect((await callTool(ctx, "list_sources", { ...lookup, query: "核对退款" })).text).toContain(note);
+  expect((await callTool(ctx, "list_sources", { ...lookup, query: "refund%id" })).text).not.toContain(note);
+  expect((await callTool(ctx, "list_sources", { query: "REFUND_ID" })).text).not.toContain(note);
+  expect((await callTool(ctx, "read_source", { source: note })).text).toContain("run:" + r.id);
+  expect((await callTool({ ...ctx, commandHomeUser: null }, "read_source", { source: note })).text).not.toContain("run:" + r.id);
+  app.db.close();
 });

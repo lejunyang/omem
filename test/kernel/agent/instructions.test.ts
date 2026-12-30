@@ -132,6 +132,22 @@ describe("what the instructions carry", () => {
     } finally { app.db.close(); }
   });
 
+  it("detects data work in a regular chat even when the session supplied its own scene", async () => {
+    const app = await testApp();
+    app.baseUrl = "http://127.0.0.1:1";
+    try {
+      const chat = (data?: boolean, guestTurn = false) => prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null, scene: { chat: true, kind: "ask", data }, guestTurn });
+      expect((await chat()).system).not.toContain("## 查数前看口径");
+      const { writeWorkFile } = await import("../../../src/context/sources/work.ts");
+      await writeWorkFile(app, { spaceId: "personal", path: "数据/数据源目录.md", text: "退款统计" });
+      const current = await chat();
+      expect(current.scene).toContain("data");
+      expect(current.system).toContain("## 查数前看口径");
+      expect((await chat(false)).scene).not.toContain("data");
+      expect((await chat(undefined, true)).scene).not.toContain("data");
+    } finally { app.db.close(); }
+  });
+
   it("leaves out the shared guide's sections about tools the run does not have", async () => {
     const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
@@ -160,6 +176,8 @@ describe("what the instructions carry", () => {
       (await prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat, kind, awareness: chat }, denyTools, addTools: ["stage_report", "stay_quiet"] })).system;
     const chat = await render("assistant", "ask", true);
     expect(chat).toContain("## 会话与上下文");
+    expect(chat).toContain("先核对前提和已有成果");
+    expect(chat).toContain("主动说清你接下来能帮他做哪一步");
     expect(chat).toContain("## 在聊天里处理或忽略事项");
     expect(chat).not.toContain("## 后台工作期间本人的补充");
     expect(chat).not.toContain("## 流程里的一个阶段");
@@ -167,6 +185,8 @@ describe("what the instructions carry", () => {
     expect(stage).toContain("## 后台工作期间本人的补充");
     expect(stage).toContain("## 流程里的一个阶段");
     expect(stage).not.toContain("## 会话与上下文");
+    expect(stage).toContain("职责和授权内能解决的直接做完并核验");
+    expect(stage).not.toContain("主动说清你接下来能帮他做哪一步");
     expect(stage).not.toContain("## 在聊天里处理或忽略事项");
     expect(await render("assistant", "ask", true, ["remember", "supersede"])).not.toContain("## 怎么写记忆");
     expect(await render("coach", "flow-review")).toContain("## 读流程回顾");

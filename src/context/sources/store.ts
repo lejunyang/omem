@@ -441,7 +441,7 @@ export async function readSource(app: App, id: string, from?: number, to?: numbe
   return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
 }
 
-export async function listSources(app: App, opts: { userId?: string; readers?: readonly string[]; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
+export async function listSources(app: App, opts: { userId?: string; readers?: readonly string[]; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; workBody?: boolean; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.readers && opts.readers.length > 1) {
@@ -480,7 +480,13 @@ export async function listSources(app: App, opts: { userId?: string; readers?: r
     params.push(opts.updatedSince);
   }
   if (!opts.includeDeleted) where.push("deleted_at is null");
-  if (opts.q) {
+  // A deliberate work-file lookup also covers process notes excluded from the normal search index.
+  // Keep the same visibility predicate for hits and totals and prefer exact title/path hits.
+  const workQuery = opts.workBody && opts.kind === "work" && opts.q ? "%" + opts.q.replace(/[!%_]/g, "!$&") + "%" : null;
+  if (workQuery) {
+    where.push("(lower(title) like lower(?) escape '!' or lower(uri) like lower(?) escape '!' or lower(text) like lower(?) escape '!')");
+    params.push(workQuery, workQuery, workQuery);
+  } else if (opts.q) {
     where.push("(title like ? or uri like ?)");
     params.push(`%${opts.q}%`, `%${opts.q}%`);
   }
@@ -490,10 +496,11 @@ export async function listSources(app: App, opts: { userId?: string; readers?: r
     where.push(closed.sql);
     params.push(...closed.params);
   }
+  const rank = workQuery ? "case when lower(title) like lower(?) escape '!' or lower(uri) like lower(?) escape '!' then 0 else 1 end, " : "";
   const sql = `select ${COLS}, length(text) - length(replace(text, char(10), '')) + 1 as line_count
-    from sources ${where.length ? "where " + where.join(" and ") : ""} order by ${opts.updatedSince ? "updated_at desc" : "uri"} limit ? offset ?`;
+    from sources ${where.length ? "where " + where.join(" and ") : ""} order by ${rank}${opts.updatedSince || workQuery ? "updated_at desc, uri" : "uri"} limit ? offset ?`;
   const lim = Math.min(opts.limit ?? 500, 5000);
-  const rows = await all<Row & { line_count: number }>(app.db, sql, ...params, lim, opts.offset ?? 0);
+  const rows = await all<Row & { line_count: number }>(app.db, sql, ...params, ...(workQuery ? [workQuery, workQuery] : []), lim, opts.offset ?? 0);
   const total = (await one<{ n: number }>(app.db, `select count(*) n from sources ${where.length ? "where " + where.join(" and ") : ""}`, ...params))?.n ?? 0;
   return { total, sources: rows.map((r) => ({ ...toSource(r), lines: r.line_count })) };
 }

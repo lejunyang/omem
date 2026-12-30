@@ -7,6 +7,7 @@ import { type HitType, type SearchOptions, search } from "../../context/search/s
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { matchLines, needsLower, type ScanLinesResult } from "../../context/search/scan-lines.ts";
+import { canAccessRun, runAudienceFor } from "../../kernel/identity/permissions.ts";
 import { readersFor } from "../../kernel/identity/run-subjects.ts";
 import { hitFilter } from "../../kernel/identity/visibility.ts";
 import {
@@ -335,6 +336,11 @@ export function registerSourceSearchTools() {
         }
       } else if (view?.asOf && s.updatedAt > view.asOf) replayNote = `\n注意：这份材料在提问之后更新过（${localStamp(s.updatedAt, ctx.app.config.timezone)}），这里只有最新版，内容可能包含提问之后的信息。`;
       const more = r.lineEnd < (s.lines ?? 0) ? `\n……还有 ${(s.lines ?? 0) - r.lineEnd} 行，继续用 from=${r.lineEnd + 1}` : "";
+      const writer = s.kind === "work" && !view && ctx.role !== "guest" && ctx.commandHomeUser !== null
+        ? (s.meta as { runId?: string }).runId : undefined;
+      const origin = writer && ctx.tools?.has("read_run") !== false &&
+        await canAccessRun(ctx.app, readers.at(-1)!, writer, "runs.view", await runAudienceFor(ctx.app, readers, "runs.view", ctx.spaces))
+        ? `\n最近写入：run:${writer}，用 read_run 核对当时的结果和临时文件。` : "";
       const original = (s.meta as { original?: string }).original;
       const stored = original ? await storedPath(ctx.app, original) ?? join(ctx.app.filesDir, original) : "";
       const file = original ? `\n原始文件：${runVisibleFile(ctx, stored)}${s.kind === "image" ? "（图片，可用你的文件或图片工具查看）" : ""}` : "";
@@ -351,7 +357,7 @@ export function registerSourceSearchTools() {
       // A chat: which of these messages some path already handled, and what each became (core/handling.ts). Not for a guest.
       const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? await (await import("../../kernel/runs/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
       const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
-      return visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`);
+      return visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${origin}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`);
     },
   });
 }
@@ -481,7 +487,7 @@ export function registerSourceScanTools() {
     name: "list_sources",
     write: false,
     description:
-      "按目录浏览某空间的材料（不是全文检索）。不给 under 时列出顶层目录（知识库、飞书云文档、各类会话、网站、会议……）；under 给节点 key 列它下面 depth 层（默认 1），每行带节点 key、数量和关注程度。query/kind/level 筛选（level：focus 重点关注 / normal 一般 / reference 仅检索 / ignore 忽略）；给了 query 但没给 under 时按标题/路径平铺列出材料。",
+      "按目录浏览材料。指定 kind=work 和 query、不传 under 时还查工作文件正文，含查数过程记录。用字段、对象名、用途或问法中的关键词查。不给 under 时列出顶层目录（知识库、飞书云文档、各类会话、网站、会议……）；under 给节点 key 列它下面 depth 层（默认 1），每行带节点 key、数量和关注程度。query/kind/level 筛选（level：focus 重点关注 / normal 一般 / reference 仅检索 / ignore 忽略）；其他种类给 query 不给 under 时按标题/路径平铺列出材料。",
     schema: z.object({
       space: z.string().optional().describe("带 query、recent_days 或 label 时可填 * 在能读的所有空间里找"),
       recent_days: z.number().int().min(1).max(30).optional().describe("列出最近几天新增或更新的材料，最新在前，可配 kind 或 query"),
@@ -499,10 +505,13 @@ export function registerSourceScanTools() {
       const sp = everywhere ? undefined : await space(ctx, a.space);
       if (a.recent_days && a.under !== undefined) throw new HttpError(400, "recent_days 按整个空间列出，请去掉 under");
       const readers = readersFor(ctx);
-      const allowed = readers.length > 1 ? await spacesWithCapabilityFor(ctx.app, readers, "sources.view") : null;
+      const workBody = !ctx.view && a.kind === "work" && !!a.query;
+      const allowed = readers.length > 1 || workBody ? await spacesWithCapabilityFor(ctx.app, readers, "sources.view") : null;
       if (sp && allowed && !allowed.includes(sp)) throw new HttpError(403, "本次任务不能读取这个空间的材料");
       if (sp && (a.under !== undefined || !listed)) return visibleRefText(ctx, await catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: await hiddenSourceIdsFor(ctx.app, readers, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200));
-      const r = await listSources(ctx.app, { userId: ctx.userId, readers, spaceId: sp, spaceIds: sp ? undefined : await scopeFor(ctx.app, ctx.userId, ctx.spaces), q: a.query, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
+      const scope = sp ? null : await scopeFor(ctx.app, ctx.userId, ctx.spaces);
+      const spaceIds = allowed ? allowed.filter(id => !scope || scope.includes(id)) : scope;
+      const r = await listSources(ctx.app, { userId: ctx.userId, readers, spaceId: sp, spaceIds: sp ? undefined : spaceIds, q: a.query, workBody, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
       // A replay arm does not see what was captured after the question or levels it was told to leave out.
       if (ctx.view) r.sources = r.sources.filter((s) => !sourceHidden(ctx.view, { captured_at: s.capturedAt, level: s.level?.level ?? null }));
       return visibleRefText(ctx, `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${sp ? "" : `${s.spaceId}：`}${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n"));

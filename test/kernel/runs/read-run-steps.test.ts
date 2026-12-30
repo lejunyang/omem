@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { toolOutput } from "../../../src/kernel/agent/acp/acp.ts";
 import { addRunEvent, createRun, flushRunText } from "../../../src/kernel/agent/run/runs.ts";
@@ -70,11 +72,16 @@ it("members who can read their run do not receive raw inputs and outputs from it
   const app = await testApp(); apps.push(app);
   const user = await createUser(app, { name: "小林", role: "member" } as never);
   const r = await createRun(app, { kind: "ask", userId: user.id, title: "查导出" });
+  const scratch = join(app.runsDir, r.id, "scratch");
+  mkdirSync(scratch, { recursive: true });
+  writeFileSync(join(scratch, "private-name.csv"), "RAW_RESULT");
   recordTool(app, r.id, "demo_query", { service: "svc.export.api" }, { text: "RAW_RESULT", isError: false }, 1, false);
   const ctx = (await toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: user.id })))!;
   const result = await callTool(ctx, "read_run", { run_id: r.id });
   expect(result.isError).toBe(false);
-  expect(result.text).not.toMatch(/demo_query|RAW_RESULT|svc\.export\.api/);
+  expect(result.text).toContain("CSV 1 份");
+  expect(result.text).not.toMatch(/private-name|demo_query|RAW_RESULT|svc\.export\.api/);
+  expect((await callTool({ ...ctx, commandHomeUser: null }, "read_run", { run: r.id })).text).not.toContain("CSV 1 份");
   // Asked for one call: the run's own result, and that the call is not theirs to see.
   const one = await callTool(ctx, "read_run", { run_id: r.id, call: 1 });
   expect(one).toMatchObject({ isError: false, text: expect.stringContaining("单次调用的内容只有本人能看") });

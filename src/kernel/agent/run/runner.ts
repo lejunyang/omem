@@ -7,7 +7,6 @@ import { runGitWorktrees } from "../git/run-git.ts";
 import { checkPolicyCapacity, waitForPolicy, groupPick, groupProfiles, loginPolicyReason, policyReason, scopedProfiles, pickOf } from "../prompt/ai-policy.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import type { InstructionScene } from "../prompt/instruction-sections.ts";
-import { dataActive } from "../../../context/metrics/definitions.ts";
 import type { RunKind } from "./run-kinds.ts";
 import { lentByOthers, localOnly } from "../../peers/mesh.ts";
 import type { App } from "../../../core/app.ts";
@@ -420,7 +419,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const { inbox, reviewTrees } = await work();
   const prepare = async (profile: AgentProfile) => prepareRun(app, {
     ...input, runKind, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
-    scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && await dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]), itemWatch: !!input.ingestItems?.watch.length },
+    scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, itemWatch: !!input.ingestItems?.watch.length },
     awarenessNote: internal ? undefined : withTools => awarenessNote(app, input.runId, withTools),
   });
   if (execution && primary.id === execution.profile) await validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null, execution.named);
