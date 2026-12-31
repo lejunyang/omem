@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { q } from "../../kernel/http/request.ts";
+import { confirmedChange, factChange, previewFacts } from "./records/change.ts";
+import { proposeFacts } from "./records/proposal.ts";
 import { signedIn } from "./access.ts";
 import { catalog, previewTopic } from "./preview.ts";
 import { proposeTopic } from "./proposal.ts";
@@ -18,6 +20,14 @@ export function register(server: FastifyInstance, app: App, who: (req: FastifyRe
   server.post("/api/topics/:space/propose", req => {
     const c = view(req);
     return proposeTopic(c, { space: c.space, ...q(sealed.omit({ space: true }), req.body) }, null);
+  });
+  server.post("/api/topics/:space/records/preview", req => {
+    const c = view(req);
+    return previewFacts(c, { space: c.space, ...q(factChange.omit({ space: true }), req.body) });
+  });
+  server.post("/api/topics/:space/records/propose", req => {
+    const c = view(req);
+    return proposeFacts(c, { space: c.space, ...q(confirmedChange.omit({ space: true }), req.body) }, null);
   });
   server.post("/api/topics/:space/read", req => {
     const c = view(req);

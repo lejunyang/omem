@@ -8,6 +8,8 @@ import { findItem, listItems } from "../items/store.ts";
 import { readableDefinitions } from "../metrics/definitions.ts";
 import { check, checkProvider, type View } from "./access.ts";
 import { compile, consumer, digest, type Audience, type Definition, type Query } from "./schema.ts";
+import { familyOf, semantic, valueType } from "./records/types.ts";
+import { recordRefs } from "./records/reader.ts";
 import { current } from "./store.ts";
 import { satisfies } from "./where.ts";
 
@@ -25,6 +27,10 @@ export async function candidates(ctx: View, d: Definition, level: Audience, refs
   const personal = level === "personal";
   const max = 500;
   const requested = refs && [...new Set(refs)];
+  if (d.model) {
+    const ids = await recordRefs(ctx, familyOf(d.model), personal, requested);
+    return { refs: ids.slice(0, max), partial: ids.length > max };
+  }
   if (d.root === "pages") {
     const { readablePageRefs } = await import("../wiki/outline/inspection.ts");
     const ids = await readablePageRefs({ app, readers, spaces: [space] }, space);
@@ -59,6 +65,8 @@ export function prepare(ctx: View, d: Definition, level: Audience) {
     if (!picks.has(f.kind)) picks.set(f.kind, []);
     picks.get(f.kind)!.push(f.id);
   }
+  if (d.model && (picks.has("items") || d.model.fields.some(f => f.type === "item" && picks.get("records")?.includes(f.id))))
+    checkProvider(ctx, "items");
   return { ctx, d, level, picks, fields };
 }
 
@@ -68,8 +76,19 @@ export async function inspect(p: Prepared, ref: string, bounds: Bounds, at: numb
   const { ctx, level, d, picks } = p;
   const origins: Row["origins"] = [], values: FieldValue[] = [];
   let partial = false;
+  let linked: string | undefined;
   for (const [kind, fields] of picks) {
-    const q: ObjectQuery = { kind, fields, where: { ref }, key: kind === "flows" ? d.stage : kind === "definitions" ? d.column : undefined,
+    if (kind === "items" && d.model && !linked) {
+      origins.push({ kind, status: "unavailable" });
+      partial = true;
+      continue;
+    }
+    const model = kind === "records" ? d.model : undefined;
+    const specs = model?.fields.filter(f => fields.includes(f.id) || f.id === d.link);
+    const q: ObjectQuery = { kind: model ? "topics" : kind,
+      fields: specs ? [...new Set(specs.map(f => valueType(f.type)))] : fields,
+      where: { ref: kind === "items" && linked ? linked : ref },
+      key: model ? familyOf(model) : kind === "flows" ? d.stage : kind === "definitions" ? d.column : undefined,
       effectiveAt: bounds.effectiveAt, knownAt: bounds.knownAt };
     const k = cache && digest([ctx.space, ctx.readers, level, q]);
     let result = k ? cache!.get(k) : undefined;
@@ -80,7 +99,14 @@ export async function inspect(p: Prepared, ref: string, bounds: Bounds, at: numb
     const entry = result.status === "found" && result.records.length === 1 ? result.records[0] : undefined;
     if (kind === d.root && !entry) return;
     origins.push({ kind, status: result.status, revision: entry?.revision, updatedAt: entry?.updatedAt });
-    if (entry) for (const v of entry.values) values.push({ ...v, field: kind + "." + v.field });
+    if (entry) for (const v of entry.values) {
+      if (!specs) { values.push({ ...v, field: kind + "." + v.field }); continue; }
+      const [meaning, fact] = v.key?.split(":") ?? [];
+      const spec = specs.find(f => semantic(f) === meaning);
+      if (!spec) continue;
+      if (spec.id === d.link && v.state === "recorded" && typeof v.value === "string") linked = v.value;
+      if (fields.includes(spec.id)) values.push({ ...v, field: "records." + spec.id, key: fact });
+    }
     if (!entry || result.partial || entry.partial) partial = true;
   }
   const missing = p.fields.filter(f => !values.some(v => v.field === f.field && v.value !== undefined)).map(f => f.field);
@@ -89,10 +115,10 @@ export async function inspect(p: Prepared, ref: string, bounds: Bounds, at: numb
 
 export async function page(p: Prepared, opts: Bounds & { limit: number; cursor?: string; preview?: boolean; revision?: string }) {
   const { ctx, d, level } = p;
-  if (opts.knownAt || opts.effectiveAt)
+  if (!d.model && (opts.knownAt || opts.effectiveAt))
     throw new HttpError(409, "这些来源不能还原指定时间的历史，请查看原记录的版本");
   const { refs, partial } = await candidates(ctx, d, level, opts.refs);
-  const basis = digest([ctx.space, ctx.readers, level, d, opts.revision, refs]);
+  const basis = digest([ctx.space, ctx.readers, level, d, opts.revision, opts.knownAt, opts.effectiveAt, refs]);
   const [saved, n] = opts.cursor?.split(".") ?? [basis, "0"];
   const start = Number(n), rows: Row[] = [];
   if (basis !== saved || !Number.isSafeInteger(start) || start < 0 || start > refs.length)

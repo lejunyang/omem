@@ -29,6 +29,7 @@ export type FieldValue = {
   asOf?: string;
   until?: string;
   confirmedBy?: string;
+  recordedAt?: string;
 };
 export type ObjectRecord = {
   ref: string;
@@ -44,7 +45,7 @@ export type ObjectResult = {
   records: ObjectRecord[];
   partial?: boolean;
 };
-export type ObjectInput = ObjectAudience & { query: ObjectQuery; fields: readonly string[] };
+export type ObjectInput = ObjectAudience & { query: ObjectQuery; personal?: boolean; fields: readonly string[] };
 export type ObjectReader = {
   read: (input: ObjectInput) => Promise<ObjectResult>;
   history?: (input: ObjectInput) => Promise<ObjectResult>;

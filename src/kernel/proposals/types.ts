@@ -105,7 +105,7 @@ export type ProposalKind = {
   read(app: App, id: string, caller: ProposalCaller): Promise<ProposalDetail>;
   decision(app: App, proposal: Proposal): Decision | null | Promise<Decision | null>;
   validate(app: App, proposal: Proposal, caller: ProposalCaller): Promise<void>;
-  preview(app: App, proposal: Proposal): Promise<ProposalDiff>;
+  preview(app: App, proposal: Proposal, caller?: ProposalCaller): Promise<ProposalDiff>;
   /**
    * Kernel-table kinds the decider may edit before adopting: checks what they sent and returns the content
    * to adopt, which replaces the record's before the decision is taken. Throwing leaves the record as it was.

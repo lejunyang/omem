@@ -13,3 +13,13 @@
 ## 读取
 
 `read_topic(space, topic)` 每次重查原记录。`refs` 可填精确引用如 `item:编号`、`src:编号` 或 `page:空间/路径`。知识页只取栏目里已核实的字段，旧页或引用变动时回原文核对。`next` 作为下次的 `cursor`，`matched` 只是本页命中数。遇到 `partial` 继续查或注明缺口。按 `key` 对齐阶段、承诺或字段。先看值的状态与依据，证据冲突要说清楚。原模块没有历史时不要用现在的值回答过去。
+
+## 有凭据的补充记录
+
+只给原模块没有的事实增加补充字段。已有事项、流程和验收结果用原工具维护。保修用 `template: "warranty"`。先查清能区分每一件的编号。不能只凭同名或同型号把两件物品并在一起。
+
+- 自定 `draft.root: "records"` 时，`model` 填 `id`、`label`、`identity` 和 `fields`。标识指向一个单值文本字段。每个字段写稳定的 `id`、显示名 `label`、含义 `meaning` 和 `type`。列选 `records.字段编号`。同一含义沿用原字段，改显示名不用重记。
+- 类型支持 `text`、`number`（可填 `unit`）、`date`、`instant`、`boolean`、`enum`（列 `choices`）、`item`、`person`（填职责 `role`）。`many` 表示可同时有多个值。引用已有事项时可以指定单值的 `link` 字段，再选 `items.status` 等列。
+- 采用专题后 `preview_topic_record` 填 `space`、`topic`、专题修订 `revision`、生效时间 `from`，可填结束时间 `until`（不含）。日期按实例时区，时刻要带时区。`changes` 每项填 `field`（如 `serial`）和 `source: { ref: "src:编号#L2-L2", quote: "原值" }`。每处最多 12 行，原值在其中只能出现一次。数值原文要带相应单位。关联目标在 `source.target` 填 `item:编号` 或 `member:编号`。
+- 更新带上 `record`（`record:编号`）和 `base`（该行 `origins` 中 `records` 的修订）。更正时在对应项的 `replaces` 填旧值的 `key` 数组。只撤销某条断言时可以只填 `field`、`replaces`。证据冲突保留双方，不要自动挑较晚的一条。把 `unlinked` 中的凭据逐一交给用户核对归属。
+- 用户要记下时，把刚才的参数和 `seal` 交给 `propose_topic_record`。本人或空间管理者确认之后才生效。查当时的分工用 `read_topic` 的 `effectiveAt`，查当时知道什么再加 `knownAt`，均为带时区时刻。过期、冲突和待核实的关系不能当成已决定的人选。

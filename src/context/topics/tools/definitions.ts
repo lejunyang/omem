@@ -8,6 +8,8 @@ import { privateItemTurn } from "../../items/commitments/access.ts";
 import type { View } from "../access.ts";
 import { catalog, previewTopic } from "../preview.ts";
 import { proposeTopic } from "../proposal.ts";
+import { factChange, confirmedChange, previewFacts } from "../records/change.ts";
+import { proposeFacts } from "../records/proposal.ts";
 import { readTopic } from "../read.ts";
 import { change, id, query, sealed, spaceArg } from "../schema.ts";
 
@@ -38,6 +40,17 @@ def({
 });
 def({
   name: "read_topic", schema: query, write: false,
-  description: "按当前权限回读专题。refs 可定点查 item:编号、src:编号、page:空间/路径。看来源、状态、缺口和分组 key，next 交给 cursor 继续。仅有部分结果不能当全量统计。个人承诺不等于正式截止。",
+  description: "按当前权限回读专题。refs 可定点查 item:编号、src:编号、page:空间/路径、record:编号。看来源、状态、缺口和分组 key，next 交给 cursor 继续。仅有部分结果不能当全量统计。个人承诺不等于正式截止。",
   handler: async (ctx, a) => JSON.stringify(await readTopic(await topicView(ctx, a.space), a)),
+});
+
+def({
+  name: "preview_topic_record", schema: factChange, write: false, readsOwnerData: true,
+  description: "试算已采用的 records 专题里的补充事实。先查现有编号，同名同型号不能合并。字段、唯一编号和起止时间按 omem_help('topics')。用同空间 src:原件行段和准确原值，不替换矛盾凭据。不会建事项或发消息。",
+  handler: async (ctx, a) => JSON.stringify(await previewFacts(await topicView(ctx, a.space, true), a)),
+});
+def({
+  name: "propose_topic_record", schema: confirmedChange, write: true, readsOwnerData: true,
+  description: "用户要记下时，用 preview_topic_record 原参数和 seal 提议，由本人或空间管理者核实。说清旧值、冲突和未证实的归属。关系只作依据，不授权。",
+  handler: async (ctx, a) => JSON.stringify(await proposeFacts(await topicView(ctx, a.space, true), a, ctx.runId)),
 });

@@ -49,7 +49,7 @@ async function resolve(scope: ObjectScope, query: ObjectQuery): Promise<ObjectRe
   const available = publicFields.filter(f => requested.has(f.id) && (!f.target || allowed(via, f.target)));
   const fields = available.map(f => f.id);
   if (!fields.length) return missingObject("unsupported");
-  const result = await read({ app: scope.app, readers, spaces, fields, query });
+  const result = await read({ app: scope.app, readers, spaces, fields, query, personal: !!scope.personal && readers.length === 1 });
   if (result.status !== "found" && result.status !== "candidates") return missingObject(result.status);
   if (!result.records.length) return missingObject();
   if (query.revision && (result.status !== "found" || result.records.some(r => r.revision !== query.revision)))
@@ -63,8 +63,8 @@ async function resolve(scope: ObjectScope, query: ObjectQuery): Promise<ObjectRe
       const f = available.find(f => f.id === v.field)!;
       if (!validValue(v, f) || !f.many && counts.has(f.id)) throw new Error(`context 种类 ${kind} 字段 ${f.id} 返回值不符合声明`);
       counts.add(v.field);
-      const { field, value, state, key, evidence, asOf, until, confirmedBy } = v;
-      return { field, value, state, key, evidence, asOf, until, confirmedBy };
+      const { field, value, state, key, evidence, asOf, until, confirmedBy, recordedAt } = v;
+      return { field, value, state, key, evidence, asOf, until, confirmedBy, recordedAt };
     });
     const missing = [...requested].filter(id => !counts.has(id));
     const partial = !!r.partial || !!missing.length || values.some(v => v.state === "unknown" || v.state === "conflict");

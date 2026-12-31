@@ -1,6 +1,7 @@
 import { dbTurn } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import { check, type View } from "./access.ts";
+import { semantic } from "./records/types.ts";
 import { page, prepare } from "./read.ts";
 import { digest, fieldList, meaningOf, templates, type Audience, type Change, type Definition, type Sealed } from "./schema.ts";
 import { history, version, visible, type Plan } from "./store.ts";
@@ -18,7 +19,8 @@ export function catalog(ctx: View, topic?: string) {
 
 function paths(d?: Definition) {
   return [...new Set([...(d?.columns ?? []), ...(d?.where ?? [])].map(c => {
-    const key = c.field.startsWith("flows.") ? d?.stage : c.field.startsWith("definitions.") ? d?.column : null;
+    const extra = c.field.startsWith("records.") && d?.model?.fields.find(f => f.id === c.field.slice(8));
+    const key = extra ? semantic(extra).slice(0, 12) : c.field.startsWith("flows.") ? d?.stage : c.field.startsWith("definitions.") ? d?.column : null;
     return c.field + (key ? "#" + key : "");
   }))];
 }

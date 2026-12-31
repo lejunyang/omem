@@ -1,6 +1,6 @@
 -- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql。
 -- SQLite 最终结构版本 338；MySQL 8.0.31+。
--- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0,topics=1
+-- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0,topics=2
 
 
 create table "agent_hosts" (
@@ -4723,6 +4723,50 @@ create table "team_posts" (
   key "team_posts_day" ("chat_id","day"),
   key "team_posts_space" ("space_id","created_at"),
   primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "topic_subjects" (
+  "id" varchar(191) not null,
+  "space_id" varchar(191) not null,
+  "personal_by" varchar(191) not null,
+  "family" varchar(191) not null,
+  "identity_hash" varchar(191) not null,
+  "identity_key" longtext not null,
+  "revision" longtext not null,
+  "enabled" bigint not null,
+  "created_at" longtext not null,
+  "updated_at" longtext not null,
+  "rowid" bigint not null auto_increment unique,
+  unique key "sqlite_autoindex_topic_subjects_2" ("space_id","personal_by","family","identity_hash"),
+  primary key ("id"),
+  foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "topic_facts" (
+  "id" varchar(191) not null,
+  "subject_id" varchar(191) not null,
+  "field_id" longtext not null,
+  "semantic" longtext not null,
+  "value_type" longtext not null,
+  "multiple" bigint not null,
+  "source_id" varchar(191),
+  "proof" longtext,
+  "value_hash" longtext,
+  "from_at" longtext not null,
+  "until_at" longtext,
+  "replaces" longtext not null,
+  "recorded_at" varchar(40) not null,
+  "actor_id" longtext not null,
+  "proposal_id" varchar(191) not null,
+  "undone_at" longtext,
+  "undone_by" longtext,
+  "rowid" bigint not null auto_increment unique,
+  key "topic_facts_proposal" ("proposal_id"),
+  key "topic_facts_source" ("source_id"),
+  key "topic_facts_subject" ("subject_id","recorded_at","id"),
+  primary key ("id"),
+  foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete SET NULL,
+  foreign key ("subject_id") references "topic_subjects" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "topic_heads" (

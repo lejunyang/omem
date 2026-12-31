@@ -2373,12 +2373,22 @@
       "references": []
     },
     {
+      "table": "topic_facts",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "topic_heads",
       "column": "rowid",
       "references": []
     },
     {
       "table": "topic_revisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_subjects",
       "column": "rowid",
       "references": []
     },

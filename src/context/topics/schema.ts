@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { HttpError, sha256, stableJson } from "../../core/util.ts";
 import type { ObjectField } from "../../kernel/modules/context-objects.ts";
+import { checkModel, entityModel, extraFields, familyOf, semantic, warranty } from "./records/types.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { objectCatalog } from "../../kernel/modules/context-reads.ts";
 
 export const text = (n: number) => z.string().trim().min(1).max(n).regex(/^[^\u0000-\u001f\u007f]+$/);
@@ -14,7 +16,7 @@ const condition = z.strictObject({
 });
 export const definition = z.strictObject({
   name: text(72), question: text(360),
-  root: z.enum(["items", "definitions", "pages"]), columns: z.array(column).min(1).max(16),
+  root: z.enum(["items", "definitions", "pages", "records"]), model: entityModel.optional(), link: id.optional(), columns: z.array(column).min(1).max(16),
   where: z.array(condition).max(8).optional(),
   stage: text(90).optional(), column: text(150).optional(),
 });
@@ -33,7 +35,7 @@ export const sealed = change.extend({ seal: z.string().regex(/^[0-9a-f]{64}$/) }
 export type Change = z.infer<typeof change>;
 export type Sealed = z.infer<typeof sealed>;
 export const query = z.strictObject({
-  space: spaceArg, topic: id, base: id.optional(), refs: z.array(text(350).regex(/^(?:(?:item|src):[\w-]{1,140}|page:[^/\s]+\/[^#]+)$/)).min(1).max(20).optional(),
+  space: spaceArg, topic: id, base: id.optional(), refs: z.array(text(350).regex(/^(?:(?:item|src|record):[\w-]{1,140}|page:[^/\s]+\/[^#]+)$/)).min(1).max(20).optional(),
   limit: z.int().min(1).max(20).optional(), cursor: text(300).optional(),
   effectiveAt: z.iso.datetime({ offset: true }).optional(), knownAt: z.iso.datetime({ offset: true }).optional(),
 });
@@ -53,6 +55,11 @@ export const examples: Record<string, Definition> = {
     columns: fields("items.title", "items.due", "items.promiser", "items.promise", "items.review", "items.promiseState"),
     where: [{ field: "items.promise", op: "known" }],
   },
+  warranty: {
+    name: "设备保修", question: "这台设备的保修到哪天，最近一次维修还有没有办完？", root: "records",
+    model: warranty, link: "repair", columns: fields("records.serial", "records.model", "records.since", "records.through",
+      "records.replacement", "records.repair", "items.status"),
+  },
   guide: {
     name: "知识页对照", question: "哪些说明能回答这个问题，分别适用于什么情况？", root: "pages",
     columns: fields("pages.title", "pages.question", "pages.usage", "pages.scope", "pages.warning"),
@@ -65,7 +72,7 @@ export const examples: Record<string, Definition> = {
 };
 
 export function fieldList(level: Audience) {
-  return objectCatalog(consumer).flatMap(o => o.fields
+  return objectCatalog(consumer).filter(o => o.kind !== "topics").flatMap(o => o.fields
     .filter(f => !f.personal || level === "personal")
     .map(f => ({ ...f, kind: o.kind, field: o.kind + "." + f.id, tool: o.tool })));
 }
@@ -87,7 +94,15 @@ function checkCondition(c: Condition, f: ObjectField) {
 /** Stable semantic ids, never the column label, choose the provider and comparison. */
 export function compile(d: Definition, level: Audience) {
   const schema = fieldList(level);
-  const available = schema.filter(f => f.kind === d.root || d.root === "items" && f.kind === "flows");
+  if ((d.root === "records") !== !!d.model || d.link && !d.model?.fields.some(f => f.id === d.link && f.type === "item" && !f.many))
+    throw new HttpError(400, "补充记录需要字段定义。关联事项要选单值的事项引用");
+  if (d.model) {
+    checkModel(d.model);
+    if (!contextActive("sources") || !objectCatalog(consumer).some(c => c.kind === "topics")) throw new HttpError(409, "补充记录暂不可用");
+    schema.push(...extraFields(d.model));
+  }
+  const available = schema.filter(f => f.kind === d.root || d.root === "items" && f.kind === "flows" ||
+    d.root === "records" && d.link && f.kind === "items");
   const used = new Set(d.columns.map(c => c.field));
   if (used.size !== d.columns.length) throw new HttpError(400, "同一个字段只选一次");
   const labels = new Set<string>();
@@ -109,11 +124,13 @@ export function compile(d: Definition, level: Audience) {
 
 export function meaningOf(d: Definition) {
   const rules = (d.where ?? []).map(c => stableJson(Array.isArray(c.value) ? { ...c, value: [...new Set(c.value.map(stableJson))].sort() } : c));
-  return digest([d.root, d.stage, d.column, d.columns.map(c => c.field).sort(), [...new Set(rules)].sort()]);
+  const records = d.model && [familyOf(d.model), d.model.fields.map(semantic).sort(), d.link];
+  return digest([d.root, d.stage, d.column, d.columns.map(c => c.field).sort(), [...new Set(rules)].sort(), records]);
 }
 
 export function templates(level: Audience) {
   return Object.entries(examples).flatMap(([id, draft]) => {
+    if (id === "warranty" && level !== "personal") return [];
     try { compile(draft, level); return [{ id, draft }]; }
     catch (e) { if (e instanceof HttpError && e.status === 409) return []; throw e; }
   });

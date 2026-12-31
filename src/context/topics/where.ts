@@ -33,7 +33,7 @@ export function satisfies(d: Definition, values: FieldValue[], at: number, zone:
     const ok = [...keys].some(key => rules.every(c => part.some(v => {
       if (v.field !== c.field) return false;
       const keyed = kind === "definitions" && !["definitions.table", "definitions.title", "definitions.alias", "definitions.confirmed"].includes(v.field);
-      if ((keyed || v.key !== undefined) && v.key !== key) return false;
+      if (kind !== "records" && (keyed || v.key !== undefined) && v.key !== key) return false;
       return match(c, v, at, zone);
     })));
     if (!ok) return false;

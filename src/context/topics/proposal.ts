@@ -107,6 +107,10 @@ export const topicProposal: ProposalKind = {
       { label: "适用范围", before: null, after: (plan.scope === "personal" ? "仅本人" : "共享空间") + " · " + plan.space },
       { label: "要回答的问题", before: null, after: d.question },
       { label: "显示字段", before: null, after: labels },
+      ...(d.model?.fields ?? []).map(f => ({
+        label: f.label + (f.id === d.model?.identity ? "（唯一编号）" : ""), before: null,
+        after: [f.meaning, f.type, f.many ? "多值" : "单值", f.unit, f.role, f.choices?.join("、")].filter(Boolean).join(" · "),
+      })),
       { label: "条件", before: null, after: [d.stage, d.column, conditions].filter(Boolean).join(" · ") || "全部可见记录" },
       { label: "字段变化", before: plan.lost.length ? "不再使用 " + plan.lost.join("、") : null,
         after: plan.added.length ? "按原权限读取 " + plan.added.join("、") : "不新增字段" },
