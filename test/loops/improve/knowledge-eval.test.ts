@@ -86,7 +86,14 @@ it("原引用不变，试跑核实后固定版本，改答案、标签或另拟�
   await expect(readLabel(app, "other", reviewed.id)).rejects.toThrow();
   await expect(readReport(app, "other", next.id)).rejects.toThrow();
   const stored = await one<{ outcomes: string }>(app.db, "select outcomes from eval_retrieval_reports where id=?", next.id);
-  expect(stored!.outcomes).not.toMatch(/到账|终态|申请|.md/);
+  // A successful report persists scores and a revision key. The key can itself contain "md".
+  const strings: [string, string][] = [];
+  JSON.parse(stored!.outcomes, (key, value: unknown) => {
+    if (typeof value === "string") strings.push([key, value]);
+    return value;
+  });
+  expect(strings).toEqual([["revision", reviewed.id]]);
+  expect(stored!.outcomes).not.toMatch(/到账|终态|申请|\.md/);
   await deleteCase(app, c.id, user);
   expect((await readReport(app, user, next.id)).rows[0]).toMatchObject({ reason: "access", result: null });
   expect(await one(app.db, "select 1 from eval_expectations where case_id=?", c.id)).toBeUndefined();
@@ -104,7 +111,7 @@ it("改材料、换权限、删证据后重读旧报告，不能继续显示旧�
   await run(app.db, "update sources set deleted_at=updated_at where id=?", verified);
   const hidden = await readReport(app, user, trial.id);
   expect(hidden.rows[0].reason).toBe("access");
-  expect(JSON.stringify(hidden)).not.toMatch(/结算核对|终态|receipt.md/);
+  expect(JSON.stringify(hidden)).not.toMatch(/结算核对|终态|receipt\.md/);
 });
 
 it.skipIf(sqliteOnly("用本机 SQLite 副本验证固定题组"))("同一题目可以在隔离的冻结索引上直接比对行段", async () => {
