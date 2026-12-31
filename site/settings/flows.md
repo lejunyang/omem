@@ -328,7 +328,7 @@ omem plugin pack \
 | --- | --- |
 | `--flows`、`--rules`、`--skills`、`--agents`、`--mcp` | 各写 id 或名字，逗号分开 |
 | `--answers` | `audiences/<id>` 或 `templates/<id>`，只限你改过或新建的 |
-| `--outlines` | 空间 id，把这些空间的 Wiki 收录提纲各打成一套 |
+| `--outlines` | 空间 id，把这些空间的 Wiki 目录提纲各打成一套 |
 | `--space` | 空间 id，可以写几次。只带名称、类型、说明和技能挂载，不带内容。个人空间和代码仓库空间不能打 |
 | `--description`、`--out` | 说明；输出目录 |
 | `--preset`、`--requires-modules`、`--requires-context` | 建议用哪个预设、要哪些模块和知识种类。对方装的时候只提示，不会自动打开 |

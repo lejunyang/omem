@@ -36,8 +36,8 @@ export function registerWikiPlanTools() {
             question: z.string().describe("这页要回答的用户问题"),
             outline: z.string().describe("计划的讲解路线：用哪个真实例子、按什么顺序讲"),
             entry_points: z.array(z.string()).describe("调查入口：文件路径、符号或文档"),
-            section: z.string().optional().describe("目录中的分组名；空间有收录提纲时写栏目 id，必填"),
-            who: z.string().max(300).optional().describe("谁会带着什么问题来找这一页，一句话；空间有收录提纲时必填"),
+            section: z.string().optional().describe("目录中的分组名；空间有目录提纲时写栏目 id，必填"),
+            who: z.string().max(300).optional().describe("谁会带着什么问题来找这一页，一句话；空间有目录提纲时必填"),
             overlap: z
               .object({
                 pages: z.array(z.string()).min(1).describe("相关空间里同主题的页面，写成 空间:路径"),

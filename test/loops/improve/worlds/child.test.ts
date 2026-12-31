@@ -85,7 +85,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     const steps = first.data<Step[]>("timeline.json");
     expect(steps.map(s => s.at)).toEqual(steps.map(s => s.at).toSorted());
     expect(steps.filter(s => s.type !== "note").map(s => [s.type, s.role, s.what.slice(0, 16)])).toEqual([
-      ["run", "", "开始：起草收录提纲"], ["task", "wiki-planner", "给了一段任务"], ["call", "wiki-planner", "#1 submit_outline"], ["run", "", "结束（done）：起草收录提纲"],
+      ["run", "", "开始：起草目录提纲"], ["task", "wiki-planner", "给了一段任务"], ["call", "wiki-planner", "#1 submit_outline"], ["run", "", "结束（done）：起草目录提纲"],
       ["run", "", "开始：规划 Wiki 目录"], ["task", "wiki-planner", "给了一段任务"], ["call", "wiki-planner", "#1 submit_plan {"], ["run", "", "结束（done）：规划 Wiki 目录"],
     ].map(([type, role, what]) => [type, role, what.slice(0, 16)]));
 

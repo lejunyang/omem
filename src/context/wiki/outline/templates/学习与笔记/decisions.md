@@ -9,7 +9,7 @@ kind: topic
 folder: decisions
 limits:
   chars: 1500
-order: 3
+order: 4
 ---
 
 （开头一句：定了什么、哪天定的。例：10 月 3 日定了用按年付费的那一档。）

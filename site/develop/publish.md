@@ -200,7 +200,7 @@ omem plugin install github:example/omem-plugin-habits#v1.0.0
 
 ## 打成场景包
 
-没有代码的插件叫场景包：把已经调好的空间结构、档案、技能、规则、流程、MCP 定义、回答方式和收录提纲导出成目录。在 设置 → 系统 → 插件 → 打成场景包 里勾选，或用命令：
+没有代码的插件叫场景包：把已经调好的空间结构、档案、技能、规则、流程、MCP 定义、回答方式和目录提纲导出成目录。在 设置 → 系统 → 插件 → 打成场景包 里勾选，或用命令：
 
 ```bash
 omem plugin pack --id projecta --name "项目 A" \
@@ -217,7 +217,7 @@ omem plugin pack --id projecta --name "项目 A" \
 | `--agents`、`--skills`、`--rules`、`--flows`、`--mcp` | 用逗号分开的名字或 id |
 | `--space <id>` | 空间的名称、类型、说明和技能挂载，可重复。不带任何内容；个人空间和代码仓库空间不能带 |
 | `--answers` | 改过或新增的回答方式，写 `audiences/<id>` 或 `templates/<id>` |
-| `--outlines` | 把这些空间的收录提纲各打成一套 |
+| `--outlines` | 把这些空间的目录提纲各打成一套 |
 | `--preset` | 建议对方用哪个内置预设，只提示 |
 | `--requires-modules`、`--requires-context` | 需要哪些模块和知识种类，缺了只提示 |
 | `--out` | 输出目录，默认 `~/.omem/plugins-out/<id>/`。目录已存在时拒绝写入 |

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, post } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
 import RangeChoice from "../../../ui/RangeChoice.vue";
@@ -9,6 +9,8 @@ import WikiAttention from "../components/WikiAttention.vue";
 import WikiTree from "../components/WikiTree.vue";
 import WikiChecks from "../components/WikiChecks.vue";
 import WikiQuestions from "../components/WikiQuestions.vue";
+import WikiNotices from "../components/WikiNotices.vue";
+import WikiDirectory from "../components/WikiDirectory.vue";
 import WikiCoverage from "../components/WikiCoverage.vue";
 import OutlineEntry from "../components/outline/OutlineEntry.vue";
 import OutlineHome from "../components/outline/OutlineHome.vue";
@@ -16,6 +18,7 @@ import OutlineSheet from "../components/outline/OutlineSheet.vue";
 import GateSheet from "../components/gate/GateSheet.vue";
 import ShelfEntry from "../components/shelf/ShelfEntry.vue";
 import ShelfNote from "../components/shelf/ShelfNote.vue";
+import { OUTLINE_KIND } from "../lib/outline";
 import { useWikiOutline } from "../lib/outline-state";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import Markdown from "../../../ui/Markdown.vue";
@@ -35,6 +38,13 @@ const {
   topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,
 } = useWikiPage();
 const outline = useWikiOutline({ space: () => space.value, canRead: () => canRead.value, empty: () => !pages.value.length, plan: () => (planOpen.value = true) });
+const ProposalDetail = defineAsyncComponent(() => import("../../improve/components/ProposalDetail.vue"));
+const proposalId = ref("");
+watch([space, canRead, viewer, () => outline.sheet], () => { proposalId.value = ""; });
+function returnToOutline() {
+  proposalId.value = "";
+  void outline.load();
+}
 async function remove() {
   const before = page.value;
   if (!page.value || !(await confirmDialog(`删除页面「${page.value.meta.title}」？`, { message: "历史仍保留在 Git 中。", okText: "删除", danger: true }))) return;
@@ -139,7 +149,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
 </script>
 
 <template>
-  <div class="wiki" :class="{ 'nav-open': navOpen }">
+  <div class="wiki" :class="{ 'nav-open': navOpen }" :inert="!!outline.sheet || !!proposalId">
     <aside v-if="canRead" class="nav">
       <div class="nav-head">
         <div class="row">
@@ -153,12 +163,12 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           </template>
         </div>
         <input v-model="filter" class="input filter" placeholder="筛选页面" aria-label="筛选页面" />
-        <button v-if="stalePageList.length" class="nav-warn" type="button" @click="toNotice"><Icon name="alert" :size="13" />{{ stalePageList.length }} 页的材料已变化</button>
-        <button v-if="canReview" class="nav-warn" type="button" title="未决问题和本人指正" @click="questionsOpen = true"><Icon name="chat" :size="13" />未决问题 {{ questionCount }} · 本人指正<span v-if="lapsedCount"> · {{ lapsedCount }} 个已过期</span></button>
+        <WikiNotices :stale="stalePageList.length" :can-review="canReview" :open="questionCount" :lapsed="lapsedCount" @notice="toNotice" @review="questionsOpen = true" />
       </div>
       <div class="tree">
         <router-link v-if="hasHome" :to="`/wiki/${space}`" class="home" :class="{ on: currentSlug === 'index' }" @click="navOpen = false"><Icon name="home" :size="14" />首页</router-link>
         <OutlineEntry v-if="outline.note && (canWrite || outline.data?.sections.length)" :note="outline.note" @click="navOpen = false; outline.open()" />
+        <WikiDirectory v-if="canRead" :key="viewer" :space="space" :name="spaceName" @navigate="navOpen = false" />
         <WikiTree v-if="nav.length" ref="tree" :nodes="nav" :space="space" :current="currentSlug" :filter="filter" :total="pages.length" @navigate="navOpen = false" />
         <Skeleton v-if="spaceLoading && !pages.length" :rows="8" variant="lines" />
         <div v-else-if="!pages.length" class="muted small pad">还没有页面</div>
@@ -174,7 +184,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       <div v-if="canRead" class="mobile-bar row">
         <button class="btn sm" @click="navOpen = !navOpen"><Icon name="menu" :size="15" />目录</button>
         <button v-if="stalePageList.length" class="btn sm warn-btn" @click="toNotice"><Icon name="alert" :size="14" />{{ stalePageList.length }} 页材料已变化</button>
-        <button v-if="pages.length && outline.note?.tone" class="btn sm warn-btn" @click="outline.open()">收录提纲{{ outline.note.text }}</button>
+        <button v-if="pages.length && outline.note?.tone" class="btn sm warn-btn" @click="outline.open()">目录提纲{{ outline.note.text }}</button>
       </div>
 
       <WikiCoverage v-if="canReview" :key="viewer" :space="space" :editable="canWrite" />
@@ -184,7 +194,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <p v-else>{{ bilingual("你没有这个空间的 Wiki 阅读权限。", "You cannot read the Wiki in this space.") }}</p>
       </div>
       <div v-else-if="(spaceLoading && !pages.length) || pageLoading" class="page-loading"><Skeleton variant="text" :rows="12" /></div>
-      <OutlineHome v-else-if="!pages.length && !page" :space="space" :name="spaceName" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :running="runs.length" @changed="outline.load" @plan="planOpen = true" @open="outline.open" />
+      <OutlineHome v-else-if="!pages.length && !page" :space="space" :name="spaceName" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :running="runs.length" @changed="outline.load" @plan="planOpen = true" @open="outline.open" @review="proposalId = $event" />
       <div v-else-if="notFound" class="empty">
         <h3>页面不存在：{{ slug }}</h3>
         <p>可能还在写作中，或者链接指向了一个尚未创建的页面。</p>
@@ -323,7 +333,8 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       </div>
     </aside>
 
-    <OutlineSheet v-if="outline.sheet" :key="space" :space="space" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
+    <ProposalDetail v-if="canRead && proposalId" :target="{ kind: OUTLINE_KIND, id: proposalId }" @close="returnToOutline" @changed="returnToOutline" @list="router.push('/evolution')" />
+    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="space" :space="space" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
     <GateSheet v-if="gateOpen" :key="space" :space="space" :pages="pages" @close="gateOpen = false" />
     <WikiAttention v-if="staleOpen" :editable="canWrite" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
     <WikiQuestions v-if="canReview && questionsOpen" :key="viewer" :space="space" :editable="canWrite" :can-read="canRead" @close="closeQuestions" @open="openQuestionPage" />
@@ -368,7 +379,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     <div v-if="planOpen" class="modal-overlay" @mousedown.self="planOpen = false">
       <div class="modal">
         <header class="row"><strong>规划 Wiki 目录</strong><span class="spacer" /><button class="btn ghost sm icon" @click="planOpen = false"><Icon name="x" /></button></header>
-        <p class="muted small">助理会调查「{{ spaceName }}」的材料，{{ outline.data?.sections.length ? `按收录提纲的 ${outline.data.sections.length} 个栏目规划页面` : "规划页面（概览、端到端流程、核心概念、修改指南等）" }}，{{ pages.length ? "然后逐页写作。已有页面会被考虑复用。" : "每个栏目先写一页样张，看过再写其余的。" }}</p>
+        <p class="muted small">助理会调查「{{ spaceName }}」的材料，{{ outline.data?.sections.length ? `按目录提纲的 ${outline.data.sections.length} 个栏目规划页面` : "规划页面（概览、端到端流程、核心概念、修改指南等）" }}，{{ pages.length ? "然后逐页写作。已有页面会被考虑复用。" : "每个栏目先写一页样张，看过再写其余的。" }}</p>
         <label class="field"><span>用户与重点（可选）</span><textarea v-model="planFocus" class="textarea" rows="4" placeholder="例如：用户是刚加入的后端开发，重点是消息处理流程和怎么加一个新渠道。" /></label>
         <div class="row"><span class="spacer" /><button class="btn primary" @click="plan"><Icon name="sparkles" :size="15" />开始</button></div>
       </div>
@@ -461,20 +472,6 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
   align-items: center;
   padding: 4px 8px;
   color: var(--ink-2);
-}
-.nav-warn {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line));
-  background: var(--warn-soft);
-  color: var(--warn);
-  border-radius: 6px;
-  padding: 4px 8px;
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-  text-align: left;
 }
 .warn-btn {
   color: var(--warn);

@@ -8,29 +8,33 @@ import { all } from "../../../core/db.ts";
 import { registerContextInjection, registerContextPredicate } from "../../../kernel/modules/context-registry.ts";
 import type { InjectionInput } from "../../../kernel/modules/context-types.ts";
 import { pageFile, parsePage } from "../pages/storage.ts";
+import { sectionIndex } from "./browse.ts";
 import type { Section } from "./schema.ts";
 import { listSections } from "./sections.ts";
 
 const DAY = 86_400_000;
 const read = new WeakMap<App, Map<string, { hash: string; section: string | null }>>();
 
-export async function sectionPages(app: App, spaceId: string) {
+export async function sectionPages(app: App, spaceId: string, sharedOnly = false) {
   const known = read.get(app) ?? new Map<string, { hash: string; section: string | null }>();
   read.set(app, known);
-  return (await all<{ id: string; slug: string; hash: string; updated_at: string }>(app.db, "select id, slug, hash, updated_at from pages where space_id = ?", spaceId)).map(p => {
+  return (await all<{ id: string; slug: string; kind: string; title: string; hash: string; updated_at: string }>(app.db,
+    `select id, slug, kind, title, hash, updated_at from pages where space_id = ? and (? = 0 or (visibility <> 'private'
+      and not exists (select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked'))))`,
+    spaceId, sharedOnly ? 1 : 0)).map(p => {
     let r = known.get(p.id);
     if (r?.hash !== p.hash) {
       const file = pageFile(app, spaceId, p.slug), section = existsSync(file) ? parsePage(readFileSync(file, "utf8")).meta.section : null;
       known.set(p.id, r = { hash: p.hash, section: typeof section === "string" ? section : null });
     }
-    return { slug: p.slug, updatedAt: p.updated_at, section: r!.section };
+    return { id: p.id, slug: p.slug, title: p.title, kind: p.kind, hash: p.hash, updatedAt: p.updated_at, section: r!.section };
   });
 }
 
 /** 每个栏目有多少页。 */
 export async function sectionCounts(app: App, spaceId: string) {
   const counts = new Map<string, number>();
-  for (const { section } of await sectionPages(app, spaceId)) if (section) counts.set(section, (counts.get(section) ?? 0) + 1);
+  for (const { section } of await sectionPages(app, spaceId, true)) if (section) counts.set(section, (counts.get(section) ?? 0) + 1);
   return counts;
 }
 
@@ -48,9 +52,9 @@ export async function sectionRechecks(app: App, spaceId: string, checked: Record
 const line = (s: Section, pages: number) => `- ${s.name}（${s.folder}/，${pages} 页）：${s.when}`;
 
 /** 每次运行环境里的那几行：有哪些栏目、什么时候看、各多少页。 */
-export async function outlineDirectory(app: App, spaceId: string) {
+export async function outlineDirectory(app: App, spaceId: string, canList = true) {
   const sections = listSections(app, spaceId), counts = await sectionCounts(app, spaceId);
-  return ["## 这个空间的 Wiki 栏目（问题对得上就先看里面的页，用 list_pages 按目录列）", "", ...sections.map(s => line(s, counts.get(s.id) ?? 0))].join("\n");
+  return ["## 这个空间的 Wiki 栏目（问题对得上就先看里面的页，用 list_pages 按目录列）", "", sectionIndex(sections, s => line(s, counts.get(s.id) ?? 0), 1600, canList)].join("\n");
 }
 
 export function registerOutlineInjection() {
@@ -58,6 +62,6 @@ export function registerOutlineInjection() {
   registerContextPredicate<"environment", InjectionInput<"environment">>("pages", "pages.outline", "environment", "WikiOutlineEnvironmentInput",
     ({ app, spaceId }) => listSections(app, spaceId).length > 0);
   registerContextInjection<"environment", InjectionInput<"environment">>("pages", "pages.outline", "environment", "WikiOutlineEnvironmentInput", {
-    mode: "sync", render: ({ app, spaceId }) => outlineDirectory(app, spaceId),
+    mode: "sync", render: ({ app, spaceId, tools }) => outlineDirectory(app, spaceId, tools.has("list_wiki_sections")),
   });
 }

@@ -1,6 +1,6 @@
 ---
 description: 为一个代码仓库或一组材料规划 Wiki 目录
-tools: [search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, read_page, submit_plan, write_page, move_page]
+tools: [search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, list_wiki_sections, read_page, submit_plan, write_page, move_page]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -53,7 +53,7 @@ modes: [read-only, default, plan]
 - 然后 `submit_plan` 交这几页的计划（最多几页看任务），写明并进哪些结论、引用哪些材料。排查类把实际查对的入口和运行写进提纲，方便写作者核对；不另写 index。
 - 材料来自个人空间或私聊、而这批的空间是共享空间的，只写不暴露个人信息的结论；写不出来的给 rejected。
 
-## 交收录提纲
+## 交目录提纲
 <!-- tools: submit_outline -->
 
 这次只定这个空间收哪几类内容、每一类写成什么样，交 `submit_outline` 就结束；“目录原则”里的典型结构和页数、“提交”一节都是规划页面用的，这次不照它们。

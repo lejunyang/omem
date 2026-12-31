@@ -40,7 +40,7 @@ const firstBatch = [
   ["metrics.focus", "turn", "MetricsFocusTurnInput"],
   ["work.summary", "cold", "WorkSummaryColdInput"],
   ["work.summary", "turn", "WorkSummaryTurnInput"],
-  // 空间 Wiki 的收录提纲目录，不在首批里。
+  // 空间 Wiki 的目录提纲目录，不在首批里。
   ["pages.outline", "environment", "WikiOutlineEnvironmentInput"],
   ["items.focus", "turn", "ItemsFocusTurnInput"],
   ["items.ingest", "task", "IngestItemsTaskInput"],

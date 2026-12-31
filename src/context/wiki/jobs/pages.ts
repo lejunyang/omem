@@ -18,17 +18,19 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { syncLintPages } from "../upkeep.ts";
 import { draftOutlineTask, OUTLINE_TOOLS, plannerAI, planSections, samplePages, skippedText } from "../outline/planning.ts";
 import type { PlannedPage, Skipped } from "../outline/schema.ts";
+import { editableOutline } from "../outline/sections.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
 
 // --------------------------------------------------------------------- wiki
 
 export async function planWiki(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
-  const input = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[]; outline?: boolean; planned?: PlannedPage[] };
+  const input = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[]; outline?: boolean; outlineBase?: string; planned?: PlannedPage[] };
   const { autoWrite = true, readSpaces, planned } = input;
-  // 新空间，或者人要求整理出提纲：这次只交一份收录提纲的提议（outline/proposal.ts），不规划页面。
+  // 新空间，或者人要求整理出提纲：这次只交一份目录提纲的提议（outline/proposal.ts），不规划页面。
   const isNew = await isNewWiki(ctx.app, spaceId), drafting = isNew || input.outline === true;
   // 有提纲、还没有页面的空间（套用了现成模板）：这次每个栏目只写一页样张，问过人再写其余的（outline/samples.ts）。
+  const current = drafting ? editableOutline(ctx.app, spaceId, input.outlineBase).sections : [];
   const sampling = !drafting && await needsSamples(ctx.app, spaceId);
   // 提纲和样张说的是整个空间：补写几份重点文档时遇到还没有页面的空间，也看全部材料，不照只说那几份的要求。
   const { focus, sourceIds } = (drafting || sampling) && input.sourceIds?.length ? {} : input;
@@ -53,7 +55,7 @@ export async function planWiki(ctx: RunContext) {
     "wiki-planner",
     spaceId,
     [
-      ...(drafting ? [draftOutlineTask(isNew, focus)] : [
+      ...(drafting ? [draftOutlineTask(isNew, focus, current)] : [
         kindBrief(spaceId),
         focus ? `本人的要求：${focus}` : "为这个空间规划完整的 Wiki。",
         await planSections(ctx.app, spaceId, planned, sampling),
@@ -75,7 +77,7 @@ export async function planWiki(ctx: RunContext) {
   const plan = ((await one<{ output: string }>(ctx.app.db, "select output from runs where id = ?", ctx.run.id))?.output ?? "{}");
   const { plan: submitted, skipped, outline } = json<{ plan?: PageBrief[]; skipped?: Skipped[]; outline?: string }>(plan, {});
   if (drafting) {
-    if (!outline) throw new Error("规划没有提交收录提纲（submit_outline）");
+    if (!outline) throw new Error("规划没有提交目录提纲（submit_outline）");
     return { summary: r.text.trim(), pages: 0, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
   }
   // An empty plan is an answer too (the pages there are enough, or it only moved some); no plan at all is not.

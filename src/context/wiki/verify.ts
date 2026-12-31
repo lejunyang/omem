@@ -87,7 +87,7 @@ export type CheckRecord = {
 
 // ---------------------------------------------------------------- drafts
 
-type WriteRunInput = { brief: PageBrief; /** 收录提纲的样张（outline/samples.ts）。 */ sample?: boolean; /** 核对之前先判该不该单独成页（outline/gate.ts）。 */ gate?: boolean; /** 不另写初稿，接着核对这次运行留下的草稿。 */ draftFrom?: string; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[]; /** 只改指出的几处（local-edit.ts）。 */ edit?: boolean };
+type WriteRunInput = { brief: PageBrief; /** 目录提纲的样张（outline/samples.ts）。 */ sample?: boolean; /** 核对之前先判该不该单独成页（outline/gate.ts）。 */ gate?: boolean; /** 不另写初稿，接着核对这次运行留下的草稿。 */ draftFrom?: string; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[]; /** 只改指出的几处（local-edit.ts）。 */ edit?: boolean };
 
 const verifyOn = async (app: App, spaceId: string, input: { verify?: boolean; draftFrom?: string }) => !!input.draftFrom || input.verify !== false && ((await findSpace(app, spaceId))?.settings as { wikiVerify?: boolean } | undefined)?.wikiVerify !== false;
 

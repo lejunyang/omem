@@ -29,7 +29,7 @@ describe("the hard rules of a directory", () => {
   });
 
   it("names the pages and the folders for each rule that is broken", () => {
-    expect(faults(wiki(good(), [section("a"), section("b")]))).toEqual([["sections", ""], ["unreachable", "c/1"], ["unreachable", "c/2"], ["unreachable", "c/3"]]);
+    expect(faults(wiki(good(), [section("a"), section("b")]))).toEqual([["unreachable", "c/1"], ["unreachable", "c/2"], ["unreachable", "c/3"]]);
     expect(faults(wiki([...good(), ...three("a/x/y"), ...three("a/x/y/z")]))).toEqual([["depth", "a/x/y/z"]]);
     // 目录说明页不算一页；没写东西的栏目是空目录；下面几层的页算在上一层里。
     expect(faults(wiki([...three("a/x"), ...three("b"), page("b/s/1"), page("b/s/index", { kind: "index" })]))).toEqual([["small", "b/s"], ["small", "c"]]);

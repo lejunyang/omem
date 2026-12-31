@@ -385,7 +385,7 @@ function pickBatch(app: App, { turns, demand, slow }: Line, skip?: { spaces: Rea
   return { space, group, userId, ids: sorted.slice(0, group === "data" ? limits(app).writing.dataBatch : limits(app).writing.batch).map((r) => r.id) };
 }
 
-/** 新空间有到期的页面提名：先起一次自动规划，由它交收录提纲的提议。一个空间一天最多一次。 */
+/** 新空间有到期的页面提名：先起一次自动规划，由它交目录提纲的提议。一个空间一天最多一次。 */
 async function startOutlines(app: App, at: number, groups: Map<string, NominationRow[]>): Promise<Run[]> {
   return seqFlatMap([...groups.values()], async (rs) => {
     const spaceId = rs[0].space_id, userId = await spaceJobUser(app, spaceId);

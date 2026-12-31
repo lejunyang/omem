@@ -115,7 +115,7 @@ describe("一个空间的提纲走到哪一步", () => {
   });
 
   it("从模板开始的空间没有提议，样张照样看得出写到哪、等谁看", async () => {
-    await applyOutlineSet(app, "shop", "问题排查", "manager");
+    await applyOutlineSet(app, "shop", "团队项目", "manager");
     const brief = (slug: string, title: string, id?: string) => ({ slug, title, kind: id ? "guide" : "index", question: `${title}怎么查`, outline: "照模板", entry_points: [`src:${source}#L1-L2`], section: id, who: "值班的人" });
     act = async (_app, _role, _run, tool) => { expect(await tool("submit_plan", { pages: [brief("index", "首页"), brief("cases/first", "没到账", "cases"), brief("cases/second", "重复退款", "cases"), brief("rules/first", "几天内能退", "rules")] })).not.toMatchObject({ isError: true }); };
     await work(await plan());
@@ -139,7 +139,7 @@ describe("一个空间的提纲走到哪一步", () => {
     const p = await proposal();
     await decideProposal(app, manager, p.ref, { action: "reject", version: p.version });
     expect(await at()).toEqual({ step: "declined", proposalId: p.ref.id });
-    await applyOutlineSet(app, "shop", "学习", "manager");
+    await applyOutlineSet(app, "shop", "学习与笔记", "manager");
     expect(await at()).toBeNull();
     for (const s of listSections(app, "shop")) await deleteSection(app, "shop", s.id, "manager");
     expect(await at()).toMatchObject({ step: "declined" });
@@ -151,7 +151,7 @@ describe("改过再采纳", () => {
     await draft();
     const [cases, rules] = sections();
     const done = await adopt({ sections: [{ ...rules, name: "退款口径", folder: "policy", pages: [{ ...rules.pages[1], slug: "policy/second", title: "超过七天找谁批" }] }, cases] });
-    expect(done).toMatchObject({ state: "applied", title: "「示例商城」的收录提纲：退款口径、排查案例", change: { spaceId: "shop", questions: ["写给谁看？"], sections: [{ name: "退款口径" }, { name: "排查案例" }] } });
+    expect(done).toMatchObject({ state: "applied", title: "「示例商城」的目录提纲：退款口径、排查案例", change: { spaceId: "shop", questions: ["写给谁看？"], sections: [{ name: "退款口径" }, { name: "排查案例" }] } });
     expect(listSections(app, "shop").map(s => [s.id, s.name, s.folder, s.order])).toEqual([["rules", "退款口径", "policy", 1], ["cases", "排查案例", "cases", 2]]);
     expect((await writes()).map(r => r.title)).toEqual(["样张：超过七天找谁批", "样张：排查案例一"]);
   });

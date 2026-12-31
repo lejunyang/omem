@@ -143,7 +143,7 @@ it("成员不能指定受限材料来规划，巡检也不向模型摘出这些�
 
 it("规划目录不列受限文件，选入以后才撤权的材料也会在启动前重新检查", async () => {
   const { app, handle, doc, page } = await setup();
-  await page(spaceId, "guide/existing", "办理流程"); // 还没有页面的空间先交收录提纲，不走这条规划
+  await page(spaceId, "guide/existing", "办理流程"); // 还没有页面的空间先交目录提纲，不走这条规划
   const hidden = await doc(spaceId, "special.md", "内部调整");
   await doc(spaceId, "shared.md", "一般流程");
   const picked = await generateWiki(app, { spaceId, userId, sourceIds: [hidden] });

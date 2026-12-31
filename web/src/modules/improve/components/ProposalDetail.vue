@@ -78,6 +78,7 @@ const me = computed(() => state.me?.id);
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 const label = computed(() => kindLabel(kinds.value, props.target.kind));
 const files = computed(() => diffFiles(detail.value?.diff ?? []));
+const outlineRevision = computed(() => p.value?.ref.kind === OUTLINE_KIND && !!(p.value.change as { revision?: unknown })?.revision);
 const sideable = computed(() => !erases.value && splitFits.value && files.value.some((f) => f.status === "changed"));
 const width = computed(() => (props.target.kind === BREAKDOWN_KIND ? 1080 : erases.value ? 640 : diffLayout.value === "split" && sideable.value ? 1180 : 860));
 const due = computed(() => (p.value ? deadline(p.value, Date.now(), !!detail.value?.actions.includes("undo")) : null));
@@ -309,7 +310,8 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
         <UiSegmented v-if="sideable" v-model="diffLayout" size="sm" :options="diffLayoutOptions" aria-label="对照的排列" />
       </div>
 
-      <OutlineProposal v-if="p.ref.kind === OUTLINE_KIND" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
+      <p v-if="outlineRevision" class="muted small">只改下方列出的栏目。删除栏目会保留原有页面和链接。</p>
+      <OutlineProposal v-if="p.ref.kind === OUTLINE_KIND && !outlineRevision" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
       <RequestBody v-else-if="erases" :rows="detail.diff" />
       <BreakdownProposal v-else-if="breakdown" :key="p.version" ref="outline" :proposal="p" :editable="detail.actions.includes('adopt')" />
       <ChangeBlocks v-else-if="files.length" :files="files" :sides="['现在的', '提议的']" />

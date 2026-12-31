@@ -11,7 +11,7 @@ import SectionCard from "./SectionCard.vue";
 import SectionForm from "./SectionForm.vue";
 
 /**
- * 提议页里的一份收录提纲：一个栏目一张卡，带打算写的页和依据的材料。能决定的人可以去掉栏目和页、改字，
+ * 提议页里的一份目录提纲：一个栏目一张卡，带打算写的页和依据的材料。能决定的人可以去掉栏目和页、改字，
  * 采纳时把改过的那份交上去（`take`，ProposalDetail 调）。采纳之后这里接着说样张写到哪了，写好了就在这里定。
  */
 const props = defineProps<{ proposal: Proposal; editable: boolean }>();
@@ -51,7 +51,7 @@ const step = computed(() => (outline.value?.progress?.proposalId === props.propo
   <div class="plan">
     <template v-if="proposal.state === 'applied'">
       <OutlineStep v-if="step" :space="space" :progress="step" :manage="managesSpace(space)" :editable="false" @changed="load" />
-      <p class="small">这些栏目已经写进空间的收录提纲，以后在 <router-link :to="{ path: `/wiki/${space}`, query: { outline: '1' } }">Wiki 页的“收录提纲”</router-link>里改。</p>
+      <p class="small">这些栏目已经写进空间的目录提纲，以后在 <router-link :to="{ path: `/wiki/${space}`, query: { outline: '1' } }">Wiki 页的“目录提纲”</router-link>里改。</p>
     </template>
     <div v-if="change.questions.length && proposal.state === 'pending'" class="ask">
       <strong>助理看不准，要你定的</strong>

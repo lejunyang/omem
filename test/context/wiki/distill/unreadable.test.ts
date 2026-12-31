@@ -21,7 +21,7 @@ beforeEach(async () => {
   app = await testApp();
   await createUser(app, { id: writer, name: "小王" });
   await createUser(app, { id: other, name: "小林" });
-  // 已经有页面的空间照常写；还没有页面的先等收录提纲（../outline/distill-wait.test.ts）。
+  // 已经有页面的空间照常写；还没有页面的先等目录提纲（../outline/distill-wait.test.ts）。
   await writePage(app, space, "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
 });
 afterEach(() => {

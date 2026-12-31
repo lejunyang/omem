@@ -111,7 +111,7 @@ it("关了自动整理的空间照常写，不起提纲；套用了模板、还�
   await updateSpace(app, "shop", { settings: { autoOrganize: false } });
   expect((await distill.scheduleDistill(app)).map(r => r.kind)).toEqual(["distill"]);
   await createSpace(app, { id: "desk", name: "示例客服" });
-  await applyOutlineSet(app, "desk", "问题排查", "owner");
+  await applyOutlineSet(app, "desk", "团队项目", "owner");
   await three("desk");
   await distilled();
   expect(await distill.scheduleDistill(app)).toEqual([]);
@@ -122,7 +122,7 @@ it("数据页的提名明细写明在等什么", async () => {
   await three("shop");
   await nominate("shop", "data", "orders");
   const day = (n: number) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10), period = { from: day(-1), to: day(1) };
-  expect((await insights(app, "owner", period)).sections.find(s => s.id === "distill")!.metrics.find(m => m.key === "distill:pending")).toMatchObject({ value: 4, note: "其中 3 条要写成页面的先等着：等这个空间的收录提纲 3 条。明细里写了每条在等什么。" });
+  expect((await insights(app, "owner", period)).sections.find(s => s.id === "distill")!.metrics.find(m => m.key === "distill:pending")).toMatchObject({ value: 4, note: "其中 3 条要写成页面的先等着：等这个空间的目录提纲 3 条。明细里写了每条在等什么。" });
   expect((await insightRecords(app, "owner", period, "distill:pending")).records.map(r => r.label).sort()).toEqual([
-    "数据口径 · 待写 · orders", ...["发票在订单页申请", "库存每晚核对一次", "退款三个工作日到账"].map(c => `知识点 · 待写（等这个空间的收录提纲） · ${c}`)]);
+    "数据口径 · 待写 · orders", ...["发票在订单页申请", "库存每晚核对一次", "退款三个工作日到账"].map(c => `知识点 · 待写（等这个空间的目录提纲） · ${c}`)]);
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { del, post, put } from "../../../../api";
 import { confirmDialog } from "../../../../lib/dialog";
 import { toast } from "../../../../store";
@@ -7,8 +7,9 @@ import HelpText from "../../../../ui/HelpText.vue";
 import Icon from "../../../../ui/Icon.vue";
 import SideSheet from "../../../../ui/SideSheet.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
-import { formProblem, MAX_SECTIONS, newSectionId, sectionPatch, toForm, type Outline, type Section } from "../../lib/outline";
+import { formProblem, newSectionId, sectionMatches, sectionPatch, toForm, type Outline, type Section } from "../../lib/outline";
 import { usePageKinds } from "../../lib/outline-state";
+import OutlineFiling from "./OutlineFiling.vue";
 import OutlineStart from "./OutlineStart.vue";
 import OutlineStep from "./OutlineStep.vue";
 import SectionCard from "./SectionCard.vue";
@@ -16,13 +17,22 @@ import SectionForm from "./SectionForm.vue";
 import SectionMappings from "./SectionMappings.vue";
 
 /**
- * 收录提纲（docs/v2/context/wiki-outline.md）：有哪些栏目，各收什么、多少页、照哪页写；能写这个空间的人在这里改、加、删、排序。
+ * 目录提纲（docs/v2/context/wiki-outline.md）：有哪些栏目，各收什么、多少页、照哪页写；能写这个空间的人在这里改、加、删、排序。
  * 还没有提纲时给几种开始的办法；起草、样张还没走完时最上面说清轮到谁。只能读的人看到同样的内容，没有动作。
  */
 const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean }>();
-const emit = defineEmits<{ close: []; changed: []; plan: [] }>();
+const emit = defineEmits<{ close: []; changed: []; plan: []; review: [id: string] }>();
 const kinds = usePageKinds(() => props.space);
 const sections = computed(() => props.outline?.sections ?? []);
+const pageSize = 12;
+const search = ref("");
+const offset = ref(0);
+const matches = computed(() => sections.value.map((s, i) => ({ s, i })).filter(({ s }) => sectionMatches(s, search.value)));
+const shown = computed(() => matches.value.slice(offset.value, offset.value + pageSize));
+watch(search, () => { offset.value = 0; });
+watch(matches, rows => {
+  if (rows.length <= offset.value) offset.value = Math.max(0, Math.ceil(rows.length / pageSize) - 1) * pageSize;
+});
 const waiting = computed(() => ["drafting", "proposed"].includes(props.outline?.progress?.step ?? ""));
 const titleOf = (slug?: string) => props.pages.find((p) => p.slug === slug)?.title;
 const at = (path: string) => `/api/wiki/${encodeURIComponent(props.space)}/sections/${path}`;
@@ -76,7 +86,7 @@ async function save() {
   if (await act(() => put(at(id), { ...sectionPatch(form.value, before), base: before ? before.base : null }), before ? "已保存，以后写的页照新的来" : `加上了“${form.value.name.trim()}”`)) editing.value = null;
 }
 async function remove(s: Section & { pages: number }) {
-  const message = [s.pages ? `已有的 ${s.pages} 页留在原处，只是不再归在这个栏目下。` : "", "助理以后不往这里写新页。", sections.value.length === 1 ? "这是最后一个，删掉后这个空间就没有收录提纲了。" : ""].join("");
+  const message = [s.pages ? `已有的 ${s.pages} 页留在原处，只是不再归在这个栏目下。` : "", "助理以后不往这里写新页。", sections.value.length === 1 ? "这是最后一个，删掉后这个空间就没有目录提纲了。" : ""].join("");
   if (await confirmDialog(`删除栏目“${s.name}”？`, { message, okText: "删除", danger: true })) await act(() => del(at(s.id)), "已删除");
 }
 async function removeFile(id: string) {
@@ -90,13 +100,13 @@ async function move(i: number, by: 1 | -1) {
 </script>
 
 <template>
-  <SideSheet label="收录提纲" tag="收录提纲" :width="780" @close="close">
+  <SideSheet label="目录提纲" tag="目录提纲" :width="780" @close="close">
     <div ref="box" class="outline">
-      <HelpText>这个空间收哪几类内容，每一类写成什么样。助理规划和写作都照它，归不进去的不硬写成页面；回答问题时也先看它，再决定翻哪些页。</HelpText>
+      <HelpText>栏目按读者会问的问题分。助理照着它写页面，回答时也先看提纲。</HelpText>
       <p v-if="error" class="small">{{ error }} <button type="button" class="btn ghost sm" @click="emit('changed')">重试</button></p>
       <Skeleton v-else-if="!outline" :rows="5" variant="lines" />
       <template v-else>
-        <OutlineStep v-if="outline.progress" :space="space" :progress="outline.progress" :manage="manage" :editable="editable" @changed="emit('changed')" @plan="emit('plan')" />
+        <OutlineStep v-if="outline.progress" :space="space" :progress="outline.progress" :manage="manage" :editable="editable" @changed="emit('changed')" @plan="emit('plan')" @review="emit('review', $event)" />
 
         <div v-for="p in outline.problems" :key="p.id" class="broken" role="alert">
           <Icon name="alert" :size="16" />
@@ -107,12 +117,18 @@ async function move(i: number, by: 1 | -1) {
           <button v-if="editable" type="button" class="btn sm" :disabled="busy" @click="removeFile(p.id)">删掉这个文件</button>
         </div>
 
-        <template v-if="!sections.length && editing === null">
-          <OutlineStart v-if="editable && !waiting" :space="space" :pages="pages.length" :manage="manage" @changed="emit('changed')" @add="edit(null)" />
-          <p v-else-if="!editable" class="muted">这个空间还没有收录提纲。</p>
-        </template>
+        <OutlineStart v-if="editable && !waiting && editing === null && !outline.problems.length" :space="space" :pages="pages.length" :manage="manage" :current="sections" @changed="emit('changed')" @add="edit(null)" />
+        <p v-if="!editable && !sections.length" class="muted">这个空间还没有目录提纲。</p>
 
-        <div v-for="(s, i) in sections" :key="s.id" class="item">
+        <OutlineFiling v-if="pages.length && !outline.problems.length && editing === null" :space="space" :sections="sections" :editable="editable" @changed="emit('changed')" />
+
+        <div v-if="sections.length > pageSize || search" class="row wrap tools">
+          <input v-model="search" type="search" class="input" aria-label="筛选栏目" placeholder="栏目名、目录、用途或问法" :disabled="editing !== null" />
+          <span class="small muted" role="status">{{ shown.length ? `${offset + 1}–${offset + shown.length} / ${matches.length}` : "没有匹配的栏目" }}</span>
+          <button v-if="matches.length > pageSize" type="button" class="btn sm" :disabled="!offset || editing !== null" @click="offset -= pageSize">上一批</button>
+          <button v-if="matches.length > pageSize" type="button" class="btn sm" :disabled="offset + pageSize >= matches.length || editing !== null" @click="offset += pageSize">下一批</button>
+        </div>
+        <div v-for="{ s, i } in shown" :key="s.id" class="item">
           <form v-if="editing === s.id" class="editing" @submit.prevent="save">
             <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
             <SectionMappings v-model="form" :space="space" :before="before" />
@@ -121,8 +137,8 @@ async function move(i: number, by: 1 | -1) {
           </form>
           <SectionCard v-else :space="space" :section="s" :kinds="kinds" :pages="s.pages" :sample-title="titleOf(s.sample)">
             <template v-if="editable" #actions>
-              <button v-if="sections.length > 1" type="button" class="btn ghost sm icon up" :disabled="busy || i === 0" :aria-label="`把${s.name}往前排`" title="往前排" @click="move(i, -1)"><Icon name="down" :size="14" /></button>
-              <button v-if="sections.length > 1" type="button" class="btn ghost sm icon" :disabled="busy || i === sections.length - 1" :aria-label="`把${s.name}往后排`" title="往后排" @click="move(i, 1)"><Icon name="down" :size="14" /></button>
+              <button v-if="sections.length > 1 && !search" type="button" class="btn ghost sm icon up" :disabled="busy || i === 0" :aria-label="`把${s.name}往前排`" title="往前排" @click="move(i, -1)"><Icon name="down" :size="14" /></button>
+              <button v-if="sections.length > 1 && !search" type="button" class="btn ghost sm icon" :disabled="busy || i === sections.length - 1" :aria-label="`把${s.name}往后排`" title="往后排" @click="move(i, 1)"><Icon name="down" :size="14" /></button>
               <button type="button" class="btn ghost sm icon" :disabled="busy" :aria-label="`删除${s.name}`" title="删除" @click="remove(s)"><Icon name="trash" :size="14" /></button>
               <button type="button" class="btn sm" @click="edit(s)">改</button>
             </template>
@@ -137,9 +153,9 @@ async function move(i: number, by: 1 | -1) {
         </form>
       </template>
     </div>
-    <template v-if="editable && sections.length && editing !== NEW" #foot>
-      <button type="button" class="btn sm" :disabled="sections.length >= MAX_SECTIONS" @click="edit(null)"><Icon name="plus" :size="14" />加一个栏目</button>
-      <span class="small muted">{{ sections.length >= MAX_SECTIONS ? `已经有 ${MAX_SECTIONS} 个，再多就分不清该放哪了。先合并或删掉一个` : `最多 ${MAX_SECTIONS} 个，现在 ${sections.length} 个` }}</span>
+    <template v-if="editable && sections.length && editing === null" #foot>
+      <button type="button" class="btn sm" :disabled="busy" @click="edit(null)"><Icon name="plus" :size="14" />加一个栏目</button>
+      <span class="small muted">共 {{ sections.length }} 个栏目</span>
     </template>
   </SideSheet>
 </template>
@@ -153,6 +169,7 @@ async function move(i: number, by: 1 | -1) {
 .outline p {
   margin: 0;
 }
+.tools .input { flex: 1 1 210px; min-width: 0; }
 .item {
   padding-top: 16px;
   border-top: 1px solid var(--line);

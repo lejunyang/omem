@@ -1,6 +1,6 @@
 ---
 description: 按页面计划调查并写一篇 Wiki 页面
-tools: [add_asks, search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, read_page, write_page, read_skill, settle_wiki_question]
+tools: [add_asks, search, scan, read_source, source_outline, list_sources, find_symbol, read_findings, read_profile, revise_source_finding, list_pages, list_wiki_sections, read_page, write_page, read_skill, settle_wiki_question]
 skills: [wiki-writing]
 writes: false
 modes: [read-only, default, plan]

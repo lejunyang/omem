@@ -1,23 +1,32 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
+import { directoryKind, directoryRows } from "../outline/directory.ts";
+import { dbRead } from "../../../core/db.ts";
+import { filePages, filingChange, filingQuery, filingReview } from "../outline/filing.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 import { generateWiki } from "../generate.ts";
 import { publishHeld } from "../outline/gate.ts";
 import { sectionCounts } from "../outline/pages.ts";
 import { previewSection } from "../outline/inspection.ts";
-import { sectionEdit, sectionPatch } from "../outline/schema.ts";
+import { sectionEdit, sectionIdSchema, sectionPatch } from "../outline/schema.ts";
 import { samplesOfAsk } from "../outline/samples.ts";
 import { deleteSection, orderSections, readOutline, saveSection, sectionBase } from "../outline/sections.ts";
 import { outlineProgress } from "../outline/progress.ts";
 import { startSweep } from "../outline/sweep.ts";
-import { applyOutlineSet, outlineSets } from "../outline/templates.ts";
+import { addTemplateSections, applyOutlineSet, outlineSets } from "../outline/templates.ts";
 
-/** 收录提纲（docs/v2/context/wiki-outline.md）：栏目的读、存、删、排序，从内置模板开始，按现有页面整理。 */
+/** 目录提纲（docs/v2/context/wiki-outline.md）：栏目的读、存、删、排序，从内置模板开始，按现有页面整理。 */
 export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/wiki/outlines", async () => outlineSets());
+  server.get("/api/wiki/outlines", async () => outlineSets().map(set => ({
+    ...set, sections: set.sections.map(s => ({ ...s, base: sectionBase(s) })),
+  })));
   // 样张写完的那个提问里，要看的是哪几页（提问卡片用）。
   server.get("/api/wiki/outline-samples", async (req) => samplesOfAsk(app, q(z.object({ ask: z.string().min(1) }), req.query).ask, who(req)));
+  server.get("/api/wiki/:space/directory/:kind", async req => {
+    const { space, kind } = q(z.object({ space: z.string(), kind: directoryKind }), req.params);
+    return dbRead(() => directoryRows(app, who(req), space, kind));
+  });
   server.get("/api/wiki/:space/sections", async (req) => {
     const { space } = req.params as { space: string };
     const { sections, problems } = readOutline(app, space), counts = await sectionCounts(app, space);
@@ -25,6 +34,10 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
     const progress = await outlineProgress(app, space, who(req));
     return { sections: sections.map(s => ({ ...s, base: sectionBase(s), pages: counts.get(s.id) ?? 0 })), problems, ...(progress && { progress }) };
   });
+  server.get("/api/wiki/:space/sections/filing", async req => dbRead(() =>
+    filingReview(app, (req.params as { space: string }).space, who(req), q(filingQuery, req.query))));
+  server.post("/api/wiki/:space/sections/filing", async req =>
+    filePages(app, (req.params as { space: string }).space, who(req), q(filingChange, req.body)));
   server.post("/api/wiki/:space/sections/:id/preview", async req => {
     const { space, id } = req.params as { space: string; id: string };
     const { patch, after } = q(z.strictObject({ patch: sectionPatch, after: z.string().min(1).max(500).optional() }), req.body);
@@ -46,12 +59,18 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/wiki/:space/sections/template", async (req) => {
     const { space } = req.params as { space: string };
-    return applyOutlineSet(app, space, q(z.object({ name: z.string() }), req.body).name, who(req));
+    const body = q(z.union([
+      z.strictObject({ name: z.string() }),
+      z.strictObject({ picks: z.array(z.strictObject({
+        key: z.string().min(1).max(600), id: sectionIdSchema, base: z.string().regex(/^[a-f0-9]{64}$/),
+      })).min(1) }),
+    ]), req.body);
+    return "name" in body ? applyOutlineSet(app, space, body.name, who(req)) : addTemplateSections(app, space, body.picks, who(req));
   });
   // 按现有页面整理出一份提纲提议：起一次只交提纲的规划。
   server.post("/api/wiki/:space/sections/derive", async (req) => {
     const { space } = req.params as { space: string };
-    const { focus } = q(z.object({ focus: z.string().optional() }), req.body ?? {});
+    const { focus } = q(z.strictObject({ focus: z.string().trim().max(2000).optional() }), req.body ?? {});
     return generateWiki(app, { spaceId: space, focus, outline: true, userId: who(req) });
   });
   // 找出不必单独成页的：已发布的页分批判一遍，结果是这次运行里的清单。

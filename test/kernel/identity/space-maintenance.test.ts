@@ -117,7 +117,7 @@ async function planFixture() {
   const state = await setup();
   const { app } = state;
   const ask = await createRun(app, { kind: "ask", title: "退款到账", userId, spaceId: personal });
-  // 已经有页面的空间照常写；还没有页面的先等收录提纲。
+  // 已经有页面的空间照常写；还没有页面的先等目录提纲。
   await writePage(app, personal, "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
   const nomination = await nominate(app, { kind: "case", origin: "run", runId: ask.id, space: personal, userId, conclusion: "退款失败先核对申请记录" });
   expect(nomination.status).toBe("pending");

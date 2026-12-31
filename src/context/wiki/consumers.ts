@@ -8,6 +8,15 @@ export const consumers: readonly ConsumerDeclaration[] = [
     reads: [{ kind: "pages", required: true }, { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "search", required: true }],
     writes: [{ kind: "search", required: false }],
   },
+  {
+    id: "wiki.directory", roles: [], runs: [], files: ["outline/directory.ts", "outline/filing.ts"],
+    reads: [
+      { kind: "pages", required: true }, { kind: "cases", required: false }, { kind: "sources", required: false },
+      { kind: "definitions", required: false }, { kind: "people", required: false }, { kind: "chats", required: false },
+      { kind: "items", required: false }, { kind: "lines", required: false },
+    ],
+    writes: [{ kind: "pages", required: true }, { kind: "cases", required: false }],
+  },
   // jobs/pages.ts：规划、读画像及整理结果，write_page / move_page。
   {
     id: "wiki-plan",

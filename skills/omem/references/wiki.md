@@ -20,26 +20,26 @@
   - mermaid 图在写入时用 mermaid 的解析器检查，画不出来的拒写（返回第几张图、正文第几行）；节点或连线文字里有括号、以 `/` 开头的，用双引号包起来。
   - 拿不准的内容不写进页面，也不写“待确认”小节：放进 `questions`，每条可以是一句话，或 `{question, why, refs}`（为什么拿不准、相关引用）。它们记成这页的未决问题，不在正文里；之后由 Agent 再查，材料里查不到的留在这页上，不会拿去问本人，以后有人用到这页时再确认（见下面的 `answer_wiki_question`）。
 - `write_page` 可传 `asks`（每条 4–80 字，最多 8 条）：默认合并旧问法，`replace_asks: true` 替换，配合 `asks: []` 清空。规划的 `submit_plan.pages[].asks` 交给写作者核对后写入。
-- `write_page` 可传 `section`：空间有收录提纲时，页面归哪个栏目（栏目 id，用 `list_wiki_sections` 看）。新知识页必填，写作运行按计划写的那一页不用填；改已有的页不填就保持原来的栏目。首页和目录页不归栏目。栏目定的篇幅比全局更严时按栏目的退回。
-- **收录提纲**：空间收哪几类内容、每一类写成什么样，由三到六个栏目定，文件在 `library/<空间>/sections/<id>.md`。有提纲的空间，运行环境里带栏目名、什么时候看它、多少页；问题对得上就先看那个目录里的页。
-  - `list_wiki_sections(space?, section?)`：列出栏目回答什么、收什么、不收什么、多少页；传 `section` 看一个栏目的全文，包括页面模板。
-  - `save_wiki_section(id, space?, …)`：对方在对话里说要改哪个栏目、多收或少收什么、页面照什么写时用，先看原文再改。只写要改的字段：`name`、`answers`、`collect`、`skip`、`readers`、`when`、`kind`、`folder`、`recheck`、`limits.chars`、`sample`、`order`、`body`（页面模板）；`recheck`、`limits`、`sample` 填 null 是去掉。没有这个 id 就是新加，要写全 `name`、`answers`、`when`、`folder`、`body`，一份提纲最多六个。须有写这个空间 Wiki 的权限。已经写好的页面不会跟着改，要改页面用 `generate_wiki` 的 `pages`。
+- `write_page` 可传 `section`：空间有目录提纲时，页面归哪个栏目（栏目 id，用 `list_wiki_sections` 看）。新知识页必填，写作运行按计划写的那一页不用填；改已有的页不填就保持原来的栏目。首页和目录页不归栏目。栏目定的篇幅比全局更严时按栏目的退回。
+- **目录提纲**：空间收哪几类内容、每一类写成什么样，按栏目分别定，文件在 `library/<空间>/sections/<id>.md`。有提纲的空间，运行环境里带栏目名、什么时候看它、多少页；问题对得上就先看那个目录里的页。
+  - `list_wiki_sections(space?, query?, after?, section?, template?)` 按栏目名、目录、读者、用途和问法筛选。保持查询条件，按返回的 `after` 取下一批。传 `section` 看单栏全文和修订。用 `template="*"` 查可选模板，再传确切的模板键和 `section` 看写法。简目没列全时先查再判断。
+  - `save_wiki_section(id, space?, …)`：对方在对话里说要改哪个栏目、多收或少收什么、页面照什么写时用，先看原文再改。只写要改的字段：`name`、`answers`、`collect`、`skip`、`readers`、`when`、`kind`、`folder`、`recheck`、`limits.chars`、`sample`、`order`、`body`（页面模板）；`recheck`、`limits`、`sample` 填 null 是去掉。没有这个 id 就是新加，要写全 `name`、`answers`、`when`、`folder`、`body`，栏目总数不限。须有写这个空间 Wiki 的权限。已经写好的页面不会跟着改，要改页面用 `generate_wiki` 的 `pages`。
   - 普通知识页的小节映射改之前用 `list_wiki_sections(section, preview: {mappings: [{field:"usage", heading:"什么时候用", mode:"evidence"}]})` 看影响。按每批返回的 `next` 传 `after` 继续。用 `save_wiki_section` 提交同一份 `mappings` 和预览的 `base`。数组整体替换，保留没改的规则，传 `null` 撤掉。不要连带改旧页。
   - 字段可选 `usage`、`scope`、`warning`、`meaning`、`grain`、`timezone`、`filter`、`join`、`verification`。`hint` 只提示，`required` 要正文，`evidence` 还要本节能核实的本空间材料行段。原文没写就说明缺口，不猜值。改别处不算重新核对过这一节。
-  - `submit_outline(sections, questions?)`：只在起草提纲的规划里开放给 Wiki 规划角色，交三到六个栏目的提议，由有权管理这个空间的人决定；采纳后写进栏目文件。新空间每个栏目带一到三页打算写的，第一页先写成样张。
+  - `submit_outline(sections?, edits?, questions?)` 由 Wiki 规划角色在提纲任务中提交，管理者采纳后才写栏目。首次用 `sections`，一般先列三到六个，按需求增减。空 Wiki 每栏附一到三页计划，先写第一页样张。已有提纲的调整只传 `edits`，每条写 `id` 和 `action`。新增用 `add` 加完整 `patch`，修改用 `update` 加部分 `patch`，对方明确要求删除时用 `remove` 且不传 `patch`。未列的栏目和已有页面不动。
 - `add_asks(target, asks, reason?, lead?)`：读过原文后给已有对象追加问法，`target` 为 `page:<space>/<slug>` 或 `mem:<id>`。只改检索元数据；不改正文、不生成记忆新版本、不重新复核。目标空间须可写，页面按 Wiki 写权限、记忆按记忆写权限检查。miss-scout 必须带 lead，只补线索所在空间、原提问人读得到的对象，问法去掉个人信息和一次性编号，单轮最多调用二十次。
 - `generate_wiki(space?, focus?, source_spaces?, auto_write?, execution?, pages?)`：与网页和命令行共用 Wiki 生成流程，先规划再逐页写作。只改已有的一两页时传 `pages`（slug 列表）并在 `focus` 里写清改什么：不规划，每页直接交给写作。
-  - 空间还没有页面、也没有收录提纲时，先起草一份提纲提议，回执会写明。采纳后每个栏目写一页样张，写完问要不要照这样继续，选了继续才规划和写其余的页。已经有一份提议等着决定时退回。套用了内置模板、还没有页面的空间不用再交提纲，第一次规划同样每个栏目只写一页样张。
+  - 空间还没有页面、也没有目录提纲时，先起草一份提纲提议，回执会写明。采纳后每个栏目写一页样张，写完问要不要照这样继续，选了继续才规划和写其余的页。已经有一份提议等着决定时退回。套用了内置模板、还没有页面的空间不用再交提纲，第一次规划同样每个栏目只写一页样张。
   - `focus` 传完整要求、资料优先级和草稿线索，每页都会收到。
   - `source_spaces` 指定额外只读材料空间，默认读取目标的相关空间。写入限于目标空间，须有写权限。
   - `auto_write` 默认 true，只要目录时设 false。
   - 返回规划运行 ID，用 `read_run` 查看写作子运行及状态；已排队不等于已完成。
   - 不要通过 `run_agent` 调内置 Wiki 角色，也不要先写工作文件替代 Wiki。`execution` 给规划和每页写作临时选 AI。
-- `move_page(moves: [{from, to}], space?, reason?)`：移动或改名页面；整个目录改名时 `from`、`to` 都以 `/` 结尾（`cases/` → `kb/cases/`）。内容和引用状态不变，旧路径留作别名，其他页面里的 `[[链接]]` 自动改成新路径。收录提纲里某个栏目的目录下的页全部搬到同一个新目录时，栏目的目录跟着改，回执会写明；只搬一部分或分到几个目录时不变。目标已有页面、`index`（空间首页）会被拒绝。一次最多 300 页。
+- `move_page(moves: [{from, to}], space?, reason?)`：移动或改名页面；整个目录改名时 `from`、`to` 都以 `/` 结尾（`cases/` → `kb/cases/`）。内容和引用状态不变，旧路径留作别名，其他页面里的 `[[链接]]` 自动改成新路径。目录提纲里某个栏目的目录下的页全部搬到同一个新目录时，栏目的目录跟着改，回执会写明；只搬一部分或分到几个目录时不变。目标已有页面、`index`（空间首页）会被拒绝。一次最多 300 页。
 - `confirm_page(page, space?, note?)`：核对过一篇引用的材料已变化的页面，说法仍然成立、不用改：清掉“材料已变化”提示，内容不变；改过的被引段落按现在的内容重新记下，再改才会又提示。页面只在被引的那几行改了或材料删了时才算材料已变化，只挪了位置的不算（没有逐处记录的旧页面仍按整份材料是否变过算）。改了页面用 `write_page` 就行。
 - 材料变了的页面会在材料稳定后自动由 Wiki 检查角色处理，顶层散落或挤在一起的页面由 Wiki 目录整理角色分进目录；不需要你另外安排。
 - `write_page` 和 `submit_plan` 可以使用本空间已注册的插件页面类型。按规划提供的模板组织正文，插件检查给出行号和问题时修正后重新提交。更新已有页面时可省略 `kind` 保留原类型。
-- `submit_plan` 只开放给 Wiki 规划角色。相关空间已有标题相近的页面时，每页要写 `overlap`（本空间另写的理由），或从计划去掉、写进 `reuse` 链接过去；否则计划会被退回。空间有收录提纲时，每页还要写 `section`（栏目 id）和 `who`（谁会带着什么问题来找，一句话），缺了或栏目不存在就退回并说明改哪几页。看过、决定不单独写成页面的主题放进 `skipped`，每条写 `topic`、去向 `to`（`merge` 并进已有页并写 `page`、`memory` 记忆、`metric` 口径条目、`source` 留在原材料、`new-section` 要先加栏目）和 `reason`，会列在规划的汇报里。
+- `submit_plan` 只开放给 Wiki 规划角色。相关空间已有标题相近的页面时，每页要写 `overlap`（本空间另写的理由），或从计划去掉、写进 `reuse` 链接过去；否则计划会被退回。空间有目录提纲时，每页还要写 `section`（栏目 id）和 `who`（谁会带着什么问题来找，一句话），缺了或栏目不存在就退回并说明改哪几页。看过、决定不单独写成页面的主题放进 `skipped`，每条写 `topic`、去向 `to`（`merge` 并进已有页并写 `page`、`memory` 记忆、`metric` 口径条目、`source` 留在原材料、`new-section` 要先加栏目）和 `reason`，会列在规划的汇报里。
 - 页面里标题为 `## 本人补充` 的一节是本人手写的：由 Agent `write_page` 改写时宿主把这一节恢复成原文，不要改它，也不要删它。
 - 本人的工作近况在 personal 空间的 `state/work`（摘要、在推进的事、最近活跃、要追踪的对象、本人补充），常打交道的人的人物卡在 `people/<名字>`（`kind: person`）。两者每晚由 `work-state` 角色整理，判断一件事和本人有没有关系、对方是谁时用 `read_page` 读；只有 personal 空间可读的运行看得到。
 - 未决问题怎么收尾：没有人会为它们发卡片问本人，谁用到谁确认。

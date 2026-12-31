@@ -9,8 +9,8 @@ import { packChoices, packPlugin } from "../../../../src/kernel/modules/plugins/
 import { installPlugin, removeInstalled } from "../../../../src/kernel/modules/plugins/install.ts";
 import { describePlugin, forgetPlugin, getPlugin, reloadPlugin, setPluginEnabled } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { listRules } from "../../../../src/loops/rules/store.ts";
-import { applyOutlineSet, outlineSets } from "../../../../src/context/wiki/outline/templates.ts";
-import { listSections, saveSection } from "../../../../src/context/wiki/outline/sections.ts";
+import { addTemplateSections, applyOutlineSet, outlineSets } from "../../../../src/context/wiki/outline/templates.ts";
+import { listSections, saveSection, sectionBase } from "../../../../src/context/wiki/outline/sections.ts";
 
 const ids = new Set<string>();
 const apps: Awaited<ReturnType<typeof openTestApp>>[] = [];
@@ -79,14 +79,14 @@ describe("场景包带回答方式和提纲", () => {
     const app = await testApp();
     saveAnswer(app, "audiences", "sales", { name: "我的销售", plain: 3, body: "我的写法。" });
     const mine = readFileSync(library(app, "audiences/sales.md"), "utf8");
-    await install(app, source(app, "keptpack", { ...FILES, "answers/templates/alert.md": template("团队报警"), "outlines/问题排查/cases.md": section("团队案例") }));
+    await install(app, source(app, "keptpack", { ...FILES, "answers/templates/alert.md": template("团队报警"), "outlines/团队项目/cases.md": section("团队案例") }));
     expect(readFileSync(library(app, "audiences/sales.md"), "utf8")).toBe(mine);
     expect((await card("keptpack")).answers).toContainEqual({ kind: "audiences", id: "sales", status: "kept", builtin: false, error: null });
     // 和内置同名的写进知识库，盖过内置的；删掉就回到内置。
     expect((await card("keptpack")).answers).toContainEqual({ kind: "templates", id: "alert", status: "added", builtin: true, error: null });
     expect(findAnswer(app, "templates", "alert")).toMatchObject({ name: "团队报警", origin: "edited" });
-    expect(outlineSets().find(s => s.name === "问题排查")!.sections.map(s => s.id)).toContain("sop");
-    expect(outlineSets().find(s => s.name === "问题排查（keptpack）")!.sections.map(s => s.name)).toEqual(["团队案例"]);
+    expect(outlineSets().find(s => s.name === "团队项目")!.sections.map(s => s.id)).toContain("systems");
+    expect(outlineSets().find(s => s.name === "团队项目（keptpack）")!.sections.map(s => s.name)).toEqual(["团队案例"]);
   });
 
   it("停用时提纲不在可选项里；卸载拿掉没改过的回答方式，改过的和已套用的栏目不动", async () => {
@@ -111,6 +111,25 @@ describe("场景包带回答方式和提纲", () => {
     expect(findAnswer(app, "audiences", "sales")).toMatchObject({ name: "销售" });
   });
 
+  it("可向已有提纲组合添加内置与插件栏目，确认前停用时整批不写", async () => {
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const bundle = await install(app, join(process.cwd(), "examples", "plugins", "wikisupport"));
+    expect(bundle.warnings ?? []).toEqual([]);
+    await saveSection(app, "project-a", "existing", { name: "原有说明", folder: "old", answers: "怎么用", when: "第一次用", body: "说明" }, "owner");
+    const picks = [["/团队项目", "analysis"], ["wikisupport/值班协作", "support"], ["wikisupport/值班协作", "alerts"]].map(([key, id]) => {
+      const set = outlineSets().find(s => s.key === key)!;
+      return { key, id, base: sectionBase(set.sections.find(s => s.id === id))! };
+    });
+    await setPluginEnabled(app, "wikisupport", false);
+    await expect(addTemplateSections(app, "project-a", picks, "owner")).rejects.toThrow("模板已经变化");
+    expect(listSections(app, "project-a").map(s => s.id)).toEqual(["existing"]);
+    await setPluginEnabled(app, "wikisupport", true);
+    await addTemplateSections(app, "project-a", picks, "owner");
+    await setPluginEnabled(app, "wikisupport", false);
+    expect(listSections(app, "project-a").map(s => s.id)).toEqual(["existing", "analysis", "support", "alerts"]);
+  });
+
   it("自己删掉的回答方式，重载不再补回来", async () => {
     const app = await testApp();
     await install(app, source(app, "oncepack", FILES));
@@ -122,26 +141,25 @@ describe("场景包带回答方式和提纲", () => {
 
   it("格式不对的文件在安装结果和插件详情里报出来，不写入、不列为可选", async () => {
     const app = await testApp();
-    const seven = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`outlines/太多/s${i}.md`, section(`栏目${i}`)]));
+    const large = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`outlines/大项目/s${i}.md`, section(`栏目${i}`).replace("folder: cases", `folder: cat-${i}`)]));
     const result = await install(app, source(app, "badpack", {
       "answers/audiences/broken.md": "---\nname: 缺字段\n---\n正文\n",
       "answers/templates/Bad_Name.md": template("名字不对"),
       "answers/audiences/fine.md": audience("好的"),
       "outlines/坏的/cases.md": "---\nname: 只有名字\n---\n",
-      ...seven,
+      ...large,
     }));
-    expect(result.warnings).toHaveLength(4);
+    expect(result.warnings).toHaveLength(3);
     expect(result.warnings!.join("\n")).toMatch(/answers\/audiences\/broken\.md.*格式不对/);
     expect(result.warnings!.join("\n")).toMatch(/Bad_Name/);
     expect(result.warnings!.join("\n")).toMatch(/outlines\/坏的\/cases\.md/);
-    expect(result.warnings!.join("\n")).toMatch(/outlines\/太多.*最多 6 个/);
     expect(existsSync(library(app, "audiences/broken.md"))).toBe(false);
     expect(existsSync(library(app, "templates/Bad_Name.md"))).toBe(false);
     expect(findAnswer(app, "audiences", "fine")).not.toBeNull();
     expect((await card("badpack")).answers.find(a => a.id === "broken")).toMatchObject({ status: "failed", error: expect.stringContaining("格式不对") });
-    expect((await card("badpack")).outlines.map(o => o.errors.length)).toEqual([1, 1]);
+    expect((await card("badpack")).outlines.map(o => o.errors.length).sort()).toEqual([0, 1]);
     expect(setNames()).not.toContain("坏的");
-    expect(setNames()).not.toContain("太多");
+    expect(outlineSets().find(s => s.name === "大项目")!.sections).toHaveLength(13);
   });
 
   it("导出时勾选回答方式和空间的提纲，样张不带走；装到别处能用", async () => {
@@ -172,7 +190,7 @@ describe("场景包带回答方式和提纲", () => {
     await createSpace(app, { id: "empty", name: "空项目", kind: "project" });
     const base = { id: "nopack", name: "示例" };
     await expect(() => packPlugin(app, { ...base, answers: ["audiences/dev"] })).rejects.toThrow(/没有改过/);
-    await expect(() => packPlugin(app, { ...base, outlines: ["empty"] })).rejects.toThrow(/还没有收录提纲/);
+    await expect(() => packPlugin(app, { ...base, outlines: ["empty"] })).rejects.toThrow(/还没有目录提纲/);
     await expect(() => packPlugin(app, { ...base, outlines: ["personal"] })).rejects.toThrow(/个人空间不能打包/);
     expect(existsSync(join(app.home, "plugins-out/nopack"))).toBe(false);
   });

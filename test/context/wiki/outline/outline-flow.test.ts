@@ -10,6 +10,7 @@ import { run } from "../../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { generateWiki } from "../../../../src/context/wiki/generate.ts";
+import { outlineProgress } from "../../../../src/context/wiki/outline/progress.ts";
 import { outlineDirectory } from "../../../../src/context/wiki/outline/pages.ts";
 import { outlineHeld } from "../../../../src/context/wiki/outline/state.ts";
 import { listSections, saveSection } from "../../../../src/context/wiki/outline/sections.ts";
@@ -20,7 +21,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { __testHandlers as handlers, createRun, getRun, listRuns, runUser } from "../../../../src/kernel/agent/run/runs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { PROPOSAL_ASK } from "../../../../src/kernel/proposals/asks.ts";
-import { listVisibleProposals } from "../../../../src/kernel/proposals/service.ts";
+import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../../src/kernel/proposals/service.ts";
 import { testApp } from "../../../helpers.ts";
 
 /** 假的角色：记下每次的任务和 AI，`act` 经真实的工具层提交。 */
@@ -95,7 +96,7 @@ describe("新空间先交提纲", () => {
     expect(calls[0].profileId).toBe("strong");
     expect(await runs("wiki-write")).toEqual([]);
     const [p] = await proposals();
-    expect(p).toMatchObject({ state: "pending", title: "「示例商城」的收录提纲：排查案例、退款规则、处理步骤" });
+    expect(p).toMatchObject({ state: "pending", title: "「示例商城」的目录提纲：排查案例、退款规则、处理步骤" });
     expect(r.output.outline).toBe(p.ref.id);
     expect((await pendingAsk(PROPOSAL_ASK))!.question).toContain("主要给客服看，还是给研发看？");
     expect(listSections(app, "shop")).toEqual([]);
@@ -195,7 +196,7 @@ describe("新空间先交提纲", () => {
       expect(r).toMatchObject({ isError: true });
       expect(r.text).toMatch(/cases：写两三页打算写的[\s\S]*rules：other\/first 不在栏目的目录 rules\/ 下[\s\S]*sop：「处理步骤一」的依据里有找不到或读不到的材料/);
     };
-    await expect(work((await plan()).id)).rejects.toThrow("规划没有提交收录提纲");
+    await expect(work((await plan()).id)).rejects.toThrow("规划没有提交目录提纲");
     expect(await proposals()).toEqual([]);
   });
 });
@@ -261,7 +262,64 @@ describe("已经有页面的空间", () => {
     expect(await runs("wiki-write")).toEqual([]);
     expect((await readPage(app, "shop", "cases/old")).body).toBe(before.body);
     expect(await outlineHeld(app, "shop")).toBe(false);
-    await expect(() => plan({ outline: true })).rejects.toThrow(/已经有收录提纲/);
+    await expect(() => plan({ outline: true })).rejects.toThrow(/已经有目录提纲/);
+  });
+});
+
+describe("从 Wiki 调整已有提纲", () => {
+  const owner = { userId: "owner", runId: null };
+  const request = () => plan({ outline: true, focus: "删除旧栏，把流程改名，补一个常见问题栏" });
+  const add = (id: string) => saveSection(app, "shop", id, { name: id, answers: "在哪里查流程", when: "查流程", folder: id, body: "## 流程" }, "owner");
+  it("只交局部改动，采纳后才生效，未提到的栏目、旧页、样张和问法不变", async () => {
+    await add("old"); await add("flow"); await add("keep");
+    const original = await writePage(app, "shop", "old/page", { meta: { title: "老流程", section: "old", asks: ["从哪里开始"] }, body: "说明" }, { actor: "user" });
+    const keep = listSections(app, "shop")[2];
+    const draft = await request();
+    expect(await outlineProgress(app, "shop", "owner")).toMatchObject({ step: "drafting", runId: draft.id });
+    await expect(request()).rejects.toThrow("正在规划");
+    act = async (_app, call, tool) => {
+      expect(call.task).toContain("删除旧栏，把流程改名");
+      expect(call.task).toContain("现有栏目 flow");
+      expect(call.denyTools).toEqual(expect.arrayContaining(["write_page", "move_page", "submit_plan", "revise_source_finding"]));
+      for (const edits of [
+        [{ action: "remove", id: "missing" }], [{ action: "add", id: "keep", patch: { name: "撞名" } }],
+        [{ action: "remove", id: "keep" }, { action: "update", id: "keep" }], [{ action: "update", id: "flow", patch: { name: "flow" } }],
+      ]) expect(await tool("submit_outline", { edits })).toMatchObject({ isError: true });
+      const edits = [
+        { action: "remove", id: "old" }, { action: "update", id: "flow", patch: { name: "退款流程" } },
+        { action: "add", id: "faq", patch: { name: "常见问题", answers: "如何解决", when: "如何做", folder: "faq", body: "## 现象" } },
+      ];
+      expect(await tool("submit_outline", { ...outline(), edits })).toMatchObject({ isError: true });
+      expect(await tool("submit_outline", { edits })).not.toMatchObject({ isError: true });
+    };
+    await work(draft.id);
+    const [p] = await proposals();
+    const { diff } = await readProposalDetail(app, owner, p.ref);
+    expect(diff).toMatchObject([{ label: "修改「flow」为「退款流程」" }, { label: "新增「常见问题」", before: null }, { label: "删除栏目「old」", after: null }]);
+    expect(listSections(app, "shop").map(s => s.name)).toEqual(["old", "flow", "keep"]);
+    await decideProposal(app, owner, p.ref, { action: "adopt", version: p.version });
+    expect(listSections(app, "shop").map(s => s.name)).toEqual(["退款流程", "keep", "常见问题"]);
+    expect(listSections(app, "shop")[1]).toEqual(keep);
+    expect((await readPage(app, "shop", "old/page")).revision).toBe(original.revision);
+    expect(await runs("wiki-write")).toEqual([]);
+  });
+
+  it("提议前后都查修订，过期提议不能删掉其他人改过的栏目", async () => {
+    await add("old");
+    act = async (_app, _call, tool) => {
+      expect(await tool("submit_outline", { edits: [{ action: "remove", id: "old" }] })).not.toMatchObject({ isError: true });
+    };
+    await work((await request()).id);
+    const [p] = await proposals();
+    await saveSection(app, "shop", "old", { name: "同事改过" }, "owner");
+    await expect(decideProposal(app, owner, p.ref, { action: "adopt", version: p.version })).rejects.toThrow("已经变化");
+    expect(listSections(app, "shop")[0].name).toBe("同事改过");
+    await decideProposal(app, owner, p.ref, { action: "reject", version: p.version });
+    await work((await request()).id);
+    const [latest] = await proposals();
+    await decideProposal(app, owner, latest.ref, { action: "adopt", version: latest.version });
+    expect(listSections(app, "shop")).toEqual([]);
+    expect(await runs("wiki-write")).toEqual([]);
   });
 });
 
@@ -270,7 +328,7 @@ describe("套用内置模板的空间", () => {
   const all = () => [brief("index", "首页"), brief("cases/first", "没到账", "cases"), brief("cases/second", "重复退款", "cases"), brief("rules/first", "几天内能退", "rules")];
   const planAll = (_app: App, call: Call, tool: Tool) => call.role === "wiki-planner"
     ? tool("submit_plan", { pages: all() }).then(r => { expect(r).not.toMatchObject({ isError: true }); }) : write(call, tool);
-  beforeEach(async () => { await applyOutlineSet(app, "shop", "问题排查", "owner"); act = planAll; });
+  beforeEach(async () => { await applyOutlineSet(app, "shop", "团队项目", "owner"); act = planAll; });
 
   it("点规划后每个栏目只写一页，问一次；选继续记下样张，再规划其余的", async () => {
     // 还没出样张之前，每晚的自动规划不动它。
@@ -285,7 +343,7 @@ describe("套用内置模板的空间", () => {
     expect(await outlineHeld(app, "shop")).toBe(true);
 
     await answerAsk(app, ask.id, { choice: 0, by: "owner" });
-    expect(listSections(app, "shop").filter(s => s.sample).map(s => [s.id, s.sample])).toEqual([["cases", "cases/first"], ["rules", "rules/first"]]);
+    expect(listSections(app, "shop").filter(s => s.sample).map(s => [s.id, s.sample])).toEqual([["rules", "rules/first"], ["cases", "cases/first"]]);
     expect(await outlineHeld(app, "shop")).toBe(false);
     const [next] = await queued("wiki-plan");
     expect(next).toMatchObject({ parentId: first.id, input: { focus: "给新来的客服看" } });
@@ -320,7 +378,7 @@ describe("套用内置模板的空间", () => {
 });
 
 describe("写页时的栏目", () => {
-  beforeEach(async () => { await applyOutlineSet(app, "shop", "问题排查", "owner"); });
+  beforeEach(async () => { await applyOutlineSet(app, "shop", "团队项目", "owner"); });
   const tools = async (slug: string, brief = {}) => {
     const r = await createRun(app, { kind: "wiki-write", spaceId: "shop", userId: "owner", title: "写作", input: { brief: { slug, title: "退款", kind: "guide", question: "多久", outline: "", entry_points: [], ...brief } } });
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../../src/agents/tools.ts");
@@ -330,20 +388,20 @@ describe("写页时的栏目", () => {
 
   it("新页要归到一个栏目；写错栏目 id 说清有哪些；改旧页保持原来的栏目", async () => {
     const save = await tools("rules/refund");
-    expect(await save({})).toMatchObject({ isError: true, text: expect.stringMatching(/section[\s\S]*cases（排查案例）/) });
+    expect(await save({})).toMatchObject({ isError: true, text: expect.stringMatching(/section[\s\S]*cases（问题排查）/) });
     expect(await save({ section: "nope" })).toMatchObject({ isError: true, text: expect.stringContaining("没有栏目 nope") });
     expect(pageExists(app, "shop", "rules/refund")).toBe(false);
     expect(await save({ section: "rules" })).not.toMatchObject({ isError: true });
     expect(await save({ base: (await readPage(app, "shop", "rules/refund")).revision, title: "退款多久能到账" })).not.toMatchObject({ isError: true });
     expect((await readPage(app, "shop", "rules/refund")).meta).toMatchObject({ title: "退款多久能到账", section: "rules" });
-    expect(await outlineDirectory(app, "shop")).toContain("- 规则和口径（rules/，1 页）：");
+    expect(await outlineDirectory(app, "shop")).toContain("- 产品与业务（rules/，1 页）：");
     expect((await outlineDirectory(app, "shop")).split("\n").length).toBeLessThanOrEqual(10);
   });
 
   it("计划里写了栏目就不用再写；栏目的篇幅比全局更严时按栏目退回", async () => {
     await saveSection(app, "shop", "rules", { limits: { chars: 200 } }, "owner");
     const save = await tools("rules/refund", { section: "rules" });
-    expect(await save({ body: `${"签收七天内可以自己申请退款。".repeat(20)}[退款说明](src:${source}#L1-L2)` })).toMatchObject({ isError: true, text: expect.stringContaining("栏目「规则和口径」规定不超过 200 字") });
+    expect(await save({ body: `${"签收七天内可以自己申请退款。".repeat(20)}[退款说明](src:${source}#L1-L2)` })).toMatchObject({ isError: true, text: expect.stringContaining("栏目「产品与业务」规定不超过 200 字") });
     expect(await save({})).not.toMatchObject({ isError: true });
     expect((await readPage(app, "shop", "rules/refund")).meta.section).toBe("rules");
   });

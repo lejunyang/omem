@@ -9,7 +9,7 @@ defineProps<{ note: ReturnType<typeof entryNote> }>();
 <template>
   <button type="button" class="entry" aria-haspopup="dialog">
     <Icon name="layers" :size="14" />
-    <span class="name">收录提纲</span>
+    <span class="name">目录提纲</span>
     <span v-if="note.busy" class="spin" aria-hidden="true" />
     <span :class="note.tone ? 'badge warn' : 'note'">{{ note.text }}</span>
   </button>

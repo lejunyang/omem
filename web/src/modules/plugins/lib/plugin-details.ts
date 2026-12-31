@@ -118,7 +118,7 @@ export function summary(p: Plugin) {
     n(p.spaces.length, "个空间"),
     n(p.mcp.length, "个 MCP"),
     n(p.answers.length, "份回答方式"),
-    n(p.outlines.length, "套收录提纲"),
+    n(p.outlines.length, "套目录提纲"),
     n(p.backends?.length ?? 0, "个 AI 后端"),
     n(p.services.length, "个服务"),
     n(p.hooks?.length ?? 0, "个回调"),

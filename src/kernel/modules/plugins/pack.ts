@@ -28,7 +28,7 @@ export const packSchema = z.object({
   spaces: z.array(z.string()).default([]), flows: z.array(z.string()).default([]),
   /** `audiences/<id>`、`templates/<id>`：知识库里的回答方式。 */
   answers: z.array(z.string().regex(/^(audiences|templates)\/[a-z0-9-]+$/)).default([]),
-  /** 空间 id：把它的收录提纲打成一套。 */
+  /** 空间 id：把它的目录提纲打成一套。 */
   outlines: z.array(z.string()).default([]),
   out: z.string().optional(), allow: z.array(z.string()).default([]),
   presetId: sceneIdSchema.optional(), requireModules: sceneIdsSchema.default([]), requireContext: sceneIdsSchema.default([]),
@@ -183,7 +183,7 @@ export async function packPlugin(app: App, input: PackInput, presetExists?: Pres
   const sets = new Set<string>();
   for (const spaceId of new Set(o.outlines)) {
     const s = await packableSpace(app, spaceId), sections = exportPackOutline(app, spaceId);
-    if (!sections.length) throw new HttpError(400, `空间 ${s.name} 还没有收录提纲`);
+    if (!sections.length) throw new HttpError(400, `空间 ${s.name} 还没有目录提纲`);
     // 套名就是空间名，去掉不能做目录名的字符；重名时带上空间 id。
     let set = s.name.replace(/[\\/:*?"<>|]/g, "-").replace(/^\.+/, "") || s.id;
     if (sets.has(set)) set = `${set}-${s.id}`;

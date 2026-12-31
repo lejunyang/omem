@@ -19,7 +19,7 @@
 
 | 对象 | 现在怎样维护 | 确认缺口后再改什么 |
 | --- | --- | --- |
-| 普通 Wiki | [收录提纲](wiki-outline.md)的栏目定义读者、回答什么、收什么、何时看、复查周期和模板。已有页面的空间可以没有提纲 | [栏目](../../../src/context/wiki/outline/fields.ts)可选页面字段、指定小节与行段要求。旧页可只读预览，没有提纲时保留原写法 |
+| 普通 Wiki | [目录提纲](wiki-outline.md)的栏目定义读者、回答什么、收什么、何时看、复查周期和模板。已有页面的空间可以没有提纲 | [栏目](../../../src/context/wiki/outline/fields.ts)可选页面字段、指定小节与行段要求。旧页可只读预览，没有提纲时保留原写法 |
 | 专用页面 | [页面分类](../../../src/context/wiki/pages/kind.ts)区分普通知识、案例、人物、工作近况、插件页面等。[插件页面类型](../../../src/kernel/modules/plugins/catalog/formats.ts)可以提供模板、检查和维护条件 | 原维护者给出可检索的小节与检查结果。普通知识页的检查不能替代专用检查，也不能把专用页面重写成普通页 |
 | 数据口径 | [口径模板](../../../skills/library/data-sources/SKILL.md)按对象写工作文件。现有[写入校验](../../../src/context/metrics/definitions.ts)按[完整表名](definitions.md#表口径按完整表名识别)查重，禁止追加。短名只用于查找，问法在正文中 | [场景行](../../../src/context/metrics/definition/markdown.ts)按表头读取用途、问法和限制。[写入核对](../../../src/context/metrics/definition/review.ts)给出缺项建议，保留旧稿。新增依据须可核实 |
 | 工作文件 | [工作文件工具](../../../src/context/sources/work.ts)以空间和路径定位，保存正文、写入次数、最近写入运行、事项和规则关联、过程标记与期限 | [交付清单](../../../src/context/sources/products/manifest.ts)区分补批、更正和另存重算。重写保留首次产出和未修改的批次。原运行与原件分别验权 |

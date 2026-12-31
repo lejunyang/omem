@@ -5,13 +5,13 @@ import { can } from "../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { all } from "../../core/db.ts";
+import { all, dbTurn, one } from "../../core/db.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { listPages } from "./store.ts";
 import { startGeneration } from "./verify.ts";
 import type { PlannedPage } from "./outline/schema.ts";
-import { listSections } from "./outline/sections.ts";
+import { editableOutline } from "./outline/sections.ts";
 import { isNewWiki, requireNoOpenOutline } from "./outline/state.ts";
 
 /** Chat, HTTP and CLI enter the same planning/writing pipeline. */
@@ -39,9 +39,9 @@ export async function generateWiki(app: App, input: {
   edit?: boolean;
   /** Plan only from these originals, merging into existing pages where the topic fits. */
   sourceIds?: string[];
-  /** 只按现有的页面整理一份收录提纲提议，不规划页面（outline/）。 */
+  /** 只按现有的页面整理一份目录提纲提议，不规划页面（outline/）。 */
   outline?: boolean;
-  /** 收录提纲提议里打算写、样张之外的页：样张看过了才规划到它们。 */
+  /** 目录提纲提议里打算写、样张之外的页：样张看过了才规划到它们。 */
   planned?: PlannedPage[];
   /** A correction sweep sends one report after its checked writes finish. */
   notify?: boolean;
@@ -84,13 +84,21 @@ export async function generateWiki(app: App, input: {
     const generation = await startGeneration(app, { spaceId, userId, notify: input.notify, writes: runs.map((r) => ({ slug: (r.input as { brief: { slug: string } }).brief.slug, title: r.title.replace(/^写作：/, ""), runId: r.id })) });
     return Object.assign(runs[0], { writeRuns: runs.map((r) => r.id), generation: generation.id });
   }
-  if (input.outline && listSections(app, spaceId).length) throw new HttpError(409, "这个空间已经有收录提纲了，直接改栏目");
-  // 新空间先交提纲提议（outline/proposal.ts），一次只有一份等着决定。
-  const drafting = input.outline || await isNewWiki(app, spaceId);
-  if (drafting) await requireNoOpenOutline(app, spaceId);
-  return createRun(app, {
-    kind: "wiki-plan", spaceId, title: drafting ? "起草收录提纲" : "规划 Wiki 目录", userId, parentId: input.parentId,
-    input: { focus, sourceIds: input.sourceIds, ...(input.auto && { auto: true }), ...(input.outline && { outline: true }), planned: input.planned, autoWrite: input.autoWrite ?? true, readSpaces, ai: input.ai },
+  return dbTurn(async () => {
+    const drafting = input.outline || await isNewWiki(app, spaceId);
+    const current = drafting ? editableOutline(app, spaceId) : undefined;
+    if (current?.sections.length && !focus?.trim()) throw new HttpError(409, "这个空间已经有目录提纲了，请说说想怎么改");
+    if (drafting) {
+      await requireNoOpenOutline(app, spaceId);
+      // 只拦主动重复起草。补写和其他规划可分批带入不同的材料，各自排队。
+      if (input.outline && await one(app.db, "select 1 from runs where kind = 'wiki-plan' and space_id = ? and status in ('queued','running') limit 1", spaceId))
+        throw new HttpError(409, "这个空间正在规划，请等本次规划结束后再起草");
+    }
+    return createRun(app, {
+      kind: "wiki-plan", spaceId, title: current?.sections.length ? "调整目录提纲" : drafting ? "起草目录提纲" : "规划 Wiki 目录", userId, parentId: input.parentId,
+      input: { focus, sourceIds: input.sourceIds, ...(input.auto && { auto: true }), ...(current && { outline: true, outlineBase: current.base }),
+        planned: input.planned, autoWrite: input.autoWrite ?? true, readSpaces, ai: input.ai },
+    });
   });
 }
 

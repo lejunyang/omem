@@ -1,14 +1,9 @@
 /**
- * 收录提纲的数据形状（docs/v2/context/wiki-outline.md）：栏目文件、提纲提议、没写成页面的主题。
+ * 目录提纲的数据形状（docs/v2/context/wiki-outline.md）：栏目文件、提纲提议、没写成页面的主题。
  * 工具登记时就要用到它们，所以这里只引入常量和 zod：从哪个文件开始加载都已经就绪。
  */
 import { z } from "zod";
 import { pageFields, type PageField } from "./field-list.ts";
-
-/** 起草一份提纲至少几个栏目，一份提纲最多几个：再多，规划和回答时就分不清该看哪一个。 */
-export const MIN_SECTIONS = 3;
-export const MAX_SECTIONS = 6;
-
 export const sectionIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "栏目 id 只能用小写字母、数字和连字符");
 const text = (max: number) => z.string().trim().max(max);
 const fields = {
@@ -65,13 +60,23 @@ export type PlannedPage = z.output<typeof plannedPage>;
 export const outlineSchema = z.object({
   space: z.string().min(1),
   sections: z.array(sectionSchema.omit({ order: true }).extend({ id: sectionIdSchema, pages: z.array(plannedPage).max(3).default([]).describe("打算写的两三页，第一页先写成样张；空间已有页面时不填") }))
-    .min(MIN_SECTIONS).max(MAX_SECTIONS).describe("三到六个栏目，按先后排"),
+    .min(1).optional().describe("首次起草用，建议先列三到六个栏目，按先后排"),
+  edits: z.array(z.strictObject({
+    action: z.enum(["add", "update", "remove"]),
+    id: sectionIdSchema,
+    patch: sectionPatch.strict().optional().describe("新增时写全必填字段，修改时只写有变化的字段，删除时不传"),
+  })).min(1).optional().describe("修改已有提纲用。每个栏目只列一次，没列的全部保留。与 sections 二选一"),
   questions: z.array(z.string().trim().min(1).max(300)).max(10).default([]).describe("要由决定的人回答的问题，如看不出写给谁看"),
 }).strict();
 export type OutlineInput = z.output<typeof outlineSchema>;
-export type OutlineChange = Omit<OutlineInput, "space"> & { spaceId: string };
-/** 决定的人改过的栏目。去掉几个都行，剩一个也收：三个起是对起草的要求。 */
-export const editedOutline = z.object({ sections: z.array(outlineSchema.shape.sections.element).min(1, "至少留一个栏目").max(MAX_SECTIONS) });
+export type OutlineChange = {
+  spaceId: string; questions: string[];
+  sections: (Section & { pages: PlannedPage[] })[];
+  /** 局部调整时 sections 只含新增和修改后的栏目，before 只含修改或明确删除的栏目。 */
+  revision?: { base: string; before: Section[] };
+};
+/** 决定的人改过的栏目。去掉几个都行，剩一个也收：三到六个只是建议。 */
+export const editedOutline = z.object({ sections: z.array(outlineSchema.shape.sections.unwrap().element).min(1, "至少留一个栏目") });
 
 /** 没写成页面的主题去哪了。 */
 export const skippedSchema = z.array(z.object({

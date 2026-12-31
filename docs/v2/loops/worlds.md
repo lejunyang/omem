@@ -375,7 +375,7 @@ type Finder = (questions: Question[]) => Promise<(string[] | null)[]>
 
 | 规矩 | 不合格的样子 |
 | --- | --- |
-| `sections` | 栏目不是三到六个（`MIN_SECTIONS`、`MAX_SECTIONS`） |
+| `sections` | 没有目录提纲。已有栏目的 Wiki 不按栏目总数扣分 |
 | `depth` | 目录超过三层 |
 | `small` | 目录连同下面几层不到三页；没写东西的栏目也算 |
 | `crowded` | 一个目录里直接放的页超过 `CROWDED_PAGES`，和目录整理用的是同一个数 |

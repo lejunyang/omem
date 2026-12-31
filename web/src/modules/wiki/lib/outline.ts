@@ -1,5 +1,5 @@
 /**
- * Wiki 收录提纲（docs/v2/context/wiki-outline.md）在网页上的样子：栏目的表单、存的时候发什么、走到哪一步怎么说。
+ * Wiki 目录提纲（docs/v2/context/wiki-outline.md）在网页上的样子：栏目的表单、存的时候发什么、走到哪一步怎么说。
  * 服务端在 src/context/wiki/outline/，接口在 src/context/wiki/http/outline.ts。
  */
 import { checkModes, fieldKinds, pageFields, type PageField } from "../../../../../src/context/wiki/outline/field-list.ts";
@@ -17,9 +17,9 @@ export type OutlineProgress = {
   runId?: string; proposalId?: string; askId?: string; samples?: SamplePage[];
 };
 export type Outline = { sections: (Section & { pages: number })[]; problems: { id: string; message: string }[]; progress?: OutlineProgress };
-export type OutlineSet = { name: string; sections: Section[] };
+export type OutlineSet = { key: string; name: string; plugin?: string; sections: (Section & { base: string })[] };
 
-export const MAX_SECTIONS = 6;
+export { templateSlots, sectionMatches } from "../../../../../src/context/wiki/outline/field-list.ts";
 export const OUTLINE_KIND = "wiki-outline";
 export const SAMPLES_ASK = "wiki-outline-samples";
 
@@ -122,11 +122,11 @@ export type StepText = { title: string; hint: string; /** 等着看的人自己�
 export function stepText(p: OutlineProgress, manage: boolean): StepText {
   const done = p.samples?.filter((s) => s.written).length ?? 0, all = p.samples?.length ?? 0;
   switch (p.step) {
-    case "drafting": return { title: "助理在读材料，起草收录提纲", hint: "写好后在这里等人定，也会通知能管理这个空间的人。", yours: false };
+    case "drafting": return { title: "助理正在起草目录提纲", hint: "写好后在这里等人定，也会通知能管理这个空间的人。", yours: false };
     case "failed": return { title: "上次起草没有交出提纲", hint: "原因在运行记录里。可以再试一次，或者换一种方式开始。", yours: false };
     case "proposed": return manage
-      ? { title: "收录提纲起草好了，等你定", hint: "看一遍有哪些栏目，不要的去掉，说法不对的改一改，再采纳。", yours: true }
-      : { title: "收录提纲起草好了，等能管理这个空间的人定", hint: "定下来之后每个栏目先写一页样张。", yours: false };
+      ? { title: "目录提纲起草好了，等你定", hint: "在这里核对提议，再决定是否采纳。", yours: true }
+      : { title: "目录提纲起草好了，等能管理这个空间的人定", hint: "采纳后才会写入这个空间。", yours: false };
     case "declined": return { title: "上一份提纲没有采纳", hint: "助理不会自己再提。想要的话在下面重新开始。", yours: false };
     case "sampling": return { title: `每个栏目先写一页样张，写好 ${done} / ${all}`, hint: "都写好后会问一句，要不要照这样写其余的页。", yours: false };
     case "review": return p.askId
@@ -135,7 +135,7 @@ export function stepText(p: OutlineProgress, manage: boolean): StepText {
     case "held": return { title: "样张写好了，其余的页先没写", hint: "接着写的话，助理按提纲规划其余的页。", yours: false };
   }
 }
-/** 目录里“收录提纲”那一行右边写什么。 */
+/** 目录里“目录提纲”那一行右边写什么。 */
 export function entryNote(o: Outline, manage: boolean): { text: string; tone: "" | "warn"; busy?: boolean } {
   const p = o.progress;
   if (p && stepText(p, manage).yours) return { text: p.step === "review" ? "等你看样张" : "等你定", tone: "warn" };

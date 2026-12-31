@@ -18,12 +18,12 @@ const number = (key: string, label: string, group: string, better: Line["better"
 function replay(dir: string, slow: number, days: string) {
   const start = Date.parse(at), page = (n: number) => `products/pages/${n}.md`, step = (minute: number, s: Partial<Step> & Pick<Step, "type" | "what">): Step => ({ at: new Date(start + minute * slow * 60_000).toISOString(), run: "r-demo", kind: "wiki-write", role: "wiki-writer", sources: [], pages: [], ...s });
   const steps: Step[] = [
-    step(0, { type: "run", kind: "wiki-outline", role: "", what: "起草收录提纲 开始" }),
-    step(0.2, { type: "task", kind: "wiki-outline", role: "wiki-outliner", what: "起草“退款改造”的收录提纲", file: "tasks/1.md", tokens: { input: 42_000, output: 3_100 } }),
+    step(0, { type: "run", kind: "wiki-outline", role: "", what: "起草目录提纲 开始" }),
+    step(0.2, { type: "task", kind: "wiki-outline", role: "wiki-outliner", what: "起草“退款改造”的目录提纲", file: "tasks/1.md", tokens: { input: 42_000, output: 3_100 } }),
     step(1.1, { type: "call", kind: "wiki-outline", role: "wiki-outliner", what: "搜索“退款 期限”", sources: ["s-demo-1", "s-demo-2"] }),
     step(1.8, { type: "call", kind: "wiki-outline", role: "wiki-outliner", what: "读《退款改造技术方案》", sources: ["s-demo-1"] }),
     step(3.4, { type: "call", kind: "wiki-outline", role: "wiki-outliner", what: "交出提纲：规则、步骤、案例三个栏目" }),
-    step(3.5, { type: "run", kind: "wiki-outline", role: "", what: "起草收录提纲 结束" }),
+    step(3.5, { type: "run", kind: "wiki-outline", role: "", what: "起草目录提纲 结束" }),
     step(4, { type: "run", what: "写“退款期限怎么算” 开始", role: "" }),
     step(4.1, { type: "task", what: "写“退款期限怎么算”", pages: ["规则/退款期限"], file: "tasks/2.md", tokens: { input: 61_000, output: 4_800 } }),
     step(5.2, { type: "call", what: "读《退款规则说明》第 1–40 行", sources: ["s-demo-2"] }),
@@ -35,7 +35,7 @@ function replay(dir: string, slow: number, days: string) {
   const files: Record<string, string> = {
     "products/timeline.json": JSON.stringify(steps),
     "products/usage.json": JSON.stringify({ roles: { "wiki-outliner": { turns: 1, input: 42_000, output: 3_100, cached: 0 }, "wiki-writer": { turns: 6, input: 318_000 * slow, output: 27_400, cached: 0 } } }),
-    "products/tasks/1.md": "# 任务\n\n给“退款改造”起草收录提纲：看材料，定要写哪些栏目，每个栏目回答谁的什么问题。",
+    "products/tasks/1.md": "# 任务\n\n给“退款改造”起草目录提纲：看材料，定要写哪些栏目，每个栏目回答谁的什么问题。",
     "products/tasks/2.md": "# 任务\n\n写页面“退款期限怎么算”，给答疑的同事看。先给结论，再写怎么算、哪些情况不算。",
     [page(1)]: `# 退款期限怎么算\n\n从签收那天起 ${days} 天内可以自己申请退款，超过的找主管。\n\n- 分批发货的按最后一批的签收时间算。\n- 定制商品不在这个范围里。\n`,
     "result.json": JSON.stringify({ status: "done", ms: slow * 7.2 * 60_000 }),

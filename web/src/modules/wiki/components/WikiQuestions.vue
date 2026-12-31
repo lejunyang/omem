@@ -198,6 +198,13 @@ async function recheck() {
   .modal-overlay {
     padding-top: 12px;
   }
+  .q .top {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .q .top .badge {
+    align-self: flex-start;
+  }
 }
 .lead {
   margin: 0;
@@ -232,6 +239,7 @@ async function recheck() {
   gap: 8px;
 }
 .text {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .corrections a {

@@ -12,7 +12,7 @@ import { get } from "../../../api";
 import { state } from "../../../store";
 import { fmt } from "../../../lib/time";
 import UiSelect from "../../../ui/UiSelect.vue";
-import type { DataFile, DefinitionGap } from "../lib/metrics";
+import { definitionGaps as gaps, type DataFile, type DefinitionGap } from "../lib/metrics";
 import Icon from "../../../ui/Icon.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -42,9 +42,6 @@ const KIND: Record<Kind, string> = { definition: "口径条目", plan: "观测�
 const links = computed(() => (["definition", "plan", "note", "report"] as Kind[]).filter((k) => of(k).length).map((k) => ({ kind: k, label: KIND[k], n: of(k).length })));
 const query = ref(""), pendingOnly = ref(false);
 const gap = ref<DefinitionGap | "">("");
-const gaps: Record<DefinitionGap, string> = {
-  usage: "缺用途", question: "缺问法", anchor: "缺原文行号", meaning: "字段缺含义", row: "场景行缺项", conflict: "字段含义冲突",
-};
 const gapOptions = computed(() => {
   const records = of("definition");
   const options = (Object.keys(gaps) as DefinitionGap[]).map(value => ({

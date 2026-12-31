@@ -33,7 +33,7 @@ export function pluginCommands(program: Command, open: () => App | Promise<App>,
     });
   plugin
     .command("pack")
-    .description("把空间、档案、技能、规则、流程、MCP、回答方式和收录提纲打成场景包；空间只带结构，不带内容。不导出 MCP 密钥值。扫描文本中的已存密钥和用户目录绝对路径，命中时拒绝写入；用户目录路径可用 --allow <file> 逐文件放行，已存密钥不能放行。带脚本或转发的规则不打包")
+    .description("把空间、档案、技能、规则、流程、MCP、回答方式和目录提纲打成场景包；空间只带结构，不带内容。不导出 MCP 密钥值。扫描文本中的已存密钥和用户目录绝对路径，命中时拒绝写入；用户目录路径可用 --allow <file> 逐文件放行，已存密钥不能放行。带脚本或转发的规则不打包")
     .requiredOption("--id <id>", "插件 id")
     .requiredOption("--name <名字>", "场景包名称")
     .option("--description <说明>", "说明")
@@ -43,7 +43,7 @@ export function pluginCommands(program: Command, open: () => App | Promise<App>,
     .option("--flows <f1,f2>", "流程 id（流程页上的定义）")
     .option("--mcp <m1,m2>", "MCP 服务")
     .option("--answers <a,b>", "回答方式，写 audiences/<id> 或 templates/<id>（只限改过或新增的）")
-    .option("--outlines <s1,s2>", "空间 id：把这些空间的收录提纲各打成一套")
+    .option("--outlines <s1,s2>", "空间 id：把这些空间的目录提纲各打成一套")
     .option("--space <id>", "空间 id，可重复；不含个人或代码仓库空间", (v: string, all: string[]) => [...all, v], [])
     .option("--preset <id>", "引用内置预设（安装不应用）")
     .option("--requires-modules <a,b>", "所需模块 ID；在接收端只提示未启用的依赖")

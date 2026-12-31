@@ -61,6 +61,6 @@ it("puts everything in one Markdown file", () => {
   expect(text).toContain("| 写完用的 token | 1000（波动 0） | 1000 | 一样 |");
   expect(text).toContain("- 旧：只看原始材料时真问题答对 50.0%，答一题用 100 token；只看 Wiki 时 55.0%、100 token。");
   expect(text).toContain("只看材料的那一方却答了：n1。");
-  expect(text).toContain("## 旧 第 1 次\n\n不合规矩的（4）：\n\n- 整个 Wiki：有 0 个栏目，应当是 3 到 6 个");
+  expect(text).toContain("## 旧 第 1 次\n\n不合规矩的（4）：\n\n- 整个 Wiki：还没有目录提纲");
   expect(text).toContain("留着的事实错误（1）：\n\n- a/1：“三天|到账” 材料写的是七天");
 });

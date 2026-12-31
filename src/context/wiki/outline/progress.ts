@@ -34,6 +34,10 @@ export async function outlineProgress(app: App, spaceId: string, userId: string)
   const proposal = async (id: string) => await proposalVisible(app, userId, (await readProposal(app.db, { kind: OUTLINE_KIND, id }))!) ? { proposalId: id } : {};
   const last = await lastOutline(app, spaceId);
   if (last && OPEN.has(last.state)) return { step: "proposed", ...await proposal(last.id) };
+  const run = await one<{ id: string; status: string; input: string; created_at: string }>(app.db, "select id, status, input, created_at from runs where kind = 'wiki-plan' and space_id = ? order by created_at desc limit 1", spaceId);
+  const drafting = !!run && run.created_at > (last?.created_at ?? "") && (await isNewWiki(app, spaceId) || JSON.parse(run.input).outline === true);
+  if (drafting && (run.status === "queued" || run.status === "running")) return { step: "drafting", runId: run.id };
+  if (drafting && run.status !== "done") return { step: "failed", runId: run.id };
   if (listSections(app, spaceId).length) {
     const write = (await sampleWrites(app, spaceId))[0], batch = write && await getGeneration(app, JSON.parse(write.input).generation);
     if (!batch?.samples) return null;
@@ -43,9 +47,5 @@ export async function outlineProgress(app: App, spaceId: string, userId: string)
     if (ask?.status === "pending") return { step: "review", ...about, ...(await addressedTo(app, ask, userId) && { askId: ask.id }) };
     return await samplesPending(app, spaceId) ? { step: "held", ...about } : null;
   }
-  const run = await one<{ id: string; status: string; input: string; created_at: string }>(app.db, "select id, status, input, created_at from runs where kind = 'wiki-plan' and space_id = ? order by created_at desc limit 1", spaceId);
-  const drafting = !!run && run.created_at > (last?.created_at ?? "") && (await isNewWiki(app, spaceId) || JSON.parse(run.input).outline === true);
-  if (drafting && (run.status === "queued" || run.status === "running")) return { step: "drafting", runId: run.id };
-  if (drafting && run.status !== "done") return { step: "failed", runId: run.id };
   return last && last.state !== "applied" ? { step: "declined", ...await proposal(last.id) } : null;
 }

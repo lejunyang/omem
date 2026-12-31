@@ -20,7 +20,7 @@ export const lastOutline = async (app: App, spaceId: string) => (await all<{ id:
 /** 一个空间同时只有一份待决定的提纲提议。 */
 export async function requireNoOpenOutline(app: App, spaceId: string) {
   const last = await lastOutline(app, spaceId);
-  if (last && OPEN.has(last.state)) throw new HttpError(409, "这个空间已经有一份收录提纲提议等着决定，先采纳或不采纳那一份");
+  if (last && OPEN.has(last.state)) throw new HttpError(409, "这个空间已经有一份目录提纲提议等着决定，先采纳或不采纳那一份");
 }
 
 /** 写样张的运行，新的在前。 */
@@ -55,7 +55,7 @@ export async function outlineHeld(app: App, spaceId: string) {
 }
 
 /** 沉淀的页面提名在等什么。 */
-export const PAGE_WAITS = { draft: "等这个空间的收录提纲", decide: "等收录提纲定下来", samples: "等样张写好、看过" };
+export const PAGE_WAITS = { draft: "等这个空间的目录提纲", decide: "等目录提纲定下来", samples: "等样张写好、看过" };
 
 /** 沉淀的页面提名要不要先等着；空的就是照常写。关了自动整理的空间不起提纲，人拒绝了提纲的也照常写。 */
 export async function pagesWait(app: App, spaceId: string): Promise<keyof typeof PAGE_WAITS | null> {

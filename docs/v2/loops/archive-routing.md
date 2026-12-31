@@ -131,7 +131,7 @@
 | `counts`、`kept` | 原空间各表涉及的行数，唯一键冲突时保留目标行的数量 |
 | `duplicates`、`collisions`、`blockers` | 同地址或同来源材料的合并去向、占用的页面路径、阻止执行的原因 |
 | `members`、`change`、`review` | 只在原空间的成员、会改的配置位置、留给主人判断的位置 |
-| `guide`、`outline` | 原来的 `SPACE.md` 和收录提纲原文，供主人挑选 |
+| `guide`、`outline` | 原来的 `SPACE.md` 和目录提纲原文，供主人挑选 |
 
 传 `dryRun: false` 后在后台合并。用 `GET /api/spaces/:id/merge?into=目标空间` 查 `running`、`phase`、`done`、`total`、`startedAt` 和出错时的 `error`。材料每 100 份提交一次，进度写入同一笔事务。中断后用同一对空间再提交，沿用第一次执行的目录。
 

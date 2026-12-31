@@ -91,7 +91,7 @@ it("previews all tables and moves documents, wiki, knowledge progress, settings 
   mkdirSync(join(app.libraryDir, "_agents"), { recursive: true });
   writeFileSync(profile, "---\nspace: alpha\nspaces: [alpha, beta]\n---\nalpha");
   mkdirSync(join(app.libraryDir, "alpha", "sections"));
-  writeFileSync(join(app.libraryDir, "alpha", "sections", "first.md"), "收录提纲");
+  writeFileSync(join(app.libraryDir, "alpha", "sections", "first.md"), "目录提纲");
   const before = head();
   const opts = { into: "beta", dir: "old" };
   expect((await post("alpha", opts, "both")).statusCode).toBe(403);
@@ -117,7 +117,7 @@ it("previews all tables and moves documents, wiki, knowledge progress, settings 
     const p = (await get(progress, "owner")).json();
     return !p.running && p;
   }, 15000);
-  expect(result).toMatchObject({ phase: "done", counts: plan.counts, kept: plan.kept, guide: plan.guide, outline: [{ text: "收录提纲" }] });
+  expect(result).toMatchObject({ phase: "done", counts: plan.counts, kept: plan.kept, guide: plan.guide, outline: [{ text: "目录提纲" }] });
   expect((await get(progress, "both")).statusCode).toBe(403);
   expect(await findSpace(app, "alpha")).toBeNull();
   expect((await findSpace(app, "repo"))?.parentId).toBe("beta");

@@ -292,7 +292,7 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
-if (serveOnly || !only || only.includes("wiki-section-fields")) {
+if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
     body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
@@ -663,6 +663,8 @@ writeFileSync(join(journalDir, "plugin.yaml"), [
 writeFileSync(join(journalDir, "agents", "coach.md"), "---\ndescription: 陪本人做每日复盘\n---\n\n每天收工前问本人今天做了什么、卡在哪里、明天先做什么，用表单收集，用图表看一周的节奏。\n");
 // The example that takes part in flows (examples/plugins/stagekit: a signal, a job and a check, all on
 // files in its data directory), and a plugin that only declares an AI backend (its command is fictional).
+if (serveOnly || !only || only.includes("wiki-templates"))
+  cpSync(new URL("../examples/plugins/wikisupport", import.meta.url), join(home, "plugins", "wikisupport"), { recursive: true });
 cpSync(new URL("../examples/plugins/stagekit", import.meta.url), join(home, "plugins", "stagekit"), { recursive: true });
 mkdirSync(join(home, "plugins", "helperkit"), { recursive: true });
 writeFileSync(join(home, "plugins", "helperkit", "plugin.yaml"), ["id: helperkit", "name: 本机助手示例", "description: 声明一个本机的 ACP 后端（演示，命令不存在）。", "backends:", "  - { id: helper, name: 本机助手, command: demo-acp, args: [serve], install: 安装 demo-acp 命令行 }"].join("\n"));
@@ -1951,7 +1953,7 @@ const rewriteThread = await seedPairRewrite(app);
         i === 4 ? "written" : "pending", ago(i === 3 ? 0.1 : 5), ago(i === 3 ? 0.1 : 4), Number(i === 2), i === 4 ? ago(1) : null, i < 3 ? ago(0.5 - 0.05 * i) : null);
     }
   }
-  if (serveOnly || !only || only.includes("insights-table-names")) {
+  if (serveOnly || !only || only.includes("insights-table-names") || only.includes("wiki-directory")) {
     const terms = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "note:order-columns", title: "订单报表的日期",
       text: "按下单日取数看新增订单，用 created_at。\n按实际到账日对账，用 paid_at。" });
     for (const [title, name, alias] of [["订单", "sales.orders", "下单记录"], ["历史订单", "archive.orders", "下单记录"], ["退款明细", "", "退款流水"]]) {
@@ -3422,17 +3424,27 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1200);
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
-  { name: "wiki-merge-edits", path: "/wiki/shop/refund/confirmation", prepare: async p => {
-    await p.getByRole("button", { name: "编辑", exact: true }).first().click();
-    const input = p.locator(".body-input");
-    await input.fill("先验收部分发货的订单，周四之前补齐剩余场景。");
-    const current = await readPage(app, "shop", "refund/confirmation");
-    await writePage(app, current.spaceId, current.slug, {
-      meta: current.meta, body: "周三验收运费分摊。剩余场景周五前由小林确认。",
-    }, { base: current.revision, actor: "user" });
-    await p.getByRole("button", { name: "保存", exact: true }).click();
-    await p.getByRole("button", { name: "读入新版并保留草稿" }).click();
-    await p.locator("details.edit-conflict pre").waitFor();
+  { name: "wiki-outline", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
+    await p.getByLabel("让助理调整栏目").fill("保留退款规则，补一个问题排查栏目。写明怎么验证问题已修复，标出不再适用的旧做法。");
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-templates", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
+    await p.getByRole("button", { name: "从模板添加栏目" }).click();
+    await p.locator(".templates summary").filter({ hasText: "学习与笔记" }).click();
+    for (const name of ["系统实现", "数据分析", "值班问答", "报警排查"]) await p.getByRole("checkbox", { name }).click();
+    await p.locator(".templates .group").first().evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-filing", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
+    await p.getByText("检查旧页归属", { exact: true }).click();
+    await p.locator(".filing .record").first().waitFor();
+    await p.locator(".filing").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-directory", path: "/wiki/shop/refund/amount", prepare: async p => {
+    await p.getByRole("button", { name: /数据口径 · 画像/ }).click();
+    await p.locator(".directory article").first().waitFor();
+    await p.mouse.move(4, 4);
   } },
   { name: "wiki-section-fields", path: "/wiki/shop/refund/receipts?outline=1", space: "shop", prepare: async p => {
     await p.locator(".sec").filter({ hasText: "退款规则" }).getByRole("button", { name: "改", exact: true }).click();
@@ -3469,6 +3481,18 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     if (await p.locator(".drawer table tbody tr").count() !== 29) throw new Error("确认表没有完整渲染");
     await p.locator(".drawer table").evaluate((el) => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(400);
+  } },
+  { name: "wiki-merge-edits", path: "/wiki/shop/refund/confirmation", prepare: async p => {
+    await p.getByRole("button", { name: "编辑", exact: true }).first().click();
+    const input = p.locator(".body-input");
+    await input.fill("先验收部分发货的订单，周四之前补齐剩余场景。");
+    const current = await readPage(app, "shop", "refund/confirmation");
+    await writePage(app, current.spaceId, current.slug, {
+      meta: current.meta, body: "周三验收运费分摊。剩余场景周五前由小林确认。",
+    }, { base: current.revision, actor: "user" });
+    await p.getByRole("button", { name: "保存", exact: true }).click();
+    await p.getByRole("button", { name: "读入新版并保留草稿" }).click();
+    await p.locator("details.edit-conflict pre").waitFor();
   } },
   { name: "sources", path: `/sources/${prd}` },
   { name: "sources-split", path: "/sources", space: "refund", init: { "omem.sourceTree.refund": JSON.stringify(["wiki:kb_demo", "wn:wn_root", "wn:wn_refund"]) }, prepare: async p => {

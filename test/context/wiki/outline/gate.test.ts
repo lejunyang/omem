@@ -83,7 +83,7 @@ describe("新写的页先判该不该单独成页", () => {
   });
 
   it("不该有的不核对、不发布，理由进这批汇报；点“还是发布”后核对并发布", async () => {
-    await applyOutlineSet(app, "shop", "问题排查", "owner");
+    await applyOutlineSet(app, "shop", "团队项目", "owner");
     gate = tool => tool("submit_page_gate", { verdict: "drop", reason: "记的是一次沟通，栏目说明里写明不收", quote: "周三和仓库电话沟通了一次" });
     const { plan, write } = await planned(page("cases/call", "周三的沟通", { section: "cases", who: "值班的人" }));
     expect(roles()).toEqual(["wiki-planner", "wiki-writer", "wiki-gate"]);
@@ -231,7 +231,7 @@ describe("找出不必单独成页的已发布的页", () => {
   beforeEach(() => { batches.length = 0; gate = judge; });
 
   it("按栏目分批判，只出清单，页面不改", async () => {
-    await applyOutlineSet(app, "shop", "问题排查", "owner");
+    await applyOutlineSet(app, "shop", "团队项目", "owner");
     await add("cases/a", "退款重复", "cases"); await add("cases/b", "发票", "cases"); await add("rules/a", "几天内能退", "rules"); await add("notes/a", "漏判的一页");
     await add("index", "首页", undefined, "index"); await add("people/lin", "小林", undefined, "person");
     const server = await startServer(app, { port: 0, quiet: true });
@@ -240,9 +240,9 @@ describe("找出不必单独成页的已发布的页", () => {
       expect(started.statusCode).toBe(200);
       expect((await server.inject({ method: "POST", url: "/api/wiki/shop/gate" })).statusCode).toBe(409);
       const r = await work(started.json().id);
-      expect(batches).toEqual([["cases/a", "cases/b"], ["rules/a"], ["cases/old"], ["notes/a"]]);
+      expect(batches).toEqual([["rules/a"], ["cases/a", "cases/b"], ["cases/old"], ["notes/a"]]);
       expect(calls[0].task).toContain("都在栏目「");
-      expect(calls[0].task).toContain("## 栏目说明\n\n### cases「");
+      expect(calls[1].task).toContain("## 栏目说明\n\n### cases「");
       expect(calls[0]).toMatchObject({ role: "wiki-gate", profileId: "small" });
       expect(r.output).toMatchObject({ left: 0, items: [{ slug: "cases/a", title: "退款重复", verdict: "merge", page: "cases/old", reason: "和旧页讲的是同一件事" }] });
       expect(r.output.summary).toContain("看了 4 页，其中 1 页可以不单独成页");

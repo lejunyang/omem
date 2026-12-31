@@ -1,9 +1,9 @@
 /**
- * 空间的收录提纲（docs/v2/context/wiki-outline.md 第 1 节）：每个栏目一份文件，放在 library/<空间>/sections/，
+ * 空间的目录提纲（docs/v2/context/wiki-outline.md 第 1 节）：每个栏目一份文件，放在 library/<空间>/sections/，
  * 和 SPACE.md 并列，进 Git。文件说了算，数据库里不另存；人也可以直接改文件。
  */
 import { seqFlatMap } from "../../../core/seq.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
 import type { z } from "zod";
@@ -14,9 +14,10 @@ import { spaceDir } from "../../../core/spaces.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
+import { installPage, requireRevision, snapshot, type Snapshot } from "../pages/revision.ts";
 import { checkSlug, pageExists } from "../pages/storage.ts";
 import { fieldKinds } from "./field-list.ts";
-import { MAX_SECTIONS, sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
+import { sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
 
 const sectionsDir = (app: App, spaceId: string) => join(spaceDir(app, spaceId), "sections");
 
@@ -44,7 +45,7 @@ const byOrder = (a: Section, b: Section) => (a.order ?? 99) - (b.order ?? 99) ||
 export function readSectionFiles(files: { id: string; raw: string }[]): { sections: Section[]; problems: { id: string; message: string }[] } {
   const sections: Section[] = [], problems: { id: string; message: string }[] = [];
   for (const { id, raw } of files) {
-    try { sections.push(parseSection(id, raw)); }
+    try { sections.push(parseSection(sectionId(id), raw)); }
     catch (e) { problems.push({ id, message: (e as Error).message }); }
   }
   return { sections: sections.sort(byOrder), problems };
@@ -66,16 +67,41 @@ export function checkedSection(spaceId: string, s: Section): Section {
   return { ...s, folder: checkSlug(s.folder) };
 }
 
-/** 一次写几个栏目，只提交一次。 */
-export async function writeSections(app: App, spaceId: string, sections: Section[], userId: string, why: string) {
-  const dir = sectionsDir(app, spaceId), checked = sections.map(s => checkedSection(spaceId, s));
+/** 一次只改点名的栏目。先检查整批，文件写失败时恢复原文。 */
+export async function writeSections(app: App, spaceId: string, sections: Section[], userId: string, why: string, removed: string[] = []) {
+  const dir = sectionsDir(app, spaceId);
+  const writes = [
+    ...sections.map(s => ({ id: sectionId(s.id), raw: serializeSection(checkedSection(spaceId, s)) })),
+    ...removed.map(id => ({ id: sectionId(id), raw: null })),
+  ];
+  const ids = writes.map(s => s.id);
+  if (new Set(ids).size !== ids.length) throw new HttpError(400, "同一栏目不能改两次");
   mkdirSync(dir, { recursive: true });
-  for (const s of checked) writeFileSync(join(dir, `${s.id}.md`), serializeSection(s));
-  await settle(app, spaceId, userId, why, sections.map(s => s.id));
+  const files = writes.map(({ id, raw }) => {
+    const file = join(dir, `${id}.md`);
+    return { file, id, raw, before: snapshot(file, id) };
+  });
+  const put = (file: string, id: string, before: Snapshot | null, next: string | null) => {
+    if (next !== null) return installPage(file, id, before, next);
+    requireRevision(snapshot(file, id), before?.revision);
+    rmSync(file);
+    return null;
+  };
+  const saved: (Snapshot | null)[] = [];
+  try {
+    for (const { file, id, raw, before } of files) saved.push(put(file, id, before, raw));
+  } catch (e) {
+    for (const [i, after] of saved.entries()) {
+      const { file, id, before } = files[i];
+      if (snapshot(file, id)?.revision === after?.revision) put(file, id, after, before?.text ?? null);
+    }
+    throw e;
+  }
+  await settle(app, spaceId, userId, why, ids);
 }
 
 async function settle(app: App, spaceId: string, userId: string, why: string, ids: string[]) {
-  commitLibrary(app.libraryDir, `${userId}: ${spaceId} 的收录提纲：${why}`);
+  commitLibrary(app.libraryDir, `${userId}: ${spaceId} 的目录提纲：${why}`);
   await audit(app, userId, "wiki.outline", spaceId, { sections: ids, why });
   await app.emit({ type: "changed", entity: "space", id: spaceId });
 }
@@ -122,9 +148,17 @@ export async function sectionsToFollow(app: App, spaceId: string, moves: Moves, 
 /** 新增或改一个栏目：只改给了的字段。 */
 export const sectionBase = (s?: Section) => s ? sha256(JSON.stringify([s.id, serializeSection(s)])) : null;
 
-export function planSection(app: App, spaceId: string, id: string, patch: SectionPatch) {
-  const all = listSections(app, spaceId), before = all.find(s => s.id === id);
-  if (!before && all.length >= MAX_SECTIONS) throw new HttpError(409, `一份提纲最多 ${MAX_SECTIONS} 个栏目，先合并或删掉一个再加`);
+/** 起草和采纳之间任何栏目改变，都要重看。 */
+export function editableOutline(app: App, spaceId: string, expected?: string) {
+  const { sections, problems } = readOutline(app, spaceId);
+  if (problems.length) throw new HttpError(409, "先修好无法读取的栏目文件，再调整提纲");
+  const base = sha256(JSON.stringify(sections.map(sectionBase)));
+  if (expected !== undefined && expected !== base) throw new HttpError(409, "目录提纲已经变化，请重新查看后再起草");
+  return { sections, base };
+}
+
+export function planSection(app: App, spaceId: string, id: string, patch: SectionPatch, all = listSections(app, spaceId)) {
+  const before = all.find(s => s.id === id);
   const merged = { order: Math.max(0, ...all.map(s => s.order ?? 0)) + 1, ...before, ...patch };
   const parsed = sectionSchema.safeParse(Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== null)));
   if (!parsed.success) throw new HttpError(400, `栏目没有保存：${issuesText(parsed.error)}`);

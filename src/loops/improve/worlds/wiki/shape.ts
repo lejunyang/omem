@@ -1,4 +1,3 @@
-import { MAX_SECTIONS, MIN_SECTIONS } from "../../../../context/wiki/outline/schema.ts";
 import { isIndex } from "../../../../context/wiki/pages/kind.ts";
 import { aliasesOf } from "../../../../context/wiki/pages/storage.ts";
 import { CROWDED_PAGES, extractLinks, folderOf, organizeNeeds } from "../../../../context/wiki/store.ts";
@@ -9,7 +8,7 @@ const MAX_DEPTH = 3, MIN_PAGES = 3;
 
 /**
  * The hard rules of a Wiki's directory, those a program can decide:
- * `sections` three to six of them; `depth` folders at most three deep; `small` a folder has three pages or more, those
+ * `sections` at least one; `depth` folders at most three deep; `small` a folder has three pages or more, those
  * below it included; `crowded` not more pages directly in one folder than the organizer lets be; `names` no two pages
  * and no two sections called the same; `unreachable` a page in no section that nothing in the directory leads to;
  * `links` a link to a page of this space that is not there.
@@ -43,7 +42,7 @@ export function checkShape({ spaceId, sections, pages }: WikiCopy): Fault[] {
   for (const p of reached) for (const to of links(p)) if (known.has(to)) reached.add(known.get(to)!);
 
   return [
-    ...(sections.length < MIN_SECTIONS || sections.length > MAX_SECTIONS ? [{ rule: "sections" as const, at: "", why: `有 ${sections.length} 个栏目，应当是 ${MIN_SECTIONS} 到 ${MAX_SECTIONS} 个` }] : []),
+    ...(!sections.length ? [{ rule: "sections" as const, at: "", why: "还没有目录提纲" }] : []),
     ...folders.filter(([f]) => f.split("/").length > MAX_DEPTH).map(([f]) => ({ rule: "depth" as const, at: f, why: `${f.split("/").length} 层，最多 ${MAX_DEPTH} 层` })),
     ...folders.filter(([, n]) => n < MIN_PAGES).map(([f, n]) => ({ rule: "small" as const, at: f, why: `只有 ${n} 页，至少 ${MIN_PAGES} 页` })),
     ...organizeNeeds(pages).crowded.map(c => ({ rule: "crowded" as const, at: c.folder, why: `直接放了 ${c.count} 页，最多 ${CROWDED_PAGES} 页` })),

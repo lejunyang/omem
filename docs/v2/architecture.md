@@ -266,7 +266,7 @@ ACP 优先从会话的 config options 读取模型和思考强度，旧接口用
 5. `wiki-checker`：写作运行里的页面发布前逐条核对（论断与引用、流程与代码、否定说法、相关空间的重复与冲突、写法和篇幅），结论交回写作者，最多 3 轮；写入时的确定性检查由宿主做（docs/v2/context/wiki-verify.md）。
 6. `wiki-gate`：新写的页在核对之前判一次该不该单独成页，也用来找已发布的页里不必单独成页的（docs/v2/context/wiki-outline.md）。
 
-**目录**：页面的路径就是目录，没有单独的目录表。网页的目录树由 `buildNav`（`wiki/store.ts`）从路径生成，目录名取自它自己的 `index` 页标题（点目录名打开这页），没有就用路径最后一段；空间的 `index` 是首页，不进树。`move_page`（`movePages`）移动页面或整个目录：内容和“引用的材料在写作时是什么状态”不变，旧路径写进页面的 `aliases` 并进 `page_aliases` 表（可从文件重建），其他页面里的 `[[链接]]` 和 `](wiki:…)` 改成新路径，`readPage` / `pageContext` 对旧路径也能打开。收录提纲里栏目的目录整个搬走时，栏目跟着改（docs/v2/context/wiki-outline.md“目录改名”）。全部改动一起成或者都不变，一次一个提交。重写页面（`writePage`）保留文件里已有的 `aliases`，写作者只给标题、摘要和类型时旧路径也不会丢；之前因重写丢掉的旧路径用 `restoreAliases` 从知识库的 Git 历史补回（远程 `wiki-restore-aliases`，默认只列出）。规划和写作角色按“页面按用户问题分目录、顶层只放总览入门”写 slug。
+**目录**：页面的路径就是目录，没有单独的目录表。网页的目录树由 `buildNav`（`wiki/store.ts`）从路径生成，目录名取自它自己的 `index` 页标题（点目录名打开这页），没有就用路径最后一段；空间的 `index` 是首页，不进树。`move_page`（`movePages`）移动页面或整个目录：内容和“引用的材料在写作时是什么状态”不变，旧路径写进页面的 `aliases` 并进 `page_aliases` 表（可从文件重建），其他页面里的 `[[链接]]` 和 `](wiki:…)` 改成新路径，`readPage` / `pageContext` 对旧路径也能打开。目录提纲里栏目的目录整个搬走时，栏目跟着改（docs/v2/context/wiki-outline.md“目录改名”）。全部改动一起成或者都不变，一次一个提交。重写页面（`writePage`）保留文件里已有的 `aliases`，写作者只给标题、摘要和类型时旧路径也不会丢；之前因重写丢掉的旧路径用 `restoreAliases` 从知识库的 Git 历史补回（远程 `wiki-restore-aliases`，默认只列出）。规划和写作角色按“页面按用户问题分目录、顶层只放总览入门”写 slug。
 
 **收起和恢复**（`wiki/pages/shelved.ts`）。收起时把知识页从 `wiki/` 移到同一空间的 `shelved/`，在文件头写入 `shelved`（时间）、`shelvedBy`（用户 ID）和 `shelvedWhy`（原因）。`removeIndex` 清掉页面、全文索引、向量、别名和引用，别的页指向它的链接保留。按路径打开时从文件读取正文和可见范围。
 

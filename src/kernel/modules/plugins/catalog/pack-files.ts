@@ -1,4 +1,4 @@
-// 场景包里不进清单、按目录认的两样：answers/<种类>/<id>.md（回答方式）和 outlines/<套>/<栏目>.md（收录提纲模板）。
+// 场景包里不进清单、按目录认的两样：answers/<种类>/<id>.md（回答方式）和 outlines/<套>/<栏目>.md（目录提纲模板）。
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../../core/app.ts";

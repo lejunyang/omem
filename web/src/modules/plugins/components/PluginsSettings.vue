@@ -302,7 +302,7 @@ onMounted(() => void load().then(locate).catch((e) => toast((e as Error).message
             </dd>
           </template>
           <template v-if="p.outlines.length">
-            <dt>收录提纲</dt>
+            <dt>目录提纲</dt>
             <dd class="lines">
               <span v-for="o in p.outlines" :key="o.name">
                 {{ o.name }}

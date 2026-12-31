@@ -27,7 +27,7 @@ export type PageMeta = {
   /** guide | concept | howto | reference | topic | person | project | index */
   kind?: string;
   order?: number;
-  /** 收录提纲里的栏目 id（wiki/outline/）。 */
+  /** 目录提纲里的栏目 id（wiki/outline/）。 */
   section?: string;
   /** 所用栏目模板与小节映射的修订。确认事实另看独立核查。 */
   mappingRevision?: string;

@@ -228,7 +228,7 @@ export function registerPageWriteTools() {
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
       base: z.string().min(1).max(100).optional().describe("读到的页面修订。新建不传。"),
       title: z.string().optional().describe("写整页必填；用 edits 时不改就不填"),
-      section: z.string().optional().describe("归哪个栏目（栏目 id）；空间有收录提纲时新页必填，改已有的页不填就保持原来的"),
+      section: z.string().optional().describe("归哪个栏目（栏目 id）；空间有目录提纲时新页必填，改已有的页不填就保持原来的"),
       asks: z.array(z.string()).optional().describe("用户会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
       replace_asks: z.boolean().optional().describe("true 替换已有问法（asks=[] 清空）；默认合并保留"),
       summary: z.string().optional().describe("一两句话：用户读完能得到什么；写整页必填，用 edits 时不改就不填"),
@@ -485,8 +485,8 @@ export function registerGenerateWikiTool() {
       });
       const writes = (r as { writeRuns?: string[] }).writeRuns;
       if (writes) return `已安排修改 ${writes.length} 页，写作运行 ${writes.join("、")}，写入空间 ${r.spaceId}。用 read_run 查看；目前尚未完成。`;
-      if (isNew) return `空间 ${r.spaceId} 还没有页面，也没有收录提纲：已安排先起草一份提纲提议，运行 ${r.id}，状态 ${r.status}。有权管理这个空间的人采纳后，每个栏目先写一页样张；看过样张再写其余的页。`;
-      if (sampling) return `空间 ${r.spaceId} 有收录提纲、还没有页面：已安排规划，运行 ${r.id}，状态 ${r.status}，这次每个栏目只先写一页样张。样张写好后会问要不要照这样继续，选了继续再写其余的页。`;
+      if (isNew) return `空间 ${r.spaceId} 还没有页面，也没有目录提纲：已安排先起草一份提纲提议，运行 ${r.id}，状态 ${r.status}。有权管理这个空间的人采纳后，每个栏目先写一页样张；看过样张再写其余的页。`;
+      if (sampling) return `空间 ${r.spaceId} 有目录提纲、还没有页面：已安排规划，运行 ${r.id}，状态 ${r.status}，这次每个栏目只先写一页样张。样张写好后会问要不要照这样继续，选了继续再写其余的页。`;
       return `已安排 Wiki ${a.auto_write === false ? "目录规划" : "规划与逐页写作"}，运行 ${r.id}，状态 ${r.status}，写入空间 ${r.spaceId}。用 read_run 查看计划和写作子运行；目前尚未生成完成。`;
     },
   });

@@ -6,7 +6,8 @@ import { canWrite, findUser, normalEmail, OWNER } from "../../core/users.ts";
 import { openIdsOf } from "../../kernel/identity/chat-readers.ts";
 import { storedChannelSemantics } from "../../kernel/channels/stored-semantics.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
-import { classify } from "../../kernel/modules/context-classes.ts";
+import { classify, closedClassOf } from "../../kernel/modules/context-classes.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../work/work-state.ts";
@@ -436,6 +437,39 @@ export async function profileFacts(app: App, readers: SourceReaders, subject: st
   const visible = await seqFilter(rows, r => refsVisible(app, readers, json<string[]>(r.refs, []), opts.scope ?? null, cache));
   return (await seqMap(visible, r => toFact(app, r, readers, opts.scope)))
     .filter((f) => opts.includeStale || !f.stale);
+}
+
+/** 空间里的协作画像。只留全部依据都在本空间、对当前读者可见的现行事实。 */
+export async function spaceProfiles(app: App, user: string, space: string) {
+  const sources = new Map((await all<{ id: string; kind: string; uri: string; title: string }>(app.db,
+    "select id, kind, uri, title from sources where space_id=? and deleted_at is null and visibility='space'", space))
+    .filter(r => !closedClassOf("sources", r)).map(r => [r.id, r]));
+  if (!sources.size) return [];
+  const cache = new Map<string, boolean>();
+  const profiles = new Map<string, { id: string; type: "chat" | "person"; title: string; facts: Omit<ProfileFact, "by" | "itemId">[] }>();
+  const rows = await all<Row>(app.db, "select * from profile_facts where superseded_at is null and retracted=0 and stale_at is null order by updated_at desc, id");
+  for (const row of rows) {
+    if (row.subject.startsWith("chat:") && !contextActive("chats")) continue;
+    if (row.item_id && !contextActive("items")) continue;
+    const refs = json<string[]>(row.refs, []);
+    const evidence = refs.map(ref => sources.get(/^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? ""));
+    if (!evidence.every(r => !!r)) continue;
+    if (!await refsVisible(app, user, refs, [space], cache) || await isStale(app, row)) continue;
+    if (row.item_id && !await visibleFindingItem(app, row.item_id, user, [space])) continue;
+    let profile = profiles.get(row.subject);
+    if (!profile) {
+      const type = row.subject.startsWith("chat:") ? "chat" : "person";
+      // 群名只取自这条事实已核实的本空间原件，不能用同群在其他空间的备注。
+      const chat = row.subject.slice(5);
+      const title = type === "chat"
+        ? evidence.find(r => r?.kind === "chat" && r.title && r.title !== chat && (r.uri === `lark:${chat}` || r.uri.startsWith(`lark:${chat}@`)))?.title
+        : await subjectName(app, row.subject, user, [space]);
+      profile = { id: row.id, type, title: title || (type === "chat" ? "未命名群聊" : "未命名成员"), facts: [] };
+      profiles.set(row.subject, profile);
+    }
+    profile.facts.push({ id: row.id, aspect: row.aspect as ProfileAspect, topic: row.topic, text: row.text, refs, updatedAt: row.updated_at, stale: false });
+  }
+  return [...profiles.values()];
 }
 
 export type ProfileMistake = { subject: string; aspect: string; topic: string | null; was: string; now: string | null; reason: string; by: string; at: string };

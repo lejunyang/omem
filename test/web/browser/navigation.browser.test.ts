@@ -36,6 +36,67 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.getByText("项目 A", { exact: true }).waitFor();
   }
 
+  it("Wiki 保留整组问题计数，已有提纲可混选模板和当场核对助手的删除提议", async () => {
+    const section = (id: string, name: string) => ({ id, name, folder: id, answers: "怎么查", collect: "", skip: "", when: "查流程", readers: [], body: "## 示例", kind: "guide", base: id, pages: 0 });
+    const sections = [section("old", "临时入口")];
+    const product = section("product", "产品手册"), extra = section("extra", "客服排查");
+    const space = { level: "space", spaceId: "shop" };
+    let picks: unknown, request: unknown;
+    await page.addInitScript(() => localStorage.setItem("omem-space", "shop"));
+    await page.route(origin + "/api/**", route => {
+      const path = new URL(route.request().url()).pathname;
+      const reply = (json: unknown) => route.fulfill({ json });
+      if (path === "/api/me") return reply({ id: "demo", role: "owner", perms: [], spaces: null, wiki: null, manages: null });
+      if (path === "/api/modules") return reply([{ id: "wiki" }, { id: "metrics" }]);
+      if (path === "/api/modules/context") return reply({ activeContextIds: ["pages", "sources", "definitions"] });
+      if (path === "/api/spaces") return reply([{ id: "shop", name: "示例商城", kind: "project" }]);
+      if (path === "/api/plugins" || path === "/api/wiki/kinds" || path === "/api/wiki/shop/shelved") return reply([]);
+      if (path === "/api/events") return route.fulfill({ status: 204 });
+      if (path === "/api/runs") return reply({ runs: [] });
+      if (path === "/api/wiki/shop") return reply({ pages: [], nav: [], stalePages: [], aliases: [] });
+      if (path === "/api/wiki/shop/questions") return reply({ counts: { open: 2345 }, lapsed: 12345, questions: [] });
+      if (path === "/api/wiki/shop/sections") return reply({ sections, problems: [], ...(request ? { progress: { step: "proposed", proposalId: "draft" } } : {}) });
+      if (path === "/api/wiki/outlines") return reply([{ key: "/团队", name: "团队", sections: [product] }, { key: "demo/服务", name: "服务", plugin: "示例插件", sections: [extra] }]);
+      if (path === "/api/wiki/shop/sections/template") {
+        picks = route.request().postDataJSON();
+        sections.push(product, extra);
+        return reply(sections);
+      }
+      if (path === "/api/wiki/shop/sections/derive") {
+        request = route.request().postDataJSON();
+        return reply({ id: "run" });
+      }
+      if (path === "/api/proposals/wiki-outline/draft") return reply({
+        proposal: { ref: { kind: "wiki-outline", id: "draft" }, title: "删除临时入口", from: space, to: space, state: "pending", version: "one", change: { spaceId: "shop", revision: { base: "old" } },
+          createdAt: new Date().toISOString(), evidence: { refs: [] }, origin: { type: "agent", userId: "demo" }, resultRefs: [] },
+        diff: [{ label: "删除栏目「临时入口」", before: "临时入口", after: null }], actions: ["adopt", "reject"], originView: {},
+      });
+      return route.fallback();
+    });
+    await page.goto(origin + "/#/wiki/shop");
+    await page.getByRole("button", { name: "目录", exact: true }).click();
+    const label = page.locator(".question-label");
+    await label.getByText("已过期 12345").waitFor();
+    expect(await label.evaluate(el => Array.from(el.children).every(row => row.getBoundingClientRect().height <= 22 && row.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1))).toBe(true);
+    await page.getByRole("button", { name: /目录提纲.*1 个栏目/ }).click();
+    await page.getByRole("button", { name: "从模板添加栏目" }).click();
+    for (const name of ["产品手册", "客服排查"]) await page.getByRole("checkbox", { name }).click();
+    await page.getByRole("button", { name: "添加所选栏目" }).click();
+    await page.getByText("共 3 个栏目", { exact: true }).waitFor();
+    expect(picks).toEqual({ picks: [{ key: "/团队", id: "product", base: "product" }, { key: "demo/服务", id: "extra", base: "extra" }] });
+    await page.getByLabel("让助理调整栏目").fill("删除临时入口");
+    await page.getByRole("button", { name: "起草改动" }).click();
+    const drawer = page.getByRole("dialog", { name: "目录提纲" });
+    expect(await page.locator(".wiki").evaluate(el => (el as HTMLElement).inert)).toBe(true);
+    await drawer.getByRole("button", { name: "核对提议" }).click();
+    await page.getByText("删除栏目「临时入口」", { exact: true }).waitFor();
+    expect(request).toEqual({ focus: "删除临时入口" });
+    expect(page.url()).toContain("/#/wiki/shop?outline=1");
+    await page.keyboard.press("Escape");
+    await drawer.getByRole("button", { name: "核对提议" }).waitFor();
+    expect(sections[0].id).toBe("old");
+  });
+
   it("空间选择逐级缩进，记住的空间被隐藏时切回自己的个人空间", async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const spaces = [
