@@ -2,13 +2,13 @@ import type { App } from "../../../core/app.ts";
 import { one, withinTx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
-import { HttpError, json, sameJson, webLink } from "../../../core/util.ts";
+import { HttpError, sameJson, webLink } from "../../../core/util.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { addItemEvent, getItem, type Item } from "../../../context/items/store.ts";
 import { createAsk, registerAskHandler, setAskResult } from "../../../kernel/asks/asks.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import type { ChatAddress } from "../../../kernel/channels/contract.ts";
-import { sendTo } from "../../../kernel/channels/registry.ts";
+import { acceptanceText, dispatchReceipt, groupPlace, noteDelivery, reserveReceipt, sendResult, type Outcome } from "./receipts.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { pluginObjectKind } from "../../../kernel/modules/plugins/catalog/objects.ts";
@@ -24,16 +24,6 @@ import { ticketRows } from "./tickets.ts";
  * 把需求单推到完成。上线、发布、合并都是人自己做的，这里只看结果。
  */
 const TELL_ASK = "request-tell", FINISH_ASK = "request-finish", TOLD = "request-told";
-
-/** 他当初在群里说的那句话：机器人回到它下面。私聊、网页上说的没有。 */
-async function groupPlace(app: App, item: Item, conversationId?: string): Promise<ChatAddress | null> {
-  const id = item.sourceRefs.find((r) => r.startsWith("msg:"))?.slice(4);
-  const m = id ? await one<{ meta: string; channel: string; external_id: string | null; settings: string }>(app.db, "select m.meta,c.channel,c.external_id,c.settings from messages m join conversations c on c.id=m.conversation_id where m.id=? and c.id=?", id, conversationId ?? "") : undefined;
-  const messageId = json<{ externalId?: string }>(m?.meta, {}).externalId;
-  if (!m?.external_id || !messageId || !json<{ group?: boolean }>(m.settings, {}).group) return null;
-  const [chatId, topicId] = m.external_id.split("#");
-  return { channel: m.channel, chatId, kind: "group", ...(topicId ? { topicId } : {}), replyTo: messageId, underMessage: {} };
-}
 
 /**
  * 一个对象到了终态：它是发布单这类（插件写了 `shipped`）、又挂在受理来的事项上，就收尾。自动跟上来好几张的，等全部走完；另有人挂了
@@ -57,7 +47,7 @@ export async function noteShipped(app: App, objectId: string, status: string) {
   }
 }
 
-type Reviewed = { stageId: string; decision: string };
+type Reviewed = { stageId: string; decision: string; outcome?: Outcome };
 /** This result only speaks for the version the reviewer saw. A later release is a separate fact. */
 export async function noteAcceptance(app: App, item: Item, stageId: string, review: Acceptance) {
   const { decision, status } = review;
@@ -71,12 +61,28 @@ export async function noteAcceptance(app: App, item: Item, stageId: string, revi
     const refs = ["ask:" + decision];
     if (await one(app.db, "select 1 from item_events where item_id=? and kind=? and source_refs=?", item.id, TOLD, JSON.stringify(refs))) return;
     const result = status === "passed" ? "已通过业务验收，上线情况另行确认" : "本次业务验收未通过，等待处理";
-    await tellRequester(app, item, requester, `你提的「${item.title}」${result}。`, { stageId, decision });
+    if (!await reserveReceipt(app, { item: item.id, stage: stageId, decision, outcome: status }))
+      await tellRequester(app, item, requester, acceptanceText(item, status), { stageId, decision, outcome: status });
     await addItemEvent(app, item.id, TOLD, `第 ${current.round} 轮${result}，已准备回执`, "host", refs);
   });
 }
 
-/** 群里的话先给实例主人看过再发；他是私聊或在网页上说的，就直接通知他本人。 */
+/** Only the exact pending version can use its one-time choice. A missing bot falls back to the usual question. */
+export async function finishReceipt(app: App, itemId: string, stageId: string, decision: string, outcome: Outcome) {
+  await dispatchReceipt(app, { item: itemId, stage: stageId, decision, outcome },
+    () => manualReceipt(app, itemId, stageId, decision, outcome));
+}
+
+export async function manualReceipt(app: App, itemId: string, stageId: string, decision: string, outcome: Outcome) {
+  const item = await getItem(app, itemId), requester = await requesterOf(app, itemId);
+  const permit = await itemActionAllowed(app, item) && await requireItemAction(app, item);
+  if (!requester || !permit || item.visibility || !await can(app, requester, "space.read", item.spaceId) ||
+      !await groupPlace(app, item, permit.conversationId) ||
+      !await (await import("../engine/acceptance-check.ts")).currentDecision(app, item, stageId, decision)) return;
+  await tellRequester(app, item, requester, acceptanceText(item, outcome), { stageId, decision, outcome });
+}
+
+/** 群回执默认由实例主人逐条确认。私聊和网页只通知本人。 */
 async function tellRequester(app: App, item: Item, requester: string, text: string, review?: Reviewed) {
   const pmo = await requireItemAction(app, item);
   const to = await groupPlace(app, item, pmo?.conversationId);
@@ -99,12 +105,14 @@ async function checkReply(app: App, ctx: Record<string, unknown>) {
   const requester = await requesterOf(app, item.id);
   if (!requester || !await can(app, requester, "space.read", item.spaceId))
     throw new HttpError(403, "提出人已无权查看这件需求，不能发送原回执");
+  return { pmo, to: ctx.to as ChatAddress, item, review };
 }
 registerAskHandler(TELL_ASK, async (app, ask, ctx) => {
-  if (ask.choice !== 0) return;
-  await checkReply(app, ctx);
-  const sent = await sendTo(app, ctx.to as ChatAddress, String(ctx.text), { plain: true, dedupeKey: ask.id }).catch((e: Error) => e);
-  await setAskResult(app, ask.id, sent instanceof Error ? `没发出去：${sent.message}` : sent ? "告诉他了" : "没发出去：渠道没有连上");
+  const ref = await checkReply(app, ctx);
+  const result = ask.choice !== 0 ? "declined" : await sendResult(app, ref.to, String(ctx.text), ask.id);
+  if (ref.review?.outcome) await noteDelivery(app, ask.userId, { item: ref.item.id, stage: ref.review.stageId,
+    outcome: ref.review.outcome, decision: ref.review.decision }, ref, "manual", result);
+  if (result !== "declined") await setAskResult(app, ask.id, result === "sent" ? "告诉他了" : "发送结果待核实，不自动重发");
 }, async (app, ask, ctx, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有被问的人能回答");
   await checkReply(app, ctx);

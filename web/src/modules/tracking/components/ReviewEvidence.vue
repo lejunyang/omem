@@ -4,6 +4,7 @@ import { get } from "../../../api";
 import { state } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
+import ReviewReceipts from "./ReviewReceipts.vue";
 import { approvalStates } from "../lib/overview";
 
 const props = defineProps<{ item: string; stage: string }>();
@@ -51,7 +52,7 @@ watch(() => [props.item, props.stage], () => load(), { immediate: true });
         </div>
         <section>
           <h3>本轮指派</h3>
-          <div class="reviewer">{{ report.current.person?.name ?? "未确认" }} · {{ approvalStates[report.current.status] }}</div>
+          <div class="reviewer"><template v-if="report.current.person">{{ report.current.person.name }} · </template>{{ approvalStates[report.current.status] }}</div>
           <div v-if="report.current.assignedByName">由{{ report.current.assignedByName }}指定</div>
           <div v-if="report.current.version">{{ report.current.version }}</div>
           <div v-if="report.current.asOf" class="muted small">决定于 {{ date(report.current.asOf) }}</div>
@@ -72,6 +73,8 @@ watch(() => [props.item, props.stage], () => load(), { immediate: true });
           </div>
         </section>
         <div class="next">{{ report.next }}</div>
+        <ReviewReceipts v-if="state.me?.role === 'owner' && report.current.version && report.current.person"
+          :key="report.at" :item="report.item" :stage="stage" :reviewer="report.current.person.id" :version="report.current.version" />
         <div class="muted small">在 {{ date(report.at) }} 核实。查看不会发卡或更改指派。</div>
       </template>
     </section>

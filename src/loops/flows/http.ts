@@ -171,6 +171,14 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
   server.get("/api/flows/:id/times", async (req) => stageTimes(app, await readFlow(app, (req.params as { id: string }).id, await visibleTo(who(req)))));
   server.get("/api/flows/agreed", async (req) => agreements(app, who(req)));
   server.delete("/api/flows/agreed/:flow", async (req) => { await takeBack(app, who(req), (req.params as { flow: string }).flow); return agreements(app, who(req)); });
+  server.get("/api/items/:id/flow/receipt", async req => {
+    const { receiptPlan, receiptQuery } = await import("./requests/receipts.ts");
+    return receiptPlan(app, who(req), await itemId(req, false), body(receiptQuery, req.query).stage);
+  });
+  server.put("/api/items/:id/flow/receipt", async req => {
+    const { chooseReceipt, receiptChoice } = await import("./requests/receipts.ts");
+    return chooseReceipt(app, who(req), await itemId(req, false), body(receiptChoice, req.body));
+  });
   server.get("/api/items/:id/flow/reviewers", async req => {
     const { reviewers, reviewerQuery } = await import("./requests/reviewers.ts");
     const q = body(reviewerQuery.pick({ stage: true }).extend({ history: z.literal("1").optional() }), req.query);

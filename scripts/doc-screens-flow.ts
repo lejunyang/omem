@@ -1,7 +1,8 @@
 import type { App } from "../src/core/app.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { saveRole } from "../src/kernel/identity/permissions.ts";
-import { createThread } from "../src/kernel/agent/session/threads.ts";
+import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
+import { registerChannel } from "../src/kernel/channels/registry.ts";
 import { saveTracking } from "../src/context/items/tracking/settings.ts";
 import { bindRequest } from "../src/loops/flows/requests/policy.ts";
 import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
@@ -64,4 +65,28 @@ export async function seedAcceptance(app: App, spaceId: string, thread?: string)
   const item = await upsertItem(app, undefined, { spaceId, title: "按商品行核对退款金额", detail: "拆成多行时总金额不变，尾差归最后一行。", kind: "todo" }, "user");
   const ask = await begin(item);
   return { item, ask, reviewer };
+}
+
+/** A local-only channel for the approval screen. Never connects to anyone. */
+export async function seedReceipt(app: App, spaceId: string) {
+  const reviewer = "demo-accounting", channel = "sample", chatId = "room", topicId = "may";
+  await createUser(app, { id: reviewer, name: "小陶" });
+  await saveRole(app, { id: "demo-bill-reviewer", name: "对账验收", scope: "space", permissions: ["space.read", "items.view", "work.view"] });
+  await addMember(app, spaceId, reviewer, "demo-bill-reviewer");
+  registerChannel(app, {
+    id: channel, provider: channel, label: "演示", caps: { topics: true }, maxLength: 4000,
+    direct: () => null, inChat: async id => id === chatId, send: async () => ({ channel, chatId, topicId, messageId: "received" }),
+  });
+  const thread = await createThread(app, { channel, key: chatId + "#" + topicId, spaceId, title: "对账小组 · 月末结算", userId: "owner", settings: { group: true } });
+  const { pmo } = await saveTracking(app, spaceId, "owner", { pmo: { mode: "assist", tickets: false, conversations: [thread.id] } });
+  const ref = await addMessage(app, thread.id, "user", "安排按渠道核对入账金额", null, { externalId: "order-one" });
+  const item = await upsertItem(app, undefined, { spaceId, title: "按渠道核对入账金额", kind: "todo", sourceRefs: ["msg:" + ref] }, "user");
+  await addItemEvent(app, item.id, "request", "已确认本次交付范围", "owner");
+  await bindRequest(app, item.id, { spaceId, conversationId: thread.id, revision: pmo!.revision! });
+  await startFlow(app, item.id, { name: "交付跟踪", stages: [
+    { id: "accept", name: "业务验收", by: "wait", acceptance: { independent: true }, fixed: true },
+  ] }, { actor: "owner", userId: item.userId });
+  await answerAsk(app, (await getStage(app, item.id, "accept")).askId!, {
+    value: { reviewer, version: "第 2 版，对照三份渠道账单核实日期和金额。" }, by: item.userId,
+  });
 }

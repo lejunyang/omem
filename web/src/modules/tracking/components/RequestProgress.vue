@@ -5,7 +5,7 @@ import { approvalStates, type RequestSummary } from "../lib/overview";
 
 const props = defineProps<{ item: string; request: RequestSummary; status: string | null }>();
 const examining = ref("");
-watch(() => [props.item, props.request], () => { examining.value = ""; });
+watch([() => props.item, () => props.request.inspectionVersion], () => { examining.value = ""; });
 const reviewing = (id: string) => props.request.reviews?.some(r => r.id === id);
 const states: Record<string, string> = { doing: "进行中", gated: "等确认", blocked: "受阻", stale: "待复核" };
 </script>
@@ -18,13 +18,14 @@ const states: Record<string, string> = { doing: "进行中", gated: "等确认",
     </div>
     <div v-for="r in request.reviews" :key="r.id" class="approval">
       <strong>{{ r.stage }}</strong> · {{ approvalStates[r.status] ?? r.status }}<template v-if="r.reviewer"> · {{ r.reviewer.name }}</template>
-      <button v-if="request.canInspect" type="button" class="btn link sm" @click="examining = r.id">核对人选</button>
-      <ReviewEvidence v-if="request.canInspect && examining === r.id" :item="item" :stage="r.id" @close="examining = ''" />
+      <button v-if="request.inspectionVersion" type="button" class="btn ghost sm" @click="examining = r.id">核对人选</button>
+      <ReviewEvidence v-if="request.inspectionVersion && examining === r.id" :item="item" :stage="r.id" @close="examining = ''" />
     </div>
   </div>
 </template>
 
 <style scoped>
 .request { display: grid; gap: 3px; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; color: var(--ink-2); }
+.approval .btn { margin-inline-start: 5px; }
 .request strong { font-weight: 550; color: var(--ink); }
 </style>

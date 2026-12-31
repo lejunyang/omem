@@ -49,7 +49,8 @@ export async function teardown(app: App) {
 let seq = 0;
 /** `user` 在需求群里 @ 机器人说了一句，助手这一轮用 propose_request。`meta` 改写消息的来历（例如没 @ 的旁听）。 */
 export async function requestTurn(app: App, user: string, meta: Record<string, unknown> = {}, chat = "oc_req") {
-  const { thread } = await resolveThread(app, { channel: "lark", chatId: chat, isGroup: true, title: "需求群", spaceId: "team", userId: user });
+  const [chatId, topicId] = chat.split("#");
+  const { thread } = await resolveThread(app, { channel: "lark", chatId, topicId, isGroup: true, title: "需求群", spaceId: "team", userId: user });
   await updateThread(app, thread.id, { settings: { ...thread.settings, group: true } });
   const id = await addMessage(app, thread.id, "user", "列表页加个导出按钮，下周三前要", null, { externalId: `om_${++seq}`, ...(thread.userId !== user && { userId: user }), ...meta });
   const r = await createRun(app, { kind: "ask", spaceId: "team", title: "一轮", userId: user, input: { conversationId: thread.id, messageIds: [id], userId: user } });

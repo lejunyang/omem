@@ -21,7 +21,7 @@ export const approvalStates: Record<string, string> = {
   pending: "未到验收", stale: "验收待复核", stopped: "已停止", assign: "待指派", review: "待验收", passed: "验收通过", failed: "验收未通过",
 };
 export type RequestSummary = {
-  canInspect?: boolean;
+  inspectionVersion?: string;
   reviews?: { id: string; stage: string; status: string; reviewer: { id: string; name: string } | null }[];
   acceptedAt: string;
   current: { id: string; name: string; state: string; assignee: { id: string; name: string } | null }[];

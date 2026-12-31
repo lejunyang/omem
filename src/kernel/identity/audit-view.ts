@@ -126,6 +126,7 @@ const LABELS: Record<string, string> = {
   "rule.own.create": "给自己建了一条规则", "rule.own.update": "改了自己的规则", "rule.own.delete": "删了自己的规则",
   "rule.guest": "规则交给访客档案回答", "rule.handover": "访客问答交接给助手", "rule.run-as.command": "规则以成员的身份跑命令", "rule.run-as.grant": "同意规则用自己的身份", "rule.run-as.decline": "不同意规则用自己的身份", "rule.run-as.revoke": "收回规则用自己身份的授权",
   "situation.invite": "把人拉进跟进的群", "source.delete": "删除材料", "source.team_file": "把材料归到团队空间", "source.team_return": "把材料从团队空间收回",
+  "tracking.receipt": "核对业务验收回执", "tracking.receipt.choice": "设置本轮验收回执的发送方式",
   "tracking.direct": "团队跟踪的通知要不要先确认", "tracking.post": "团队跟踪在群里发了通知", "tracking.push-here": "团队跟踪改由这台设备发", "tracking.settings": "团队跟踪设置", "tracking.source": "团队跟踪的来源",
   "mentions.self": "改自己的“有人找你”设置", "decision-thresholds.self": "改自己的判断门槛",
   "wiki.source.tighten": "收紧了一类来源的新页面名额", "wiki.source.loosen": "放开了一类来源的新页面名额",

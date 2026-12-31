@@ -86,7 +86,7 @@ import { seedMaterial } from "./doc-screens-material.ts";
 import { seedOwnRules } from "./doc-screens-own-rules.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
-import { seedAcceptance, seedFlowDecision } from "./doc-screens-flow.ts";
+import { seedAcceptance, seedFlowDecision, seedReceipt } from "./doc-screens-flow.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
 import { seedWorldResults } from "./doc-screens-worlds.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
@@ -2953,6 +2953,10 @@ async function seedScenarioB() {
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
+if (!scenarioB && (serveOnly || !only || only.includes("team-tracking-receipt"))) {
+  await createSpace(app, { id: "receipt-team", name: "对账小组", kind: "project" });
+  await seedReceipt(app, "receipt-team");
+}
 let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
 if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-review", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview", "topic-watch"].includes(s))) {
   const spaceId = "shipping";
@@ -4133,6 +4137,15 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await sheet.getByText("发货提醒现在到哪一步了？").waitFor();
     await sheet.getByRole("button", { name: "复核", exact: true }).first().click();
     await p.mouse.move(4, 4);
+  } },
+  { name: "team-tracking-receipt", path: "/tracking/receipt-team", space: "receipt-team", prepare: async p => {
+    await p.locator(".tk").filter({ hasText: "按渠道核对入账金额" }).getByRole("button", { name: "核对人选" }).click();
+    await p.getByRole("button", { name: "核对回执范围" }).click();
+    await p.getByRole("button", { name: "预先允许验收通过回执" }).waitFor();
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(650);
+    await p.locator(".receipts").scrollIntoViewIfNeeded();
+    await p.getByRole("button", { name: "预先允许验收未通过回执" }).waitFor();
   } },
   { name: "team-tracking-review", path: "/tracking/shipping", space: "shipping", prepare: async p => {
     await p.getByRole("button", { name: "核对人选" }).first().click();

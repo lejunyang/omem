@@ -217,7 +217,7 @@ it("需要人选时才读同话题同阶段的验收决定。轮值和历史都�
   await decide(1);
   const item = await more("导出第二版");
   const overview = () => trackingOverview(app, "team", "wang").then(b => b.rows.find(r => r.item.id === item)?.request);
-  expect((await overview())?.canInspect).toBe(true);
+  expect((await overview())?.inspectionVersion).toEqual(expect.any(String));
   const ctx = await requestTurn(app, "wang");
   const get = (history?: boolean) => callTool(ctx, "read_acceptance", { item, history });
   const original = await card(app, assignment, "wang");
@@ -248,7 +248,7 @@ it("需要人选时才读同话题同阶段的验收决定。轮值和历史都�
   expect(JSON.parse((await get(true)).text).history).toEqual([]);
   await saveTracking(app, "team", "owner", { pmo: { mode: "off", tickets: false } });
   expect((await get()).isError).toBe(true);
-  expect((await overview())?.canInspect).toBeUndefined();
+  expect((await overview())?.inspectionVersion).toBeUndefined();
 });
 
 it("查询显式选择的团队职责，标出期限和冲突。修订不符、角色不符或凭据撤回时不用旧值", async () => {

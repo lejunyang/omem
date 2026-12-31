@@ -17,7 +17,7 @@ import type { Levels } from "./tiers.ts";
 export const RECENT = 7 * 86_400_000;
 export type RequestSummary = {
   acceptedAt: string;
-  canInspect?: boolean;
+  inspectionVersion?: string;
   reviews: { id: string; stage: string; status: string; reviewer: { id: string; name: string } | null }[];
   current: { id: string; name: string; state: string; assignee: { id: string; name: string } | null }[];
   round?: number;
@@ -64,7 +64,7 @@ async function summary(app: App, reader: string, r: RequestRow): Promise<Request
     request.current.push({ id: stage.key, name: String(at("stage") ?? stage.key), state: stage.value,
       assignee: typeof id === "string" ? { id, name: await nameForOthers(app, id) } : null });
   }
-  if (request.reviews.length && r.visibility === "space" && await visiblePermit(app, r.id, r.space_id, [reader])) request.canInspect = true;
+  if (request.reviews.length && r.visibility === "space" && await visiblePermit(app, r.id, r.space_id, [reader])) request.inspectionVersion = record.revision;
   return request;
 }
 

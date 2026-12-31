@@ -7,7 +7,7 @@ import { roleHolder } from "../../../context/items/tracking/roles.ts";
 import { getItem, isClosed, type Item } from "../../../context/items/store.ts";
 import type { FlowStage } from "../definitions.ts";
 import { itemActionAllowed, requireItemAction } from "../requests/policy.ts";
-import { noteAcceptance } from "../requests/finish.ts";
+import { finishReceipt, noteAcceptance } from "../requests/finish.ts";
 import { atomic, changeStage, getStage, type Acceptance, type ItemFlow, type StageRow } from "../store.ts";
 import { definition, host, resetStreak, running, serial, withdraw } from "./state.ts";
 import { independent, snapshot, stale, stillAvailable } from "./acceptance-check.ts";
@@ -111,6 +111,10 @@ async function commit(app: App, ask: Ask, ctx: Record<string, unknown>) {
 }
 
 registerAskHandler(HANDLER, async (app, ask, ctx) => {
-  if (ctx.action === "review" && ask.choice === 0)
-    await (await import("./advance.ts")).advanceNow(app, String(ctx.itemId), "业务验收通过");
+  if (ctx.action !== "review") return;
+  try {
+    await finishReceipt(app, String(ctx.itemId), String(ctx.stageId), ask.id, ask.choice === 0 ? "passed" : "failed");
+  } finally {
+    if (ask.choice === 0) await (await import("./advance.ts")).advanceNow(app, String(ctx.itemId), "业务验收通过");
+  }
 }, undefined, (app, ctx, answer) => serial(app, String(ctx.itemId), answer), commit);
