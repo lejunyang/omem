@@ -7,8 +7,8 @@ import Icon from "./Icon.vue";
  * Keyboard: ↑/↓ (opens), Home/End, Enter/Space to choose, Esc to close, typing jumps to a label.
  * Multiple selection keeps the list open; choosing a selected option removes it.
  */
-/** `indent`: an option under the one before it (a repository under its business space), indented in the list only. */
-export type SelectOption<T> = { value: T; label: string; hint?: string; disabled?: boolean; group?: string; indent?: boolean };
+/** List-only indentation. A boolean keeps existing one-level groups, a number gives the nesting depth. */
+export type SelectOption<T> = { value: T; label: string; hint?: string; disabled?: boolean; group?: string; indent?: boolean | number };
 type Selection = M extends true ? V[] : V;
 
 const props = withDefaults(
@@ -50,6 +50,14 @@ const shown = computed(() => {
 });
 const searchable = computed(() => props.options.length >= props.searchAt);
 
+// Keep each step distinct even in a narrow menu. Limit the whole branch to 45% of its width.
+const maxDepth = computed(() => props.options.reduce((max, o) => Math.max(max, Number(o.indent || 0)), 1));
+function indentation(depth?: boolean | number) {
+  if (!depth) return;
+  if (depth === true) return { paddingLeft: "26px" };
+  return { paddingLeft: `calc(6px + min(${depth * 24}px, ${45 * depth / maxDepth.value}%))` };
+}
+
 function place() {
   const r = trigger.value?.getBoundingClientRect();
   if (!r) return;
@@ -57,7 +65,7 @@ function place() {
   const above = r.top - 8;
   const up = below < 220 && above > below;
   const maxHeight = Math.max(140, Math.min(320, up ? above : below));
-  const width = Math.max(r.width, 160);
+  const width = Math.min(window.innerWidth - 16, Math.max(r.width, maxDepth.value > 1 ? 320 : 160));
   const left = Math.min(Math.max(8, r.left), window.innerWidth - width - 8);
   pos.value = { top: up ? r.top - 4 : r.bottom + 4, left, width, up, maxHeight };
 }
@@ -194,7 +202,8 @@ onBeforeUnmount(() => {
             :aria-selected="isSelected(o.value)"
             :aria-disabled="o.disabled || undefined"
             class="opt"
-            :class="{ active: i === active, selected: isSelected(o.value), disabled: o.disabled, indent: o.indent }"
+            :class="{ active: i === active, selected: isSelected(o.value), disabled: o.disabled }"
+            :style="indentation(o.indent)"
             @mousemove="active = i"
             @mousedown.prevent
             @click="choose(o)"
@@ -356,9 +365,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-.ui-select-pop .opt.indent {
-  padding-left: 26px;
 }
 .ui-select-pop .hint {
   font-size: 12px;

@@ -10,7 +10,7 @@ import Skeleton from "./ui/Skeleton.vue";
 import UiSelect from "./ui/UiSelect.vue";
 import Icon from "./ui/Icon.vue";
 import { get, setLiveEvents } from "./api";
-import { loadSpaces, refreshUnread, state, toast } from "./store";
+import { loadSpaces, navigationSpaces, refreshUnread, state, toast } from "./store";
 import { canShowRemote, type RemoteAvailability } from "./modules/remote/lib/devices";
 import { spaceOptions } from "./modules/spaces/lib/spaces";
 import { activeContextIds, capAnywhere, hasCap, hasPerm, moduleOn, runningModules, settingsAnywhere, settingsArea, type RuntimeModule } from "./lib/caps";
@@ -262,7 +262,7 @@ const cycleTheme = () => (state.theme = state.theme === "auto" ? "dark" : state.
 
       <div class="space-pick">
         <span class="small muted">空间</span>
-        <UiSelect :model-value="state.space" @update:model-value="selectSpace" aria-label="当前空间" :placeholder="state.spaces.length ? '请选择' : '加载中…'" :options="spaceOptions(state.spaces)" />
+        <UiSelect :model-value="state.space" @update:model-value="selectSpace" aria-label="当前空间" :placeholder="state.spaces.length ? '请选择' : '加载中…'" :options="spaceOptions(navigationSpaces)" />
       </div>
 
       <button class="search-btn" @click="state.palette = true"><Icon name="search" :size="16" /><span>搜索或提问</span><kbd>Ctrl K</kbd></button>

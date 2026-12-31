@@ -2,7 +2,7 @@ import { computed, ref } from "vue";
 import { del, get, patch, post, type Memory, type MemoryFolder } from "../../../api";
 import type { FolderSelection } from "../components/MemoryFolderTree.vue";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
-import { state, toast } from "../../../store";
+import { navigationSpaces, state, toast } from "../../../store";
 import type { Ref } from "vue";
 
 export function useMemoryFolders(scope: Ref<"space" | "all">, memories: Ref<Memory[]>) {
@@ -12,10 +12,12 @@ export function useMemoryFolders(scope: Ref<"space" | "all">, memories: Ref<Memo
   const sel = ref<FolderSelection>({ space: null, folder: undefined });
   const treeOpen = ref(false);
   const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
-  const treeSpaces = computed(() => (scope.value === "space" ? [{ id: state.space, name: spaceName(state.space) }] : state.spaces.map((s) => ({ id: s.id, name: s.name }))));
+  const treeSpaces = computed(() => navigationSpaces.value
+    .filter(s => scope.value === "all" || s.id === state.space)
+    .map(({ id, name }) => ({ id, name })));
   const treeTotal = computed(() => folders.value.filter((f) => !f.path.includes("/")).reduce((a, f) => a + f.total, 0) + Object.values(unfiled.value).reduce((a, n) => a + n, 0));
   async function loadFolders() {
-    const r = await get<{ folders: MemoryFolder[]; unfiled: Record<string, number> }>(`/api/memory-folders${scope.value === "space" ? `?space=${state.space}` : ""}`).catch(() => null);
+    const r = await get<{ folders: MemoryFolder[]; unfiled: Record<string, number> }>(`/api/memory-folders?view=memory${scope.value === "space" ? `&space=${encodeURIComponent(state.space)}` : ""}`).catch(() => null);
     if (r) (folders.value = r.folders), (unfiled.value = r.unfiled);
   }
   /** The space new folders and memories go to: the selected one, else the current space. */

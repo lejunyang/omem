@@ -19,7 +19,7 @@ const { get, put, state } = vi.hoisted(() => ({
   state: { spaces: [{ id: "project", name: "项目 A" }], space: "project", me: null, toasts: [] },
 }));
 vi.mock("../../../../web/src/store.ts", () => ({
-  state, kindLabel: {}, loadSpaces: vi.fn(), refreshUnread: vi.fn(), toast: vi.fn(),
+  state, navigationSpaces: state.spaces, kindLabel: {}, loadSpaces: vi.fn(), refreshUnread: vi.fn(), toast: vi.fn(),
 }));
 vi.mock("../../../../web/src/api.ts", () => ({ get, put, setLiveEvents: vi.fn() }));
 vi.mock("../../../../web/src/ui/CommandPalette.vue", () => ({ default: { render: () => null } }));

@@ -32,7 +32,7 @@ export function spaceOptions(spaces: Space[]) {
     label: s.name,
     hint: ancestors.length ? [...ancestors.map(id => names.get(id)), s.kind === "repo" ? "仓库" : "子空间"].join(" / ")
       : (kindLabel[s.kind] ?? s.kind) + (count ? ` · 下级 ${count}` : ""),
-    indent: !!ancestors.length,
+    indent: ancestors.length,
     ...(!ancestors.length && s.kind === "repo" ? { group: "独立仓库" } : {}),
   }));
 }

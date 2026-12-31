@@ -1,6 +1,6 @@
 import { seqMap } from "../../../core/seq.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { createRun, listRuns } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
@@ -8,7 +8,7 @@ import { all, one, dbRead } from "../../../core/db.ts";
 import { listSchedules, nextRuns } from "../../../kernel/runs/scheduler.ts";
 import { listSpaces } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { audit, hideOtherPersonalSpaces, navigationScope, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../store.ts";
 import { memoryQualityStats, recentRejections } from "../quality.ts";
 import { ensureFolder, folderOverview, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../folders.ts";
@@ -17,6 +17,20 @@ import { q, who } from "../../../kernel/http/request.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 
 export function registerMemoryRoutes(server: FastifyInstance, app: App) {
+  // Filter before search limits, counts and tag ranking. A citation still opens by ID.
+  const memoryPage = (req: FastifyRequest) => (req.query as { view?: string }).view === "memory";
+  async function pageScope(req: FastifyRequest) {
+    if (!memoryPage(req)) return null;
+    return navigationScope(app, who(req));
+  }
+  async function memorySpaces(req: FastifyRequest, space?: string) {
+    if (space) await requirePerm(app, who(req), "memories.view", space);
+    const allowed = space ? [space] : await spacesWithCapability(app, who(req), "memories.view");
+    const shown = await pageScope(req);
+    if (!shown) return allowed;
+    const set = new Set(shown);
+    return allowed ? allowed.filter(id => set.has(id)) : shown;
+  }
   // ----------------------------------------------------------------- memories
   server.get("/api/memories", async (req) => dbRead(async () => {
     const o = q(
@@ -24,9 +38,9 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
       req.query,
     );
     const folder = o.unfiled ? null : normalizeFolder(o.folder) || undefined;
-    // No space named: everything this person can read (all of it for the owner).
-    if (o.space) await requirePerm(app, who(req), "memories.view", o.space);
-    const readable = o.space ? undefined : (await spacesWithCapability(app, who(req), "memories.view") ?? undefined);
+    const ids = await memorySpaces(req, o.space);
+    if (ids && !ids.length) return [];
+    const readable = o.space ? undefined : ids ?? undefined;
     const filters = { viewer: who(req), spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review };
     if (!o.q) return listMemories(app, { ...filters, limit: 5000 });
     const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, types: ["memory"], limit: 100, includeHistory: filters.status !== "active" });
@@ -38,9 +52,8 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   // Folders: the tree on the memory page, its upkeep by hand, and an on-demand organizing pass.
   server.get("/api/memory-folders", async (req) => {
     const space = (req.query as { space?: string }).space;
-    if (space) await requirePerm(app, who(req), "memories.view", space);
-    const readable = await spacesWithCapability(app, who(req), "memories.view");
-    const spaces = space ? [space] : (await listSpaces(app)).map((s) => s.id).filter((s) => readable === null || readable.includes(s));
+    const readable = await memorySpaces(req, space);
+    const spaces = space ? readable : (await listSpaces(app)).map(s => s.id).filter(id => readable === null || readable.includes(id));
     return folderOverview(app, spaces, who(req));
   });
   const folderBody = z.object({ space: z.string(), path: z.string().min(1), description: z.string().optional() });
@@ -76,14 +89,14 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/memory-tags", async (req) => {
     const space = (req.query as { space?: string }).space;
-    if (space) await requirePerm(app, who(req), "memories.view", space);
-    return memoryTags(app, space, await spacesWithCapability(app, who(req), "memories.view") ?? undefined, who(req));
+    return memoryTags(app, undefined, await memorySpaces(req, space) ?? undefined, who(req));
   });
   // Recall/effectiveness accounting for memory governance.
   server.get("/api/memory-recall-stats", async (req) => {
     const o = q(z.object({ space: z.string().optional(), includeInactive: z.coerce.boolean().optional(), sort: z.enum(["recalls", "never", "unused", "recent"]).optional() }), req.query);
     const { recallStats, memoriesWithRecall } = await import("../recall-stats.ts");
-    return { stats: await recallStats(app, { spaceId: o.space, includeInactive: o.includeInactive }), memories: await memoriesWithRecall(app, { viewer: who(req), spaceId: o.space, sort: o.sort }) };
+    const spaceIds = await pageScope(req);
+    return { stats: await recallStats(app, { spaceIds, spaceId: o.space, includeInactive: o.includeInactive }), memories: await memoriesWithRecall(app, { spaceIds, viewer: who(req), spaceId: o.space, sort: o.sort }) };
   });
   // Shortcomings seen in daily use (answers that found nothing, corrections, failures…); owner only.
   server.get("/api/shortcomings", async (req) => {
@@ -108,32 +121,37 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   // Quality per backend/model, recent write-time rejections, and side-by-side comparison runs.
   server.get("/api/memory-quality", async (req) => {
     const days = Number((req.query as { days?: string }).days ?? 30) || 30;
+    // With a null parameter no owner compares unequal, so other callers keep the full report.
+    const personalOwner = memoryPage(req) && await hideOtherPersonalSpaces(app, who(req)) ? who(req) : null;
     const ingests = await all<{ id: string; title: string; space_id: string; created_at: string; profile_id: string | null }>(
       app.db,
-      "select id, title, space_id, created_at, profile_id from runs where kind = 'ingest' and id in (select parent_id from runs where kind = 'ingest-shadow') order by created_at desc limit 20",
+      `select id, title, space_id, created_at, profile_id from runs where kind = 'ingest' and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?) and id in (select parent_id from runs where kind = 'ingest-shadow') order by created_at desc limit 20`, personalOwner,
     );
     const own = await privateFilter(app, who(req), "memories");
+    const rejected = async (runId: string) => (await all<{ content: string; codes: string }>(app.db,
+      `select content, codes from memory_rejections where tool <> 'write_page' and run_id = ? and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?)`,
+      runId, personalOwner)).map(x => ({ content: x.content, codes: JSON.parse(x.codes) }));
     const compare = await seqMap(ingests, async (r) => ({
       run: r,
       live: await all<{ id: string; kind: string; content: string; status: string; review_verdict: string | null; model: string | null; agent_profile: string | null }>(
         app.db,
-        `select id, kind, content, status, review_verdict, model, agent_profile from memories where run_id = ? and ${own.sql} order by created_at`,
-        r.id, ...own.params,
+        `select id, kind, content, status, review_verdict, model, agent_profile from memories where run_id = ? and ${own.sql} and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?) order by created_at`,
+        r.id, ...own.params, personalOwner,
       ),
-      shadows: await seqMap(await all<{ id: string; title: string; status: string; profile_id: string | null }>(app.db, "select id, title, status, profile_id from runs where parent_id = ? and kind = 'ingest-shadow' order by created_at", r.id), async (s) => ({
+      shadows: await seqMap(await all<{ id: string; title: string; status: string; profile_id: string | null }>(app.db, `select id, title, status, profile_id from runs where parent_id = ? and kind = 'ingest-shadow' and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?) order by created_at`, r.id, personalOwner), async (s) => ({
         ...s,
-        writes: (await all<{ id: string; tool: string; args: string; verdict: string | null; verdict_note: string | null; model: string | null }>(app.db, "select id, tool, args, verdict, verdict_note, model from shadow_writes where run_id = ? order by at", s.id)).map((w) => ({
+        writes: (await all<{ id: string; tool: string; args: string; verdict: string | null; verdict_note: string | null; model: string | null }>(app.db, `select id, tool, args, verdict, verdict_note, model from shadow_writes where run_id = ? and (space_id is null or space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?)) order by at`, s.id, personalOwner)).map((w) => ({
           ...w,
           args: JSON.parse(w.args),
         })),
-        rejected: (await all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where tool <> 'write_page' and run_id = ?", s.id)).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
+        rejected: await rejected(s.id),
       })),
-      rejected: (await all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where tool <> 'write_page' and run_id = ?", r.id)).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
+      rejected: await rejected(r.id),
     }));
     return {
-      stats: await memoryQualityStats(app, days),
-      rejections: await recentRejections(app, 40),
-      pending: (await one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and created_by = 'agent' and reviewed_at is null"))?.n ?? 0,
+      stats: await memoryQualityStats(app, days, personalOwner),
+      rejections: await recentRejections(app, 40, personalOwner),
+      pending: (await one<{ n: number }>(app.db, `select count(*) n from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?)`, personalOwner))?.n ?? 0,
       review: app.config.memory.review,
       compare: app.config.memory.compare,
       runs: compare,

@@ -19,11 +19,11 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
   });
   afterEach(async () => { await page.close(); });
 
-  async function notifications(body = "", path = "/notifications") {
+  async function notifications(body = "", path = "/notifications", spaces?: unknown[]) {
     const replies: Record<string, unknown> = {
       "/api/me": { id: "demo", role: "owner", perms: [], spaces: null },
       "/api/modules": [], "/api/modules/context": { activeContextIds: ["sources", "requirements"] },
-      "/api/spaces": [{ id: "personal", name: "个人空间", kind: "personal" }, { id: "shop", name: "示例商城", kind: "project" }],
+      "/api/spaces": spaces ?? [{ id: "personal", name: "个人空间", kind: "personal" }, { id: "shop", name: "示例商城", kind: "project" }],
       "/api/notifications": { unread: 0, notifications: [{ id: "notice", title: "项目 A", body }] },
       "/api/notify-ignore-rules": { rules: [], reminds: [] }, "/api/plugins": [], "/api/remote": null,
     };
@@ -35,6 +35,31 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.goto(origin + "/#" + path);
     await page.getByText("项目 A", { exact: true }).waitFor();
   }
+
+  it("空间选择逐级缩进，记住的空间被隐藏时切回自己的个人空间", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const spaces = [
+      { id: "member", name: "成员个人空间", kind: "personal", hiddenInNavigation: true },
+      { id: "mall", name: "商城", kind: "topic" },
+      { id: "personal", name: "个人", kind: "personal" },
+      { id: "web", name: "结算前端", kind: "repo", parentId: "pay" },
+      { id: "pay", name: "结算", kind: "project", businessParentId: "orders" },
+      { id: "orders", name: "交易", kind: "project", businessParentId: "mall" },
+    ];
+    await page.addInitScript(() => localStorage.setItem("omem-space", "member"));
+    await notifications("", "/notifications", spaces);
+    const picker = page.getByRole("combobox", { name: "当前空间" });
+    expect(await picker.textContent()).toContain("个人");
+    await picker.click();
+    const options = page.getByRole("option");
+    expect(await options.count()).toBe(5);
+    expect(await options.allTextContents()).not.toEqual(expect.arrayContaining([expect.stringContaining("成员个人空间")]));
+    const left = await options.evaluateAll(items => items.map(item => parseFloat(getComputedStyle(item).paddingLeft)));
+    expect(left[0]).toBe(left[4]);
+    for (let i = 1; i <= 3; i++) expect(left[i]).toBeGreaterThan(left[i - 1]);
+    await options.nth(3).click();
+    expect(await picker.textContent()).toContain("结算前端");
+  });
 
   // 让旧请求留在途中，等新的引用打开后再给它答复。
   async function hold(path: string) {

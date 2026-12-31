@@ -221,8 +221,8 @@ export type ModelQuality = {
 const label = async (profile: string | null, model: string | null, effort: string | null) =>
   !profile && !model ? "未记录模型（旧数据）" : [backendLabel(profile) || "?", await modelLabel(model, profile) || "默认模型", effort ?? ""].filter(Boolean).join(" · ");
 
-/** Per backend/model numbers since `sinceDays` ago. */
-export async function memoryQualityStats(app: App, sinceDays = 30): Promise<ModelQuality[]> {
+/** Per backend/model numbers since `sinceDays` ago. A null personalOwner excludes no spaces. */
+export async function memoryQualityStats(app: App, sinceDays = 30, personalOwner: string | null = null): Promise<ModelQuality[]> {
   const since = new Date(Date.now() - sinceDays * 86400_000).toISOString();
   const by = new Map<string, ModelQuality & { chars: number; count: number }>();
   const get = (k: string) => {
@@ -232,8 +232,8 @@ export async function memoryQualityStats(app: App, sinceDays = 30): Promise<Mode
   };
   for (const r of await all<{ agent_profile: string | null; model: string | null; effort: string | null; content: string; review_verdict: string | null; reviewed_at: string | null }>(
     app.db,
-    "select agent_profile, model, effort, content, review_verdict, reviewed_at from memories where created_by = 'agent' and created_at >= ?",
-    since,
+    `select agent_profile, model, effort, content, review_verdict, reviewed_at from memories where created_by = 'agent' and created_at >= ? and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?)`,
+    since, personalOwner,
   )) {
     const v = get(await label(r.agent_profile, r.model, r.effort));
     v.stored++;
@@ -248,8 +248,8 @@ export async function memoryQualityStats(app: App, sinceDays = 30): Promise<Mode
   }
   for (const r of await all<{ agent_profile: string | null; model: string | null; effort: string | null; content: string; verdict: string | null }>(
     app.db,
-    "select agent_profile, model, effort, json_extract(args, '$.content') content, verdict from shadow_writes where tool in ('remember','supersede') and at >= ?",
-    since,
+    `select agent_profile, model, effort, json_extract(args, '$.content') content, verdict from shadow_writes where tool in ('remember','supersede') and at >= ? and (space_id is null or space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?))`,
+    since, personalOwner,
   )) {
     const v = get(await label(r.agent_profile, r.model, r.effort));
     v.shadow++;
@@ -264,8 +264,8 @@ export async function memoryQualityStats(app: App, sinceDays = 30): Promise<Mode
   }
   for (const r of await all<{ agent_profile: string | null; model: string | null; effort: string | null; codes: string }>(
     app.db,
-    "select agent_profile, model, effort, codes from memory_rejections where tool <> 'write_page' and at >= ?",
-    since,
+    `select agent_profile, model, effort, codes from memory_rejections where tool <> 'write_page' and at >= ? and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?)`,
+    since, personalOwner,
   )) {
     const v = get(await label(r.agent_profile, r.model, r.effort));
     v.rejected++;
@@ -276,10 +276,10 @@ export async function memoryQualityStats(app: App, sinceDays = 30): Promise<Mode
     .sort((a, b) => b.stored + b.shadow - (a.stored + a.shadow));
 }
 
-export async function recentRejections(app: App, limit = 50) {
+export async function recentRejections(app: App, limit = 50, personalOwner: string | null = null) {
   return (await all<{ id: string; space_id: string; tool: string; kind: string; content: string; codes: string; run_id: string | null; agent_profile: string | null; model: string | null; effort: string | null; shadow: number; at: string }>(
     app.db,
-    "select * from memory_rejections where tool <> 'write_page' order by at desc limit ?",
-    limit,
+    `select * from memory_rejections where tool <> 'write_page' and space_id not in (select id from spaces where kind = 'personal' and owner_id <> ?) order by at desc limit ?`,
+    personalOwner, limit,
   )).map((r) => ({ ...r, codes: json<string[]>(r.codes, []), shadow: !!r.shadow }));
 }

@@ -47,7 +47,7 @@ describe("personal space visibility", async () => {
   const secret = "私人阅读摘录";
   const src = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:private", title: secret, text: secret });
   const shared = await upsertSource(app, { spaceId: team, kind: "note", uri: "note:shared", title: "共享笔记", text: "共享笔记" });
-  const memory = await remember(app, { spaceId: personal, kind: "fact", content: secret });
+  const memory = await remember(app, { spaceId: personal, kind: "fact", content: secret, tags: ["摘录"] });
   const item = await upsertItem(app, undefined, { userId: member, spaceId: personal, title: secret, kind: "decision" });
   await writePage(app, personal, "private", { meta: { title: secret }, body: secret });
   const initial = app.config.members.ownerSeesPersonal;
@@ -67,6 +67,47 @@ describe("personal space visibility", async () => {
     expect((await get("/api/auth/account", member)).json().ownerSeesPersonal).toBe(false);
     expect(loadConfig(home).members.assist).toEqual(app.config.members.assist);
     expect((await get(`/api/sources/${src.id}`)).statusCode).toBe(404);
+  });
+
+  it("主人默认收起成员个人空间，记忆页先过滤再搜索和计数，权限和成员自己的列表不变", async () => {
+    const display = (user: string, hidden: boolean) => server.inject({ method: "PUT", url: "/api/settings", headers: headers(user),
+      payload: { members: { hideMemberPersonalSpaces: hidden } } });
+    const menu = async (user = "owner") => (await get("/api/spaces", user)).json<{ id: string; hiddenInNavigation?: boolean }[]>()
+      .filter(s => !s.hiddenInNavigation).map(s => s.id);
+    const page = (path: string, user = "owner") => get(`/api/${path}${path.includes("?") ? "&" : "?"}view=memory`, user);
+    expect((await change("owner", true)).statusCode).toBe(200);
+    expect(app.config.members.hideMemberPersonalSpaces).toBe(true);
+    expect((await display(admin, false)).statusCode).toBe(403);
+    expect((await display(member, false)).statusCode).toBe(403);
+    expect(await menu()).toEqual(expect.arrayContaining(["personal", team]));
+    expect(await menu()).not.toContain(personal);
+    expect(await menu(member)).toContain(personal);
+    expect((await page("memories", member)).body).toContain(memory.id);
+    expect(await accessibleSpaces(app, "owner")).toBeNull();
+    expect((await get(`/api/memories/${memory.id}`)).statusCode).toBe(200);
+    expect((await get("/api/memories")).body).toContain(memory.id);
+    const paths = ["memories", "memories?q=" + encodeURIComponent(secret), "memory-folders", "memory-recall-stats"];
+    for (const path of paths) {
+      const result = await page(path);
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.body).not.toContain(personal);
+    }
+    expect((await page("memory-recall-stats")).json().stats.total).toBe(0);
+    expect((await page("memory-quality")).json().pending).toBe(0);
+    expect((await page("memory-tags")).json()).toEqual([]);
+    expect((await page(`memories?space=${personal}`)).json()).toEqual([]);
+    expect((await page(`memory-tags?space=${personal}`)).json()).toEqual([]);
+    expect((await display("owner", false)).statusCode).toBe(200);
+    expect(loadConfig(home).members.hideMemberPersonalSpaces).toBe(false);
+    expect(await menu()).toContain(personal);
+    for (const path of paths) expect((await page(path)).body, path).toContain(personal);
+    expect((await page("memory-recall-stats")).json().stats.total).toBe(1);
+    expect((await page("memory-quality")).json().pending).toBe(1);
+    expect((await page("memory-tags")).json()).toEqual([{ tag: "摘录", n: 1 }]);
+    expect((await change("owner", false)).statusCode).toBe(200);
+    expect(await menu()).not.toContain(personal);
+    expect((await page("memories")).body).not.toContain(memory.id);
+    expect((await display("owner", true)).statusCode).toBe(200);
   });
 
   it("separates instance administration from grants on other personal spaces", async () => {

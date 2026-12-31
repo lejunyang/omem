@@ -104,6 +104,8 @@ export const workFields = {
   members: z.object({
     /** Installed instances keep the original owner access. Team setups can limit the owner to their own personal space. */
     ownerSeesPersonal: z.boolean().default(true),
+    /** Display preference for the owner. Does not change what the assistant can read. */
+    hideMemberPersonalSpaces: z.boolean().default(true),
     /**
      * The team space that stands for "全库" for the kinds other than skills (kernel/proposals/library-target.ts):
      * every active member reads it. Left out or null: there is no library target for those kinds.
@@ -113,7 +115,7 @@ export const workFields = {
       defaults: memberAssistValues.default(() => memberAssistValues.parse({})),
       people: z.record(z.string().min(1).max(100), memberAssistOverride).default(() => ({})),
     }).default(() => ({ defaults: memberAssistValues.parse({}), people: {} })),
-  }).default(() => ({ ownerSeesPersonal: true, assist: { defaults: memberAssistValues.parse({}), people: {} } })),
+  }).default(() => ({ ownerSeesPersonal: true, hideMemberPersonalSpaces: true, assist: { defaults: memberAssistValues.parse({}), people: {} } })),
   /**
    * The heartbeat (agents/jobs.ts): due reminders are delivered by the host; the agent is only needed
    * when new material may bear on something watched or waited for. Ordinary scheduled batches wait

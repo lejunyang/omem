@@ -185,6 +185,7 @@ export const ownerControls: Record<string, string[]> = {
   "work.teamLines.ask": [],
   // What the owner turns on for the members' assistants (core/member-assist.ts); a member's own switches are /api/me/assist.
   "members.ownerSeesPersonal": [],
+  "members.hideMemberPersonalSpaces": [],
   "members.assist": [
     "GET /api/members/assist",
     "PUT /api/members/assist",

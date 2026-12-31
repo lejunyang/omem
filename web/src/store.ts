@@ -1,4 +1,4 @@
-import { reactive, watch } from "vue";
+import { computed, reactive, watch } from "vue";
 import { get, onServerEvent, onServerResync, type Space } from "./api";
 import { dayKey, fmt } from "./lib/time";
 import { accessKey, followMe, setSettingsSections } from "./lib/caps";
@@ -73,9 +73,13 @@ watch(
   { immediate: true },
 );
 
+/** Space switcher and memory browsing only. Permission and administration screens need the full list. */
+export const navigationSpaces = computed(() => state.spaces.filter(s => !s.hiddenInNavigation));
+
 export async function loadSpaces() {
   state.spaces = await get<Space[]>("/api/spaces");
-  if (!state.spaces.some((s) => s.id === state.space)) state.space = state.spaces[0]?.id ?? "personal";
+  const shown = navigationSpaces.value;
+  if (!shown.some(s => s.id === state.space)) state.space = shown.find(s => s.kind === "personal")?.id ?? shown[0]?.id ?? "personal";
 }
 
 export function currentSpace() {

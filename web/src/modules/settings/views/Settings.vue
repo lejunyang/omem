@@ -54,7 +54,7 @@ const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
   agents: { keys: ["agents", "ai", "concurrency", "interactiveConcurrency"] },
   plugins: { keys: ["plugins"], legacy: true },
   lark: { keys: ["lark", "telegram", "onebot"], legacy: true },
-  members: { keys: ["auth", "agents.accounts", "agents.accountIsolation", "agents.members", "members.ownerSeesPersonal", "members.librarySpace"] },
+  members: { keys: ["auth", "agents.accounts", "agents.accountIsolation", "agents.members", "members.ownerSeesPersonal", "members.hideMemberPersonalSpaces", "members.librarySpace"] },
   peers: { keys: ["node", "webUrl", "backups", "preview"], legacy: true },
   shares: { keys: ["shares"] },
   security: { keys: ["security", "approvals", "guard", "agents.cloudTools", "agents.ownSandbox", "agents.fullAccess", "credentials", "agents.accountsDefault"] },

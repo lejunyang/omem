@@ -7,7 +7,7 @@ import { all } from "../../core/db.ts";
 import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relatedSpacesOfAll, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { HttpError, slugify } from "../../core/util.ts";
 import { spaceSettings } from "../../kernel/config/setting-levels.ts";
-import { can, requirePerm } from "../../kernel/identity/permissions.ts";
+import { can, navigationScope, requirePerm } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, addMember, OWNER } from "../../core/users.ts";
 import { spaceGuide, writeSpaceGuide } from "../../context/wiki/store.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -23,9 +23,11 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     const counts = new Map((await all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from sources where deleted_at is null group by space_id")).map((r) => [r.space_id, r.n]));
     const pages = new Map((await all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from pages group by space_id")).map((r) => [r.space_id, r.n]));
     const allowed = await accessibleSpaces(app, who(req));
+    const navigation = await navigationScope(app, who(req));
+    const shown = navigation && new Set(navigation);
     const related = await relatedSpacesOfAll(app);
     return (await listSpaces(app)).filter((s) => allowed === null || allowed.includes(s.id))
-      .map((s) => ({ ...spaceView(s, req, allowed), sources: counts.get(s.id) ?? 0, pages: pages.get(s.id) ?? 0, related: (related.get(s.id) ?? []).filter((r) => allowed === null || allowed.includes(r.space)) }));
+      .map((s) => ({ ...spaceView(s, req, allowed), ...(shown && !shown.has(s.id) && { hiddenInNavigation: true }), sources: counts.get(s.id) ?? 0, pages: pages.get(s.id) ?? 0, related: (related.get(s.id) ?? []).filter((r) => allowed === null || allowed.includes(r.space)) }));
   });
   // Related spaces: the owner adds or removes; removing one an agent added keeps it from coming back.
   server.post("/api/spaces/:id/related", async (req) => {

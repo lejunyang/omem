@@ -181,6 +181,16 @@ export const othersPersonal = async (app: App, spaceId: string, userId: string) 
 };
 
 export const isOwner = async (app: App, userId: string) => (await who(app, userId))?.role === "owner";
+/** Additional display filter for navigation and the memory page. Never used to grant access. */
+export async function hideOtherPersonalSpaces(app: App, userId: string) {
+  return (app.config.members.hideMemberPersonalSpaces || !app.config.members.ownerSeesPersonal) && await isOwner(app, userId);
+}
+
+export async function navigationScope(app: App, userId: string) {
+  if (!await hideOtherPersonalSpaces(app, userId)) return null;
+  return (await all<{ id: string }>(app.db, "select id from spaces where kind != 'personal' or owner_id = ?", userId)).map(s => s.id);
+}
+
 export async function hasAllSpaces(app: App, userId: string) {
   const u = await who(app, userId);
   return !!u?.active && ownerSeesAllSpaces(app, u.role);

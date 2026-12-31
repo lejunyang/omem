@@ -8,7 +8,7 @@ export function useMemoryReports(tab: Ref<"list" | "quality" | "recall" | "gaps"
   const quality = ref<MemoryQuality | null>(null);
   const days = ref(30);
   async function loadQuality() {
-    quality.value = await get<MemoryQuality>(`/api/memory-quality?days=${days.value}`);
+    quality.value = await get<MemoryQuality>(`/api/memory-quality?view=memory&days=${days.value}`);
   }
   watch(tab, (t) => t === "quality" && loadQuality());
   watch(days, loadQuality);
@@ -21,7 +21,7 @@ export function useMemoryReports(tab: Ref<"list" | "quality" | "recall" | "gaps"
   const recall = ref<{ stats: RecallStats; memories: RecallRow[] } | null>(null);
   const recallSort = ref<"recalls" | "never" | "unused" | "recent">("recalls");
   async function loadRecall() {
-    const p = new URLSearchParams({ sort: recallSort.value });
+    const p = new URLSearchParams({ view: "memory", sort: recallSort.value });
     if (scope.value === "space") p.set("space", state.space);
     recall.value = await get(`/api/memory-recall-stats?${p}`);
   }

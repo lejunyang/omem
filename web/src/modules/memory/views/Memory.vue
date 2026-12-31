@@ -57,7 +57,7 @@ async function load() {
   const my = ++loadSeq;
   loading.value = true;
   try {
-    const p = new URLSearchParams({ status: status.value });
+    const p = new URLSearchParams({ view: "memory", status: status.value });
     if (q.value.trim()) p.set("q", q.value.trim());
     if (kind.value) p.set("kind", kind.value);
     if (sel.value.space) p.set("space", sel.value.space);
@@ -73,7 +73,7 @@ async function load() {
   }
 }
 async function loadTags() {
-  tags.value = await get<{ tag: string; n: number }[]>(`/api/memory-tags${scope.value === "space" ? `?space=${state.space}` : ""}`).catch(() => []);
+  tags.value = await get<{ tag: string; n: number }[]>(`/api/memory-tags?view=memory${scope.value === "space" ? `&space=${encodeURIComponent(state.space)}` : ""}`).catch(() => []);
 }
 onMounted(() => (load(), loadTags(), loadFolders()));
 // A citation in a message sent outside omem opens the memory here (src/kernel/identity/shares.ts personalPage).

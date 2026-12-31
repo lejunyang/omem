@@ -4,6 +4,7 @@ import { upkeepRoles } from "../../core/config.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { writtenText } from "../../kernel/base/diagnostics/injection-uses.ts";
+import { spacePredicate } from "../../kernel/identity/permissions.ts";
 import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 
 /**
@@ -71,9 +72,14 @@ export type MemoryRecallStats = {
   upkeepRecalls: number;
 };
 
-export async function recallStats(app: App, opts: { spaceId?: string; includeInactive?: boolean } = {}): Promise<MemoryRecallStats> {
+export async function recallStats(app: App, opts: { spaceIds?: string[] | null; spaceId?: string; includeInactive?: boolean } = {}): Promise<MemoryRecallStats> {
   const where: string[] = [];
   const params: string[] = [];
+  if (opts.spaceIds) {
+    const visible = spacePredicate(opts.spaceIds, "m.space_id");
+    where.push(visible.sql);
+    params.push(...visible.params);
+  }
   if (opts.spaceId) where.push("m.space_id = ?"), params.push(opts.spaceId);
   if (!opts.includeInactive) where.push("m.status = 'active'");
   const mem = where.length ? where.join(" and ") : "1";
@@ -127,7 +133,7 @@ export type MemoryRecallRow = {
 };
 
 /** Per memory, counting runs that answer or act only. "never" leaves preferences out (a conversation always carries them). */
-export async function memoriesWithRecall(app: App, opts: { viewer?: string; spaceId?: string; sort?: "recalls" | "never" | "unused" | "recent"; limit?: number } = {}): Promise<MemoryRecallRow[]> {
+export async function memoriesWithRecall(app: App, opts: { viewer?: string; spaceIds?: string[] | null; spaceId?: string; sort?: "recalls" | "never" | "unused" | "recent"; limit?: number } = {}): Promise<MemoryRecallRow[]> {
   const limit = Math.min(opts.limit ?? 500, 2000);
   const where: string[] = ["m.status = 'active'"];
   const params: (string | number)[] = [];
@@ -135,6 +141,11 @@ export async function memoriesWithRecall(app: App, opts: { viewer?: string; spac
     const own = await privateFilter(app, opts.viewer, "m");
     where.push(own.sql);
     params.push(...own.params);
+  }
+  if (opts.spaceIds) {
+    const visible = spacePredicate(opts.spaceIds, "m.space_id");
+    where.push(visible.sql);
+    params.push(...visible.params);
   }
   if (opts.spaceId) where.push("m.space_id = ?"), params.push(opts.spaceId);
   if (opts.sort === "never") where.push("m.kind != 'preference'");

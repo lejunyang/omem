@@ -3776,6 +3776,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       const parents = [{ ...business, id: "mall", name: "商城业务" }, { ...business, id: "orders", name: "交易中台", businessParentId: "mall" }];
       await route.fulfill({ json: [...parents, ...spaces.map((s: { id: string }) => s.id === "refund" ? { ...s, businessParentId: "orders" } : s.id === "refund-web" ? { ...s, rootPath: "~/repos/refund-web" } : s)] });
     });
+  }, prepare: async p => {
+    await p.getByRole("combobox", { name: "当前空间" }).click();
+    await p.getByRole("option", { name: /退款前端/ }).waitFor();
+    await p.waitForTimeout(250);
   } },
   { name: "settings-peer-space", path: "/settings?tab=spaces&space=billing-rules", before: async p => {
     await deviceSettings(p);
@@ -3860,6 +3864,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(500);
   } },
   // An item that came from the platform, closed on this side: the write-back waits for a yes.
+  { name: "members-personal", path: "/settings?card=member-privacy", before: memberSettings, prepare: async p => {
+    await p.getByRole("switch", { name: "隐藏其他成员的个人空间" }).waitFor();
+    await p.locator("#set-member-privacy").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
   // What a member may do (components/MemberCaps.vue): 小林's capabilities, one space opened.
   { name: "members-guest-approval", path: "/settings?tab=members", before: memberSettings, prepare: async (p) => {
     await p.locator("#member-xiaolin .p-caps").click();

@@ -20,11 +20,24 @@ async function saveVisibility(enabled: boolean, refresh: () => Promise<void>) {
   savingVisibility.value = true;
   try {
     const saved = await saveConfig({ members: { ownerSeesPersonal: enabled } },
-      enabled ? "已显示成员的个人空间" : "已隐藏成员的个人空间");
+      enabled ? "已允许查看成员的个人空间" : "已关闭成员个人空间的查看权限");
     if (!saved) return;
     if (!enabled) state.trail = [];
     const [me] = await Promise.all([get<typeof state.me>("/api/me"), loadSpaces(), refresh()]);
     state.me = me;
+  } catch {
+    toast("设置已保存，刷新页面后查看新的空间列表", "error");
+  } finally {
+    savingVisibility.value = false;
+  }
+}
+async function saveNavigation(hidden: boolean) {
+  if (savingVisibility.value || !settingsKey("members.hideMemberPersonalSpaces").edit) return;
+  savingVisibility.value = true;
+  try {
+    const saved = await saveConfig({ members: { hideMemberPersonalSpaces: hidden } },
+      hidden ? "已在空间选择和记忆页隐藏成员的个人空间" : "已显示有权查看的个人空间");
+    if (saved) await loadSpaces();
   } catch {
     toast("设置已保存，刷新页面后查看新的空间列表", "error");
   } finally {
@@ -98,7 +111,12 @@ function saveOwnerBelow(raw: string) {
         <SetRow label="多人登录">{{ config.auth.enabled ? "已开启" : "已关闭" }}</SetRow>
       </SetCard>
       <SetCard v-if="config?.members?.ownerSeesPersonal !== undefined" id="set-member-privacy" title="个人空间" :keys="['members.ownerSeesPersonal']">
-        <template #help>只影响你能看哪些空间。成员仍能使用自己的个人空间，共享空间的权限保持原样。</template>
+        <template #help>成员仍能使用自己的个人空间，共享空间的权限保持原样。</template>
+        <SetRow label="隐藏其他成员的个人空间" :keys="['members.hideMemberPersonalSpaces']" :off="!config.members.ownerSeesPersonal"
+          :hint="config.members.ownerSeesPersonal ? '在左上角空间选择和记忆页隐藏。你仍可打开引用，助手的检索范围不变。' : '查看权限已关闭，成员的个人空间始终隐藏。'">
+          <UiCheckbox :model-value="config.members.hideMemberPersonalSpaces" :disabled="savingVisibility || !config.members.ownerSeesPersonal" switch
+            aria-label="隐藏其他成员的个人空间" @change="saveNavigation" />
+        </SetRow>
         <SetRow label="我可以查看成员的个人空间" hint="关掉后，你和你的助手只能看自己的个人空间和共享空间。全库回扫会暂停，没记录读取范围的旧运行也会隐藏。">
           <UiCheckbox :model-value="config.members.ownerSeesPersonal" :disabled="savingVisibility" switch
             aria-label="我可以查看成员的个人空间" @change="(v: boolean) => saveVisibility(v, refresh)" />
