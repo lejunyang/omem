@@ -2,8 +2,10 @@ import { expect, it } from "vitest";
 import { checkPackage } from "../../scripts/restructure/check-package.ts";
 
 const name = "@omem-ai/app";
-const tracked = ["src/cli.ts", "plugins/demo/web/index.html", "plugins/headless/server.ts"];
+const sql = ["schema/postgres/migrations/0301.sql", "schema/postgres/modules/demo/0001.sql", "schema/mysql/migrations/1-example.sql"];
+const tracked = [...sql, "src/cli.ts", "plugins/demo/web/index.html", "plugins/headless/server.ts"];
 const assets = [
+  ...sql,
   "dist/src/kernel/db/baseline.sql", "dist/drivers/postgres/baseline-check.json",
   "dist/packages/plugin-sdk/telemetry.js", "dist/packages/plugin-sdk/otlp.js",
   "web/dist/index.html", "web/dist/plugins/_sdk/omem.js", "web/dist/plugins/_sdk/omem.css",

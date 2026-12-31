@@ -239,6 +239,8 @@ PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。�
 
 接着按版本执行脚本。每版单独开事务，先取写锁再读版本，两处同时升级只执行一次。脚本、版本号和升级记录一起提交。失败只回滚这一版，修好后从这里继续。最后按各模块的版本执行模块脚本。
 
+发布包带上 `schema/postgres/migrations/` 下的核心迁移和 `schema/postgres/modules/<模块>/` 下的逐版迁移。打包检查按 Git 跟踪的 SQL 文件逐份核对。仅有新库基线时，已有库仍缺升级脚本。
+
 选用 PostgreSQL 时，`scripts/upgrade.ts` 装好驱动后自动执行升级。升级失败时会提示原因，服务在结构版本对上后才能启动。
 
 ### 基线里的 JSON 表达式索引和外键

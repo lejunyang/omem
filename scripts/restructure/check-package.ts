@@ -22,6 +22,7 @@ export function checkPackage(report: Package[] | Record<string, Package>, name: 
     "drivers/postgres/package.json", "drivers/postgres/package-lock.json", "scripts/startlux/pyproject.toml",
   ]);
   for (const file of tracked) {
+    if (/^schema\/(?:postgres|mysql)\/.+\.sql$/.test(file)) required.add(file);
     if (/^src\/.+\.ts$/.test(file) && !/\.(?:test|d)\.ts$/.test(file)) required.add("dist/" + file.slice(0, -3) + ".js");
     if (/^src\/.+\/(?:roles|answer\/builtin\/(?:audiences|templates))\/[^/]+\.md$/.test(file)) required.add("dist/" + file);
     if (/^src\/.+\/outline\/templates\/.+\.md$/.test(file)) required.add("dist/" + file);
@@ -46,7 +47,7 @@ export function checkPackage(report: Package[] | Record<string, Package>, name: 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const report = JSON.parse(readFileSync(0, "utf8").trim());
   const name = JSON.parse(readFileSync("package.json", "utf8")).name;
-  const tracked = execFileSync("git", ["ls-files", "-z", "src", "plugins"], { encoding: "utf8", maxBuffer: 8 << 20 }).split("\0");
+  const tracked = execFileSync("git", ["ls-files", "-z", "src", "plugins", "schema"], { encoding: "utf8", maxBuffer: 8 << 20 }).split("\0");
   const count = checkPackage(report, name, tracked);
-  console.log(`已核对发布包的 ${count} 个文件，包含运行资源、网页、模块角色和插件。`);
+  console.log(`已核对发布包的 ${count} 个文件，包含数据库脚本、运行资源、网页、模块角色和插件。`);
 }

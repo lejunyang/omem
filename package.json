@@ -98,6 +98,7 @@
     "schema/mysql/migrations/*.sql",
     "schema/postgres/*.sql",
     "schema/postgres/migrations/*.sql",
+    "schema/postgres/modules/*/*.sql",
     "dist/packages/plugin-sdk/telemetry.js",
     "dist/packages/plugin-sdk/otlp.js",
     "dist/plugins/**/*.js",
