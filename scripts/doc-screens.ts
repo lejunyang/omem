@@ -4046,6 +4046,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       if (route.request().method() !== "GET") return route.fallback();
       const data = await (await route.fetch()).json();
       for (const c of data.credentials) c.missingInstall = [];
+      data.credentials.push({ kind: "example:helper", name: "示例查询工具", describe: "查询报表时，用你的账号验证身份。",
+        required: false, personal: true, state: "logging-in", backends: [], commands: ["sample report get"], missingInstall: [],
+        url: "https://login.example.com/confirm", code: "DEMO-1234", login: true, machine: false });
       const demo = data.credentials.find((c: { kind: string }) => c.kind === "acmeauth:demo");
       if (demo) demo.browser = { profile: "@acmeauth:demo", origin: "https://login.example.com", enabled: false,
         request: { id: "demo", target: "orders.example.com", until: Date.now() + 10 * 60_000, approving: false } };

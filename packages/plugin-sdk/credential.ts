@@ -348,7 +348,11 @@ export type CredentialDef = {
   logout?(ctx: CredentialContext): Promise<void>;
   /** After a login or a refresh: write the credential where this person's tools look for it. */
   provide?(ctx: CredentialContext): Promise<void>;
-  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[]; codingTools?: CodingToolInstaller[]; commandTool?: CodingToolInstaller & { version: string }; browser?: CredentialBrowser };
+  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[]; codingTools?: CodingToolInstaller[]; commandTool?: CodingToolInstaller & {
+    version: string;
+    /** Command paths displayed on the account page. Does not register commands or grant access. */
+    uses?: string[];
+  }; browser?: CredentialBrowser };
   /** Query access for req.user (the subject), using ctx only to authenticate the query.
    * For command lending, req.user is the requester if only a login is missing, or the consenting
    * holder if the requester lacks access and is borrowing the holder's read permission.
@@ -368,6 +372,7 @@ export type CredentialApi = {
   supportsOwnerCommandEnv?: true;
   supportsMemberInstallView?: true;
   supportsCommandTool?: true;
+  supportsCommandToolUses?: true;
   supportsDynamicCommandDescription?: true;
   /** Older hosts omit this flag: they reject a command's `inputs`. */
   supportsCommandInputs?: true;

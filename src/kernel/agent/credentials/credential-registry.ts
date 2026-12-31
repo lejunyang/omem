@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep, win32 } from "node:path";
 import { z } from "zod";
@@ -54,7 +55,10 @@ const installer = z.object({
   install: z.custom<NonNullable<CredentialDef["provides"]["codingTools"]>[number]["install"]>(v => typeof v === "function"),
 }).strict();
 const providesSchema = z.object({
-  commandTool: installer.extend({ version: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){0,3}$/) }).optional(),
+  commandTool: installer.extend({
+    version: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){0,3}$/),
+    uses: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?: [a-zA-Z0-9_.+-]+)*$/).max(160)).max(64).optional(),
+  }).optional(),
   codingTools: z.array(installer).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "工具不能重复声明").optional(),
   browser: z.object({
     origin: z.string().url().refine(value => {
@@ -288,4 +292,22 @@ export function requireCredential(kind: string) {
   const m = credentialMethod(kind);
   if (!m) throw new HttpError(404, "凭据不可用：插件未启用或未信任，请在插件设置中选择在 omem 里运行");
   return m;
+}
+
+export function credentialInstallDirs(app: App) {
+  return [...new Set(credentialMethods().flatMap(m => declaredPaths(app, m.provides.commands).install.map(d => d.path)).filter(path => statSync(path, { throwIfNoEntry: false })?.isDirectory()))];
+}
+export async function credentialStatePaths(app: App) {
+  return declaredPaths(app, [...commandDeclarations(app.config.security.protectedCommands), ...await rememberedCredentialCommands(app)]).state;
+}
+/** Every declared login path, folders and files, relative to HOME. */
+export async function credentialStateRels(app: App) {
+  const { dirs, files } = await credentialStateLayout(app);
+  return [...new Set([...dirs, ...files])];
+}
+/** The declared login folders and login files apart: a member's account HOME gets the folders made, and only the files' folders. */
+export async function credentialStateLayout(app: App) {
+  await credentialStatePaths(app);
+  const commands = [...commandDeclarations(app.config.security.protectedCommands), ...await rememberedCredentialCommands(app)];
+  return { dirs: [...new Set(commands.flatMap(c => c.state ?? []))], files: [...new Set(commands.flatMap(c => c.stateFiles ?? []))] };
 }
