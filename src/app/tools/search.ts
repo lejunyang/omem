@@ -121,7 +121,7 @@ export function registerSourceSearchTools() {
       query: z.string().describe("自然语言问题或关键词，中英文均可"),
       space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间；默认当前空间加上它的相关空间"),
       scope: z.enum(["all", "sources", "pages", "memories", "requirements"]).optional(),
-      objects: z.enum(modes).optional().describe("另列对象入口。指定表、字段或引用用 exact，按业务问题找口径、Wiki 或成果用 usage。linked 在明确页面时核对直接引用，relations 只给精确匹配补引用。"),
+      objects: z.enum(modes).optional().describe("另列入口，原文照搜。按用途查口径用 definitions，Wiki 和案例用 wiki，工作成果用 products，未限种类用 usage。表名或引用用 exact。linked、relations 分别给 usage、exact 补引用。"),
       object_cursor: z.string().min(1).max(128).optional().describe("续查对象入口，同一条件沿用上次返回的游标"),
       source_kind: z.enum(["doc", "code", "chat", "note", "web"]).optional(),
       limit: z.number().int().min(1).max(40).optional(),
@@ -150,10 +150,13 @@ export function registerSourceSearchTools() {
       let objects: ObjectResults | undefined;
       // Directly readable spaces only. Group document exceptions below never widen the directory.
       const objectScope = a.scope ?? "all";
-      if (a.objects && !a.branch && !a.under && !a.source_kind && !ctx.view &&
+      const productScope = a.objects === "products" ? workAudience(ctx) : undefined;
+      if (a.objects && (a.objects !== "products" || productScope && (!ctx.tools || ctx.tools.has("read_source"))) && !a.branch && !a.under && !a.source_kind && !ctx.view &&
           (objectScope === "all" || objectScope === "pages" || objectScope === "sources")) {
         try {
-          objects = await findObjects({ app: ctx.app, readers: readersFor(ctx), spaces: searchedSpaces },
+          const permitted = productScope?.spaces;
+          const spaces = permitted ? searchedSpaces?.filter(id => permitted.includes(id)) ?? permitted : searchedSpaces;
+          objects = await findObjects({ app: ctx.app, readers: readersFor(ctx), spaces },
             { query: a.query, mode: a.objects, scope: objectScope, cursor: a.object_cursor });
         } catch (e) {
           if (e instanceof HttpError && e.status === 409) throw e;

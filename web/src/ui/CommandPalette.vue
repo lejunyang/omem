@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import UiCheckbox from "./UiCheckbox.vue";
+import UiSelect from "./UiSelect.vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { idQuery } from "../../../src/kernel/base/id-query";
 import { scopeQuery } from "../../../src/kernel/base/erase-scope";
@@ -17,13 +18,20 @@ const idHits = ref<IdHit[]>([]);
 type Entry = { id: string; kind: "page" | "source"; space: string; title: string; hint?: string; from?: number; to?: number;
   label: string; why: string; conflict?: boolean; via?: string };
 type SearchResults = { hits: Hit[]; objects?: { entries: Entry[]; related: Entry[]; next?: string }; objectsIncomplete?: boolean };
+const entryType = ref("linked");
+const choices = [
+  { value: "linked", label: "所有入口" },
+  { value: "definitions", label: "数据口径" },
+  { value: "wiki", label: "Wiki 和案例" },
+  { value: "products", label: "工作成果" },
+];
 const byUsage = ref(false), cursor = ref(""), nextGroup = ref("");
 const entries = ref<Entry[]>([]);
 const active = ref(0);
 const input = ref<HTMLInputElement>();
 const resultList = ref<HTMLElement>();
 const scopeAll = ref(true);
-watch([q, scopeAll, byUsage, () => state.space], () => { cursor.value = ""; }, { flush: "sync" });
+watch([q, scopeAll, byUsage, entryType, () => state.space], () => { cursor.value = ""; }, { flush: "sync" });
 const searching = ref(false);
 const failure = ref("");
 const retry = ref(0);
@@ -36,6 +44,7 @@ watch(
       opener = document.activeElement;
       q.value = "";
       byUsage.value = false;
+      entryType.value = "linked";
       stopPicking();
       await nextTick();
       input.value?.focus();
@@ -46,7 +55,7 @@ async function searchHits<T>(path: string) {
   const data = await get<{ hits: T[] }>(path).catch(() => null);
   return Array.isArray(data?.hits) ? data.hits : null;
 }
-watch([q, scopeAll, byUsage, cursor, () => state.space, () => state.palette, retry], (_, __, onCleanup) => {
+watch([q, scopeAll, byUsage, entryType, cursor, () => state.space, () => state.palette, retry], (_, __, onCleanup) => {
   const query = q.value.trim();
   hits.value = [];
   entries.value = [];
@@ -64,7 +73,7 @@ watch([q, scopeAll, byUsage, cursor, () => state.space, () => state.palette, ret
     const ids = id ? await searchHits<IdHit>(`/api/lookup?id=${encodeURIComponent(id)}`) : [];
     if (stale) return;
     if (ids) idHits.value = ids;
-    const extra = byUsage.value ? "&objects=linked" + (cursor.value ? "&object_cursor=" + encodeURIComponent(cursor.value) : "") : "";
+    const extra = byUsage.value ? "&objects=" + entryType.value + (cursor.value ? "&object_cursor=" + encodeURIComponent(cursor.value) : "") : "";
     const data = await get<SearchResults>(`/api/search?q=${encodeURIComponent(id ?? query)}&limit=14${space}${extra}`).catch(() => null);
     if (stale) return;
     if (data?.objects) {
@@ -205,10 +214,12 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
         <UiCheckbox v-model="scopeAll" size="sm" class="scope small">全部空间</UiCheckbox>
       </div>
       <div v-if="q.trim() && !picking" class="by-usage small">
-        <UiCheckbox v-model="byUsage" size="sm">加查对象、用途和问法</UiCheckbox>
-        <span class="spacer" />
-        <button v-if="cursor" type="button" class="btn ghost sm" @click="cursor = ''">第一组</button>
-        <button v-if="nextGroup" type="button" class="btn ghost sm" @click="cursor = nextGroup">下一组</button>
+        <UiCheckbox v-model="byUsage" size="sm" aria-label="加查对象、用途和问法">加查对象<span :class="{ detail: byUsage }">、用途和问法</span></UiCheckbox>
+        <UiSelect v-if="byUsage" v-model="entryType" :options="choices" aria-label="对象入口种类" size="sm" width="132px" />
+        <div v-if="cursor || nextGroup" class="groups">
+          <button v-if="cursor" type="button" class="btn ghost sm" @click="cursor = ''">第一组</button>
+          <button v-if="nextGroup" type="button" class="btn ghost sm" @click="cursor = nextGroup">下一组</button>
+        </div>
       </div>
       <div ref="resultList" class="rows">
         <template v-for="(row, i) in rows" :key="i">
@@ -303,9 +314,19 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
 .by-usage {
   padding: 7px 14px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 6px 10px;
   border-bottom: 1px solid var(--line);
+}
+.groups {
+  display: flex;
+  margin-left: auto;
+}
+@media (max-width: 600px) {
+  .by-usage { column-gap: 4px; }
+  .by-usage .detail { display: none; }
+  .groups .btn { padding-inline: 6px; }
 }
 .bar input {
   min-width: 0;

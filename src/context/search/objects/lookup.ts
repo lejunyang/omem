@@ -4,7 +4,7 @@ import { catalog, type Audience } from "./catalog.ts";
 import { neighbors, references, type EvidenceLink } from "./evidence.ts";
 import { ordered, rank, type Match } from "./rank.ts";
 
-export const modes = ["exact", "usage", "linked", "relations"] as const;
+export const modes = ["exact", "usage", "linked", "relations", "definitions", "wiki", "products"] as const;
 export type Mode = typeof modes[number];
 export type Request = { query: string; mode: Mode; scope?: "all" | "sources" | "pages"; cursor?: string; limit?: number };
 export type ObjectResults = { entries: Match[]; related: EvidenceLink[]; next?: string };
@@ -23,13 +23,21 @@ export async function findObjects(audience: Audience, request: Request): Promise
     const { cursor, mode, scope = "all" } = request;
     const limit = Math.max(1, Math.min(12, request.limit ?? 3));
     const query = request.query.trim().slice(0, 500);
-    const useTerms = mode === "usage" || mode === "linked";
+    const focus = mode === "definitions" || mode === "wiki" || mode === "products" ? mode : undefined;
+    const useTerms = !!focus || mode === "usage" || mode === "linked";
     const expand = mode === "linked" || mode === "relations";
-    const docs = query ? await catalog(audience, scope) : [];
+    const docs = query ? await catalog(audience, scope, focus) : [];
     // Do not promote a page or alias just because it mentions an inaccessible target id.
     for (const doc of docs) for (const key of doc.keywords) key.text = redactLinks(key.text);
     const candidates = rank(query, docs, useTerms);
-    if (scope !== "pages") candidates.push(...await references(audience, query));
+    if (scope !== "pages" && focus !== "wiki") {
+      const referenced = await references(audience, query);
+      if (!focus) candidates.push(...referenced);
+      else for (const r of referenced) {
+        const doc = docs.find(d => d.location.id === r.match.id);
+        if (doc) candidates.push({ ...r, match: { ...r.match, type: doc.location.type } });
+      }
+    }
     const all = ordered(candidates);
     const stamp = () => sha256(JSON.stringify([query, mode, scope, audience.readers, audience.spaces, all]));
     let start = 0;

@@ -212,3 +212,39 @@ it("材料详情的批次、明细与运行入口分开验权。收回明细权�
     expect(gone.body).not.toContain(runId);
   } finally { await server.close(); }
 });
+
+it("只在工作成果入口按清单问题和统计范围找报告，不索引批次和过程文件，逐轮核实可见范围", async () => {
+  const { findObjects } = await import("../../../src/context/search/objects/lookup.ts");
+  const { source, before, product, file } = await initial();
+  const readers = ["owner", "lin"], id = source.slice(4);
+  const entries = async (query: string, users = readers) => (await findObjects(audience(users), { query, mode: "products" })).entries;
+  expect(await entries(product.question)).toMatchObject([{ id, type: "work", matched: "question" }]);
+  expect(await entries(product.scope)).toMatchObject([{ id, type: "work", matched: "usage" }]);
+  expect(await entries("第二批")).toEqual([]);
+  expect(await entries("src:" + file.id)).toEqual([]);
+  const catalog = await writeWorkFile(app, { spaceId, path: "数据/数据源目录.md", text: "各处来源" });
+  expect(await entries("src:" + catalog.id)).toEqual([]);
+  const read = await callTool(ctx(), "search", { query: product.question, objects: "products" });
+  expect(read.text).toContain(source);
+  for (const patch of [{ tools: new Set(["search"]) }, { sourceSpaces: [] }, { commandHomeUser: null }])
+    expect((await callTool({ ...ctx(), ...patch }, "search", { query: product.question, objects: "products" })).text).not.toContain("对象入口（");
+  await setVisibility(app, id, "restricted", []);
+  expect(await entries(product.question)).toEqual([]);
+  expect(await entries("src:" + id)).toEqual([]);
+  await setVisibility(app, id, "space", []);
+  const { addSourceNote } = await import("../../../src/context/sources/intake/attention.ts");
+  await addSourceNote(app, { sourceId: before.id, kind: "outdated", note: "已由本月报告取代", by: "owner" });
+  expect(await entries(product.question)).toEqual([]);
+});
+
+it("报告到期未清理也不再从用途、标题和原引用推荐它", async () => {
+  const { findObjects } = await import("../../../src/context/search/objects/lookup.ts");
+  const { product } = await initial();
+  const q = "季度渠道结果";
+  const r = await writeWorkFile(app, { spaceId, path: "报告/" + q + ".md", text: q,
+    expires: "2025-01-01", product: { ...product, question: q }, readers: ["owner"] });
+  for (const mode of ["exact", "usage", "products"] as const) {
+    expect((await findObjects(audience(), { query: q, mode })).entries.some(m => m.id === r.id)).toBe(false);
+    expect((await findObjects(audience(), { query: "src:" + r.id, mode })).entries).toEqual([]);
+  }
+});

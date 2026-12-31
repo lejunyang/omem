@@ -18,6 +18,8 @@ export async function original(audience: Audience, spaces: string[], r: Address)
   if (!source || source.id !== r.id || r.version && r.version !== source.updatedAt || !spaces.includes(source.spaceId) || source.deletedAt || source.visibility === "private" ||
       r.historical?.at && source.updatedAt > r.historical.at ||
       source.kind === "conversation" || source.kind === "code" && !r.historical || source.level?.level === "ignore" || closedClassOf("sources", source)) return;
+  if (source.kind === "work" && source.meta.expiresAt &&
+      await (await import("../../sources/products/links.ts")).expired(app, source)) return;
   for (const reader of readers) if (await sourceVisible(app, reader, source.id) !== true) return;
   const flags = suppressed({ meta: JSON.stringify(source.meta) }, (await notesOf(app, [r.id])).get(r.id));
   if (flags(r.from, r.to)) return;

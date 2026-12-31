@@ -19,6 +19,8 @@ export type World = { id: string; name: string; at: string };
 export const methods = [
   { label: "A · 当前检索", value: "index" }, { label: "B · 精确对象", value: "exact" },
   { label: "C · 用途和问法", value: "usage" }, { label: "D · 再查引用", value: "linked" },
+  { label: "C · 只加口径", value: "definitions" }, { label: "C · 只加 Wiki 和案例", value: "wiki" },
+  { label: "C · 只加工作成果", value: "products" },
   { label: "B 加引用", value: "relations" }, { label: "只用全文", value: "text" },
 ];
 export type Head = { id: string; at: string; settings: { world?: string; at?: string; arm: string; moment: string } };

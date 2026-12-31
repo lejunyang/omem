@@ -168,3 +168,28 @@ it("原文中的配置说明只能作线索，命中场景问法和限制时分�
   expect(await first("哪些退款还在排队？")).toMatchObject({ id, matched: "question", from: 10 });
   expect(await first("实际到账时刻")).toMatchObject({ id, matched: "warning", conflict: true, from: 10 });
 });
+
+it("只给明确要找的种类排入口，Wiki 包括案例。游标、原件和显式范围不串用", async () => {
+  const { app, audience, add } = await library();
+  const query = "季度结算核实";
+  const first = await add("结算对象", "# 汇总表\n种类：指标\n## 问法\n- 季度结算核实");
+  const notes = await upsertSource(app, { spaceId: "team", kind: "note", uri: "report", title: query, text: "原样本" });
+  for (const i of [1, 2, 3, 4]) await writePage(app, "team", "cases/pay-" + i, {
+    meta: { title: query + i, kind: "case", asks: [query] }, body: `[样本](src:${notes.id}#L1-L1)`,
+  }, { commit: false });
+  const pages = await findObjects(audience, { query, mode: "wiki" });
+  expect(pages.entries).toHaveLength(3);
+  expect(pages.entries.every(m => m.type === "case")).toBe(true);
+  expect(pages.next).toBeTruthy();
+  const defs = await findObjects(audience, { query, mode: "definitions" });
+  expect(defs.entries).toMatchObject([{ id: first.id, type: "definition", matched: "question" }]);
+  await expect(findObjects(audience, { query, mode: "definitions", cursor: pages.next })).rejects.toMatchObject({ status: 409 });
+  expect((await findObjects(audience, { query, mode: "definitions", scope: "pages" })).entries).toEqual([]);
+  expect((await findObjects(audience, { query, mode: "wiki", scope: "sources" })).entries).toEqual([]);
+  for (const mode of ["definitions", "products", "wiki"] as const)
+    expect((await findObjects(audience, { query: "src:" + notes.id, mode })).entries).toEqual([]);
+  expect((await findObjects(audience, { query: "src:" + first.id, mode: "definitions" })).entries).toMatchObject([{ id: first.id, type: "definition" }]);
+  syncModules({ context: { disabled: ["cases", "definitions"] } });
+  expect((await findObjects(audience, { query, mode: "definitions" })).entries).toEqual([]);
+  expect((await findObjects(audience, { query, mode: "wiki" })).entries).toEqual([]);
+});

@@ -5,10 +5,11 @@ import { classify, closedClassOf } from "../../../kernel/modules/context-classes
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { hiddenPrivateFor, readableSourceIdsFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { definitionFields } from "../../metrics/fields.ts";
-import { DEF_DIR, isDefinitionPath } from "../../metrics/definitions.ts";
+import { DEF_DIR, isCatalogPath, isDefinitionPath } from "../../metrics/definitions.ts";
 import { flagsFromMeta } from "../../sources/guard.ts";
 import { effectiveLevel, notesOf, notesOn, type SourceNote } from "../../sources/intake/attention.ts";
 
+export type Focus = "definitions" | "wiki" | "products";
 export type Audience = { app: App; readers: readonly string[]; spaces?: readonly string[] };
 export type Location = { id: string; space: string; revision: string; title: string; type: "definition" | "work" | "page" | "case" | "source" };
 export type Term = { field: string; text: string; line?: number; conflict?: boolean };
@@ -35,23 +36,32 @@ export async function permitted({ app, readers, spaces }: Audience, cap: "source
   return [...new Set(scope)].filter(s => (!allowed || allowed.includes(s)) && (!readable || readable.includes(s))).sort();
 }
 
-async function workIn({ app, readers }: Audience, space: string) {
-  // Work products need only a path and title. Ignore process files even for a literal name.
+async function workIn({ app, readers }: Audience, space: string, focus?: Focus) {
+  // Excluded files are not candidates, even for a literal name.
   const rows = (await all<Source & { body: string }>(app.db, `select id,space_id,kind,uri,title,hash,meta,
       attention,attention_by,node_level,node_level_by,case when uri like ? then text else '' end as body
       from sources where space_id=? and kind='work' and deleted_at is null and visibility <> 'private' order by id`,
     `work/${DEF_DIR}/%`, space))
-    .filter(r => !closedClassOf("sources", r) && effectiveLevel(r).level !== "ignore");
+    .filter(r => !closedClassOf("sources", r) && effectiveLevel(r).level !== "ignore" &&
+      (!focus || isDefinitionPath(r.uri) === (focus === "definitions")));
   if (!rows.length) return [];
   const visible = await readableSourceIdsFor(app, readers, rows.map(r => r.id), space);
   const notes = await notesOf(app, [...visible]);
   const out: Document[] = [];
+  const products = new Map<string, number>();
   for (const row of rows) {
     if (!visible.has(row.id)) continue;
     const skip = suppressed(row, notes.get(row.id));
     // A title can have been derived from a blocked line. Do not use it as an alternative route.
     if (skip()) continue;
     const definition = isDefinitionPath(row.uri);
+    const meta = json<{ expiresAt?: string; writes?: number; process?: boolean }>(row.meta, {});
+    if (meta.expiresAt && Date.parse(meta.expiresAt) <= Date.now() &&
+        await (await import("../../sources/products/links.ts")).expired(app, { id: row.id, meta })) continue;
+    if (focus === "products") {
+      if (meta.process || isCatalogPath(row.uri)) continue;
+      products.set(row.id, Number(meta.writes ?? 0));
+    }
     const keywords: Term[] = [];
     if (definition) {
       for (const field of definitionFields(row.id, row.uri, row.body, true)) {
@@ -63,6 +73,13 @@ async function workIn({ app, readers }: Audience, space: string) {
     const title = keywords.find(k => k.field === "title")?.text ?? row.title;
     out.push({ location: { type: definition ? "definition" : "work", id: row.id, space, title, revision: revision(row.id, row.hash) },
       path: row.uri, keywords, conflict: keywords.some(k => k.conflict) });
+  }
+  if (products.size) {
+    const hints = await (await import("../../sources/products/store.ts")).productTerms(app, space, products);
+    for (const doc of out) {
+      const hint = hints.get(doc.location.id);
+      if (hint) doc.keywords.push({ field: "question", text: hint.question }, { field: "usage", text: hint.scope });
+    }
   }
   return out;
 }
@@ -85,9 +102,9 @@ async function pagesIn({ app, readers }: Audience, space: string): Promise<Docum
 }
 
 /** No shared cache or copied bodies. Rebuild using only the current readers' visible metadata. */
-export async function catalog(audience: Audience, scope: "all" | "sources" | "pages") {
+export async function catalog(audience: Audience, scope: "all" | "sources" | "pages", focus?: Focus) {
   const docs: Document[] = [];
-  if (scope !== "pages") for (const space of await permitted(audience, "sources.view")) docs.push(...await workIn(audience, space));
-  if (scope !== "sources") for (const space of await permitted(audience, "wiki.view")) docs.push(...await pagesIn(audience, space));
+  if (scope !== "pages" && focus !== "wiki") for (const space of await permitted(audience, "sources.view")) docs.push(...await workIn(audience, space, focus));
+  if (scope !== "sources" && (!focus || focus === "wiki")) for (const space of await permitted(audience, "wiki.view")) docs.push(...await pagesIn(audience, space));
   return docs;
 }

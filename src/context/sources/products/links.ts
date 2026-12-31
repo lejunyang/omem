@@ -18,7 +18,7 @@ export async function allowed(a: Audience, source: Source) {
     (await readableSourceIdsFor(a.app, a.readers, [source.id], source.spaceId)).has(source.id);
 }
 
-export const expired = async (app: App, source: Source) => {
+export const expired = async (app: App, source: Pick<Source, "id" | "meta">) => {
   const meta = source.meta as WorkMeta;
   return !!meta.expiresAt && Date.parse(meta.expiresAt) <= Date.now() &&
     !(meta.process && !meta.keep && await workFileHeld(app, source.id, meta));
