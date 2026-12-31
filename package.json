@@ -96,6 +96,7 @@
     "dist/schema/postgres/columns.json",
     "schema/mysql/*.sql",
     "schema/mysql/migrations/*.sql",
+    "schema/mysql/modules/*/*.sql",
     "schema/postgres/*.sql",
     "schema/postgres/migrations/*.sql",
     "schema/postgres/modules/*/*.sql",
