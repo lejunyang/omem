@@ -61,7 +61,7 @@ it("非写作角色新建有出处的普通知识页仍须提名", async () => {
 it("写作角色新建知识页后，收录角色可以更新", async () => {
   const saved = await callTool({ ...ctx, role: "wiki-writer" }, "write_page", page);
   expect(saved.isError, saved.text).toBe(false);
-  expect((await callTool(ctx, "write_page", { ...page, body: "差旅报销交财务审核。" })).isError).toBe(false);
+  expect((await callTool(ctx, "write_page", { ...page, base: (await readPage(app, spaceId, page.page)).revision, body: "差旅报销交财务审核。" })).isError).toBe(false);
   expect((await readPage(app, spaceId, page.page)).body.trim()).toBe("差旅报销交财务审核。");
 });
 
@@ -84,8 +84,10 @@ it("主助手自己没有 write_page：提名新页的回执里有提名编号�
 });
 
 it("网页手工新建和编辑不受 Agent 规则限制", async () => {
+  let base: string | undefined;
   for (const body of ["初稿", "修订"]) {
-    const res = await server.inject({ method: "PUT", url: "/api/wiki/personal/page/manual", payload: { title: "手写页", body } });
+    const res = await server.inject({ method: "PUT", url: "/api/wiki/personal/page/manual", payload: { base, title: "手写页", body } });
+    base = res.json().revision;
     expect(res.statusCode, res.body).toBe(200);
     expect((await readPage(app, spaceId, "manual")).body.trim()).toBe(body);
   }
@@ -214,7 +216,9 @@ it("只读成员只能打开收起的页，个人空间可以收起，恢复遇�
   const root = `/api/wiki/${own}`;
   expect((await server.inject({ ...post, headers, url: root + "/shelve" })).statusCode).toBe(200);
   expect((await server.inject({ url: root + "/shelved", headers })).json()).toHaveLength(2);
-  await writePage(app, own, "a", { meta: { title: "新页" }, body: "新正文" });
+  await expect(writePage(app, own, "a", { meta: { title: "新页" }, body: "新正文" })).rejects.toMatchObject({ status: 409 });
+  // A file placed manually still must not be overwritten by restoration.
+  writeFileSync(pageFile(app, own, "a"), "# 新页\n\n新正文");
   const result = await server.inject({ method: "POST", url: root + "/unshelve", headers, payload: { slugs: payload.slugs } });
   expect(result.json().results).toEqual([{ slug: "a", ok: false, error: "原路径已被新页占用" }, { slug: "b", ok: true }]);
   expect((await readPage(app, own, "a")).body).toContain("新正文");

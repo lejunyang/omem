@@ -11,7 +11,7 @@ import { remember } from "../../../../src/context/memory/store.ts";
 import { anchorHolder, citedForReview, holderAnchors } from "../../../../src/context/sources/links/cite-anchors.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { pagesToCheck } from "../../../../src/context/wiki/upkeep.ts";
-import { confirmPage, listPages, pageContext, staleDetail, writePage } from "../../../../src/context/wiki/store.ts";
+import { pageBase, confirmPage, listPages, pageContext, staleDetail, writePage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 const app = await testApp();
@@ -24,7 +24,7 @@ const refund = ["export function refund(order) {", "  if (order.paid) {", "    r
 const code = async (uri: string, text: string) => (await upsertSource(app, { spaceId: "shop", kind: "code", uri, title: uri, text })).id;
 const doc = async (uri: string, text: string) => (await upsertSource(app, { spaceId: "shop", kind: "doc", uri, title: "退款规则", text })).id;
 const stale = async (slug: string) => (await listPages(app, "shop")).find((p) => p.slug === slug)!.staleSources;
-const page = (slug: string, body: string) => writePage(app, "shop", slug, { meta: { title: slug }, body }, { actor: "agent", message: "test" });
+const page = (slug: string, body: string) => writePage(app, "shop", slug, { meta: { title: slug }, body }, { base: pageBase(app, "shop", slug), actor: "agent", message: "test" });
 const memReview = async () => (await all<{ input: string }>(app.db, "select input from runs where kind = 'memory-review' order by created_at")).map((r) => JSON.parse(r.input) as { cited?: string[] });
 
 describe("wiki pages follow their anchors", () => {

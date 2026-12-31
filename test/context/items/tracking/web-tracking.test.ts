@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alsoIn, blockers, day, filterRows, lanes, leftOut, ownerOptions, ownerText, related, stayed, type Row, type Stage, type Ticket } from "../../../../web/src/modules/tracking/lib/overview.ts";
+import { alsoIn, blockers, day, dueOf, filterRows, stageOptions, lanes, leftOut, ownerOptions, ownerText, related, stayed, type Row, type Stage, type Ticket } from "../../../../web/src/modules/tracking/lib/overview.ts";
 import { changeText, columnIndex, placeStage, startColumns, undoRequest, type Change, type KnownStage, type Names } from "../../../../web/src/modules/tracking/lib/settings.ts";
 import { newRow, rowDone, signalOptions, toPart, toRow, type Part, type Signal } from "../../../../web/src/modules/tracking/lib/signals.ts";
 import { setTimeZone } from "../../../../web/src/lib/time.ts";
@@ -15,6 +15,23 @@ const row = (title: string, more: Partial<Row> = {}): Row => ({
 });
 
 describe("总览怎么读", () => {
+  it("本地需求不伪造单据，能按本轮指派、阶段和负责人筛选", () => {
+    const r = row("本地结算", { objects: [], columns: ["@local"], request: { acceptedAt: "2026-12-21", current: [
+      { id: "review", name: "核实", state: "doing", assignee: { id: "wang", name: "小王" } },
+    ] } });
+    expect(related(r)).toEqual([]);
+    expect(dueOf(r)).toBeNull();
+    expect(ownerOptions([r])).toContainEqual({ value: "stage:wang", label: "当前阶段 · 小王" });
+    expect(stageOptions([r])).toEqual([{ value: "核实", label: "核实" }]);
+    const filter = { column: "", owner: "lin", tier: "", signal: "", unreadable: false, q: "", stage: "核实" };
+    expect(filterRows([r], filter)).toEqual([r]);
+    expect(filterRows([r], { ...filter, owner: "stage:wang" })).toEqual([r]);
+    expect(filterRows([r], { ...filter, stage: "测试" })).toEqual([]);
+    expect(filterRows([r], { ...filter, approval: "unknown" })).toEqual([r]);
+    r.request!.reviews = [{ id: "r", stage: "核实", status: "passed", reviewer: { id: "c", name: "小陈" } }];
+    expect(filterRows([r], { ...filter, approval: "unknown" })).toEqual([]);
+    expect(filterRows([r], { ...filter, owner: "review:c", approval: "passed" })).toEqual([r]);
+  });
   it("停了几天写服务端算好的工作日；只有日期的不按时区挪", () => {
     expect(stayed(stage("fe", "研发", "2026-12-18", 3), now)).toBe("停了 3 个工作日");
     expect(stayed(stage("fe", "研发", "2026-12-19", 0), now)).toBe("还没过一个工作日");

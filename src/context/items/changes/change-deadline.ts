@@ -3,16 +3,26 @@ import { cancelAsk } from "../../../kernel/asks/asks.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notifyChange } from "./change-notice.ts";
-import { json, now } from "../../../core/util.ts";
+import { HttpError, json, now } from "../../../core/util.ts";
 import { refName } from "../work/evidence.ts";
 import { getItem, upsertItem } from "../store.ts";
-
-type Deadline = { id: string; item_id: string; due: string | null; summary: string; refs: string; ask_id: string | null };
+import { checkDue, markDue, type Deadline } from "./due.ts";
+export type { Deadline } from "./due.ts";
 
 export async function applyDeadline(app: App, c: Deadline, actor: "agent" | "user", runId?: string) {
   const item = await getItem(app, c.item_id), refs = json<string[]>(c.refs, []);
+  const guard = await checkDue(app, c, item, actor);
+  if (guard.why) {
+    if (actor === "user") throw new HttpError(409, guard.why + "，请打开事项核对当前截止时间");
+    const prev = await one<{ detail: string | null }>(app.db, "select detail from item_changes where id=?", c.id);
+    await run(app.db, "update item_changes set status='dismissed',detail=?,updated_at=? where id=? and item_id=? and status in ('noted','asked')",
+      [prev?.detail, "保留现有截止时间。" + guard.why].filter(Boolean).join("\n"), now(), c.id, item.id);
+    if (c.ask_id) await cancelAsk(app, c.ask_id, guard.why);
+    return false;
+  }
   const changed = item.dueAt !== c.due && !(item.dueAt?.includes("T") && c.due?.includes("T") && Date.parse(item.dueAt) === Date.parse(c.due));
   if (changed) await upsertItem(app, c.item_id, { dueAt: c.due, sourceRefs: refs, note: `${c.summary}（依据：${refs.join(" ")}）` }, actor, runId);
+  if (guard.decidedAt || !changed) await markDue(app, item.id, actor, guard.decidedAt);
   await run(app.db, "update item_changes set status='merged',updated_at=? where id=?", now(), c.id);
   if (actor === "agent" && c.ask_id) await cancelAsk(app, c.ask_id, "截止时间已经更新");
   if (changed) for (const other of await all<{ id: string; ask_id: string | null }>(app.db, "select id,ask_id from item_changes where item_id=? and type='deadline' and status='asked' and id!=?", c.item_id, c.id)) {

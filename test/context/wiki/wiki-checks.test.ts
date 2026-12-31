@@ -11,7 +11,7 @@ import { createSpace, relateSpaces, updateSpace } from "../../../src/core/spaces
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { checkPageWrite, citeIssues, codeRefIssues, lostEntries, HARD_LENGTH, mermaidIssues, staleCodeIndexes, textLength } from "../../../src/context/wiki/checks.ts";
-import { readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = await testApp();
@@ -30,7 +30,7 @@ const branch = await src("wt", "src/refund/apply.ts", "export function applyRefu
 const code = await src("repo", "src/refund/apply.ts", "export function applyRefund() {\n  return 1;\n}\n", "code");
 const hidden = await src("secret", "plan.md", "内部方案");
 await run(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,exported) values(?,?,?,?,?,?,?,1)", code, "repo", "applyRefund", "applyRefund", "function", 1, 3);
-const page = (spaceId: string, slug: string, body: string, kind = "guide") => writePage(app, spaceId, slug, { meta: { title: slug, kind }, body }, { commit: false });
+const page = (spaceId: string, slug: string, body: string, kind = "guide") => writePage(app, spaceId, slug, { meta: { title: slug, kind }, body }, { base: pageBase(app, spaceId, slug), commit: false });
 const agentCtx = async (runId: string | null, spaceId = "biz") => (await toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId, spaces: null, tools: null, actor: "agent" })))!;
 const doneRun = async () => {
   const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "biz", title: "改首页" });
@@ -53,7 +53,7 @@ describe("entries a rewritten home or folder page loses", async () => {
   it("write_page refuses the first time in a run, puts them back the second time, and at once outside a run", async () => {
     await page("biz", "index", before, "index");
     const runId = await doneRun();
-    const args = { page: "index", title: "首页", kind: "index", summary: "s", body: "- [[flows/refund|退款]]" };
+    const args = { base: (await readPage(app, "biz", "index")).revision, page: "index", title: "首页", kind: "index", summary: "s", body: "- [[flows/refund|退款]]" };
     const first = await callTool(await agentCtx(runId), "write_page", args);
     expect(first.isError).toBe(true);
     expect(first.text).toContain("flows/ship");
@@ -68,7 +68,7 @@ describe("entries a rewritten home or folder page loses", async () => {
     // Outside a run nobody would see a refusal: they go back at once.
     await page("biz", "cases/index", "排查案例", "index");
     await page("biz", "cases/index", "- [[cases/a]]\n- [[cases/b]]", "index");
-    const direct = await callTool(await agentCtx(null), "write_page", { page: "cases/index", title: "排查案例", kind: "index", summary: "s", body: "- [[cases/a]]" });
+    const direct = await callTool(await agentCtx(null), "write_page", { base: (await readPage(app, "biz", "cases/index")).revision, page: "cases/index", title: "排查案例", kind: "index", summary: "s", body: "- [[cases/a]]" });
     expect(direct.isError, direct.text).toBe(false);
     expect((await readPage(app, "biz", "cases/index")).body).toContain("[[cases/b|cases/b]]");
   });

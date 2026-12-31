@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import UiCheckbox from "./UiCheckbox.vue";
+import UiSelect from "./UiSelect.vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { idQuery } from "../../../src/kernel/base/id-query";
 import { scopeQuery } from "../../../src/kernel/base/erase-scope";
@@ -14,10 +15,23 @@ const router = useRouter();
 const q = ref("");
 const hits = ref<Hit[]>([]);
 const idHits = ref<IdHit[]>([]);
+type Entry = { id: string; kind: "page" | "source"; space: string; title: string; hint?: string; from?: number; to?: number;
+  label: string; why: string; conflict?: boolean; via?: string };
+type SearchResults = { hits: Hit[]; objects?: { entries: Entry[]; related: Entry[]; next?: string }; objectsIncomplete?: boolean };
+const entryType = ref("linked");
+const choices = [
+  { value: "linked", label: "所有入口" },
+  { value: "definitions", label: "数据口径" },
+  { value: "wiki", label: "Wiki 和案例" },
+  { value: "products", label: "工作成果" },
+];
+const byUsage = ref(false), cursor = ref(""), nextGroup = ref("");
+const entries = ref<Entry[]>([]);
 const active = ref(0);
 const input = ref<HTMLInputElement>();
 const resultList = ref<HTMLElement>();
 const scopeAll = ref(true);
+watch([q, scopeAll, byUsage, entryType, () => state.space], () => { cursor.value = ""; }, { flush: "sync" });
 const searching = ref(false);
 const failure = ref("");
 const retry = ref(0);
@@ -29,6 +43,8 @@ watch(
     if (open) {
       opener = document.activeElement;
       q.value = "";
+      byUsage.value = false;
+      entryType.value = "linked";
       stopPicking();
       await nextTick();
       input.value?.focus();
@@ -39,9 +55,11 @@ async function searchHits<T>(path: string) {
   const data = await get<{ hits: T[] }>(path).catch(() => null);
   return Array.isArray(data?.hits) ? data.hits : null;
 }
-watch([q, scopeAll, () => state.space, () => state.palette, retry], (_, __, onCleanup) => {
+watch([q, scopeAll, byUsage, entryType, cursor, () => state.space, () => state.palette, retry], (_, __, onCleanup) => {
   const query = q.value.trim();
   hits.value = [];
+  entries.value = [];
+  nextGroup.value = "";
   idHits.value = [];
   active.value = 0;
   failure.value = "";
@@ -55,10 +73,16 @@ watch([q, scopeAll, () => state.space, () => state.palette, retry], (_, __, onCl
     const ids = id ? await searchHits<IdHit>(`/api/lookup?id=${encodeURIComponent(id)}`) : [];
     if (stale) return;
     if (ids) idHits.value = ids;
-    const text = await searchHits<Hit>(`/api/search?q=${encodeURIComponent(id ?? query)}&limit=14${space}`);
+    const extra = byUsage.value ? "&objects=" + entryType.value + (cursor.value ? "&object_cursor=" + encodeURIComponent(cursor.value) : "") : "";
+    const data = await get<SearchResults>(`/api/search?q=${encodeURIComponent(id ?? query)}&limit=14${space}${extra}`).catch(() => null);
     if (stale) return;
-    if (text) hits.value = text.filter(h => h.type !== "requirement" || pageOn("/code/reqs"));
-    if (!text) failure.value = id && ids ? "正文搜索失败。" : "搜索失败。";
+    if (data?.objects) {
+      entries.value = [...data.objects.entries, ...data.objects.related];
+      nextGroup.value = data.objects.next || "";
+    }
+    if (data?.hits) hits.value = data.hits.filter(h => h.type !== "requirement" || pageOn("/code/reqs"));
+    if (!data?.hits) failure.value = cursor.value ? "这组结果已不可用，请从头查。" : id && ids ? "正文搜索失败。" : "搜索失败。";
+    else if (data.objectsIncomplete) failure.value = "对象查找未完成，可先看原文。";
     else if (!ids) failure.value = "按编号查找失败。";
     searching.value = false;
   }, id ? 0 : 180);
@@ -71,7 +95,7 @@ const OWN_KINDS = ["conversation", "activity", "work", "code"];
 type Picked = { key: string; id: string; from?: number; to?: number };
 const picking = ref(false), picked = ref<Picked[]>([]);
 function stopPicking() { picking.value = false; picked.value = []; }
-watch(picking, () => { active.value = 0; input.value?.focus(); });
+watch(picking, () => { if (picking.value) byUsage.value = false; active.value = 0; input.value?.focus(); });
 function cancel() {
   if (picking.value) stopPicking();
   else state.palette = false;
@@ -122,7 +146,7 @@ const hitRows = computed(() =>
     return out;
   }),
 );
-const rows = computed(() => picking.value ? hitRows.value.filter((r) => "twins" in r || material(r.hit)) : [...idHits.value.map((h) => ({ idHit: h })), ...actions.value.slice(0, 1), ...hitRows.value, ...actions.value.slice(1)] as ({ idHit: IdHit } | { hit: Hit; twin?: boolean } | { twins: Hit } | (typeof actions.value)[number])[]);
+const rows = computed(() => picking.value ? hitRows.value.filter((r) => "twins" in r || material(r.hit)) : [...idHits.value.map((h) => ({ idHit: h })), ...actions.value.slice(0, 1), ...entries.value.map(entry => ({ entry })), ...hitRows.value, ...actions.value.slice(1)] as ({ idHit: IdHit } | { entry: Entry } | { hit: Hit; twin?: boolean } | { twins: Hit } | (typeof actions.value)[number])[]);
 const idLabel: Record<IdHit["type"], string> = { run: "运行", memory: "记忆", source: "材料", item: "事项", message: "消息", conversation: "对话", rule: "规则", page: "页面", notification: "通知" };
 function openId(h: IdHit) {
   if (h.type === "run") router.push(`/runs/${h.id}`);
@@ -152,7 +176,11 @@ function choose(i: number) {
   if (picking.value) return void ("hit" in row && pickHit(row.hit));
   state.palette = false;
   if ("idHit" in row) openId(row.idHit);
-  else if ("hit" in row) {
+  else if ("entry" in row) {
+    const e = row.entry;
+    if (e.kind === "page") router.push("/wiki/" + e.id);
+    else openCitation({ kind: "source", id: e.id, from: e.from, to: e.to }, true);
+  } else if ("hit" in row) {
     const h = row.hit;
     if (h.type === "page") router.push(`/wiki/${h.spaceId}/${h.path}`);
     else if (h.type === "requirement") router.push(`/code/reqs/${encodeURIComponent(h.id)}`);
@@ -185,6 +213,14 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
         <span v-if="searching" class="spinner" aria-label="搜索中" />
         <UiCheckbox v-model="scopeAll" size="sm" class="scope small">全部空间</UiCheckbox>
       </div>
+      <div v-if="q.trim() && !picking" class="by-usage small">
+        <UiCheckbox v-model="byUsage" size="sm" aria-label="加查对象、用途和问法">加查对象<span :class="{ detail: byUsage }">、用途和问法</span></UiCheckbox>
+        <UiSelect v-if="byUsage" v-model="entryType" :options="choices" aria-label="对象入口种类" size="sm" width="132px" />
+        <div v-if="cursor || nextGroup" class="groups">
+          <button v-if="cursor" type="button" class="btn ghost sm" @click="cursor = ''">第一组</button>
+          <button v-if="nextGroup" type="button" class="btn ghost sm" @click="cursor = nextGroup">下一组</button>
+        </div>
+      </div>
       <div ref="resultList" class="rows">
         <template v-for="(row, i) in rows" :key="i">
           <button v-if="'idHit' in row" class="row-item id-hit" :class="{ on: i === active }" @mouseenter="active = i" @click="choose(i)">
@@ -194,6 +230,16 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
               <span class="snip ellipsis muted">{{ row.idHit.snippet }}</span>
             </span>
             <span class="muted small mono">{{ row.idHit.id.length > 24 ? row.idHit.id.slice(0, 24) + "…" : row.idHit.id }}</span>
+          </button>
+          <button v-else-if="'entry' in row" class="row-item" :class="{ on: i === active }" @mouseenter="active = i" @click="choose(i)">
+            <span class="badge accent">{{ row.entry.via ? "原文" : row.entry.label }}</span>
+            <span class="main">
+              <span class="ttl">{{ row.entry.title }}</span>
+              <span class="snip muted">{{ row.entry.why }}{{ row.entry.hint ? " · " + row.entry.hint : "" }}
+                <span v-if="row.entry.conflict" class="warn"> · 有易混条件或待确认项</span>
+              </span>
+            </span>
+            <span class="muted small space">{{ spaceName(row.entry.space) }}</span>
           </button>
           <button v-else-if="'twins' in row" class="row-item twins muted small" :class="{ on: i === active }" :aria-expanded="unfolded.has(row.twins.id)" @mouseenter="active = i" @click="choose(i)">
             <Icon :name="unfolded.has(row.twins.id) ? 'down' : 'right'" :size="12" />另有 {{ row.twins.sameAs!.length }} 份相同内容
@@ -217,10 +263,10 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
         </template>
         <div v-if="searching" class="muted small pad row searching"><span class="spinner" />搜索中…</div>
         <div v-else-if="failure" class="small pad row" role="alert">
-          {{ failure }}<button type="button" class="btn sm" @click="retry++; input?.focus()">重试</button>
+          {{ failure }}<button type="button" class="btn sm" @click="cursor = ''; retry++; input?.focus()">重试</button>
         </div>
         <div v-else-if="q.trim() && picking && !rows.length" class="muted small pad">没有可勾选的材料。</div>
-        <div v-else-if="q.trim() && !hits.length && !idHits.length" class="muted small pad">没有直接命中。按回车让助理调查。</div>
+        <div v-else-if="q.trim() && !hits.length && !idHits.length && !entries.length" class="muted small pad">没有直接命中。按回车让助理调查。</div>
       </div>
       <div class="foot muted small">
         <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> {{ picking ? "勾选" : "打开" }} · <kbd>Esc</kbd> {{ picking ? "不勾了" : "关闭" }}</span>
@@ -265,7 +311,25 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
   border-bottom: 1px solid var(--line);
   color: var(--muted);
 }
+.by-usage {
+  padding: 7px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.groups {
+  display: flex;
+  margin-left: auto;
+}
+@media (max-width: 600px) {
+  .by-usage { column-gap: 4px; }
+  .by-usage .detail { display: none; }
+  .groups .btn { padding-inline: 6px; }
+}
 .bar input {
+  min-width: 0;
   flex: 1;
   border: 0;
   outline: 0;

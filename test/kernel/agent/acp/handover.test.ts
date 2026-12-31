@@ -5,6 +5,9 @@ import type { App } from "../../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { setKey, useKeyHome } from "../../../../src/kernel/agent/ai/ai-keys.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { addRunEvent } from "../../../../src/kernel/agent/runs/events.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun, getRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
@@ -25,12 +28,27 @@ beforeEach(async () => {
 });
 afterEach(() => app.db.close());
 
-const go = async (use: string[]) => {
+const go = async (use: string[], checkRead = false) => {
   app.config.agents.policy = policySchema.parse({ classes: { agents: { use: use.map(id => `ai:${id}`), order: "fixed", strict: true } } });
   const run = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "整理", input: {} });
+  let source = "";
+  if (checkRead) {
+    source = (await upsertSource(app, { spaceId: "personal", title: "报销时点", kind: "note", uri: "time.md",
+      text: "只适用于上个月的记录\n以回执为准" })).id;
+    const read = await callTool({ app, userId: "owner", actor: "agent", runId: run.id, spaceId: "personal", spaces: ["personal"], tools: null },
+      "read_source", { source, from: 1, to: 2 });
+    expect(read.isError).toBe(false);
+    const profile = app.config.agents.profiles.find(p => p.id === "limited")!;
+    profile.env = { ...profile.env, FAKE_READ_RESPONSE: read.text };
+  }
+  const echoes: Promise<unknown>[] = [];
   const result = await runRole(app, { role: "assistant", runId: run.id, spaceId: "personal", task: "整理本月的报销材料", userId: "owner", requiredTools: [],
-    onEvent: (e) => { if (e.type === "status") said.push(e.text); } });
-  return { result, run: await getRun(app, run.id) };
+    onEvent: (e) => {
+      if (e.type === "status") said.push(e.text);
+      if (checkRead && e.type === "tool" && e.status === "completed") echoes.push(addRunEvent(app, run.id, e.type, e));
+    } });
+  await Promise.all(echoes);
+  return { result, source, run: await getRun(app, run.id) };
 };
 let said: string[] = [];
 beforeEach(() => { said = []; });
@@ -51,7 +69,9 @@ it("限额 key 的会话满了，剩下的先交给允许范围里不限额的 A
 }, 60_000);
 
 it("范围里只有限额的 AI 时，留在原来的 key 上换新会话", async () => {
-  const { result } = await go(["limited", "limited-2"]);
+  const { result, run, source } = await go(["limited", "limited-2"], true);
+  expect((await runEvents(app, run.id)).some(e => e.type === "source-echo")).toBe(true);
+  expect(prompts().at(-1)!).toContain("src:" + source + "#L1-L2");
   expect(result.ai.profile).toBe("limited");
   expect(result.text).toContain("做完了，共 12 步。");
   expect(said.some(t => t.includes("换第 2 个会话接着做"))).toBe(true);

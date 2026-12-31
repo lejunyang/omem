@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 import Icon from "../../../ui/Icon.vue";
 import TrackingCard from "./TrackingCard.vue";
 import { lanes, type Column, type Row } from "../lib/overview";
@@ -19,13 +20,18 @@ const open = (key: string) => !narrow.value || (toggled.value[key] ?? key === fi
 
 <template>
   <div class="lanes">
-    <section v-for="l in board" :key="l.key" class="lane" :class="{ bare: !l.rows.length }">
+    <section v-for="l in board" :key="l.key" class="lane" :class="{ bare: !l.rows.length, solo: board.length === 1 && !!l.rows[0]?.request && l.rows.length < 30 }">
       <h2 class="head">
         <button v-if="narrow" type="button" :aria-expanded="open(l.key)" @click="toggled[l.key] = !open(l.key)"><Icon name="right" :size="13" class="chev" :class="{ open: open(l.key) }" />{{ l.name }}<span class="n">{{ l.rows.length }}</span></button>
         <template v-else>{{ l.name }}<span class="n">{{ l.rows.length }}</span></template>
       </h2>
       <template v-if="open(l.key)">
-        <TrackingCard v-for="r in l.rows" :key="r.item.id" :row="r" :space="space" :column="l.key" :columns="all" :now="now" />
+        <VirtualList v-if="l.rows.length >= 30" :items="l.rows" :item-key="r => r.item.id" :estimate="168" class="large">
+          <template #default="{ item: r }">
+            <TrackingCard :row="r" :space="space" :column="l.key" :columns="all" :now="now" />
+          </template>
+        </VirtualList>
+        <TrackingCard v-else v-for="r in l.rows" :key="r.item.id" :row="r" :space="space" :column="l.key" :columns="all" :now="now" />
         <span v-if="!l.rows.length" class="none">没有</span>
       </template>
     </section>
@@ -35,6 +41,11 @@ const open = (key: string) => !narrow.value || (toggled.value[key] ?? key === fi
 <style scoped>
 .lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 14px; align-items: start; overflow-x: auto; padding-bottom: 8px; }
 .lane { display: grid; gap: 8px; min-width: 0; }
+.large :deep(.v-row) { padding-bottom: 8px; }
+@media (min-width: 761px) {
+  .lane.solo { grid-template-columns: repeat(auto-fill, minmax(min(290px,100%), 1fr)); gap: 12px; }
+  .lane.solo .head { grid-column: 1 / -1; }
+}
 .head { padding-top: 7px; border-top: 3px solid var(--line-strong); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
 .lane.bare .head { border-top-color: var(--line); color: var(--muted); font-weight: 400; }
 .n { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }

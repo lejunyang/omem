@@ -313,11 +313,21 @@ export async function collectedExecution(ctx: ToolContext, call: Call, command: 
   const mounts = await executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method)
     .catch(error => explainMissing(ctx, executionScope, call.command, error));
   if (isolatedLogin) Object.assign(mounts.env, await commandLogin(ctx.app, user, method, command, call.args, signal));
-  if (tool) {
-    const bin = "/opt/omem-command-tool";
-    mounts.installView.push({ source: tool.executable, path: join(bin, tool.name) });
+  if (tool && "modules" in tool) {
+    const modules = "/opt/omem-command-modules";
+    mounts.installView.push({ source: tool.modules, path: modules });
+    mounts.env.NODE_PATH = modules;
+  } else if (tool) {
+    const root = "/opt/omem-command-tool";
+    if (tool.pathEnv) {
+      // A companion can require files next to its executable. Only expose this approved version.
+      mounts.installView.push({ source: dirname(dirname(tool.executable)), path: root });
+      mounts.env[tool.pathEnv] = join(root, "bin", tool.name);
+    } else {
+      mounts.installView.push({ source: tool.executable, path: join(root, tool.name) });
+      mounts.env.PATH = root + ":" + mounts.env.PATH;
+    }
     if (tool.session) mounts.installView.push(tool.session);
-    mounts.env.PATH = bin + ":" + mounts.env.PATH;
   }
   const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, async () => await check(place.cwd));
   return { child, shared: place.shared };

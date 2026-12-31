@@ -90,7 +90,9 @@ it("旧子运行沿父运行找成员，写作和核对仅收到可读材料，�
     else await setRunOutput(app, job.id, { pageCheck: { findings: [] } });
     return answer;
   });
-  await handle(job);
+  // 核对者没看到受限原文也没报问题，发布仍须拦下草稿中已不可读的引用。
+  await expect(handle(job)).rejects.toMatchObject({ status: 409 });
+  expect(pageExists(app, spaceId, brief.slug)).toBe(false);
   expect(role.mock.calls.map(([, r]) => r.role)).toEqual(["wiki-writer", "wiki-checker"]);
   for (const [, request] of role.mock.calls) {
     expect(request).toMatchObject({ userId, readScope: [spaceId], alsoRead: [spaceId] });

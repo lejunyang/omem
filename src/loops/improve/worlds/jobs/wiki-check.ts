@@ -5,7 +5,7 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { createRun, getRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { scheduleAudit, type Verdict } from "../../../../context/sources/quality/audit.ts";
 import { firstExam } from "../../../../context/wiki/outline/exam.ts";
-import { readPage, writePage, type Page } from "../../../../context/wiki/store.ts";
+import { pageBase, readPage, writePage, type Page } from "../../../../context/wiki/store.ts";
 import { recordCheck, type Draft, type Finding, type PageBrief } from "../../../../context/wiki/verify.ts";
 import type { World } from "../inside.ts";
 
@@ -26,10 +26,10 @@ async function briefOf({ app }: World, { spaceId, slug, meta }: Page): Promise<P
 async function publish({ app }: World, page: Page, body: string, brief: PageBrief) {
   const { spaceId, slug, meta } = page, { userId } = await hostAccount(app);
   const writer = await createRun(app, { kind: "wiki-write", spaceId, userId, title: `待核对：${meta.title}`, input: { brief } });
-  const draft: Draft = { slug, title: meta.title, summary: meta.summary ?? "", kind: meta.kind ?? "page", section: meta.section, body };
+  const draft: Draft = { base: page.revision, slug, title: meta.title, summary: meta.summary ?? "", kind: meta.kind ?? "page", section: meta.section, body };
   // Ended before the queue sees it: this run writes nothing.
   await run(app.db, "update runs set status = 'done', finished_at = ?, output = ? where id = ?", now(), JSON.stringify({ draft }), writer.id);
-  await writePage(app, spaceId, slug, { meta, body }, { actor: "agent", runId: writer.id });
+  await writePage(app, spaceId, slug, { meta, body }, { base: page.revision, actor: "agent", runId: writer.id });
   await recordCheck(app, spaceId, slug, { runId: writer.id, at: now(), status: "unchecked", rounds: 0, fixed: 0, rejected: 0, restored: 0, open: [], notes: [], history: [] });
   return writer.id;
 }
@@ -51,7 +51,7 @@ export async function wikiCheck(world: World, { pages }: CheckParams) {
       const row = rows.find(r => r.writer_run === writers[i]);
       const ctx: RunContext = { app, signal, run: await getRun(app, writers[i]), event: (_type, data) => console.log("[omem] 考页面：", data), output: () => {} };
       checked[at] = { spaceId, slug, verdict: row?.verdict ?? null, findings: json<Finding[]>(row?.findings, []), exam: await firstExam(ctx, briefs[i]) };
-      await writePage(app, spaceId, slug, { meta: originals[i].meta, body: originals[i].body }, { actor: "user" });
+      await writePage(app, spaceId, slug, { meta: originals[i].meta, body: originals[i].body }, { base: pageBase(app, spaceId, slug), actor: "user" });
       left.splice(left.findIndex(p => p.at === at), 1);
     }
   }

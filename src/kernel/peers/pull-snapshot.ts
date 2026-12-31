@@ -3,6 +3,7 @@ import {
   all, BASELINE_VERSION, dbTurn, exec, iterate, openDb, openScratchDb, openSqliteFile, run,
   SCHEMA_VERSION, sqliteExec, sqliteOne, sqliteUpgradeMessage, tx, type Db, type SqlRow,
 } from "../../core/db.ts";
+import { OWN_TABLES } from "./pull-own.ts";
 import type { PullSelection } from "./pull-transfer.ts";
 import { BATCH_PARAMS, columns as tableColumns, placeholders, quote, rowBatches, valuesFor } from "./secure/batches.ts";
 import type { RecordWriter } from "./secure/records.ts";
@@ -28,6 +29,10 @@ const privateTables = [
   "peer_grants", "peer_shares", "peer_subscriptions", "peer_aliases", "fed_outbox", "agent_hosts", "rule_run_as",
   "browser_watches", "preview_records", "board_peer_polls", "agent_work_tasks", "item_change_steps",
   "search_uses", "search_candidates", "page_vectors",
+  // 待建题依赖原会话授权。工作清单依赖本机的首次运行、文件写入次数和明细。
+  "eval_leads", "work_products",
+  // 专题的生效修订和采用记录依赖本机的提议与决定。
+  "topic_heads", "topic_revisions", "topic_subjects", "topic_facts", "topic_watches", "topic_checks",
   ...snapshotProviderTables,
 ];
 
@@ -35,7 +40,7 @@ type Table = { name: string; wr: number };
 const eligible = (t: Table, opts: PullSelection) => {
   if (t.name.startsWith("sqlite_") && t.name !== "sqlite_sequence") return false;
   if (t.name === "vector_log" || t.name === "conversation_sessions") return false;
-  if (opts.own && ["credential_kinds", "decision_plan_layers"].includes(t.name)) return true;
+  if (Object.hasOwn(OWN_TABLES, t.name)) return !!opts.own;
   if (privateTables.includes(t.name)) return false;
   // Virtual tables and their shadow tables are rebuilt by the destination text index.
   return !opts.strip || !["chunks", "symbols", "code_refs"].includes(t.name);

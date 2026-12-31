@@ -139,7 +139,7 @@ it("Wiki 页：团队空间到全库，没配全库 409；只有能管理设置�
 it("口径：团队空间到全库，没配全库 409；受限的源不能提；只有能管理设置的人能采纳，新口径在全库空间", async () => {
   const app = await setup(false);
   const path = "数据/口径/示例系统/订单.md";
-  const body = "# 订单\n\n- 系统：示例系统\n- 种类：表\n- 别名：orders\n- 最近确认：2026-12-13\n\n## 字段和取值\norder_id：订单号。";
+  const body = "# 订单\n\n- 系统：示例系统\n- 种类：表\n- 完整表名：sales.orders\n- 别名：orders\n- 最近确认：2026-12-13\n\n## 字段和取值\norder_id：订单号。";
   const source = await writeWorkFile(app, { spaceId: "mall", path, text: body });
   const input = { source: `src:${source.id}`, to: { level: "library" as const },
     content: { path, text: body, sourceRefs: [], excerpt: { start: 0, end: 4 } } };
@@ -155,7 +155,7 @@ it("口径：团队空间到全库，没配全库 409；受限的源不能提；
   expect(result).toMatchObject({ spaceId: LIB, kind: "work", deletedAt: null });
   expect(result.id).not.toBe(source.id);
   expect(await sourceText(app, result.id)).toBe(body);
-  expect((await listDefinitions(app, [LIB])).map(d => d.id)).toContain(result.id);
+  expect((await listDefinitions(app, [LIB], "owner")).map(d => d.id)).toContain(result.id);
   expect(await getSource(app, source.id)).toMatchObject({ spaceId: "mall", deletedAt: null });
 });
 

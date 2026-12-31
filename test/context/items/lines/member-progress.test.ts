@@ -68,6 +68,23 @@ it("获准的成员可就自己的事项问协作者，答复发回实际提问�
 });
 
 describe("ask_member_progress", () => {
+  it("旧审批不替更新后的事项向成员提问。另一入口刚问过时不再打扰审批人", async () => {
+    const { app, line } = await setup();
+    const args = { item_id: line.id, member: "小王", question: "哪天能验收？" };
+    expect((await callTool(await turn(app, { ownerAsked: false }), "ask_member_progress", args)).text).toContain("需要本人批准");
+    const [card] = await listAsks(app, { status: "pending", userId: "owner" });
+    await upsertItem(app, line.id, { title: "联调已经换人" }, "user");
+    await answerAsk(app, card.id, { approved: true, by: "owner" });
+    expect((await getAsk(app, card.id)).result).toContain("已变");
+    expect(await progressAsks(app, "xw")).toHaveLength(0);
+    const { createProgressAsk } = await import("../../../../src/context/items/members/member-progress.ts");
+    await createProgressAsk(app, line.id, "xw", "联调如何？", { nudge: "proj", noCard: true });
+    const result = await callTool(await turn(app, { ownerAsked: false }), "ask_member_progress", args);
+    expect(result.text).toContain("未重复提问");
+    expect(await listAsks(app, { status: "pending", userId: "owner" })).toHaveLength(0);
+    expect(await audits(app)).toHaveLength(0);
+  });
+
   it("asks the owner first unless the owner asked for it this turn, and audits every one sent", async () => {
     const { app, line } = await setup();
     const args = { item_id: line.id, member: "小王", question: "退款接口联调到哪了？" };

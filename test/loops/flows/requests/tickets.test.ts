@@ -222,6 +222,19 @@ it("发布单到了终态：回到群里那句话下面告诉他，先给主人�
   expect(await all(app.db, "select actor from audit_events where action='object.action'")).toEqual([{ actor: "wang" }]);
 });
 
+it("等群回执确认时提出人已离开，不能再按原卡发送", async () => {
+  const id = await accepted({ owner: "小林" });
+  await work(app);
+  setRelease(app, "R-1", { title: "一月第一版" });
+  await signIn(app, "lin");
+  await attachObject(app, id, releaseUrl("R-1"), "lin");
+  setRelease(app, "R-1", { status: "released" });
+  await pollObjects(app, new Date(Date.now() + 3_600_000));
+  const tell = await card(app, "request-tell", "owner");
+  await removeMember(app, "team", "wang");
+  await expect(answerAsk(app, tell.id, { choice: 0, by: "owner" })).rejects.toThrow("提出人已无权");
+});
+
 it("回滚了只告诉结果，不提推到完成；私聊里提的直接通知他", async () => {
   const id = await accepted();
   await work(app);

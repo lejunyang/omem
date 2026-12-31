@@ -2,6 +2,13 @@
 
 2026-12-30 · 评审意见，对照 main 的 `f20443b92`。被评审的是[总方案](custom-context.md)和它的五篇专项。
 
+**这是评审当时的记录，不代表最新代码。** 带行号的源码链接固定在上面那个提交。12 月 31 日，main 已按检索和团队交付两条线推进，下面几处按提交记录和专项文档看已有改动，没有逐条复核：
+
+- **检索和生成：** 评测隔离原会话，工作文件和 Wiki 写回核对修订，口径按完整表名查重，压缩和换会话后重新核对旧引用。
+- **团队交付：** 按空间和话题授权受理，本地需求进总览，独立验收和回执，承诺到期复查，提醒合并计数。
+
+有两处查过仍和评审时一样：运行事件里的工具输出只留最后 3,000 字，漏搜核查只挑一条都没打开的搜索。最新状态以[总方案](custom-context.md)和各专项为准。
+
 **可以开工，检索和团队 PMO 两条主线并行，不要按 P0 到 P6 排队做。** 两条线分开提交、分开验收、各自退回。
 
 - **检索和生成：** 这次改造的起因是有一次会话明显变蠢，该有的材料没搜到。评审时没有看到那次会话，原因还不知道。第一步先查清材料丢在哪一步，再决定改什么。
@@ -56,8 +63,8 @@
 ### 要补的三处记录
 
 - **被挡掉的条数和原因。** 每次搜索记下权限、合并和名额各挡掉多少条。编号只给有权维护的人看，不告诉提问的人有隐藏材料。
-- **搜索结果的开头。** 运行事件里的工具输出[只留最后 3,000 字](../../../src/kernel/agent/acp/updates.ts#L106)。搜索结果常常更长，排在最前面的几条反而没留下。改成留开头，或只留编号和行号。
-- **打开过但仍然答错的会话。** 自动核查漏搜时，[只挑一条都没打开的搜索](../../../src/context/wiki/miss-leads.ts#L65)。打开了错的材料再答错，不会被选中。那次会话是不是这样，要查过才知道。
+- **搜索结果的开头。** 运行事件里的工具输出[只留最后 3,000 字](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/agent/acp/updates.ts#L106)。搜索结果常常更长，排在最前面的几条反而没留下。改成留开头，或只留编号和行号。
+- **打开过但仍然答错的会话。** 自动核查漏搜时，[只挑一条都没打开的搜索](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/wiki/miss-leads.ts#L65)。打开了错的材料再答错，不会被选中。那次会话是不是这样，要查过才知道。
 
 ## 找到的材料怎样进入回答
 
@@ -74,7 +81,7 @@
 
 ### 压缩以后，带过的不会再带
 
-相关记忆和开场线索都记着“这个会话已经给过”，给过的不再给，见 [`recall.ts:17`](../../../src/kernel/agent/session/recall.ts#L17) 和 [`leads.ts:42`](../../../src/kernel/agent/session/leads.ts#L42)。换了新会话或重启服务才清空。
+相关记忆和开场线索都记着“这个会话已经给过”，给过的不再给，见 [`recall.ts:17`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/agent/session/recall.ts#L17) 和 [`leads.ts:42`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/agent/session/leads.ts#L42)。换了新会话或重启服务才清空。
 
 Agent 自己压缩上下文时会话没有换，这份名单也就没清。前面给过的依据可能已经被压掉，omem 却认为它还在。这是从代码看出来的，没有实测。如果那次会话很长，或者中途压缩过，先查这一处。
 
@@ -124,16 +131,16 @@ P1 可以先交这张表，再谈新的类型。每种 Context 回答六个问�
 
 ### 受理：判断是对的，出口没管住
 
-- **关掉团队跟踪，旧受理卡仍能点。** 发卡时会检查这个模块，点头时不会。卡片登记在流程模块下，所以关闭团队跟踪不会让它失效，点了照样建事项、开流程。见 [`requests.ts:29`](../../../src/loops/flows/tools/requests.ts#L29)、[`module.ts:107`](../../../src/loops/flows/module.ts#L107) 和 [`handlers.ts:7`](../../../src/kernel/asks/handlers.ts#L7)。
+- **关掉团队跟踪，旧受理卡仍能点。** 发卡时会检查这个模块，点头时不会。卡片登记在流程模块下，所以关闭团队跟踪不会让它失效，点了照样建事项、开流程。见 [`requests.ts:29`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/tools/requests.ts#L29)、[`module.ts:107`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/module.ts#L107) 和 [`handlers.ts:7`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/asks/handlers.ts#L7)。
 - **卡上没有写归哪个空间。** 群里提的需求默认归群绑定的空间，而能进目标空间的人就能用 `/space` 改绑定。绑错时，点头的人看不出来。
 - **提出人撤不回。** 卡在等负责人点头时，提出人只能等三天作废。
-- **查重只认同标题或同一条消息。** 换个说法就会再发一张，也不会提示已有的候选事项。见 [`accept.ts:59`](../../../src/loops/flows/requests/accept.ts#L59)。
+- **查重只认同标题或同一条消息。** 换个说法就会再发一张，也不会提示已有的候选事项。见 [`accept.ts:59`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/requests/accept.ts#L59)。
 
 **改法：** 空间开关在发卡、点头、排队任务执行这三处都现查。卡上加空间名和“撤回”。相近的已有事项列在卡上让人选，不自动合并。
 
 ### 每轮裁剪：能藏工具，藏不掉旧说明
 
-工具清单每轮都会重算，可以按空间去掉受理工具。但续聊时，只有场景词变了才替换说明，工具变化不算，见 [`sessions.ts:387`](../../../src/kernel/agent/session/sessions.ts#L387)。所以关掉受理后，旧会话里仍留着“怎么受理”的说明。
+工具清单每轮都会重算，可以按空间去掉受理工具。但续聊时，只有场景词变了才替换说明，工具变化不算，见 [`sessions.ts:387`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/agent/session/sessions.ts#L387)。所以关掉受理后，旧会话里仍留着“怎么受理”的说明。
 
 私聊时，空间要到助手填参数那一刻才确定，提前藏工具不可靠。
 
@@ -142,25 +149,25 @@ P1 可以先交这张表，再谈新的类型。每种 Context 回答六个问�
 ### 验收：现在等于自己验自己
 
 - 团队跟踪文档写“验收由提出人点”，但内置交付流程最后一段“上线确认”由事项主人做，没有验收阶段，见 [`delivery.yaml`](../../../flows/library/delivery.yaml)。
-- 流程里写了角色、团队却没设人时，会落回事项主人，见 [`people.ts:72`](../../../src/loops/flows/people.ts#L72)。验收角色没填，就变成做的人自己验。
-- 没有发布单的需求，做完不会自动告诉提出人，见 [`finish.ts:38`](../../../src/loops/flows/requests/finish.ts#L38)。
+- 流程里写了角色、团队却没设人时，会落回事项主人，见 [`people.ts:72`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/people.ts#L72)。验收角色没填，就变成做的人自己验。
+- 没有发布单的需求，做完不会自动告诉提出人，见 [`finish.ts:38`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/requests/finish.ts#L38)。
 
 **改法：** 给团队交付流程加一段验收，受理卡上带“谁验收”。验收角色没人时停下来问，不落回。“本次验收人”先存在这件事的流程阶段里，现有的换人功能已经支持，不必先建新的关系表。
 
 ### 跟进：本地需求没人催，承诺没记住
 
-- **本地需求漏掉。** 没有外部单据、也不在共同工作线上的需求，不进总览（[`overview.ts:134`](../../../src/context/items/tracking/overview.ts#L134)），不进群里的推进（[`nudge.ts:65`](../../../src/context/items/tracking/push/nudge.ts#L65)）。临期预查又会跳过有流程的事项（[`deadline-check.ts:51`](../../../src/context/items/changes/deadline-check.ts#L51)），而受理来的需求通常都有流程。它只剩停留两天后的私下提醒，和截止日期无关。
+- **本地需求漏掉。** 没有外部单据、也不在共同工作线上的需求，不进总览（[`overview.ts:134`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/tracking/overview.ts#L134)），不进群里的推进（[`nudge.ts:65`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/tracking/push/nudge.ts#L65)）。临期预查又会跳过有流程的事项（[`deadline-check.ts:51`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/changes/deadline-check.ts#L51)），而受理来的需求通常都有流程。它只剩停留两天后的私下提醒，和截止日期无关。
 - **一天只看一次。** 推进每个工作日只筛一轮，同一件事两个工作日内不重复。方案里“15 点发现、17 点集成截止”的例子现在做不到。
-- **答应的时间只是一段文字。** 小周回“周四给”，会原样记下，不会变成日期，也不会到周四再查。见 [`member-progress.ts:119`](../../../src/context/items/members/member-progress.ts#L119)。
+- **答应的时间只是一段文字。** 小周回“周四给”，会原样记下，不会变成日期，也不会到周四再查。见 [`member-progress.ts:119`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/members/member-progress.ts#L119)。
 - **上限没有合在一起算。** 每人每天三条只算进度提问和群里推进，流程阶段提醒另走一条路。
 
-**改法：** 总览和推进改为按“已受理的事项”取，外部单据只是附加信息。回答里有明确时间就请本人确认一次并记下。变化账本的下一步已经有“回查时间”（[`takeover.ts:183`](../../../src/loops/flows/takeover.ts#L183)），到点复查可以复用它的存储和调度，不另起一套。
+**改法：** 总览和推进改为按“已受理的事项”取，外部单据只是附加信息。回答里有明确时间就请本人确认一次并记下。变化账本的下一步已经有“回查时间”（[`takeover.ts:183`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/takeover.ts#L183)），到点复查可以复用它的存储和调度，不另起一套。
 
 ### 交接：不要做新旧两套执行
 
 方案的迁移部分假设有新旧两个执行方，要对账、交接、再回退。这是整份方案里风险最高、也最不必要的一块。
 
-现有的受理、建单和推送已经处理了难点：卡上的内容变了就重发，建单有防重编号，出错后先查再建，推送发出前再核对。见 [`accept.ts:142`](../../../src/loops/flows/requests/accept.ts#L142) 和 [`tickets.ts:123`](../../../src/loops/flows/requests/tickets.ts#L123)。
+现有的受理、建单和推送已经处理了难点：卡上的内容变了就重发，建单有防重编号，出错后先查再建，推送发出前再核对。见 [`accept.ts:142`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/requests/accept.ts#L142) 和 [`tickets.ts:123`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/flows/requests/tickets.ts#L123)。
 
 **改法：** 沿用同一套执行代码，只在前面加空间开关和检查。这样在途的卡、流程和单据都不用搬家，需要对账的只剩停用那一刻。
 
@@ -172,7 +179,7 @@ P1 可以先交这张表，再谈新的类型。每种 Context 回答六个问�
 | 正在建的外部单据 | 先查清建没建成，再停 |
 | 已受理的事项和在走的流程 | 保留，只停止主动催。由人决定是否结束 |
 
-还有一点方案没提：**空间设置会同步到其他设备，执行却只能由一台设备做。** 推送现在是哪台打开就由哪台发，记在本机（[`here.ts:7`](../../../src/context/items/tracking/push/here.ts#L7)）。PMO 的开关要沿用这个规则，停用时也要考虑另一台设备暂时离线。
+还有一点方案没提：**空间设置会同步到其他设备，执行却只能由一台设备做。** 推送现在是哪台打开就由哪台发，记在本机（[`here.ts:7`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/tracking/push/here.ts#L7)）。PMO 的开关要沿用这个规则，停用时也要考虑另一台设备暂时离线。
 
 ### 怎么判断 PMO 做对了
 
@@ -195,11 +202,11 @@ P1 可以先交这张表，再谈新的类型。每种 Context 回答六个问�
 
 方案打算在 `omem eval retrieval` 上扩展。这条路径有三个问题。
 
-- **答案会漏进题目。** 标准证据取自原回答的引用。检索默认又会带上“以往用过”这一路，也就是以前相似问题引用过的材料。评测没有关掉它，也没有排除原会话，所以题目很可能直接命中自己当年的引用。只在启用了向量、且没有限定向量可用空间时发生。见 [`retrieval.ts:47`](../../../src/loops/improve/evals/retrieval.ts#L47)、[`search.ts:381`](../../../src/context/search/search.ts#L381) 和 [第 512 行](../../../src/context/search/search.ts#L512)、[`knowledge.ts:267`](../../../src/kernel/config/knowledge.ts#L267)。
-- **量的不是助手实际走的路径。** 评测直接调底层 `search`，没有带可见性过滤、分享条目，工具会带。见 [`search.ts:89`](../../../src/app/tools/search.ts#L89)。
+- **答案会漏进题目。** 标准证据取自原回答的引用。检索默认又会带上“以往用过”这一路，也就是以前相似问题引用过的材料。评测没有关掉它，也没有排除原会话，所以题目很可能直接命中自己当年的引用。只在启用了向量、且没有限定向量可用空间时发生。见 [`retrieval.ts:47`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/improve/evals/retrieval.ts#L47)、[`search.ts:381`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/search/search.ts#L381) 和 [第 512 行](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/search/search.ts#L512)、[`knowledge.ts:267`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/config/knowledge.ts#L267)。
+- **量的不是助手实际走的路径。** 评测直接调底层 `search`，没有带可见性过滤、分享条目，工具会带。见 [`search.ts:89`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/app/tools/search.ts#L89)。
 - **搜索出错会记成零分。** 异常被吞成空数组。原稿已经指出这一点，核对属实。
 
-**改法：** P0 直接建在 [`retrieval/`](../../../src/loops/improve/worlds/retrieval/) 上。它已经按工具的方式搜索（[`run.ts:59`](../../../src/loops/improve/worlds/retrieval/run.ts#L59) 的 `askAs`），能逐题比较、定位丢失的步骤、换人验证权限，冻结库的表清单里也没有以往使用记录。P0 只需补三样：独立标注的预期依据、必要依据是否齐全的计分、题组修订。它目前只支持 SQLite，用 PostgreSQL 的实例要另想办法。
+**改法：** P0 直接建在 [`retrieval/`](../../../src/loops/improve/worlds/retrieval/) 上。它已经按工具的方式搜索（[`run.ts:59`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/loops/improve/worlds/retrieval/run.ts#L59) 的 `askAs`），能逐题比较、定位丢失的步骤、换人验证权限，冻结库的表清单里也没有以往使用记录。P0 只需补三样：独立标注的预期依据、必要依据是否齐全的计分、题组修订。它目前只支持 SQLite，用 PostgreSQL 的实例要另想办法。
 
 旧的 `eval retrieval` 保留，但至少关掉“以往用过”，并把出错单列为不可评分。
 
@@ -207,8 +214,8 @@ P1 可以先交这张表，再谈新的类型。每种 Context 回答六个问�
 
 P2 写着“原工具核对基准修订”，还要求“不能用旧稿覆盖新修订”。实际两个写入口都是后写的赢。
 
-- `write_file` 的整份替换不比对旧版本。带比对的 `replaceWorkFile` 已经有了，只有指标和口径晋升在用，注释也写明“Existing writers are unchanged”。见 [`work.ts:105`](../../../src/context/sources/work.ts#L105) 和 [第 150 行](../../../src/context/sources/work.ts#L150)。
-- `write_page` 在开头读旧页，中间做多项异步检查，最后直接写文件。后台写作要经过几轮核对才发布，时间窗口更长。见 [`pages.ts:318`](../../../src/context/wiki/tools/pages.ts#L318)、[`storage.ts:264`](../../../src/context/wiki/pages/storage.ts#L264)、[`verify.ts:424`](../../../src/context/wiki/verify.ts#L424)。
+- `write_file` 的整份替换不比对旧版本。带比对的 `replaceWorkFile` 已经有了，只有指标和口径晋升在用，注释也写明“Existing writers are unchanged”。见 [`work.ts:105`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/sources/work.ts#L105) 和 [第 150 行](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/sources/work.ts#L150)。
+- `write_page` 在开头读旧页，中间做多项异步检查，最后直接写文件。后台写作要经过几轮核对才发布，时间窗口更长。见 [`pages.ts:318`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/wiki/tools/pages.ts#L318)、[`storage.ts:264`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/wiki/pages/storage.ts#L264)、[`verify.ts:424`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/wiki/verify.ts#L424)。
 
 **改法：** 读取时返回修订号，整份替换时必须带回来，不一致就返回 409 和当前正文。先做工作文件和页面两处。这项改动不依赖新方案，即使后面全部不做也值得做。
 
@@ -221,11 +228,11 @@ P2 写着“原工具核对基准修订”，还要求“不能用旧稿覆盖�
 | P2 和 P3 顺序矛盾 | 总方案说先做只读对照，再决定补写哪些旧条目。阶段表却把写入放在检索前 | 先量，再改写法 |
 | P1 范围不一致 | 总方案说先用已知对象和一条关系，类型篇首批却列了口径、页面、案例、事项、工作线，另试画像和保修凭证 | 首批做两样：PMO 要读的事项、流程阶段和负责人，以及口径 |
 
-团队角色只能填一个人，或按星期轮换，没有生效区间、确认人和依据，所以不适合记“这一版由谁验收”。单件事的验收人放在流程阶段里就够用。见 [`roles.ts:18`](../../../src/context/items/tracking/roles.ts#L18)。
+团队角色只能填一个人，或按星期轮换，没有生效区间、确认人和依据，所以不适合记“这一版由谁验收”。单件事的验收人放在流程阶段里就够用。见 [`roles.ts:18`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/tracking/roles.ts#L18)。
 
 ### 4. 对象标识和现有查重规则冲突
 
-P1 要求“跨来源同名只形成候选”。现在的口径查重会去掉库名前缀，`dw_a.orders` 和 `dw_b.orders` 都变成 `orders`，第二份在同一空间内会被拒绝写入。单独运行这个函数，结果一致。见 [`definitions.ts:33`](../../../src/context/metrics/definitions.ts#L33) 和 [第 128 行](../../../src/context/metrics/definitions.ts#L128)。
+P1 要求“跨来源同名只形成候选”。现在的口径查重会去掉库名前缀，`dw_a.orders` 和 `dw_b.orders` 都变成 `orders`，第二份在同一空间内会被拒绝写入。单独运行这个函数，结果一致。见 [`definitions.ts:33`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/metrics/definitions.ts#L33) 和 [第 128 行](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/metrics/definitions.ts#L128)。
 
 **改法：** 完整名作为标识，短名只作别名。短名对上多个对象时列出候选，不拒绝写入。改之前先扫一遍已有条目，看有多少份曾因此混写在一起。
 
@@ -233,9 +240,9 @@ P1 要求“跨来源同名只形成候选”。现在的口径查重会去掉�
 
 ### P5 没有可以订阅的变化来源
 
-原稿说“从已有变化开始”。只有事项有持久的变化账本 `item_changes`。页面、材料、记忆、口径只发进程内事件，重启就没了，见 [`app.ts:71`](../../../src/core/app.ts#L71)。因此“中断后不能漏掉失败项”目前没有依托。
+原稿说“从已有变化开始”。只有事项有持久的变化账本 `item_changes`。页面、材料、记忆、口径只发进程内事件，重启就没了，见 [`app.ts:71`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/core/app.ts#L71)。因此“中断后不能漏掉失败项”目前没有依托。
 
-账本自身也缺一个时间。它只记录写入时刻，没有原话发生的时刻（[`changes.ts:243`](../../../src/context/items/changes/changes.ts#L243)）。改截止时间时直接覆盖，不比较先后（[`change-deadline.ts:12`](../../../src/context/items/changes/change-deadline.ts#L12)）。同一条消息重放是安全的，但一条晚采到的旧消息可以盖掉更新的日期，只能靠模型自己发现。
+账本自身也缺一个时间。它只记录写入时刻，没有原话发生的时刻（[`changes.ts:243`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/changes/changes.ts#L243)）。改截止时间时直接覆盖，不比较先后（[`change-deadline.ts:12`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/items/changes/change-deadline.ts#L12)）。同一条消息重放是安全的，但一条晚采到的旧消息可以盖掉更新的日期，只能靠模型自己发现。
 
 **改法：**
 
@@ -245,13 +252,13 @@ P1 要求“跨来源同名只形成候选”。现在的口径查重会去掉�
 
 ### “立即停用”不能靠现有开关
 
-模块和 context 种类的开关都是整个实例共用，改了要重启，见 [`switch.ts:1`](../../../src/kernel/modules/switch.ts#L1) 和 [`host.ts:96`](../../../src/kernel/modules/host.ts#L96)。方案里“停用立即停止新动作”“一个空间开、另一个空间关”都做不到。
+模块和 context 种类的开关都是整个实例共用，改了要重启，见 [`switch.ts:1`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/modules/switch.ts#L1) 和 [`host.ts:96`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/modules/host.ts#L96)。方案里“停用立即停止新动作”“一个空间开、另一个空间关”都做不到。
 
 **改法：** 专题和场景的启停单独存库，按空间区分，执行动作前现查。种类开关只用于整体下线，验收时按重启后检查。
 
 ### 权限：整份可见不等于行段可见
 
-现有的引用检查按整份材料判断，要求全部引用都可见，而且只认 `src:`，见 [`findings.ts:94`](../../../src/context/sources/findings.ts#L94)。P1 如果沿用它，会出现两种情况：
+现有的引用检查按整份材料判断，要求全部引用都可见，而且只认 `src:`，见 [`findings.ts:94`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/context/sources/findings.ts#L94)。P1 如果沿用它，会出现两种情况：
 
 - 依据是运行、页面或消息的字段，永远不可见。
 - 只能看部分聊天行的成员，会被整条拒绝。这样安全，但会显得数据缺失。
@@ -260,7 +267,7 @@ P1 要求“跨来源同名只形成候选”。现在的口径查重会去掉�
 
 ### 新表默认会同步到其他设备
 
-设备间拉取采用排除名单，没列进去的表都会带走，见 [`pull-snapshot.ts:35`](../../../src/kernel/peers/pull-snapshot.ts#L35)。冻结评测正好相反，只带名单上的表。方案没有提到这两处，也没有提空间合并。
+设备间拉取采用排除名单，没列进去的表都会带走，见 [`pull-snapshot.ts:35`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/peers/pull-snapshot.ts#L35)。冻结评测正好相反，只带名单上的表。方案没有提到这两处，也没有提空间合并。
 
 **改法：** 每加一张表，都要写清楚五件事：是否跨设备、空间合并怎么处理、彻底清除怎么覆盖、是否进入冻结库、三种数据库是否都支持。处理进度和启用状态不应跨设备同步。
 
@@ -297,7 +304,7 @@ P1 要求“跨来源同名只形成候选”。现在的口径查重会去掉�
 
 - **`definitions` 重名。** 代码里它是“口径”种类的编号，新文档 [`definitions.md`](definitions.md) 讲的却是专题。建议改名为 `topics.md`。
 - **“场景”重名。** 代码里已有场景包和提示词场景。建议新概念直接叫“团队交付设置”。
-- **PMO 的载体没定。** 原稿称它为内置场景插件。现有场景包是不带代码的声明，仅作提示（[`scenario-metadata.ts:1`](../../../src/kernel/modules/plugins/scenario-metadata.ts#L1)），而 PMO 需要工具、页面和执行检查。建议直接长在现有的团队跟踪上，空间设置里加一个开关，不另做插件。
+- **PMO 的载体没定。** 原稿称它为内置场景插件。现有场景包是不带代码的声明，仅作提示（[`scenario-metadata.ts:1`](https://github.com/lejunyang/omem/blob/f20443b92dd868e8674f28704165169eb88af934/src/kernel/modules/plugins/scenario-metadata.ts#L1)），而 PMO 需要工具、页面和执行检查。建议直接长在现有的团队跟踪上，空间设置里加一个开关，不另做插件。
 - **核对无误的现状描述。** 过程记录默认留存 30 天、只记最近写入运行、旧文件只集中排队一次、推送连续十次原样确认后才询问、看板漏掉没有外部单据的本地交付，这些都和代码一致。六份文档的内部链接也全部有效。
 
 ## 每个阶段怎么处理

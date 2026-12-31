@@ -13,8 +13,8 @@ const page = computed(() => `/${state.me?.role === "owner" ? "work" : "items"}/$
 <template>
   <span class="title">
     <router-link v-if="row.item.canOpen" :to="page">{{ row.item.title }}</router-link>
-    <a v-else :href="ticket.link" target="_blank" rel="noreferrer">{{ row.item.title }}</a>{{ " " }}
-    <a class="out" :href="ticket.link" target="_blank" rel="noreferrer" :title="`在外部系统打开 ${ticket.key}`" :aria-label="`在外部系统打开${ticket.kindLabel} ${ticket.key}`">{{ ticket.key }}<Icon name="external" :size="11" /></a>
+    <a v-else-if="ticket" :href="ticket.link" target="_blank" rel="noreferrer">{{ row.item.title }}</a>{{ " " }}
+    <a v-if="ticket" class="out" :href="ticket.link" target="_blank" rel="noreferrer" :title="`在外部系统打开 ${ticket.key}`" :aria-label="`在外部系统打开${ticket.kindLabel} ${ticket.key}`">{{ ticket.key }}<Icon name="external" :size="11" /></a>
   </span>
 </template>
 

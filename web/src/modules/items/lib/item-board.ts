@@ -9,6 +9,12 @@ import { fmtTime, itemKindLabel, relTime, state, toast } from "../../../store";
 import { pageParam } from "../../../lib/route";
 import { capIn } from "../../../lib/caps";
 
+export type Commitments = {
+  answers: { change: string; name: string; text: string; saidAt: string; receivedAt: string }[];
+  current: { id: string; name: string; text: string; promised: string; checkAt: string | null;
+    status: string; reviewedAt?: string; proposal: string; stage?: string }[];
+};
+
 export function useItemBoard() {
   const route = useRoute();
   const router = useRouter();
@@ -16,7 +22,7 @@ export function useItemBoard() {
   const showDone = ref(false);
   const scope = ref<"all" | "space">("all");
   type WorkFile = { id: string; uri: string; title: string; updatedAt: string; expiresAt: string | null; lines: number };
-  const detail = ref<{ can?: { edit: boolean; operate: boolean }; item: Item; external?: External | null; auto?: { why: string; by: string; follow?: string }; events: ItemEvent[]; excerpts?: Record<string, { title: string; text: string }>; files?: WorkFile[]; expiry?: { at: string; text: string } | null; materials?: Material[]; places?: Place[]; runs?: ItemRun[]; situation?: { id: string; contextId: string; name: string | null; status: "active" | "ended" } } | null>(null);
+  const detail = ref<{ commitments?: Commitments; can?: { edit: boolean; operate: boolean }; item: Item; external?: External | null; auto?: { why: string; by: string; follow?: string }; events: ItemEvent[]; excerpts?: Record<string, { title: string; text: string }>; files?: WorkFile[]; expiry?: { at: string; text: string } | null; materials?: Material[]; places?: Place[]; runs?: ItemRun[]; situation?: { id: string; contextId: string; name: string | null; status: "active" | "ended" } } | null>(null);
   const quick = ref("");
   const viaAssistant = ref(true);
   const adding = ref(false);

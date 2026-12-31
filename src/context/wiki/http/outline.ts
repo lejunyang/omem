@@ -5,9 +5,10 @@ import { q, who } from "../../../kernel/http/request.ts";
 import { generateWiki } from "../generate.ts";
 import { publishHeld } from "../outline/gate.ts";
 import { sectionCounts } from "../outline/pages.ts";
-import { sectionPatch } from "../outline/schema.ts";
+import { previewSection } from "../outline/inspection.ts";
+import { sectionEdit, sectionPatch } from "../outline/schema.ts";
 import { samplesOfAsk } from "../outline/samples.ts";
-import { deleteSection, orderSections, readOutline, saveSection } from "../outline/sections.ts";
+import { deleteSection, orderSections, readOutline, saveSection, sectionBase } from "../outline/sections.ts";
 import { outlineProgress } from "../outline/progress.ts";
 import { startSweep } from "../outline/sweep.ts";
 import { applyOutlineSet, outlineSets } from "../outline/templates.ts";
@@ -22,11 +23,17 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
     const { sections, problems } = readOutline(app, space), counts = await sectionCounts(app, space);
     // problems：直接改文件改坏了的栏目，规划和写作时不算在内。progress：起草、样张里还没完的那一步。
     const progress = await outlineProgress(app, space, who(req));
-    return { sections: sections.map(s => ({ ...s, pages: counts.get(s.id) ?? 0 })), problems, ...(progress && { progress }) };
+    return { sections: sections.map(s => ({ ...s, base: sectionBase(s), pages: counts.get(s.id) ?? 0 })), problems, ...(progress && { progress }) };
+  });
+  server.post("/api/wiki/:space/sections/:id/preview", async req => {
+    const { space, id } = req.params as { space: string; id: string };
+    const { patch, after } = q(z.strictObject({ patch: sectionPatch, after: z.string().min(1).max(500).optional() }), req.body);
+    return previewSection({ app, readers: [who(req)], spaces: [space] }, space, id, patch, after);
   });
   server.put("/api/wiki/:space/sections/:id", async (req) => {
     const { space, id } = req.params as { space: string; id: string };
-    return saveSection(app, space, id, q(sectionPatch, req.body), who(req));
+    const { base, ...patch } = q(sectionEdit, req.body);
+    return saveSection(app, space, id, patch, who(req), base);
   });
   server.delete("/api/wiki/:space/sections/:id", async (req) => {
     const { space, id } = req.params as { space: string; id: string };

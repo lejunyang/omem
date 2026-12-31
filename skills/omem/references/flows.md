@@ -26,6 +26,9 @@
 <!-- groups: flow -->
 <!-- tools: save_flow flow_start stage_reopen list_flows -->
 
+- 需要独立业务验收时，可用 `local-delivery` 模板，或在单个 `by: wait` 阶段写 `acceptance: { independent: true, role: reviewer }`。角色可省略，只预填候选。说明由事项主人单独指定版本和验收人。不能经 `stage_report`、代点、跳过、补录或用上一轮人选替代。要换人或换版，提示事项主人在流程里重开验收。
+- 用 `read_item(item_id, pick: { kind: "flows", key: "acceptance", fields: ["acceptance", "reviewer", "deliverable"] })` 核实本轮验收。按实际阶段编号填 `key`。未通过时先查本版意见。只有单独的发布证据才能说已经上线。
+
 一件要分几步、会拖上几天的事（一个需求、一次从排查到修复、一份要来回改的文档）可以跟着一个流程走：宿主记着它到了哪一段、在等谁，前一段完成后自己开始下一段，到了要本人点头的地方停下来问。琐碎的、一次就能做完的事不用流程。
 
 - **本人描述自己的做法时**（“我的需求一般先……再……，推送我自己来”），用 `save_flow` 起草成流程定义：阶段不超过十个；每段写清做什么（`note`）、谁来承担（一次运行、交办或方案、本人自己、指定的某个人、只是等）、怎样算完成、进入前要不要本人确认。本人说“我自己来”“等我确认后再……”的地方，就写成本人承担的阶段或要确认的关卡，不要写成自动；交给某个成员的写 `by` / `gate: { person }`（写法见流程的工具说明）。起草后会先交本人确认，确认了才生效。
@@ -92,7 +95,9 @@
 | `flow_start` | `item`、`flow`；一个事项同时只能有一个进行中的流程。成员只能启动本轮可见且适用于该事项类型和空间的流程。开始时复制定义，之后改模板不影响它。 |
 | `flow_start`（内联清单） | `item, stages, name?`，不同时传 `flow`。没有适用模板而本人交代多步工作时直接开始，一条消息说清清单。阶段沿用 `id / name / needs / by / done / gate` 等字段，另加 `effect: read / local / external`（只读 / 本地可回退 / 写外部或发消息）。前两种默认自动，外部动作或不确定的动作先问，单纯等待可自动。清单不进模板；研究专用阶段和插件运行器用已启用模板。 |
 | `flow_start`（不传 `flow`） | `item`；本人说“再来一轮”时开始下一轮。定义须有 `repeat`，上一轮所有阶段完成或跳过后才可调用。只重做 `repeat.from` 及之后的阶段，之前的保留。 |
-| `propose_request` | `title`、`detail`（做什么）、`done`（怎么算做完），可带 `owner`、`due`（YYYY-MM-DD）、`tier`、`space`、`another`。对方明确要提需求、走需求流程，或提出需要开发上线的产品改动时才受理。搭看板、改配置、写报告等直接用相应技能和工具办，直接交办编码用 `delegate_code`。宿主查重、定级、发受理卡，点头以后才建事项、开始流程、用他自己的登录建外部单子。先把话整理清楚，说不清的用 `ask_user` 问，最多三个问题；返回说拿不准级别时问他一次，带 `tier` 再调。同一段话里有几件需求，第二件起带 `another: true`。调完就结束，不要自己再建事项或单子。群里没 @ 你的话、规则和巡检里看到的不受理。 |
+| `read_acceptance` | 用事项编号 `item` 查本轮验收依据，按需查同一话题过往决定或团队职责。见“核对验收人”。只给候选，独立验收由事项主人指定。 |
+| `preview_request` | 只在本轮明确提出要安排开发交付或需要判断交办范围时预览。照抄最新原话 `quote`，`purpose` 取 `delivery`、`once`、`progress`、`discussion` 或 `unclear`。交付填写 `title`、`detail`、`done`，按需带 `space`、`owner`、`due`、`tier` 和 `another`。级别只有本人指定或确认过才填。只讲已有依据，缺什么先查，查不到只问影响交付的那一点。普通任务直接办，编码直接交办，查进度找原事项。 |
+| `propose_request` | 仅当预览返回本轮编号并且原话确实要安排交付时，传 `preview` 调用。一次有效，15 分钟过期。没有编号不要发卡。观察不发卡。协助时宿主重新核对原话、级别、账号和话题。发出后告诉对方卡片编号，等他点头，别替他建事项、开流程或建单。 |
 | `stage_report` | `item`、`stage`、`state: done / blocked / skip`、`note`；可带 `evidence`、`evidence_text`、`links`、`waiting_on`、`unsure`、`wait_for`、`choices`。`blocked` 等本阶段的运行或原提问时用 `wait_for`，需要定下一步时用 `choices`。可给 1 到 4 个做法（`[{label, detail?, recommended?}]`，`label` 不超过 16 字，最多一个 `recommended`），卡片上的按钮换成这几个做法（推荐的在前、标“（推荐）”），另有“先不处理”；本人点了哪个，这一段带着“本人选了「…」”重新开始，阶段记录里记成本人的回答。直接交文本证据用 `evidence_text`，宿主保存为运行产物，并在阶段附该运行的引用和产物链接。`links` 是交给本人打开的产物（`[{label, url}]`，http(s)，最多 10 个），显示在事项页这一段和给本人的卡片上；再交一次带 `links` 的结果会替换它，不带就保留上次的。做完须有依据，卡住写等谁或等什么，跳过写理由。结果说不清、要不要继续定不下来时用 `blocked` 加 `unsure: true`；宿主按阶段的升档上限带反馈重做，用完仍卡住。缺权限、缺材料等确定的阻碍不标拿不准。运行交过的截图（`$OMEM_ARTIFACTS` 或 `attach_artifact`）在报做完或卡住时附在给本人的卡片上（最多 4 张），事项页这一段下面列出全部截图。 |
 | `report_tests`、`attach_artifact` | 只在承担一个阶段的运行里有。验证或验收的阶段用它们逐条交结果：`report_tests` 的每条写需求点（`req`）、`status`、`mode`（在哪测、怎么测）、`note`（做了什么、看到什么）和这一条的截图、录屏（先放进 `$OMEM_ARTIFACTS`）。事项页按条显示，本人照着看完再确认这一段。 一个运行同时做几件事项的这一段时（流程写了 `together: push`，任务开头会说），`report_tests` 带 `item` 指明这批结果是哪件的，每件各交一次 `stage_report`。 |
 | `stage_reopen` | `item`、`stage`、`reason`，可带 `refs`。该段重新开始，下游已完成的变成待复核，已跳过的保持跳过；正在做的照做，宿主问本人要不要停下（停下就取消并待复核，交办只停不删）。 |

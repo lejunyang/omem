@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { loadConfig } from "./config.ts";
+import { inspectConfig, loadConfig } from "./config.ts";
 
 const exec = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -34,6 +34,17 @@ export function entry() {
   throw new Error("找不到 omem 的入口（dist/src/cli.js 或 src/cli.ts）");
 }
 
+/** PM2 keeps the original pm_exec_path on startOrRestart, even with --update-env. */
+export async function launchService(
+  command: (args: string[]) => Promise<unknown>,
+  file: string,
+  previous: string | undefined,
+  script: string,
+) {
+  if (previous && resolve(previous) !== resolve(script)) await command(["delete", NAME]);
+  await command(["startOrRestart", file, "--only", NAME, "--update-env"]);
+}
+
 export async function manageService(home: string, action: ServiceAction) {
   const pm2Home = join(home, "service", "pm2");
   const logs = serviceLogs(home);
@@ -53,7 +64,7 @@ export async function manageService(home: string, action: ServiceAction) {
   const list = async (): Promise<Proc[]> => ((await daemonAlive()) ? JSON.parse(await command(["jlist"])) : []);
   const find = async (name: string) => (await list()).find((p) => p.name === name) ?? null;
 
-  const config = loadConfig(home);
+  const config = action === "status" ? inspectConfig(home) : loadConfig(home);
   const url = `http://127.0.0.1:${config.port}`;
   let relay = config.node.mode === "relay";
   const health = async () => {
@@ -94,6 +105,7 @@ export async function manageService(home: string, action: ServiceAction) {
       await mkdir(logs.dir, { recursive: true, mode: 0o700 });
       await mkdir(pm2Home, { recursive: true, mode: 0o700 });
       const file = join(home, "service", "ecosystem.json");
+      const script = entry();
       await writeFile(
         file,
         JSON.stringify(
@@ -101,7 +113,7 @@ export async function manageService(home: string, action: ServiceAction) {
             apps: [
               {
                 name: NAME,
-                script: entry(),
+                script,
                 args: ["--home", home, "serve"],
                 interpreter: process.execPath,
                 cwd: home,
@@ -127,7 +139,9 @@ export async function manageService(home: string, action: ServiceAction) {
         ),
         { mode: 0o600 },
       );
-      await command(["startOrRestart", file, "--only", NAME, "--update-env"]);
+      await launchService(command, file, app?.pm2_env?.pm_exec_path, script);
+      const actual = (await find(NAME))?.pm2_env?.pm_exec_path;
+      if (!actual || resolve(actual) !== resolve(script)) throw new Error("后台服务没有从这次指定的入口启动，请检查 omem service logs。");
       try {
         await ensureRotation();
       } catch (e) {
@@ -150,6 +164,7 @@ export async function manageService(home: string, action: ServiceAction) {
   const starting = stillStarting(h.healthy, launched, app);
   return {
     state: app?.pm2_env?.status ?? "stopped",
+    differentEntry: app?.pm2_env?.status === "online" && !!app.pm2_env.pm_exec_path && resolve(app.pm2_env.pm_exec_path) !== resolve(entry()),
     pid: app?.pid || null,
     restarts: app?.pm2_env?.restart_time ?? 0,
     since: app?.pm2_env?.pm_uptime ? new Date(app.pm2_env.pm_uptime).toISOString() : null,
@@ -175,6 +190,7 @@ export function stillStarting(healthy: boolean, launched: Pm2Process | null, now
 export function formatService(s: Awaited<ReturnType<typeof manageService>>) {
   return [
     `服务：${s.state}${s.pid ? ` · PID ${s.pid}` : ""}${s.restarts ? ` · 重启过 ${s.restarts} 次` : ""}${s.since ? ` · 启动于 ${localStamp(s.since, undefined, { seconds: true })}` : ""}`,
+    ...(s.differentEntry ? ["当前服务使用另一个程序入口。换目录可能让成员沙箱无法接回旧进程，请等成员任务结束后再切换。"] : []),
     s.relay ? `纯中继：${s.url}（${s.healthy ? "正常" : s.starting ? "启动中" : "无响应"}）` : `网页：${s.url}（${s.healthy ? "正常" : s.starting ? "还在启动：进程在运行，网页还没响应，稍后用 omem service status 再看" : "无响应"}）`,
     `日志：${s.logs.join("  ")}`,
     s.autostart ? `开机自启：已设置（${s.autostart}）` : "开机自启：未设置（omem service enable）；电脑重启后需要 omem service start。",

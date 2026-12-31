@@ -9,6 +9,7 @@ import type { Run } from "../../../kernel/agent/run/runs.ts";
 import { HARD_LENGTH, isWikiKnowledgePage, textLength, type Issue } from "../checks.ts";
 import { isIndex } from "../pages/kind.ts";
 import { pageExists, readPage } from "../store.ts";
+import { mappingNote } from "./fields.ts";
 import { sectionCounts } from "./pages.ts";
 import type { PlannedPage, Section, Skipped } from "./schema.ts";
 import { listSections } from "./sections.ts";
@@ -27,7 +28,7 @@ const limitText = (s: Section) => s.limits?.chars ? `不超过 ${Math.min(s.limi
 
 export function sectionText(s: Section, head: string, extra: string[] = []) {
   return [`### ${s.id}「${s.name}」${head}`, field("回答", s.answers), field("收", s.collect), field("不收", s.skip), field("写给", s.readers.join("、")),
-    field("什么时候看", s.when), field("页面", [`类型 ${s.kind}`, `放在 ${s.folder}/ 下`, limitText(s)].filter(Boolean).join("，")), ...extra].filter(Boolean).join("\n");
+    field("什么时候看", s.when), field("字段检查", mappingNote(s)), field("页面", [`类型 ${s.kind}`, `放在 ${s.folder}/ 下`, limitText(s)].filter(Boolean).join("，")), ...extra].filter(Boolean).join("\n");
 }
 
 const RULES = [
@@ -130,6 +131,7 @@ export async function writeSection(app: App, spaceId: string, brief: Brief, samp
     `## 栏目「${s.name}」（section: ${s.id}）`,
     [field("这个栏目回答", s.answers), field("谁会来找这一页", brief.who ?? ""), field("写给", s.readers.length ? `${s.readers.join("、")}，用词以他们看得懂为准` : ""),
       field("不收", s.skip), field("篇幅", s.limits?.chars ? `${limitText(s)}（不计链接地址），超过会被退回` : ""),
+      field("小节检查", mappingNote(s)),
       s.sample && s.sample !== brief.slug ? `- 样张：先用 read_page 读 [[${s.sample}]]，结构、详略和语气照它写` : "",
       sample ? "- 这一页是样张：这个栏目以后的页都照它写，人看过才写其余的" : ""].filter(Boolean).join("\n"),
     `正文照下面的模板写，和角色说明里的“通常顺序”不一样时以模板为准。括号里是说明，写成正文时去掉；材料里没有的小节整节不写。\n\n${s.body}`,

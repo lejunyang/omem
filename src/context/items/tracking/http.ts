@@ -6,6 +6,7 @@ import { q } from "../../../kernel/http/request.ts";
 import { syncTeamTarget } from "../providers.ts";
 import { getItem } from "../store.ts";
 import { trackingChanges } from "./changes.ts";
+import { decideTrial, trialDecision, trialReport, trialScope } from "./effects/requests.ts";
 import { effectsView } from "./effects/view.ts";
 import { ownerConsent } from "./groups/asks.ts";
 import { noteRequirements, requirementsIn } from "./groups/find.ts";
@@ -20,6 +21,7 @@ import { foldedFrom, upgradeProblem } from "./plan/upgrade.ts";
 import { registerPushRoutes } from "./push/http.ts";
 import { pushSettings } from "./push/view.ts";
 import { reportChats, requireReportChat } from "./report-chats.ts";
+import { pmoState } from "./pmo.ts";
 import { trackingPatch } from "./schema.ts";
 import { saveTracking, trackingOf } from "./settings.ts";
 import { disputeInput, disputeSignal } from "./signals/dispute.ts";
@@ -29,7 +31,7 @@ import { standardOptions } from "./signals/options.ts";
 import { refreshSignals } from "./signals/round.ts";
 import { standardInput } from "./signals/schema.ts";
 import { signalViewer } from "./signals/store.ts";
-import { availableProviders, requireSource, saveSource, sourceInput, teamSources, trackedSpaces } from "./sources.ts";
+import { availableProviders, requireSource, saveSource, sourceInput, teamSources, trackedSpaces, subscriptionSpaces } from "./sources.ts";
 
 /** 团队跟踪的接口（docs/v2/loops/team-tracking.md 第 13 节），权限在 module.ts。 */
 export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
@@ -37,7 +39,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
   const settings = async (id: string, viewer: string) => {
     const whole = await trackingOverview(app, id, null);
     return {
-      ...await trackingOf(app, id), sources: await teamSources(app, id), providers: await availableProviders(app, id, viewer),
+      ...await trackingOf(app, id), pmoState: await pmoState(app, id), sources: await teamSources(app, id), providers: await availableProviders(app, id, viewer),
       unmatched: await unmatchedPeople(app, id), assigned: await assignedPeople(app, id), members: await matchChoices(app, id),
       stages: whole.stages, changes: await trackingChanges(app, id), levels: await levelsView(app, id),
       joins: await recentJoins(app, id, viewer), signals: await standardOptions(app, id, whole), pushing: await pushSettings(app, id, viewer),
@@ -66,6 +68,8 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
   });
   registerPushRoutes(server, app, who);
   // 推送、提醒、定级、流程各有没有用；能选四周、十二周、半年。
+  server.get("/api/tracking/:space/request-trial", async req => trialReport(app, space(req), who(req), q(trialScope, req.query)));
+  server.put("/api/tracking/:space/request-trial", async req => decideTrial(app, space(req), who(req), q(trialDecision, req.body)));
   server.get("/api/tracking/:space/effects", async req => effectsView(app, space(req), who(req), Number(q(z.object({ days: z.enum(["28", "84", "182"]) }), req.query).days)));
   registerPlanRoutes(server, app, who);
   server.get("/api/tracking/:space/chats", async req => reportChats(app, space(req), who(req)));
@@ -76,7 +80,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     await syncTeamTarget(app, id);
     return { ok: true };
   });
-  server.get("/api/tracking/:space/overview", async req => ({ ...await trackingOverview(app, space(req), who(req)), hasSources: (await trackedSpaces(app, who(req))).some(s => s.id === space(req)) }));
+  server.get("/api/tracking/:space/overview", async req => ({ ...await trackingOverview(app, space(req), who(req)), hasSources: (await subscriptionSpaces(app, who(req))).some(s => s.id === space(req)) }));
   // 一件事项现在的提醒，事项页用；要“看别人的事项”，在 module.ts。
   server.get("/api/tracking/-/items/:id/signals", async req => (await signalViewer(app, (await item(req)).spaceId, who(req)))((await item(req)).id, true));
   server.post("/api/tracking/:space/signals/dispute", async req => {

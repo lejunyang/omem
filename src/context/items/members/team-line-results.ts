@@ -21,16 +21,19 @@ type ProgressContext = {
   noCard?: boolean;
   group?: SentRef;
   replyId?: string;
+  replyAt?: string;
+  decision?: string;
   lapsedAs?: string;
 };
 
 // 成员提问属于收件人，巡检运行只记在 context.fromRun。用 asks_pending 的状态、时间缩小范围。
-export async function progressQuestions(app: App, since: number, until: number, userId?: string) {
-  return (await all<{ id: string; user_id: string; created_at: string; status: string; question: string; context: string }>(app.db,
-    `select id,user_id,created_at,status,question,context from asks
-     where status in ('pending','answered','cancelled') and created_at >= ? and created_at < ?
-       and run_id is null and kind = 'question' and context is not null and user_id = coalesce(?,user_id)
-     order by created_at desc`, new Date(since).toISOString(), new Date(until).toISOString(), userId ?? null))
+export async function progressQuestions(app: App, since: number, until: number, userId?: string, includeOutstanding = false) {
+  return (await all<{ id: string; user_id: string; created_at: string; status: string; answered_at: string | null; choice: number | null; question: string; context: string }>(app.db,
+    `select id,user_id,created_at,status,answered_at,choice,question,context from asks
+     where status in ('pending','answered','cancelled') and created_at < ?
+       and (created_at >= ? or (?=1 and (status='pending' or answered_at>=?)))
+       and run_id is null and kind = 'question' and context like '%member-progress%' and user_id = coalesce(?,user_id)
+     order by created_at desc`, new Date(until).toISOString(), new Date(since).toISOString(), Number(includeOutstanding), new Date(since).toISOString(), userId ?? null))
     .flatMap(row => {
       const context = JSON.parse(row.context) as ProgressContext;
       return context.handler === PROGRESS_HANDLER ? [{ ...row, context }] : [];

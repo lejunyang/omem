@@ -7,7 +7,7 @@ import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { sourceText } from "../../../context/sources/store.ts";
@@ -468,6 +468,10 @@ export async function getCase(app: App, id: string, userId: string): Promise<Eva
 }
 
 export type CaseFilter = { userId: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
+const containsRun = "(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))";
+export const removedCaseFor = (app: App, user: string, runId: string) =>
+  one(app.db, `select 1 from eval_cases where user_id=? and status='deleted' and ${containsRun} limit 1`, user, runId, runId);
+
 export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
   const where = ["user_id = ?", "status != 'deleted'"];
   const params: (string | number)[] = [f.userId];
@@ -487,7 +491,7 @@ export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
     const userId = f.userId;
     let id = f.runId;
     try { id = (await resolveCaseRun(app, id, userId)).id; } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
-    where.push("(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))");
+    where.push(containsRun);
     params.push(id, id);
   }
   if (f.q?.trim()) {
@@ -501,15 +505,20 @@ export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
 
 /** The cases an evaluation runs when nothing else is said: active ones (stale ones only when pinned). */
 export async function defaultSet(app: App, userId: string) {
-  return (await all<Row>(app.db, "select * from eval_cases where user_id = ? and (status = 'active' or (status = 'stale' and pinned = 1)) order by created_at", userId)).map(toCase);
+  const cases = (await all<Row>(app.db, "select * from eval_cases where user_id = ? and kind <> 'knowledge' and (status = 'active' or (status = 'stale' and pinned = 1)) order by created_at", userId)).map(toCase);
+  return isToolOwner(userId) ? cases : seqFilter(cases, c => visibleCase(app, c));
 }
 
 /** `default`, `all`, `tag:<标签>`, or case ids separated by commas. */
 export async function resolveSet(app: App, spec: string | string[], userId: string): Promise<EvalCase[]> {
-  if (Array.isArray(spec)) return seqMap(new Set(spec), (id) => getCase(app, id, userId));
+  if (Array.isArray(spec)) return seqMap(new Set(spec), async id => {
+    const c = await getCase(app, id, userId);
+    if (c.kind === "knowledge") throw new HttpError(409, "知识候选只用于独立检索评测，请先核实预期");
+    return c;
+  });
   const s = spec.trim();
   if (!s || s === "default") return defaultSet(app, userId);
-  if (s === "all") return (await listCases(app, { userId, status: "all" })).filter((c) => c.status !== "retired").reverse();
+  if (s === "all") return (await listCases(app, { userId, status: "all" })).filter((c) => c.status !== "retired" && c.kind !== "knowledge").reverse();
   if (s.startsWith("tag:")) return (await defaultSet(app, userId)).filter((c) => c.tags.includes(s.slice(4).trim()));
   return resolveSet(app, s.split(/[,\s]+/).filter(Boolean), userId);
 }
@@ -568,8 +577,13 @@ async function judgeOriginal(app: App, c: EvalCase): Promise<EvalCase> {
 /** Removes a case: its frozen files go, the row stays (as deleted) so earlier results still name it. */
 export async function deleteCase(app: App, id: string, userId: string) {
   await requirePerm(app, userId, "improve.cases.edit");
-  const result = await run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ? and user_id = ? and status != 'deleted'", now(), id, userId);
-  if (!result.changes) throw new HttpError(404, "没有这道评测题");
+  const { forgetLabels } = await import("./knowledge/expectations.ts");
+  await withinTx(app.db, async () => {
+    const result = await run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ? and user_id = ? and status != 'deleted'", now(), id, userId);
+    if (!result.changes) throw new HttpError(404, "没有这道评测题");
+    await forgetLabels(app, userId, id);
+    await run(app.db, "update eval_leads set state='dismissed',question='',gap='',note='',updated_at=? where user_id=? and case_id=?", now(), userId, id);
+  });
   rmSync(caseDir(app, id), { recursive: true, force: true });
 }
 
@@ -701,18 +715,21 @@ export async function noteHealth(app: App, c: EvalCase, health: Health["health"]
  */
 export async function collectNightly(app: App, opts: { now?: Date; max?: number } = {}) {
   const since = new Date((opts.now ?? new Date()).getTime() - app.config.replay.days * 86400_000).toISOString();
+  const userId = (await hostAccount(app)).userId;
+  const { collecting, collectLeads } = await import("./knowledge/leads.ts");
+  if (!await collecting(app)) return { at: now(), added: [] as string[], retired: 0, swept: 0 };
+  const added = await collectLeads(app, userId, since, opts.now ?? new Date(), opts.max ?? NIGHTLY_MAX);
   const rows = await all<HistoryRow>(
     app.db,
     `select id, kind, user_id, beneficiary_id, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
       where kind = 'ask' and status = 'done' and quiet = 0 and created_at > ? and coalesce(user_id, 'owner') = 'owner'
+        and id not in (select run_id from eval_leads)
         and id not in (select base_run_id from eval_cases where base_run_id is not null)
-        and id not in (select json_extract(t.value, '$.runId') from eval_cases c, json_each(c.turns) t where c.kind = 'session')
+        and id not in (select json_extract(t.value, '$.runId') from eval_cases c, json_each(c.turns) t where c.kind in ('session','knowledge'))
       order by created_at desc limit 300`,
     since,
   );
-  const added: EvalCase[] = [];
   const picked: { runId: string; signal: "negative" | "correction" }[] = [];
-  const userId = (await hostAccount(app)).userId;
   const readable = await exampleReader(app, userId);
   for (const r of rows) {
     if (!await readable(r)) continue;
@@ -730,7 +747,7 @@ export async function collectNightly(app: App, opts: { now?: Date; max?: number 
   }
   const extra = await all<{ id: string }>(
     app.db,
-    `select id from eval_cases where user_id=? and added_by = 'assistant' and status in ('active', 'stale') and pinned = 0 and reference = '' and rubric = '[]'
+    `select id from eval_cases where user_id=? and added_by = 'assistant' and kind <> 'knowledge' and status in ('active', 'stale') and pinned = 0 and reference = '' and rubric = '[]'
       order by created_at desc limit -1 offset ?`,
     userId, AUTO_KEEP,
   );

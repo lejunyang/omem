@@ -185,7 +185,7 @@ describe("显式 id 和读写工具", () => {
       expect(moved.isError, path).toBe(true);
       expect(moved.text).toContain("口径（definitions）已关闭");
     }
-    expect((await callTool(tool(app), "write_file", { space: "personal", path: "报告/本周", content: "改了：refund 已处理" })).isError).toBe(false);
+    expect((await callTool(tool(app), "write_file", { space: "personal", path: "报告/本周", base: /工作文件修订 (w\w+)/.exec(plain.text)![1], content: "改了：refund 已处理" })).isError).toBe(false);
     expect((await listSources(app, { spaceId: "personal", kind: "work" })).sources.map(s => s.id)).toEqual([plainId]);
     const listed = await callTool(tool(app), "list_sources", { space: "personal", under: "", depth: 4 });
     expect(listed.text).not.toContain(def);

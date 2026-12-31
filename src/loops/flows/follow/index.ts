@@ -23,6 +23,7 @@ import { allNoted, recordChange } from "../../../context/items/changes/changes.t
 import { changeSchema, saveChangeSteps, settleUnqueuedSteps, stepBrief, stepsOf, stepViews } from "../../../context/items/changes/change-step-store.ts";
 import { checkDueChangeSteps, queueChangeSteps, settleOwnerSteps } from "../takeover.ts";
 import { otherItemForEvidence, reopenForEvidence, withFollowEvidence } from "./evidence.ts";
+import { guardDueChoice } from "../../../context/items/changes/due.ts";
 import { applyDeadline, decidedDeadline } from "../../../context/items/changes/change-deadline.ts";
 import { syncItemContexts } from "../../intake/listen-items.ts";
 import { extraFollowNote, followLimit } from "./budget.ts";
@@ -295,6 +296,24 @@ function changeBatch(r: Run, itemId: string) {
   if (r.kind === "item-follow" && (r.input.itemId === itemId || mateOf(r, itemId))) return r.input.batch as Batch;
 }
 
+/** A decision is as recent as its evidence, not the run which happened to pick it up. */
+function decisionTime(batch: Batch | IngestItem, refs: string[], sameReader: boolean) {
+  let complete = true;
+  const cited = refs.flatMap(ref => {
+    const m = /^src:([\w-]+)#L(\d+)(?:-L?(\d+))?$/.exec(ref);
+    const part = m && batch.parts.find(p => p.source === m[1]);
+    if (!m || !part || !("lines" in part)) { complete = false; return []; }
+    const start = Number(m[2]), end = Number(m[3] ?? m[2]);
+    const lines = part.lines.filter(l => l.line >= start && l.line <= end);
+    if (lines.length !== end - start + 1) complete = false;
+    return lines;
+  });
+  if (!complete) return {};
+  const times = cited.flatMap(l => typeof l.at === "number" && l.at > 0 ? [l.at] : []);
+  return { at: times.length === cited.length && times.length ? new Date(Math.min(...times)).toISOString() : undefined,
+    owner: sameReader && !!cited.length && cited.every(l => l.owner) };
+}
+
 export async function noteItemChange(app: App, runId: string, input: z.input<typeof changeSchema>) {
   const a = changeSchema.parse(input), r = await getRun(app, runId), batch = changeBatch(r, a.item);
   const item = await getItem(app, a.item), f = await followAnchor(app, a.item), mate = mateOf(r, a.item);
@@ -342,7 +361,8 @@ export async function noteItemChange(app: App, runId: string, input: z.input<typ
   // The one way into the ledger (items/changes.ts): the same message already noted by another writer
   // (the assistant's upsert_item, an earlier batch) is added to, not noted twice.
   const rec = await tx(app.db, async () => {
-    const got = (await recordChange(app, { itemId: a.item, type: a.type, summary: a.summary, detail, req: a.req ?? null, stages: a.stages ?? [], refs: a.refs, runId, due, risk: a.risk || null, next: next || null, origin: "follow" }))!;
+    const got = (await recordChange(app, { itemId: a.item, type: a.type, summary: a.summary, detail, req: a.req ?? null, stages: a.stages ?? [], refs: a.refs, runId, due,
+      decisionTime: due ? decisionTime(batch, a.refs, !mate) : undefined, risk: a.risk || null, next: next || null, origin: "follow" }))!;
     const row = (await one<ChangeRow>(app.db, "select * from item_changes where id=?", got.id))!;
     if (row.status !== "elsewhere") await saveChangeSteps(app, a.item, row.id, runId, startedAt, a.steps);
     if (a.type === "deadline" && row.due && ["noted", "asked"].includes(row.status)) await decidedDeadline(app, row, runId);
@@ -578,11 +598,14 @@ registerAskHandler("item-follow", async (app, ask, ctx) => {
     const choice = ids.length === 1 ? ask.choice : choices.indexOf(String(ask.value?.[key]));
     if (choice !== null && choice >= 0) await applyChoice(app, id, c, choice);
   }
-}, async (app, ask, ctx, by) => {
+}, async (app, ask, ctx, by, answer) => {
   const item = await getItem(app, String(ctx.itemId));
   if (ask.userId !== item.userId || by !== item.userId || !await canWrite(app, by, item.spaceId)) throw new HttpError(403, "只有事项本人能处理变化");
   const f = await followAnchor(app, item.id);
   if (!f || f.startedAt !== ctx.startedAt) throw new HttpError(409, "流程或关注已有新的状态");
+  const ids = ctx.changes as string[];
+  for (const key of ids) if ((ids.length === 1 ? answer.choice : choices.indexOf(String(answer.value?.[key]))) === 0)
+    await guardDueChoice(app, item, key, ask.id);
 });
 
 const CHOICE = { merge: 0, split: 1, dismiss: 2 } as const;

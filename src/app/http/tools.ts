@@ -10,6 +10,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { createMcpServer } from "../../kernel/tools/mcp-server.ts";
 import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
+import { afterCompaction } from "../../kernel/agent/session/recovery.ts";
 import { atHand, callTool, contextToolNames, mcpTools, onToolTokenRevoked, outsideCommandTurn, toolContextForToken } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { one, dbTurn, dbRead } from "../../core/db.ts";
@@ -115,6 +116,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
       const r = await searchRun.run(runId ?? "", () => callTool(ctx, name, args));
       deniedCapability = r.deniedCapability;
       ok = !r.isError;
+      if (ok) r.text += await afterCompaction(ctx, name === "omem_call" ? String((args as { tool?: string })?.tool) : name);
       return r;
     } finally {
       const ms = Date.now() - started;

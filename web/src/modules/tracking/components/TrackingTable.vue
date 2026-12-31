@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import VirtualList from "../../../ui/VirtualList.vue";
+import RequestProgress from "./requests/RequestProgress.vue";
 import ReadState from "./ReadState.vue";
 import RelatedTickets from "./RelatedTickets.vue";
 import RowTier from "./RowTier.vue";
@@ -22,10 +23,10 @@ defineProps<{ rows: Row[]; space: string; now: number }>();
           <span role="cell" class="what"><RowTitle :row="r" /><SignalList :signals="r.signals" :space="space" :item-id="r.item.id" /><span v-for="b in blockers(r, now)" :key="b" class="blocker">卡点：{{ b }}</span></span>
           <span role="cell"><RowTier :row="r" /></span>
           <span role="cell">{{ ownerText(r) }}</span>
-          <span role="cell" class="lines"><span v-for="s in r.stages" :key="s.id"><strong>{{ s.label }}</strong> <span class="muted">{{ stayed(s, now) }}</span></span></span>
+          <span role="cell" class="lines"><RequestProgress v-if="r.request" :item="r.item.id" :request="r.request" :status="r.item.status" /><span v-for="s in r.stages" :key="s.id"><strong>{{ s.label }}</strong> <span class="muted">{{ stayed(s, now) }}</span></span></span>
           <span role="cell" class="lines">
             <span v-if="dueOf(r)">截止 {{ day(dueOf(r)!, now) }}</span>
-            <span v-if="mainTicket(r).releaseAt">上线 {{ day(mainTicket(r).releaseAt!, now) }}</span>
+            <span v-if="mainTicket(r)?.releaseAt">上线 {{ day(mainTicket(r)!.releaseAt!, now) }}</span>
           </span>
           <span role="cell"><RelatedTickets :row="r" /></span>
           <span role="cell"><ReadState :row="r" /></span>

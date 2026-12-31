@@ -1,3 +1,4 @@
+import { LoginInstallError, prepareLoginTool } from "../install/command-install.ts";
 import { commandToolContext } from "../install/locations.ts";
 import { seqFilter, seqFind, seqMap, seqSome } from "../../../core/seq.ts";
 import { checkResult, loginResult, refreshResult, stepSchema } from "./credential-schemas.ts";
@@ -21,7 +22,7 @@ import { backendLoginReady, credentialReady, credentialWaits } from "./credentia
 import { browserLoginView, cancelBrowserRequest, forgetBrowserLogin } from "./browser/grants.ts";
 
 export { registerCredential, timed } from "./credential-registry.ts";
-import { timed, commandDeclarations, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, rememberedCredentialCommands, requireCredential, type CredentialMethod } from "./credential-registry.ts";
+import { timed, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, requireCredential, type CredentialMethod } from "./credential-registry.ts";
 const THREE_DAYS = 3 * 86400_000;
 /** A member's login nobody has used (or logged in to) for this long gets no reminders from the background checks. */
 const IDLE_REMINDERS = 14 * 86400_000;
@@ -421,7 +422,7 @@ async function beginLogin(app: App, id: string, kind: string, why?: string, noti
   await dbStart(() => serial(key, async () => {
     try {
       const ctx = await context(app, id, m, signal, owner ? "check" : "supply");
-      const display = async (step: CredentialStep) => {
+      const display = async (step: CredentialStep, notifyStep = notifyPrivate) => {
         signal.throwIfAborted();
         const s = stepSchema.parse(step);
         p.question?.fail(new Error("登录换到了下一步"));
@@ -431,7 +432,7 @@ async function beginLogin(app: App, id: string, kind: string, why?: string, noti
         const onPage = !!(s.text || s.input);
         const link = onPage ? loginLink(kind) : s.url!;
         const said = onPage ? link : `${link}\n${s.code ?? ""}`;
-        if (notifyPrivate && p.noticeLink !== said) {
+        if (notifyStep && p.noticeLink !== said) {
           // The card opens the official page itself: no stop at the account page on the way.
           const body = onPage
             ? `${why ? why + "\n" : ""}打开链接，在 omem 的账号页${s.input ? "按提示填写或选择" : "照页面上的说明操作"}。${linkMinutes(p)} 分钟内完成授权${(await credentialWaits(app, id, kind)).length ? "，完成后助手会接着做刚才的事" : ""}。`
@@ -455,6 +456,10 @@ async function beginLogin(app: App, id: string, kind: string, why?: string, noti
       };
       // SDK 的无输入步骤允许插件直接返回。结算前等链接和通知发完，以免完成状态抢先回复。
       const show = ((step: CredentialStep) => step.input ? display(step) : (showing = display(step))) as CredentialShow;
+      if (m.provides.commandTool && !ctx.commandTool) {
+        await prepareLoginTool(app, m, ctx, step => display(step, false));
+        p.text = undefined;
+      }
       if (prepared) await show({ url: prepared.url, expiresInSec: prepared.expiresInSec });
       const result = loginResult.parse(await untilAbort(signal, () =>
         prepared ? prepared.complete(ctx) : owner ? m.ownerLogin!(ctx, show) : m.login(ctx, show)));
@@ -481,12 +486,13 @@ async function beginLogin(app: App, id: string, kind: string, why?: string, noti
         // Only the attempt failed: the owner's login on this machine is what it was, and so is a member's that
         // still works or renews itself. Renewal goes on where the login held it back.
         const renews = renewableLogin(id, m, hold);
-        if (!owner && !signedIn && (renews || await usableCredential(app, id, kind, hold))) {
+        if (e instanceof LoginInstallError) await save(app, id, kind, { ...hold, error: e.message, checkedAt: now() });
+        else if (!owner && !signedIn && (renews || await usableCredential(app, id, kind, hold))) {
           if (renews) await retryRefresh(app, id, m, hold, "重新登录没有完成", "suspect");
         } else await save(app, id, kind, { ...hold, ...(owner ? {} : { state: "expired" as const }), error: "授权或供给失败，请重新登录", checkedAt: now() });
         const late = timeout.aborted || abort.signal.aborted || !!p.linkUntil && p.linkUntil <= Date.now();
         if (p.notice) await settleLoginCard(app, id, m, p, late ? "expired" : "failed", late ? "" : reason);
-        else if (notifyPrivate && (!owner || hold.state !== "logged-in")) await reminder(app, id, m, "failed");
+        else if (notifyPrivate && !(e instanceof LoginInstallError) && (!owner || hold.state !== "logged-in")) await reminder(app, id, m, "failed");
       } else if (p.notice) await settleLoginCard(app, id, m, p, "cancelled");
       answer(() => reject(new HttpError(502, signal.aborted ? "登录取消或超时，请重试" : "授权或供给失败，请重新登录")));
     } finally { finish(null); clearTimeout(first); abort.abort(); p.question?.fail(new Error("登录已结束")); if (logins.get(key) === p) logins.delete(key); }
@@ -662,7 +668,9 @@ export async function suppliedCredentialKind(app: App, id: string, backend: stri
     ?? (!hasIndependentLogin ? credentialKindsForBackend(backend).find(m => held.has(m.kind))?.kind : undefined);
 }
 export async function logoutCredential(app: App, id: string, kind: string, actor = id) {
-  if (id === OWNER) throw new HttpError(400, "用的是这台机器上已有的登录，请在本机退出");
+  const account = credentialMethod(kind);
+  const machine = id === OWNER;
+  if (machine && (!account || !personalTool(account))) throw new HttpError(400, "用的是这台机器上已有的登录，请在本机退出");
   const key = keyOf(app, id, kind);
   logins.get(key)?.abort.abort();
   await cancelBrowserRequest(app, id, kind);
@@ -673,11 +681,12 @@ export async function logoutCredential(app: App, id: string, kind: string, actor
     const hold = await credentialHold(app, id, kind);
     if (hold.state === "none") return;
     const m = credentialMethod(kind);
-    if (m?.logout && existsSync(accountHome(app, id))) {
+    if (machine && m !== account) throw new HttpError(409, "插件已变更，请刷新重试");
+    if (m?.logout && (machine || existsSync(accountHome(app, id)))) {
       try { await timed(m, 20_000, async signal => m.logout!(await context(app, id, m, signal, "logout"))); }
       catch { throw new HttpError(502, "退出凭据失败，请重试"); }
     }
-    await clearAccountPaths(app, id, hold.provision?.paths ?? [], { kind });
+    if (!machine) await clearAccountPaths(app, id, hold.provision?.paths ?? [], { kind });
     const c = await findConnection(app, id, secretProvider(kind)); if (c) await deleteConnection(app, c.id);
     await save(app, id, kind, { ...await credentialHold(app, id, kind), state: "none", provision: undefined, suppliedBackends: [], user: undefined, expiresAt: undefined, refreshAt: undefined, checkedAt: now(), error: undefined });
     loginChangedAt.set(key, Date.now());
@@ -690,7 +699,7 @@ export async function removeAllCredentials(app: App, id: string) {
   await run(app.db, "delete from credential_holds where user_id=?", id);
 }
 export async function setCredentialSharing(app: App, id: string, kind: string, body: unknown) {
-  requireCredential(kind);
+  if (personalTool(requireCredential(kind))) throw new HttpError(400, "这份授权只能由你自己使用");
   const parsed = sharingSchema.safeParse(body);
   if (!parsed.success) throw new HttpError(400, "出借设置无效");
   const sharing = parsed.data;
@@ -728,45 +737,35 @@ export async function tickCredentialChecks(app: App, at = Date.now()) {
   return count;
 }
 const installed = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory();
-export function credentialInstallDirs(app: App) {
-  return [...new Set(credentialMethods().flatMap(m => declaredPaths(app, m.provides.commands).install.map(d => d.path)).filter(installed))];
-}
-export async function credentialStatePaths(app: App) {
-  return declaredPaths(app, [...commandDeclarations(app.config.security.protectedCommands), ...await rememberedCredentialCommands(app)]).state;
-}
-/** Every declared login path, folders and files, relative to HOME. */
-export async function credentialStateRels(app: App) {
-  const { dirs, files } = await credentialStateLayout(app);
-  return [...new Set([...dirs, ...files])];
-}
-/** The declared login folders and login files apart: a member's account HOME gets the folders made, and only the files' folders. */
-export async function credentialStateLayout(app: App) {
-  await credentialStatePaths(app);
-  const commands = [...commandDeclarations(app.config.security.protectedCommands), ...await rememberedCredentialCommands(app)];
-  return { dirs: [...new Set(commands.flatMap(c => c.state ?? []))], files: [...new Set(commands.flatMap(c => c.stateFiles ?? []))] };
-}
+export { credentialInstallDirs, credentialStatePaths, credentialStateRels, credentialStateLayout } from "./credential-registry.ts";
 export async function maybeSendCredentialOnboarding(app: App, id: string) {
   if (!await member(app, id)) return false;
   const missing = await seqFilter(credentialMethods(), async m => !await usableCredential(app, id, m.kind));
   if (!missing.length || !(await run(app.db, "insert into credential_onboarding(user_id,notified_at) values(?,?) on conflict(user_id) do nothing", id, now())).changes) return false;
-  await notify(app, { userId: id, title: "接入清单", body: missing.map(m => `${m.name}（${m.required ? "必做" : "可选"}）${m.describe ? "：" + m.describe : ""}；覆盖 ${[...m.provides.backends, ...m.provides.commands.map(c => c.name)].join("、")}`).join("\n"), link: "#/account" });
+  await notify(app, { userId: id, title: "接入清单", body: missing.map(m => `${m.name}（${m.required ? "必做" : "可选"}）${m.describe ? "：" + m.describe : ""}；覆盖 ${[...m.provides.backends, ...m.provides.commands.map(c => c.name), ...m.provides.commandTool?.uses ?? []].join("、")}`).join("\n"), link: "#/account" });
   return true;
 }
 export type CredentialState = "unknown" | "none" | "ok" | "expiring" | "expired" | "logging-in";
+function personalTool(m: CredentialMethod) {
+  return !!m.provides.commandTool && !m.provides.commands.length && !m.provides.backends.length;
+}
 async function viewOf(app: App, id: string, m: CredentialMethod, s: Hold) {
   const p = logins.get(keyOf(app, id, m.kind));
-  const renewable = renewableLogin(id, m, s);
+  const personal = personalTool(m), renewable = renewableLogin(id, m, s);
   const state: CredentialState = p ? "logging-in" : s.state === "expired" || !renewable && (s.expiresAt ?? Infinity) <= Date.now() ? "expired"
-    : id === OWNER && s.state === "none" ? "unknown"
-    : !await usableCredential(app, id, m.kind, s) ? "none" : !renewable && (s.expiresAt ?? Infinity) - Date.now() <= THREE_DAYS ? "expiring" : "ok";
+    : id === OWNER && !personal && s.state === "none" ? "unknown"
+    : !await usableCredential(app, id, m.kind, s) ? "none" : !personal && !renewable && (s.expiresAt ?? Infinity) - Date.now() <= THREE_DAYS ? "expiring" : "ok";
   const missing = declaredPaths(app, m.provides.commands).install.filter(d => !installed(d.path));
   // As canStartLogin, without reading the person again for every row (the caller is an active person).
   const login = id === OWNER ? !!m.ownerLogin : sandboxSupport().ok;
   return { kind: m.kind, plugin: m.plugin, name: m.name, describe: m.describe ?? "", required: !!m.required, state,
-    user: s.user, expiresAt: renewable ? undefined : s.expiresAt, checkedAt: s.checkedAt, error: s.error, sharing: s.sharing,
+    user: personal ? undefined : s.user, expiresAt: renewable ? undefined : s.expiresAt, checkedAt: s.checkedAt, error: p && personal ? undefined : s.error,
+    ...(personal ? { personal: true, sharing: { scope: "self" as const, members: [] } } : { sharing: s.sharing }),
     // What the page lists: `git push`, not five times `git` for a login that declares git's remote subcommands one by one.
-    backends: m.provides.backends, commands: [...new Set(m.provides.commands.map(c => [c.name, ...c.subcommand ?? []].join(" ")))], supplied: s.provision !== undefined, login,
-    machine: id === OWNER, url: p?.url, code: p?.code, text: p?.text,
+    backends: m.provides.backends, commands: [...new Set([
+      ...m.provides.commands.map(c => [c.name, ...c.subcommand ?? []].join(" ")), ...m.provides.commandTool?.uses ?? [],
+    ])], supplied: s.provision !== undefined, login,
+    machine: id === OWNER && !personal, url: p?.url, code: p?.code, text: p?.text,
     input: p?.question && { id: p.question.id, label: p.question.prompt.label, hint: p.question.prompt.hint, placeholder: p.question.prompt.placeholder,
       secret: !!p.question.prompt.secret, choices: p.question.prompt.choices },
     reason: id === OWNER ? (login ? undefined : "用的是这台机器上已有的登录") : !login ? "成员账号沙箱不可用" : undefined,

@@ -9,7 +9,7 @@ import { createSpace, spaceDir } from "../../../../src/core/spaces.ts";
 import { mergeLibrary } from "../../../../src/kernel/peers/pull.ts";
 import { upsertSource, deleteSource, purgeSource, purgeSources, reindexSource } from "../../../../src/context/sources/store.ts";
 import { mergeSources } from "../../../../src/context/sources/links/duplicates.ts";
-import { writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../../../../src/context/wiki/store.ts";
+import { pageBase, writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../../../../src/context/wiki/store.ts";
 import { remember, updateMemoryText, replaceMemoryAsks, supersede, retract, reindexMemory } from "../../../../src/context/memory/store.ts";
 import { saveReqs, reindexReq } from "../../../../src/context/items/work/requirements.ts";
 import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
@@ -90,7 +90,7 @@ describe("SQLite text index compatibility", () => {
       await purgeSource(app, sources[6]);
       await purgeSources(app, [sources[8], sources[10]]);
       await tx(app.db, () => mergeSources(app, sources[12], sources[14], "合并副本"));
-      await writePage(app, "project-a", "guide-0", { meta: { title: "更新页面", asks: ["更新问法退款"] }, body: "更新正文 sqlQuery" }, { commit: false });
+      await writePage(app, "project-a", "guide-0", { meta: { title: "更新页面", asks: ["更新问法退款"] }, body: "更新正文 sqlQuery" }, { base: pageBase(app, "project-a", "guide-0"), commit: false });
       await replacePageAsks(app, "project-a", "guide-2", ["如何检查退款"]);
       await deletePage(app, "project-a", "guide-4");
       await movePages(app, "project-a", [{ from: "guide-6", to: "moved-guide" }]);

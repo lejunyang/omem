@@ -18,11 +18,15 @@ import {
 } from "../../../src/kernel/modules/context-registry.ts";
 import type { InjectionInput, Slot } from "../../../src/kernel/modules/context-types.ts";
 import { testApp } from "../../helpers.ts";
+import { contextDeclarations as agents } from "../../../src/kernel/agent/prompt/context.ts";
+import { bindAgentInjections } from "../../../src/kernel/agent/prompt/injection.ts";
 
 let restore: () => void;
 let app: Awaited<ReturnType<typeof testApp>>;
 beforeEach(async () => {
   restore = clearContextRegistryForTests();
+  registerContext("agents", agents);
+  bindAgentInjections();
   registerContext("skills", contextDeclarations);
   bindSkillInjections();
   app = await testApp();

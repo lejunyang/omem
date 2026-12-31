@@ -19,6 +19,7 @@ import { registerLevelCheckTool } from "../context/wiki/tools/plan.ts";
 import { registerListItemsTool } from "../context/items/tools/list.ts";
 import { registerRunHistoryTools } from "./tools/runs.ts";
 import { registerChatTurnTools, registerTakeOverRunTool, registerSayTool } from "../loops/chat/tools/turn.ts";
+import { registerEvidenceTools } from "../loops/improve/tools/eval-evidence.ts";
 import { registerReviewReplyOutcomesTool } from "../loops/improve/tools/outcomes.ts";
 import { registerCollectEvalCaseTool } from "./tools/evaluation.ts";
 import { registerNoteReviewTool } from "../context/memory/tools/notes.ts";
@@ -96,6 +97,7 @@ function registerBuiltInTools() {
   registerChatTurnTools();
   registerReviewReplyOutcomesTool();
   registerCollectEvalCaseTool();
+  registerEvidenceTools();
   registerTakeOverRunTool();
   // 问法属于检索（记忆和 asks-backfill 也用），留在核心；Wiki 的工具由 wiki 模块登记（src/app/module-code.ts）。
   registerAddAsksTool();

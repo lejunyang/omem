@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import RequestProgress from "./requests/RequestProgress.vue";
 import ReadState from "./ReadState.vue";
 import RelatedTickets from "./RelatedTickets.vue";
 import RowTier from "./RowTier.vue";
@@ -12,7 +13,7 @@ const props = defineProps<{ row: Row; space: string; column: string; columns: Co
 const here = computed(() => props.row.stages.filter(s => s.column === props.column));
 const also = computed(() => alsoIn(props.row, props.column, props.columns));
 const dates = computed(() => {
-  const due = dueOf(props.row), release = mainTicket(props.row).releaseAt;
+  const due = dueOf(props.row), release = mainTicket(props.row)?.releaseAt;
   return [due && `截止 ${day(due, props.now)}`, release && `计划上线 ${day(release, props.now)}`].filter(Boolean).join(" · ");
 });
 </script>
@@ -22,6 +23,7 @@ const dates = computed(() => {
     <RowTitle :row="row" />
     <SignalList :signals="row.signals" :space="space" :item-id="row.item.id" />
     <span class="who">{{ ownerText(row) }}<RowTier :row="row" /></span>
+    <RequestProgress v-if="row.request" :item="row.item.id" :request="row.request" :status="row.item.status" />
     <ul v-if="here.length" class="stages">
       <li v-for="s in here" :key="s.id"><strong>{{ s.label }}</strong><span>{{ stayed(s, now) }}</span><span v-if="s.due">计划 {{ day(s.due, now) }}</span></li>
     </ul>

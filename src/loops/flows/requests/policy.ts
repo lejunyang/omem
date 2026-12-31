@@ -1,0 +1,70 @@
+import type { App } from "../../../core/app.ts";
+import { all } from "../../../core/db.ts";
+import { findSpace } from "../../../core/spaces.ts";
+import { HttpError, sameJson } from "../../../core/util.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { origin } from "../../../context/items/tracking/request-turn.ts";
+import { findThread } from "../../../kernel/agent/session/threads.ts";
+import type { Item } from "../../../context/items/store.ts";
+export { bindRequest, itemPermit } from "../../../context/items/tracking/pmo.ts";
+import { includesConversation, itemPermit, pmoState, requirePmo, type PmoPermit } from "../../../context/items/tracking/pmo.ts";
+import { extend } from "../../../kernel/modules/extension-points.ts";
+import { requesterOf, type Facts } from "./draft.ts";
+
+export async function canOfferRequest(app: App, userId: string, runId?: string | null, mode: "preview" | "read" | "offer" = "offer") {
+  const turn = await origin(app, runId);
+  if (!turn) return false;
+  const spaces = turn.group || turn.spaceId && (await findSpace(app, turn.spaceId))?.kind !== "personal"
+    ? [turn.spaceId] : (await all<{ key: string }>(app.db, "select key from kv where key like ?", "tracking_pmo_here:%"))
+      .filter(r => r.key.startsWith("tracking_pmo_here:")).map(r => r.key.slice("tracking_pmo_here:".length));
+  for (const id of spaces) {
+    if (!id || !await can(app, userId, mode === "read" ? "flows.view" : "items.edit", id)) continue;
+    const p = await pmoState(app, id);
+    if ((p.enabled || mode !== "offer" && p.ready && p.mode === "observe") && includesConversation(p, turn.conversationId)) return true;
+  }
+  return false;
+}
+
+export async function requestPermit(app: App, runId: string, spaceId: string): Promise<PmoPermit> {
+  const turn = await origin(app, runId);
+  if (!turn || turn.spaceId !== spaceId && (turn.group || !turn.spaceId || (await findSpace(app, turn.spaceId))?.kind !== "personal")) throw new HttpError(409, "请在目标空间对应的会话里提出需求");
+  const { revision } = await pmoState(app, spaceId);
+  const permit = { spaceId, conversationId: turn.conversationId, revision: revision ?? "" };
+  await requirePmo(app, spaceId, permit);
+  return permit;
+}
+
+async function verifyOrigin(app: App, permit: PmoPermit | undefined) {
+  const thread = permit && await findThread(app, permit.conversationId);
+  if (!thread || thread.settings.group && thread.spaceId !== permit.spaceId)
+    throw new HttpError(409, "原受理会话已失效或更换空间，请重新核实");
+}
+
+export async function requireRequest(app: App, facts: Facts, permit: PmoPermit | undefined, tickets = false) {
+  await requirePmo(app, facts.spaceId, permit, tickets);
+  await verifyOrigin(app, permit);
+  if (!facts.requesterId || !await can(app, facts.requesterId, "items.edit", facts.spaceId) ||
+      !await can(app, facts.ownerId, "space.read", facts.spaceId))
+    throw new HttpError(403, "提出人或负责人已没有办理这件事的权限，请重新核实");
+}
+
+/** An ordinary flow has no request event and keeps its own approvals. Old accepted items without a grant cannot auto-resume. */
+export async function requireItemAction(app: App, item: Item, tickets = false, source?: Record<string, unknown>) {
+  const requester = await requesterOf(app, item.id), permit = await itemPermit(app, item.id);
+  if (!requester && !permit && !source?.pmo) return;
+  if (!requester || source && (!source.pmo || !sameJson(source.pmo, permit)))
+    throw new HttpError(409, "受理记录与本次操作不一致，请重新核实");
+  await requirePmo(app, item.spaceId, permit, tickets);
+  await verifyOrigin(app, permit);
+  // 已交接的事项由现负责人继续办。使用登录、给提出人回执时分别核实那个人。
+  if (!await can(app, item.userId, "space.read", item.spaceId))
+    throw new HttpError(403, "负责人已没有办理这件事的权限，请重新核实");
+  return permit;
+}
+
+extend("flows", "requestReviewScope", async (app, item) => (await requireItemAction(app, item))?.revision ?? null);
+
+export async function itemActionAllowed(app: App, item: Item, tickets = false, source?: Record<string, unknown>) {
+  try { await requireItemAction(app, item, tickets, source); return true; }
+  catch (e) { if (e instanceof HttpError && (e.status === 409 || e.status === 403)) return false; throw e; }
+}

@@ -5,7 +5,7 @@ import { search } from "../../../src/context/search/search.ts";
 import { embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { vectorCounts } from "../../../src/context/search/vectors/embedding-index.ts";
 import { pageSections, pendingPages } from "../../../src/context/search/vectors/page-vectors.ts";
-import { deletePage, movePages, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, deletePage, movePages, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 // Two ways to say the same thing share an axis; everything else is on the other one.
@@ -59,7 +59,7 @@ describe("page vectors", () => {
     while (await embedPendingPages(app)) {}
     const first = seen.length;
     expect(first).toBeGreaterThanOrEqual(3);
-    await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("网关证书过期时先换证书。") }, { commit: false });
+    await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("网关证书过期时先换证书。") }, { base: pageBase(app, "personal", "gateway"), commit: false });
     expect(await pendingPages(app)).toBe(1);
     // Until it is made again the page is still found by what it said before.
     expect((await one<{ n: number }>(app.db, "select count(*) n from page_vectors"))!.n).toBe(1);

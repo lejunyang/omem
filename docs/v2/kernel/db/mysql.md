@@ -225,7 +225,11 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 | `--check` | 核对 MySQL 版本、结构版本、表、视图和兼容函数。版本至少 8.0.31。安装账号需要 `CREATE ROUTINE` 和 `TRIGGER`，经角色授权的不检查。开着二进制日志且账号没有 `SUPER` 时，请管理员开启 `log_bin_trust_function_creators` |
 | `--init` | 空库先建 `omem_schema_progress`，再按顺序执行 `compat.sql`、`baseline.sql`、全文表和索引、搬入进度表、`triggers.sql` 和初始数据。每条先登记步骤和要建的对象再执行，恰好在中间被强杀也认得出是自己建的。重跑前先查整个库，有外来对象就停下。其余情况逆序清理已登记对象，再从头安装 |
 | `--import-sqlite [文件]` | 停服务后搬入空库。默认读数据目录的 `omem.db`。中断后原命令续跑，`--restart` 清掉未完成的搬入，从头再搬。核对和建索引都完成后，`--switch` 才改配置 |
-| `--migrate` | 每个版本一份 `schema/mysql/migrations/<编号>-<名字>.sql`，按语句记录进度。重跑从该版本下一条未登记的语句开始，全部成功才更新版本 |
+| `--migrate` | 先检查全部待执行脚本，再按核心、模块依赖顺序逐版升级。每版按语句记录进度，全部完成才更新该版本 |
+
+核心脚本在 `schema/mysql/migrations/<编号>-<名字>.sql`。模块脚本在 `schema/mysql/modules/<模块>/<四位版本>.sql`，例如 `topics/0001.sql`。即使核心已升级，仍检查每个模块。模块关闭也保留结构。
+
+`omem_schema_progress` 用模块、版本、步骤共同定位，旧表的进度全归核心。重跑从该版本下一条没有登记的语句开始。MySQL 的 DDL 会单独提交，若进程在改表成功后、登记进度之前退出，需要先核对现场。
 
 安装结束时在同一事务里写入 `omem_schema_version` 并清除初始化记录。服务启动只读服务器、主库和模块的版本。升级脚本中函数和触发器的语句分隔符沿用 `delimiter //`。
 

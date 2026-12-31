@@ -3,6 +3,7 @@ import { isAbsolute, join, posix, resolve } from "node:path";
 import type { CredentialCommand } from "../../../../packages/plugin-sdk/credential.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { canonical, under } from "../sandbox/own-sandbox.ts";
+import { runDirectoryMountPlan } from "../sandbox/mount-plan.ts";
 import { pathAccess, sandboxView } from "../sandbox/sandbox-access.ts";
 
 /**
@@ -13,7 +14,7 @@ import { pathAccess, sandboxView } from "../sandbox/sandbox-access.ts";
  */
 export type CommandInput = { path: string; text: string };
 type Scope = NonNullable<ToolContext["commandSandbox"]>;
-const MAX_FILES = 4, MAX_BYTES = 1024 * 1024;
+const MAX_FILES = 4, MAX_BYTES = 4 * 1024 * 1024;
 
 /** The host's path of `file` as the run sees it; null when the run sees something else there, or nothing. */
 export function inputPath(scope: Scope | undefined, cwd: string, file: string): string | null {
@@ -23,7 +24,12 @@ export function inputPath(scope: Scope | undefined, cwd: string, file: string): 
   const path = posix.resolve(cwd || "/", file), tmp = scope.own?.plan.privateTmp ?? scope.workspace.privateTmp;
   // The run's /tmp is a folder of its own on the host, except for its workspace folders mounted there. A link in it
   // points somewhere else inside the sandbox than here.
-  const mounted = [scope.own?.plan, scope.workspace].flatMap(plan => plan ? [...plan.ro, ...plan.rw] : [])
+  // The executor adds these mounts separately, including the member's scratch directory.
+  // Only trust the final workspace, never a path supplied by the command or a previous turn.
+  const dirs = runDirectoryMountPlan(scope.workspace.runDirs ?? {}).rw;
+  const runFile = dirs.some(dir => under(path, dir));
+  if (runFile && canonical(path) !== path) return null;
+  const mounted = runFile || [scope.own?.plan, scope.workspace].flatMap(plan => plan ? [...plan.ro, ...plan.rw] : [])
     .some(dir => dir !== "/" && dir !== "/tmp" && under(path, dir));
   const inTmp = mounted ? null : under(path, "/tmp") ? posix.relative("/tmp", path) : tmp && under(path, tmp) ? posix.relative(tmp, path) : null;
   if (inTmp !== null) {
@@ -33,6 +39,7 @@ export function inputPath(scope: Scope | undefined, cwd: string, file: string): 
   }
   const view = sandboxView(scope);
   if (!view) return null;
+  if (runFile) view.rw = [...view.rw, ...dirs];
   const { access } = pathAccess(view, path);
   return access === "rw" || access === "ro" ? canonical(path) : null;
 }

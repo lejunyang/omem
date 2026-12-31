@@ -9,7 +9,8 @@ import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
-import { findDefinition } from "../../metrics/definitions.ts";
+import { tableName } from "../../metrics/identity.ts";
+import { findDefinition, readableDefinitions } from "../../metrics/definitions.ts";
 import { readShelved, SLUG_RULE, validSlug } from "../pages/storage.ts";
 import { pageExists } from "../store.ts";
 import { evidenceIn } from "./move.ts";
@@ -67,7 +68,7 @@ export type NominationRow = {
   corrected: number; wrong: string | null; refs: string; existing: string; status: NominationStatus; note: string; result: string;
   target: string | null; detail: string;
   batch_run: string | null; write_run: string | null; origin: Origin; by: string | null; run_id: string | null; tries: number;
-  created_at: string; updated_at: string; written_at: string | null;
+  created_at: string; updated_at: string; written_at: string | null; ready_since?: string | null;
 };
 
 const runsOf = async (app: App, taskId: string) => (await all<{ run_id: string }>(app.db, "select run_id from reply_outcomes indexed by reply_outcomes_task where task_id = ? order by at", taskId)).map((r) => r.run_id);
@@ -306,10 +307,16 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
     }
   }
   // A data object that has an entry is changed there, not started again.
-  const object = input.object?.trim() || null;
+  const submitted = input.object?.trim() || null;
+  const object = input.kind === "data" && submitted ? tableName(submitted) ?? submitted : submitted;
   if (input.kind === "data" && !input.target?.trim() && (input.origin === "run" || input.origin === "scout") && !object) throw new HttpError(400, "数据口径要写 object（事件、表、指标……的名字）");
+  if (input.kind === "data" && target && object && tableName(object)) {
+    const current = (await readableDefinitions(app, [space], user)).find(d => target?.ref === `src:${d.id}`);
+    if (current?.table?.name && current.table.name !== tableName(object))
+      throw new HttpError(409, "指定的表与原引用的完整表名不同，请先核实目标");
+  }
   if (input.kind === "data" && !target && object && input.origin !== "queries" && input.origin !== "ingest") {
-    const had = await findDefinition(app, [space], object);
+    const had = await findDefinition(app, [space], object, user);
     if (had && wide) target = { ref: `src:${had.id}`, space };
     else if (had) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
   }
@@ -341,8 +348,8 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
   const same = input.queryId ? await one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where query_id = ?", input.queryId)
     : input.findingId ? await one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where finding_id = ?", input.findingId)
     : target ? await one<Same>(app.db, `${waiting} and target = ?`, input.kind, target.ref)
-    : (input.kind === "data" && object && await one<Same>(app.db, `${waiting} and target is null and space_id = ? and lower(object) = lower(?)`, input.kind, space, object))
-      || await one<Same>(app.db, `${waiting} and ((? is not null and task_id = ?) or (? is not null and item_id = ?))`, input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
+    : input.kind === "data" && object ? await one<Same>(app.db, `${waiting} and target is null and space_id = ? and lower(object) = lower(?)`, input.kind, space, object)
+    : await one<Same>(app.db, `${waiting} and ((? is not null and task_id = ?) or (? is not null and item_id = ?))`, input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
   // 整理 counts the data objects apart, so a document full of definitions leaves room for the rest.
   const reading = input.origin === "run" && self!.kind === "ingest", data = input.kind === "data";
   const cap = reading && data ? PER_RUN.scout : PER_RUN[input.origin];
@@ -532,7 +539,7 @@ export async function decideNomination(app: App, id: string, b: { status: "pendi
   const apart = n.target && !n.target.startsWith("skill:") && space !== n.space_id;
   const target = b.status === "pending" && page ? `page:${space}/${page}` : apart ? null : n.target;
   const note = b.status === "pending" ? b.wait ? b.note ?? "" : [RELEASED, b.note].filter(Boolean).join("：") : b.note ?? { rejected: "本人否了", merged: "本人说已经在这页了" }[b.status];
-  await run(app.db, "update distill_nominations set status = ?, space_id = ?, origin_space = ?, note = ?, target = ?, refs = ?, existing = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
+  await run(app.db, "update distill_nominations set status = ?, space_id = ?, origin_space = ?, note = ?, target = ?, refs = ?, existing = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, ready_since = null, tries = 0, updated_at = ? where id = ?",
     b.status, space, moved.origin_space, note, target, moved.refs, moved.existing, moved === n ? apart ? truncate(apartFrom(n.detail, n.target!), 2000) : n.detail : truncate(moved.detail, 4000),
     b.status === "merged" ? JSON.stringify([`page:${space}/${page}`]) : "[]", b.status === "merged" ? at : null, at, id);
   return one<NominationRow>(app.db, "select * from distill_nominations where id = ?", id);

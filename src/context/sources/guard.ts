@@ -188,9 +188,13 @@ export async function guardSource(app: App, sourceId: string, fresh?: number): P
   return marked;
 }
 
+export function flagsFromMeta(meta: string) {
+  return named(json<{ guard?: Kept }>(meta, {}).guard?.flags);
+}
+
 export async function sourceFlags(app: App, sourceId: string, from = 1, to = Infinity): Promise<GuardFlag[]> {
   const row = await one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId);
-  return named(json<{ guard?: Kept }>(row?.meta ?? "{}", {}).guard?.flags).filter((f) => f.lineEnd >= from && f.lineStart <= to);
+  return flagsFromMeta(row?.meta ?? "{}").filter((f) => f.lineEnd >= from && f.lineStart <= to);
 }
 
 /** 跟助手说这几处标了什么，一类一句。`where`：没有行号时怎么称呼这一段。 */

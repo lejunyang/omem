@@ -3,6 +3,11 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
+  {
+    id: "wiki.fields", roles: [], runs: [], files: ["outline/inspection.ts", "outline/fields.ts"],
+    reads: [{ kind: "pages", required: true }, { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "search", required: true }],
+    writes: [{ kind: "search", required: false }],
+  },
   // jobs/pages.ts：规划、读画像及整理结果，write_page / move_page。
   {
     id: "wiki-plan",
@@ -23,6 +28,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
   // wiki-writer.md：页面写作，revise_source_finding / add_asks。
   {
     id: "wiki-write",
+    files: ["pages/publish.ts"],
     roles: ["wiki-writer"],
     runs: ["wiki-write"],
     reads: [
@@ -97,6 +103,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["distiller"],
     runs: ["digest"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
@@ -147,6 +154,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["file-scout"],
     runs: ["file-scout"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: true }, { kind: "people", required: false }, { kind: "work", required: false },

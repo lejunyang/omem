@@ -2,12 +2,12 @@ import { spacePredicate } from "../../kernel/identity/permissions.ts";
 import { spacesWithCapabilityFor } from "../../kernel/identity/visibility/readers.ts";
 import { restrictedSourceFilter } from "../../kernel/identity/visibility.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
-import { HttpError, json, now } from "../../core/util.ts";
+import { HttpError, json, now, sameJson, sha256 } from "../../core/util.ts";
 import { catalogSourceChanged } from "./catalog.ts";
-import { deleteSource, getSource, purgeSource, sourceText, upsertSource } from "./store.ts";
+import { deleteSource, findSourceByUri, getSource, purgeSource, sourceText, upsertSource, type Source } from "./store.ts";
 import { checkDefinitionWrite, isCatalogPath, isDefinitionPath } from "../metrics/definitions.ts";
 import { requireOpenClass } from "../../kernel/modules/context-classes.ts";
 
@@ -35,7 +35,7 @@ export type WorkLinks = { item?: string; rule?: string };
  * `process`: a process record (明细、清单、导出、逐日采集、排查中间稿), kept and citable, not searched.
  * `keep`: its writer asked to keep it (expires never), so the default expiry of process records does not apply.
  */
-export type WorkMeta = { expiresAt?: string | null; links?: WorkLinks; runId?: string | null; writes?: number; process?: boolean; keep?: boolean };
+export type WorkMeta = { definition?: import("../metrics/definition/review.ts").CheckedDefinition; expiresAt?: string | null; autoExpiry?: boolean; links?: WorkLinks; runId?: string | null; writes?: number; process?: boolean; keep?: boolean };
 
 const MAX = 400_000;
 const DAY = 86400_000;
@@ -102,29 +102,92 @@ export function expiryFrom(keep: string | number | null | undefined, from = Date
   return new Date(t).toISOString();
 }
 
-export async function writeWorkFile(
-  app: App,
-  input: { spaceId: string; path: string; title?: string; text: string; mode?: "replace" | "append"; expires?: string | number | null; links?: WorkLinks; runId?: string | null; process?: boolean },
-) {
+export type WorkGuard = { id: string; hash: string; writes: number };
+type WorkInput = {
+  spaceId: string; path: string; title?: string; text: string; mode?: "replace" | "append";
+  expires?: string | number | null; links?: WorkLinks; runId?: string | null; process?: boolean;
+  /** Omitted for new files or an atomic append. A replacement always names its base. */
+  base?: string | null;
+  /** Authenticated readers of the writing turn. Not provided by the model. */
+  readers?: readonly string[];
+  product?: import("./products/manifest.ts").ProductInput;
+};
+
+const guardOf = (s: Pick<Source, "id" | "hash" | "meta">): WorkGuard =>
+  ({ id: s.id, hash: s.hash, writes: (s.meta as WorkMeta).writes ?? 0 });
+
+const version = (spaceId: string, uri: string, g: WorkGuard) =>
+  "w" + sha256(JSON.stringify([spaceId, uri, g.id, g.hash, g.writes])).slice(0, 32);
+
+/** Use the revision of the same snapshot that supplied the text. It conveys no authority. */
+export const workRevision = (s: Source) => version(s.spaceId, s.uri, guardOf(s));
+
+export async function workBase(app: App, spaceId: string, path: string) {
+  const s = await findSourceByUri(app, spaceId, workUri(path));
+  return s && !s.deletedAt && s.kind === "work" ? workRevision(s) : null;
+}
+
+/** Used by promotion plans to bind the undo to the new incarnation of a deleted file. */
+export async function deletedWorkWrites(app: App, spaceId: string, path: string) {
+  const s = await findSourceByUri(app, spaceId, workUri(path));
+  return s?.deletedAt && s.kind === "work" ? guardOf(s).writes : 0;
+}
+
+export function checkWorkBase(s: Source | null, mode?: "replace" | "append", base?: string | null) {
+  if (s && s.kind !== "work") throw new HttpError(409, "该路径不能写工作文件，请另选路径");
+  if (mode === "append" && !base) return;
+  const current = s && !s.deletedAt ? workRevision(s) : null;
+  if (current !== (base ?? null)) throw new HttpError(409, "工作文件正文已变化或缺少基准。请用 read_source 重读当前文件，合并改动后把修订传给 base。文件已移走或删除时先核对去向。");
+}
+
+/** Serialize the comparison and the write, including first creation, appends and metadata-only edits. */
+export async function writeWorkFile(app: App, input: WorkInput) {
+  return withinTx(app.db, () => writeCurrent(app, input));
+}
+
+/** A retried background export may recover its own completed insert. A different file, including a tombstone, wins. */
+export async function createWorkFileOnce(app: App, input: Omit<WorkInput, "base" | "mode">) {
+  return withinTx(app.db, async () => {
+    const existing = await findSourceByUri(app, input.spaceId, workUri(input.path));
+    if (!existing) return (await writeCurrent(app, input)).id;
+    return !existing.deletedAt && existing.kind === "work" && existing.meta.runId === input.runId &&
+      existing.hash === sha256(input.text.replace(/\r\n?/g, "\n").trimEnd()) ? existing.id : null;
+  });
+}
+
+async function writeCurrent(app: App, input: WorkInput) {
   const uri = workUri(input.path);
-  const prev = (await all<{ id: string; title: string; meta: string; deleted_at: string | null }>(app.db, "select id, title, meta, deleted_at from sources where space_id = ? and uri = ?", input.spaceId, uri))[0];
-  const alive = prev && !prev.deleted_at ? prev : undefined;
-  const meta = (alive ? json(alive.meta, {}) : {}) as WorkMeta;
-  const before = alive ? await sourceText(app, alive.id) : "";
+  const prev = await findSourceByUri(app, input.spaceId, uri);
+  checkWorkBase(prev, input.mode, input.base);
+  const alive = prev && !prev.deletedAt ? prev : undefined;
+  const meta = (alive?.meta ?? {}) as WorkMeta;
+  const before = (input.mode === "append" || isDefinitionPath(uri)) && alive ? await sourceText(app, alive.id) : "";
   const body = input.text.replace(/\r\n?/g, "\n").trimEnd();
   const text = input.mode === "append" && before ? `${before.trimEnd()}\n\n${body}` : body;
   if (text.length > MAX) throw new HttpError(400, `工作文件太长（${text.length} 字，上限 ${MAX}）：整理精简，或按时间拆成几个文件`);
   await checkDefinitionWrite(app, input.spaceId, uri.slice(5), text, input.mode);
+  const review = isDefinitionPath(uri) ? await (await import("../metrics/definition/review.ts")).prepareDefinition(app, {
+    path: uri, space: input.spaceId, self: alive?.id, base: input.base ?? null, readers: input.readers ?? [],
+    before, text, prior: meta.definition,
+  }) : undefined;
   // A data definition or the catalog is what others look up: never a process record.
   const looked = isDefinitionPath(uri) || isCatalogPath(uri);
   const process = !looked && (input.process ?? meta.process ?? processByDefault(uri, text.length));
+  const { prepareProduct, saveProduct } = await import("./products/store.ts");
+  const report = await prepareProduct(app, { uri, space: input.spaceId, before: alive, readers: input.readers,
+    value: input.product, process, base: input.base });
   const keep = input.expires === null || input.expires === "never" || input.expires === 0 ? true : input.expires !== undefined ? false : !!meta.keep;
   // A process record expires PROCESS_DAYS after its last write unless its writer said otherwise.
   const given = expiryFrom(input.expires);
-  const defaulted = process && given === undefined && !keep ? new Date(Math.max(Date.now() + PROCESS_DAYS * DAY, Date.parse(meta.expiresAt ?? "") || 0)).toISOString() : undefined;
+  const autoExpiry = process && given === undefined && !keep && (!meta.expiresAt || !!meta.autoExpiry);
+  const defaulted = autoExpiry ? new Date(Math.max(Date.now() + PROCESS_DAYS * DAY, Date.parse(meta.expiresAt ?? "") || 0)).toISOString() : undefined;
   const expiresAt = given !== undefined ? given : defaulted !== undefined ? defaulted : (meta.expiresAt ?? null);
   const links = { ...(meta.links ?? {}), ...Object.fromEntries(Object.entries(input.links ?? {}).filter(([, v]) => v)) };
   const title = input.title?.trim() || alive?.title || uri.split("/").pop()!;
+  // A tombstone may keep the same source id. Do not reuse a revision or restore any of its other metadata.
+  const writes = (prev ? guardOf(prev).writes : 0) + 1;
+  const next = { ...meta, expiresAt, autoExpiry, links, runId: input.runId ?? meta.runId ?? null, writes, process, keep,
+    ...(review && { definition: alive && before === text && meta.definition ? meta.definition : review.receipt }) };
   const r = await upsertSource(app, {
     spaceId: input.spaceId,
     kind: "work",
@@ -132,45 +195,45 @@ export async function writeWorkFile(
     title,
     mime: "text/markdown",
     text,
-    meta: { ...meta, expiresAt, links, runId: input.runId ?? meta.runId ?? null, writes: (meta.writes ?? 0) + 1, process, keep },
+    meta: next,
   });
+  // upsertSource skips a matching body/title. Explicit changes to expiry, links or classification still count.
+  const metadataChanged = report.changed || !sameJson([meta.expiresAt ?? null, meta.links ?? {}, !!meta.process, !!meta.keep], [expiresAt, links, process, keep]);
+  if (r.status === "unchanged" && alive && metadataChanged) {
+    await run(app.db, "update sources set meta=?, updated_at=? where id=?", JSON.stringify(next), now(), r.id);
+  }
   await fileAsProcess(app, r.id, process);
-  return { ...r, uri, created: !alive, expiresAt, lines: text.split("\n").length, process };
+  const saved = await getSource(app, r.id);
+  if (!alive || r.status !== "unchanged" || metadataChanged) await saveProduct(app, saved, report, !alive, input.runId ?? null);
+  const revision = workRevision(saved);
+  return { ...r, revision, productChanged: report.changed, uri, created: !alive, expiresAt, lines: text.split("\n").length, process, ...(review && { coverage: review.coverage }) };
 }
 
-export type WorkGuard = { id: string; hash: string; writes: number };
-
-/** A content revision of a live work file; writes also catches a rewrite back to the same text. */
+/** Content revision used by a proposal and its undo. */
 export async function workGuard(app: App, id: string): Promise<WorkGuard> {
   const s = await getSource(app, id);
   if (s.kind !== "work" || s.deletedAt) throw new HttpError(409, "工作文件已删除或不再是工作文件");
-  return { id: s.id, hash: s.hash, writes: (s.meta as WorkMeta).writes ?? 0 };
+  return guardOf(s);
 }
 
-/** Replace a confirmed version, or create only when the path has no live file. Existing writers are unchanged. */
 export async function replaceWorkFile(app: App, input: {
   spaceId: string; path: string; title?: string; text: string; expected: WorkGuard | null;
 }) {
-  const uri = workUri(input.path);
-  const there = await one<{ id: string }>(app.db, "select id from sources where space_id=? and uri=? and deleted_at is null", input.spaceId, uri);
-  if (there?.id !== input.expected?.id) throw new HttpError(409, "目标工作文件已变化，请重新确认完整正文");
-  if (there) {
-    const guard = await workGuard(app, there.id);
-    if (guard.hash !== input.expected!.hash || guard.writes !== input.expected!.writes)
-      throw new HttpError(409, "目标工作文件正文已变化，请重新确认完整正文");
-  }
-  return writeWorkFile(app, { spaceId: input.spaceId, path: input.path, title: input.title, text: input.text, mode: "replace" });
+  const { expected, ...file } = input;
+  return writeWorkFile(app, { ...file, base: expected ? version(input.spaceId, workUri(input.path), expected) : null });
 }
 
 /** Undo only the adopted revision in its target; null before means a newly created file. */
 export async function undoWorkFile(app: App, input: {
   spaceId: string; path: string; expected: WorkGuard; before: { title: string; text: string } | null;
 }) {
-  const s = await getSource(app, input.expected.id), guard = await workGuard(app, s.id);
-  if (s.spaceId !== input.spaceId || s.uri !== workUri(input.path) || guard.hash !== input.expected.hash || guard.writes !== input.expected.writes)
-    throw new HttpError(409, "晋升成果已被修改，不能撤销；请处理目标空间的最新版本");
-  if (input.before) return replaceWorkFile(app, { ...input.before, spaceId: input.spaceId, path: input.path, expected: input.expected });
-  await deleteSource(app, s.id);
+  return withinTx(app.db, async () => {
+    const s = await getSource(app, input.expected.id);
+    if (s.id !== input.expected.id || s.kind !== "work" || s.deletedAt || workRevision(s) !== version(input.spaceId, workUri(input.path), input.expected))
+      throw new HttpError(409, "晋升成果已被修改，不能撤销。请处理目标空间的最新版本");
+    if (input.before) return replaceWorkFile(app, { ...input.before, spaceId: input.spaceId, path: input.path, expected: input.expected });
+    await deleteSource(app, s.id);
+  });
 }
 
 export type WorkFile = { id: string; spaceId: string; uri: string; title: string; updatedAt: string; expiresAt: string | null; links: WorkLinks; lines: number };
@@ -219,12 +282,15 @@ export async function moveWorkFile(app: App, id: string, target: string, reason:
   if ((await getSpace(app, target)).kind === "worktree") throw new HttpError(400, "不能放进临时工作区");
   const uri = path ? workUri(path) : s.uri;
   if (s.spaceId === target && uri === s.uri) return s;
-  // A deleted file still holds its path (the tombstone): it makes way for the one moving in.
-  const there = await one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id = ? and uri = ? and id != ?", target, uri, id);
-  if (there && !there.deleted_at) throw new HttpError(409, `目标空间已有同路径的工作文件：${uri}`);
-  if (there) await purgeSource(app, there.id);
   const oldName = s.uri.split("/").pop() ?? "";
   await tx(app.db, async () => {
+    const current = await getSource(app, id);
+    if (current.deletedAt || workRevision(current) !== workRevision(s)) throw new HttpError(409, "原文件已变化，请重新核实");
+    const there = await one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id = ? and uri = ? and id != ?", target, uri, id);
+    if (there && !there.deleted_at) throw new HttpError(409, `目标空间已有同路径的工作文件：${uri}`);
+    if (isDefinitionPath(uri)) await checkDefinitionWrite(app, target, uri, await sourceText(app, id), "replace", current);
+    // The destination tombstone makes way only after all checks pass.
+    if (there) await purgeSource(app, there.id);
     await run(app.db, "update sources set space_id = ?, uri = ?, title = case when title = ? then ? else title end where id = ?", target, uri, oldName, uri.split("/").pop() ?? oldName, id);
     await run(app.db, "update chunks set space_id = ? where source_id = ?", target, id);
     await run(app.db, "insert into source_moves(source_id, from_space, to_space, reason, at, mode) values(?,?,?,?,?,?)", id, s.spaceId, target, uri === s.uri ? reason : `${reason}（${s.uri.slice(5)} → ${uri.slice(5)}）`, now(), mode);

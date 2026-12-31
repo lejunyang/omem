@@ -6,7 +6,7 @@ import { remember, supersede } from "../../../src/context/memory/store.ts";
 import { createCorrection } from "../../../src/context/wiki/corrections.ts";
 import { nominate, settleNominations } from "../../../src/context/wiki/distill.ts";
 import { memoryOrigin } from "../../../src/context/wiki/origin.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, writePage } from "../../../src/context/wiki/store.ts";
 import { insightRecords } from "../../../src/loops/insights/insights.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -25,7 +25,7 @@ async function writer(kind: RunKind, input: Record<string, unknown> = {}) {
   return (await createRun(app, { spaceId, userId, kind, title: "项目 A", input })).id;
 }
 async function save(slug: string, runId?: string, actor = "agent") {
-  await writePage(app, spaceId, slug, { meta: { title: slug }, body: "项目 A 的验收范围" }, { actor, runId, commit: false });
+  await writePage(app, spaceId, slug, { meta: { title: slug }, body: "项目 A 的验收范围" }, { base: pageBase(app, spaceId, slug), actor, runId, commit: false });
   return (await one<{ origin: string | null }>(app.db, "select origin from page_writes where space_id=? and slug=? order by id desc limit 1", spaceId, slug))!.origin;
 }
 

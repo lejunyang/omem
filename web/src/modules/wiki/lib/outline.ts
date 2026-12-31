@@ -2,7 +2,11 @@
  * Wiki 收录提纲（docs/v2/context/wiki-outline.md）在网页上的样子：栏目的表单、存的时候发什么、走到哪一步怎么说。
  * 服务端在 src/context/wiki/outline/，接口在 src/context/wiki/http/outline.ts。
  */
+import { checkModes, fieldKinds, pageFields, type PageField } from "../../../../../src/context/wiki/outline/field-list.ts";
+export { checkModes, fieldKinds, pageFields };
+export type Mapping = { field: PageField; heading: string; mode: keyof typeof checkModes };
 export type Section = {
+  base?: string; mappings?: Mapping[];
   id: string; name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck?: number; limits?: { chars?: number }; sample?: string; order?: number; body: string;
 };
@@ -23,12 +27,14 @@ export const SAMPLES_ASK = "wiki-outline-samples";
 
 /** `recheck` 是 null、`chars` 和 `sample` 空着，就是没有这项规定。 */
 export type SectionForm = {
+  mappings: Mapping[];
   name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck: number | null; chars: number | ""; sample: string; body: string;
 };
 const NEW_BODY = "（开头一两句：这一页的结论）\n\n## 小节名\n\n（这一节写什么）";
 export function toForm(s: Section | null): SectionForm {
   return {
+    mappings: (s?.mappings ?? []).map(m => ({ ...m })),
     name: s?.name ?? "", answers: s?.answers ?? "", collect: s?.collect ?? "", skip: s?.skip ?? "", readers: [...(s?.readers ?? [])], when: s?.when ?? "",
     kind: s?.kind ?? "guide", folder: s?.folder ?? "", recheck: s?.recheck ?? null, chars: s?.limits?.chars ?? "", sample: s?.sample ?? "", body: s?.body ?? NEW_BODY,
   };
@@ -38,6 +44,7 @@ function fields(f: SectionForm) {
   return {
     name: f.name.trim(), answers: f.answers.trim(), collect: f.collect.trim(), skip: f.skip.trim(), readers: f.readers, when: f.when.trim(),
     kind: f.kind, folder: cleanFolder(f.folder), body: f.body.trim(),
+    mappings: f.mappings.length ? f.mappings.map(m => ({ ...m, heading: m.heading.trim() })) : null,
     recheck: f.recheck, limits: f.chars === "" ? null : { chars: f.chars }, sample: f.sample || null,
   };
 }
@@ -54,6 +61,11 @@ export function formProblem(f: SectionForm): string {
   if (!v.when) return "写一下什么时候该看这里";
   if (!v.folder) return "写一下页面放在哪个目录";
   if (!v.body) return "写一下每页分哪几节";
+  if (v.mappings) {
+    if (v.mappings.some(m => !m.heading || /[#\n\r]/.test(m.heading))) return "小节名填正文里的标题，不带井号";
+    if (new Set(v.mappings.map(m => m.heading.normalize("NFKC"))).size !== v.mappings.length) return "同一小节只能对应一个字段";
+    if (new Set(v.mappings.map(m => m.field)).size !== v.mappings.length) return "同一字段只能对应一个小节";
+  }
   if (f.chars !== "" && (!Number.isInteger(f.chars) || f.chars < 200)) return "字数填 200 以上的整数，不限就空着";
   return "";
 }
@@ -80,9 +92,9 @@ export const toDraft = (from: ProposedSection): Draft => ({ from, off: false, fo
 
 /** 改过的样子。目录换了，打算写的页跟着换。 */
 function edited({ from, form, pages }: Draft): ProposedSection {
-  const { recheck, limits, sample, ...rest } = fields(form);
+  const { recheck, limits, sample, mappings, ...rest } = fields(form);
   return {
-    id: from.id, ...rest, ...(recheck && { recheck }), ...(limits && { limits }), ...(sample && { sample }),
+    id: from.id, ...rest, ...(mappings && { mappings }), ...(recheck && { recheck }), ...(limits && { limits }), ...(sample && { sample }),
     pages: pages.map((p) => ({ ...p, title: p.title.trim(), who: p.who.trim(), slug: p.slug.startsWith(`${from.folder}/`) ? `${rest.folder}/${p.slug.slice(from.folder.length + 1)}` : p.slug })),
   };
 }

@@ -9,7 +9,7 @@ export const runClasses = {
   // 巡检和写作分开：写的要强，巡检次数多、用省的就行，两边的规则互不影响。
   lint: { name: "Wiki 巡检", description: "定期检查页面有没有过时、断链、和材料对不上；次数多，用省的就行", kinds: ["wiki-lint"], roles: ["wiki-linter"] },
   coding: { name: "编码", description: "按编码角色的设置实现需求", kinds: ["code", "design", "req-split"], roles: ["coder", "tech-designer", "req-splitter", "business-analyst"] },
-  review: { name: "评审", description: "按评审角色的设置独立检查", kinds: ["review", "quality-audit", "outcome-review", "flow-review", "profile-review", "replay-judge", "eval-judge", "speaking-review"], roles: ["reviewer", "review-business", "review-arch", "review-style", "review-history", "review-simplify", "review-lead", "replay-judge", "outcome-reviewer"] },
+  review: { name: "评审", description: "按评审角色的设置独立检查", kinds: ["review", "quality-audit", "outcome-review", "flow-review", "profile-review", "replay-judge", "eval-judge", "eval-author", "speaking-review"], roles: ["reviewer", "review-business", "review-arch", "review-style", "review-history", "review-simplify", "review-lead", "replay-judge", "outcome-reviewer"] },
   agents: { name: "主动调查与交办", description: "从对话交给助手或档案的任务，包括后续调查", kinds: ["agent", "ai-policy-draft", "agent-followup"], roles: [] },
   background: { name: "后台轻量任务", description: "自动检查工作线、事项收尾和例行采集", kinds: [], roles: [] },
   alerts: { name: "报警与监控", description: "消息、文档、平台事件等触发的规则交办", kinds: ["rule-fire", "rule-script"], roles: [] },

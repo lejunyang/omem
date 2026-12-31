@@ -2,6 +2,7 @@ import { seqEvery, seqMap } from "../../../core/seq.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { workRevision } from "../work.ts";
 import { LEVELS, setNodeLevel, sourceNotes } from "../intake/attention.ts";
 import { lastIngest } from "../intake/ingest-result.ts";
 import { readingDetails } from "../intake/reading.ts";
@@ -122,7 +123,14 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const within = spacePredicate(await spacesWithCapability(app, user, "wiki.view"), "p.space_id");
     const citedBy = await all<{ page_id: string; title: string }>(app.db, `select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ? and ${within.sql}`, sid, ...within.params);
     const readingTier = supportsReadingTier(r.source) ? await readingDetails(app, r.source, user) : undefined;
-    return { ...r, readingTier, lastIngest: await lastIngest(app, sid), erase: await eraseRight(app, user, sid), outline: await sourceOutline(app, sid), citedBy, notes: await sourceNotes(app, sid), ...(cite ? { cite } : {}) };
+    const revision = r.source.kind === "work" && !r.source.deletedAt ? workRevision(r.source) : undefined;
+    const product = revision ? await (await import("../products/read.ts")).readProduct(
+      { app, readers: [user], spaces: null }, r.source, true) : undefined;
+    if (r.source.kind === "work" && r.source.meta.runId && product?.lastRun !== "run:" + r.source.meta.runId) {
+      const { runId: _hiddenRun, ...visible } = r.source.meta;
+      r.source.meta = visible;
+    }
+    return { ...r, revision, product, readingTier, lastIngest: await lastIngest(app, sid), erase: await eraseRight(app, user, sid), outline: await sourceOutline(app, sid), citedBy, notes: await sourceNotes(app, sid), ...(cite ? { cite } : {}) };
   }));
   // 整理结果与画像 (docs/v2/context/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
   /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */

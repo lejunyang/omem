@@ -9,6 +9,7 @@ import type { About } from "./about.ts";
 export type TurnLead = {
   /** `src:<id>` or `page:<space>/<slug>`. */
   ref: string;
+  recovered?: boolean;
   text: string;
 };
 /** What the turn or the task is about (about.ts), and for whom. */

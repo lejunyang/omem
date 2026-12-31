@@ -343,7 +343,8 @@ export async function prepareRun(
   }
   if (input.investigationTools) for (const t of tools) if (!input.investigationTools.includes(t)) tools.delete(t);
   // Not what the person it works for may not do (src/kernel/identity/tools.ts), nor what needs something they lack.
-  await dropUnavailable(app, userId, tools, { role: roleName, runId: input.runId, spec: spec?.name, plugin: spec?.plugin });
+  // Keep the turn's upper bound. Help, live tool listings and execution recheck readiness after any required preview.
+  await dropUnavailable(app, userId, tools, { role: roleName, runId: input.runId, spec: spec?.name, plugin: spec?.plugin }, "prepare");
   if (guest || input.guestTurn)
     for (const name of WEB_TOOL_NAMES) tools.delete(name);
   // A role may name a plugin's tool outright (the follow-up reads a pull request's checks): while that plugin

@@ -148,7 +148,7 @@ async function answer(c: Credential, value: string) {
 async function logout(c: Credential) {
   const covers = coverage(c, backendName);
   const what = [...covers.backends, ...covers.commands].join("、");
-  if (!(await confirmDialog(`退出 ${c.name}`, { message: `${what ? `它供给的 ${what} 都会一起退出，` : ""}这台机器上为你保存的登录文件也一起删除；借你这份登录的同事也用不了了。之后要用再登录。`, okText: "退出", danger: true }))) return;
+  if (!(await confirmDialog(`退出 ${c.name}`, { message: c.personal ? "删除这份个人授权。下次使用时需要重新登录。" : `${what ? `它供给的 ${what} 都会一起退出，` : ""}这台机器上为你保存的登录文件也一起删除；借你这份登录的同事也用不了了。之后要用再登录。`, okText: "退出", danger: true }))) return;
   await remove(c, `已退出 ${c.name}`);
 }
 /** Stopping a first login: the same DELETE, nothing logged in before it to lose. */
@@ -205,10 +205,11 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
       <h2 class="section-title">凭据</h2>
       <span v-if="missing" class="badge warn">{{ missing }} 项必做</span>
     </div>
-    <HelpText v-if="list.every((c) => c.machine)">这台机器上已有的登录供给下面写的 AI 后端和命令行；可以借给成员用，借给谁在每一行里选。</HelpText>
+    <HelpText v-if="list.some(c => c.personal)">个人授权仅供你自己使用。可以出借的凭据会显示“谁能借”。</HelpText>
+    <HelpText v-else-if="list.every((c) => c.machine)">这台机器上已有的登录供给下面写的 AI 后端和命令行；可以借给成员用，借给谁在每一行里选。</HelpText>
     <HelpText v-else>登录一次，就能供给下面写的几个 AI 后端和命令行；可以借给同事用。到期前会自动续，续不了时会通知你重新授权。</HelpText>
     <div class="card cred-list">
-      <div v-for="c in list" :id="credAnchor(c.kind)" :key="c.kind" class="cred" tabindex="-1">
+      <div v-for="c in list" :id="credAnchor(c.kind)" :key="c.kind" class="cred" :class="{ personal: c.personal }" tabindex="-1">
         <div class="cred-head">
           <span class="cred-name">{{ c.name }}</span>
           <span v-if="c.required" class="badge" :class="{ warn: needsAction(c) }" :title="needsAction(c) ? '还没登录：要用的工具得先登录它' : '使用这些工具需要这份凭据'">必做</span>
@@ -218,10 +219,10 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
           <span class="spacer" />
           <span v-if="c.login && !c.browser?.request" class="cred-ops">
             <template v-if="c.state === 'logging-in'">
-              <button v-if="canCancel(c)" class="btn ghost sm danger" :disabled="!!busy" @click="cancel(c)">取消</button>
+              <button v-if="canCancel(c) && !(c.personal && c.input?.choices)" class="btn ghost sm danger" :disabled="!!busy" @click="cancel(c)">取消</button>
             </template>
             <template v-else>
-              <button class="btn sm" :class="{ primary: c.state === 'none' || c.state === 'expired' }" :disabled="!!busy" @click="login(c)">{{ busy === `${c.kind}:login` ? "正在启动…" : c.state === "none" ? "登录" : "重新授权" }}</button>
+              <button class="btn sm" :class="{ primary: c.state === 'none' || c.state === 'expired' }" :disabled="!!busy" @click="login(c)">{{ busy === `${c.kind}:login` ? "正在启动…" : c.state === "none" ? (c.personal ? "授权" : "登录") : "重新授权" }}</button>
               <button v-if="c.state !== 'none' && !c.machine" class="btn ghost sm danger" :disabled="!!busy" @click="logout(c)">退出</button>
             </template>
           </span>
@@ -232,7 +233,7 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
         </div>
         <dl v-if="open[c.kind]" :id="`${credAnchor(c.kind)}-cover`" class="cred-cover small">
           <template v-if="c.backends.length"><dt>AI 后端</dt><dd>{{ coverage(c, backendName).backends.join("、") }}</dd></template>
-          <template v-if="c.commands.length"><dt>命令行</dt><dd class="mono">{{ c.commands.join("  ") }}</dd></template>
+          <template v-if="c.commands.length"><dt>命令行</dt><dd class="mono">{{ c.commands.join(c.personal ? "\n" : "  ") }}</dd></template>
         </dl>
         <div v-if="c.browser?.request" class="cred-login browser-request small" role="region" aria-label="远程浏览器申请">
           <strong v-if="c.browser.request.target">助手要用你的登录打开 {{ c.browser.request.target }}</strong>
@@ -254,13 +255,15 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
         </div>
         <div v-if="c.state === 'logging-in' && (!c.browser?.request || c.browser.request.approving)" class="cred-login small">
           <template v-if="c.url || c.text || c.input">
-            <span v-if="c.url && !c.text && !c.input">在打开的页面里完成授权{{ c.code ? "，验证码是" : "" }}<strong v-if="c.code" class="mono code">{{ c.code }}</strong>。完成后这里会自动变成“有效”。</span>
+            <span v-if="c.url && !c.text && !c.input">{{ c.personal ? "打开授权页，用自己的账号确认" : "在打开的页面里完成授权" }}{{ c.code ? "，验证码是" : "" }}<strong v-if="c.code" class="mono code">{{ c.code }}</strong>。完成后这里会自动变成“有效”。</span>
             <span v-if="c.url" class="cred-link">
-              <a :href="c.url" target="_blank" rel="noopener noreferrer" class="mono ellipsis" :title="c.url">{{ c.url }}</a>
+              <a v-if="c.personal" :href="c.url" target="_blank" rel="noopener noreferrer" class="btn primary sm" :title="c.url">打开授权页</a>
+              <a v-else :href="c.url" target="_blank" rel="noopener noreferrer" class="mono ellipsis" :title="c.url">{{ c.url }}</a>
               <button class="btn ghost sm" @click="copy(c.url!)">复制链接</button>
               <button v-if="c.code" class="btn ghost sm" @click="copy(c.code!)">复制验证码</button>
             </span>
-            <span v-if="c.text" class="cred-copy">
+            <span v-if="c.personal && c.text" role="status">{{ c.text }}</span>
+            <span v-else-if="c.text" class="cred-copy">
               <code class="mono cred-text">{{ c.text }}</code>
               <button class="btn ghost sm" @click="copy(c.text!)">复制</button>
             </span>
@@ -269,7 +272,7 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
               <span v-if="c.input.hint" class="muted">{{ c.input.hint }}</span>
               <span v-if="c.input.choices" class="cred-choices">
                 <span v-for="o in c.input.choices" :key="o.value" class="cred-choice">
-                  <button type="button" class="btn sm" :class="{ primary: c.input.choices.length === 1 }" :disabled="!!busy" @click="answer(c, o.value)">{{ o.label }}</button>
+                  <button type="button" class="btn sm" :class="{ primary: c.input.choices.length === 1 || c.personal && o.value === 'install' }" :disabled="!!busy" @click="answer(c, o.value)">{{ o.label }}</button>
                   <span v-if="o.hint" class="muted">{{ o.hint }}</span>
                 </span>
               </span>
@@ -283,7 +286,7 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
           <span v-else>正在准备授权链接…</span>
           <span v-if="!canCancel(c)" class="muted">11 分钟内没完成会自动取消，原来的登录保留。</span>
         </div>
-        <div class="cred-lend" :class="{ off: c.lending === 'off' }">
+        <div v-if="!c.personal" class="cred-lend" :class="{ off: c.lending === 'off' }">
           <span class="small muted cred-k">{{ c.browser ? "原凭据借给" : "谁能借" }}</span>
           <div class="cred-lend-ctl" :inert="c.lending === 'off' || undefined">
             <UiSegmented :model-value="scopeOf(c)" size="sm" :aria-label="`${c.name}借给谁`" :options="scopes(c)" @change="(v) => choose(c, v)" />
@@ -463,6 +466,7 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
 .code {
   margin-left: 6px;
   letter-spacing: 0.08em;
+  white-space: nowrap;
 }
 .cred-link {
   display: flex;
@@ -476,6 +480,16 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
   flex: 1 1 200px;
   min-width: 0;
   max-width: 100%;
+}
+.personal .cred-cover dd {
+  white-space: pre-line;
+}
+.personal .cred-link a.btn {
+  flex: 0 0 auto;
+}
+.personal .cred-choices {
+  display: flex;
+  flex-wrap: wrap;
 }
 .cred-lend {
   display: flex;

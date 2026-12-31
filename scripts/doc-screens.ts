@@ -77,7 +77,7 @@ import { startServer } from "../src/app/http/server.ts";
 import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
-import { writePage } from "../src/context/wiki/store.ts";
+import { readPage, writePage } from "../src/context/wiki/store.ts";
 import { changeShelf } from "../src/context/wiki/pages/shelved.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
@@ -86,7 +86,7 @@ import { seedMaterial } from "./doc-screens-material.ts";
 import { seedOwnRules } from "./doc-screens-own-rules.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
-import { seedFlowDecision } from "./doc-screens-flow.ts";
+import { seedAcceptance, seedFlowDecision, seedReceipt } from "./doc-screens-flow.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
 import { seedWorldResults } from "./doc-screens-worlds.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
@@ -290,6 +290,21 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(0, "permission", "飞书 CLI：api unknown 3380004 No permission to operate on this document: the current user lacks view or edit access.", 2);
   await failed(1, "login", "飞书 CLI：authentication token_missing need_user_authorization");
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
+}
+
+if (serveOnly || !only || only.includes("wiki-section-fields")) {
+  const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
+  const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
+    body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
+  const section = "rules";
+  for (const [slug, title, body] of [
+    ["receipts", "退款到账日期", "## 什么时候用\n\n对账按实际到账日统计。\n\n## 注意事项\n\n原路退回可能晚一天到账。"],
+    ["parts", "部分发货退款", "## 什么时候用\n\n部分发货时只退未发的部分。"],
+    ["cost", "退回运费", "## 注意事项\n\n已发货的包裹单独算运费。"],
+  ]) await writePage(app, "shop", "refund/" + slug, { meta: { title, kind: "guide", section }, body }, { actor: "user" });
+  await saveSection(app, "shop", section, { ...opt, mappings: [
+    { field: "usage", heading: "什么时候用", mode: "required" }, { field: "warning", heading: "注意事项", mode: "hint" },
+  ] }, "owner");
 }
 
 // ---- Wiki: one page drawing on several kinds of material ----------------------------------------
@@ -1928,6 +1943,29 @@ const rewriteThread = await seedPairRewrite(app);
 {
   const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
   const memId = async (subject: string) => (await one<{ id: string }>(app.db, "select id from memories where subject = ? and status = 'active'", subject))!.id;
+  if (serveOnly || !only || only.includes("insights-queue")) {
+    const samples = ["退款未到账先核对收款渠道", "退回运费按发货状态算", "部分退款如何分摊", "订单金额按实付汇总", "发货后如何处理地址变更"];
+    for (const [i, note] of samples.entries()) {
+      await run(app.db, `insert into distill_nominations(id,kind,conclusion,space_id,origin_space,status,origin,created_at,updated_at,tries,written_at,ready_since)
+        values(?,?,?,'personal','personal',?,'sweep',?,?,?,?,?)`, "demo-lead-" + i, i === 3 ? "method" : "experience", note,
+        i === 4 ? "written" : "pending", ago(i === 3 ? 0.1 : 5), ago(i === 3 ? 0.1 : 4), Number(i === 2), i === 4 ? ago(1) : null, i < 3 ? ago(0.5 - 0.05 * i) : null);
+    }
+  }
+  if (serveOnly || !only || only.includes("insights-table-names")) {
+    const terms = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "note:order-columns", title: "订单报表的日期",
+      text: "按下单日取数看新增订单，用 created_at。\n按实际到账日对账，用 paid_at。" });
+    for (const [title, name, alias] of [["订单", "sales.orders", "下单记录"], ["历史订单", "archive.orders", "下单记录"], ["退款明细", "", "退款流水"]]) {
+      const text = [`# ${title}`, "- 种类：表", name && `- 完整表名：${name}`, `- 别名：${alias}`, "- 最近确认：2026-12-13"].filter(Boolean).join("\n");
+      const detail = name === "sales.orders" ? [
+        "## 字段和取值", "- created_at：下单日期", "- paid_at：到账日期",
+        "## 用途和适用场景", "字段 | 用途 | 问法 | 不适用 | 依据", "---|---|---|---|---",
+        `paid_at | 核对入账 | 上周实际到账的订单有几笔？ | 不能按下单日统计 | src:${terms.id}#L2-L2`,
+        `created_at | 跟踪新订单 | 昨天一共下了多少单？ | 不能代替到账时间 | src:${terms.id}#L1-L1`,
+      ] : name ? ["## 是什么", "包含上个月以前的订单。", "## 问法", "- 怎么查上个季度的历史订单？"]
+        : ["## 用途和适用场景", "核对每笔退款的支付状态。", "## 字段和取值", "- refunded_at：实际退款时间"];
+      await upsertSource(app, { spaceId: "shop", kind: "work", uri: `work/数据/口径/订单系统/${title}.md`, title, mime: "text/markdown", text: [text, ...detail].join("\n") });
+    }
+  }
   const rate = (await upsertSource(app, { spaceId: "shop", kind: "work", uri: "work/数据/口径/退款率.md", title: "退款率", mime: "text/markdown", text: "# 退款率\n\n- 对象：退款率\n- 算法：当天发起退款的订单数 ÷ 当天支付成功的订单数\n" })).id;
   const partial = (await upsertSource(app, { spaceId: "shop", kind: "work", uri: "work/数据/口径/部分退款占比.md", title: "部分退款占比", mime: "text/markdown", text: "# 部分退款占比\n\n- 对象：部分退款占比\n- 算法：部分退款单数 ÷ 全部退款单数\n" })).id;
   // Written weeks ago; the rest of the demo knowledge counts as three weeks old.
@@ -2401,6 +2439,40 @@ await addMember(app, "shop", xiaolin.id, "contributor");
 await addMember(app, "refund", xiaolin.id, "reader");
 for (const [capability, kind, scope, effect] of [["work.view", "global", "", "allow"], ["items.operate", "global", "", "deny"], ["items.view", "space", "shop", "allow"]] as const)
   await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", xiaolin.id, capability, kind, scope, effect, new Date().toISOString(), "owner", new Date().toISOString());
+let productDemo = "";
+if (serveOnly || !only || only.includes("source-product")) {
+  const task = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "按批核对退款申请", input: {} });
+  const file = await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/本月第一批.md", text: "样例订单 01、02、03，均有退款申请。", runId: task.id });
+  const basis = await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/示例系统/退款申请.md", text: "# 退款申请\n\n## 是什么\n按申请单号去重。\n\n## 用途\n核对每期退款申请。\n\n## 问法\n- 上旬有多少笔申请？" });
+  const report = await writeWorkFile(app, { spaceId: "shop", path: "报告/退款申请分批核对.md", title: "退款申请分批核对",
+    text: "第一批有 3 笔申请，第三批没有新申请。\n\n第二批查询失败。补查中旬以后，再核对整月申请数。", runId: task.id, readers: ["owner"],
+    product: { mode: "start", question: "十一月共收到多少笔退款申请？", scope: "按申请单号去重", as_of: "2026-11-30",
+      definitions: [{ source: "src:" + basis.id, revision: basis.revision }],
+      batches: [{ id: "上旬", state: "done", rows: 3, file: { source: "src:" + file.id, revision: file.revision } },
+        { id: "中旬", state: "failed" }, { id: "下旬", state: "done", rows: 0 }] } });
+  productDemo = report.id;
+  await run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), task.id);
+}
+let commitmentDemo = "";
+if (serveOnly || !only || only.includes("item-commitment")) {
+  const { createProgressAsk } = await import("../src/context/items/members/member-progress.ts");
+  const { progressAnswers } = await import("../src/context/items/commitments/answers.ts");
+  const { submitProposal, decideProposal } = await import("../src/kernel/proposals/service.ts");
+  const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const target = await upsertItem(app, undefined, { title: "核对退款清单的导出结果", kind: "line", spaceId: "shop",
+    detail: "上线前核对导出数据、行数和金额。", dueAt: future(5) }, "user");
+  commitmentDemo = target.id;
+  const ask = await createProgressAsk(app, target.id, xiaolin.id, "导出到哪一步了？", { noCard: true, nudge: "shop" });
+  const day = (await import("../src/core/util.ts")).zonedParts(future(2), app.config.timezone).date;
+  const quote = `${day} 把导出样例交给你，等你对过金额再发正式版。`;
+  await answerAsk(app, ask, { by: xiaolin.id, text: quote });
+  const [answer] = await progressAnswers(app, target);
+  const caller = { userId: "owner", runId: null };
+  const p = await submitProposal(app, caller, { kind: "item-commitment", input: {
+    item_id: target.id, change: answer.change, quote, promised_at: day, check_at: future(3),
+  } });
+  await decideProposal(app, caller, p.ref, { version: p.version, action: "adopt", note: "" });
+}
 // Settings by area (src/kernel/identity/settings-sections.ts): 小林 sees and changes the assistant area; 小周 reads
 // the knowledge and assistant areas. The `settings-member` shot opens the page as 小林.
 for (const [user, capability] of [[xiaolin.id, "settings.assistant.view"], [xiaolin.id, "settings.assistant.edit"], [xiaozhou.id, "settings.knowledge.view"], [xiaozhou.id, "settings.assistant.view"]] as const)
@@ -2599,7 +2671,7 @@ let evolutionCompare = "";
 // ---- 评测集 (shot evals-compare): five questions kept as cases — two the owner collected, two the assistant
 // picked from a correction and a thumbs-down, one whose outside lookup was never recorded — and one
 // evaluation of them under two configurations, as its results would be stored (no agent runs here).
-let demoEval = "";
+let demoEval = "", knowledgeCandidate = "";
 {
   const { recordCommand, recordTool } = await import("../src/loops/improve/evals/tape.ts");
   const { collectCase } = await import("../src/loops/improve/evals/cases.ts");
@@ -2631,6 +2703,34 @@ let demoEval = "";
     recordCommand(app, id, { command: "shopctl", args: ["refund", "show", "--order", "1024"], code: 0, stdout: "order 1024\nline 1 refunded 40.00\nline 2 refunded 49.90\nline 3 not shipped\n", stderr: "" });
   }), { userId: "owner", by: "owner", reference: "两行已退，第三行未发货，走取消流程。", rubric: ["说出两行已退", "说出第三行未发货、走取消"], tags: ["退款口径", "要查线上"] });
   const c4 = await collectCase(app, await asked("满减券在部分退款时怎么分摊？", `按各行实付金额比例分摊（[需求](src:${prd}#L8-L8)）。`, (id) => read(id, prd, "满减 分摊")), { userId: "owner", by: "assistant", signal: "negative", tags: ["负面表情"] });
+  if (serveOnly || !only || only.includes("evals-candidate")) {
+    const { caseQuestions } = await import("../src/loops/improve/evals/turns.ts");
+    const { questionOnly } = await import("../src/loops/improve/evals/knowledge/leads.ts");
+    const id = await asked("拆成多行以后差一分钱，应该放到哪一行？", "已核对退款分摊的尾差规则。", () => {});
+    const { anchor } = await caseQuestions(app, id, { scope: "turn" }, "owner");
+    const c = await questionOnly(app, "owner", anchor, [anchor], "assistant", "another-source");
+    knowledgeCandidate = c.id;
+    const { saveDraft } = await import("../src/loops/improve/evals/knowledge/expectations.ts");
+    await saveDraft(app, "owner", c.id, { base: null, query: c.question, family: "退款分摊", note: "需要核对优惠分摊尾差的归属",
+      key: { required: [{ label: "尾差处理", anyOf: [{ kind: "source", id: prd, from: 8, to: 9 }] }],
+        distractors: [{ kind: "source", id: kbOld, from: 3, to: 3 }] } });
+  }
+  if (serveOnly || !only || only.includes("evals-knowledge")) {
+    const { saveDraft, reviewDraft } = await import("../src/loops/improve/evals/knowledge/expectations.ts");
+    const { runKnowledge } = await import("../src/loops/improve/evals/knowledge/reports.ts");
+    const { saveCohort } = await import("../src/loops/improve/evals/knowledge/cohorts.ts");
+    const revisions = [];
+    for (const [c, label, from, to] of [[c1, "已发货的行和分摊办法", 7, 9], [c2, "金额精度", 10, 10], [c4, "订单级优惠", 8, 8]] as const) {
+      const draft = await saveDraft(app, "owner", c.id, { turn: c.baseRunId!, base: null, query: c.question, family: "部分退款", critical: c === c2,
+        key: { required: [{ label, anyOf: [{ kind: "source", id: prd, from, to }] }],
+          distractors: [{ kind: "source", id: kbOld, from: 3, to: 3 }] }, note: "按退款需求的规则逐项核实" });
+      const trial = await runKnowledge(app, "owner", { revision: draft.id, arm: "text" });
+      revisions.push((await reviewDraft(app, "owner", draft.id, { trial: trial.id, note: "已按产品确认的退款规则核对" })).id);
+    }
+    const group = await saveCohort(app, "owner", { base: null, name: "退款金额和分摊规则", purpose: "debug", revisions });
+    await runKnowledge(app, "owner", { cohort: group.id, arm: "text" });
+    await runKnowledge(app, "owner", { cohort: group.id, arm: "usage" });
+  }
   // An older answer: its outside lookup is only in the run's events, cut short, so it cannot be answered again.
   const c5 = await collectCase(app, await asked("测试群上周对回放结果是怎么说的？", "测试群里说回放脚本在测试环境跑通了，差额订单还有两笔没对上。", async (id) => {
     await addRunEvent(app, id, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "in_progress", input: { command: ["im", "+chat-messages-list", "--chat-id", "oc_demo_refund_qa"] } });
@@ -2806,7 +2906,7 @@ async function seedScenarioB() {
   const memory = await remember(app, { spaceId: personal, kind: "preference", subject: "周报习惯", content: "周报先写结论，再列依据。", userId: wang, agent: "assistant", createdBy: "user" });
   const page = await writePage(app, personal, "notes/weekly-format", { meta: { title: "周报格式", kind: "guide" }, body: "周报分三段：做完的、卡住的、下周的。\n" }, { actor: "user" });
   const metricPath = "数据/口径/示例系统/周报条目.md";
-  const metricText = "# 周报条目\n\n- 系统：示例系统\n- 种类：表\n- 别名：weekly_items\n- 最近确认：2026-12-13\n\n## 字段和取值\nitem_id：条目号。";
+  const metricText = "# 周报条目\n\n- 系统：示例系统\n- 种类：表\n- 完整表名：reports.weekly_items\n- 别名：weekly_items\n- 最近确认：2026-12-13\n\n## 字段和取值\nitem_id：条目号。";
   const metric = await writeWorkFile(app, { spaceId: personal, path: metricPath, text: metricText });
   const material = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-plan", title: "下周排期草稿", text: "第一行：先定范围\n第二行：再排人" });
   const wide = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-glossary", title: "周报用词表", text: "进展：本周做完的\n风险：可能延期的" });
@@ -2855,6 +2955,53 @@ async function seedScenarioB() {
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
+if (!scenarioB && (serveOnly || !only || only.includes("team-tracking-receipt"))) {
+  await createSpace(app, { id: "receipt-team", name: "对账小组", kind: "project" });
+  await seedReceipt(app, "receipt-team");
+}
+let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
+if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-review", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview", "topic-watch"].includes(s))) {
+  const spaceId = "shipping";
+  await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
+  for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
+    const item = await upsertItem(app, undefined, { spaceId, title, kind: "todo", dueAt: new Date(Date.now() + 4 * 86_400_000).toISOString() }, "user");
+    await addItemEvent(app, item.id, "request", "已确认范围和交付时间", "owner");
+    if (step) await startFlow(app, item.id, { name: "交付跟踪", stages: [
+      { id: "review", name: step, by: "wait", fixed: false },
+    ] }, { actor: "owner", userId: item.userId });
+  }
+  let trialThread: string | undefined;
+  if (serveOnly || !only || only.includes("team-tracking-trial")) {
+    const { saveTracking } = await import("../src/context/items/tracking/settings.ts");
+    const { previewRequest } = await import("../src/loops/flows/requests/preview.ts");
+    const { trialReport, decideTrial } = await import("../src/context/items/tracking/effects/requests.ts");
+    const thread = await createThread(app, { userId: "owner", spaceId, title: "履约小组 · 交付讨论", channel: "web" });
+    trialThread = thread.id;
+    const questions = [
+      "新签收单上要能看预计送达日，这期排进去，按订单页的日期验。",
+      "这次只帮我做昨天的对账报表。",
+      "把物流查询加到订单详情，验收时核对承运商和单号。",
+      "发货提醒现在到哪一步了？",
+    ];
+    for (const [i, text] of questions.entries()) {
+      if (i === 0 || i === 2) await saveTracking(app, spaceId, "owner", { pmo: { mode: i === 0 ? "observe" : "assist", conversations: [thread.id] } });
+      const mid = await addMessage(app, thread.id, "user", text);
+      const r = await createRun(app, { kind: "ask", spaceId, userId: "owner", title: text,
+        input: { conversationId: thread.id, messageIds: [mid], userId: "owner" }, notBefore: "2999-01-01T00:00:00Z" });
+      if (i !== 1) await previewRequest({ app, userId: "owner", actor: "agent", spaces: [spaceId], tools: null, runId: r.id, spaceId },
+        { purpose: i === 3 ? "progress" : "delivery", quote: text, title: text.slice(0, 12), detail: text, done: text.split("，").at(-1) });
+      await addRunEvent(app, r.id, "usage", { input: 2000 - i * 111, output: 100 + i * 4 });
+      await run(app.db, "update runs set status='done', created_at=?, started_at=?, finished_at=? where id=?", ago(4 - i), ago(4 - i), new Date(Date.parse(ago(4 - i)) + 8000).toISOString(), r.id);
+    }
+    for (const row of (await trialReport(app, spaceId, "owner", { conversation: thread.id })).rows.slice(1)) {
+      await decideTrial(app, spaceId, "owner", { conversation: thread.id, run: row.run, base: row.base,
+        score: { expected: row.purpose === "delivery" ? "delivery" : "skip", issues: [] } });
+    }
+  }
+  acceptance = await seedAcceptance(app, spaceId, trialThread);
+}
+if (!scenarioB && (serveOnly || !only || only.some(s => ["topic-records", "topic-preview", "topic-watch"].includes(s))))
+  await (await import("./doc-screens-topics.ts")).seedTopics(app);
 const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
   status: "ready", at: new Date().toISOString(), space: "shop", command: "workkit install", origin: "agent", evidence: ["AGENTS.md", "package.json"],
@@ -3129,6 +3276,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "item-flow", path: `/items/${flowItem.id}`, width: 1440, prepare: async (p) => { await p.getByRole("region", { name: "事项流程", exact: true }).scrollIntoViewIfNeeded(); } },
   // 流程里的插件: the checks of `local-check` on the flows page, and the item the check stopped (its card on top).
   { name: "flow-plugin-checks", path: "/flows", prepare: async (p) => { await p.getByRole("button", { name: /本机检查/ }).first().click(); await p.waitForTimeout(800); await p.locator("#flow-checks-title").evaluate((el) => el.closest("section")?.scrollIntoView({ block: "end" })); await p.waitForTimeout(400); } },
+  { name: "flow-acceptance", path: `/work/${acceptance?.item.id}?tab=flow`, space: "shipping", prepare: async p => {
+    await p.getByRole("link", { name: "指定本次验收人" }).first().waitFor();
+    await p.mouse.move(4, 4);
+  } },
   { name: "flow-stage-action", path: `/work/${flowDecision?.item.id}?tab=flow`, prepare: async (p) => {
     await p.getByRole("button", { name: "允许这个仓库", exact: true }).first().waitFor();
     await p.waitForTimeout(400);
@@ -3207,6 +3358,12 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".sheet .splits").waitFor();
     await p.waitForTimeout(600);
   } },
+  // 沉淀队列按目前的进度列出，包括所选日期前的提名。
+  { name: "insights-queue", path: "/insights?tab=omem&section=distill", space: "personal", prepare: async (p) => {
+    await p.getByText("现在等在哪一步", { exact: true }).first().waitFor();
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(600);
+  } },
   // 知识用上了没有: the search funnel for pages, memories and definitions, and the knowledge never found, listed.
   { name: "insights-knowledge", path: "/insights?tab=omem&section=knowledge", space: "personal", prepare: async (p) => {
     await p.locator(".funnel .charts").waitFor();
@@ -3216,6 +3373,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1400);
   } },
   // The proposals to decide, by line; one opened: its chart by device, why it exists, where it came from, 保留 / 改 / 不要.
+  { name: "insights-table-names", path: "/insights?tab=work", space: "shop", prepare: async (p) => {
+    await p.getByRole("button", { name: /口径条目/ }).first().click();
+    await p.locator(".sheet .entry").filter({ hasText: "缺少完整表名" }).waitFor();
+    await p.mouse.move(4, 4);
+  } },
   { name: "insights-work", path: "/insights?tab=work", space: "shop", prepare: async (p) => {
     await p.locator("button.c-name", { hasText: "退款申请完成率" }).click();
     await p.waitForTimeout(900);
@@ -3260,10 +3422,30 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1200);
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
+  { name: "wiki-merge-edits", path: "/wiki/shop/refund/confirmation", prepare: async p => {
+    await p.getByRole("button", { name: "编辑", exact: true }).first().click();
+    const input = p.locator(".body-input");
+    await input.fill("先验收部分发货的订单，周四之前补齐剩余场景。");
+    const current = await readPage(app, "shop", "refund/confirmation");
+    await writePage(app, current.spaceId, current.slug, {
+      meta: current.meta, body: "周三验收运费分摊。剩余场景周五前由小林确认。",
+    }, { base: current.revision, actor: "user" });
+    await p.getByRole("button", { name: "保存", exact: true }).click();
+    await p.getByRole("button", { name: "读入新版并保留草稿" }).click();
+    await p.locator("details.edit-conflict pre").waitFor();
+  } },
+  { name: "wiki-section-fields", path: "/wiki/shop/refund/receipts?outline=1", space: "shop", prepare: async p => {
+    await p.locator(".sec").filter({ hasText: "退款规则" }).getByRole("button", { name: "改", exact: true }).click();
+    await p.getByRole("button", { name: "按现有页面预览" }).click();
+    await p.getByText(/本批 3 页/).waitFor();
+    await p.locator(".mappings").evaluate(el => el.scrollIntoView({ block: "center" }));
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(420);
+  } },
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
   { name: "wiki-shelved", path: "/wiki/shop/refund/old-flow", prepare: async (p) => { await p.getByRole("button", { name: /收起的 \d+ 页/ }).click(); await p.waitForTimeout(500); } },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },
-  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
+  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("加查对象、用途和问法").click(); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
   { name: "wiki-peer-citation", path: "/wiki/shop/refund/amount", before: async p => {
     const id = "fed_0123456789abcdef01234567";
     await p.route("**/api/wiki/shop/page/refund/amount*", async route => {
@@ -3293,6 +3475,12 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "sources-kb", path: "/sources/kb", prepare: async (p) => { await p.getByRole("radio", { name: /已归入/ }).click(); await p.getByRole("button", { name: /没读到 3 篇/ }).click(); await p.waitForTimeout(600); } },
   { name: "sources-review", path: `/sources/${kbOld}`, space: "refund", prepare: async (p) => { await p.getByRole("button", { name: /待复核/ }).click(); await p.waitForTimeout(600); } },
   { name: "memory", path: "/memory" },
+  { name: "source-product", path: `/sources/${productDemo}`, space: "shop", prepare: async p => {
+    await p.getByRole("region", { name: "产出与批次" }).getByText("仅有汇总").waitFor();
+  } },
+  { name: "item-commitment", path: `/items/${commitmentDemo}`, prepare: async p => {
+    await p.getByRole("region", { name: "承诺与复查" }).scrollIntoViewIfNeeded();
+  } },
   { name: "items", path: `/items/${item.id}` },
   { name: "requirements-loading", path: `/code/reqs/${requirementPages.apply}`, prepare: async (p) => {
     await p.route(`**/api/requirements/${requirementPages.records}`, async (route) => {
@@ -3386,6 +3574,19 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       await route.fulfill({ json: { ...real, judge: { profile: "claude", model: "judge-demo" }, notice: null } });
     });
   }, prepare: async (p) => { await p.locator(".rv .line").first().waitFor(); } },
+  { name: "evals-candidate", path: `/evolution?tab=evals&case=${knowledgeCandidate}`, prepare: async p => {
+    await p.locator(".expect .need input").first().waitFor();
+  } },
+  { name: "evals-knowledge", path: "/evolution?tab=evals", prepare: async p => {
+    await p.getByRole("radio", { name: "知识回归" }).click();
+    await p.locator(".knowledge-result .question").first().waitFor();
+    await p.locator(".knowledge-result .question details summary").first().click();
+    await p.locator(".knowledge-result .question details .warn-text").first().waitFor();
+  } },
+  { name: "evals-retrieval", path: "/evolution?tab=evals", prepare: async p => {
+    await p.getByRole("button", { name: "检索评测", exact: true }).click();
+    await p.locator(".retrieval").waitFor();
+  } },
   // 冻结库上的评测: two setups' figures, and what two of the replays did side by side.
   { name: "evals-worlds", path: `/evolution?tab=evals&result=${worldResult}`, prepare: async (p) => { await p.locator(".rv .totals").first().waitFor(); } },
   { name: "ai-network-conditions", path: "/settings?tab=agents&focus=network-conditions", before: prepareNetworkDemo, prepare: async (p) => { await p.locator(".be-head", { hasText: "Claude Code" }).click(); await p.getByText("查询版本…").waitFor({ state: "hidden", timeout: 20_000 });
@@ -3845,6 +4046,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       if (route.request().method() !== "GET") return route.fallback();
       const data = await (await route.fetch()).json();
       for (const c of data.credentials) c.missingInstall = [];
+      data.credentials.push({ kind: "example:helper", name: "示例查询工具", describe: "查询报表时，用你的账号验证身份。",
+        required: false, personal: true, state: "logging-in", backends: [], commands: ["sample report list", "sample report get"], missingInstall: [],
+        url: "https://login.example.com/confirm", code: "DEMO-1234", login: true, machine: false });
       const demo = data.credentials.find((c: { kind: string }) => c.kind === "acmeauth:demo");
       if (demo) demo.browser = { profile: "@acmeauth:demo", origin: "https://login.example.com", enabled: false,
         request: { id: "demo", target: "orders.example.com", until: Date.now() + 10 * 60_000, approving: false } };
@@ -3852,6 +4056,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     });
   }, prepare: async (p) => {
     await p.locator(".cred").first().waitFor();
+    await p.locator(".cred.personal .cred-sub button").click();
     await p.locator(".cred-title").evaluate((el) => {
       el.scrollIntoView({ block: "start" });
       let s: HTMLElement | null = el.parentElement;
@@ -3918,10 +4123,59 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
+  { name: "topic-watch", path: "/topics", space: "personal", prepare: async p => {
+    await p.getByRole("button", { name: "待复查 1" }).click();
+    await p.getByRole("dialog", { name: "个人订阅" }).getByText("停止订阅").waitFor();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "topic-records", path: "/topics", space: "personal", prepare: async p => {
+    await p.getByRole("heading", { name: /PJ-2041/ }).first().waitFor();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "topic-preview", path: "/topics", space: "shipping", prepare: async p => {
+    await p.getByRole("button", { name: "修改", exact: true }).click();
+    await p.getByLabel("专题名称").fill("交付版本与验收分工");
+    await p.getByRole("button", { name: "预览影响" }).click();
+    await p.getByRole("button", { name: "提出并查看" }).waitFor();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "team-tracking-trial", path: "/tracking/shipping?tab=settings", space: "shipping", prepare: async p => {
+    await p.getByRole("button", { name: "复核试点" }).click();
+    const sheet = p.getByRole("dialog", { name: "交付试点复核" });
+    await sheet.getByText("发货提醒现在到哪一步了？").waitFor();
+    await sheet.getByRole("button", { name: "复核", exact: true }).first().click();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "team-tracking-receipt", path: "/tracking/receipt-team", space: "receipt-team", prepare: async p => {
+    await p.locator(".tk").filter({ hasText: "按渠道核对入账金额" }).getByRole("button", { name: "核对人选" }).click();
+    await p.getByRole("button", { name: "核对回执范围" }).click();
+    await p.getByRole("button", { name: "预先允许验收通过回执" }).waitFor();
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(650);
+    await p.locator(".receipts").scrollIntoViewIfNeeded();
+    await p.getByRole("button", { name: "预先允许验收未通过回执" }).waitFor();
+  } },
+  { name: "team-tracking-review", path: "/tracking/shipping", space: "shipping", prepare: async p => {
+    await p.getByRole("button", { name: "核对人选" }).first().click();
+    await p.getByRole("button", { name: "查以往决定" }).click();
+    await p.getByRole("link", { name: "核对运费退款总额" }).last().waitFor();
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(400);
+  } },
+  { name: "team-tracking-local", path: "/tracking/shipping", space: "shipping", prepare: async (p) => {
+    await p.getByText("核对字段", { exact: true }).first().waitFor();
+    await p.mouse.move(4, 4);
+  } },
   { name: "team-tracking", path: "/tracking/project-a", space: "project-a", before: seedTeamTracking },
   { name: "team-tracking-settings", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".loose").waitFor(); await p.waitForTimeout(300); } },
   // What waits to go into a group, and what the settings let it say.
   { name: "team-tracking-posts", path: "/tracking/project-a?tab=posts", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".posts .ask").first().waitFor(); await p.waitForTimeout(300); } },
+  { name: "team-tracking-requests", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async p => {
+    const settings = p.locator(".set-card").filter({ hasText: "助手怎样处理新需求" });
+    await settings.getByText("协助", { exact: true }).click();
+    await settings.scrollIntoViewIfNeeded();
+    await settings.evaluate(el => el.scrollIntoView({ block: "center" }));
+  } },
   { name: "team-tracking-push", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => { await p.locator(".signals").waitFor(); await p.locator(".signals").evaluate((e) => e.closest("section, .set-card, article")?.scrollIntoView({ block: "center" })); await p.waitForTimeout(300); } },
   // Its 级别 card being edited: a copy of the plugin's list, the last level open with two conditions.
   { name: "team-tracking-tiers", path: "/tracking/project-a?tab=settings", space: "project-a", before: seedTeamTracking, prepare: async (p) => {

@@ -11,15 +11,15 @@ declare module "../../kernel/identity/capabilities.ts" {
 }
 
 declare module "../../kernel/agent/role-catalog.ts" {
-  interface ModuleRoles { "replay-judge": true; "eval-judge": true }
+  interface ModuleRoles { "replay-judge": true; "eval-judge": true; "eval-author": true }
 }
 
 declare module "../../kernel/agent/run/run-kinds.ts" {
-  interface ModuleRunKinds { replay: true; "replay-arm": true; "replay-judge": true; eval: true; "eval-arm": true; "eval-judge": true }
+  interface ModuleRunKinds { replay: true; "replay-arm": true; "replay-judge": true; eval: true; "eval-arm": true; "eval-judge": true; "eval-author": true }
 }
 
 // 评测和夜间复盘的消费者跟着模块；coach、回扫回答、AI 规则草稿和助手改动的撤回留在核心（src/app/context-list.ts）。
-const own = new Set(["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect"]);
+const own = new Set(["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect", "improve.retrieval", "eval-author"]);
 
 export const improveModule: ModuleManifest = {
   id: "improve",
@@ -32,18 +32,21 @@ export const improveModule: ModuleManifest = {
     { id: "meeting-outcomes", label: "会议结果要不要记到事项上", lane: "P1", onNoJudge: "skip" },
     { id: "meeting-outcomes-replay", label: "会议结果要不要记到事项上（回放）", lane: "P3" },
     { id: "replay-arm:assistant", label: "复盘重答", lane: "P3" },
+    { id: "eval-author:eval-author", label: "独立查证评测依据", lane: "P3" },
     { id: "eval-arm:assistant", label: "评测重答", lane: "P3" },
   ],
   adopts: {
-    roles: ["replay-judge", "eval-judge"],
-    runKinds: ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"],
+    roles: ["replay-judge", "eval-judge", "eval-author"],
+    runKinds: ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "eval-author"],
     schedules: ["replay", "eval-collect"],
   },
   roles: [
     { name: "replay-judge", file: new URL("./roles/replay-judge.md", import.meta.url), group: "improve", upkeep: true },
+    { name: "eval-author", file: new URL("./roles/eval-author.md", import.meta.url), group: "improve", upkeep: true },
     { name: "eval-judge", file: new URL("./roles/eval-judge.md", import.meta.url), group: "improve", upkeep: true },
   ],
   toolGroups: [
+    { id: "eval-evidence", capability: "improve.cases.edit", label: "评测集：独立查证和交草稿", doc: "agents", tools: ["find_eval_evidence", "submit_eval_evidence"], names: true },
     { id: "evals", capability: "improve.cases.edit", label: "评测集：收录原问答和评分要点", doc: "agents", tools: ["collect_eval_case"], names: true },
   ],
   consumers: consumers.filter(c => own.has(c.id)),

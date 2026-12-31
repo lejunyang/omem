@@ -28,7 +28,7 @@ import { chromium } from "playwright";
 import { App } from "../src/core/app.ts";
 import { createUser } from "../src/core/users.ts";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
-import { ensurePersonalSpace } from "../src/core/spaces.ts";
+import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
 import { answerAsk, createAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { askCard, viewCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
 import { rewriteButtons } from "../src/adapters/channels/lark/cards/pair-rewrite.ts";
@@ -79,6 +79,36 @@ async function samples(): Promise<Record<string, Card>> {
   app.config.webUrl = "https://omem.example.test";
   try {
     const cards: Record<string, Card> = {};
+    if (!only || only.some(name => ["acceptance-assign", "acceptance-review"].includes(name))) {
+      const { seedAcceptance } = await import("./doc-screens-flow.ts");
+      const { answerAsk } = await import("../src/kernel/asks/asks.ts");
+      const spaceId = "sample-acceptance";
+      await createSpace(app, { id: spaceId, name: "结算小组", kind: "project" });
+      const demo = await seedAcceptance(app, spaceId);
+      const assignment = await demo.ask();
+      cards["acceptance-assign"] = await askCard(app, assignment);
+      await answerAsk(app, assignment.id, { by: "owner", value: { reviewer: demo.reviewer, version: "第 3 版，对照退款清单核对三笔拆单。" } });
+      cards["acceptance-review"] = await askCard(app, await demo.ask());
+    }
+    if (!only || only.includes("request-accept")) {
+      const { saveTracking } = await import("../src/context/items/tracking/settings.ts");
+      const { previewRequest, offerPreview } = await import("../src/loops/flows/requests/preview.ts");
+      const { saveFlow } = await import("../src/loops/flows/definitions.ts");
+      await saveFlow(app, readFileSync(new URL("../flows/library/delivery.yaml", import.meta.url), "utf8"), "owner");
+      const spaceId = "demo-team";
+      await createSpace(app, { id: spaceId, kind: "project", name: "项目 A" });
+      const { createThread, addMessage } = await import("../src/kernel/agent/session/threads.ts");
+      const thread = await createThread(app, { id: "demo-request", channel: "web", userId: "owner", spaceId });
+      await saveTracking(app, spaceId, "owner", { pmo: { mode: "assist" } });
+      const title = "订单列表加导出按钮";
+      const msg = await addMessage(app, thread.id, "user", title + "，导出当前筛选结果，按小改动走交付流程");
+      const turn = await createRun(app, { kind: "ask", title, spaceId, userId: "owner", input: { conversationId: thread.id, messageIds: [msg], userId: "owner" } });
+      const ctx = { app, userId: "owner", spaceId, actor: "agent" as const, runId: turn.id, spaces: [spaceId], tools: null };
+      const seen = await previewRequest(ctx, { purpose: "delivery", quote: title, title, detail: "导出当前筛选结果", done: "下载的表格与页面显示的列一致", tier: "tweak" });
+      await offerPreview(ctx, /preview 填 (\w+)/.exec(seen)![1]);
+      const pending = (await listAsks(app, { status: "pending" })).find(a => a.handler === "request-accept")!;
+      cards["request-accept"] = await askCard(app, pending);
+    }
     const stage = await createAsk(app, {
       userId: "owner",
       runId: null,

@@ -21,6 +21,6 @@ export const metricsModule: ModuleManifest = {
   toolGroups: [
     { id: "data", capability: "metrics.edit", label: "数据：指标、采集和报表", doc: "data", tools: ["metric_define", "metric_record", "metric_read"] },
   ],
-  consumers,
+  consumers: consumers.filter(c => c.id !== "definitions.inspect"),
   ...data, ...http, ...owned,
 };

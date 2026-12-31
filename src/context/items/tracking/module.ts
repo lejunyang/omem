@@ -27,6 +27,8 @@ const rules: Record<string, RouteRule> = {
   "POST /api/tracking/:space/posts/confirm": MANAGE,
   // 效果（effects/）：数给管的人看，打不开的事项只有数没有标题。
   "GET /api/tracking/:space/effects": MANAGE,
+  "GET /api/tracking/:space/request-trial": MANAGE,
+  "PUT /api/tracking/:space/request-trial": MANAGE,
   "PUT /api/tracking/:space/sources": MANAGE,
   "POST /api/tracking/:space/sources/:id/pull": MANAGE,
   // 进得去这个空间就能打开；没有“看别人的事项”的只看到团队订阅来的单子本身（overview.ts）。

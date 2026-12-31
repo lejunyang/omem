@@ -86,12 +86,12 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Public holiday cache is refreshed with this device's work-hour settings and network exit.
       "holiday_days", "holiday_fetches",
       // The evaluation set (src/evals): a case stands on the frozen files under evals/ on this device, which a pull does not carry.
-      "eval_cases", "eval_runs", "eval_results", "eval_pairs",
+      "eval_cases", "eval_runs", "eval_results", "eval_pairs", "eval_expectations", "eval_cohorts", "eval_retrieval_reports", "eval_leads",
       // CI watches of pushed commits (agents/code-ci.ts): this machine's delegations and connections.
       "ci_watches",
       // What was sent back for review after a correction (wiki/distill.ts) and the log of filing this
       // device's work files as process records (sources/work.ts): bookkeeping of this device's runs.
-      "distill_rechecks", "work_record_changes",
+      "distill_rechecks", "work_record_changes", "work_products",
       // What the reviewers and the backlog reader said about each entry (context/shared/batch-results.ts): this device's runs.
       "batch_results",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
@@ -147,7 +147,15 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       return { id, at };
     };
     const original = await addVersion(local, "本机旧版");
-    await addVersion(remote, "对方旧版");
+    const remoteDoc = await addVersion(remote, "对方旧版");
+    await run(remote.db, "insert into work_products(source_id,source_hash,writes,last_at) values(?,'version',1,'1')", remoteDoc.id);
+    await run(remote.db, `insert into eval_leads(id,user_id,run_id,space_id,conversation_id,reason,question,gap,scope_key,state,created_at,updated_at)
+      values('lead','owner','r','personal','c','followup','如何退款','旧范围','scope','waiting','1','1')`);
+    await run(remote.db, "insert into eval_cohorts(id,user_id,name,edition,purpose,revisions,created_at) values('set','owner','退款',1,'debug','[]','1')");
+    const localOnly = async (opened: App) => {
+      expect(await all(opened.db, "select id from eval_leads")).toEqual([]);
+      expect(await all(opened.db, "select source_id from work_products")).toEqual([]);
+    };
     for (const [app, n] of [[local, 1], [remote, 2]] as const) {
       await run(app.db, "insert into model_sends(day,site,task,provider,model,outcome,sends,tokens_in,tokens_out) values('2026-12-19','oneoff','embed','demo','small','ok',?,0,0)", n);
       await run(app.db, "insert into injection_renders values('2026-12-19','work.summary','turn',?,20,0,1)", n);
@@ -161,6 +169,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       const opened = await App.open(own.dbDir);
       try {
         expect(await all(opened.db, "select sends from model_sends")).toEqual([]);
+        await localOnly(opened);
+        expect(await all(opened.db, "select id from eval_cohorts")).toEqual([{ id: "set" }]);
         expect(await all(opened.db, "select id from decision_plan_layers order by id")).toEqual([{ id: "current-2" }, { id: "old-2" }]);
       } finally { opened.db.close(); cleanupFetched(own); }
     }
@@ -171,6 +181,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       const opened = await App.open(copy.dbDir);
       try {
         expect(await all(opened.db, "select sends from model_sends")).toEqual([]);
+        await localOnly(opened);
+        expect(await all(opened.db, "select id from eval_cohorts")).toEqual([]);
         expect(await all(opened.db, "select blocks from injection_renders")).toEqual([]);
         expect(await all(opened.db, "select id from decision_plan_layers")).toEqual([]);
         expect((await versionUsage(opened)).count).toBe(0);

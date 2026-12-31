@@ -15,7 +15,7 @@ import PushPosts from "../components/push/PushPosts.vue";
 import TrackingBoard from "../components/TrackingBoard.vue";
 import TrackingSettings from "../components/TrackingSettings.vue";
 import TrackingTable from "../components/TrackingTable.vue";
-import { filterRows, ownerOptions, tierOptions, type Filter, type Overview } from "../lib/overview";
+import { approvalStates, filterRows, ownerOptions, stageOptions, tierOptions, type Filter, type Overview } from "../lib/overview";
 import { signalOptions } from "../lib/signals";
 
 /**
@@ -43,7 +43,7 @@ async function load() {
   try {
     const d = await get<Overview>(`/api/tracking/${encodeURIComponent(space)}/overview`);
     if (n === seq) { data.value = d; error.value = ""; now.value = Date.now(); }
-  } catch (e) { if (n === seq) error.value = (e as Error).message; }
+  } catch (e) { if (n === seq) { data.value = null; error.value = (e as Error).message; } }
 }
 function soon() { clearTimeout(timer); timer = setTimeout(() => void load(), 600); }
 onMounted(load);
@@ -58,10 +58,12 @@ type View = "board" | "table";
 const view = ref<View>((() => { try { return localStorage.getItem(VIEW_KEY) === "table" ? "table" : "board"; } catch { return "board"; } })());
 watch(view, v => { try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ } });
 
-const none = (): Filter => ({ column: "", owner: "any", tier: "", signal: "", unreadable: false, q: "" });
+const none = (): Filter & { stage: string; approval: string } => ({ column: "", stage: "", approval: "", owner: "any", tier: "", signal: "", unreadable: false, q: "" });
 const filter = ref(none());
 const rows = computed(() => data.value?.rows ?? []);
 const shown = computed(() => filterRows(rows.value, filter.value));
+const approvals = [{ value: "", label: "全部验收状态" }, ...Object.entries(approvalStates).map(([value, label]) => ({ value, label })), { value: "unknown", label: "无可见验收记录" }];
+const stages = computed(() => stageOptions(rows.value));
 const lost = computed(() => rows.value.filter(r => r.unreadable).length);
 /** 筛了一列时看板只画那一列。 */
 const columns = computed(() => (data.value?.columns ?? []).filter(c => !filter.value.column || c.key === filter.value.column));
@@ -90,8 +92,8 @@ const columns = computed(() => (data.value?.columns ?? []).filter(c => !filter.v
           <p>左上角换一个团队空间看。</p>
         </template>
         <template v-else-if="!data.hasSources">
-          <h3>还没有设来源</h3>
-          <p>{{ manage ? "选好订阅哪些外部单子、用谁的登录读，每件需求现在到哪就会列在这里。" : "空间管理者设好订阅哪些外部单子以后，每件需求现在到哪会列在这里。" }}</p>
+          <h3>还没有可看的需求</h3>
+          <p>已受理、你能打开的本地需求会列在这里。团队还可以订阅外部单据。</p>
           <button v-if="manage" type="button" class="btn primary sm" @click="tab = 'settings'">去设置</button>
         </template>
         <template v-else>
@@ -104,6 +106,8 @@ const columns = computed(() => (data.value?.columns ?? []).filter(c => !filter.v
         <div class="filters">
           <label class="search"><Icon name="search" :size="14" /><input v-model="filter.q" type="search" placeholder="搜标题或单号" aria-label="搜标题或单号" /></label>
           <UiSelect v-model="filter.column" size="sm" width="140px" aria-label="哪一列" :options="[{ value: '', label: '全部列' }, ...data.columns.map(c => ({ value: c.key, label: c.name }))]" />
+          <UiSelect v-if="rows.some(r => r.request) && stages.length || filter.stage" v-model="filter.stage" size="sm" width="140px" aria-label="当前阶段" :options="[{ value: '', label: '全部阶段' }, ...stages]" />
+          <UiSelect v-if="rows.some(r => r.request?.reviews?.length) || filter.approval" v-model="filter.approval" size="sm" width="156px" aria-label="验收状态" :options="approvals" />
           <UiSelect v-model="filter.owner" size="sm" width="160px" aria-label="谁负责" :options="[{ value: 'any', label: '全部负责人' }, ...ownerOptions(rows)]" />
           <UiSelect v-model="filter.tier" size="sm" width="140px" aria-label="哪一级" :options="tierOptions(rows, data.tiers)" />
           <UiSelect v-if="rows.some(r => r.signals.length) || filter.signal" v-model="filter.signal" size="sm" width="130px" aria-label="哪种提醒" :options="signalOptions(rows)" />
@@ -111,7 +115,7 @@ const columns = computed(() => (data.value?.columns ?? []).filter(c => !filter.v
           <span class="spacer" />
           <UiSegmented v-model="view" size="sm" aria-label="怎么看" :options="[{ value: 'board', label: '看板' }, { value: 'table', label: '表格' }]" />
         </div>
-        <p v-if="!shown.length" class="empty">没有符合这些条件的单子。<button type="button" class="btn ghost sm" @click="filter = none()">清空筛选</button></p>
+        <p v-if="!shown.length" class="empty">没有符合这些条件的需求。<button type="button" class="btn ghost sm" @click="filter = none()">清空筛选</button></p>
         <TrackingTable v-else-if="view === 'table'" :rows="shown" :space="space" :now="now" />
         <TrackingBoard v-else :space="space" :all="data.columns" :columns="columns" :rows="shown" :now="now" />
       </template>

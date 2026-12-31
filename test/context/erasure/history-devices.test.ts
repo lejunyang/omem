@@ -9,7 +9,7 @@ import { carryOut, notReady, restore, underway, type Step } from "../../../src/c
 import { listCopies } from "../../../src/context/erasure/history/copies.ts";
 import { findErased } from "../../../src/context/erasure/history/find.ts";
 import { planSwitch } from "../../../src/context/erasure/history/others.ts";
-import { pageContext, readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, pageContext, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { rewritings, stagedHistory } from "../../../src/kernel/peers/library-history.ts";
 import { encryptedFixture } from "../../kernel/peers/secure/fixture.ts";
 import { cleanupFetched, overwriteLocal } from "../../../src/kernel/peers/pull.ts";
@@ -28,7 +28,7 @@ afterEach(async () => {
 const head = (app: App) => git(app.libraryDir, "rev-parse", "HEAD").toString().trim();
 const messages = (app: App) => git(app.libraryDir, "log", "--format=%an %aI %cI %s").toString();
 const clean = async (app: App) => { const done = await carryOut(app, await findErased(app, app.libraryDir)); backups.push(done.backup); return done; };
-const note = (app: App, slug: string, text: string) => writePage(app, SPACE, slug, { meta: { title: slug }, body: text }, { actor: "agent" });
+const note = (app: App, slug: string, text: string) => writePage(app, SPACE, slug, { meta: { title: slug }, body: text }, { base: pageBase(app, SPACE, slug), actor: "agent" });
 
 /** The same data on two devices, each with commits of its own, then deleted on both. */
 async function two() {

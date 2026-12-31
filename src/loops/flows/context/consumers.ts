@@ -9,6 +9,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["commit-claim"],
     runs: ["commit-claim"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
@@ -24,6 +25,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["item-follow"],
     runs: ["item-follow"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
@@ -54,6 +56,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["coach"],
     runs: ["flow-review"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
@@ -119,9 +122,9 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: [],
     runs: ["flows-request"],
     // 级别要拆成多件的，点头以后建一条共同的线（context/items/tracking/plan/upgrade.ts）。
-    reads: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }],
+    reads: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }, { kind: "topics", required: false }],
     writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: true }, { kind: "asks", required: false }],
-    files: ["requests/accept.ts", "requests/begin.ts", "requests/draft.ts", "requests/finish.ts", "requests/tickets.ts", "plugins/object-create.ts"],
+    files: ["requests/receipts.ts", "requests/reviewers.ts", "engine/acceptance-check.ts", "requests/preview.ts", "requests/policy.ts", "requests/accept.ts", "requests/begin.ts", "requests/draft.ts", "requests/finish.ts", "requests/tickets.ts", "plugins/object-create.ts"],
   },
   // engine.ts / store.ts：启动、关联与 changeStage。
   {
@@ -129,14 +132,15 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: [],
     runs: [],
     reads: [
+      { kind: "lines", required: false },
       { kind: "items", required: true }, { kind: "sources", required: false }, { kind: "requirements", required: false },
       { kind: "flows", required: true }, { kind: "skills", required: false }, { kind: "asks", required: false },
     ],
     writes: [{ kind: "flows", required: true }, { kind: "items", required: false }, { kind: "asks", required: false }],
     files: [
-      "engine.ts", "engine/actions.ts", "engine/advance.ts", "engine/execution.ts", "engine/questions.ts", "engine/retry.ts",
+      "engine.ts", "engine/acceptance.ts", "engine/actions.ts", "engine/advance.ts", "engine/execution.ts", "engine/questions.ts", "engine/retry.ts",
       "engine/state.ts", "engine/view.ts", "gates.ts", "objects.ts", "plugins/gates.ts", "plugins/objects.ts", "signals.ts",
-      "store.ts", "stages/dependencies.ts",
+      "store.ts", "stages/dependencies.ts", "context/object.ts", "tools/objects.ts",
     ],
   },
 ];

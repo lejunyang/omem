@@ -39,7 +39,7 @@ const { recordCommand } = await import("../../../src/loops/improve/evals/tape.ts
 const { writePage } = await import("../../../src/context/wiki/store.ts");
 const { agentProfileSchema } = await import("../../../src/core/config.ts");
 const { search } = await import("../../../src/context/search/search.ts");
-const { writeWorkFile, expireWorkFiles, fileWorkRecords, undoWorkRecords, processByDefault } = await import("../../../src/context/sources/work.ts");
+const { writeWorkFile } = await import("../../../src/context/sources/work.ts");
 const { definitionKey, dataActive, findDefinition, listDefinitions } = await import("../../../src/context/metrics/definitions.ts");
 const distill = await import("../../../src/context/wiki/distill.ts");
 const { scheduleOutcomeReview } = await import("../../../src/loops/improve/outcome-review.ts");
@@ -531,21 +531,32 @@ describe("沉淀：以前回扫过的件补提名", () => {
 });
 
 describe("数据口径条目", () => {
-  it("同一个对象一份：大小写、库名前缀、别名都算同一个；条目和目录不能追加", async () => {
+  it("同一件事发现两张新表时分开提名，换引号和大小写仍归到原条", async () => {
     const app = await fresh();
-    expect(definitionKey("db.Refund_Orders")).toBe("refund_orders");
+    await task(app, { id: "rt1" });
+    const offer = (object: string) => distill.nominate(app, { userId: "owner", kind: "data", taskId: "rt1", origin: "backfill", object, conclusion: "按订单号去重统计" });
+    const a = await offer("Sales.Orders"), b = await offer("archive.orders");
+    expect(a.id).not.toBe(b.id);
+    expect((await offer("`SALES`.`ORDERS`")).id).toBe(a.id);
+  });
+
+  it("表的完整名称不区分大小写，短名和业务别名只能列候选，条目和目录不能追加", async () => {
+    const app = await fresh();
+    expect(definitionKey("db.Refund_Orders")).toBe("db.refund_orders");
     expect(definitionKey("「refund_orders」")).toBe("refund_orders");
     expect(definitionKey("v1.2")).toBe("v1.2");
-    await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 别名：退款单表\n- 最近确认：2026-11-20\n" });
-    await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/DB.REFUND_ORDERS.md", text: "# DB.REFUND_ORDERS\n" })).rejects.toThrow(/已经有口径条目.*refund_orders/);
-    await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/报表/退款单.md", text: "# 退款单表\n" })).rejects.toThrow(/已经有口径条目/);
+    const firstVersion = await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# db.refund_orders\n\n- 系统：数仓\n- 种类：表\n- 别名：退款单表\n- 最近确认：2026-11-20\n" });
+    await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/DB.REFUND_ORDERS.md", text: "# DB.REFUND_ORDERS\n- 种类：表\n" })).rejects.toThrow(/已经有口径条目.*refund_orders/);
+    expect(await findDefinition(app, ["shop"], "退款单表", "owner")).toBeNull();
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "补一句", mode: "append" })).rejects.toThrow(/不追加/);
     await expect(() => writeWorkFile(app, { spaceId: "shop", path: "数据/数源目录.md".replace("数源", "数据源"), text: "## 11 月 27 日核验补充", mode: "append" })).rejects.toThrow(/不追加/);
-    // Rewriting the same entry is fine.
-    await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-12-01\n" });
-    const [d] = await listDefinitions(app, ["shop"]);
-    expect(d).toMatchObject({ system: "数仓", object: "refund_orders", kind: "表", lastConfirmed: "2026-12-01", uses: 0 });
-    expect((await findDefinition(app, ["shop"], "Refund_Orders"))?.id).toBe(d.id);
+    // Dropping an alias cannot by itself re-confirm the facts. A substantive revision still replaces the same entry.
+    const next = { base: firstVersion.revision, spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# db.refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-12-01\n" };
+    await expect(writeWorkFile(app, next)).rejects.toThrow("保留原来的最近确认");
+    await writeWorkFile(app, { ...next, text: next.text + "\n## 怎么查\n按退款单号去重。" });
+    const [d] = await listDefinitions(app, ["shop"], "owner");
+    expect(d).toMatchObject({ system: "数仓", object: "db.refund_orders", kind: "表", lastConfirmed: "2026-12-01", uses: 0 });
+    expect((await findDefinition(app, ["shop"], "DB.Refund_Orders", "owner"))?.id).toBe(d.id);
   });
 
   it("只有查过数或建过目录的空间才有口径的说明；查数记录和整理读到的定义先进核查线索，核查后带草稿提名，写作复核", async () => {
@@ -584,8 +595,8 @@ describe("数据口径条目", () => {
     const leads = await all<{ id: string; kind: string; ref_id: string }>(app.db, "select id, kind, ref_id from distill_leads order by kind, ref_id");
     expect(leads.map((l) => `${l.kind}:${l.ref_id}`)).toEqual(["finding:sf1", "query:dq0", "query:dq1"]);
     // An entry already there for one object.
-    await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
-    const entry = (await findDefinition(app, ["shop"], "refund_orders"))!;
+    await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# db.refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
+    const entry = (await findDefinition(app, ["shop"], "db.refund_orders", "owner"))!;
     // The check: one at a time, with the leads, the entries and what each lead was.
     const [check] = await distill.scheduleDistill(app);
     expect(check.kind).toBe("distill-scout");
@@ -598,7 +609,7 @@ describe("数据口径条目", () => {
       expect(call.task).toContain(`run:${answer.id}`);
       expect(call.task).toContain("refund_apply 在点申请退款时上报");
       // A new object for something that has an entry is refused with the entry to change.
-      expect(await tool("nominate_distill", { kind: "data", object: "REFUND_ORDERS", conclusion: "退款单表按状态计数", detail: "退款单数按 status != CANCELLED 计数，按 refund_id 去重", leads: [id("query", "dq0")] })).toContain(`target 填 src:${entry.id}`);
+      expect(await tool("nominate_distill", { kind: "data", object: "DB.REFUND_ORDERS", conclusion: "退款单表按状态计数", detail: "退款单数按 status != CANCELLED 计数，按 refund_id 去重", leads: [id("query", "dq0")] })).toContain(`target 填 src:${entry.id}`);
       expect(await tool("nominate_distill", { kind: "data", object: "refund_apply", conclusion: "refund_apply 是申请退款的点击事件", detail: "系统：埋点平台；种类：事件；点“申请退款”时上报；UV 按 user_id 去重", refs: [`src:${doc.id}#L3-L3`] })).toContain("leads 写");
       expect(await tool("nominate_distill", { kind: "data", object: "refund_apply", conclusion: "refund_apply 是申请退款的点击事件", detail: "系统：埋点平台；种类：事件；点“申请退款”时上报；UV 按 user_id 去重", refs: [`src:${doc.id}#L3-L3`], leads: [id("finding", "sf1"), id("query", "dq1")] })).toContain("待写");
       expect(await tool("settle_leads", { leads: [{ id: id("query", "dq0"), outcome: "covered", note: `src:${entry.id} 已写清` }] })).toContain("这次的线索都有结论了");
@@ -652,7 +663,7 @@ describe("日常运行发现缺的或过时的就提名", () => {
   it("要改的那一份必须存在；已有条目的对象不能当新的提；同一份的提名并成一条；一次运行有上限", async () => {
     const app = await fresh();
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
-    const entry = await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
+    const entry = await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/refund_orders.md", text: "# db.refund_orders\n\n- 系统：数仓\n- 种类：表\n- 最近确认：2026-11-20\n" });
     const ask = async (title: string) => {
       const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title });
       return { id: r.id, ctx: (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, actor: "agent", role: "assistant", spaceId: "shop", spaces: ["shop"], tools: null })))! };
@@ -660,7 +671,7 @@ describe("日常运行发现缺的或过时的就提名", () => {
     const a = await ask("退款单数");
     const draft = "status 新增 PARTIAL（部分退款），计数时要算进已退款；按 refund_id 去重";
     expect((await callTool(a.ctx, "nominate_distill", { kind: "data", conclusion: "退款单数", detail: draft })).text).toContain("object");
-    expect((await callTool(a.ctx, "nominate_distill", { kind: "data", object: "Refund_Orders", conclusion: "退款单多了部分退款", detail: draft })).text).toContain(`target 填 src:${entry.id}`);
+    expect((await callTool(a.ctx, "nominate_distill", { kind: "data", object: "DB.Refund_Orders", conclusion: "退款单多了部分退款", detail: draft })).text).toContain(`target 填 src:${entry.id}`);
     expect((await callTool(a.ctx, "nominate_distill", { kind: "data", target: "src:nope", conclusion: "退款单多了部分退款", detail: draft })).text).toContain("没有工作文件");
     expect((await callTool(a.ctx, "nominate_distill", { kind: "case", target: `src:${entry.id}`, conclusion: "退款单多了部分退款", detail: draft })).text).toContain("page:");
     expect((await callTool(a.ctx, "nominate_distill", { kind: "knowledge", target: "page:guides/退款", conclusion: "退款流程", detail: draft })).text).toContain("没有页面");
@@ -683,70 +694,6 @@ describe("日常运行发现缺的或过时的就提名", () => {
     for (let i = 0; i < 5; i++) expect((await callTool(c.ctx, "nominate_distill", { kind: "data", object: `obj_${i}`, conclusion: `对象 ${i}`, detail: `obj_${i} 是一张示例表，按 id 去重，字段 a 表示状态` })).text).toContain("待写");
     expect((await callTool(c.ctx, "nominate_distill", { kind: "file", target: `src:${plan.id}`, conclusion: "计划过时", detail: "第一步已完成，改成第二步：迁移历史退款单" })).text).toContain("已经提名了 5 条");
     expect((await callTool(b.ctx, "nominate_distill", { kind: "file", target: `src:${plan.id}`, conclusion: "计划过时", detail: "第一步已完成，改成第二步：迁移历史退款单" })).text).toContain("待写");
-  });
-});
-
-describe("工作文件：成果和过程记录", () => {
-  it("过程记录不进普通检索，能按 id 打开、能被引用；没被引用的过期，被引用的不过期", async () => {
-    const app = await fresh();
-    expect(processByDefault("数据/查数/2026-11-20 退款.md", 100)).toBe(true);
-    expect(processByDefault("weekly/2026-11-20.md", 60_000)).toBe(true);
-    expect(processByDefault("weekly/2026-11-20.md", 2_000)).toBe(false);
-    expect(processByDefault("报告/退款改造复盘.md", 80_000)).toBe(false);
-    const log = await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-20 退款明细.md", text: "退款明细 共 1284 个 UID 浮光掠影" });
-    const report = await writeWorkFile(app, { spaceId: "shop", path: "报告/退款改造.md", text: "退款改造的结论 浮光掠影" });
-    expect(log.process).toBe(true);
-    expect(report.process).toBe(false);
-    expect(log.expiresAt).not.toBeNull();
-    expect(report.expiresAt).toBeNull();
-    const hits = await search(app, "浮光掠影", { userId: "owner", spaces: ["shop"] });
-    expect(hits.map((h) => h.sourceId ?? h.id)).not.toContain(log.id);
-    expect(hits.length).toBeGreaterThan(0);
-    expect((await search(app, "浮光掠影", { userId: "owner", spaces: ["shop"], includeIgnored: true })).some((h) => (h.sourceId ?? h.id) === log.id)).toBe(true);
-    // Said otherwise by its writer: a result after all, searched, no expiry of its own.
-    const kept = await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-21 汇总.md", text: "汇总", process: false });
-    expect(kept.process).toBe(false);
-    expect(await one(app.db, "select attention from sources where id = ?", kept.id)).toEqual({ attention: null });
-    // The owner's own level is never overwritten.
-    await run(app.db, "update sources set attention = 'focus', attention_by = 'owner' where id = ?", log.id);
-    await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-20 退款明细.md", text: "退款明细 第二版" });
-    expect(await one(app.db, "select attention, attention_by from sources where id = ?", log.id)).toEqual({ attention: "focus", attention_by: "owner" });
-    // Expiry: a cited one is kept.
-    const other = await writeWorkFile(app, { spaceId: "shop", path: "数据/采集/2026-11-01.md", text: "采集" });
-    await run(app.db, "insert into source_cites(source_id, ref, kind, at) values(?, 'page:shop/x', 'page', ?)", log.id, ago(1));
-    const later = new Date(Date.now() + 40 * 86400_000).toISOString();
-    expect(await expireWorkFiles(app, later)).toBe(1);
-    expect(await one(app.db, "select deleted_at is not null gone from sources where id = ?", other.id)).toEqual({ gone: 1 });
-    expect(await one(app.db, "select deleted_at is null alive, json_extract(meta, '$.expiresAt') exp from sources where id = ?", log.id)).toEqual({ alive: 1, exp: null });
-  });
-
-  it("已有的工作文件归一次类：先看、再改、能整个退回；本人定过级别的不动，跑两次不重复", async () => {
-    const app = await fresh();
-    const ids = [
-      (await writeWorkFile(app, { spaceId: "shop", path: "报告/a.md", text: "成果" })).id,
-      (await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/t.md", text: "# t\n" })).id,
-      (await writeWorkFile(app, { spaceId: "shop", path: "logs/2026-11-20.md", text: "x".repeat(60_000) })).id,
-      (await writeWorkFile(app, { spaceId: "shop", path: "logs/2026-11-21.md", text: "y".repeat(60_000) })).id,
-    ];
-    // As files written before process records existed: no level, no flag.
-    await run(app.db, "update sources set attention = null, attention_by = null, meta = json_remove(meta, '$.process', '$.keep', '$.expiresAt') where kind = 'work'");
-    await run(app.db, "update sources set attention = 'normal', attention_by = 'owner' where id = ?", ids[3]);
-    const preview = await fileWorkRecords(app);
-    expect(preview).toMatchObject({ files: 4, process: 2, ownLevel: 1, changed: 1 });
-    expect(await one(app.db, "select attention from sources where id = ?", ids[2])).toEqual({ attention: null });
-    expect(await fileWorkRecords(app, { apply: true })).toMatchObject({ changed: 1 });
-    expect(await one(app.db, "select attention, attention_by, json_extract(meta, '$.process') p from sources where id = ?", ids[2])).toEqual({ attention: "ignore", attention_by: "rule", p: 1 });
-    expect(await fileWorkRecords(app, { apply: true })).toMatchObject({ changed: 0, already: 1 });
-    expect(await one(app.db, "select attention from sources where id = ?", ids[3])).toEqual({ attention: "normal" });
-    expect(await undoWorkRecords(app)).toMatchObject({ undone: 1 });
-    expect(await one(app.db, "select attention, json_extract(meta, '$.process') p, json_extract(meta, '$.expiresAt') e from sources where id = ?", ids[2])).toEqual({ attention: null, p: null, e: null });
-    expect(await undoWorkRecords(app)).toMatchObject({ undone: 0, rows: 0 });
-    // On the patrol: once per data directory.
-    const { fileWorkRecordsOnce } = await import("../../../src/context/sources/work.ts");
-    expect(await fileWorkRecordsOnce(app, false)).toBeNull();
-    expect(await one(app.db, "select attention from sources where id = ?", ids[2])).toEqual({ attention: null });
-    expect(await fileWorkRecordsOnce(app, true)).toMatchObject({ changed: 1 });
-    expect(await fileWorkRecordsOnce(app, true)).toBeNull();
   });
 });
 

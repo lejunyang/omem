@@ -9,6 +9,7 @@ import { command, connectionFailures } from "./connection-failures.ts";
 import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
 import { databaseSchema, mysqlOptions } from "../../../../src/kernel/db/sql-driver/config.ts";
 import { checkMysql, initMysql, migrateMysql } from "../../../../src/kernel/db/sql-driver/mysql-schema.ts";
+import { modules, setModulesForTests } from "../../../../src/kernel/modules/host.ts";
 import { requiredVersion } from "../../../../src/kernel/db/sql-driver/schema.ts";
 import { triggerCases } from "../../../fixtures/sql-pg-triggers.fixture.ts";
 import { runtime } from "./translation.ts";
@@ -95,6 +96,26 @@ async function install(server: Instance, driver: MysqlDriver) {
   expect((await migrateMysql(driver, dir)).to).toBe(version);
   expect((await migrateMysql(driver)).applied).toEqual([]);
   expect(server.mysql("select sum(id) from example").stdout.trim()).toBe("3");
+
+  // Older installs only tracked core steps. A module can use the same version number.
+  server.mysql(`alter table omem_schema_progress drop primary key, drop column module, add primary key(version,step);
+    insert into omem_schema_progress(version,step) values(1,1);`);
+  const path = join(dir, "modules", "sample"), file = join(path, "0001.sql");
+  mkdirSync(path, { recursive: true });
+  setModulesForTests([...modules(), { id: "sample", label: "示例", migrations: ["create table module_rows(id integer)"] }]);
+  try {
+    await expect(migrateMysql(driver, dir)).rejects.toThrow("modules/sample/0001.sql");
+    const table = "create table module_rows(id int);";
+    writeFileSync(file, table + "insert into absent values(1);");
+    await expect(migrateMysql(driver, dir)).rejects.toMatchObject({ errno: 1146 });
+    expect(server.mysql("select count(*) from omem_module_versions where module='sample'").stdout.trim()).toBe("0");
+    writeFileSync(file, table + "insert into module_rows values(1);");
+    expect(await migrateMysql(driver, dir)).toEqual({ from: version, to: version, applied: ["modules/sample/0001.sql"] });
+    expect((await migrateMysql(driver, dir)).applied).toEqual([]);
+    expect(server.mysql("select count(*) from module_rows; select count(*) from omem_schema_progress where version=1").stdout.trim()).toBe("1\n3");
+    server.mysql("update omem_module_versions set version=2 where module='sample'");
+    await expect(migrateMysql(driver, dir)).rejects.toThrow(/模块 sample.*比这一版/);
+  } finally { setModulesForTests(null); }
 }
 
 async function compare(db: Db, sqlite: Db) {

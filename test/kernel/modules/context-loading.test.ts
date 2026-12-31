@@ -44,7 +44,7 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
 ];
 const kinds = [
   "sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search",
-  "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers",
+  "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers", "topics",
 ];
 
 function native(code: string): string {
@@ -68,12 +68,12 @@ describe("context 正式装载", () => {
       await import('./src/app/module-code.ts');
       registry.validateContextRegistry();
       registry.sealContextBindings();
-      if (registry.contextDeclarations().length !== 19) throw new Error('缺少常驻声明');
+      if (registry.contextDeclarations().length !== ${kinds.length}) throw new Error('缺少常驻声明');
       console.log('loaded');
     `)).toBe("loaded");
   });
 
-  it("测试 App 经正式入口装载十九种声明及首批全部 renderer 和 predicate", async () => {
+  it("测试 App 经正式入口装载二十种声明及首批全部 renderer 和 predicate", async () => {
     const app = await testApp();
     try {
       expect(contextDeclarations().map(entry => entry.declaration.id).sort()).toEqual([...kinds].sort());

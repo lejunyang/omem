@@ -4,6 +4,7 @@ import { waitForRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { knowledgeCommands } from "./knowledge-eval.ts";
 import { worldCommands } from "./worlds.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { aiLine } from "../../kernel/agent/ai/model-names.ts";
@@ -226,6 +227,7 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .command("retrieval")
     .description("检索评测（不起 Agent）：用每道题的问题查现在的索引，看当时引用的证据排在哪（nDCG@10、Recall@10/50、MRR@10）")
     .option("--set <题集>", "default、all、tag:<标签>，或用逗号分开的题 id", "default")
+    .option("--experience", "只加上提问前、本人其他会话的使用记录")
     .option("--no-rerank", "不重排，只看融合后的顺序")
     .option("--rerank-model <id>", "这次用另一个重排模型（只在这个命令的进程里生效）")
     .option("--rerank-top <n>", "重排前多少条", Number)
@@ -240,11 +242,13 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
       if (o.rerankTop) app.config.rerank = { ...app.config.rerank, top: o.rerankTop };
       const { evalRetrieval } = await import("../../loops/improve/evals/retrieval.ts");
       const routes = o.vector === false || o.fts === false ? { ...(o.vector === false ? { vector: false } : {}), ...(o.fts === false ? { fts: false, symbol: false } : {}) } : undefined;
-      const r = await evalRetrieval(app, { userId: (await hostAccount(app)).userId, set: o.set, rerank: o.rerank === false ? false : undefined, routes, ftsWeight: o.ftsWeight });
+      const r = await evalRetrieval(app, { userId: (await hostAccount(app)).userId, set: o.set, rerank: o.rerank === false ? false : undefined, routes, experience: o.experience, ftsWeight: o.ftsWeight });
       if (o.json) return void console.log(JSON.stringify(r, null, 1));
       const p = (x: number) => (100 * x).toFixed(2);
-      console.log(`${r.mode} · ${r.cases} 题有标准证据${r.withoutEvidence ? `（另有 ${r.withoutEvidence} 题原回答没有引用，不计）` : ""}\nnDCG@10 ${p(r.ndcg10)} · Recall@10 ${p(r.recall10)} · Recall@50 ${p(r.recall50)} · MRR@10 ${p(r.mrr10)} · 平均 ${r.avgMs}ms`);
-      for (const row of r.rows.filter((x) => x.found10 < x.gold).slice(0, 30)) console.log(`\n前 10 条里找到 ${row.found10}/${row.gold}  ${row.title}${row.missed.length ? `\n  前 50 条里也没有：${row.missed.slice(0, 5).join("、")}` : ""}`);
+      console.log(`${r.mode} · 共 ${r.total} 题，计分 ${r.cases} 题（其中空结果 ${r.empty} 题），未计 ${r.skipped.length} 题`);
+      if (r.cases) console.log(`nDCG@10 ${p(r.ndcg10)} · Recall@10 ${p(r.recall10)} · Recall@50 ${p(r.recall50)} · MRR@10 ${p(r.mrr10)} · 平均 ${r.avgMs}ms · P95 ${r.p95Ms}ms\n前 10 条命中引用行段 ${p(r.strictRecall10)}% · 齐全 ${r.complete10}/${r.cases} 题`);
+      for (const row of r.skipped) console.log(`未计 · ${row.message}  ${row.caseId}  ${row.title}`);
+      for (const row of r.rows.filter((x) => x.strict10 < x.gold).slice(0, 30)) console.log(`前 10 条命中行段 ${row.strict10}/${row.gold} · 首次有效名次 ${row.firstStrictAt ?? "无"}  ${row.caseId}  ${row.title}${row.missed.length ? `\n  前 50 条也没找到 ${row.missed.slice(0, 5).join("、")}` : ""}`);
     });
   evals
     .command("collect")
@@ -253,5 +257,6 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
       const r = await (await import("../../loops/improve/evals/cases.ts")).collectNightly(await open());
       console.log(`收了 ${r.added.length} 题${r.added.length ? `：${r.added.join(" ")}` : ""}${r.retired ? `，淘汰 ${r.retired} 道最早的` : ""}${r.swept ? `，清掉 ${r.swept} 份过期的工具录像` : ""}`);
     });
+  knowledgeCommands(evals, open, evalApi);
   worldCommands(evals, runtime);
 }

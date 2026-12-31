@@ -1,0 +1,16 @@
+id: local-delivery
+name: 本地交付与独立验收
+description: 负责人记录交付结果，另指定一位成员核对本版。通过后向提出人准备验收回执。没有发布步骤。
+for: { kinds: [todo] }
+stages:
+  - id: handover
+    name: 准备交付
+    note: 确认范围和完成条件，记录交付结果、版本以及验收所需的依据。
+    by: owner
+  - id: acceptance
+    name: 业务验收
+    note: 对照需求中约定的完成条件，核对本次交付版本。
+    by: wait
+    fixed: true
+    acceptance:
+      independent: true

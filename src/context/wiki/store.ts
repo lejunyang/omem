@@ -14,7 +14,7 @@ import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { sectionsToFollow } from "./outline/sections.ts";
 
-export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pagesWrittenAfter, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
+export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, pageBase, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pagesWrittenAfter, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
 
 export type NavNode = {
   /** The page this entry opens: a page, or a folder's `index` page. */

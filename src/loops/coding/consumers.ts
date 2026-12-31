@@ -35,6 +35,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: ["req-splitter"],
     runs: ["req-split"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },

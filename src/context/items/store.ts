@@ -259,13 +259,13 @@ export async function upsertItem(app: App, id: string | undefined, input: ItemIn
   await withinTx(app.db, async () => {
     await run(
       app.db,
-      "update items set kind=?, title=?, detail=?, status=?, priority=?, due_at=?, remind_at=?, waiting_on=?, watch=?, source_refs=?, updated_at=?, closed_at=? where id=?",
+      "update items set kind=?, title=?, detail=?, status=?, priority=?, due_at=case when ?=1 then ? else due_at end, remind_at=?, waiting_on=?, watch=?, source_refs=?, updated_at=?, closed_at=? where id=?",
       next.kind,
       next.title,
       next.detail,
       next.status,
       next.priority,
-      next.dueAt,
+      Number(input.dueAt !== undefined), next.dueAt,
       next.remindAt,
       next.waitingOn,
       next.watch ? JSON.stringify(next.watch) : null,
@@ -274,6 +274,7 @@ export async function upsertItem(app: App, id: string | undefined, input: ItemIn
       closing ? at : reopening ? null : old.closedAt,
       id,
     );
+    if (next.dueAt !== old.dueAt || closing || reopening) await (await import("./changes/due.ts")).markDue(app, id, actor);
     if (next.status !== old.status) await itemFact(app, { ...next, userId: old.userId, spaceId: old.spaceId }, old.status, actor);
     if (input.remindAt && input.remindAt !== old.remindAt) await addItemEvent(app, id, "reminder-scheduled", `提醒：${input.remindAt}`, actor, input.sourceRefs ?? [], runId);
     if (mode !== "merge") await addItemEvent(app, id, "sources-corrected", JSON.stringify({ reason: input.note, mode, before: old.sourceRefs, after: nextRefs }), actor, [], runId);

@@ -1,3 +1,4 @@
+import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
@@ -11,6 +12,7 @@ import type { ExternalItem, PluginObjectFacts, PluginPerson, PluginWorkflow } fr
 import { itemAccess } from "../access.ts";
 import { toItem, type ItemRow } from "../store.ts";
 import { workdaysFrom } from "./days.ts";
+import { includeRequests, RECENT, type RequestSummary } from "./local.ts";
 import { leftOut } from "./linked.ts";
 import { pluginOf } from "./login.ts";
 import { peopleMatcher, personName, personOf, type Matcher } from "./people.ts";
@@ -21,13 +23,13 @@ import { tiersOf } from "./tiers.ts";
 import { signalViewer, type SignalView } from "./signals/store.ts";
 
 /**
- * 一个空间的总览（docs/v2/loops/team-tracking.md 2.2、第 10 节）：每件挂着外部对象的事项一行，阶段照外部系统原样，
+ * 一个空间的总览（docs/v2/loops/team-tracking.md 2.2、第 10 节）：已受理的本地事项、挂有外部对象的事项各一行，阶段照外部系统原样，
  * 按团队分的列归类。只摆事实，不判断正常不正常；提醒是插件和团队给的，这里照样带上。刚结束的留一周，看得到上线了什么。
  *
  * 谁看得到什么都在这里定：团队订阅带来的单子，进得去空间的人都看得到外部单子本身（登录就是为团队借的）；
  * 事项里的东西（事项页、挂上的别的对象）和不是团队订阅来的事项，要对它有“看别人的事项”。
  */
-const ENDED_MS = 7 * 86_400_000;
+
 
 type Row = ItemRow & {
   o_id: string; o_kind: string; o_key: string; o_title: string; o_status: string; o_link: string; o_workflow: string; o_facts: string;
@@ -68,6 +70,7 @@ export type OverviewRow = {
   /** 现在在哪几个阶段、归哪几列：看它自己的那张单子；不是导入来的事项，看挂着的还没结束的对象。 */
   stages: StageView[]; columns: string[]; objects: ObjectLine[]; readAt: string | null; unreadable: boolean;
   tier: TierView | null;
+  request?: RequestSummary;
   /** 插件和团队标准现在给的提醒（signals/）；谁都没给就是空的，不写正常不正常。读不到时是最后读到那时候的。 */
   signals: SignalView[];
 };
@@ -125,7 +128,7 @@ async function objectLine(r: Row, columns: Tracking["columns"], person: (p: Plug
   };
 }
 
-/** 列和阶段也只从读者看得到的行里来。`reader` 为 null 是整个空间，只给设置页取阶段清单用。 */
+/** 列和阶段也只从读者看得到的行里来。`reader` 为 null 只查外部单据，供配置、推送和统计使用。 */
 export async function trackingOverview(app: App, spaceId: string, reader: string | null, at = Date.now()) {
   const levels = await tiersOf(app, spaceId);
   const { columns } = await trackingOf(app, spaceId), access = reader === null ? null : await capabilityAccess(app, reader);
@@ -137,7 +140,7 @@ export async function trackingOverview(app: App, spaceId: string, reader: string
     from items i join item_materials m on m.item_id=i.id and m.kind='object' join flow_objects o on o.id=m.ref
     left join external_item_links l on l.item_id=i.id left join item_provider_targets t on t.id=l.target_id
     where i.space_id=? and i.status not in ('candidate','cancelled','expired') and (i.status<>'done' or i.closed_at>?)
-    order by i.created_at desc, i.id, case when m.via is null then 0 else 1 end, m.id`, spaceId, new Date(at - ENDED_MS).toISOString())) items.set(r.id, [...(items.get(r.id) ?? []), r]);
+    order by i.created_at desc, i.id, case when m.via is null then 0 else 1 end, m.id`, spaceId, new Date(at - RECENT).toISOString())) items.set(r.id, [...(items.get(r.id) ?? []), r]);
   const matchers = new Map<string, Matcher>();
   const matcher = async (plugin: string) => {
     if (!matchers.has(plugin)) matchers.set(plugin, await peopleMatcher(app, spaceId, plugin));
@@ -145,7 +148,7 @@ export async function trackingOverview(app: App, spaceId: string, reader: string
   };
   const stages = new Map<string, KnownStage>(), result: OverviewRow[] = [], signals = await signalViewer(app, spaceId, reader);
   for (const attached of items.values()) {
-    const r = attached[0], canOpen = reader === null || await itemAccess(app, reader, { userId: r.user_id, spaceId: r.space_id }, "read", access!);
+    const r = attached[0], canOpen = reader === null || !closedClassOf("items", r) && await itemAccess(app, reader, toItem(r), "read", access!);
     const shown = canOpen ? attached : inside && r.team ? attached.filter(ownTicket) : [];
     if (!shown.length) continue;
     const out = await leftOut(app, r.id, attached.map(o => ({ id: o.o_id, kind: o.o_kind, title: o.o_title, via: o.o_via, links: json<PluginObjectFacts>(o.o_facts, {}).links ?? [] })));
@@ -165,7 +168,7 @@ export async function trackingOverview(app: App, spaceId: string, reader: string
     // 读没读到看人挂上的；自动跟上的有一张读不到，标在它自己那一行，不算整件读不到。
     const placed = found.filter(o => !o.follows), read = placed.map(o => o.readAt), now = basis.flatMap(o => o.stages);
     result.push({
-      item: canOpen ? { id: item.id, title: item.title, canOpen, canEdit: reader === null || await itemAccess(app, reader, { userId: r.user_id, spaceId: r.space_id }, "write", access!), status: item.status, dueAt: item.dueAt, parentId: item.parentId }
+      item: canOpen ? { id: item.id, title: item.title, canOpen, canEdit: reader === null || await itemAccess(app, reader, item, "write", access!), status: item.status, dueAt: item.dueAt, parentId: item.parentId }
         : { id: item.id, title: found[0].title, canOpen, canEdit: false, status: null, dueAt: null, parentId: null },
       owner: owner ? { id: owner, name: await nameForOthers(app, owner) } : null,
       unmatchedOwner: p && !member ? { id: p.id, name: personName(p) } : null,
@@ -180,9 +183,12 @@ export async function trackingOverview(app: App, spaceId: string, reader: string
   }
   const known = [...stages.values()], unassigned = known.filter(s => s.column === OTHER);
   const names = columns.length ? columns.map(c => c.name) : [...new Set(known.filter(s => result.some(r => r.columns.includes(s.column))).map(s => s.column))];
+  let localColumn = "@local";
+  while (names.includes(localColumn)) localColumn += "_";
+  const local = reader && inside ? await includeRequests(app, spaceId, reader, result, levels, at, localColumn) : 0;
   return {
     /** 看板从左到右；没配列时按插件给的分组和先后。 */
-    columns: [...names.map(key => ({ key, name: key })), ...(unassigned.some(s => s.count) ? [{ key: OTHER, name: "其他" }] : [])],
+    columns: [...(local ? [{ key: localColumn, name: "本地需求" }] : []), ...names.map(key => ({ key, name: key })), ...(unassigned.some(s => s.count) ? [{ key: OTHER, name: "其他" }] : [])],
     rows: result, stages: known, unassigned,
     /** 现在用的几级，按级别筛用。 */
     tiers: levels.tiers.map(t => ({ id: t.id, label: t.label })),

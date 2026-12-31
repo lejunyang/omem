@@ -15,7 +15,7 @@ import { plannerAI } from "../../../../src/context/wiki/outline/planning.ts";
 import { outlineDirectory } from "../../../../src/context/wiki/outline/pages.ts";
 import { applyOutlineSet, outlineSets } from "../../../../src/context/wiki/outline/templates.ts";
 import { pagesToCheck } from "../../../../src/context/wiki/upkeep.ts";
-import { writePage } from "../../../../src/context/wiki/store.ts";
+import { pageBase, writePage } from "../../../../src/context/wiki/store.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -76,6 +76,16 @@ it("读、存、删、排序和套用模板：只读成员看得到，改不了�
   const saved = (await request("editor", "PUT", "shop/sections/cases", { skip: "只对一个用户成立的处理", recheck: null })).json();
   expect(saved).toEqual({ ...before, skip: "只对一个用户成立的处理", recheck: undefined });
   expect(listSections(app, "shop")[0]).not.toHaveProperty("recheck");
+  const patch = { mappings: [{ field: "usage", heading: "现象" }] };
+  for (const user of ["reader", "stranger"]) expect((await request(user, "POST", "shop/sections/cases/preview", { patch })).statusCode).toBe(403);
+  expect((await request("editor", "POST", "shop/sections/cases/preview", { patch })).json().error).toContain("专用页面");
+  const preview = (await request("editor", "POST", "shop/sections/rules/preview", { patch })).json();
+  expect(preview).toMatchObject({ changes: ["mappings"], rows: [], mappings: [{ mode: "hint" }] });
+  expect(listSections(app, "shop").find(s => s.id === "rules")!.mappings).toBeUndefined();
+  expect((await request("editor", "PUT", "shop/sections/rules", { ...patch, base: preview.base })).statusCode).toBe(200);
+  expect((await request("editor", "PUT", "shop/sections/rules", { mappings: null, base: preview.base })).statusCode).toBe(409);
+  const current = (await request("editor", "GET", "shop/sections")).json().sections.find((s: { id: string }) => s.id === "rules");
+  expect((await request("editor", "PUT", "shop/sections/rules", { mappings: null, base: current.base })).statusCode).toBe(200);
   expect((await request("editor", "PUT", "shop/sections/new", { name: "新栏目" })).json().error).toMatch(/answers|when|folder|body/);
   expect((await request("editor", "PUT", "shop/sections/cases", { kind: "nope" })).json().error).toContain("页面类型没有登记");
   expect((await request("editor", "PUT", "shop/sections/cases", { sample: "cases/none" })).json().error).toContain("样张页面不存在");
@@ -123,7 +133,7 @@ it("到了栏目的复查周期还没改过也没查过的页进巡检；别的�
   expect(await pagesToCheck(app, "shop", Date.now() + (days - 1) * DAY)).toEqual([]);
   expect(await pagesToCheck(app, "shop", Date.now() + (days + 1) * DAY)).toEqual([expect.objectContaining({ slug: "rules/refund", note: `已到栏目「规则和口径」规定的 ${days} 天复查周期` })]);
   // 改页面不写 section，保持原来的栏目；数据库里的哈希变了就重新读。
-  await writePage(app, "shop", "rules/refund", { meta: { title: "退款规则", summary: "", kind: "reference" }, body: "七天内可以自己退。" }, { actor: "user" });
+  await writePage(app, "shop", "rules/refund", { meta: { title: "退款规则", summary: "", kind: "reference" }, body: "七天内可以自己退。" }, { base: pageBase(app, "shop", "rules/refund"), actor: "user" });
   expect(await outlineDirectory(app, "shop")).toContain("规则和口径（rules/，1 页）");
 });
 

@@ -21,10 +21,11 @@ function view(raw: Record<string, unknown>, current?: ContextState) {
   const inFile = new Set(context.data.disabled);
   const running = new Map(current?.off.map(k => [k.id, k.reason]));
   const planned = new Map(next.off.map(k => [k.id, k.reason]));
-  const kinds = declarations.map(({ owner, declaration: { id, label, switchable, requires } }) => {
+  const kinds = declarations.map(({ owner, declaration: { id, label, switchable, requires, object } }) => {
     const reason = planned.get(id) ?? null;
     return {
       id, label, owner, switchable, requires: [...(requires ?? [])],
+      ...(object && { object }),
       configuredEnabled: !inFile.has(id),
       ...(current && { effectiveEnabled: !running.has(id), effectiveReason: running.get(id) ?? null }),
       nextEnabled: reason === null, nextReason: reason,

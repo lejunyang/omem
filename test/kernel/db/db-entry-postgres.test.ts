@@ -13,7 +13,7 @@ import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { refTables } from "../../../src/context/sources/links/duplicates.ts";
 import { postgresDriver } from "../../../src/kernel/db/sql-driver/open.ts";
 import { initPostgres } from "../../../src/kernel/db/sql-driver/setup.ts";
-import { baselineVersion, initSchema, migrateSchema, migrationPath, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, schemaDir, MIGRATION_GENERATOR } from "../../../src/kernel/db/sql-driver/schema.ts";
+import { baselineModuleVersions, baselineVersion, initSchema, migrateSchema, migrationPath, missingMigrationScripts, POSTGRES_FIRST_VERSION, POSTGRES_SEED, readSchemaState, schemaDir, MIGRATION_GENERATOR } from "../../../src/kernel/db/sql-driver/schema.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { remember, getMemory } from "../../../src/context/memory/store.ts";
@@ -55,7 +55,11 @@ describe("PostgreSQL structure versions", () => {
     const db = openDb(join(dir, "fresh.sqlite"));
     try {
       const tables = await seqFilter((await sqliteAll<{ name: string }>(db, "select name from pragma_table_list where schema='main' and type='table' and name not like 'sqlite_%'")).map(r => r.name), async name => (await one<{ n: number }>(db, `select count(*) n from "${name}"`))!.n > 0);
-      expect(tables.sort()).toEqual(["kv", "users"]);
+      expect(tables.sort()).toEqual(["kv", "omem_module_versions", "users"]);
+      const modules = Object.fromEntries(Object.entries(baselineModuleVersions()).filter(([, version]) => version > 0));
+      expect(modules).toMatchObject({ topics: 3 });
+      expect(Object.fromEntries((await all<{ module: string; version: number }>(db,
+        "select module, version from omem_module_versions")).map(m => [m.module, m.version]))).toEqual(modules);
       expect((await all(db, "select id from users")).map(r => r.id)).toEqual(["owner"]);
       expect((await all(db, "select key from kv order by key")).map(r => r.key)).toEqual(["item_expiry_since"]);
       expect(POSTGRES_SEED).toContain("'owner'");

@@ -192,7 +192,7 @@ it("saves on check timeout and keeps existing pages and records readable after u
   await untrustPlugin(app, "formats");
   expect((await readSource(app, parsed.id)).source.meta.display).toBeTruthy();
   expect((await readPage(app, "personal", page.page)).meta.kind).toBe("api-reference");
-  expect((await callTool(ctx, "write_page", { ...page, body: "更新正文" })).isError).toBe(false);
+  expect((await callTool(ctx, "write_page", { ...page, base: (await readPage(app, "personal", page.page)).revision, body: "更新正文" })).isError).toBe(false);
   expect((await callTool(ctx, "write_page", { page: "api/new", title: "示例", summary: "新建", kind: "api-reference", body: "正文" })).isError).toBe(true);
   await importFile(app, "personal", file, { user: "owner" });
   expect((await readSource(app, parsed.id)).text).toBe(payload);

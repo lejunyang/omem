@@ -4,6 +4,7 @@ import { callTool } from "../../../src/agents/tools.ts";
 import { readsOf } from "../../../src/context/sources/findings.ts";
 import { ingestKept } from "../../../src/context/sources/intake/ingest-result.ts";
 import { run } from "../../../src/core/db.ts";
+import { sha256 } from "../../../src/core/util.ts";
 import * as db from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
@@ -439,10 +440,12 @@ it("实际调用 read_source 保留读取时的文档版本，随任务附上的
     const r = await callTool({ app, runId, actor: "agent", userId: "owner", spaceId: "personal", spaces: null, tools: null },
       "read_source", { source: "doc-a", from, to: from });
     expect(r.isError, r.text).toBe(false);
+    return r.text;
   };
-  await read("first", 1);
+  const first = await read("first", 1);
   const entry = (await runEvents(app, "first")).find(e => e.type === "source-read")!;
-  expect(entry.data).toEqual({ source: "doc-a", from: 1, to: 1, version: at });
+  expect(entry.data).toEqual({ source: "doc-a", from: 1, to: 1, version: at,
+    returned: { digest: sha256(first.trim()), chars: first.length, revision: sha256(JSON.stringify(["doc-a", "doc-a"])) } });
   expect((await visibleRunEvent(app, member.id, entry, true)).data).toEqual({ source: "doc-a", from: 1, to: 1 });
   const version = "2026-12-10T02:00:00.000Z";
   await run(app.db, "update sources set text = '第二版', updated_at = ? where id='doc-a'", version);

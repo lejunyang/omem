@@ -22,14 +22,14 @@ describe("retrieval questions in storage", () => {
 
   it("roundtrips frontmatter and merges questions across page rewrites, with explicit replacement", async () => {
     const app = await testApp();
-    await writePage(app, "personal", "guide", { meta: { title: "入口校验", aliases: ["old-guide"], asks: ["界面为何一片空白"] }, body: "正文" }, opts);
-    await writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: ["界面为何一片空白？", "按钮按下毫无反应"] }, body: "更新正文" }, opts);
+    const first = await writePage(app, "personal", "guide", { meta: { title: "入口校验", aliases: ["old-guide"], asks: ["界面为何一片空白"] }, body: "正文" }, opts);
+    await writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: ["界面为何一片空白？", "按钮按下毫无反应"] }, body: "更新正文" }, { ...opts, base: first.revision });
     const page = await readPage(app, "personal", "guide");
     expect(page.meta.asks).toEqual(["界面为何一片空白", "按钮按下毫无反应"]);
     expect(page.meta.aliases).toEqual(["old-guide"]);
-    await writePage(app, "personal", "guide", { meta: { title: "入口校验" }, body: "再次更新" }, opts);
+    const next = await writePage(app, "personal", "guide", { meta: { title: "入口校验" }, body: "再次更新" }, { ...opts, base: page.revision });
     expect((await readPage(app, "personal", "guide")).meta.asks).toEqual(page.meta.asks);
-    await writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: [] }, body: "再次更新" }, { ...opts, replaceAsks: true });
+    await writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: [] }, body: "再次更新" }, { ...opts, base: next.revision, replaceAsks: true });
     expect((await readPage(app, "personal", "guide")).meta.asks).toEqual([]);
     app.db.close();
   });

@@ -17,6 +17,7 @@ import { stageTiming, nextRoundAt, roundDayMatches } from "../timing.ts";
 import { codeWorkSince, objectKind } from "../objects.ts";
 import { producedObjects } from "../ports/object-ports.ts";
 import { gateGranted } from "../gates.ts";
+import { advanceAcceptance } from "./acceptance.ts";
 import { asksBeforeStart, byPerson, displayName, gatePerson, humanStage, personLabel } from "../people.ts";
 import { atomic, changeStage, markProgress, getStage, itemFlow, itemStages, ownerWait, type FlowActor, type ItemFlow, type StageRow, type StageChoice, type StageControl, type StageLink } from "../store.ts";
 import { saveReview, type FlowEnd } from "../review.ts";
@@ -108,6 +109,10 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
       if (roundGate(f, s)) { waitingForRound = true; continue; }
       if (waitingForRound && (s.state === "pending" || s.state === "stale")) continue;
       const missing = async (rows?: Awaited<ReturnType<typeof itemStages>>) => unmetNeed(f.definition.stages, d.needs, rows ?? await itemStages(app, itemId));
+      if (d.acceptance) {
+        changed = await advanceAcceptance(app, item, f, d, s, !!await missing()) || changed;
+        continue;
+      }
       if (s.state === "doing" && d.needs.length) {
         const upstream = await missing();
         const carrier = upstream && s.control.runId ? await getRun(app, s.control.runId) : null;
@@ -395,6 +400,7 @@ export type StageReport = { wait_for?: string; state: "done" | "blocked" | "skip
 export function reportStage(app: App, itemId: string, stageId: string, report: StageReport, by: FlowActor) {
   return serial(app, itemId, async () => {
     const f = await running(app, itemId), d = definition(f, stageId);
+    if (d.acceptance) throw new HttpError(403, "独立验收由验收人在本次卡片上决定，不能经阶段汇报代替");
     if (d.tools?.includes("propose_directions") || drivenStage(d)) throw new HttpError(403, "研究方向和试验由专门的工具交结果，不能用 stage_report 绕过本人选择或试验队列");
     if (report.wait_for && (report.state !== "blocked" || report.choices?.length || report.retry_at || report.unsure))
       throw new HttpError(400, "wait_for 只能用于等待原运行或原提问，不能同时交做法、重试或升档。");

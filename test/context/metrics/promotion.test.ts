@@ -18,13 +18,13 @@ import { remember } from "../../../src/context/memory/store.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { listDefinitions, matchingDefinitions, parseDefinition } from "../../../src/context/metrics/definitions.ts";
 import { deleteSource, getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
-import { replaceWorkFile, undoWorkFile, workGuard, writeWorkFile } from "../../../src/context/sources/work.ts";
+import { replaceWorkFile, undoWorkFile, workBase, workGuard, writeWorkFile } from "../../../src/context/sources/work.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 beforeEach(async () => { await setImmediate(); });
 afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
 const path = "数据/口径/示例系统/订单.md";
-const body = "# 订单\n\n- 系统：示例系统\n- 种类：表\n- 别名：db.orders、下单\n- 最近确认：2026-12-13\n\n## 字段和取值\norder_id：订单号。\n\n## 怎么查\nis_test = 0。";
+const body = "# 订单\n\n- 系统：示例系统\n- 种类：数据集\n- 别名：db.orders、下单\n- 最近确认：2026-12-13\n\n## 字段和取值\norder_id：订单号。\n\n## 怎么查\nis_test = 0。";
 async function workSetup() {
   const app = await testApp(); apps.push(app);
   await createSpace(app, { id: "project-a", name: "项目 A" });
@@ -35,19 +35,19 @@ it("查重边界按对象和别名归一化，一次返回全部撞名目标", a
   const app = await workSetup();
   const a = await writeWorkFile(app, { spaceId: "project-a", path, text: body });
   const b = await writeWorkFile(app, { spaceId: "project-a", path: "数据/口径/示例系统/客户.md", text: "# 客户\n- 别名：users" });
-  expect((await matchingDefinitions(app, "project-a", ["ORDERS", "schema.users"])).map(d => d.id)).toEqual(expect.arrayContaining([a.id, b.id]));
-  expect((await matchingDefinitions(app, "project-a", ["下单"]))[0].id).toBe(a.id);
-  expect((await matchingDefinitions(app, "project-a", ["db.ORDERS.md"])).map(d => d.id)).toEqual([a.id]);
-  expect((await matchingDefinitions(app, "project-a", ["users.MD"])).map(d => d.id)).toEqual([b.id]);
+  expect((await matchingDefinitions(app, "project-a", ["ORDERS", "schema.users"], "owner")).map(d => d.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+  expect((await matchingDefinitions(app, "project-a", ["下单"], "owner"))[0].id).toBe(a.id);
+  expect((await matchingDefinitions(app, "project-a", ["db.ORDERS.md"], "owner")).map(d => d.id)).toEqual([a.id]);
+  expect((await matchingDefinitions(app, "project-a", ["users.MD"], "owner")).map(d => d.id)).toEqual([b.id]);
 });
 
 it("口径的空字段不会挪用下一行，空别名不会让同一天确认的不同对象撞名", async () => {
   const app = await workSetup();
-  const text = "# 订单\n- 系统：\n- 种类：表\n- 别名：\n- 最近确认：2026-12-13";
-  expect(parseDefinition(path, text)).toMatchObject({ system: "示例系统", kind: "表", aliases: [], lastConfirmed: "2026-12-13" });
+  const text = "# 订单\n- 系统：\n- 种类：数据集\n- 别名：\n- 最近确认：2026-12-13";
+  expect(parseDefinition(path, text)).toMatchObject({ system: "示例系统", kind: "数据集", aliases: [], lastConfirmed: "2026-12-13" });
   await writeWorkFile(app, { spaceId: "project-a", path, text });
   await writeWorkFile(app, { spaceId: "project-a", path: "数据/口径/示例系统/客户.md", text: text.replace("订单", "客户") });
-  expect(await listDefinitions(app, ["project-a"])).toHaveLength(2);
+  expect(await listDefinitions(app, ["project-a"], "owner")).toHaveLength(2);
 });
 
 it("带守卫替换只写确认版本，目标改动或新占路径返回 409", async () => {
@@ -55,7 +55,7 @@ it("带守卫替换只写确认版本，目标改动或新占路径返回 409", 
   const result = await replaceWorkFile(app, { spaceId: "project-a", path, text: body, expected: null });
   const expected = await workGuard(app, result.id);
   await expect(() => replaceWorkFile(app, { spaceId: "project-a", path, text: body, expected: null })).rejects.toThrow(/已变化/);
-  await writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n新字段。` });
+  await writeWorkFile(app, { base: await workBase(app, "project-a", path), spaceId: "project-a", path, text: `${body}\n新字段。` });
   await expect(() => replaceWorkFile(app, { spaceId: "project-a", path, text: body, expected })).rejects.toThrow(/正文已变化/);
   expect(await sourceText(app, result.id)).toContain("新字段");
 });
@@ -68,24 +68,24 @@ it("受限撤销恢复合入前全文或删除新文件，重写回相同正文�
   await undoWorkFile(app, { spaceId: "project-a", path, before, expected: await workGuard(app, result.id) });
   expect(await sourceText(app, result.id)).toBe(body);
   const expected = await workGuard(app, result.id);
-  await writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n别人改动。` });
-  await writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  await writeWorkFile(app, { base: await workBase(app, "project-a", path), spaceId: "project-a", path, text: `${body}\n别人改动。` });
+  await writeWorkFile(app, { base: await workBase(app, "project-a", path), spaceId: "project-a", path, text: body });
   await expect(() => undoWorkFile(app, { spaceId: "project-a", path, before: null, expected })).rejects.toThrow(/已被修改/);
   await undoWorkFile(app, { spaceId: "project-a", path, before: null, expected: await workGuard(app, result.id) });
   expect((await getSource(app, result.id)).deletedAt).not.toBeNull();
 });
 
 const caller = (userId: string) => ({ userId, runId: null });
-async function setup() {
+async function setup(content = body) {
   const app = await workSetup();
   for (const [id, name] of [["writer", "小王"], ["lead", "小林"], ["reader", "小陈"], ["other", "小周"]]) await createUser(app, { id, name });
   await addMember(app, "project-a", "writer", "reader");
   await addMember(app, "project-a", "lead", "manager");
   await addMember(app, "project-a", "reader", "reader");
-  const source = await writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${body}\n\n## 私人查询过程\n私稿：个人安排和私有事项。`,
+  const source = await writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${content}\n\n## 私人查询过程\n私稿：个人安排和私有事项。`,
     expires: "30d", links: { item: "private-item", rule: "private-rule" }, runId: "private-run" });
   const input = { source: `src:${source.id}`, to: { level: "space" as const, spaceId: "project-a" },
-    content: { path, text: body, sourceRefs: [] as string[], excerpt: { start: 0, end: body.length } } };
+    content: { path, text: content, sourceRefs: [] as string[], excerpt: { start: 0, end: content.length } } };
   const offer = () => submitProposal(app, caller("writer"), { kind: kind.id, input });
   return { app, source, input, offer };
 }
@@ -104,7 +104,7 @@ it("成员从工具提出、管理者采纳、数据页列出新口径，源原�
   expect(findProposalKind(kind.id)).toBe(kind);
   expect(kind.commit).toBeUndefined();
   expect(kind.promotions).toEqual([{ from: "personal", to: "space" }, { from: "space", to: "library" }]);
-  expect(await listDefinitions(app, ["project-a"])).toEqual([]);
+  expect(await listDefinitions(app, ["project-a"], "owner")).toEqual([]);
   const offered = await callTool(context(app, "writer"), "propose_promotion", { kind: kind.id, ...input });
   expect(offered.isError).toBe(false);
   const p = JSON.parse(offered.text) as Proposal;
@@ -115,7 +115,7 @@ it("成员从工具提出、管理者采纳、数据页列出新口径，源原�
   const result = await adopt(app, p), id = result.resultRefs[0].slice(4);
   expect(result.state).toBe("applied");
   expect(id).not.toBe(source.id);
-  expect(await listDefinitions(app, ["project-a"])).toEqual([expect.objectContaining({ id, object: "订单", system: "示例系统", lastConfirmed: "2026-12-13" })]);
+  expect(await listDefinitions(app, ["project-a"], "owner")).toEqual([expect.objectContaining({ id, object: "订单", system: "示例系统", lastConfirmed: "2026-12-13" })]);
   const server = Fastify();
   registerMetricRoutes(server, app, () => "reader");
   try {
@@ -146,7 +146,7 @@ it.each(["对象", "别名", "文件名"])("目标按%s撞名时只合入现有�
   expect((await kind.preview(app, p))[0].before).toBe(oldText);
   const result = await adopt(app, p);
   expect(result.resultRefs).toEqual([`src:${old.id}`]);
-  expect(await listDefinitions(app, ["project-a"])).toHaveLength(1);
+  expect(await listDefinitions(app, ["project-a"], "owner")).toHaveLength(1);
   expect(await sourceText(app, old.id)).toBe(body);
   await undo(app, result);
   expect(await sourceText(app, old.id)).toBe(oldText);
@@ -185,7 +185,7 @@ it("受限的目标同对象口径不放进提议公开预览", async () => {
 it.each(["改正文", "删除"])("源%s后采纳返回 409，源目标提议与提问都不写", async action => {
   const { app, source, offer } = await setup(), p = await offer(), ask = (await openProposalAsk(app, p.ref))!;
   if (action === "删除") await deleteSource(app, source.id);
-  else await writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${body}\n源新版本。` });
+  else await writeWorkFile(app, { base: await workBase(app, personalSpaceId("writer"), path), spaceId: personalSpaceId("writer"), path, text: `${body}\n源新版本。` });
   const before = await sources(app), record = await readProposal(app.db, p.ref);
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
   expect(await sources(app)).toEqual(before);
@@ -197,8 +197,8 @@ it.each([false, true])("提出后修改源正文再恢复原文，采纳返回 4
   const { app, source, offer } = await setup(), original = await sourceText(app, source.id), guard = await workGuard(app, source.id);
   if (merge) await writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n旧字段。` });
   const p = await offer(), ask = (await openProposalAsk(app, p.ref))!;
-  await writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${original}\n源新版本。` });
-  await writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: original });
+  await writeWorkFile(app, { base: await workBase(app, personalSpaceId("writer"), path), spaceId: personalSpaceId("writer"), path, text: `${original}\n源新版本。` });
+  await writeWorkFile(app, { base: await workBase(app, personalSpaceId("writer"), path), spaceId: personalSpaceId("writer"), path, text: original });
   expect(await workGuard(app, source.id)).toEqual({ ...guard, writes: guard.writes + 2 });
   const before = await sources(app), record = await readProposal(app.db, p.ref), pending = await getAsk(app, ask.id);
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
@@ -212,8 +212,8 @@ it.each(["改正文", "改后恢复原文", "删除", "采纳前新建同对象"
   const old = action === "采纳前新建同对象" ? null : await writeWorkFile(app, { spaceId: "project-a", path, text: body });
   const p = await offer(), ask = (await openProposalAsk(app, p.ref))!;
   if (action === "删除") await deleteSource(app, old!.id);
-  else await writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n目标新版本。` });
-  if (action === "改后恢复原文") await writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  else await writeWorkFile(app, { base: await workBase(app, "project-a", path), spaceId: "project-a", path, text: `${body}\n目标新版本。` });
+  if (action === "改后恢复原文") await writeWorkFile(app, { base: await workBase(app, "project-a", path), spaceId: "project-a", path, text: body });
   const before = await sources(app), record = await readProposal(app.db, p.ref);
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
   expect(await sources(app)).toEqual(before);
@@ -225,7 +225,7 @@ it.each([false, true])("新建或合入后撤销只影响目标，采纳后被�
   const { app, source, offer } = await setup(), original = await sourceText(app, source.id);
   if (merge) await writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n旧字段。` });
   const result = await adopt(app, await offer()), id = result.resultRefs[0].slice(4);
-  await writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n后来新增字段。` });
+  await writeWorkFile(app, { base: await workBase(app, "project-a", path), spaceId: "project-a", path, text: `${body}\n后来新增字段。` });
   const before = await sources(app);
   await expect(undo(app, result)).rejects.toMatchObject({ status: 409 });
   expect(await sources(app)).toEqual(before);
@@ -233,12 +233,22 @@ it.each([false, true])("新建或合入后撤销只影响目标，采纳后被�
   expect((await readProposal(app.db, result.ref))?.state).toBe("applied");
 });
 
+it("口径晋升复用已删除路径后可撤销，不能把旧写入当成这次晋升", async () => {
+  const { app, offer } = await setup();
+  const old = await writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  await deleteSource(app, old.id);
+  const result = await adopt(app, await offer());
+  expect(await workBase(app, "project-a", path)).not.toBe(old.revision);
+  expect((await undo(app, result)).state).toBe("withdrawn");
+  expect((await getSource(app, old.id)).deletedAt).not.toBeNull();
+});
+
 it("撤销新建成果删除目标口径，源后续改动保留", async () => {
   const { app, source, offer } = await setup(), result = await adopt(app, await offer()), id = result.resultRefs[0].slice(4);
-  await writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${body}\n新的私人内容。` });
+  await writeWorkFile(app, { base: await workBase(app, personalSpaceId("writer"), path), spaceId: personalSpaceId("writer"), path, text: `${body}\n新的私人内容。` });
   const before = await getSource(app, source.id), text = await sourceText(app, source.id);
   expect((await undo(app, result)).state).toBe("withdrawn");
-  expect(await listDefinitions(app, ["project-a"])).toEqual([]);
+  expect(await listDefinitions(app, ["project-a"], "owner")).toEqual([]);
   expect((await getSource(app, id)).deletedAt).not.toBeNull();
   expect(await getSource(app, source.id)).toEqual(before);
   expect(await sourceText(app, source.id)).toBe(text);
@@ -263,7 +273,7 @@ it("公开摘录被篡改时采纳返回 409，目标保持空", async () => {
   const { app, offer } = await setup(), p = await offer();
   await run(app.db, "update proposals set evidence=? where id=?", JSON.stringify({ refs: [], published: [{ ref: "src:fake", version: "fake", text: "伪造" }] }), p.ref.id);
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
-  expect(await listDefinitions(app, ["project-a"])).toEqual([]);
+  expect(await listDefinitions(app, ["project-a"], "owner")).toEqual([]);
 });
 
 it("引用只放目标公开 src 和共享 mem，私人及受限依据和正文引用被拒绝", async () => {
@@ -289,7 +299,7 @@ it("公开依据在待决定期间变为受限时再次校验并拒绝采纳", a
   const p = await submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, sourceRefs: [`src:${evidence.id}`] } } });
   await setVisibility(app, evidence.id, "restricted", ["writer"]);
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 422 });
-  expect(await listDefinitions(app, ["project-a"])).toEqual([]);
+  expect(await listDefinitions(app, ["project-a"], "owner")).toEqual([]);
 });
 
 it.each(["lark-access", "按来源权限过滤"])("%s 依据即使提出者可读，也不扩大团队读取权", async access => {
@@ -342,4 +352,22 @@ it("只接受本人的个人口径到可读团队空间，不接受其他源或�
   await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "space", spaceId: "project-b" } } })).rejects.toMatchObject({ status: 403 });
   await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "library" } } })).rejects.toThrow();
   expect(await all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it("表口径晋升只合入完整表名相同的条目，共用别名的另一张表保留原样", async () => {
+  const text = body.replace("种类：数据集", "种类：表\n- 完整表名：sales.orders");
+  const { app, input } = await setup(text);
+  const official = "数据/口径/数仓/现行订单.md", historical = "数据/口径/数仓/归档订单.md";
+  const old = await writeWorkFile(app, { spaceId: "project-a", path: historical, text: text.replace("sales.orders", "archive.orders") });
+  const same = await writeWorkFile(app, { spaceId: "project-a", path: official, text: text.replace("sales.orders", "SALES.ORDERS") });
+  const proposed = (path: string, draft = text) => submitProposal(app, caller("writer"), {
+    kind: kind.id, input: { ...input, content: { ...input.content, path, text: draft } },
+  });
+  await expect(proposed(historical)).rejects.toMatchObject({ status: 409 });
+  await expect(proposed(historical, text.replace("sales.orders", "archive.orders"))).rejects.toThrow("完整表名");
+  const result = await adopt(app, await proposed(official));
+  expect(result.resultRefs).toEqual(["src:" + same.id]);
+  expect(await sourceText(app, old.id)).toContain("archive.orders");
+  await undo(app, result);
+  expect(await sourceText(app, same.id)).toContain("SALES.ORDERS");
 });

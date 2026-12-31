@@ -4,7 +4,7 @@ import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";
 import { flowItem, flowActor } from "../../../context/items/tools/flow.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, sha256 } from "../../../core/util.ts";
 import { claimSchema } from "../claim-schema.ts";
 import { stepReportSchema } from "../../../context/items/changes/change-step-store.ts";
 import { inlineStages } from "../inline.ts";
@@ -160,16 +160,30 @@ export function registerAskMemberProgressTool() {
       }, ctx.userId);
       const since = await m.unableSince(ctx.app, item.id, member.id);
       if (since) return `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${m.PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。告诉本人这一点，不要换个说法再问。`;
+      const snapshot = async (target: typeof item) => {
+        const { itemStages } = await import("../store.ts");
+        const stages = (await itemStages(ctx.app, target.id)).filter(s => s.assignee === member.id)
+          .map(s => [s.id, s.round, s.control.assignment, s.state, s.askId]).sort();
+        return sha256(JSON.stringify([target.id, target.spaceId, target.userId, target.title, target.updatedAt, member.id, stages]));
+      };
+      const approvalTarget = await snapshot(item);
       const normalized = { item_id: item.id, member: member.id, question: a.question.trim() };
       const direct = ctx.actor === "user" || ctx.approved || (!!ctx.runId && await ownTurn(ctx));
       if (!direct) {
+        const { why } = await m.progressAvailability(ctx.app, item, member.id, ctx.userId);
+        if (why) return "未重复提问。" + why;
         const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'ask_member_progress' and status = 'pending' and args = ? order by created_at desc limit 1", ctx.userId, JSON.stringify(normalized));
         if (pending) return `同样的提问正在等本人确认（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
-        const r = await held(ctx, "ask_member_progress", normalized, `要替你问 ${member.name}「${item.title}」的进展吗？\n\n${a.question.trim()}\n\n确认后发给 ta（ta 的待处理清单；绑定了飞书时机器人私聊发卡）。`);
+        const r = await held({ ...ctx, approvalTarget }, "ask_member_progress", normalized, `要替你问 ${member.name}「${item.title}」的进展吗？\n\n${a.question.trim()}\n\n确认后发给 ta（ta 的待处理清单；绑定了飞书时机器人私聊发卡）。`);
         if (r.isError) throw new HttpError(403, r.text);
         return r.text;
       }
-      const r = await m.askMemberProgress(ctx.app, { itemId: item.id, member: member.id, question: a.question, runId: ctx.runId, by: ctx.userId });
+      const r = await m.askMemberProgress(ctx.app, { itemId: item.id, member: member.id, question: a.question, runId: ctx.runId, by: ctx.userId,
+        verify: async current => {
+          if (ctx.approved && ctx.approvalTarget !== approvalTarget || await snapshot(current) !== approvalTarget)
+            throw new HttpError(409, "阶段指派或事项已变，请核对最新进展后再问");
+        },
+      });
       return `${r.updated ? "已改了还没答的那条提问" : "已去问"} ${r.member.name}（${r.askId}）：「${r.item.title}」。ta 回答后会记成这件事的一条变化并告诉本人；在回复里告诉本人你去问了谁、问了什么，不要等 ta 回答。`;
     },
   });

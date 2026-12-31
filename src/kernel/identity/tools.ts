@@ -64,7 +64,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   list_skills: "agents.view", read_skill: "agents.view", list_agents: "agents.view", list_ai_backends: "agents.view",
   run_agent: "runs.operate", ask_agent: "runs.operate", dispatch_work: "runs.operate", work_cancel: "runs.operate",
   work_review: "runs.operate", work_status: "runs.view", list_item_proposals: "items.view",
-  propose_item_update: "memory.write", resolve_item_proposal: "items.edit",
+  propose_item_update: "memory.write", propose_item_commitment: "items.edit", resolve_item_proposal: "items.edit",
   // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): reads filtered by what the reader may see, writes checked as the writer.
   record_findings: "memory.write", revise_source_finding: "memory.write", update_profile: "memory.write", read_findings: "sources.view", read_profile: "sources.view",
   // Everyone's own Feishu capture settings: the handler reads and changes only those of the person the run is for.
@@ -80,7 +80,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   write_file: "sources.edit", save_note: "sources.edit", import_url: "sources.edit", annotate_source: "sources.edit", set_source_attention: "sources.edit",
   describe_source: "sources.edit", review_notes: "sources.edit",
   supervise_report: "items.operate",
-  attach_object: "items.edit", propose_request: "items.edit", note_item_change: "items.edit", submit_item_step: "items.edit",
+  attach_object: "items.edit", preview_request: "items.edit", propose_request: "items.edit", note_item_change: "items.edit", submit_item_step: "items.edit",
   list_memory_folders: "memories.view", remember: "memory.write", supersede: "memory.write", forget: "memory.write",
   review_memories: "memory.write", organize_memories: "memory.write",
   write_page: "wiki.write", correct_page: "wiki.write", move_page: "wiki.write", confirm_page: "wiki.write", generate_wiki: "wiki.write", answer_wiki_question: "wiki.write",
@@ -89,7 +89,7 @@ const toolCapabilities: Record<string, ToolCapability> = {
   list_conversations: "conversations.view", read_conversation: "conversations.view",
   list_runs: "runs.view", read_run: "runs.view", long_task_status: "items.view",
   metric_read: "metrics.view", metric_define: "metrics.edit", metric_record: "metrics.edit",
-  read_flow_reviews: "flows.view", read_flow_object: "flows.operate", submit_flow_reconcile: "flows.operate", flow_start: "flows.operate", stage_report: "flows.operate", stage_reopen: "flows.operate", change_flow_steps: "flows.operate",
+  read_acceptance: "flows.view", read_flow_reviews: "flows.view", read_flow_object: "flows.operate", submit_flow_reconcile: "flows.operate", flow_start: "flows.operate", stage_report: "flows.operate", stage_reopen: "flows.operate", change_flow_steps: "flows.operate",
   switch_run_ai: "runs.operate", take_over_run: "runs.operate",
   ask_user: "ask.send", wait_answer: "ask.send", cancel_wake: "ask.send", personal_rules: "rules.own", list_rules: "rules.view", save_rule: "rules.edit", list_items: "items.view", read_item: "items.view", read_line_overview: "items.view",
   list_flows: "flows.view", upsert_item: "items.edit", search: "search.use", read_source: "sources.view",

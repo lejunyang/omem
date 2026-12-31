@@ -6,7 +6,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     scopes: ["personal", "space"],
     storage: { tables: ["memories", "memory_folders", "memory_recalls", "memory_rejections"] },
     read: {
-      tools: ["search", "recall", "read_source", "list_memory_folders", "collect_eval_case"], search: true,
+      tools: ["search", "recall", "read_source", "list_memory_folders", "collect_eval_case", "find_eval_evidence", "submit_eval_evidence"], search: true,
       injections: [
         {
           id: "memory.lessons", slots: ["environment"], inputs: { environment: "LessonsInput" }, order: 10,

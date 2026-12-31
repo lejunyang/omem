@@ -202,15 +202,20 @@ export async function editConfigDocument<T>(home: string, edit: (raw: Record<str
   return result;
 }
 
-export function loadConfig(home = omemHome()): Config {
-  mkdirSync(home, { recursive: true });
+/** Inspect settings without creating a data directory or replacing the baseline used when saving. */
+export function inspectConfig(home: string): Config {
   const raw = readConfigDocument(home);
   // Before 2026-10-18 the default was 127.0.0.1, and saveConfig writes every field, so
   // that value in a file is the old default rather than a choice; "localhost" is how to
   // keep it local now.
   if (raw.host === "127.0.0.1") delete raw.host;
   moveOldSettings(raw);
-  const config = effectiveConfig(configSchema.parse(raw));
+  return effectiveConfig(configSchema.parse(raw));
+}
+
+export function loadConfig(home = omemHome()): Config {
+  mkdirSync(home, { recursive: true });
+  const config = inspectConfig(home);
   loadedAs.set(resolve(home), structuredClone(config));
   return config;
 }

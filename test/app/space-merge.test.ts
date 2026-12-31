@@ -64,6 +64,11 @@ it("previews all tables and moves documents, wiki, knowledge progress, settings 
   await run(db, "insert into memories(id,space_id,kind,content,created_at,updated_at) values('m','alpha','fact','约定','1','1')");
   await run(db, "insert into distill_nominations(id,space_id,kind,conclusion,target,created_at,updated_at) values('n','alpha','page','知识','page:alpha/one','1','1')");
   await run(db, "insert into runs(id,kind,space_id,status,scope,created_at) values('r','ask','alpha','done',?,'1')", JSON.stringify(["alpha", "beta"]));
+  await run(db, "update distill_nominations set ready_since='1' where id='n'");
+  for (const state of ["waiting", "candidate", "queued", "checked"]) {
+    await run(db, `insert into eval_leads(id,user_id,run_id,space_id,conversation_id,reason,question,gap,scope_key,state,created_at,updated_at)
+      values(?,'left',?,'alpha','chat','followup','退款日期','核查日期依据','original-scope',?,'1','1')`, state, "turn-" + state, state);
+  }
   await run(db, "insert into rules(id,name,description,trigger,conditions,actions,space_id,created_at,updated_at) values('rule','规则','','{}',?,?,'alpha','1','1')",
     JSON.stringify({ field: "doc.space", op: "equals", value: "alpha" }), JSON.stringify([{ type: "agent", space: "alpha" }]));
   await run(db, "insert into space_relations(space_a,space_b,origin,created_at,updated_at) values('alpha','personal','owner','1','1')");
@@ -94,8 +99,9 @@ it("previews all tables and moves documents, wiki, knowledge progress, settings 
   expect(preview.statusCode, preview.body).toBe(200);
   const plan = preview.json();
   for (const t of await spaceContentTables(app, true)) expect(plan.counts, t).toHaveProperty(t);
-  expect(plan).toMatchObject({ dryRun: true, blockers: [], counts: { sources: 4, pages: 2, lark_wiki_crawl: 1 },
+  expect(plan).toMatchObject({ dryRun: true, blockers: [], counts: { sources: 4, pages: 2, lark_wiki_crawl: 1, eval_leads: 4 },
     members: [{ user_id: "left" }], kept: { memory_folders: 1, space_members: 1 } });
+  expect(await one(db, "select count(*) n from eval_leads where space_id='alpha' and state=id")).toEqual({ n: 4 });
   expect(plan.duplicates).toContainEqual(expect.objectContaining({ id: a.id, mergeInto: b.id }));
   expect(plan.duplicates).toContainEqual(expect.objectContaining({ id: copy.id, mergeInto: original.id }));
   expect(plan.change).toContain("config.onebot.groupSpaces.example");
@@ -139,7 +145,10 @@ it("previews all tables and moves documents, wiki, knowledge progress, settings 
   expect((await get("/api/wiki/alpha/page/one", "left")).statusCode).toBe(403);
   expect(await one(db, "select page from wiki_questions where id='q'")).toEqual({ page: "old/one" });
   expect(await one(db, "select slug from page_corrections where id='c'")).toEqual({ slug: "old/two" });
-  expect(await one(db, "select target from distill_nominations where id='n'")).toEqual({ target: "page:beta/old/one" });
+  expect(await one(db, "select target,ready_since from distill_nominations where id='n'")).toEqual({ target: "page:beta/old/one", ready_since: null });
+  expect(await one(db, "select count(*) n from eval_leads where space_id='beta' and user_id='left' and scope_key='original-scope' and state='blocked'")).toEqual({ n: 3 });
+  expect(await one(db, "select space_id,state,note,updated_at from eval_leads where id='checked'"))
+    .toEqual({ space_id: "beta", state: "checked", note: "", updated_at: "1" });
   for (const t of ["memories", "runs", "wiki_node_homes", "lark_kb_pending"]) expect(await one(db, `select space_id from ${t} where space_id='beta'`)).toBeTruthy();
   expect(await one(db, "select target_space,crawl_id,checked_at from wiki_spaces")).toEqual({ target_space: "beta", crawl_id: "task", checked_at: "1" });
   expect(await getCrawl(app, "task")).toEqual({ ...crawl, spaceId: "beta" });

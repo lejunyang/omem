@@ -1,8 +1,9 @@
 /**
  * 收录提纲的数据形状（docs/v2/context/wiki-outline.md）：栏目文件、提纲提议、没写成页面的主题。
- * 工具登记时就要用到它们，所以这里只引入 zod：从哪个文件开始加载都已经就绪。
+ * 工具登记时就要用到它们，所以这里只引入常量和 zod：从哪个文件开始加载都已经就绪。
  */
 import { z } from "zod";
+import { pageFields, type PageField } from "./field-list.ts";
 
 /** 起草一份提纲至少几个栏目，一份提纲最多几个：再多，规划和回答时就分不清该看哪一个。 */
 export const MIN_SECTIONS = 3;
@@ -22,8 +23,19 @@ const fields = {
   body: z.string().trim().min(1).max(8000).describe("这一类页面的模板：分哪几节、每节写什么"),
   order: z.int().describe("排第几"),
 };
+const mapping = z.strictObject({
+  field: z.enum(Object.keys(pageFields) as [PageField, ...PageField[]]),
+  heading: text(80).min(1).regex(/^[^#\n\r]+$/, "只写小节名，去掉前面的井号"),
+  mode: z.enum(["hint", "required", "evidence"]).default("hint").describe("缺项提示、要求填写、要求填写并带材料行号"),
+});
+const mappings = z.array(mapping).min(1).max(Object.keys(pageFields).length).refine(rows =>
+  new Set(rows.map(r => r.field)).size === rows.length && new Set(rows.map(r => r.heading.normalize("NFKC"))).size === rows.length,
+  "一个字段只对应一个小节，同一小节不能对应不同字段");
+export type Mapping = z.output<typeof mapping>;
+
 /** 可以不写的规定。 */
 const rules = {
+  mappings,
   recheck: z.int().min(1).max(3650).describe("多少天没核对就复查"),
   limits: z.object({ chars: z.int().min(200).optional() }).describe("篇幅上限（字，不计链接地址），比全局的上限更严时才起作用"),
   sample: text(300).min(1).describe("照着写的那一页的路径"),
@@ -34,7 +46,8 @@ export const sectionSchema = z.object({
   collect: fields.collect.default(""), skip: fields.skip.default(""), readers: fields.readers.default([]), kind: fields.kind.default("guide"),
 });
 /** 改一个栏目时给的字段：没给的保持原样，可以不写的规定填 null 就是去掉。 */
-export const sectionPatch = z.object({ ...fields, recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable() }).partial();
+export const sectionPatch = z.object({ ...fields, mappings: mappings.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable() }).partial();
+export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改小节映射时必填") });
 export type SectionPatch = z.output<typeof sectionPatch>;
 export type Section = z.output<typeof sectionSchema> & { id: string };
 

@@ -7,12 +7,12 @@ import { commitLibrary } from "../../../src/core/git.ts";
 import { spaceDir } from "../../../src/core/spaces.ts";
 import { moveWorkFile, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
 import { ancestors, defaultOpen, flattenNav } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
 import { testApp } from "../../helpers.ts";
 
 const page = (app: Awaited<ReturnType<typeof testApp>>, slug: string, title: string, body = "正文", extra: Record<string, unknown> = {}) =>
-  writePage(app, "personal", slug, { meta: { title, summary: `${title}的摘要`, kind: "guide", ...extra }, body }, { commit: false });
+  writePage(app, "personal", slug, { meta: { title, summary: `${title}的摘要`, kind: "guide", ...extra }, body }, { base: pageBase(app, "personal", slug), commit: false });
 
 describe("wiki folder tree", () => {
   it("builds nested folders from page paths, with counts, stale marks and folder index titles", () => {
@@ -147,7 +147,7 @@ describe("moving pages", () => {
     await page(app, "a", "甲");
     await movePages(app, "personal", [{ from: "a", to: "dir/a" }]);
     // A writer sends title, summary and kind only; the old path stays.
-    await writePage(app, "personal", "dir/a", { meta: { title: "甲二", summary: "摘要", kind: "case" }, body: "新正文" });
+    await writePage(app, "personal", "dir/a", { meta: { title: "甲二", summary: "摘要", kind: "case" }, body: "新正文" }, { base: pageBase(app, "personal", "dir/a") });
     expect((await readPage(app, "personal", "dir/a")).meta.aliases).toEqual(["a"]);
     expect((await readPage(app, "personal", "a")).slug).toBe("dir/a");
 

@@ -68,12 +68,13 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
       await say("整理完了");
       return end;
     }
+    const base = async (page: string) => /页面修订 (p\w+)/.exec(await call("read_page", { page }))?.[1];
     if (names.includes("confirm_page")) {
       const days = /(\d+) 天/.exec(await call("read_source", { source: "README.md" }))?.[1];
       for (const [, slug] of prompt.matchAll(/^- (\S+?\/\S+?)：/gm)) {
         const [title, body] = PAGES[slug] ?? PAGES[slug.replace("规则/", "rules/")], stale = /(\d+) 天/.exec(body);
         if (!stale || stale[1] === days) await call("confirm_page", { page: slug });
-        else await call("write_page", { page: slug, title, kind: "guide", summary: `${title}看这里`, body: `${body.replace("7 天", `${days} 天`)}[退款说明](src:README.md#L1-L1)`, reason: "期限改了" });
+        else await call("write_page", { base: await base(slug), page: slug, title, kind: "guide", summary: `${title}看这里`, body: `${body.replace("7 天", `${days} 天`)}[退款说明](src:README.md#L1-L1)`, reason: "期限改了" });
       }
       await say("都看过了");
       return end;
@@ -97,10 +98,10 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
     if (page && names.includes("write_page")) {
       const [title, body] = PAGES[page.replace("规则/", "rules/")];
       if (process.env.FAKE_MISQUOTE && page === "cases/first") {
-        await say(await call("write_page", { page, title, kind: "guide", summary: title, body: "签收后 7 天内，买家可以自己申请退款。[退款说明](src:README.md#L2-L2)" }));
+        await say(await call("write_page", { base: await base(page), page, title, kind: "guide", summary: title, body: "签收后 7 天内，买家可以自己申请退款。[退款说明](src:README.md#L2-L2)" }));
         return end;
       }
-      await say(await call("write_page", { page, title, kind: "guide", summary: `${title}看这里`, body: `${body}${page.endsWith("third") ? "[例外](src:例外.md#L1-L1)" : `[退款说明](src:README.md#${page.endsWith("first") ? "L1-L1" : "L2-L2"})`}` }));
+      await say(await call("write_page", { base: await base(page), page, title, kind: "guide", summary: `${title}看这里`, body: `${body}${page.endsWith("third") ? "[例外](src:例外.md#L1-L1)" : `[退款说明](src:README.md#${page.endsWith("first") ? "L1-L1" : "L2-L2"})`}` }));
       return end;
     }
   } finally { await client.close(); }

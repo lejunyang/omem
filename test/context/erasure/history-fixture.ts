@@ -11,7 +11,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember } from "../../../src/core/users.ts";
 import { confirm, goOn } from "../../../src/context/erasure/service.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { movePages, readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, movePages, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { cleanupFetched, mergeLibrary, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { testApp } from "../../helpers.ts";
 import { capture, mei, member, message, wang } from "./fixture.ts";
@@ -63,7 +63,7 @@ export async function written(app: App) {
   await addMember(app, "proj", "mei", "editor");
   await capture(app, "mei", "oc_a", [message("oc_a", "a1", `暗号定成${MARK}，先别告诉别人，周五之前名单发给你`, wang), message("oc_a", "a2", "好，值班改成两周一轮", mei)]);
   const chat = await chatText(app), doc = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/duty", title: "值班", text: "值班两周一轮\n周一上午十点交接" })).id;
-  const page = (slug: string, title: string, body: string, message?: string, at = space) => writePage(app, at, slug, { meta: { title }, body }, { actor: "agent", ...(message ? { message } : {}) });
+  const page = (slug: string, title: string, body: string, message?: string, at = space) => writePage(app, at, slug, { meta: { title }, body }, { base: pageBase(app, at, slug), actor: "agent", ...(message ? { message } : {}) });
   for (let i = 0; i < 8; i++) await page(`notes/n${i}`, `笔记 ${i}`, `第 ${i} 条笔记，和别的都没关系`);
   await page(`secret/${MARK}`, MARK, `小王把暗号定成${MARK}，周五之前发名单。[聊天](src:${chat}#L1)`, `agent: create ${space}/secret/${MARK} — 聊天里说到${MARK} (run r1)`);
   await page("old/rota", "值班", `值班两周一轮。[值班](src:${doc}#L1)\n\n交接时对的暗号是${MARK}，先别往外说。[聊天](src:${chat}#L1)`, `agent: create ${space}/old/rota — 按聊天补上${MARK}`);

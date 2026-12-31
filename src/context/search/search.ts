@@ -18,7 +18,7 @@ import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { SOURCE_KINDS } from "../sources/store.ts";
 import { queryText } from "./text-query.ts";
 import { searchRows } from "./read-process.ts";
-import { traceSearch } from "./trace.ts";
+import { recordSelection, searchStage, traceSearch, type TraceOptions } from "./trace.ts";
 import { withoutPrivate } from "../../kernel/identity/visibility/private.ts";
 import { spacesWithCapabilityFor, visibleHitsFor } from "../../kernel/identity/visibility/readers.ts";
 import { refsVisible } from "../sources/findings.ts";
@@ -97,6 +97,10 @@ export type SearchOptions = {
   routes?: { fts?: boolean; text?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean; uses?: boolean; findings?: boolean };
   /** false: do not retain query diagnostics or attach them to a run (browser context). */
   record?: boolean;
+  /** Correlate concurrent branches with the tool call that started them. */
+  observe?: TraceOptions["observe"];
+  /** Evaluation only. Require a known, different conversation of this reader before this timestamp. */
+  experienceBefore?: string;
   /** false: the notes that shaped the result are not counted for the review list (a measurement is not someone looking). */
   countNotes?: boolean;
   /** The conversation this is asked in: what its own turns used is not looked up again (uses/uses.ts). */
@@ -350,7 +354,7 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
 export async function search(app: App, query: string, opts: SearchOptions): Promise<Hit[]> {
   if (opts.record === false) return searchInner(app, query, opts);
   let from: Candidate[] = [];
-  const hits = await traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts, (list) => { from = list; }));
+  const hits = await traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts, (list) => { from = list; }), { observe: opts.observe });
   await recordCandidates(app, "search", hits.length, from);
   return hits;
 }
@@ -497,7 +501,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // like this one came to rest on before (uses/uses.ts), and passages by what was noted when they were read
   // (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
-  if ((route.vector || route.findings || opts.usesFrom) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
+  if ((route.vector || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
     let made: Promise<Float32Array | null> | undefined;
     const vector = () => (made ??= dbTurn(() => embedQuery(app, query, "query", near, opts.sourceSpaces)).catch(() => null));
     const owners = !route.vector ? [] : await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
@@ -511,12 +515,15 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     }));
     if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && await anyUses(app)) {
       const q = await vector();
-      const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom }).catch(() => []) : [];
+      const used = q ? await searchStage("uses.lookup", () => useMatches(app, q, {
+        limit: 24, at: opts.experienceBefore ?? now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
+        ...(opts.experienceBefore ? { reader: opts.userId } : {}),
+      })).catch(() => []) : [];
       if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
     if (route.findings && types.has("chunk") && !opts.shared && await anyFindings(app)) {
       const q = await vector();
-      const read = q ? await findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, kinds: opts.sourceKinds, closed: off.sources }).catch(() => []) : [];
+      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, kinds: opts.sourceKinds, closed: off.sources })).catch(() => []) : [];
       const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
       if (read.length) lists.push((await passages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
         said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
@@ -581,17 +588,21 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     return origins.get(id)!;
   };
   const sameThing = new Map<string, Hit>();
+  let inspected = 0, merged = 0, capped = 0;
   for (const h of readable) {
     if (opts.visible && h.sourceId && !projected?.has(h) && !await opts.visible(h.sourceId)) continue;
+    inspected++;
     const origin = h.type === "chunk" && h.sourceId ? await originOf(projected?.get(h) ?? h.sourceId) : null;
     const shown = origin ? sameThing.get(origin) : undefined;
     if (shown && shown.sourceId !== h.sourceId) {
+      merged++;
       if (!shown.elsewhere?.some((s) => s.sourceId === h.sourceId)) (shown.elsewhere ??= []).push({ sourceId: h.sourceId!, title: h.title, spaceId: h.spaceId });
       continue;
     }
     const twin = h.type === "chunk" && h.hash && h.sourceKind !== "code" ? `${h.hash}#${h.lineStart}` : null;
     const first = twin ? same.get(twin) : undefined;
     if (first && first.sourceId !== h.sourceId) {
+      merged++;
       if (!first.sameAs?.some((s) => s.sourceId === h.sourceId)) (first.sameAs ??= []).push({ sourceId: h.sourceId!, uri: h.uri!, title: h.title, spaceId: h.spaceId });
       continue;
     }
@@ -600,6 +611,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         (o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && o.lineStart! <= h.lineEnd! && h.lineStart! <= o.lineEnd!,
       );
       if (dup) {
+        merged++;
         dup.score += h.score / 2;
         for (const v of h.via) if (!dup.via.includes(v)) dup.via.push(v);
         dup.places = { ...h.places, ...dup.places };
@@ -607,7 +619,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         continue;
       }
       const n = perSource.get(h.sourceId!) ?? 0;
-      if (cap && n >= cap) continue;
+      if (cap && n >= cap) { capped++; continue; }
       perSource.set(h.sourceId!, n + 1);
     }
     out.push(h);
@@ -617,6 +629,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   }
   if (reranking) await rerankHits(app, query, out, opts, unopened);
   chosenFrom?.(out.map((h) => ({ ref: searchResultRef(h), line: h.lineStart, score: h.score, rerank: h.rerank, lanes: h.places ?? {} })));
+  recordSelection({ inspected, merged, capped, beforeLimit: out.length, returned: Math.min(limit, out.length), windowFull: out.length >= want });
   out.splice(limit);
   // Which notes shaped what was returned (the review list is ordered by this).
   if (opts.countNotes !== false) await countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));

@@ -22,12 +22,12 @@ import { isWikiKnowledgePage, requestedPage } from "./pages/kind.ts";
 import { refsIn } from "./questions.ts";
 import { heldPage } from "./outline/gate.ts";
 import { plannerAI } from "./outline/planning.ts";
-import { PAGE_WAITS, pagesWait } from "./outline/state.ts";
+import { pagesWait } from "./outline/state.ts";
 import { noAITook } from "../../kernel/agent/prompt/ai-policy.ts";
-import { DEMAND_DAYS, matchedQueryWords, questionsAsked, type Question } from "./distill/demand.ts";
-import { heldNominations } from "./distill/held.ts";
-import { namedPage, putOff, readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
-import { slowNominations } from "./distill/page-sources.ts";
+import { DEMAND_DAYS, matchedQueryWords, type Question } from "./distill/demand.ts";
+import { due, eligibleGroups, isPages, observeReady, waitingGroups, writingQueue } from "./distill/queue.ts";
+import { namedPage, putOff, readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
+export { WAIT_MS } from "./distill/queue.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, pageSpaces, dataTask, briefFor } from "./distill/tasks.ts";
 
 export { NOMINATION_KINDS, type NominationKind, KIND_LABELS, type NominationStatus, STATUS_LABELS, type NominationRow, existingWrites, nominatorOf, type NominateInput, nominate, reviewCorrected, type Settlement, settleNominations, afterSweep } from "./distill/nominations.ts";
@@ -40,9 +40,6 @@ const DAY = 86400_000;
 /** One batch: so many nominations of one space and one sort (pages and experiences), or data lookups. */
 export const BATCH = 10;
 export const DATA_BATCH = 25;
-/** A sort of a space is written once it has this many waiting, or its oldest has waited this long. */
-const READY = 3;
-export const WAIT_MS = 2 * DAY;
 /** Writing runs a day on one account's quota (each batch is one; a page batch also queues its checked page writes). */
 export const RUNS_PER_DAY = 8;
 /** So many batches at once, each of another account. */
@@ -52,8 +49,6 @@ const limits = (app: App) => app.config.wiki.distill;
 const scoutLimit = (app: App, s: Scout) => ({ batch: s.batch, perDay: s.perDay, parallel: s.parallel, ...(limits(app).scouts as Record<string, Partial<Pick<Scout, "batch" | "perDay" | "parallel">> | undefined>)[s.kind] });
 /** A nomination left without a word, or whose page did not get written, goes back once; after that it waits for its material to change. */
 const MAX_TRIES = 2;
-
-const groupOf = (kind: NominationKind) => (kind === "case" || kind === "knowledge" ? "page" : kind);
 
 // ---------------------------------------------------------------- what was there before this existed
 
@@ -297,7 +292,7 @@ export async function scout(ctx: RunContext) {
         || await sourceVisible(app, userId, source) !== true)) throw new HttpError(403, "核查材料已移走或不可见");
   }
   const alsoRead = readScope ?? (await all<{ id: string }>(app.db, "select id from spaces")).map(s => s.id);
-  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: await scoutTask(app, space, leads, ctx.run.kind), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
+  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: await scoutTask(app, space, leads, ctx.run.kind, userId), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
   const after = await all<{ outcome: string | null }>(app.db, "select outcome from distill_leads where id in (select value from json_each(?))", JSON.stringify(ids));
   const count = (o: string) => after.filter((l) => l.outcome === o).length;
   return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), notKnowledge: count("not_knowledge"), nothing: count("nothing"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
@@ -335,60 +330,25 @@ async function pageDemand(app: App, rows: NominationRow[], questions: Question[]
   }
 }
 
-/** Nominations waiting for a batch, by space and group, oldest first, without those a setting holds back (distill/held.ts); and what was asked lately. */
-async function waitingGroups(app: App, at: number) {
-  const rows = await all<NominationRow>(app.db, "select * from distill_nominations indexed by distill_nominations_status where status = 'pending' and batch_run is null order by created_at");
-  const pages = rows.filter(r => groupOf(r.kind) === "page"), questions = pages.length ? await questionsAsked(app, at) : [];
-  const held = await heldNominations(app, pages, at, questions);
-  const groups = new Map<string, NominationRow[]>();
-  for (const r of rows) {
-    if (held.has(r.id)) continue;
-    const key = `${r.space_id}\u0000${groupOf(r.kind)}`;
-    groups.set(key, [...(groups.get(key) ?? []), r]);
-  }
-  return { groups, questions };
-}
-const isPages = (rs: NominationRow[]) => groupOf(rs[0].kind) === "page";
-const due = (rs: NominationRow[], at: number) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
-
-/** 待写的页面提名在等提纲、样张，或者被设置留着的，写明在等什么（数据页）。 */
-async function waitReasons(app: App, rows: NominationRow[]) {
-  const pages = rows.filter((n) => n.status === "pending" && !n.batch_run && groupOf(n.kind) === "page");
-  const waits = new Map(await seqMap([...new Set(pages.map((n) => n.space_id))], async (id) => [id, await pagesWait(app, id)]));
-  const held = await heldNominations(app, pages, Date.now());
-  return new Map(pages.flatMap((n) => { const wait = waits.get(n.space_id), why = held.get(n.id) ?? (wait && PAGE_WAITS[wait]); return why ? [[n.id, why] as const] : []; }));
-}
-
 type Batch = { space: string; group: string; userId: string; ids: string[] };
-type Line = { turns: { key: string; rs: NominationRow[]; userId: string; last: string }[]; demand: Map<string, number>; slow: Awaited<ReturnType<typeof slowNominations>> };
+type Line = { turns: { key: string; rs: NominationRow[]; userId: string; last: string }[]; demand: Map<string, number>; slow: Awaited<ReturnType<typeof eligibleGroups>>["slow"] };
 
 export const nextBatch = async (app: App, at = Date.now()): Promise<Batch | null> => pickBatch(app, await waitingLine(app, at));
 
 /** The groups that are due, the first in line first, each with the account that writes it. */
-async function waitingLine(app: App, at: number, waiting?: Awaited<ReturnType<typeof waitingGroups>>): Promise<Line> {
-  const { groups, questions } = waiting ?? await waitingGroups(app, at);
+async function waitingLine(app: App, at: number, waiting?: Awaited<ReturnType<typeof waitingGroups>>, observe = false): Promise<Line> {
+  const queue = waiting ?? await waitingGroups(app, at);
+  const { ready, slow, states } = await eligibleGroups(app, at, queue);
+  if (observe) await observeReady(app, at, states);
   // Take turns: the group written longest ago goes first, then the larger. By size alone the data
   // definitions, which come by the hundred, took every batch of the day and cases, experience and methods waited.
   // 只看近 30 天的批次：更早写的和没写过一样，都在最前。
   const batches = await all<{ space_id: string; user_id: string; grp: string; at: string }>(app.db,
     "select space_id, user_id, json_extract(input, '$.group') grp, created_at at from runs where kind = 'distill' and created_at >= ? order by created_at desc", new Date(at - DEMAND_DAYS * DAY).toISOString());
   const demand = new Map<string, number>();
-  // 名额收紧了的来源（distill/page-sources.ts）：提名排在后面，当天占满一半批数的先等着。
-  const slow = await slowNominations(app, [...groups.values()].filter(isPages).flat(), at);
-  for (const [key, rs] of groups) {
-    if (!isPages(rs) || !due(rs, at)) continue;
-    // 提纲或样张还没定的空间，页面提名先等着（outline/state.ts）。
-    const wait = !!await pagesWait(app, rs[0].space_id);
-    if (!wait) await pageDemand(app, rs, questions, at, demand);
-    groups.set(key, wait ? [] : rs.filter(n => !slow.wait.has(n.id)));
-  }
-  const ready = [...groups].filter(([, rs]) => due(rs, at)).map(([key, rs]) => ({ key, rs, last: batches.find(b => `${b.space_id}\u0000${b.grp}` === key)?.at ?? "" }))
+  const turns = ready.map(({ key, rs, userId }) => ({ key, rs, userId, last: batches.find(b => `${b.space_id}\u0000${b.grp}` === key)?.at ?? "" }))
     .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at));
-  const turns: Line["turns"] = [];
-  for (const { key, rs, last } of ready) {
-    const space = rs[0].space_id, userId = await spaceJobUser(app, space);
-    if (userId && await can(app, userId, isPages(rs) ? "wiki.write" : "space.read", space)) turns.push({ key, rs, userId, last });
-  }
+  for (const { rs } of turns) if (isPages(rs)) await pageDemand(app, rs, queue.questions, at, demand);
   // 轮到页面时写的是这个账号最常被问的空间（pickBatch），不一定是排在最前的那个。所以它的 n 个空间按最近 n 批页面排：
   // 每写一批，最前的那次就用掉了；各按各的上一批排，没被选中的会一直占着最前，别的类别轮不到。
   for (const userId of new Set(turns.map(t => t.userId))) {
@@ -448,16 +408,22 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   await settleWrites(app);
   await queueLeads(app);
   const started = await scheduleScout(app, at);
-  if (!wikiWritesItself(app)) return started;
+  const { runsPerDay, parallel } = limits(app).writing;
+  if (!wikiWritesItself(app) || !runsPerDay) {
+    if (await one(app.db, "select 1 from distill_nominations where status = 'pending' and ready_since is not null limit 1"))
+      await run(app.db, "update distill_nominations set ready_since = null where status = 'pending' and ready_since is not null");
+    if (!wikiWritesItself(app)) return started;
+  }
   const waiting = await waitingGroups(app, at);
   started.push(...await startOutlines(app, at, waiting.groups));
-  const { runsPerDay, parallel } = limits(app).writing;
+  if (!runsPerDay) return started;
   const writing = await all<{ batch: string | null; space_id: string; payer: string; plans: string | null }>(app.db, `select case when r.kind = 'distill' then r.id when b.kind = 'distill' then b.id end batch,
     r.space_id, coalesce(r.payer_id, b.payer_id, r.user_id) payer, case when r.kind = 'distill' then r.input end plans
     from runs r left join runs b on b.id = r.parent_id where r.status in ('queued','running') and r.kind in ('distill','wiki-write','wiki-resolve')`);
   const batches = writing.filter(r => r.batch);
   let room = parallel - new Set(batches.map(r => r.batch)).size;
-  if (!runsPerDay || room <= 0) return started;
+  const line = await waitingLine(app, at, waiting, true);
+  if (room <= 0) return started;
   // 每个账号还要写几页：排队和在写的，加上还在规划的（一条提名最多一页；别的类别一批只占一个位子）。
   const ahead = new Map<string, number>(), add = (payer: string, n: number) => ahead.set(payer, (ahead.get(payer) ?? 0) + n);
   const toCome = (b: { group?: string; ids?: string[] }) => b.group === "page" ? b.ids?.length ?? 1 : 1;
@@ -465,7 +431,6 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   const today = new Map((await all<{ payer: string; n: number }>(app.db, "select coalesce(payer_id, user_id) payer, count(*) n from runs where kind = 'distill' and created_at >= ? group by 1",
     new Date(at - DAY).toISOString())).map(r => [r.payer, r.n]));
   const skip = { spaces: new Set(batches.map(r => r.space_id)), users: new Set<string>() };
-  const line = await waitingLine(app, at, waiting);
   for (let next = pickBatch(app, line, skip); next && room > 0; next = pickBatch(app, line, skip)) {
     const { space, userId } = next;
     skip.spaces.add(space);
@@ -483,7 +448,7 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
 export async function startBatch(app: App, next: { space: string; group: string; ids: string[] }, userId: string) {
   const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : next.group === "file" ? "工作文件" : "数据口径";
   const r = await createRun(app, { kind: "distill", spaceId: next.space, userId, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
-  await run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
+  await run(app.db, "update distill_nominations set batch_run = ?, ready_since = null, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
   return r;
 }
 
@@ -572,7 +537,7 @@ export async function runDistill(ctx: RunContext) {
   } else if (list.length) {
     const method = group === "method";
     const files = group === "data" || group === "file";
-    const task = method ? await methodTask(app, space, list) : group === "data" ? await dataTask(app, space, list) : group === "file" ? await fileTask(app, space, list) : await experienceTask(app, space, list);
+    const task = method ? await methodTask(app, space, list) : group === "data" ? await dataTask(app, space, list, userId) : group === "file" ? await fileTask(app, space, list) : await experienceTask(app, space, list);
     const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : files ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
     const scope = method ? { investigationTools: [...tools, "search", "read_source"] } : { denyTools: NO_METHOD_TOOLS };
     const r = await runRole(app, { role: "wiki-writer", stageKey: "distill/write", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
@@ -663,8 +628,11 @@ export async function settleWrites(app: App) {
  * writes sent back after a correction, and how often what was written got used afterwards — pages read,
  * memories recalled and used, entries cited — plus the backfill's progress.
  */
-export async function distillStats(app: App, o: { from: string; to: string; spaces: string[] | null }) {
-  const rows = (await all<NominationRow>(app.db, "select * from distill_nominations where created_at >= ? and created_at < ?", o.from, o.to)).filter((n) => !o.spaces || o.spaces.includes(n.space_id));
+export async function distillStats(app: App, o: { from: string; to: string; spaces: string[] | null; readable?: string[] | null; current?: boolean }) {
+  const visible = (n: NominationRow) => (!o.spaces || o.spaces.includes(n.space_id)) &&
+    (!o.readable || !n.origin_space || o.readable.includes(n.origin_space));
+  const rows = (await all<NominationRow>(app.db, "select * from distill_nominations where created_at >= ? and created_at < ?", o.from, o.to)).filter(visible);
+  const completed = (await all<NominationRow>(app.db, "select * from distill_nominations where written_at >= ? and written_at < ? and status in ('written','merged')", o.from, o.to)).filter(visible);
   const done = rows.filter((n) => n.status === "written" || n.status === "merged");
   const results = done.flatMap((n) => json<string[]>(n.result, []).map((r) => ({ n, r })));
   // We do not track the use of a specific skill edit.
@@ -686,7 +654,9 @@ export async function distillStats(app: App, o: { from: string; to: string; spac
       const pending = x.target.startsWith("mem:") ? !!await one(app.db, "select 1 from memories where id = ? and reviewed_at is null", x.target.slice(4)) : !!x.run_id && !!await one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", x.run_id);
       return { ...x, changed, pending };
     });
-  return { rows, done, used, rechecks, waits: await waitReasons(app, rows), backfill: await backfillProgress(app) };
+  const queue = o.current === false ? [] : await writingQueue(app, o);
+  const waits = new Map(queue.filter(r => r.state === "outline" || r.state === "held").map(r => [r.n.id, r.why]));
+  return { rows, done, used, rechecks, completed, queue, waits, backfill: await backfillProgress(app) };
 }
 
 // ---------------------------------------------------------------- tasks swept before nominating existed

@@ -9,11 +9,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { capAnywhere, capIn, featureOn } from "../../../lib/caps";
 import { get } from "../../../api";
+import { state } from "../../../store";
 import { fmt } from "../../../lib/time";
-import type { DataFile } from "../lib/metrics";
+import UiSelect from "../../../ui/UiSelect.vue";
+import type { DataFile, DefinitionGap } from "../lib/metrics";
 import Icon from "../../../ui/Icon.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
+import VirtualList from "../../../ui/VirtualList.vue";
 
 const props = defineProps<{ item?: string }>();
 const emit = defineEmits<{ count: [n: number] }>();
@@ -37,11 +40,48 @@ const catalog = computed(() => (props.item ? null : files.value.find((f) => f.ki
 const of = (k: Kind) => files.value.filter((f) => f.kind === k);
 const KIND: Record<Kind, string> = { definition: "口径条目", plan: "观测计划", note: "采集记录", report: "报表" };
 const links = computed(() => (["definition", "plan", "note", "report"] as Kind[]).filter((k) => of(k).length).map((k) => ({ kind: k, label: KIND[k], n: of(k).length })));
-/** Data definitions by system, systems by name, entries by name. */
-const bySystem = computed(() => {
+const query = ref(""), pendingOnly = ref(false);
+const gap = ref<DefinitionGap | "">("");
+const gaps: Record<DefinitionGap, string> = {
+  usage: "缺用途", question: "缺问法", anchor: "缺原文行号", meaning: "字段缺含义", row: "场景行缺项", conflict: "字段含义冲突",
+};
+const gapOptions = computed(() => {
+  const records = of("definition");
+  const options = (Object.keys(gaps) as DefinitionGap[]).map(value => ({
+    value, label: gaps[value] + " " + records.filter(f => f.layout?.gaps.includes(value)).length,
+  }));
+  return [{ value: "" as const, label: "全部写法 " + records.length }, ...options];
+});
+const textGap = (file: DataFile) => file.layout?.gaps.map(k => gaps[k]).join(" · ");
+const counts = (file: DataFile) => {
+  const l = file.layout;
+  if (!l) return "";
+  return [l.fields && l.fields + " 个字段", l.uses && l.uses + " 种用途", l.questions && l.questions + " 条问法",
+    l.rows && l.mapped + "/" + l.rows + " 行含用途、问法和依据"].filter(Boolean).join(" · ");
+};
+const issues = { short: "缺少完整表名", multiple: "可能写了多张表", duplicate: "完整表名重复", shared: "短名或别名重合" };
+const pending = (f: DataFile) => f.nameIssues?.some(issue => issue !== "shared");
+const spaceName = (id: string) => state.spaces.find(s => s.id === id)?.name ?? id;
+const multipleSpaces = computed(() => new Set(of("definition").map(f => f.spaceId)).size > 1);
+const pendingCount = computed(() => of("definition").filter(pending).length);
+const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》\s]/g, "");
+const definitions = computed(() => {
+  const term = normalize(query.value);
+  const list = of("definition").filter(f => (!pendingOnly.value || pending(f)) &&
+    (!gap.value || f.layout?.gaps.includes(gap.value)) && (!term || [
+      f.title, f.path, f.tableName, f.system, spaceName(f.spaceId), ...(f.aliases ?? []), ...(f.layout?.examples ?? []),
+    ].some(n => n && normalize(n).includes(term))));
+  const exact = term.includes(".") ? list.filter(f => f.tableName === term) : [];
   const groups = new Map<string, DataFile[]>();
-  for (const f of of("definition")) groups.set(f.system || "其他", [...(groups.get(f.system || "其他") ?? []), f]);
-  return [...groups].sort((a, b) => a[0].localeCompare(b[0], "zh")).map(([system, list]) => ({ system, list: list.sort((a, b) => a.title.localeCompare(b.title, "zh")) }));
+  for (const f of exact.length ? exact : list) {
+    const key = f.system || "其他";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(f);
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b, "zh")).flatMap(([system, files]) =>
+    files.sort((a, b) => (a.tableName || a.title).localeCompare(b.tableName || b.title, "zh"))
+      .map((file, i) => ({ file, system: i === 0 ? system : "", count: files.length,
+        example: file.layout?.examples.find(s => term && normalize(s).includes(term)) ?? file.layout?.examples[0] })));
 });
 const day = (iso: string) => fmt(iso, { month: "numeric", day: "numeric" });
 
@@ -50,6 +90,9 @@ const panel = ref<HTMLElement>();
 let opener: HTMLElement | null = null;
 function show(k: Kind) {
   opener = document.activeElement as HTMLElement | null;
+  query.value = "";
+  pendingOnly.value = false;
+  gap.value = "";
   open.value = k;
   report.value = null;
   if (k === "report" && of("report").length === 1) void openReport(of("report")[0]);
@@ -102,6 +145,15 @@ onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown"
           <a v-if="report" class="btn ghost sm" :href="`#/sources/${report.id}`" @click="close">打开材料</a>
           <button type="button" class="btn ghost sm icon" aria-label="关闭" @click="close"><Icon name="x" :size="16" /></button>
         </header>
+        <div v-if="open === 'definition'" class="filters">
+          <input v-model="query" type="search" class="input" aria-label="筛选口径条目" placeholder="搜表名、别名、路径或示例问法" />
+          <div class="review">
+            <UiSelect v-model="gap" :options="gapOptions" aria-label="按写法筛选" width="150px" size="sm" />
+            <button type="button" class="btn sm" :aria-pressed="pendingOnly" @click="pendingOnly = !pendingOnly">表名待核实 {{ pendingCount }}</button>
+            <span class="muted small" role="status">显示 {{ definitions.length }} 份</span>
+          </div>
+          <p class="muted small">按原文检查写法。打开条目，核对业务含义和适用范围。</p>
+        </div>
         <div class="body">
           <template v-if="report">
             <p class="muted small mono" :title="report.path">{{ report.path }} · {{ day(report.updatedAt) }}</p>
@@ -109,16 +161,22 @@ onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown"
             <Markdown v-else class="prose" :source="reportText" :space="report.spaceId" />
           </template>
           <template v-else-if="open === 'definition'">
-            <section v-for="g in bySystem" :key="g.system" class="group">
-              <h3>{{ g.system }} <span class="n">{{ g.list.length }}</span></h3>
-              <ul class="list">
-                <li v-for="f in g.list" :key="f.id">
-                  <a class="name" :href="`#/sources/${f.id}`" @click="close">{{ f.title }}</a>
-                  <span class="muted small path" :title="f.path">{{ f.path }}</span>
-                  <span class="muted small meta">{{ f.lastConfirmed ? `${day(f.lastConfirmed)} 确认` : "没写确认日期" }}<template v-if="f.unsettled"> · {{ f.unsettled }} 处待确认</template><template v-if="f.uses"> · 引用 {{ f.uses }} 次</template></span>
-                </li>
-              </ul>
-            </section>
+            <p v-if="!definitions.length" class="muted small">{{ pendingOnly && !query && !gap ? "没有待核实的表名" : "没有符合条件的口径条目" }}</p>
+            <VirtualList v-else :key="JSON.stringify([query, pendingOnly, gap])" :items="definitions" :item-key="d => d.file.id" :estimate="128" class="group">
+              <template #default="{ item: { file: f, system, count, example } }">
+                <h3 v-if="system">{{ system }} <span class="n">{{ count }}</span></h3>
+                <a class="entry" :href="`#/sources/${f.id}`" @click="close">
+                  <strong>{{ f.title }}<template v-if="f.tableName && normalize(f.title) !== f.tableName"> · {{ f.tableName }}</template></strong>
+                  <span v-if="example" class="example">{{ example }}</span>
+                  <span v-if="counts(f)" class="small muted">{{ counts(f) }}</span>
+                  <span v-else-if="f.layout === null" class="small muted">有需核对的标注，暂不展示问法</span>
+                  <span class="muted small mono" :title="f.path"><template v-if="multipleSpaces">{{ spaceName(f.spaceId) }} · </template>{{ f.path }}</span>
+                  <span class="muted small">{{ f.lastConfirmed ? `${day(f.lastConfirmed)} 确认` : "没写确认日期" }}<template v-if="f.unsettled"> · {{ f.unsettled }} 处待确认</template><template v-if="f.uses"> · 引用 {{ f.uses }} 次</template><template v-if="f.aliases?.length"> · 别名 {{ f.aliases.join("、") }}</template></span>
+                  <span v-if="textGap(f)" class="small gaps">{{ textGap(f) }}</span>
+                  <span v-if="f.nameIssues?.length" class="small" :class="pending(f) ? 'pending' : 'muted'">{{ f.nameIssues.map(i => issues[i]).join(" · ") }}</span>
+                </a>
+              </template>
+            </VirtualList>
           </template>
           <ul v-else class="list">
             <li v-for="f in of(open)" :key="f.id">
@@ -159,6 +217,18 @@ header .btn { gap: 4px; }
 .list .name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .list .path { grid-column: 1; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list time, .list .meta { grid-column: 2; grid-row: 1; white-space: nowrap; }
-.group { display: grid; gap: 4px; min-width: 0; }
-.group h3 { margin: 0; font-size: 13px; font-weight: 650; color: var(--ink-2); }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.filters input { min-width: 0; }
+.filters p { margin: 0; }
+.review { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.review > span { margin-left: auto; }
+.example { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+.gaps { color: var(--ink-2); }
+.filters button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.entry { display: grid; gap: 3px; text-decoration: none; color: var(--ink); font-size: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; grid-template-columns: minmax(0,1fr); }
+.entry strong { font-weight: 550; }
+.entry:hover strong { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.pending { color: var(--warn); }
+.group { min-width: 0; }
+.group h3 { padding: 8px 0 2px; margin: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 650; color: var(--ink-2); }
 </style>

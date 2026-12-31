@@ -45,6 +45,12 @@ export const askLapses = new Map<string, AskLapse>();
 export function registerAskLapse(name: string, lapse: AskLapse) {
   askLapses.set(name, lapse);
 }
+/** A domain can let the original requester withdraw a question sent to a different decision maker. */
+type Withdrawal = (app: App, ask: Ask, by: string, conversationId: string, reason?: string) => Promise<string>;
+const withdrawals = new Map<string, Withdrawal>();
+export const registerAskWithdrawal = (name: string, handle: Withdrawal) => { withdrawals.set(name, handle); };
+export const withdrawalFor = (handler: string | null) => handler && !disabledAskModule(handler) ? withdrawals.get(handler) : undefined;
+
 export const isImmediateAsk = (ask: Ask) => !!ask.handler && askActions.has(ask.handler);
 export function registerAskHandler(name: string, handle: AskHandler, guard?: AskGuard, scope?: AnswerScope, commit?: AnswerCommit, prepare?: AnswerPrepare) {
   askHandlers.set(name, { handle, guard, scope, commit, prepare });

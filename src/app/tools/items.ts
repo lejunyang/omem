@@ -1,3 +1,6 @@
+import { privateItemTurn } from "../../context/items/commitments/access.ts";
+import { itemFields, itemSelection } from "./object.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { seqEvery, seqFind, seqMap, seqReplace } from "../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
@@ -291,6 +294,7 @@ export function registerReadItemTool() {
     write: false,
     description: "读取一件事项的全貌：完整字段、当前来源、时间线（最近 40 条，更早的用 events_before 往前翻）、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
     schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id"),
+      pick: itemSelection.optional().describe("只读指定字段和依据。kind=items 查事项，flows 查本轮阶段和指派，key 填阶段编号"),
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),
     handler: async (ctx, a) => {
       const readers = readersFor(ctx), member = readers[1];
@@ -300,6 +304,10 @@ export function registerReadItemTool() {
       const discovery = await itemToolScope(ctx, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces);
       const readable = discovery.spaceIds ?? null;
       if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能读取该事项");
+      if (a.pick) {
+        if (a.events_before) throw new HttpError(400, "按字段查证和翻时间线请分开调用");
+        return itemFields(ctx, item.id, readable, a.pick);
+      }
       const also = member ? { member, spaces: readable, ownerId: item.userId } : undefined;
       const { listWorkFiles } = await import("../../context/sources/work.ts");
       const files = (await listWorkFiles(ctx.app, { item: item.id, spaces: readable, userId: readers })).map((f) => ({ id: `src:${f.id}`, path: f.uri, title: f.title, updatedAt: f.updatedAt, expiresAt: f.expiresAt, lines: f.lines }));
@@ -319,10 +327,12 @@ export function registerReadItemTool() {
       const tier = await itemTier(ctx.app, item);
       // Said here so nobody has to look for proposals that are mostly not there (list_item_proposals).
       const waiting = also ? 0 : (await one<{ n: number }>(ctx.app.db, "select count(*) n from item_update_proposals where user_id = ? and status = 'pending' and item_id = ?", ctx.userId, item.id))!.n;
-      const flow = await seqEvery(readers, user => can(ctx.app, user, "flows.view", item.spaceId))
+      const flow = contextActive("flows") && await seqEvery(readers, user => can(ctx.app, user, "flows.view", item.spaceId))
         ? flowForAgent(await (await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null;
+      const commitments = item.userId !== ctx.userId || also || !await privateItemTurn(ctx) ? undefined :
+        await (await import("../../context/items/commitments/store.ts")).commitmentView(ctx.app, item, ctx.userId);
       const summary = {
-        item: also ? { ...item, parentId: parent?.id ?? null } : item,
+        ...(commitments && { commitments }), item: also ? { ...item, parentId: parent?.id ?? null } : item,
         ...(waiting ? { toCheck: `有 ${waiting} 条别处来的进展等你核对，用 list_item_proposals 看` } : {}),
         ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}),
         ...(parent ? { parent } : {}), ...(children.length ? { children } : {}),

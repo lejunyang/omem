@@ -762,7 +762,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | `describe(call, ctx)` | 3 秒 | 说明这条命令是什么操作：`{ op, effect, dynamic?, resource?, requires?, group?, lendable?, label?, why? }`，`effect` 是 `read`、`write` 或 `unknown` |
 | `strictDescribe` | — | `describe` 出错时拦下，而不是当普通命令 |
 | `judge(call, ctx)` | 3 秒 | 决定 `allow`、`approve`、`deny` 或 `log`，可带标题、理由和由谁审批 |
-| `inputs(argv)` | — | 命令行里点名的输入文件，最多 4 个、合计 1 MiB。omem 读出内容放进 `call.inputs`，审批和内容绑定 |
+| `inputs(argv)` | — | 命令行里点名的输入文件，最多 4 个、合计 4 MiB。omem 读出内容放进 `call.inputs`，审批和内容绑定 |
 | `resource` | — | 从参数取出资源名，例如 `{ match: { subcommand: ["show"] }, key: "project:{option.project}" }` |
 | `outcome(call, ctx)` | 3 秒 | 命令结束后说明结果：`ok`、`unauthenticated`、`expired`、`denied`、`failed`。`ok` 也可以表示非零退出但查询成功，终端仍收到真实退出码。`denied` 可带 `applyUrl` 和 `resource` |
 | `outcomes` | — | 只看几个 JSON 字段时的简写，`outcome` 没意见时才用 |
@@ -805,7 +805,12 @@ return {
 ### 其他供给
 
 - **`provides.backends`**：这份登录同时供给哪些 AI 后端，写全名。
-- **`provides.commandTool`**。先检查 `api.supportsCommandTool`。给辅助程序单独登记一份凭据，声明 `{ name, version, install }`。安装回调和项目工具相同，版本由插件固定。查询命令的 `requiresTool(argv)` 返回 `{ id: "helper" }` 指向这份凭据，其他调用和帮助返回 `null`。问答第一次用到该版本时由主人批准安装。
+- **`provides.commandTool`**。先检查 `api.supportsCommandTool`。给辅助程序单独登记一份凭据，声明 `{ name, version, install }`。安装回调和项目工具相同，版本由插件固定。查询命令的 `requiresTool(argv)` 返回 `{ id: "helper" }` 指向这份凭据，其他调用和帮助返回 `null`。问答和账号页共用一份安装。首次使用由主人批准，安装完成后自动继续当前查询或登录。
+- **`provides.commandRuntimes`**。先检查 `api.supportsCommandRuntimes`。命令会调用其他程序时，在所属凭据里登记 `{ name, version, pathEnv, uses, install }` 列表。只读调用的 `requiresTool` 按需返回 `{ runtime: "sample" }`。如果显示帮助也需要子程序，把这类调用一起登记。顶层帮助等无需加载子程序的调用仍返回 `null`。
+- **指定可执行文件**。安装器把入口放在 `bin/<name>`，配套文件放在同一安装目录，不能含登录文件或链接。宿主只读挂载整个版本目录。变量名用大写字母开头，以 `_CLI_PATH`、`_TOOL_PATH`、`_PACK_PATH` 或对应的 `_BINARY` 结尾，例如 `SAMPLE_CLI_PATH`。变量值只能是宿主给出的程序路径。需要按人授权时，在 `commandTool` 上声明 `pathEnv`，登录文件仍由宿主单独挂载。
+- **`provides.commandModules`**。先检查 `api.supportsCommandModules`。在命令所属的凭据中登记模块列表，每项写 `{ name, version, uses, install }`。`uses` 可省略，列出的命令路径与本次操作一致时，安装申请会显示该路径。只读查询需要模块时，`requiresTool(argv)` 返回 `{ nodeModule: "sample-render" }`，其他模式和帮助返回 `null`。
+- **安装模块**。回调 `install({ directory, version, signal })` 将包和依赖装入 `directory/node_modules`。固定依赖版本并核对来源，禁用安装脚本和链接。宿主检查 `node_modules/<name>/package.json` 的名称和版本，拒绝链接和特殊文件。批准后，只有选中该模块的隔离进程会通过 `NODE_PATH` 只读加载这批依赖。
+- **说明个人授权的用途**。名称写授权工具，描述写它用于哪些操作。宿主支持 `api.supportsCommandToolUses` 时，用 `provides.commandTool.uses` 列出命令路径，例如 `["sample report get"]`。账号页在“供给”里展示这份清单。它不注册命令，也不授予调用权限。
 - **辅助程序的个人授权**。返回值带 `loginFile: "sample-login"` 时，宿主先让发起人完成这份凭据的授权。插件从 `ctx.commandTool.executable` 启动程序，在 `ctx.commandTool.directory` 下写入名为 `session` 的个人登录文件，退出时清除。执行器单独挂载程序和只读的 `/tmp/sample-login`。不要把账号数据写进安装目录。
 - **`provides.codingTools`**。宿主支持 `api.supportsCodingTools` 时，可为项目专用工具登记安装器。每项写 `name` 和 `install({ directory, version, signal })`。仅在主人允许后调用，输出目录中的 `bin` 只放所声明的可执行文件。工具要支持 `--version`。不写登录信息，不用链接，收到取消信号就退出。插件停用后不可再加载此工具。
 - **`provides.downloads`**：私有依赖源。写 `origin`、`env`（`{url}` 换成本机地址）、`accepts(path)` 和 `authorization(ctx)`，成员在沙箱里用包管理器时由 omem 代为鉴权，令牌不进沙箱。索引里有绝对链接时加 `index`。

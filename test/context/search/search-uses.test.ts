@@ -7,6 +7,7 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { beginSearchLog, finishSearchLog, recordSearch, recordSearchCites, recordSearchOpen } from "../../../src/context/search/search-log.ts";
+import { askAs } from "../../../src/loops/improve/worlds/retrieval/run.ts";
 import { searchRun } from "../../../src/context/search/trace.ts";
 import { pruneCandidates, unpackCandidates } from "../../../src/context/search/candidates.ts";
 import { pruneUses } from "../../../src/context/search/uses/uses.ts";
@@ -82,6 +83,29 @@ describe("materials past questions came to rest on", () => {
     await turn(app, "lin", "连不上别的", {});
     await turn(app, "lin", "连不上又一个", { cites: [cited], kind: "guest" });
     expect((await one<{ n: number }>(app.db, "select count(*) n from search_uses"))!.n).toBe(1);
+    app.db.close();
+  });
+
+  it("独立评测不用历史，经验评测只看提问前该读者其他会话的记录", async () => {
+    const { app, cited, opened, secret } = await setup();
+    await turn(app, "lin", "连不上怎么办", { cites: [cited], conversationId: "original" });
+    await turn(app, "mei", "连不上怎么办", { cites: [cited], conversationId: "other" });
+    await turn(app, "lin", "连不上怎么办", { cites: [cited] });
+    await turn(app, "lin", "连不上怎么办", { cites: [opened, secret], conversationId: "previous" });
+    const later = await turn(app, "lin", "连不上怎么办", { cites: [cited], conversationId: "later" });
+    await run(app.db, "update search_uses set at = ?", "2026-01-01T00:00:00.000Z");
+    await run(app.db, "update search_uses set at = ? where run_id = ?", "2026-01-02T00:00:00.000Z", later);
+    await ready(app);
+    const read = async (experienceBefore?: string) => {
+      const r = await askAs(app, "lin", "页面打不开", ["team"], {
+        experienceBefore, conversationId: "original", types: ["chunk"], routes: { vector: false, fts: false, uses: true },
+      });
+      expect(r.late).toEqual([]);
+      return r.hits.map(h => h.sourceId);
+    };
+    expect(await read()).toEqual([]);
+    expect(await read("2026-01-01T00:00:00.000Z")).toEqual([]);
+    expect(await read("2026-01-02T00:00:00.000Z")).toEqual([opened]);
     app.db.close();
   });
 

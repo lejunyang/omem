@@ -11,10 +11,11 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { commitLibrary } from "../../../core/git.ts";
 import { spaceDir } from "../../../core/spaces.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, sha256 } from "../../../core/util.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { checkSlug, pageExists } from "../pages/storage.ts";
+import { fieldKinds } from "./field-list.ts";
 import { MAX_SECTIONS, sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
 
 const sectionsDir = (app: App, spaceId: string) => join(spaceDir(app, spaceId), "sections");
@@ -60,6 +61,8 @@ export const listSections = (app: App, spaceId: string) => readOutline(app, spac
 /** 字段之外的规则：页面类型在这个空间登记过，目录写得合法。 */
 export function checkedSection(spaceId: string, s: Section): Section {
   if (!knownKind(spaceId, s.kind)) throw new HttpError(400, `栏目「${s.name}」的页面类型没有登记：${s.kind}`);
+  if (s.mappings && !fieldKinds.includes(s.kind))
+    throw new HttpError(400, "小节字段只适用于普通知识页，专用页面按各自的模板和检查写");
   return { ...s, folder: checkSlug(s.folder) };
 }
 
@@ -117,7 +120,9 @@ export async function sectionsToFollow(app: App, spaceId: string, moves: Moves, 
 }
 
 /** 新增或改一个栏目：只改给了的字段。 */
-export async function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string): Promise<Section> {
+export const sectionBase = (s?: Section) => s ? sha256(JSON.stringify([s.id, serializeSection(s)])) : null;
+
+export function planSection(app: App, spaceId: string, id: string, patch: SectionPatch) {
   const all = listSections(app, spaceId), before = all.find(s => s.id === id);
   if (!before && all.length >= MAX_SECTIONS) throw new HttpError(409, `一份提纲最多 ${MAX_SECTIONS} 个栏目，先合并或删掉一个再加`);
   const merged = { order: Math.max(0, ...all.map(s => s.order ?? 0)) + 1, ...before, ...patch };
@@ -125,6 +130,13 @@ export async function saveSection(app: App, spaceId: string, id: string, patch: 
   if (!parsed.success) throw new HttpError(400, `栏目没有保存：${issuesText(parsed.error)}`);
   const next = checkedSection(spaceId, { ...parsed.data, id: sectionId(id) });
   if (next.sample && next.sample !== before?.sample && !pageExists(app, spaceId, next.sample)) throw new HttpError(400, `样张页面不存在：${next.sample}`);
+  return { before, next };
+}
+
+export async function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string, base?: string | null): Promise<Section> {
+  const { before, next } = planSection(app, spaceId, id, patch);
+  if ((base !== undefined || before && patch.mappings !== undefined) && base !== sectionBase(before))
+    throw new HttpError(409, "栏目已经变化或还没有核对修订。先看最新栏目，确认差异后再改。");
   await writeSections(app, spaceId, [next], userId, `${before ? "改" : "加"}栏目 ${id}`);
   return next;
 }

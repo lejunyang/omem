@@ -3,12 +3,22 @@ import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts"
 // required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
 // 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
 export const consumers: readonly ConsumerDeclaration[] = [
+  // 会后整理核对关联事项、来源和已有的截止决定。
+  {
+    id: "improve.meeting-outcomes",
+    roles: [], runs: [],
+    reads: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "sources", required: true },
+      { kind: "chats", required: false }, { kind: "requirements", required: false }],
+    writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "asks", required: false }],
+    files: ["meeting-outcomes.ts"],
+  },
   // coach.md：复盘写记忆、档案/技能提议、流程、回复结果和仓库经验。
   {
     id: "improve.coach",
     roles: ["coach"],
     runs: ["agent"],
     reads: [
+      { kind: "asks", required: false },
       { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
@@ -47,6 +57,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [],
+  },
+  {
+    id: "eval-author", roles: ["eval-author"], runs: ["eval-author"],
+    reads: [{ kind: "search", required: true }, { kind: "chats", required: true }, { kind: "sources", required: false },
+      { kind: "pages", required: false }, { kind: "memory", required: false }, { kind: "cases", required: false }, { kind: "work", required: false }],
+    writes: [],
+    files: ["evals/knowledge/author.ts", "tools/eval-evidence.ts"],
   },
   // evals/scoring.ts / judgeCall：无工具、按冻结输入判分，评分写评测/运行记录。
   {
@@ -101,6 +118,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [],
     files: ["evals/run.ts"],
   },
+  {
+    // 搜索共用的入口也能记候选。独立评测显式关闭记录，不落使用历史。
+    id: "improve.retrieval",
+    roles: [], runs: [], files: ["evals/retrieval.ts", "worlds/retrieval/run.ts", "evals/knowledge/probe.ts", "evals/knowledge/reports.ts", "evals/knowledge/experiment.ts", "worlds/jobs/knowledge.ts"],
+    reads: [{ kind: "search", required: true }, { kind: "sources", required: false }, { kind: "pages", required: false },
+      { kind: "memory", required: false }, { kind: "work", required: false }, { kind: "definitions", required: false }],
+    writes: [{ kind: "search", required: false }],
+  },
   // evals/run.ts：按冻结上下文运行回答，生产知识只读。
   {
     id: "eval-arm",
@@ -125,7 +150,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [{ kind: "cases", required: false }],
-    files: ["evals/cases.ts"],
+    files: ["evals/cases.ts", "evals/knowledge/evidence.ts", "evals/knowledge/delivery.ts", "evals/knowledge/expectations.ts", "evals/knowledge/cohorts.ts", "evals/knowledge/leads.ts", "evals/knowledge/diagnostics.ts"],
   },
   // prompt/ai-policy-proposal.ts：propose_ai_policy 起确认卡；AI 配置本身不另起知识种类。
   {

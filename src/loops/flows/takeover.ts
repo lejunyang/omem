@@ -181,6 +181,7 @@ export async function settleOwnerSteps(app: App, batches: string[]) {
 
 /** Returns the batches it looked at, for settleOwnerSteps. */
 export async function checkDueChangeSteps(app: App, at: Date) {
+  await (await import("../../context/items/commitments/store.ts")).checkDueCommitments(app, at);
   // A queued execution can be cancelled without entering its handler.
   for (const s of await all<Step & { error: string | null; prompted: number }>(app.db, `select s.*, r.error,
     (json_extract(r.output,'$.itemStepPromptedAt') is not null or json_extract(r.output,'$.stepExecutionStartedAt') is not null) prompted

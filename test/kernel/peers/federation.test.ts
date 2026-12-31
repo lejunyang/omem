@@ -19,7 +19,7 @@ import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
-import { pageContext, readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, pageContext, readPage, writePage } from "../../../src/context/wiki/store.ts";
 
 /** Two servers (docs/v2/kernel/multi-user.md “多服务连接”): A shares a space with B, B searches and mirrors it. */
 describe("sharing between servers", async () => {
@@ -129,7 +129,7 @@ describe("sharing between servers", async () => {
     expect(await can(B, "owner", "wiki.write", "server-a-handbook")).toBe(false);
     expect(await can(B, "owner", "space.read", "server-a-handbook")).toBe(true);
     // A later change on A arrives with the next sync.
-    await writePage(A, "handbook", "travel", { meta: { title: "差旅" }, body: "改成 45 天内提交。" });
+    await writePage(A, "handbook", "travel", { meta: { title: "差旅" }, body: "改成 45 天内提交。" }, { base: pageBase(A, "handbook", "travel") });
     await syncSubscription(B, (await subscribe(B, { peer: "server-a", remoteSpace: "handbook", mode: "sync" })).id);
     expect((await readPage(B, "server-a-handbook", "travel")).body).toContain("45 天");
   });

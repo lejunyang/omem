@@ -62,7 +62,7 @@ type State = {
   status: WalCheckpointStatus;
   onClose: () => void;
 };
-const states = new WeakMap<App, State>();
+const states = new WeakMap<Pick<App, "db">, State>();
 
 const workerUrl = () => new URL(`./wal-checkpoint-worker.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url);
 
@@ -143,7 +143,7 @@ export async function stopWalCheckpoints(app: App): Promise<void> {
   });
 }
 
-export function walCheckpointStatus(app: App): WalCheckpointStatus | null {
+export function walCheckpointStatus(app: Pick<App, "db">): WalCheckpointStatus | null {
   const state = states.get(app);
   return state ? { ...state.status } : null;
 }
@@ -163,7 +163,7 @@ export const WAL_CHECKPOINT_STALE_MS = 5 * 60_000;
  * checkpoint (the file keeps its size between resets, up to journal_size_limit, so its size alone stays
  * at 64 MB on a busy service); the checkpointer's state (this process's); a warning when any is off.
  */
-export function walHealth(app: App, now = Date.now()) {
+export function walHealth(app: Pick<App, "db">, now = Date.now()) {
   const path = sqliteFilePath(app.db);
   if (!path) return null;
   const bytes = walFileBytes(path);

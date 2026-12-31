@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { get, onServerEvent, post, type Run } from "../../../api";
+import { ApiError, get, onServerEvent, post, put, type Run } from "../../../api";
 import type { StalePage, Upkeep } from "../components/WikiAttention.vue";
 import WikiTree from "../components/WikiTree.vue";
 import type { CheckRecord } from "../components/WikiChecks.vue";
@@ -14,6 +14,7 @@ import { state, toast } from "../../../store";
 export function useWikiPage() {
   type PageSummary = { slug: string; title: string; summary: string; kind: string; updatedAt: string; staleSources: number };
   type PageData = {
+    revision?: string;
     id: string;
     spaceId: string;
     slug: string;
@@ -61,7 +62,48 @@ export function useWikiPage() {
   const filter = ref("");
   const runs = ref<Run[]>([]);
   const editing = ref(false);
-  const draft = ref({ title: "", summary: "", body: "", kind: "" });
+  const draft = ref<{ base?: string; title: string; summary: string; body: string; kind: string }>({ title: "", summary: "", body: "", kind: "" });
+  const editProblem = ref(false), savingEdit = ref(false), priorDraft = ref("");
+  const editFields = (p: PageData) => ({ base: p.revision, title: p.meta.title, summary: p.meta.summary ?? "", body: p.body, kind: p.meta.kind ?? "" });
+  function startEdit() {
+    if (!page.value) return;
+    draft.value = editFields(page.value);
+    editing.value = true;
+    editProblem.value = false;
+    priorDraft.value = "";
+  }
+  watch(editing, on => { if (!on) { priorDraft.value = ""; editProblem.value = false; } });
+  async function saveEdit() {
+    const current = page.value, own = draft.value, selected = viewer.value;
+    if (!current || savingEdit.value || editProblem.value) return;
+    savingEdit.value = true;
+    try {
+      await put(`/api/wiki/${space.value}/page/${current.slug}`, { ...own, kind: own.kind || current.meta.kind });
+      if (viewer.value !== selected || page.value !== current || draft.value !== own || !editing.value) return;
+      toast("已保存（已记入页面历史）", "ok");
+      await loadPage();
+    } catch (e) {
+      if (viewer.value !== selected || page.value !== current || draft.value !== own || !editing.value) return;
+      if (e instanceof ApiError && e.status === 409) editProblem.value = true;
+      else toast((e as Error).message, "error");
+    } finally { savingEdit.value = false; }
+  }
+  async function resumeEdit() {
+    const current = page.value, own = draft.value, selected = viewer.value;
+    if (!current || savingEdit.value || !editProblem.value) return;
+    savingEdit.value = true;
+    try {
+      const latest = await get<PageData>(`/api/wiki/${space.value}/page/${current.slug}`);
+      if (viewer.value !== selected || page.value !== current || draft.value !== own || !editing.value) return;
+      if (latest.id !== current.id || !latest.revision || latest.shelved) throw new Error("原页面已移走或收起，请先复制草稿再打开目标页面。");
+      priorDraft.value = [priorDraft.value, [own.title, own.summary, kindLabel(own.kind), own.body].filter(Boolean).join("\n\n")].filter(Boolean).join("\n\n---\n\n");
+      page.value = latest;
+      draft.value = editFields(latest);
+      editProblem.value = false;
+    } catch (e) {
+      if (viewer.value === selected && page.value === current) toast((e as Error).message, "error");
+    } finally { savingEdit.value = false; }
+  }
   const rewriteOpen = ref(false);
   const rewriteNote = ref("");
   const planOpen = ref(false);
@@ -297,7 +339,7 @@ export function useWikiPage() {
 
   return {
     router, space, slug, canRead, canWrite, canReview, viewer, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
-    draft, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
+    draft, startEdit, saveEdit, editProblem, resumeEdit, priorDraft, savingEdit, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
     lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
     loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
     topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,

@@ -21,7 +21,7 @@ import { citeIssues } from "../../../src/context/wiki/checks.ts";
 import { citedExcerpts } from "../../../src/context/wiki/verify.ts";
 import { entryLines } from "../../../src/context/wiki/entry-lines.ts";
 import { stalePages } from "../../../src/context/wiki/jobs/pages.ts";
-import { savePageEdit } from "../../../src/context/wiki/pages/storage.ts";
+import { pageBase, savePageEdit } from "../../../src/context/wiki/pages/storage.ts";
 import { confirmPage, listPages, movePages, pageContext, readPage, staleDetail, staleDetailFor, writePage } from "../../../src/context/wiki/store.ts";
 
 /**
@@ -119,7 +119,7 @@ it("撤销和原件删除分别提示：分享条目已撤销、原材料已删�
   ]);
 
   const again = await share("project-a");
-  await writePage(app, "project-a", "refund", { meta: { title: "退款" }, body: `[依据](src:${again.id}#L1-L2)` }, { commit: false });
+  await writePage(app, "project-a", "refund", { meta: { title: "退款" }, body: `[依据](src:${again.id}#L1-L2)` }, { base: pageBase(app, "project-a", "refund"), commit: false });
   await deleteSource(app, original.id);
   expect(await citeIssues(app, "project-a", `[依据](src:${again.id}#L1-L2)`)).toEqual([{ kind: "cite-deleted", text: expect.stringContaining(`src:${again.id} 的原材料已删除`) }]);
   expect((await pageContext(app, "project-a", "refund", { viewer: "reader" })).sources).toEqual([

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
+import { trackingOverview } from "../../../../src/context/items/tracking/overview.ts";
 import { getItem, itemEvents } from "../../../../src/context/items/store.ts";
 import { getAsk } from "../../../../src/kernel/asks/asks.ts";
 import { sweepStaleAsks } from "../../../../src/kernel/asks/ask-expiry.ts";
@@ -33,7 +34,13 @@ it("一句话受理：点一次头，建事项、开始流程、用他自己的�
   const [item] = await items(app);
   expect(item).toMatchObject({ title: "列表页导出", user_id: "wang", tier: "tweak" });
   expect((await getItem(app, item.id)).dueAt).toBe("2026-03-09T03:59:00.000Z");
+  const overview = async () => (await trackingOverview(app, "team", "wang")).rows;
+  expect(await overview()).toMatchObject([{ item: { id: item.id, title: "列表页导出" }, objects: [], request: { current: [] } }]);
   expect(await work(app)).toBe(1);
+  const visible = await overview();
+  expect(visible).toHaveLength(1);
+  expect(visible[0].objects.length).toBeGreaterThan(0);
+  expect(visible[0].request?.current.map(s => s.name)).toContain("开发");
   expect(created(app)).toMatchObject([{ by: "wang", for: "wang", kind: "stories", fields: { title: "列表页导出", owner: "wang@example.com", due: "2026-03-08", priority: "P1" } }]);
   expect(await tickets(app)).toMatchObject([{ kind: "demoflow:build", state: "agreed" }, { kind: STORY, state: "made", user_id: "wang" }]);
   // 流程照着走：需求单建好了，停在开发。
@@ -87,7 +94,10 @@ it("没连接时卡上先给连接的入口，点了也不建；连上再点一�
 it("同标题、同一段话已经受理过的，不发第二张卡", async () => {
   await signIn(app, "wang");
   await propose(app, "wang");
-  expect((await propose(app, "lin")).text).toMatch(/没有发新的受理卡：「列表页加导出按钮」的受理卡已经发了，在等小王点/);
+  const duplicate = await propose(app, "lin");
+  expect(duplicate.text).toContain("没有发新的受理卡：已有相同范围的受理在确认");
+  expect(duplicate.text).not.toContain("#/ui/");
+  expect(await pending(app, "request-accept")).toHaveLength(1);
   await submit(app, await card(app));
   expect((await propose(app, "lin")).text).toMatch(/「列表页加导出按钮」已经有了，归小王/);
   expect(await pending(app, "request-accept")).toEqual([]);

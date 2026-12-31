@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../../../../src/main.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { distillStats, nextBatch, nominate } from "../../../../src/context/wiki/distill.ts";
+import { writingQueue } from "../../../../src/context/wiki/distill/queue.ts";
+import { distillStats, nextBatch, nominate, scheduleDistill } from "../../../../src/context/wiki/distill.ts";
 import { HOLDS } from "../../../../src/context/wiki/distill/held.ts";
 import { decideNomination, type NominationKind } from "../../../../src/context/wiki/distill/nominations.ts";
 import { setAttention } from "../../../../src/context/sources/intake/attention.ts";
@@ -31,6 +32,42 @@ const propose = async (conclusion: string, o: { space?: string; by?: "ingest" | 
 const search = async (query: string, space: string) => run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,results,opened) values(?,?,?,'owner','answer',?,?,'[]','[]')",
   `${query}-${space}`, new Date().toISOString(), await made("ask", space), query, query);
 const line = async () => new Set((await nextBatch(app, Date.now() + 3 * DAY))?.ids ?? []);
+it("巡检只在符合排队条件时计时，按设置暂缓、重排和转空间都不能继承旧起点", async () => {
+  const id = await propose("延迟退款按原渠道退回");
+  await createSpace(app, { id: "fresh", name: "新商店" });
+  const draft = await propose("发货后换地址", { space: "fresh", by: "ask" });
+  const t = Date.now(), after = t + 3 * DAY;
+  const view = (when: number) => writingQueue(app, { spaces: null }, when);
+  const stamp = async () => (await one<{ ready_since: string | null }>(app.db, "select ready_since from distill_nominations where id = ?", id))?.ready_since;
+  expect(await view(t)).toContainEqual(expect.objectContaining({ state: "collecting", n: expect.objectContaining({ id }) }));
+  expect(await view(after)).toContainEqual(expect.objectContaining({ state: "outline", n: expect.objectContaining({ id: draft }) }));
+  expect(await stamp()).toBeNull();
+  // 占住唯一并发名额，巡检仍应观察到可排队，查看报表时不写入。
+  writing().parallel = 1;
+  await createRun(app, { userId: "owner", kind: "distill", spaceId: "shop", title: "在写", input: { group: "page", ids: [] } });
+  await scheduleDistill(app, after);
+  expect(await stamp()).toBe(new Date(after).toISOString());
+  await scheduleDistill(app, after + 900);
+  expect((await view(after + 1000)).find(r => r.n.id === id)?.since).toBe(new Date(after).toISOString());
+  writing().askedOnly = true;
+  expect((await view(after + 1500)).find(r => r.n.id === id)?.state).toBe("held");
+  expect(await stamp()).toBeTruthy();
+  await scheduleDistill(app, after + 1800);
+  expect(await stamp()).toBeNull();
+  writing().askedOnly = false;
+  await scheduleDistill(app, after + 1900);
+  expect(await stamp()).toBe(new Date(after + 1900).toISOString());
+  app.config.wiki.autoWrite = false;
+  await scheduleDistill(app, after + 2000);
+  expect((await view(after + 2100)).find(r => r.n.id === id)?.state).toBe("held");
+  expect(await stamp()).toBeNull();
+  app.config.wiki.autoWrite = true;
+  await scheduleDistill(app, after + 2500);
+  await decideNomination(app, id, { status: "pending", space: "personal", wait: true });
+  expect(await stamp()).toBeNull();
+  expect(await writingQueue(app, { spaces: ["shop"] })).toEqual([]);
+});
+
 const waits = async () => (await distillStats(app, { from: "2000", to: "3000", spaces: null })).waits;
 
 describe("页面提名先等着", () => {

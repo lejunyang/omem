@@ -150,6 +150,7 @@ export type RoleRunInput = {
   reviewLead?: boolean;
   /** A host investigation: the role’s tools intersect this allowlist, with no full access. */
   investigationTools?: readonly string[];
+  independentEvidence?: boolean; // Omit previous lessons, task recall and suggested skills.
   /** A replay arm (agents/replay.ts): what it sees and the only tools it gets. */
   replay?: ReplayArm;
   /**
@@ -320,7 +321,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const workspaceBackend = async (profile: AgentProfile) => await hasHostTools(profile) || await cloudWorkspace(profile) || !!(input.awayReview && profile.peer) && (await backendCapabilities(profile)).omemAccess === "mcp";
   const supports = async (profile: AgentProfile) => !await eligibility(profile) && (!needsHost || await workspaceBackend(profile))
     && (!needsAccess || ["mcp", "shell-bridge", "cloud-cli"].includes((await backendCapabilities(profile, app, input.userId)).omemAccess) || await overHttp(profile));
-  const told = input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);
+  const told = input.independentEvidence || input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);
   const lessons = told.text;
   // Nothing pins the AI (no execution, no caller's pick, not a session being continued, not a coding
   // or review run): choose among the owner's candidates (choose-ai.ts). The run's own AI then follows
@@ -575,8 +576,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const firstWho = pinned ? `原指定的 AI（${await aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort })}）` : own ? `自动选中的 AI（${await aiLabel({ profile: chain[0].id, model: chain[0].model })}）` : "默认后端";
   // Memories and materials close to the task that its instructions did not carry (session/recall.ts),
   // and the skills close to it, whose descriptions they left out (skill-suggest.ts).
-  const { hits, leads } = await recallForTask(app, input, { kind: runKind, input: runInput }, base, told);
-  const skillHits = base.skillSuggest ? await taskSkillHints(app, input, base.skillSuggest) : [];
+  const { hits, leads } = input.independentEvidence ? { hits: [], leads: [] } : await recallForTask(app, input, { kind: runKind, input: runInput }, base, told);
+  const skillHits = base.skillSuggest && !input.independentEvidence ? await taskSkillHints(app, input, base.skillSuggest) : [];
   // A restart cut this run off (runs.ts markRestarted): the first agent turn it starts again
   // continues in the session it was in, when that is the same AI and folder, told what happened.
   const restarted = input.runId && !input.shadow && !input.replay && !input.aside ? await takeRestart(app, input.runId) : null;

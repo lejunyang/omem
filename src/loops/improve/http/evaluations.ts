@@ -105,7 +105,7 @@ export async function registerEvaluationRoutes(server: FastifyInstance, app: App
     return (await import("../evals/run.ts")).compareConfigs(app, q(z.object({ id: evalRunId }), req.params).id, o.a, o.b, who(req));
   });
   server.post("/api/evals/retrieval", async (req) => {
-    const b = q(z.object({ set: z.string().max(200).optional(), caseIds: z.array(evalCaseId).max(500).optional(), rerank: z.boolean().optional() }), req.body ?? {});
+    const b = q(z.object({ set: z.string().max(200).optional(), caseIds: z.array(evalCaseId).max(500).optional(), experience: z.boolean().optional(), rerank: z.boolean().optional() }), req.body ?? {});
     return (await import("../evals/retrieval.ts")).evalRetrieval(app, { ...b, userId: who(req) });
   });
   // What was measured on frozen libraries (worlds/results.ts): made by the scripts, looked at here.

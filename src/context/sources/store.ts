@@ -337,6 +337,7 @@ export async function deleteSource(app: App, id: string) {
 /** The same tombstone inside the caller's transaction; the caller emits the change once it commits. */
 export async function deleteSourceInTransaction(app: App, id: string) {
   await clearIndex(app, id);
+  await run(app.db, "delete from work_products where source_id=?", id);
   await run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
   await forgetVersions(app, id);
   await goneAnchors(app, id);

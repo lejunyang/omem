@@ -78,7 +78,7 @@ describe("去掉依据后重写", () => {
     const app = await open(), { chat, doc, space } = await setup(app);
     const more = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/key", title: "钥匙", text: "机房的钥匙密码是四个八，不要外传" })).id;
     const page = await readPage(app, space, "duty");
-    await writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` });
+    await writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` }, { base: page.revision });
     const ids = await seqMap([chat, more], async (id) => (await confirm(app, "mei", { scope: { kind: "sources", sources: [{ id }] }, now: true })).id);
     await goOn(app);
     await rewriteNow(app, "mei", ids[0]);
@@ -129,7 +129,7 @@ describe("去掉依据后重写", () => {
     const app = await open(), { chat, space } = await setup(app);
     const more = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/key", title: "钥匙", text: "机房的钥匙密码是四个八，不要外传" })).id;
     const page = await readPage(app, space, "duty");
-    await writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` });
+    await writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` }, { base: page.revision });
     const first = await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
     await goOn(app);
     const latest = async () => ({ ...(await one<{ status: string; id: string }>(app.db, "select id, status from runs where kind = 'wiki-write' order by created_at desc, id desc limit 1"))!, n: (await runs(app)).length });
@@ -168,7 +168,7 @@ describe("去掉依据后重写", () => {
     expect((await erasure(app, "mei", e.id)).toRewrite).toBe(2);
     expect(await all(app.db, "select 1 from erasure_prints")).toHaveLength(1);
     const page = await readPage(app, space, "duty");
-    await writePage(app, space, "duty", { meta: page.meta, body: `# 值班\n\n两周一轮。[值班](src:${doc}#L1)` }, { actor: "user" });
+    await writePage(app, space, "duty", { meta: page.meta, body: `# 值班\n\n两周一轮。[值班](src:${doc}#L1)` }, { base: page.revision, actor: "user" });
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1000 });
     await updateMemoryText(app, m.id, { content: "值班两周一轮" });
     await goOn(app);

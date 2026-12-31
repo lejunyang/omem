@@ -130,6 +130,12 @@ async function fromPlugin(app: App, item: Item, levels: Levels, request: TierReq
 }
 
 /** 这件需求算哪一级，只判断不写。还没建事项的受理也问这里（编号留空）。 */
+/** Preview uses only existing deterministic conditions. No plugin execution or decision-model call. */
+export async function previewTier(tiers: readonly Tier[], title: string, detail: string) {
+  const request = { title, detail, source: [], repos: 0, ticket: null } satisfies TierRequest;
+  for (const t of tiers) if (t.when && await matches(t.when, request)) return t;
+}
+
 export async function judgeTier(app: App, item: Item, levelsGiven?: Awaited<ReturnType<typeof tiersOf>>): Promise<{ tier: string; by: string } | "unsure" | "none"> {
   const levels = levelsGiven === undefined ? await tiersOf(app, item.spaceId) : levelsGiven;
   const request = await tierRequest(app, item);

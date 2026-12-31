@@ -6,9 +6,10 @@
 - `correct_page(space?, page, wrong, right)`：本人在对话里指出某页有错时用，`wrong` 保留本人说的哪里不对，`right` 写应该是什么；不用于 Agent 自己的疑问。马上安排这页的写作与核对，再排查同空间、同类运行近 90 天写的页面和搜索命中，同目录优先，默认最多 15 页。有同样问题的交回修改，结束后发一条不急的汇总。返回指正 id、写作运行和排查运行；排队不代表已经改完。这条指正也会进入本空间以后每次核对的材料（最近 20 条）。
 
 - `list_pages(space?, folder?, direct?, limit?, offset?)` / `read_page`：列出、阅读 Wiki 页面。页面还有没查清的点（未决问题）时，`read_page` 在最后列出来：那几点页面没有结论，用到时明说还没确认。页面按路径分目录（`a/b/c` 是目录 `a/b` 里的页面 `c`）；页面多时 `list_pages` 先给目录概况，再用 `folder` 看某个目录（`direct` 只看直接放在里面的）。页面提示“引用材料已变化”时以较新的材料为准。用旧路径读页面也能读到（它移到了新位置）。
+- `read_page(page, pick: {fields: ["usage","warning"]})` 可按原路径只查普通知识页的指定字段。`reported` 是原页的说法。`unknown` 时回读原文和依据，不能拿旧字段下结论。选读字段不算读了整页。
 - `read_page` 按路径打开已收起的页时，先提示“这页在 <日期> 收起了，不再更新”，再给出原文。
 - 闲置知识页引用的材料变了，`read_page` 打开时会安排巡检。看到“这页引用的材料之后有更新，正在重新核对”时，读到的是原文，回答前先看最新材料。
-- `write_page` 新建页面或改已有的。修改前先 `read_page`。只改几处用 `edits: [{old, new}]`：`old` 照页面原文抄，要只对得上一处，别的字不动，不用再给 `title`、`summary`、`body`；新页和改动大的才用 `body` 交整页，保留仍然成立的内容。用 `[[slug]]` 链接，跨空间用 `[[space:slug]]`，引用放在句末，如 `[依据](src:<材料id>#L1-L5)`。
+- `write_page` 新建页面或改已有的。修改前先 `read_page`。整页改写时把返回的页面修订传给 `write_page(base=修订)`。原页在核对期间改过时，保留当前页，重读并合并。不要换路径绕开冲突。只改几处用 `edits: [{old, new}]`：`old` 照页面原文抄，要只对得上一处，别的字不动，不用再给 `title`、`summary`、`body`；新页和改动大的才用 `body` 交整页，保留仍然成立的内容。用 `[[slug]]` 链接，跨空间用 `[[space:slug]]`，引用放在句末，如 `[依据](src:<材料id>#L1-L5)`。
   - 新建 Wiki 知识页：有人在对话里明说要这一页时，回答他的那一轮和它交办出去的运行可以直接建；后台运行里只有 `wiki-writer` 可以建。其他情况缺少知识页时用 `nominate_distill(kind="knowledge")` 提名，省略 `target`，在草稿里建议路径。
   - 形态检查只用于知识页。去掉页头、标题和纯链接后至少 4 个字。新知识页要有 `src:`、`mem:` 或代码位置，和本空间已有知识页高度相似时按返回路径改原页。正文写结论和依据，删去流水账、调查过程和免责话。
   - 规划角色直接写首页，目录整理角色直接写目录说明页。工作近况、人物卡、案例页和插件登记的页面照原有规则写入。解决过的问题写成案例页，用 `kind: "case"` 和 `page: "cases/<主题>"`，写现象、判断方法、原因、解法和适用条件。
@@ -23,6 +24,8 @@
 - **收录提纲**：空间收哪几类内容、每一类写成什么样，由三到六个栏目定，文件在 `library/<空间>/sections/<id>.md`。有提纲的空间，运行环境里带栏目名、什么时候看它、多少页；问题对得上就先看那个目录里的页。
   - `list_wiki_sections(space?, section?)`：列出栏目回答什么、收什么、不收什么、多少页；传 `section` 看一个栏目的全文，包括页面模板。
   - `save_wiki_section(id, space?, …)`：对方在对话里说要改哪个栏目、多收或少收什么、页面照什么写时用，先看原文再改。只写要改的字段：`name`、`answers`、`collect`、`skip`、`readers`、`when`、`kind`、`folder`、`recheck`、`limits.chars`、`sample`、`order`、`body`（页面模板）；`recheck`、`limits`、`sample` 填 null 是去掉。没有这个 id 就是新加，要写全 `name`、`answers`、`when`、`folder`、`body`，一份提纲最多六个。须有写这个空间 Wiki 的权限。已经写好的页面不会跟着改，要改页面用 `generate_wiki` 的 `pages`。
+  - 普通知识页的小节映射改之前用 `list_wiki_sections(section, preview: {mappings: [{field:"usage", heading:"什么时候用", mode:"evidence"}]})` 看影响。按每批返回的 `next` 传 `after` 继续。用 `save_wiki_section` 提交同一份 `mappings` 和预览的 `base`。数组整体替换，保留没改的规则，传 `null` 撤掉。不要连带改旧页。
+  - 字段可选 `usage`、`scope`、`warning`、`meaning`、`grain`、`timezone`、`filter`、`join`、`verification`。`hint` 只提示，`required` 要正文，`evidence` 还要本节能核实的本空间材料行段。原文没写就说明缺口，不猜值。改别处不算重新核对过这一节。
   - `submit_outline(sections, questions?)`：只在起草提纲的规划里开放给 Wiki 规划角色，交三到六个栏目的提议，由有权管理这个空间的人决定；采纳后写进栏目文件。新空间每个栏目带一到三页打算写的，第一页先写成样张。
 - `add_asks(target, asks, reason?, lead?)`：读过原文后给已有对象追加问法，`target` 为 `page:<space>/<slug>` 或 `mem:<id>`。只改检索元数据；不改正文、不生成记忆新版本、不重新复核。目标空间须可写，页面按 Wiki 写权限、记忆按记忆写权限检查。miss-scout 必须带 lead，只补线索所在空间、原提问人读得到的对象，问法去掉个人信息和一次性编号，单轮最多调用二十次。
 - `generate_wiki(space?, focus?, source_spaces?, auto_write?, execution?, pages?)`：与网页和命令行共用 Wiki 生成流程，先规划再逐页写作。只改已有的一两页时传 `pages`（slug 列表）并在 `focus` 里写清改什么：不规划，每页直接交给写作。

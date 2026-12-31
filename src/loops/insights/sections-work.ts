@@ -17,6 +17,8 @@ import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
 import { UNOPENED_PAGE_DAYS, UNOPENED_PAGE_MIN_SHOWS, unopenedWikiPages } from "../../context/search/search-log.ts";
 import { unsettledDefinitions } from "../../context/metrics/definitions.ts";
+import { tokenUsage } from "./tokens.ts";
+import { queueStates } from "../../context/wiki/distill/queue.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
 import { pageSources } from "../../context/wiki/distill/page-sources.ts";
 import { waitingForUse } from "../../context/wiki/upkeep.ts";
@@ -31,6 +33,29 @@ import type { RunRow } from "./slots.ts";
 import type { RecordRef, Section } from "./types.ts";
 import { aiOf, dayAdd, grouped, matchesFilters, median, metric, modelKey, ratio, refRun, refs, round, RUN_COLUMNS, UNKNOWN, usageRuns, type Ctx } from "./counting.ts";
 import { replayRefs, replayRows } from "./sections.ts";
+
+async function distillRuns(c: Ctx, s: Section) {
+  const batches = c.runs.filter(r => r.kind === "distill");
+  const pages = c.runs.filter(r => r.kind === "wiki-write" || r.kind === "wiki-resolve");
+  if (!batches.length && !pages.length) return;
+  const children = new Set(pages.length ? (await all<{ id: string }>(c.app.db,
+    `select r.id from runs r join runs b on b.id = r.parent_id where b.kind = 'distill' and r.kind in ('wiki-write','wiki-resolve')
+     and r.created_at >= ? and r.created_at < ?`, c.f.start, c.f.end)).map(r => r.id) : []);
+  const runs = [...batches, ...pages.filter(r => children.has(r.id))];
+  if (!runs.length) return;
+  const finished = runs.filter(r => r.status === "done" || r.status === "failed");
+  const failed = finished.filter(r => r.status === "failed");
+  const used = await tokenUsage(c);
+  const reported = runs.flatMap(r => {
+    const u = used.get(r.id);
+    return u ? [{ ...refRun(r), value: u.input + u.output }] : [];
+  });
+  const note = `按期间内发起的沉淀批次和直属写页运行统计。共 ${runs.length} 次`;
+  s.metrics.push(metric(c, "distill:failureRate", "写作运行失败率", ratio(failed.length, finished.length), refs(failed),
+    "%", `${note}，有结果的 ${finished.length} 次里失败 ${failed.length} 次。取消和未结束不计。`),
+    metric(c, "distill:tokens", "写作用量", reported.length ? reported.reduce((sum, r) => sum + r.value, 0) : null,
+      reported, "token", `${note}，其中 ${reported.length} 次报告了输入和输出用量。`));
+}
 
 export async function deliverySection(c: Ctx): Promise<Section> {
   const s = section("delivery");
@@ -382,13 +407,7 @@ export async function distillSection(c: Ctx): Promise<Section> {
   }
   const scope = await accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
-  const st = await distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
-  // 已按写入目标筛过，还要核对提名的来源空间。
-  if (scope) {
-    const readable = (n: (typeof st.rows)[number]) => !n.origin_space || scope.includes(n.origin_space);
-    st.rows = st.rows.filter(readable);
-    st.used = st.used.filter(u => readable(u.n));
-  }
+  const st = await distillStats(c.app, { from: c.f.start, to: c.f.end, spaces, readable: scope, current: !c.current });
   const pageLink = (id: string) => `#/wiki/${id.split("/").map(encodeURIComponent).join("/")}`;
   const waiting = c.current ? [] : await waitingForUse(c.app, spaces);
   if (waiting.length) s.metrics.push(metric(c, "distill:waitingForUse", "材料变了、等用到再改的页", waiting.length,
@@ -412,7 +431,29 @@ export async function distillSection(c: Ctx): Promise<Section> {
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
     return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status}${st.waits.has(n.id) ? `（${st.waits.get(n.id)}）` : ""} · ${truncate(n.conclusion, 60)}`, link };
   };
-  const unsettled = await unsettledDefinitions(c.app, spaces);
+  if (st.queue.length) {
+    const stamp = Date.now();
+    const describe = (r: (typeof st.queue)[number]) => {
+      const row = ref(r.n);
+      return { ...row, label: st.waits.has(r.n.id) ? row.label : `${r.why} · ${row.label}` };
+    };
+    for (const [state, label] of Object.entries(queueStates)) {
+      const xs = st.queue.filter(q => q.state === state);
+      if (xs.length || state === "ready") s.metrics.push(metric(c, `distill:queue:${state}`, label, xs.length,
+        xs.map(describe), "条", "当前全部待写提名按进度分组，含更早提的。可排队还需等账号额度和空闲名额。", { table: "现在等在哪一步", row: label, col: "提名" }));
+    }
+    const retries = st.queue.filter(q => q.n.tries > 0);
+    if (retries.length) s.metrics.push(metric(c, "distill:retry", "其中上次没写成的", retries.length,
+      retries.map(describe), "条", "已计入上面的进度分组。包括未交结果和执行失败后重排的提名。"));
+    const ready = st.queue.filter(r => r.state === "ready");
+    const timed = ready.flatMap(r => r.since ? [{ ...describe(r), at: r.since, value: round((stamp - Date.parse(r.since)) / 3600000) }] : []);
+    if (ready.length) s.metrics.push(metric(c, "distill:waitHours", "可排队后已等的中位时间",
+      median(timed.map(t => t.value)), timed, "小时", `从巡检首次看到可排队算起，暂缓后重新计时。${ready.length} 条中有 ${timed.length} 条已开始计时。`));
+  }
+  if (st.completed.length) s.metrics.push(metric(c, "distill:completed", "期间写成或并入的提名", st.completed.length,
+    st.completed.map(n => ({ ...ref(n), at: n.written_at! })), "条", "按实际写入日期，含更早提的。下方提名的结果按提名日期统计。"));
+  await distillRuns(c, s);
+  const unsettled = await unsettledDefinitions(c.app, spaces, c.viewer);
   if (unsettled.length) s.metrics.push(metric(c, "distill:unsettled", "写着待确认的口径条目", unsettled.length,
     unsettled.map(d => ({ id: d.id, label: d.title, at: d.updated_at, link: `#/sources/${encodeURIComponent(d.id)}` })), "份", "按当前状态统计。已经能搜到，两边的说法都写着；有新依据时助手会接着改，不用你确认。"));
   if (st.rows.length) {
@@ -425,7 +466,8 @@ export async function distillSection(c: Ctx): Promise<Section> {
       const xs = st.rows.filter((n) => n.status === status);
       const why = xs.flatMap((n) => st.waits.get(n.id) ?? []), held = why.length;
       const reasons = [...new Set(why)].map((w) => [w, why.filter((x) => x === w).length] as const).sort((x, y) => y[1] - x[1]);
-      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条要写成页面的先等着：${reasons.map(([w, n]) => `${w} ${n} 条`).join("；")}。明细里写了每条在等什么。` : undefined));
+      const pagesOnly = xs.every(n => !st.waits.has(n.id) || n.kind === "knowledge" || n.kind === "case");
+      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条${pagesOnly ? "要写成页面的" : ""}先等着：${reasons.map(([w, n]) => `${w} ${n} 条`).join("；")}。明细里写了每条在等什么。` : undefined));
     }
     const records = await seqMap(st.used, async u => {
       const item = ref(u.n);

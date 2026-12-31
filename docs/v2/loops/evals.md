@@ -186,9 +186,16 @@ API 在每个配置里传 `pairing: { mode: "off" }` 或 `pairing: { mode: "scou
 | --- | --- |
 | 运行页“收进评测集” | 从段内任一已结束的问答收起，默认收这件事的几轮（前后停顿不超过 1 小时），可在 6 小时内的一段里改起止；参考答案之后再补 |
 | `omem eval add --run <运行 id>` | 默认收这件事的几轮；用 `--scope turn` 只收一轮，用 `--from`、`--to` 改起止。可带 `--reference`、`--point`、`--tag` |
-| 助手每晚自己挑 | 定时任务 `eval-collect`（4:50，默认开，不调模型）：最近几天里被本人纠正过、得到负面表情的问答（复盘的同一套信号），每晚最多 3 题，标“助手挑的”和信号 |
+| 对话中发现值得复测的问题 | `collect_eval_case(nomination)` 只接受正在办理的本人问答，留待核实的问题和缺口。不能指定别人的运行或把本轮推断当作评分标准 |
+| 助手每晚自己挑 | 定时任务 `eval-collect`（4:50，默认开，收题本身不调模型）：最近几天里被本人纠正过、得到负面表情的问答（复盘的同一套信号），每晚最多 3 题，标“助手挑的”和信号 |
 
-助手挑的题直接进题集，不发确认卡片，本人在评测集页面删改。题集是滚动的：助手挑的、本人没碰过（没补参考答案、没固定）的题超过 150 道时，最早的淘汰并删掉冻结文件；本人删过的问答不会再被挑回来。
+[知识候选](../../../src/loops/improve/evals/knowledge/leads.ts)复用回答回扫的任务和轮次，按原运行的主体和阅读范围隔开。同一任务等到已完成且最后一轮结束一小时再收。没有回扫归属时沿用评测的会话分段，存在排队中或执行中的问答就继续等。定时也会从有补充或纠正的已完成任务中发现漏提的候选。
+
+合并空间时，预览列出线索条数。迁移后保留原提问人和原范围摘要。还在等归并、等核实或排队的线索标为 `blocked`，不在变更后的范围自动出题，已核查的记录保持原结论。
+
+线索记在本机 `eval_leads`。一个运行最多一条，同一任务的线索归并。候选题用 `eval_cases.kind=knowledge`，只存问题、时间和轮次，不收答案或录像，不参加默认重答。删题会清掉线索内容，保留移除记录。关闭收题定时不再自动提名或建候选，明确要求收题的入口保留。
+
+其他助手挑的题直接进题集，不发确认卡片，本人在评测集页面删改。题集是滚动的：助手挑的、本人没碰过（没补参考答案、没固定）的题超过 150 道时，最早的淘汰并删掉冻结文件；本人删过的问答不会再被挑回来。
 
 ### 整段会话的题
 
@@ -205,20 +212,71 @@ API 在每个配置里传 `pairing: { mode: "off" }` 或 `pairing: { mode: "scou
 
 对每道有标准证据的题，用题干查现在的索引（会话题取第一轮，按当轮时间截断），看标准证据排在哪，算 nDCG@10、Recall@10、Recall@50、MRR@10，算法和 `scripts/eval-retrieval.ts` 一致。一份证据只算第一次出现；命中的片段和引用行有重叠记 2 分，同一材料的其他片段记 1 分。
 
-命令行可以临时切换：`--no-rerank`、`--rerank-model <id>`、`--rerank-top <n>`、`--no-vector`、`--no-fts`、`--fts-weight <w>`，只影响这一次命令。换向量模型要重建向量，重建后再跑一次比较。
+原答第一条命中是同材料其他段，后面才出现引用行时，另记行段名次。比如第 1 条是封面，第 4 条才有被引用的退款条件，材料名次为 1，行段名次为 4。后改的片段不计入行段命中。空结果计 0 分。未完成通道、超时、错误和没有可用引用逐题列出，报告同时给出总题数和计分题数。
+
+默认不借以往使用和整理结果。加 `--experience` 只对照同一个人提问前其他已知会话的使用记录。没有运行该路检索或缺记录的题单列未测。两种模式都按当前权限复核，搜索不新增使用记录。当前索引按原时点过滤不能还原旧排名，版本对照见[知识评测](../context/knowledge-evaluation.md)。
+
+命令行也支持 `--no-rerank`、`--rerank-model <id>`、`--rerank-top <n>`、`--no-vector`、`--no-fts`、`--fts-weight <w>`，只影响这一次命令。换向量模型要重建向量，重建后再跑一次比较。
+
+### 独立建题
+
+只有给内置角色 `eval-author` 单独选过模型，才在夜间收题之后为已结束的任务排查证。按提问人本人的额度和登录检查，名额满、模型不可用或无权时保留候选。每 24 小时最多排 3 次，重复扫到同一件事不重复起跑。手动标过、已经删除、原任务还在处理或范围变化时不接管。
+
+[查证运行](../../../src/loops/improve/evals/knowledge/author.ts)另开会话，输入只有原问题和至多三轮前置问题，关闭沿用经验、任务召回、技能提示和额外工具。只开放[两个工具](../../../src/loops/improve/tools/eval-evidence.ts)。
+
+1. `find_eval_evidence` 查当前仍可读的材料，打开具体行段。独立查询不取使用记录、原会话材料或插件搜索。
+2. `submit_eval_evidence` 先用 `seal` 封存独立依据。每一处都要有本轮实际打开、版本吻合的记录。封存后才能对照原答、反馈和线索。原答有不可读引用时不给原答。
+3. 再用 `draft` 写对照说明。此时不能更换依据，写入前重查权限和修订。只交草稿。查证中断或版本变化时转人工处理，原运行不能再付费重做。
+
+### 导入个人诊断草稿
+
+`omem eval knowledge import <文件>` 默认只预览，带 `--apply` 逐题保存待核实的调试草稿。每题核对原运行、读者和原材料的内容哈希。已移除、无权、已有预期、查找方式不符或版本变化分别跳过，重跑不会覆盖已有人工作品。预览和导入结果可附 `notice`，提醒到期或标过有误、已过时、不检索。只返回标记类型，不带批注原文。
+
+按原运行逐轮保存。多轮题中不同的提问可以各有一道知识草稿，原来的多轮题和默认重答范围保持原样。某一轮在其他题中已有独立预期就跳过这一轮。重复预览与导入都按这一规则检查。
+
+文件顶层为 `version: 1`、`purpose: "debug"` 和 `cases` 数组。每条包含题号 `key`、原运行 `run`、业务问法 `query`、核对目标 `label`、一个材料或页面引用 `target`、原件的 `hash` 和出处 `origin`（`cited`、`opened`、`selected`）。过程文件另写 `workTerm` 用于专查。导入不会核实、固定或写入普通检索。
+
+### 用独立预期做知识回归
+
+[独立预期](../context/knowledge-evaluation.md)沿用原题编号。题目详情的“独立检索预期”与原答引用、参考答案分开保存。多轮题按所选轮次的身份、空间上限和业务时点检查。旧命令 `omem eval retrieval` 保留原评分。
+
+`omem eval knowledge draft <题号> <文件>` 接受以下格式。新建用 `base: null`，再次修改带上一版的修订编号。指定 `turn` 可选题中的另一轮。
+
+```json
+{
+  "base": null,
+  "query": "上周申请的退款到账了吗",
+  "family": "退款到账",
+  "key": {
+    "required": [
+      { "label": "申请时间", "anyOf": [{ "kind": "source", "id": "example", "from": 2, "to": 4 }] },
+      { "label": "支付终态", "anyOf": [{ "kind": "page", "id": "shop/payments" }, { "kind": "memory", "id": "rule" }] }
+    ],
+    "distractors": [{ "kind": "source", "id": "applications" }]
+  },
+  "critical": true,
+  "note": "确认到账要看支付终态"
+}
+```
+
+- `key.gap` 为真时不填必要项，填可见的干扰项。只报告它出现的位置。普通检索跳过默认忽略的工作记录。`mode: "work"` 按工作文件专查的正文、标题和路径核对整份文件。
+- `run --revision` 试跑后用 `review` 说明核实依据，得到新的已核实修订。`fix` 只接收已核实的修订，按用途隔离整件事、问题组和目标对象。标签、参考答案和后来的修订不改变已固定题组。
+- `run --cohort` 选当前索引或 `--world` 选择的现有冻结库。原时点模式 `--moment original` 遇到副本缺失或时间过晚时不评分。副本恢复到临时目录，查完清除。原题、候选和实际返回不会写入使用记录。
+- `history` 列历史，`show --baseline` 对照同一题组修订、时点和检索环境，逐题列首个有效名次和找齐情况。当前库对照只用于排查，固定副本才控制材料和索引输入。报告保存编号、名次、耗时和未测原因，查阅时按当前权限重新读取题面。删除原题一起删除独立预期。
 
 ## 八 接口、命令、表
 
-- **命令**：`omem eval list | add | case | edit | rm | run | show [--compare A,B] | retrieval | collect`。服务在运行时，写操作交给服务。
-- **接口**（都只给本人）：`GET/POST /api/evals/cases`、`GET /api/evals/cases/preview?runId=...`（可传 `scope`、`from`、`to`）、`GET/PATCH/DELETE /api/evals/cases/:id`、`GET /api/evals/cases/:id/frozen`、`GET/POST /api/evals/runs`、`GET /api/evals/runs/:id`、`GET /api/evals/runs/:id/compare?a=&b=`、`POST /api/evals/retrieval`、`GET /api/evals/status`、`GET /api/evals/options`。
-- **表**：`eval_cases`、`eval_runs`、`eval_results`（题 × 配置唯一）、`eval_pairs`（题 × 配置对唯一）。
+- **命令**：`omem eval list | add | case | edit | rm | run | show [--compare A,B] | retrieval | knowledge | collect`。服务在运行时，写操作交给服务。
+- **原接口**（个人题按 `improve.cases.edit` 鉴权，实例重答和冻结库结果只给本人）：`GET/POST /api/evals/cases`、`GET /api/evals/cases/preview?runId=...`（可传 `scope`、`from`、`to`）、`GET/PATCH/DELETE /api/evals/cases/:id`、`GET /api/evals/cases/:id/frozen`、`GET/POST /api/evals/runs`、`GET /api/evals/runs/:id`、`GET /api/evals/runs/:id/compare?a=&b=`、`POST /api/evals/retrieval`、`GET /api/evals/status`、`GET /api/evals/options`。
+- **独立知识评测**。在 `/api/evals` 下用 `cases/:id/expectations` 读写预期，`expectations/:id/review` 核实，`cohorts` 固定题组，`knowledge` 试跑或评测，`cohorts/:id/reports` 和 `knowledge/:id` 看历史与对照。都按题库授权和本人题目复核，使用冻结库另限实例本人。
+- **表**。独立预期用 `eval_expectations`，题组用 `eval_cohorts`，报告用 `eval_retrieval_reports`。原有 `eval_cases`、`eval_runs`、`eval_results`（题 × 配置唯一）、`eval_pairs`（题 × 配置对唯一）。
 - **运行类型**：`eval`（一次评测，父运行）、`eval-arm`（一次重答）、`eval-judge`（一次评判）。
 - **页面**：`web/src/modules/improve/components/EvalSets.vue`（题、评测、对照、检索评测）和运行页的 `EvalCollectButton`。
 
 ## 九 没做的
 
 - **训练集导出**：题的结构（问题、会话、证据、参考答案、要点）已经够导出，格式没定。
-- **跨设备**：评测集的四张表和 `evals/` 目录不随 `omem peer pull` 同步，题留在收它的那台设备上。冻结文件里是原文，也没有脱敏后拿到别的机器上跑的步骤。
+- **跨设备协作**。普通拉取不传评测表和 `evals/` 目录。明确备份设备自身数据时，题库、独立预期、题组、报告和冻结目录整份替换，保留原权限。待建题的线索留在原设备。冻结文件里是原文，目前没有脱敏后交给另一人跑的步骤。
 - **代你回复的样本**（`reply_samples`）和别的任务类型：`kind` 列留着，没有接。
 - **更多可变的轴**：检索参数、材料定级、记忆筛选在复盘里已有视图，评测的配置还没暴露它们。
 - **重答里不受管的 shell 命令**：重答时仍会真实执行，和原来那次问答一样受命令规则和沙箱约束。依赖这类命令的题，结果会受现在的外部数据影响。

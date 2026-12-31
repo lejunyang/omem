@@ -13,6 +13,7 @@ import { getRun, registerHandler } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
+import { blocked, delivering, reminderCause } from "../../context/items/members/reminder-budget.ts";
 import { getItem, isClosed } from "../../context/items/store.ts";
 import { hasRunner, runnerApproved, flowAppliesTo, flowSpaces, parseFlow, readFlow, saveFlow } from "./definitions.ts";
 import { stageOfRun } from "./objects.ts";
@@ -233,7 +234,16 @@ export async function flowReminders(app: App, at = new Date()) {
       const f = (await itemFlow(app, id))!, d = definition(f, s.id);
       if (observableOwnerTurn(d, s)) continue;
       const card = (await pendingReconcileAsk(app, f, s))?.stageCard ?? (s.askId ? (await getAsk(app, s.askId)).stageCard : undefined) ?? (s.state === "blocked" ? blockerCard(app, item, d, s) : undefined);
-      await notify(app, { userId: holder ?? item.userId, title: card ? `${card.title} · ${item.title}` : `「${item.title}」还停在「${d.name}」`, body: [card ? stageCardText(card) : s.note, await reconcileReminder(app, f, s)].filter(Boolean).join("\n\n"), urgency: "later", link: `#/items/${id}/flow?stage=${encodeURIComponent(s.id)}` });
+      const userId = holder ?? item.userId;
+      // An ordinary hand-off asks for progress. A gate, specific blocker or version review asks for a different decision.
+      const key = s.state === "doing" && !d.acceptance ? undefined :
+        "stage:" + JSON.stringify([f.startedAt, f.round, s.id, s.state, s.control.assignment, s.askId, s.since]);
+      const target = { userId, itemId: id, key, lastProgressAt: s.since };
+      const result = await delivering(app, userId, async () => {
+        if (await blocked(app, [target], at, false)) return;
+        return notify(app, { userId, cause: reminderCause(target), since: at.toISOString(), title: card ? `${card.title} · ${item.title}` : `「${item.title}」还停在「${d.name}」`, body: [card ? stageCardText(card) : s.note, await reconcileReminder(app, f, s)].filter(Boolean).join("\n\n"), urgency: "later", link: `#/items/${id}/flow?stage=${encodeURIComponent(s.id)}` });
+      });
+      if (!result) continue;
       await changeStage(app, id, s.id, s.state, { control: { ...s.control, reminders: n + 1, reminderAt: at.toISOString() } }, host, s.note);
     }
     if (!await queueTimedOwnerReconcile(app, id, at)) await queueReconcile(app, id, at);

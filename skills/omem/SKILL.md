@@ -84,11 +84,13 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `flow` | 流程：一件事的阶段和关卡 | [references/flows.md](references/flows.md) |
 | `study` | 研究：提方向、逐个试验、读记录、归并发现、在对话里改写发现或标已改好、把发现交给改、结束方向、登记范围内推送；study_push 仅宿主按授权临时授予 | [references/flows.md](references/flows.md) |
 | `notifications` | 事项通知排查：关联修复、通知检查与重发、忽略规则 | 同上 |
+| `topics` | 按专题查已有记录、预览和提议定义、核实补充记录、设置个人订阅 | [references/topics.md](references/topics.md) |
 | `wiki` | 读写 Wiki 页面、生成 Wiki | [references/wiki.md](references/wiki.md) |
 | `distill` | 沉淀：回扫、事项收尾、本人复盘时提名；Wiki 写作角色处理提名 | [references/wiki.md](references/wiki.md) |
 | `supervise` | 开长任务、转达本人补充、看进展，提交每轮跟进报告 | [references/supervise.md](references/supervise.md) |
 | `delegate` | 交给别的 Agent、请教、选 AI、看运行记录 | [references/agents.md](references/agents.md) |
-| `evals` | 评测集：收录问答、参考答案和评分要点（仅本人的运行） | [references/agents.md](references/agents.md) |
+| `eval-evidence` | 独立查找和核对评测依据，提交待核实草稿 | [references/agents.md](references/agents.md) |
+| `evals` | 在自己的运行里提名、收录问答、参考答案和评分要点 | [references/agents.md](references/agents.md) |
 | `pair` | Pair 读工作进展、交提醒、检查清单、看进展结论或双答摘要（角色专用） | [references/agents.md](references/agents.md) |
 | `front` | 前台轮转交消息、停止工作轮（角色专用） | [references/agents.md](references/agents.md) |
 | `skills` | 技能与 Agent 档案 | 同上 |

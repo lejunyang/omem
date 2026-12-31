@@ -10,7 +10,7 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { setAttention, setNodeLevel } from "../../../src/context/sources/intake/attention.ts";
 import { auditCandidates, qualityOverview, scheduleAudit } from "../../../src/context/sources/quality/audit.ts";
 import { auditLevel, levelCandidates, levelEvidence } from "../../../src/context/sources/quality/levels.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, writePage } from "../../../src/context/wiki/store.ts";
 import * as verify from "../../../src/context/wiki/verify.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -37,7 +37,7 @@ async function setup() {
   const writer = await createRun(app, { kind: "ingest", spaceId, userId, title: "整理材料" });
   const page = (space: string, replace = false) => writePage(app, space, "refund", {
     meta: { title: "退款说明", kind: "guide" }, body: replace ? "手动改好的版本" : "退款在次日到账",
-  }, { actor: replace ? "user" : "agent", runId: replace ? null : writer.id, commit: false });
+  }, { base: pageBase(app, space, "refund"), actor: replace ? "user" : "agent", runId: replace ? null : writer.id, commit: false });
   const level = async (space: string) => {
     const doc = await upsertSource(app, { spaceId: space, kind: "doc", uri: space + "/a.md", title: "材料 " + space, text: "本周的退款条件" });
     await setAttention(app, [doc.id], "reference", "agent", { runId: writer.id, reason: "旧材料" });
@@ -79,7 +79,7 @@ it("补核指定的未核完版本，跳过已更新或已抽检的页，不夹�
   await expect(() => scheduleAudit(app, userId, ids)).rejects.toThrow();
   expect(await scheduleAudit(app, "owner", ["unknown"])).toBeNull();
   const job = (await scheduleAudit(app, "owner", ids))!;
-  await writePage(app, spaceId, "later", { meta: { title: "已更新", kind: "guide" }, body: "新版" }, { actor: "user", commit: false });
+  await writePage(app, spaceId, "later", { meta: { title: "已更新", kind: "guide" }, body: "新版" }, { base: pageBase(app, spaceId, "later"), actor: "user", commit: false });
   const check = vi.spyOn(verify, "checkPublished").mockResolvedValue({ findings: [], ai: "fake" });
   await handle(job);
   expect(check).toHaveBeenCalledTimes(1);

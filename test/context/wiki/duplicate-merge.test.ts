@@ -72,7 +72,7 @@ it("夜间任务按阅读量提议，手工补充后采纳，旧地址和版本�
   expect(detail.actions).toEqual(["adopt", "reject"]);
   await expect(decide(p, "adopt", "owner")).rejects.toMatchObject({ status: 403 });
   await expect(submitProposal(app, owner, { kind: p.ref.kind, input: p.change })).rejects.toMatchObject({ name: "ZodError" });
-  const edited = await writePage(app, space, keep.slug, { meta: keep.meta, body: keep.body + "先补充发票要求。" });
+  const edited = await writePage(app, space, keep.slug, { meta: keep.meta, body: keep.body + "先补充发票要求。" }, { base: keep.revision });
   const applied = await decide(p, "adopt", "lead");
   expect(applied).toMatchObject({ state: "applied", resultRefs: [`page:${keep.id}`] });
   const reader = { userId: (await createUser(app, { id: "reader", name: "小王" })).id, runId: null };

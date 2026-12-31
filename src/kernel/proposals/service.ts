@@ -248,7 +248,7 @@ export async function readProposalDetail(app: App, caller: ProposalCaller, ref: 
   const p = await load(app, ref, caller);
   const ask = await openProposalAsk(app, ref);
   const origins = await proposalOrigins(app, p);
-  return { proposal: p, diff: await kind.preview(app, p), actions: await actionsFor(app, kind, p, caller.userId, ask),
+  return { proposal: p, diff: await kind.preview(app, p, caller), actions: await actionsFor(app, kind, p, caller.userId, ask),
     ...(origins.some(o => o.private || o.chat) && { origins: { ...(p.origin.userId === caller.userId && { items: origins }), privateChat: origins.some(o => o.chat) } }),
     originView: { type: p.origin.type, userId: p.origin.userId }, ...(ask && { review: { askId: ask.id, version: ask.version } }) };
 }

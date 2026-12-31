@@ -9,8 +9,21 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     tables: ["item_flows", "item_tickets", "item_stages", "item_stage_log", "item_flow_rounds", "flow_objects", "flow_signals", "flow_gate_grants", "item_flow_reviews"],
     files: ["library/_flows/*.yaml"],
   },
+  object: {
+    ref: "item", tool: "read_item", key: "流程阶段编号", history: false, changes: "revision",
+    fields: [
+      { id: "item", label: "所属事项", type: "reference", target: "items", compare: ["eq"], change: "read" },
+      { id: "round", label: "当前轮次", type: "number", compare: ["eq"], change: "read" },
+      { id: "stage", label: "流程阶段", type: "text", many: true, compare: ["eq"], change: "read" },
+      { id: "state", label: "阶段状态", type: "text", many: true, compare: ["eq"], change: "read" },
+      { id: "acceptance", label: "本次业务验收状态", type: "text", many: true, compare: ["eq"], change: "confirm" },
+      { id: "reviewer", label: "本版验收人", type: "text", many: true, compare: ["eq"], change: "confirm" },
+      { id: "deliverable", label: "验收版本和依据", type: "text", many: true, change: "confirm" },
+      { id: "assignee", label: "阶段当前指派", type: "text", many: true, compare: ["eq"], change: "confirm" },
+    ],
+  },
   read: { tools: [
-    "list_flows", "read_item", "read_flow_object", "read_flow_reviews", "close_direction", "message_supervisor", "notify",
+    "list_flows", "read_acceptance", "preview_request", "read_item", "read_flow_object", "read_flow_reviews", "close_direction", "message_supervisor", "notify",
     "propose_directions", "read_ledger", "read_run", "record_finding", "record_follow_trial", "study_push", "supervise_report",
     "trial_report", "work_status",
   ], search: false, injections: [] },

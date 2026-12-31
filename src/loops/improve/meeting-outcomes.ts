@@ -9,10 +9,11 @@ import { noJudgeAction, sceneThreshold } from "../../kernel/asks/decision-log.ts
 import { decideScenePlan, type DecisionPlan } from "../../kernel/asks/decision-plan.ts";
 import { effectiveDecisionPlan } from "../../kernel/asks/plans/layers.ts";
 import { getRun, runUser } from "../../kernel/agent/run/runs.ts";
-import { decidedDeadline } from "../../context/items/changes/change-deadline.ts";
+import { guardDueChoice } from "../../context/items/changes/due.ts";
+import { applyDeadline, decidedDeadline, type Deadline } from "../../context/items/changes/change-deadline.ts";
 import { recordChange } from "../../context/items/changes/changes.ts";
 import { itemsAt, materialCandidates, type Place } from "../../context/items/members/places.ts";
-import { getItem, isClosed, upsertItem, type Item } from "../../context/items/store.ts";
+import { getItem, isClosed, type Item } from "../../context/items/store.ts";
 import { mayPropose } from "../../context/items/choices.ts";
 
 /**
@@ -61,8 +62,8 @@ export const outcomesSchema = z.object({
 });
 export type Outcomes = z.infer<typeof outcomesSchema>;
 
-type MeetingRow = { meeting_id: string; topic: string; chat_id: string | null; source_id: string | null; plan: string | null; space_id: string | null };
-const meetingOf = (app: App, id: string) => one<MeetingRow>(app.db, "select meeting_id, topic, chat_id, source_id, plan, space_id from lark_meetings where meeting_id = ?", id);
+type MeetingRow = { started_at: string; ended_at: string | null; meeting_id: string; topic: string; chat_id: string | null; source_id: string | null; plan: string | null; space_id: string | null };
+const meetingOf = (app: App, id: string) => one<MeetingRow>(app.db, "select started_at, ended_at, meeting_id, topic, chat_id, source_id, plan, space_id from lark_meetings where meeting_id = ?", id);
 
 export type MeetingLink = { item: Item; why: string };
 /** The items a meeting is about: confirmed (from what is recorded) and candidates (only alike). */
@@ -107,7 +108,7 @@ export async function outcomesTask(app: App, meetingId: string, userId: string):
     confirmed.length ? `这场会已确认关联的事项：\n${confirmed.map((c) => line(c.item, c.why)).join("\n")}` : "这场会还没有确认关联的事项。",
     candidates.length ? `只是看起来相关（还没确认，交上去由宿主判断要不要记）：\n${candidates.map((c) => line(c.item, c.reasons.join("，"))).join("\n")}` : "",
     "",
-    `会上对某件事项有决定、待办或没定下来的问题时，用 meeting_outcomes 交给宿主，一件事项调一次：decisions（谁定的、定了什么）、todos（谁、做什么、有日期就写 due）、open_questions（提了没定的）；每条都引用会议记录材料 src:${m.source_id} 的行。事项本身的截止时间明确变了才填 deadline，summary 写谁说明改期，仍在问是否延期的写 open_questions。和这些事项都无关的不用交；交过的同一场会再交不会重复记。`,
+    `会上对某件事项有决定、待办或没定下来的问题时，用 meeting_outcomes 交给宿主，一件事项调一次：decisions（谁定的、定了什么）、todos（谁、做什么、有日期就写 due）、open_questions（提了没定的）；每条都引用会议记录材料 src:${m.source_id} 的行。事项正式截止明确变了才填 deadline，summary 写谁确认的。有人承诺给测试版或答复时写 todos，仍在问是否延期的写 open_questions。和这些事项都无关的不用交；交过的同一场会再交不会重复记。`,
   ].filter((x) => x !== "").join("\n");
 }
 
@@ -143,7 +144,8 @@ async function writeOutcomes(app: App, m: MeetingRow, item: Item, o: Outcomes, r
   let deadline = "";
   if (o.deadline) await tx(app.db, async () => {
     const d = o.deadline!;
-    const r = await recordChange(app, { itemId: item.id, type: "deadline", origin: "meeting", runId, refs: d.refs, due: d.due, summary: d.summary, source: `meeting:${m.meeting_id}#deadline` });
+    const r = await recordChange(app, { itemId: item.id, type: "deadline", origin: "meeting", runId, refs: d.refs, due: d.due, summary: d.summary,
+      decisionTime: { at: m.ended_at || m.started_at }, source: `meeting:${m.meeting_id}#deadline` });
     const row = r && await one<{ id: string; item_id: string; status: string; ask_id: string | null; due: string; refs: string; summary: string }>(app.db, "select id,item_id,status,ask_id,due,refs,summary from item_changes where id = ?", r.id);
     if (row && ["noted", "asked"].includes(row.status) && await decidedDeadline(app, row, runId ?? undefined)) deadline = `截止时间改成了 ${d.due}`;
   });
@@ -229,12 +231,16 @@ registerAskHandler("meeting-outcomes", async (app, ask, ctx) => {
 
 registerAskHandler("meeting-deadline", async (app, ask, ctx) => {
   const id = String(ctx.changeId);
-  const c = await one<{ status: string; due: string | null; refs: string; summary: string }>(app.db, "select status, due, refs, summary from item_changes where id = ? and ask_id = ?", id, ask.id);
+  const c = await one<Deadline & { status: string }>(app.db,
+    "select id,item_id,status,due,refs,summary,ask_id from item_changes where id=? and item_id=? and ask_id=? and type='deadline'", id, String(ctx.itemId), ask.id);
   if (!c || c.status !== "asked") return;
   if (ask.choice === 0 && c.due) {
-    await upsertItem(app, String(ctx.itemId), { dueAt: c.due, sourceRefs: json<string[]>(c.refs, []), note: `${c.summary}（本人在卡片上选了改）` }, "user");
-    await run(app.db, "update item_changes set status = 'merged', updated_at = ? where id = ?", now(), id);
+    const item = await getItem(app, c.item_id);
+    if (item.userId !== ask.userId) throw new HttpError(403, "只有事项本人能定截止时间");
+    await tx(app.db, () => applyDeadline(app, c, "user"));
   } else await run(app.db, "update item_changes set status = 'dismissed', updated_at = ? where id = ?", now(), id);
-}, (app, ask, _ctx, by) => {
-  if (by !== ask.userId) throw new HttpError(403, "只有事项本人能定截止时间");
+}, async (app, ask, ctx, by, answer) => {
+  const item = await getItem(app, String(ctx.itemId));
+  if (by !== ask.userId || by !== item.userId) throw new HttpError(403, "只有事项本人能定截止时间");
+  if (answer.choice === 0) await guardDueChoice(app, item, String(ctx.changeId), ask.id);
 });

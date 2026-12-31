@@ -12,6 +12,15 @@ it("改栏目只发改过的字段，去掉的规定发 null；新加的不发�
   expect(formProblem(fresh)).toBe("");
   expect(sectionPatch(fresh, null)).toMatchObject({ name: "规则", kind: "guide", folder: "rules" });
   expect(sectionPatch(fresh, null)).not.toHaveProperty("sample");
+  expect(sectionPatch(fresh, null)).not.toHaveProperty("mappings");
+  const mapping = { field: "usage" as const, heading: "用途", mode: "evidence" as const };
+  const mapped = { ...section, mappings: [mapping] };
+  const edited = toForm(mapped);
+  edited.mappings[0].heading = "什么时候用";
+  expect(mapping.heading).toBe("用途");
+  expect(sectionPatch(edited, mapped)).toEqual({ mappings: [{ ...mapping, heading: "什么时候用" }] });
+  expect(formProblem({ ...edited, mappings: [mapping, mapping] })).toContain("同一小节");
+  expect(sectionPatch({ ...edited, mappings: [] }, mapped)).toEqual({ mappings: null });
   expect(formProblem({ ...fresh, folder: " / " })).toContain("目录");
   expect(formProblem({ ...fresh, chars: 20 })).toContain("200");
   // 不是现成档位的天数也留着。

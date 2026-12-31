@@ -6,6 +6,7 @@ import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, newId } from "../../../core/util.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { itemProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
+import { accepted } from "./local.ts";
 import { isSharedSpace } from "../members/people.ts";
 import { loginChoices, loginProblem, type TeamTarget } from "./login.ts";
 
@@ -58,8 +59,13 @@ export async function saveSource(app: App, spaceId: string, by: string, input: z
   });
 }
 
-/** 设了来源、这个人进得去的团队空间：别的页面从这里知道该不该给入口。 */
+/** 有可见本地需求或来源订阅的团队空间，供工作页和事项页显示入口。 */
 export async function trackedSpaces(app: App, userId: string) {
+  const result = new Map((await subscriptionSpaces(app, userId)).map(s => [s.id, s]));
+  for (const r of await accepted(app, userId)) result.set(r.space_id, { id: r.space_id, name: r.space_name });
+  return [...result.values()].sort((a, b) => a.name.localeCompare(b.name, "zh") || a.id.localeCompare(b.id));
+}
+export async function subscriptionSpaces(app: App, userId: string) {
   return seqFilter(await all<{ id: string; name: string }>(app.db, `select s.id, s.name from spaces s
     where exists(select 1 from item_provider_targets t where t.scope='space' and t.space_id=s.id) order by s.name, s.id`), s => can(app, userId, "space.read", s.id));
 }

@@ -78,24 +78,41 @@ export async function createProgressAsk(app: App, itemId: string, userId: string
   })).id;
 }
 
-/** Ask (or ask again, revising the open question). Checked first; the caller decided it may be sent now. */
-export async function askMemberProgress(app: App, input: { itemId: string; member: string; question: string; runId?: string | null; by: string }) {
-  const { item, member, link } = await checkProgressAsk(app, input.itemId, input.member, input.by);
-  const since = await unableSince(app, item.id, member.id);
-  if (since) throw new HttpError(409, `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问同一件事`);
-  const text = await questionText(app, item, input.question, link, input.by);
-  const open = await one<{ id: string }>(app.db, `select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = ?
-    and json_extract(context, '$.progressItem') = ? and json_extract(context, '$.askedBy') = ? order by created_at desc limit 1`, member.id, PROGRESS_HANDLER, item.id, input.by);
-  let askId: string, updated = false;
-  if (open) {
-    await reviseAsk(app, open.id, text);
-    askId = open.id;
-    updated = true;
-  } else {
-    askId = await createProgressAsk(app, item.id, member.id, text, { askedBy: input.by, toName: member.name, fromRun: input.runId ?? null });
-  }
-  await audit(app, input.by, "member-progress.ask", member.id, { itemId: item.id, askId, updated, runId: input.runId ?? null, question: truncate(input.question, 300) });
-  return { askId, updated, member: { id: member.id, name: member.name }, item: { id: item.id, title: item.title } };
+/** Before asking for approval, and again at delivery. Changing a personal question edits the existing card. */
+export async function progressAvailability(app: App, item: Item, memberId: string, by: string) {
+  const { blocked, reminderAllowed } = await import("./reminder-budget.ts");
+  const open = await one<{ id: string; question: string }>(app.db, `select id,question from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = ?
+    and json_extract(context, '$.progressItem') = ? and json_extract(context, '$.askedBy') = ? order by created_at desc limit 1`, memberId, PROGRESS_HANDLER, item.id, by);
+  const target = { userId: memberId, itemId: item.id, lastProgressAt: item.updatedAt };
+  const why = open ? await reminderAllowed(app, target, new Date(), false) ? null : "当前不宜修改提问，请先核对进展和权限"
+    : await blocked(app, [target], new Date(), false);
+  return { open, why };
+}
+
+export async function askMemberProgress(app: App, input: { itemId: string; member: string; question: string; runId?: string | null; by: string; verify?: (item: Item) => Promise<void> }) {
+  const { member } = await checkProgressAsk(app, input.itemId, input.member, input.by);
+  const { delivering } = await import("./reminder-budget.ts");
+  const sent = await delivering(app, member.id, async () => {
+    const { item, link } = await checkProgressAsk(app, input.itemId, member.id, input.by);
+    const since = await unableSince(app, item.id, member.id);
+    if (since) throw new HttpError(409, `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问同一件事`);
+    const { open, why } = await progressAvailability(app, item, member.id, input.by);
+    if (why) throw new HttpError(409, why);
+    const text = await questionText(app, item, input.question, link, input.by);
+    await input.verify?.(item);
+    let askId: string, updated = false;
+    if (open) {
+      if (open.question !== text) await reviseAsk(app, open.id, text);
+      askId = open.id;
+      updated = true;
+    } else {
+      askId = await createProgressAsk(app, item.id, member.id, text, { askedBy: input.by, toName: member.name, fromRun: input.runId ?? null });
+    }
+    await audit(app, input.by, "member-progress.ask", member.id, { itemId: item.id, askId, updated, runId: input.runId ?? null, question: truncate(input.question, 300) });
+    return { askId, updated, member: { id: member.id, name: member.name }, item: { id: item.id, title: item.title } };
+  });
+  if (!sent) throw new HttpError(409, "正在给这位成员发送提醒，请先核对送达记录");
+  return sent;
 }
 
 registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
@@ -116,8 +133,9 @@ registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
   }
   await run(app.db, "delete from kv where key = ?", COOL(item.id, ask.userId));
   // The answer word for word, once: keyed by this question.
-  await recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
+  const change = await recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
     summary: `${who}${ctx.together ? "（一起回答的）" : ""}：${said}`, detail: said, runId: null });
+  if (change?.created) await (await import("../commitments/store.ts")).newProgress(app, item, change.id);
   if (team) return; // 共同的线由 tellLineChanges 汇总通知，别的回答就在那个群里。
   await notify(app, { userId: asker, title: `${who}回了「${truncate(item.title, 30)}」的进展`, body: truncate(said, 1500), urgency: "later", link: `#/work/${item.id}` });
 }, (_app, ask, _ctx, by) => {

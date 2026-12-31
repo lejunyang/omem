@@ -1,9 +1,10 @@
 import { moduleOn } from "../lib/caps.js";
+import { topics } from "./topics/index.js";
 import { tracking } from "./tracking/index.js";
 import type { NavEntry, WebModule } from "./types.js";
 import { uiDesign } from "./uidesign/index.js";
 
-const modules: WebModule[] = [uiDesign, tracking];
+const modules: WebModule[] = [uiDesign, tracking, topics];
 
 // Register the addresses once, including on a cold start before /api/me arrives. Disabled pages
 // redirect home. The remaining contributions all read the same modulesOff list from /api/me.

@@ -195,6 +195,17 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     expect(notices[0].body).toContain(t.src(5));
   });
 
+  it("迟到的旧会议结论不能覆盖后来已确认的期限，也不制造一次改期通知", async () => {
+    const t = await setup();
+    await upsertItem(t.app, t.line.id, { dueAt: "2026-12-18" }, "user");
+    const input = { item_id: t.line.id, deadline: { due: "2026-12-11", summary: "补录了上次会议的日期", refs: [t.src(5)] } };
+    const r = await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", input);
+    expect(r.text).not.toContain("截止时间改成了");
+    expect((await getItem(t.app, t.line.id)).dueAt).toBe("2026-12-18");
+    expect(await one(t.app.db, "select status from item_changes where item_id=? and type='deadline'", t.line.id)).toMatchObject({ status: "dismissed" });
+    expect(await all(t.app.db, "select id from notifications where title like '%截止时间变了'")).toHaveLength(0);
+  });
+
   it("已经发出的会议改期卡仍能回答", async () => {
     const t = await setup();
     const id = (await t.summaryRun()).id;

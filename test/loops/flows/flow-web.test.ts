@@ -4,6 +4,14 @@ import { boardLine, duration, heldBy, nextWords, ownerTurn, stageActions, stageC
 const at = "2026-11-15T00:00:00Z";
 const s = (patch: Partial<FlowStage> = {}): FlowStage => ({ id: "push", name: "推送", instruction: "核对评审后推送", state: "pending", attempt: 1, since: at, enteredAt: at, doneAt: null, by: null, waitingOn: null, evidence: [], note: "", gate: "auto", fixed: false, question: null, carrier: { kind: "owner", label: "本人" }, ...patch });
 describe("流程呈现", () => {
+  it("本版验收只能由本人打开原卡。事项主人可以重派，不能替点或跳过", () => {
+    const stage = s({ state: "doing", waitingOn: "小林", assignee: { id: "lin", name: "小林" },
+      acceptance: { status: "review", version: "清单第 2 版", reviewer: "小林" } });
+    expect(stageActions(stage, "lin")).toEqual([]);
+    expect(stageActions(stage, "owner").map(a => a.action)).toEqual(["reopen"]);
+    expect(nextWords(stage)).toContain("清单第 2 版");
+    expect(nextWords(stage)).not.toContain("做完了");
+  });
   it("时长有分钟、小时、天边界，未来时间不显示负数", () => {
     for (const [minutes, word] of [[0, "不足 1 分钟"], [1, "1 分钟"], [59, "59 分钟"], [60, "1 小时"], [1439, "23 小时"], [1440, "1 天"]] as const) expect(duration(at, Date.parse(at) + minutes * 60000)).toBe(word);
     expect(duration(at, Date.parse(at) - 1000)).toBe("不足 1 分钟");

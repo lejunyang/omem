@@ -28,9 +28,11 @@ export async function longTask({ p, prompt, say, conn }: Scenario) {
     }
     const call = `step-${++s.done}`;
     s.used += 20_000;
-    await update({ sessionUpdate: "tool_call", toolCallId: call, title: "读一份材料", kind: "read", status: "in_progress" });
+    const returned = s.done === 1 ? process.env.FAKE_READ_RESPONSE : undefined;
+    await update({ sessionUpdate: "tool_call", toolCallId: call, title: returned ? "read_source" : "读一份材料", kind: "read", status: "in_progress" });
     await update({ sessionUpdate: "usage_update", used: s.used, size: 256_000 });
-    await update({ sessionUpdate: "tool_call_update", toolCallId: call, status: "completed" });
+    await update({ sessionUpdate: "tool_call_update", toolCallId: call, status: "completed",
+      ...(returned && { content: [{ type: "content", content: { type: "text", text: returned } }] }) });
     // Where a cancel reaches it.
     await new Promise((done) => setTimeout(done, 15));
     while (s.done === 1 && process.env.FAKE_GAP_FILE && !existsSync(process.env.FAKE_GAP_FILE)) await new Promise((done) => setTimeout(done, 50));

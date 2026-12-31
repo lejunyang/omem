@@ -8,7 +8,7 @@ import { run } from "../../../src/core/db.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
 import {
   clearContextRegistryForTests, contextInjection, contextPredicate, registerContext,
-  registerContextInjection, registerContextPredicate, sealContextBindings, validateContextRegistry,
+  registerContextInjection, registerContextPredicate, registerObjectReader, sealContextBindings, validateContextRegistry,
 } from "../../../src/kernel/modules/context-registry.ts";
 import type { InjectionInput, Slot } from "../../../src/kernel/modules/context-types.ts";
 import { contextDeclarations as memory } from "../../../src/context/memory/context.ts";
@@ -85,6 +85,7 @@ describe("memory injection bindings", () => {
     const others = [...sources, ...search, ...pages, ...metrics, ...work, ...items, ...skills, ...agents, ...profiles, ...cases];
     registerContext("other-providers", others);
     for (const declaration of others) {
+      if (declaration.object) registerObjectReader("other-providers", declaration.id, { read: async () => ({ status: "unavailable", records: [] }) });
       for (const injection of declaration.read.injections) {
         for (const slot of injection.slots) {
           registerContextInjection("stub", injection.id, slot, injection.inputs[slot]!, { mode: "sync", render: () => "" });

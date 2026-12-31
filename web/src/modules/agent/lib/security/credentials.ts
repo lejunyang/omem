@@ -19,6 +19,8 @@ export type Credential = {
   name: string;
   describe: string;
   required: boolean;
+  /** A helper login belongs only to this person. */
+  personal?: boolean;
   state: CredentialState;
   user?: string;
   /** Milliseconds since the epoch. */

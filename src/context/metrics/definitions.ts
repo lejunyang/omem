@@ -1,20 +1,23 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError, json } from "../../core/util.ts";
+import { spacesWithCapabilityFor } from "../../kernel/identity/visibility/readers.ts";
+import { readableSourceIds } from "../../kernel/identity/visibility.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
+import { clashes, keysFor, matching, mention, nameIssues, tableName, tableOf, verifyIdentity, type Subject } from "./identity.ts";
 import { citeCounts } from "../sources/links/cites.ts";
+
+export { definitionKey } from "./identity.ts";
 
 /**
  * Data definitions (口径条目): one work file per data object — an event, a table, a data set, a
  * dashboard, a metric, an interface — at `数据/口径/<系统>/<对象>.md` in the space the data is looked up
- * for. A file is an original like any other: searched, cited with `src:`, versioned in the data
- * directory's Git. The data-source catalog (`数据/数据源目录.md`) stays an overview of the systems and
+ * for. A file is an original like any other: searched, cited with `src:`, guarded by its work revision. The data-source catalog (`数据/数据源目录.md`) stays an overview of the systems and
  * points at these. The host knows only the generic shape (built-in skill data-sources): which system,
  * what the object is, fields and values, filters, when it was last confirmed. Names of platforms,
  * tables or events are the owner's data and never in code.
  *
- * One object, one file: a write of a new entry whose object (or alias) is already an entry elsewhere in
- * the space is refused with that entry's path, so the same table is not filed twice under another case
- * or with and without its database. An entry is changed by rewriting it, never by appending.
+ * A table is unique by its full name within one space. Its other names can be used for discovery only.
  */
 
 export const DEF_DIR = "数据/口径";
@@ -26,17 +29,7 @@ const clean = (path: string) => path.replace(/\\/g, "/").replace(/^work\//, "").
 export const isDefinitionPath = (path: string) => clean(path).startsWith(`${DEF_DIR}/`) && clean(path).length > DEF_DIR.length + 1;
 export const isCatalogPath = (path: string) => clean(path) === CATALOG_PATH || clean(path) === CATALOG_PATH.replace(/\.md$/, "");
 
-/**
- * The name an object is known by, for telling two names of one object apart: case, quotes and spaces
- * do not count, nor the database or schema in front of a table (`db.orders` and `ORDERS` are one).
- */
-export function definitionKey(name: string) {
-  const s = name.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》]/g, "").replace(/\s+/g, "").replace(/\.md$/, "");
-  const last = s.slice(s.lastIndexOf(".") + 1);
-  return /^\d/.test(last) ? s : last;
-}
-
-export type DefinitionHead = { system: string; object: string; kind: string; aliases: string[]; lastConfirmed: string | null; /** What its 待确认 section lists: sources disagree, and later evidence is to settle it. */ unsettled: string[] };
+export type DefinitionHead = Subject & { system: string; lastConfirmed: string | null; /** What its 待确认 section lists: sources disagree, and later evidence is to settle it. */ unsettled: string[] };
 
 /** The points of the 待确认 section, one per top-level list line (or paragraph). */
 function unsettledPoints(text: string) {
@@ -50,82 +43,114 @@ function unsettledPoints(text: string) {
 export function parseDefinition(path: string, text: string): DefinitionHead {
   const p = clean(path).slice(DEF_DIR.length + 1).replace(/\.md$/i, "").split("/");
   // A blank field ends at the newline. In particular, the following date is never an alias.
-  const line = (label: string) => new RegExp(`^[ \\t]*[-*]?[ \\t]*\\**${label}\\**[ \\t]*[:：][ \\t]*\\**[ \\t]*(.*)$`, "m").exec(text)?.[1]?.trim() ?? "";
-  const title = /^#[ \t]+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
-  const confirmed = /最近确认\**[ \t]*[:：][ \t]*\**[ \t]*(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? null;
+  const header = text.split(/^(?:#{2,}\s|[ \t]*(?:`{3,}|~{3,}))/m, 1)[0];
+  const lines = (label: string) => [...header.matchAll(new RegExp(`^[ \\t]*[-*]?[ \\t]*\\**${label}\\**[ \\t]*[:：][ \\t]*\\**[ \\t]*(.*)$`, "gm"))].map(m => m[1].trim());
+  const line = (label: string) => lines(label)[0] ?? "";
+  const title = /^#[ \t]+(.+)$/m.exec(header)?.[1]?.trim() ?? "";
+  const kind = line("种类");
+  const table = tableOf(path, kind, title, [...lines("完整表名"), ...lines("表名")].filter(Boolean).join("\n"));
+  const confirmed = /^(\d{4}-\d{2}-\d{2})/.exec(line("最近确认"))?.[1] ?? null;
   return {
     system: line("系统") || (p.length > 1 ? p[0] : ""),
     object: title || p[p.length - 1],
-    kind: line("种类"),
+    kind, ...(table && { table }),
     aliases: line("别名").split(/[、,，;；]/).map((a) => a.trim()).filter(Boolean),
     lastConfirmed: confirmed,
     unsettled: unsettledPoints(text),
   };
 }
 
-type EntryRow = { id: string; space_id: string; uri: string; title: string; text: string; updated_at: string };
-export type Definition = DefinitionHead & { id: string; spaceId: string; path: string; updatedAt: string; keys: string[] };
+type EntryRow = { id: string; space_id: string; uri: string; title: string; text: string; updated_at: string; visibility: string; meta: string };
+export type Definition = DefinitionHead & { id: string; spaceId: string; path: string; updatedAt: string; keys: string[]; restricted: boolean; item: string | null };
 
-const entries = async (app: App, spaces: string[] | null, limit?: number) =>
-  (await all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
-    ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri${limit ? " limit ?" : ""}`, ...(spaces ? [JSON.stringify(spaces)] : []), ...(limit ? [limit] : [])))
+type Bodies = Map<string, Pick<EntryRow, "text" | "meta">>;
+const entries = async (app: App, spaces: string[] | null, forWrite = false, bodies?: Bodies) =>
+  (await all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at, visibility, meta from sources where kind = 'work' and deleted_at is null and (? = 1 or visibility <> 'private') and uri like 'work/${DEF_DIR}/%'
+    ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri`, forWrite ? 1 : 0, ...(spaces ? [JSON.stringify(spaces)] : [])))
     .map((r): Definition => {
       const path = r.uri.slice(5);
       const head = parseDefinition(path, r.text);
-      const file = path.split("/").pop()!.replace(/\.md$/i, "");
-      return { ...head, id: r.id, spaceId: r.space_id, path, updatedAt: r.updated_at, keys: [...new Set([head.object, file, ...head.aliases].map(definitionKey).filter(Boolean))] };
+      bodies?.set(r.id, { text: r.text, meta: r.meta });
+      return { ...head, id: r.id, spaceId: r.space_id, path, updatedAt: r.updated_at, keys: keysFor(head, path), item: json<{ links?: { item?: string } }>(r.meta, {}).links?.item ?? null, restricted: r.visibility !== "space" };
     });
 
-/** The entries of some spaces (null: all), with how often each was cited by an answer or a page. */
-export async function listDefinitions(app: App, spaces: string[] | null) {
-  const list = await entries(app, spaces);
-  const uses = await citeCounts(app, list.map((d) => d.id));
-  return list.map((d) => ({ ...d, uses: uses.get(d.id) ?? 0 }));
+/** Readers see neither names nor collisions from entries outside their current access. */
+async function accessible(app: App, spaces: string[] | null, user: string | readonly string[], bodies?: Bodies) {
+  if (!contextActive("definitions") || spaces?.length === 0) return [];
+  const scope = await spacesWithCapabilityFor(app, typeof user === "string" ? [user] : user, "sources.view");
+  const allowed = scope ? scope.filter(s => !spaces || spaces.includes(s)) : spaces;
+  if (allowed?.length === 0) return [];
+  const list = await entries(app, allowed, false, bodies);
+  const ids = await readableSourceIds(app, user, list.map(d => d.id));
+  return list.filter(d => ids.has(d.id));
+}
+
+export const readableDefinitions = (app: App, spaces: string[] | null, user: string | readonly string[]) =>
+  accessible(app, spaces, user);
+
+export async function listDefinitions(app: App, spaces: string[] | null, user: string) {
+  const bodies: Bodies = new Map();
+  const list = await accessible(app, spaces, user, bodies);
+  const ids = list.map(d => d.id);
+  const uses = await citeCounts(app, ids), issues = nameIssues(list);
+  const { preview } = await import("./definition/quality.ts");
+  const { flagsFromMeta } = await import("../sources/guard.ts");
+  const { notesOf } = await import("../sources/intake/attention.ts");
+  const notes = await notesOf(app, ids);
+  return list.map(d => {
+    const body = bodies.get(d.id)!;
+    const held = flagsFromMeta(body.meta).length || notes.get(d.id)?.some(n => ["wrong", "exclude", "outdated"].includes(n.kind));
+    return { ...d, uses: uses.get(d.id) ?? 0, nameIssues: issues.get(d.id) ?? [],
+      layout: held ? null : preview(d.path, body.text) };
+  });
 }
 
 /** The entries with something in their 待确认 section, latest first. */
-export async function unsettledDefinitions(app: App, spaces: string[] | null) {
-  return (await all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
-    and text like '%# 待确认%' ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by updated_at desc`, ...(spaces ? [JSON.stringify(spaces)] : [])))
-    .filter((r) => unsettledPoints(r.text).length);
+export async function unsettledDefinitions(app: App, spaces: string[] | null, user: string) {
+  const list = await readableDefinitions(app, spaces, user);
+  return list.filter(d => d.unsettled.length).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .map(d => ({ id: d.id, title: d.object, uri: "work/" + d.path, updated_at: d.updatedAt }));
 }
 
-/** The entry for an object by any of its names, in these spaces: the same object is one entry. */
-export async function findDefinition(app: App, spaces: string[] | null, name: string): Promise<Definition | null> {
-  const key = definitionKey(name);
-  if (!key) return null;
-  return (await entries(app, spaces)).find((d) => d.keys.includes(key)) ?? null;
+/** Only a unique, qualified table or a non-table object can select a target for an update. */
+export async function findDefinition(app: App, spaces: string[] | null, name: string, user: string) {
+  const results = matching(await readableDefinitions(app, spaces, user), name);
+  const d = results[0];
+  return results.length === 1 && (!d.table || d.table.name === tableName(name)) ? d : null;
 }
 
-/** The entries a text names an object of, longest name first: what a reading checks new definitions against. */
-export async function definitionsNamed(app: App, spaceId: string, text: string, limit = 20): Promise<Definition[]> {
-  const said = text.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》\s]/g, "");
-  const longest = (d: Definition) => Math.max(0, ...d.keys.filter(k => k.length > 1 && said.includes(k)).map(k => k.length));
-  return (await entries(app, [spaceId])).map(d => ({ d, n: longest(d) })).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, limit).map(x => x.d);
+export async function definitionsNamed(app: App, spaceId: string, text: string, user: string, limit = 20): Promise<Definition[]> {
+  const said = text.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》]/g, "").replace(/\s*\.\s*/g, ".");
+  const list = await readableDefinitions(app, [spaceId], user);
+  const identified = new Set(list.flatMap(d => d.table?.name ? [d.table.name] : [])), compact = said.replace(/\s+/g, "");
+  return list.map(d => ({ d, n: mention(d, d.table ? said : compact, identified) }))
+    .filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, limit).map(x => x.d);
 }
 
-/** Match all names in one bounded read of the target's definitions, without citation-count queries. */
-export async function matchingDefinitions(app: App, spaceId: string, names: string[]): Promise<Definition[]> {
-  const keys = new Set(names.map(definitionKey).filter(Boolean));
-  const list = await entries(app, [spaceId], 1001);
-  if (list.length > 1000) throw new HttpError(409, "目标空间口径超过 1000 份，请先整理口径后再晋升");
-  return list.filter(d => d.keys.some(key => keys.has(key)));
+/** Lookup returns all candidates. Callers that intend to write use identityMatches instead. */
+export async function matchingDefinitions(app: App, spaceId: string, names: string[], user: string) {
+  const list = await readableDefinitions(app, [spaceId], user);
+  return [...new Set(names.flatMap(name => matching(list, name)))];
 }
 
-/**
- * Before a work file is written: entries and the catalog are changed by rewriting, not by adding a dated
- * section at the end; a new entry for an object that already has one (any of its names) is refused with
- * the path to change instead.
- */
-export async function checkDefinitionWrite(app: App, spaceId: string, path: string, text: string, mode: "replace" | "append" | undefined) {
+export async function identityMatches(app: App, spaceId: string, subjects: { path: string; head: Subject }[]) {
+  const list = await entries(app, [spaceId], true);
+  return list.filter(d => subjects.some(s => clashes(s.head, s.path, d)));
+}
+
+/** A replacement also checks the identity of the previous revision at the same path. */
+export async function checkDefinitionWrite(app: App, spaceId: string, path: string, text: string, mode: "replace" | "append" | undefined, moving?: { id: string; uri: string }) {
   if (!isDefinitionPath(path) && !isCatalogPath(path)) return;
   if (mode === "append") throw new HttpError(400, `${isCatalogPath(path) ? "数据源目录" : "口径条目"}不追加：读出整份，把新的内容改进对应的地方（字段含义、筛选、最近确认），用 mode=replace 整份写回`);
   if (!isDefinitionPath(path)) return;
   const here = clean(path);
   const head = parseDefinition(here, text);
-  const file = here.split("/").pop()!.replace(/\.md$/i, "");
-  const keys = new Set([head.object, file, ...head.aliases].map(definitionKey).filter(Boolean));
-  const other = (await entries(app, [spaceId])).find((d) => d.path.replace(/\.md$/i, "") !== here.replace(/\.md$/i, "") && d.keys.some((k) => keys.has(k)));
+  const list = await entries(app, [spaceId], true);
+  const prior = moving && isDefinitionPath(moving.uri) ? parseDefinition(moving.uri, text) : list.find(d => d.path === here);
+  verifyIdentity(head, prior);
+  const other = list.find(d => d.id !== moving?.id && d.path !== here && clashes(head, here, d));
+  if (other?.restricted) throw new HttpError(409, "已有受限条目。请让有权核实的维护者处理");
+  if (other?.table) throw new HttpError(409, `这个完整表名已经有口径条目：${other.path}（src:${other.id}）。请核实后改原条目`);
   if (other) throw new HttpError(409, `这个对象已经有口径条目：${other.path}（src:${other.id}）。改那一份；同一个对象换了叫法就把新叫法写进它的“别名”`);
 }
 

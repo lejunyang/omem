@@ -13,6 +13,7 @@ import { columns, quote, rowBatches, valuesFor } from "./secure/batches.ts";
 export const OWN_TABLES = {
   credential_kinds: "凭据类型", decision_plan_layers: "判断方案的改动",
   eval_cases: "评测题", eval_runs: "评测", eval_results: "评测结果", eval_pairs: "两两比较",
+  eval_expectations: "独立预期", eval_cohorts: "知识题组", eval_retrieval_reports: "知识回归报告",
 } as const;
 
 /** Replace each table inside the merge transaction, including empty tables. */

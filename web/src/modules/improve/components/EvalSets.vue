@@ -7,6 +7,7 @@ import { HEALTH, RUN_STATUS, origin, pct, type EvalCase, type EvalItem, type Ret
 import EvalCaseSheet from "./EvalCaseSheet.vue";
 import EvalNewSheet from "./EvalNewSheet.vue";
 import EvalRunView from "./EvalRunView.vue";
+import KnowledgeSets from "./knowledge/KnowledgeSets.vue";
 import WorldResults from "./WorldResults.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -24,7 +25,8 @@ import MetricRow from "../../../ui/charts/MetricRow.vue";
  */
 type Status = { judge: { profile: string; model: string | null } | null; notice: string | null; cases: { active: number; stale: number; retired: number; byAssistant: number }; running: string | null; lastCollect: { at: string; added: string[]; retired: number } | null };
 
-const tab = ref<"cases" | "runs" | "worlds">("cases");
+const tab = ref<"cases" | "runs" | "worlds" | "knowledge">("cases");
+const refresh = ref(0);
 const status = ref<Status | null>(null);
 const cases = ref<EvalCase[] | null>(null);
 const runs = ref<EvalItem[] | null>(null);
@@ -91,12 +93,17 @@ const lead = computed(() => {
   return `${s.cases.active} 道在用${s.cases.byAssistant ? `，其中 ${s.cases.byAssistant} 道是助手挑的` : ""}${s.cases.stale ? `，${s.cases.stale} 道过期` : ""}${last}`;
 });
 /** What a new evaluation would run when started from the list as filtered now. */
-const filtered = computed(() => (scope.value !== "active" || tag.value || search.value.trim() ? shown.value.map((c) => c.id) : null));
+const filtered = computed(() => (scope.value !== "active" || tag.value || search.value.trim() ? shown.value.filter(c => c.kind !== "knowledge").map((c) => c.id) : null));
 
 async function runRetrieval() {
+  if (filtered.value && filtered.value.length > 500) {
+    toast("筛选后超过 500 题，请按标签或关键词缩小范围再评测。", "error");
+    return;
+  }
+  retrieval.value = null;
   retrieving.value = true;
   try {
-    retrieval.value = await post<RetrievalReport>("/api/evals/retrieval", filtered.value ? { caseIds: filtered.value.slice(0, 500) } : { set: "default" });
+    retrieval.value = await post<RetrievalReport>("/api/evals/retrieval", filtered.value ? { caseIds: filtered.value } : { set: "default" });
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
@@ -108,13 +115,15 @@ const retrievalFigures = computed(() => {
   if (!r) return [];
   const n = (x: number) => (100 * x).toFixed(1);
   return [
+    { label: "前 10 条命中行段", value: n(r.strictRecall10), unit: "%", hint: "每道题命中原答引用行段的比例，按题平均" },
+    { label: "前 10 条找齐", value: r.complete10, unit: " 题", hint: "前 10 条覆盖所有引用的材料、页面和记忆，材料须命中引用行段" },
     { label: "nDCG@10", value: n(r.ndcg10), hint: "标准证据在前 10 条里排得多靠前，满分 100" },
     { label: "前 10 条找到", value: n(r.recall10), unit: "%", hint: "Recall@10：标准证据有多少出现在前 10 条" },
     { label: "前 50 条找到", value: n(r.recall50), unit: "%", hint: "Recall@50" },
     { label: "MRR@10", value: n(r.mrr10), hint: "第一条标准证据排第几，取倒数再平均，满分 100" },
   ];
 });
-const missedRows = computed(() => (retrieval.value?.rows ?? []).filter((r) => r.found10 < r.gold).slice(0, 12));
+const missedRows = computed(() => (retrieval.value?.rows ?? []).filter((r) => r.strict10 < r.gold).slice(0, 12));
 
 function started(id: string) {
   creating.value = false;
@@ -133,36 +142,47 @@ const runLine = (r: EvalItem) => {
 
 <template>
   <section class="ev">
-    <HelpText v-if="tab !== 'worlds'" lead>
+    <HelpText v-if="tab === 'knowledge'" lead>按固定的问题和依据检查检索结果。报告区分目标对象和有效行段。对照算法时选用同一份冻结库，工作文件专查独立标示。</HelpText>
+    <HelpText v-else-if="tab !== 'worlds'" lead>
       把问过的问题固定成题，换模型、提示词或技能时拿它们重答一遍，并排比较谁答得好。一道题留下问题、当时引用的证据和外部查询的返回。重跑时知识库照常现查（只看得到提问那一刻之前的内容），外部查询只给当时查到过的结果，不会真的再查。同一次评测里的几个配置是同一时间在同一份知识库上跑的，可以互相比；不同日期的两次评测之间知识库变了，分数不能直接比。
     </HelpText>
     <HelpText v-else lead>把某一刻的整份知识库冻结下来，在副本里重写 Wiki、更新页面、整理记忆、检索，看换了设置之后变好还是变差。库不再变，隔多久跑的结果都能直接比。冻结和跑评测用命令行，这里看结果。</HelpText>
     <div class="ev-head">
-      <UiSegmented v-model="tab" size="sm" aria-label="看题、评测，还是冻结库上的结果" :options="[{ value: 'cases', label: `题${cases ? ` ${cases.length}` : ''}` }, { value: 'runs', label: `评测${runs ? ` ${runs.length}` : ''}` }, { value: 'worlds', label: '冻结库' }]" @change="openRun = null" />
+      <UiSegmented v-model="tab" size="sm" aria-label="评测集视图" :options="[{ value: 'cases', label: `题${cases ? ` ${cases.length}` : ''}` }, { value: 'runs', label: `评测${runs ? ` ${runs.length}` : ''}` }, { value: 'knowledge', label: '知识回归' }, { value: 'worlds', label: '冻结库' }]" @change="openRun = null" />
       <span class="spacer" />
-      <template v-if="tab !== 'worlds'">
+      <template v-if="tab === 'cases' || tab === 'runs'">
       <button type="button" class="btn ghost sm" :disabled="retrieving || !cases?.length" title="不起 Agent：用每道题的问题查现在的索引，看当时引用的证据排在哪" @click="runRetrieval">{{ retrieving ? "正在查…" : "检索评测" }}</button>
       <button type="button" class="btn primary sm" :disabled="!cases?.length" @click="creating = true">新建一次评测</button>
       </template>
     </div>
     <WorldResults v-if="tab === 'worlds'" />
+    <KnowledgeSets v-else-if="tab === 'knowledge'" :refresh="refresh" @show="id => openCase = id" @cases="tab = 'cases'" />
     <template v-else>
     <p v-if="status?.notice" class="warn small">{{ status.notice }} <RouterLink :to="{ path: '/agents', query: { tab: 'agents', role: 'eval-judge' } }">去选</RouterLink></p>
 
     <div v-if="retrieval" class="retrieval">
       <div class="row">
         <strong class="small">检索评测</strong>
-        <span class="muted small">{{ retrieval.mode }} · {{ retrieval.cases }} 题有标准证据<template v-if="retrieval.withoutEvidence">，另有 {{ retrieval.withoutEvidence }} 题原回答没有引用，不计</template> · 平均 {{ retrieval.avgMs }} 毫秒</span>
+        <span class="muted small">{{ retrieval.cases }} / {{ retrieval.total }} 题计分，空结果 {{ retrieval.empty }} 题</span>
         <span class="spacer" />
         <button type="button" class="btn ghost sm" @click="retrieval = null">收起</button>
       </div>
+      <p class="muted small">{{ retrieval.mode }}<template v-if="retrieval.cases"> · 平均 {{ retrieval.avgMs }} 毫秒，P95 {{ retrieval.p95Ms }} 毫秒</template></p>
       <MetricRow v-if="retrieval.cases" :items="retrievalFigures" even />
-      <p v-if="retrieval.cases && !missedRows.length" class="muted small">每道题的标准证据都在前 10 条里。</p>
+      <p v-if="retrieval.cases" class="small">前两项要求命中引用行段，后四项沿用旧算法，命中同一材料的其他段落也有分。</p>
+      <details v-if="retrieval.skipped.length" class="small">
+        <summary>有 {{ retrieval.skipped.length }} 题未计分</summary>
+        <div v-for="r in retrieval.skipped.slice(0, 12)" :key="r.caseId" class="miss">
+          <button type="button" class="linkish title" @click="openCase = r.caseId">{{ r.title }}</button>
+          <span class="muted">{{ r.message }}</span>
+        </div>
+        <p v-if="retrieval.skipped.length > 12" class="muted">这里只列前 12 题。可按标签缩小范围，或在命令行查看完整结果。</p>
+      </details>
       <div v-for="r in missedRows" :key="r.caseId" class="miss small">
         <button type="button" class="linkish title" @click="openCase = r.caseId">{{ r.title }}</button>
-        <span class="muted">前 10 条里找到 {{ r.found10 }} / {{ r.gold }}<template v-if="r.missed.length">，前 50 条里也没有：{{ r.missed.slice(0, 3).join("、") }}</template></span>
+        <span class="muted">前 10 条命中行段 {{ r.strict10 }} / {{ r.gold }}，{{ !r.hits ? "空结果" : r.firstStrictAt ? "首次命中在第 " + r.firstStrictAt + " 条" : "前 50 条没有命中行段" }}<template v-if="r.later">，部分内容后来有改动</template><template v-if="r.missed.length">，未找到的材料有 {{ r.missed.slice(0, 3).join("、") }}</template></span>
       </div>
-      <p class="muted small">换向量或重排模型后先看这几个数：用命令行 <code>omem eval retrieval</code> 可以临时换重排模型、关掉某一路再比。</p>
+      <p class="muted small">当前索引无法还原历史排名。用 <code>omem eval retrieval --experience</code> 可单独对照提问前其他会话的使用记录。</p>
     </div>
 
     <Skeleton v-if="!cases && !failed" :rows="5" />
@@ -190,7 +210,8 @@ const runLine = (r: EvalItem) => {
               <span>提问于 {{ relTime(c.asOf) }}</span>
               <span v-if="(c.turnCount ?? 1) > 1" class="badge" title="整段会话收成的题：重答时一轮轮接着问">{{ c.turnCount }} 轮</span>
               <span v-for="t in c.tags" :key="t" class="badge">{{ t }}</span>
-              <span v-if="c.reference || c.rubric.length" class="badge ok">有参考答案</span>
+              <span v-if="c.kind === 'knowledge'" class="badge">只查知识</span>
+              <span v-else-if="c.reference || c.rubric.length" class="badge ok">有参考答案</span>
               <span v-else class="badge">没有参考答案</span>
               <span v-if="!c.complete" class="badge warn" :title="c.missing.join('\n')">材料不全</span>
               <span v-if="c.status === 'stale'" class="badge warn">过期</span>
@@ -222,7 +243,7 @@ const runLine = (r: EvalItem) => {
     </template>
     </template>
 
-    <EvalCaseSheet v-if="openCase" :id="openCase" @close="openCase = null" @changed="load" />
+    <EvalCaseSheet v-if="openCase" :id="openCase" @close="openCase = null" @changed="() => { refresh++; load(); }" />
     <EvalNewSheet v-if="creating" :active="status?.cases.active ?? 0" :tags="tags" :filtered="filtered" @close="creating = false" @started="started" />
   </section>
 </template>
@@ -307,6 +328,12 @@ const runLine = (r: EvalItem) => {
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+.retrieval > .row {
+  flex-wrap: wrap;
+}
+.retrieval > .row strong {
+  white-space: nowrap;
+}
 .retrieval code {
   overflow-wrap: anywhere;
   word-break: break-all;
@@ -316,6 +343,7 @@ const runLine = (r: EvalItem) => {
   gap: 2px;
   min-width: 0;
 }
+.knowledge-sets :deep(.linkish),
 .linkish {
   padding: 0;
   border: 0;
@@ -324,6 +352,7 @@ const runLine = (r: EvalItem) => {
   font: inherit;
   cursor: pointer;
 }
+.knowledge-sets :deep(.linkish:hover),
 .linkish:hover {
   text-decoration: underline;
 }

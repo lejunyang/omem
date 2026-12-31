@@ -13,6 +13,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import ItemMaterials from "../components/ItemMaterials.vue";
 import FindingList from "../../profiles/components/FindingList.vue";
 import ItemPlaces from "../components/ItemPlaces.vue";
+import ItemCommitments from "../components/ItemCommitments.vue";
 import ItemFlow from "../../flows/components/ItemFlow.vue";
 import ItemObjects from "../components/ItemObjects.vue";
 import ItemSignals from "../../tracking/components/signals/ItemSignals.vue";
@@ -245,6 +246,7 @@ async function addNote() {
           <span class="spacer" />
           <button v-if="canEdit" class="btn sm" @click="keep(detail.item)">{{ closedStatuses.includes(detail.item.status) ? "恢复" : "保留" }}</button>
         </div>
+        <ItemCommitments v-if="detail.commitments" :item-id="detail.item.id" :data="detail.commitments" :editable="!!canEdit" />
         <ItemTier :item-id="detail.item.id" />
         <ItemExternal v-if="detail.external" :item-id="detail.item.id" :external="detail.external" :editable="canEdit" @changed="loadDetail" />
         <ItemSignals v-if="moduleOn('tracking')" :item-id="detail.item.id" :space="detail.item.spaceId" />

@@ -9,12 +9,14 @@ import { contextDeclarations as skills } from "../../../src/context/skills/conte
 import { contextDeclarations as memory } from "../../../src/context/memory/context.ts";
 import { contextDeclarations as sources } from "../../../src/context/sources/context.ts";
 import { contextDeclarations as metrics } from "../../../src/context/metrics/context.ts";
+import { contextDeclarations as wiki } from "../../../src/context/wiki/context.ts";
+import { contextDeclarations as search } from "../../../src/context/search/context.ts";
 import { contextDeclarations as work } from "../../../src/context/work/context.ts";
 import { contextDeclarations as items } from "../../../src/context/items/context.ts";
 import { contextDeclarations as cases } from "../../../src/loops/intake/context.ts";
 import {
   clearContextRegistryForTests, contextInjection, contextPredicate, registerContext,
-  registerContextInjection, registerContextPredicate, sealContextBindings,
+  registerContextInjection, registerContextPredicate, registerObjectReader, sealContextBindings,
 } from "../../../src/kernel/modules/context-registry.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -44,8 +46,9 @@ async function render(payload: AgentsIndexEnvironmentInput): Promise<string> {
 const bytes = (actual: string, expected: string) => expect(Buffer.from(actual, "utf8")).toEqual(Buffer.from(expected, "utf8"));
 
 it("首批其他声明用最小假绑定补齐，K0 六槽和 agents.skills 的 input 名和同步绑定 seal 通过", () => {
-  for (const declarations of [memory, sources, metrics, work, items, cases]) {
+  for (const declarations of [memory, sources, metrics, work, items, cases, wiki, search]) {
     registerContext(declarations[0].id, declarations);
+    for (const d of declarations) if (d.object) registerObjectReader(declarations[0].id, d.id, { read: async () => ({ status: "unavailable", records: [] }) });
     for (const declaration of declarations) for (const injection of declaration.read.injections) for (const slot of injection.slots) {
       registerContextInjection(declaration.id, injection.id, slot, injection.inputs[slot]!, { mode: "sync", render: () => "" });
       if (injection.condition?.predicate) registerContextPredicate(declaration.id, injection.condition.predicate, slot, injection.inputs[slot]!, () => true);

@@ -30,6 +30,12 @@ omem db                                     # 查看数据库大小和空闲页�
 omem diag [<设备>]                           # 健康状态：版本、定时任务、最近的失败，可以看另一台
 ```
 
+升级前，先运行 `omem service status`。它只读现有数据库，显示正在运行的任务数和其中登记了托管进程的任务数。如果新旧版本不匹配，用当前在线版本查看任务，在切换前备份数据。
+
+换安装目录会改变成员沙箱的只读挂载。先在 **运行** 里确认成员任务已结束，再从新目录执行 `omem service restart`。如果有任务没能接回，先核对已写入的内容和后续任务，只重试仍有遗漏的任务。
+
+`start` 会保留已经在线的服务。想让新目录的程序在开机时启动，在新目录再执行一次 `omem service enable`。
+
 服务启动失败时，先看 `omem service logs`。它直接读数据目录里的 `service/logs/`，服务没启动或配置文件有误也能看。换过数据目录时，用 `omem --home <目录> service logs` 指向同一份数据。
 
 ### 2. 空间、材料与问答
@@ -181,7 +187,17 @@ omem eval show <评测id> --compare A,B                    # 逐题对照两个�
 omem eval case <题id>                                   # 查看参考答案、评分要点和冻结的材料
 omem eval edit <题id> | rm <题id>                        # 改参考答案和评分要点，或删掉一道题
 omem eval collect                                       # 现在就按每晚的规则收一次题
-omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
+omem eval retrieval [--experience] [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
+omem eval knowledge import <文件> [--apply]                # 默认只预览，带 --apply 按原修订导入私有诊断草稿
+omem eval knowledge labels [--case <题号>]                  # 查看独立预期和修订
+omem eval knowledge draft <题号> <文件>                     # 从 JSON 保存预期草稿
+omem eval knowledge run --revision <预期编号>               # 先试跑
+omem eval knowledge review <预期编号> --trial <报告编号> --note <核实理由>
+omem eval knowledge fix <题组名> <修订编号...> [--holdout]   # 同名换版加 --base <上版题组编号>
+omem eval knowledge sets                                  # 列出固定题组
+omem eval knowledge run --cohort <题组编号> [--world <冻结库编号>] [--arm index|exact|usage|linked|relations|text] [--moment original]
+omem eval knowledge history <题组编号>                     # 列出报告
+omem eval knowledge show <报告编号> [--baseline <参照报告编号>]
 omem eval world freeze --space <空间id> [--from <备份目录>] # 把空间和相关空间这一刻的整份知识冻结下来，只读来源；--node、--chat、--source 只切一块
 omem eval world list | show <id> | rm <id>              # 看有哪些、一份里有什么、删掉
 omem eval world restore <id> <新目录> [--without pages]  # 独立恢复，渠道和定时都关着。--without 可选 pages、conversations、memories

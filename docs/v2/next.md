@@ -194,7 +194,7 @@ Chrome 扩展从“往 omem 送材料”变成助手在本人浏览器里的眼�
 
 | 方向 | 文档 | 状态 |
 | --- | --- | --- |
-| 让已有知识按业务问题找得到，用户能自定义专题和使用场景 | [自定义 Context 与知识治理](context/custom-context.md) | P0–P6 讨论稿。先做[评测](context/knowledge-evaluation.md)，再接[类型与专题](context/definitions.md)、[写入与更新](context/knowledge-governance.md)、[检索](context/knowledge-retrieval.md)和[场景与团队 PMO](context/scenarios.md)。[评审意见](context/custom-context-review.md)建议检索与 PMO 并列推进，等本人定。尚未实施 |
+| 让已有知识按业务问题找得到，用户能自定义专题和使用场景 | [自定义 Context 与知识治理](context/custom-context.md) | 两条线并行设计，尚未实施。知识治理先做[评测](context/knowledge-evaluation.md)和[修订保护](context/knowledge-governance.md)，再对照[检索与证据使用](context/knowledge-retrieval.md)。[团队交付](context/scenarios.md)先走通本地受理到验收回执。两边复用[字段与专题定义](context/definitions.md) |
 | 插件上报运行数据和错误，敏感数据要声明并由本人打开 | [plugin-telemetry.md](kernel/plugin-telemetry.md) | 设计已定，宿主部分在做，网页未做 |
 | 整理标签页（扩展） | [browser-extension.md](adapters/browser-extension.md) 第十节 | omem、扩展后台和界面都已做（2026-12-05）；还没在日常 Chrome 里走过 |
 | 学到的东西有没有被用上：问法、检索记录、没搜到的回头补、题库和回归 | [learning-loop.md](loops/learning-loop.md) | 第一批（问法、检索记录）在做，其余等数据和本人定参数 |

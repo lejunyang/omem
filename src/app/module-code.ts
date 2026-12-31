@@ -98,6 +98,11 @@ import { captureSentenceProposalKind } from "../adapters/channels/lark/personal/
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
 import { trackingStandardProposalKind } from "../context/items/tracking/signals/dispute.ts";
+import "../context/topics/tools/definitions.ts";
+import { watchProposal } from "../context/topics/maintenance/proposal.ts";
+import { recordProposal } from "../context/topics/records/proposal.ts";
+import { topicProposal } from "../context/topics/proposal.ts";
+import { commitmentKind } from "../context/items/commitments/proposal.ts";
 import { trackingTuneProposalKind } from "../context/items/tracking/effects/tune.ts";
 import { lineBreakdownProposalKind } from "../context/items/tracking/breakdown/proposal.ts";
 
@@ -167,6 +172,10 @@ registerProposalKind("wiki", wikiPromotionProposalKind);
 registerProposalKind("wiki", distillNominationProposalKind);
 registerProposalKind("wiki", wikiOutlineProposalKind);
 // 团队跟踪（src/context/items/tracking/module.ts）：说“不对”攒够了，提议改提醒的标准。
+registerProposalKind("items", commitmentKind);
+registerProposalKind("topics", topicProposal);
+registerProposalKind("topics", recordProposal);
+registerProposalKind("topics", watchProposal);
 registerProposalKind("tracking", trackingStandardProposalKind);
 registerProposalKind("tracking", trackingTuneProposalKind);
 registerProposalKind("tracking", lineBreakdownProposalKind);

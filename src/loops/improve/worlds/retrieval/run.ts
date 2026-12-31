@@ -3,9 +3,9 @@ import type { App } from "../../../../core/app.ts";
 import type { Config } from "../../../../core/config.ts";
 import { scopeFor } from "../../../../core/users.ts";
 import { newId } from "../../../../core/util.ts";
-import { beginSearchLog, finishSearchLog } from "../../../../context/search/search-log.ts";
+import { beginSearchLog, discardSearchLog } from "../../../../context/search/search-log.ts";
 import { search, type Hit, type SearchOptions } from "../../../../context/search/search.ts";
-import { searchLatency, searchRun, traceSearch } from "../../../../context/search/trace.ts";
+import { searchRun, traceSearch, type Selection } from "../../../../context/search/trace.ts";
 import { entryResolver } from "../../../../context/sources/shared/access.ts";
 import { hitFilter, visibleHits } from "../../../../kernel/identity/visibility.ts";
 import { passageReader, type Found } from "./passages.ts";
@@ -56,17 +56,28 @@ export const spacesOf = async (app: App, userId: string, spaces: string[] | null
  * pages shown are written by the tool, not here; counting notes is off; without the Feishu module nobody asks Feishu
  * about a document's readers.
  */
-export async function askAs(app: App, userId: string, text: string, spaces: string[] | undefined, options: Partial<SearchOptions> = {}): Promise<{ hits: Hit[]; late: string[] }> {
+export async function askAs(app: App, userId: string, text: string, spaces: string[] | undefined, options: Partial<SearchOptions> = {}): Promise<{ hits: Hit[]; late: string[]; timeouts: string[]; selection?: Selection; usedHistory: boolean }> {
   const entryOf = entryResolver(app), id = newId("rq"), turn = { id, kind: "ask", input: {}, userId, spaceId: null };
   await beginSearchLog(app, turn);
   try {
-    // The trace is kept outside the run: there is no run to write its events on.
+    // A parallel query may finish at the same time. Observe only this query, outside all run logs.
+    const late: string[] = [], timeouts: string[] = [];
+    let selection: Selection | undefined, usedHistory = false;
     const hits = await traceSearch(app, text, spaces, () => searchRun.run(id, async () => search(app, text.slice(0, 500), {
       limit: DEPTH, ...options, userId, spaces, visible: await hitFilter(app, userId, entryOf), entries: true, record: false, countNotes: false,
-    })));
-    const late = Object.entries(searchLatency(app).at(-1)!.stages).flatMap(([name, s]) => (s.status === "ok" ? [] : [name]));
-    return { hits: await visibleHits(app, userId, hits, entryOf), late };
-  } finally { await finishSearchLog(app, id); }
+      routes: { ...options.routes, uses: !!options.experienceBefore && !!options.conversationId && options.routes?.uses !== false },
+    })), { isolated: true, observe: trace => {
+      selection = trace.selection;
+      usedHistory = trace.stages["uses.lookup"]?.status === "ok";
+      for (const [name, stage] of Object.entries(trace.stages)) {
+        if (stage.status !== "ok") late.push(name);
+        if (stage.status === "timeout") timeouts.push(name);
+      }
+    } });
+    if (app.config.rerank.enabled && options.rerank !== false && hits.length > 1 && !late.includes("rerank")
+      && hits.slice(0, app.config.rerank.top).some(h => h.rerank === undefined)) late.push("rerank");
+    return { hits: await visibleHits(app, userId, hits, entryOf), late, timeouts, selection, usedHistory };
+  } finally { discardSearchLog(app, id); }
 }
 
 /** Every query under one configuration, one after another. A search with a part missing is run once more, then reported. */
@@ -74,14 +85,12 @@ export async function runConfig(app: App, queries: readonly Query[], config: Ret
   const was = app.config.rerank, read = passageReader(app), entryOf = entryResolver(app);
   // What is measured is the order, not whether it came in time.
   app.config.rerank = { ...was, timeoutMs: 120_000, ...config.rerank };
-  const reranks = app.config.rerank.enabled && config.search?.rerank !== false;
   const answers: Answer[] = [];
   try {
     for (const q of queries) {
       const once = async () => {
         const started = performance.now();
         const { hits, late } = await askAs(app, q.userId, q.text, await spacesOf(app, q.userId, q.spaces), config.search);
-        if (reranks && hits.length > 1 && !late.includes("rerank") && hits.every((h) => h.rerank === undefined)) late.push("rerank");
         return { found: await seqFlatMap(hits, (h) => read(h, entryOf)), ms: Math.round(performance.now() - started), late };
       };
       const first = await once();

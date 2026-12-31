@@ -1,3 +1,4 @@
+import { produced } from "../../context/sources/products/read.ts";
 import { lstat, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { seqFilter, seqMap, seqSome } from "../../core/seq.ts";
@@ -71,6 +72,7 @@ export function registerRunHistoryTools() {
       offset: z.number().int().nonnegative().optional().describe("任务板报告的起点，续页用上页给出的值"),
       calls_from: z.number().int().positive().optional().describe("只列调用目录，从这个编号开始（首条为 1）"),
       call: z.number().int().positive().optional().describe("读取该编号的单次调用全文"),
+      files_from: z.number().int().nonnegative().optional().describe("只看这次产出或最近写过的工作文件，按返回值翻页，从 0 起"),
       call_offset: z.number().int().nonnegative().optional().describe("单次全文的续页起点，按提示与 call 一起传"),
     }),
     handler: async (ctx, a) => {
@@ -97,6 +99,10 @@ export function registerRunHistoryTools() {
       const onlyCalls = a.call !== undefined || a.calls_from !== undefined;
       if ((a.call_offset !== undefined && a.call === undefined) || (a.call !== undefined && a.calls_from !== undefined) || (onlyCalls && a.offset !== undefined))
         throw new HttpError(400, "offset、calls_from、call 不能混用；call_offset 只和 call 一起传");
+      if (a.files_from !== undefined) {
+        if (onlyCalls || a.offset !== undefined) throw new HttpError(400, "工作文件分页和调用或报告分页请分开使用");
+        return visibleRefText(ctx, await produced(ctx, id, a.files_from) || "没有可核对的工作文件记录");
+      }
       if (onlyCalls && ownerCalls) {
         return (a.call === undefined ? scratch : "") + await (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, a);
       }
@@ -145,14 +151,14 @@ export function registerRunHistoryTools() {
       const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";
       // A link may span streamed text events or a page boundary. Check the complete text first.
       const fields = {
-        title: r.title, error: r.error, output: r.output, progress, findingText, outcomeText, live, text,
+        products: await produced(ctx, id), title: r.title, error: r.error, output: r.output, progress, findingText, outcomeText, live, text,
         children: children.map(({ id, kind, status, title, error }) => ({ id, kind, status, title, error })),
         steps: events.filter(e => e.type === "tool" || e.type === "status"),
       };
       const shown = (await visibleRefFields(ctx, fields)).clean(fields);
       const current = liveText(shown.live);
       const childText = shown.children.length ? `\n子运行：\n${shown.children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
-      return `${onlyCalls ? "单次调用的内容只有本人能看，下面是这次运行的结果。\n" : ""}${scratch}${shown.progress ? `飞书进度投递：${JSON.stringify(shown.progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(shown.output.thinkingDelivery)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${shown.title}\n输出：${truncate(JSON.stringify(shown.output, null, 1), 3000)}\n${shown.error ? "错误：" + shown.error + "\n" : ""}${shown.findingText}${shown.outcomeText}${childText}${current ? `${current}\n` : ""}${callDirectory}${runSteps(shown.steps, r.status)}${answer}最后的说明：\n${truncate(shown.text.slice(-3000), 3000)}`;
+      return `${onlyCalls ? "单次调用的内容只有本人能看，下面是这次运行的结果。\n" : ""}${scratch}${shown.products}${shown.progress ? `飞书进度投递：${JSON.stringify(shown.progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(shown.output.thinkingDelivery)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${shown.title}\n输出：${truncate(JSON.stringify(shown.output, null, 1), 3000)}\n${shown.error ? "错误：" + shown.error + "\n" : ""}${shown.findingText}${shown.outcomeText}${childText}${current ? `${current}\n` : ""}${callDirectory}${runSteps(shown.steps, r.status)}${answer}最后的说明：\n${truncate(shown.text.slice(-3000), 3000)}`;
     },
   });
 }

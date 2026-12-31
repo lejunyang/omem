@@ -5,6 +5,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import { HEALTH, HOW, STANDING, origin, took, type CaseDetail } from "../lib/evals";
 import { aiLine } from "../../agent/lib/model-names";
 import { fmtTime, toast } from "../../../store";
+import ExpectationEditor from "./knowledge/ExpectationEditor.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -126,6 +127,12 @@ watch(() => props.id, () => (openAnswers.value = new Set()));
         <span v-if="detail.case.status === 'stale'" class="badge warn">过期</span>
       </p>
 
+      <template v-if="detail.case.kind === 'knowledge'">
+        <p class="muted small">这道题只保留提问和轮次。核实预期后可用于知识回归，未收录原答或命令录像。</p>
+        <ExpectationEditor :key="detail.case.id" :detail="detail" @changed="emit('changed')" />
+        <div v-for="(turn,i) in turns" :key="turn.runId" class="small">{{ i + 1 }}. {{ turn.question }}</div>
+      </template>
+      <template v-else>
       <div class="health" :class="detail.health.health">
         <strong>{{ { stable: "材料稳定", frozen: "要用冻结副本", drifted: "已经漂了" }[detail.health.health] }}</strong>
         <span v-if="detail.health.health === 'stable'" class="muted">引用的证据和库里一致，外部查询都录到了。</span>
@@ -138,6 +145,8 @@ watch(() => props.id, () => (openAnswers.value = new Set()));
       <ul v-if="detail.case.missing.length" class="missing small">
         <li v-for="m in detail.case.missing" :key="m">收题时：{{ m }}</li>
       </ul>
+
+      <ExpectationEditor :key="detail.case.id" :detail="detail" @changed="emit('changed')" />
 
       <label class="field">
         <span>参考答案</span>
@@ -231,12 +240,13 @@ watch(() => props.id, () => (openAnswers.value = new Set()));
         </div>
         <pre>{{ piece.text }}</pre>
       </section>
+      </template>
     </div>
     <template v-if="detail" #foot>
       <button type="button" class="btn danger sm" @click="remove">删除</button>
       <span class="grow" />
-      <span v-if="detail.health.health !== 'stable'" class="muted small">{{ HEALTH[detail.health.health] }}</span>
-      <button type="button" class="btn primary sm" :disabled="!dirty || saving" @click="save()">保存</button>
+      <span v-if="detail.case.kind !== 'knowledge' && detail.health.health !== 'stable'" class="muted small">{{ HEALTH[detail.health.health] }}</span>
+      <button v-if="detail.case.kind !== 'knowledge'" type="button" class="btn primary sm" :disabled="!dirty || saving" @click="save()">保存</button>
     </template>
   </SideSheet>
 </template>
@@ -349,6 +359,7 @@ section {
   font-size: 12.5px;
   word-break: break-all;
 }
+.expect :deep(.linkish),
 .linkish {
   padding: 0;
   border: 0;
@@ -357,6 +368,7 @@ section {
   font: inherit;
   cursor: pointer;
 }
+.expect :deep(.linkish:hover),
 .linkish:hover {
   text-decoration: underline;
 }

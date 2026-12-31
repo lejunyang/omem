@@ -7,7 +7,8 @@ import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { listAsks } from "../../../src/kernel/asks/asks.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../src/kernel/proposals/service.ts";
 import { coachTask, submitPlaybook, type Scene } from "../../../src/loops/intake/listen-coach.ts";
-import { playbookOf } from "../../../src/loops/intake/listen-cases.ts";
+import { workBase } from "../../../src/context/sources/work.ts";
+import { playbookPath, playbookOf } from "../../../src/loops/intake/listen-cases.ts";
 import { getContext, saveContext, type ListenContext } from "../../../src/loops/intake/listen.ts";
 
 let app: App, watch: ListenContext, n = 0;
@@ -22,7 +23,7 @@ afterEach(async () => { await new Promise<void>((r) => setImmediate(r)); await a
 const sample = (verdict: string, ask: string) => run(app.db, `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,last_ms,created_at,context_id,verdict)
   values(?,'lark','oc_demo','group','项目 A 值班','小王',?,0,?,?,?)`, `rs_${++n}`, ask, new Date().toISOString(), watch.id, verdict);
 const coach = async (scenes: Scene[], next?: typeof brief) => {
-  const r = await createRun(app, { kind: "listen-coach", userId: "owner", spaceId: "personal", title: "整理经验", input: { contextId: watch.id } });
+  const r = await createRun(app, { kind: "listen-coach", userId: "owner", spaceId: "personal", title: "整理经验", input: { contextId: watch.id, playbookBase: await workBase(app, "personal", playbookPath(watch)) } });
   await run(app.db, "update runs set status='running' where id=?", r.id);
   return submitPlaybook(app, r.id, { scenes, ...(next ? { brief: next } : {}), change_reason: "最近几次本人都没回" });
 };

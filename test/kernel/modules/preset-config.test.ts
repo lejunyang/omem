@@ -18,9 +18,9 @@ const applyForTest = (value: unknown, patch: unknown): unknown => {
 };
 
 it.each([
-  { id: "personal-notes", on: [], off: ["intake", "mentions", "coding"], jobs: [] },
-  { id: "team-development", on: ["coding", "designs", "intake", "situations"], off: ["studies", "learn", "mentions"], jobs: ["wiki-coverage", "wiki-resolve", "memory-review", "memory-organize", "work-state", "item-sweep", "heartbeat", "repo-sync"] },
-  { id: "on-call", on: ["mentions", "intake", "situations", "supervise", "metrics"], off: ["flows", "coding", "studies", "designs"], jobs: ["heartbeat", "item-sweep", "memory-review", "wiki-resolve", "work-state"] },
+  { id: "personal-notes", on: [], off: ["intake", "mentions", "coding", "topics"], jobs: [] },
+  { id: "team-development", on: ["coding", "designs", "intake", "situations", "topics"], off: ["studies", "learn", "mentions"], jobs: ["wiki-coverage", "wiki-resolve", "memory-review", "memory-organize", "work-state", "item-sweep", "heartbeat", "repo-sync", "topic-checks"] },
+  { id: "on-call", on: ["mentions", "intake", "situations", "supervise", "metrics", "topics"], off: ["flows", "coding", "studies", "designs"], jobs: ["heartbeat", "item-sweep", "memory-review", "wiki-resolve", "work-state", "topic-checks"] },
 ])("$id 只有本版明确的业务模块和后台任务，走正式有效集合", ({ id, on, off, jobs }) => {
   const template = presets.find(p => p.id === id)!;
   const plan = previewPreset(id, { config: {}, schedules: [] });

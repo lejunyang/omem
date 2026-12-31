@@ -109,7 +109,7 @@ export async function mergePersonCards(app: App, opts: { dryRun?: boolean } = {}
     const body = `${cut(keep.page.body).rest}\n\n## ${MERGED_SECTION}\n\n${old}${mine ? `\n\n## ${OWNER_SECTION}\n\n${mine}` : ""}\n`;
     const aliases = [...new Set([...pages.flatMap((p) => [p.slug, ...((p.page.meta.aliases as string[] | undefined) ?? [])])])].filter((a) => a !== to);
     for (const p of pages) if (p.slug !== to) await deletePage(app, WORK_STATE_SPACE, p.slug, "work-state");
-    await writePage(app, WORK_STATE_SPACE, to, { meta: { ...keep.page.meta, aliases }, body }, { actor: "agent", message: `work-state: merge ${others.map((p) => p.slug).join(", ")} into ${to}` });
+    await writePage(app, WORK_STATE_SPACE, to, { meta: { ...keep.page.meta, aliases }, body }, { base: keep.slug === to ? keep.page.revision : null, actor: "agent", message: `work-state: merge ${others.map((p) => p.slug).join(", ")} into ${to}` });
     for (const id of new Set(cards.flatMap((c) => c.ids))) await run(app.db, "delete from kv where key = ?", `work_state_person:${id}`);
   }
   return done;

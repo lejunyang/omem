@@ -70,9 +70,9 @@ export const wikiPromotionProposalKind: ProposalKind = {
       return { ...p, resultRefs: [`page:${spaceId}/${keep}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
     }
     // Recheck immediately before the synchronous file write, after the service's async validation.
-    const { change } = await checkedPromotion(app, p);
+    const { change, target } = await checkedPromotion(app, p);
     const result = await writePage(app, change.targetSpaceId, change.body.slug, change.body,
-      { actor: "user", runId: null, replaceAsks: true, message: `user: 晋升 Wiki 页 ${change.targetSpaceId}/${change.body.slug}` });
+      { base: target?.revision, actor: "user", runId: null, replaceAsks: true, message: `user: 晋升 Wiki 页 ${change.targetSpaceId}/${change.body.slug}` });
     return { ...p, resultRefs: [`page:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
   },
   async undo(app, p) {
@@ -82,9 +82,10 @@ export const wikiPromotionProposalKind: ProposalKind = {
       return { ...p, state: "withdrawn", resultRefs: [], undoUntil: null };
     }
     const { body, target, targetSpaceId } = wikiPromotionChange.parse(p.change);
-    if (await resolveSlug(app, targetSpaceId, body.slug) !== body.slug || (await readPage(app, targetSpaceId, body.slug)).body !== body.body)
+    const current = await resolveSlug(app, targetSpaceId, body.slug) === body.slug ? await readPage(app, targetSpaceId, body.slug) : null;
+    if (!current || current.body !== body.body)
       throw new HttpError(409, "晋升成果已被修改、移动或删除，不能撤销；请在目标空间处理最新版本");
-    if (target) await writePage(app, targetSpaceId, target.slug, target, { actor: "user", runId: null, replaceAsks: true,
+    if (target) await writePage(app, targetSpaceId, target.slug, target, { base: current.revision, actor: "user", runId: null, replaceAsks: true,
       message: `user: 撤销 Wiki 页合入 ${targetSpaceId}/${target.slug}` });
     else await deletePage(app, targetSpaceId, body.slug);
     return { ...p, state: "withdrawn", resultRefs: p.resultRefs, undoUntil: null };

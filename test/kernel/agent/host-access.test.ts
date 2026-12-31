@@ -14,6 +14,7 @@ import { planSpaceWork } from "../../../src/kernel/agent/run/profiles.ts";
 import type { PreparedRun } from "../../../src/kernel/agent/run/prepare.ts";
 import { sessionKeys } from "../../../src/kernel/agent/session/live.ts";
 import { accountOf, setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
+import { omemInstallDir } from "../../../src/kernel/agent/sandbox/mount-plan.ts";
 import { issueToolToken, revokeToolToken } from "../../../src/kernel/tools/tokens.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -89,6 +90,11 @@ it("同一成员同一后端更换登录令牌或目录后，旧进程不再匹�
   const next = accountOf(resumed)!;
   next.env = { ACCESS_TOKEN: "fixture-first", LOGIN_DIR: next.home };
   expect((await savedAccess(member, resumed)).digest).toBe(saved.digest);
+  const ro = next.ro;
+  expect(ro).toContain(omemInstallDir());
+  next.ro = ro.map(p => p === omemInstallDir() ? p + "-another-install" : p);
+  expect((await savedAccess(member, resumed)).digest).not.toBe(saved.digest);
+  next.ro = ro;
   next.env.ACCESS_TOKEN = "fixture-second";
   expect((await savedAccess(member, resumed)).digest).not.toBe(saved.digest);
   next.env = { ...account.env, LOGIN_DIR: next.home + "/other" };

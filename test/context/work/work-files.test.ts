@@ -9,7 +9,8 @@ import { shortcomings, shortcomingsText } from "../../../src/context/memory/gaps
 import { fireScheduledRule } from "../../../src/loops/rules/engine.ts";
 import { listFirings, saveRule } from "../../../src/loops/rules/store.ts";
 import { deleteSource, getSource, sourceText } from "../../../src/context/sources/store.ts";
-import { expireWorkFiles, expiryFrom, listWorkFiles, moveWorkFile } from "../../../src/context/sources/work.ts";
+import { search } from "../../../src/context/search/search.ts";
+import { writeWorkFile, fileWorkRecords, undoWorkRecords, processByDefault, expireWorkFiles, expiryFrom, listWorkFiles, moveWorkFile } from "../../../src/context/sources/work.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -36,7 +37,9 @@ describe("working files", () => {
     // Searchable like any original.
     expect((await callTool(ctx, "search", { query: "报警群清单" })).text).toContain(id);
     const content = await sourceText(app, id);
-    const rename = await callTool(ctx, "write_file", { path: "alerts/一年内的群", title: "报警群记录", content });
+    const opened = await callTool(ctx, "read_source", { source: id });
+    const base = /工作文件修订 (w\w+)/.exec(opened.text)![1];
+    const rename = await callTool(ctx, "write_file", { path: "alerts/一年内的群", base, title: "报警群记录", content });
     expect(rename.isError, rename.text).toBe(false);
     expect(await getSource(app, id)).toMatchObject({ title: "报警群记录", meta: { links: { item: item.id } } });
     expect(await sourceText(app, id)).toBe(content);
@@ -143,6 +146,74 @@ describe("working files", () => {
   });
 });
 
+describe("工作文件：成果和过程记录", () => {
+  it("过程记录不进普通检索，能按 id 打开、能被引用；没被引用的过期，被引用的不过期", async () => {
+    const app = await testApp();
+    await createSpace(app, { id: "shop", name: "示例商城" });
+    expect(processByDefault("数据/查数/2026-11-20 退款.md", 100)).toBe(true);
+    expect(processByDefault("weekly/2026-11-20.md", 60_000)).toBe(true);
+    expect(processByDefault("weekly/2026-11-20.md", 2_000)).toBe(false);
+    expect(processByDefault("报告/退款改造复盘.md", 80_000)).toBe(false);
+    const log = await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-20 退款明细.md", text: "退款明细 共 1284 个 UID 浮光掠影" });
+    const report = await writeWorkFile(app, { spaceId: "shop", path: "报告/退款改造.md", text: "退款改造的结论 浮光掠影" });
+    expect(log.process).toBe(true);
+    expect(report.process).toBe(false);
+    expect(log.expiresAt).not.toBeNull();
+    expect(report.expiresAt).toBeNull();
+    const hits = await search(app, "浮光掠影", { userId: "owner", spaces: ["shop"] });
+    expect(hits.map((h) => h.sourceId ?? h.id)).not.toContain(log.id);
+    expect(hits.length).toBeGreaterThan(0);
+    expect((await search(app, "浮光掠影", { userId: "owner", spaces: ["shop"], includeIgnored: true })).some((h) => (h.sourceId ?? h.id) === log.id)).toBe(true);
+    // Said otherwise by its writer: a result after all, searched, no expiry of its own.
+    const kept = await writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-21 汇总.md", text: "汇总", process: false });
+    expect(kept.process).toBe(false);
+    expect(await one(app.db, "select attention from sources where id = ?", kept.id)).toEqual({ attention: null });
+    // The owner's own level is never overwritten.
+    await run(app.db, "update sources set attention = 'focus', attention_by = 'owner' where id = ?", log.id);
+    await writeWorkFile(app, { base: log.revision, spaceId: "shop", path: "数据/查数/2026-11-20 退款明细.md", text: "退款明细 第二版" });
+    expect(await one(app.db, "select attention, attention_by from sources where id = ?", log.id)).toEqual({ attention: "focus", attention_by: "owner" });
+    // Expiry: a cited one is kept.
+    const other = await writeWorkFile(app, { spaceId: "shop", path: "数据/采集/2026-11-01.md", text: "采集" });
+    await run(app.db, "insert into source_cites(source_id, ref, kind, at) values(?, 'page:shop/x', 'page', ?)", log.id, new Date(Date.now() - 3600_000).toISOString());
+    const later = new Date(Date.now() + 40 * 86400_000).toISOString();
+    expect(await expireWorkFiles(app, later)).toBe(1);
+    expect(await one(app.db, "select deleted_at is not null gone from sources where id = ?", other.id)).toEqual({ gone: 1 });
+    expect(await one(app.db, "select deleted_at is null alive, json_extract(meta, '$.expiresAt') exp from sources where id = ?", log.id)).toEqual({ alive: 1, exp: null });
+    app.db.close();
+  });
+
+  it("已有的工作文件归一次类：先看、再改、能整个退回；本人定过级别的不动，跑两次不重复", async () => {
+    const app = await testApp();
+    await createSpace(app, { id: "shop", name: "示例商城" });
+    const ids = [
+      (await writeWorkFile(app, { spaceId: "shop", path: "报告/a.md", text: "成果" })).id,
+      (await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/t.md", text: "# t\n" })).id,
+      (await writeWorkFile(app, { spaceId: "shop", path: "logs/2026-11-20.md", text: "x".repeat(60_000) })).id,
+      (await writeWorkFile(app, { spaceId: "shop", path: "logs/2026-11-21.md", text: "y".repeat(60_000) })).id,
+    ];
+    // As files written before process records existed: no level, no flag.
+    await run(app.db, "update sources set attention = null, attention_by = null, meta = json_remove(meta, '$.process', '$.keep', '$.expiresAt') where kind = 'work'");
+    await run(app.db, "update sources set attention = 'normal', attention_by = 'owner' where id = ?", ids[3]);
+    const preview = await fileWorkRecords(app);
+    expect(preview).toMatchObject({ files: 4, process: 2, ownLevel: 1, changed: 1 });
+    expect(await one(app.db, "select attention from sources where id = ?", ids[2])).toEqual({ attention: null });
+    expect(await fileWorkRecords(app, { apply: true })).toMatchObject({ changed: 1 });
+    expect(await one(app.db, "select attention, attention_by, json_extract(meta, '$.process') p from sources where id = ?", ids[2])).toEqual({ attention: "ignore", attention_by: "rule", p: 1 });
+    expect(await fileWorkRecords(app, { apply: true })).toMatchObject({ changed: 0, already: 1 });
+    expect(await one(app.db, "select attention from sources where id = ?", ids[3])).toEqual({ attention: "normal" });
+    expect(await undoWorkRecords(app)).toMatchObject({ undone: 1 });
+    expect(await one(app.db, "select attention, json_extract(meta, '$.process') p, json_extract(meta, '$.expiresAt') e from sources where id = ?", ids[2])).toEqual({ attention: null, p: null, e: null });
+    expect(await undoWorkRecords(app)).toMatchObject({ undone: 0, rows: 0 });
+    // On the patrol: once per data directory.
+    const { fileWorkRecordsOnce } = await import("../../../src/context/sources/work.ts");
+    expect(await fileWorkRecordsOnce(app, false)).toBeNull();
+    expect(await one(app.db, "select attention from sources where id = ?", ids[2])).toEqual({ attention: null });
+    expect(await fileWorkRecordsOnce(app, true)).toMatchObject({ changed: 1 });
+    expect(await fileWorkRecordsOnce(app, true)).toBeNull();
+    app.db.close();
+  });
+});
+
 describe("shortcomings", () => {
   it("collects answers that found nothing, corrections, failures and rejected writes", async () => {
     const app = await testApp();
@@ -178,14 +249,70 @@ it("按字段或用途找工作文件，包括过程记录，受空间限制，�
   const other = idOf((await callTool(ctx, "write_file", { space: "proj", path: "数据/口径/平台/订单", content: "refund_id 核对退款人数" })).text);
   const lookup = { kind: "work", query: "REFUND_ID", space: "*" };
   expect((await callTool(ctx, "list_sources", lookup)).text).toContain(other);
+  const { addSourceNote } = await import("../../../src/context/sources/intake/attention.ts");
+  await addSourceNote(app, { sourceId: note, kind: "outdated", by: "owner", note: "换了去重字段" });
+  await addSourceNote(app, { sourceId: other, kind: "wrong", by: "owner", note: "别处口径" });
   const scoped = { ...ctx, spaces: ["personal"] };
   const found = await callTool(scoped, "list_sources", lookup);
   expect(found.text).toContain(note);
+  expect(found.text).toContain("已过时");
+  expect(found.text).not.toContain("换了去重字段");
+  expect(found.text).not.toContain("有误");
+  const old = await writeWorkFile(app, { spaceId: "personal", path: "报告/退款盘点", text: "旧版盘点", expires: "2020-01-01" });
+  const stale = await callTool(scoped, "list_sources", { ...lookup, query: "旧版盘点" });
+  expect(stale.text).toContain(old.id);
+  expect(stale.text).toContain("已到清理时间");
   expect(found.text).not.toContain(other);
   expect((await callTool(ctx, "list_sources", { ...lookup, query: "核对退款" })).text).toContain(note);
   expect((await callTool(ctx, "list_sources", { ...lookup, query: "refund%id" })).text).not.toContain(note);
   expect((await callTool(ctx, "list_sources", { query: "REFUND_ID" })).text).not.toContain(note);
   expect((await callTool(ctx, "read_source", { source: note })).text).toContain("run:" + r.id);
   expect((await callTool({ ...ctx, commandHomeUser: null }, "read_source", { source: note })).text).not.toContain("run:" + r.id);
+  app.db.close();
+});
+
+it("工作文件只接受读到的修订，并发新建、覆盖、改回原文和删后重建都不会误认", async () => {
+  const app = await testApp();
+  const ctx = await agentCtx(app);
+  const file = { spaceId: "personal", path: "报告/交接", text: "第一版" };
+  const attempts = await Promise.allSettled([writeWorkFile(app, file), writeWorkFile(app, file)]);
+  expect(attempts.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  expect(attempts.find(r => r.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+  const first = attempts.find(r => r.status === "fulfilled")!.value;
+  const opened = await callTool(ctx, "read_source", { source: first.id });
+  expect(opened.text).toContain(`工作文件修订 ${first.revision}`);
+  const missing = await callTool(ctx, "write_file", { path: file.path, content: "不能覆盖" });
+  expect(missing.isError).toBe(true);
+  expect(missing.text).toContain("read_source");
+  const update = (text: string) => writeWorkFile(app, { ...file, text, base: first.revision });
+  const results = await Promise.allSettled([update("第二版"), update("并发修改")]);
+  expect(results.find(r => r.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+  const current = results.find(r => r.status === "fulfilled")!.value;
+  const reset = await writeWorkFile(app, { ...file, base: current.revision });
+  expect(reset.revision).not.toBe(first.revision);
+  await expect(update("再次覆盖")).rejects.toMatchObject({ status: 409 });
+  await deleteSource(app, first.id);
+  const recreated = await writeWorkFile(app, file);
+  expect(recreated.id).toBe(first.id);
+  expect(recreated.revision).not.toBe(first.revision);
+  await expect(update("旧稿")).rejects.toMatchObject({ status: 409 });
+  expect(await sourceText(app, first.id)).toBe(file.text);
+  app.db.close();
+});
+
+it("相同正文只调整留存也更换修订，整份替换保留留存、挂靠和过程标记，追加不会互相覆盖", async () => {
+  const app = await testApp();
+  const file = { spaceId: "personal", path: "备查/汇总", text: "表头" };
+  const initial = await writeWorkFile(app, { ...file, process: true, links: { rule: "weekly" } });
+  const kept = await writeWorkFile(app, { ...file, base: initial.revision, expires: "never" });
+  expect(kept.revision).not.toBe(initial.revision);
+  const reset = await writeWorkFile(app, { ...file, text: "新表头", base: kept.revision });
+  expect(reset).toMatchObject({ expiresAt: null, process: true });
+  await Promise.all(["甲", "乙"].map(text => writeWorkFile(app, { ...file, text, mode: "append" })));
+  expect((await sourceText(app, initial.id)).split("\n\n").sort()).toEqual(["新表头", "甲", "乙"].sort());
+  expect(await getSource(app, initial.id)).toMatchObject({ meta: { writes: 5, keep: true, process: true, links: { rule: "weekly" } } });
+  await expect(writeWorkFile(app, { ...file, path: "别处", base: reset.revision })).rejects.toMatchObject({ status: 409 });
+  const fixed = await writeWorkFile(app, { ...file, path: "临时记录", process: true, expires: "5d" });
+  expect((await writeWorkFile(app, { ...file, path: "临时记录", mode: "append" })).expiresAt).toBe(fixed.expiresAt);
   app.db.close();
 });

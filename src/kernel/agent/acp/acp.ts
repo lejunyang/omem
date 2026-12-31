@@ -28,6 +28,7 @@ import { NetworkUnavailableError } from "../egress/network-policy.ts";
 import { QUEUE_TEXT, QUEUE_END_TEXT, promptUsageReader, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
 import { type PromptQueue, watchPrompt } from "./watch.ts";
 import { optionValues, optionNames, catalogRetryMs, effortWaitMs, isModelOption, probeEfforts, sessionMcp, type SessionInfo, sessionMode, sessionProbe } from "./options.ts";
+import { responseDigest } from "../runs/source-receipts.ts";
 import type { AcpOpenOptions, AcpHandle } from "./types.ts";
 import { promptError, explain, deleteAcpSession, listBeforeResume } from "./sessions.ts";
 
@@ -323,11 +324,12 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             // How long the call took (diag reports the p90; slow omem tools show up there).
             const { startedAt, input, ...shown } = t;
             if (update.status === "completed" || update.status === "failed") {
-              const output = toolOutput(update.content, update.rawOutput);
+              let evidence = {};
+              const output = toolOutput(update.content, update.rawOutput, text => { evidence = responseDigest(text); });
               // The arguments: Claude's adapter announces a call with rawInput {} and fills it in a later update,
               // so the finishing event carries them for every kind (long strings cut, e.g. a file being written).
               const args = keptInput(input);
-              emit({ type: "tool", id: update.toolCallId, ...shown, ...(args !== undefined ? { input: args } : {}), ...(startedAt ? { ms: Date.now() - startedAt } : {}), ...(output ? { output } : {}) });
+              emit({ type: "tool", id: update.toolCallId, ...shown, ...evidence, ...(args !== undefined ? { input: args } : {}), ...(startedAt ? { ms: Date.now() - startedAt } : {}), ...(output ? { output } : {}) });
             }
             break;
           }
@@ -719,7 +721,11 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: (opts.handover ? handoverPrompt : wrapUpPrompt)(compaction.times()) }] }), failed]).catch(async (e) => { throw await turnError(e); });
             await spent(result);
             emit = shown;
-            if (opts.handover && !signal?.aborted) throw new SessionHandover(handoverNote(segments.join("\n\n"), said));
+            if (opts.handover && !signal?.aborted) {
+              const { checkedHandover } = await import("../session/recovery.ts");
+              const note = handoverNote(segments.join("\n\n"), said);
+              throw new SessionHandover(await checkedHandover(opts.app, opts.mcp?.token, note));
+            }
           }
           // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal
           // answers that one step, it does not stop the work: say why in the same session and let it go on.

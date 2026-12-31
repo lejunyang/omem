@@ -328,14 +328,15 @@ export const fmtLines = (text: string, start: number) =>
     .join("\n");
 
 /** What this run read, so a correction can be checked against it (sources/findings.ts requireReadBefore). */
-export async function noteRead(ctx: ToolContext, r: ReadRange, version?: string, lines?: number[]) {
+export async function noteRead(ctx: ToolContext, r: ReadRange, version?: string, lines?: number[],
+  returned?: import("../../../kernel/agent/runs/source-receipts.ts").ReturnStamp) {
   if (ctx.view || ctx.shadow) return;
   try {
     if (!ctx.runId) noteLocalRead(ctx.userId, r);
     else if (await one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) {
       // 修订凭据沿用工具的读取范围，统计只取这名读者实际看到的聊天行。
       const reads = lines && mergePassages(lines.map(n => ({ source: r.sourceId, from: n, to: n })));
-      await addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to, version, reads });
+      await addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to, version, reads, ...(returned && { returned }) });
     }
   } catch (e) { console.warn(`[omem] 没记下读过的材料：${(e as Error).message}`); }
 }

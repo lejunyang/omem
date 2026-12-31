@@ -7,8 +7,9 @@ import { keptHere, sourceVisible } from "../../../kernel/identity/visibility.ts"
 import { checkLibraryLanding } from "../../../kernel/proposals/library-target.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { getSource, sourceText, type Source } from "../../sources/store.ts";
-import { workGuard, workUri, type WorkMeta } from "../../sources/work.ts";
-import { isDefinitionPath, matchingDefinitions, parseDefinition } from "../definitions.ts";
+import { deletedWorkWrites, workGuard, workUri, type WorkMeta } from "../../sources/work.ts";
+import { verifyIdentity } from "../identity.ts";
+import { isDefinitionPath, identityMatches, parseDefinition } from "../definitions.ts";
 
 const text = z.string().trim().min(1);
 const range = z.object({ start: z.number().int().min(0), end: z.number().int().positive() }).strict();
@@ -20,7 +21,7 @@ export const metricPromotionSchema = z.object({ source: z.string().regex(/^src:[
   to: z.discriminatedUnion("level", [z.object({ level: z.literal("space"), spaceId: text }).strict(),
     z.object({ level: z.literal("library") }).strict()]),
   content: body.extend({ excerpt: range, draft: z.boolean().default(false) }).strict(), note: z.string().optional() }).strict();
-export const metricPromotionChange = z.object({ body, sourceId: text, sourceVersion: text, targetSpaceId: text, excerpt: range,
+export const metricPromotionChange = z.object({ body, sourceId: text, sourceVersion: text, targetSpaceId: text, excerpt: range, deletedWrites: z.number().int().nonnegative().optional(),
   target: guard.extend({ path: text, title: z.string(), text: z.string() }).nullable() }).strict();
 
 /** Freeze the source's body revision and location; its metadata stays private. */
@@ -56,15 +57,13 @@ export async function spaceSource(app: App, id: string, userId: string) {
   return source;
 }
 
-function names(path: string, text: string) {
-  const head = parseDefinition(path, text);
-  return [head.object, ...head.aliases, path.split("/").pop()!];
-}
-
 /** Use both the source's names and the confirmed team's names, so renaming cannot bypass a merge. */
 export async function promotionTarget(app: App, spaceId: string, source: Source, body: { path: string; text: string }) {
   if ((await spaceHome(app, spaceId))?.level !== "space") throw new HttpError(400, "口径晋升的目标须为团队空间");
-  const targets = await matchingDefinitions(app, spaceId, [...names(source.uri, await sourceText(app, source.id)), ...names(body.path, body.text)]);
+  const prior = parseDefinition(source.uri, await sourceText(app, source.id)), head = parseDefinition(body.path, body.text);
+  verifyIdentity(head, prior);
+  if (prior.table && !prior.table.name) throw new HttpError(409, "源表口径还没有唯一的完整表名，请先在原处核实");
+  const targets = await identityMatches(app, spaceId, [{ path: source.uri, head: prior }, { path: body.path, head }]);
   if (targets.length > 1) throw new HttpError(409, "对象或别名撞上多份目标口径，请先在目标空间整理成一份");
   if (targets[0] && await keptHere(app, targets[0].id)) throw new HttpError(422, "目标口径受限，请先在目标空间确认公开范围再合入");
   return targets[0] ?? null;
@@ -117,6 +116,8 @@ export async function checkedPromotion(app: App, p: Proposal) {
   const uri = workUri(change.body.path);
   if (!isDefinitionPath(uri)) throw new HttpError(400, "团队版须写到数据/口径下");
   const target = await promotionTarget(app, change.targetSpaceId, source, change.body);
+  if (!target && await deletedWorkWrites(app, change.targetSpaceId, change.body.path) !== (change.deletedWrites ?? 0))
+    throw new HttpError(409, "目标口径在提议后被删除，请重新核实");
   if (target?.id !== change.target?.id || (target && stableJson(await workGuard(app, target.id)) !== stableJson({
     id: change.target!.id, hash: change.target!.hash, writes: change.target!.writes })))
     throw new HttpError(409, "目标同对象口径正文已变化，请重新提出晋升");

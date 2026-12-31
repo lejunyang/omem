@@ -7,6 +7,7 @@ import { contextDeclarations as memory } from "../context/memory/context.ts";
 import { contextDeclarations as metrics } from "../context/metrics/context.ts";
 import { contextDeclarations as search } from "../context/search/context.ts";
 import { contextDeclarations as items } from "../context/items/context.ts";
+import { contextDeclarations as topics } from "../context/topics/context.ts";
 import { contextDeclarations as work } from "../context/work/context.ts";
 import { contextDeclarations as skills } from "../context/skills/context.ts";
 import { contextDeclarations as profiles } from "../context/profiles/context.ts";
@@ -21,6 +22,7 @@ import { contextClasses as metricsClasses } from "../context/metrics/classes.ts"
 import { contextClasses as itemsClasses } from "../context/items/classes.ts";
 import { contextClasses as workClasses } from "../context/work/classes.ts";
 import { contextClasses as intakeClasses } from "../loops/intake/classes.ts";
+import { consumers as metricConsumers } from "../context/metrics/consumers.ts";
 import { consumers as sourcesConsumers } from "../context/sources/consumers.ts";
 import { consumers as wikiConsumers } from "../context/wiki/consumers.ts";
 import { consumers as memoryConsumers } from "../context/memory/consumers.ts";
@@ -61,11 +63,13 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
   { owner: "intake", declarations: intake },
   { owner: "coding", declarations: coding },
   { owner: "flows", declarations: flows },
+  { owner: "topics", declarations: topics },
 ];
 
 // 原来整组常驻的消费者拆给模块后，order 保留这组的声明顺序。
 const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDeclaration[]; order?: readonly ConsumerDeclaration[] }[] = [
   { owner: "sources", consumers: sourcesConsumers },
+  { owner: "sources", consumers: metricConsumers.filter(c => c.id === "definitions.inspect") },
   // Wiki 自己的运行由 wiki 模块的清单提供，这里只留存量整理（digest）和目录同步（sync）。
   { owner: "wiki", consumers: wikiConsumers.filter(c => !wikiModule.consumers?.includes(c)) },
   // 材料标注复核（note-review）留在核心，其余记忆消费者由 memory 模块清单提供。

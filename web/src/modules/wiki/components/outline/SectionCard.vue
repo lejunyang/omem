@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { openCitation } from "../../../../store";
 import Markdown from "../../../../ui/Markdown.vue";
-import { recheckText, type Section } from "../../lib/outline";
+import { checkModes, pageFields, recheckText, type Section } from "../../lib/outline";
 import type { PageKind } from "../../lib/outline-state";
 
 /** 一个栏目，读的样子：回答什么、什么时候看、收什么不收什么；模板和几条规定收起来。`sampleTitle`：照着写的那页的标题。 */
@@ -31,6 +31,11 @@ const rules = computed(() => {
       <template v-if="section.sample">
         <dt>照着写</dt>
         <dd><button type="button" class="link" @click="openCitation({ kind: 'page', space, slug: section.sample }, true)">{{ sampleTitle ?? section.sample }}</button></dd>
+      </template>
+    </dl>
+    <dl v-if="section.mappings?.length" class="small">
+      <template v-for="m in section.mappings" :key="m.field">
+        <dt>{{ pageFields[m.field] }}</dt><dd>「{{ m.heading }}」{{ checkModes[m.mode] }}</dd>
       </template>
     </dl>
     <slot />

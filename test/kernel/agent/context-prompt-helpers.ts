@@ -10,7 +10,7 @@ import { createUser, updateUser, addMember } from "../../../src/core/users.ts";
 import { all, run, dbLater } from "../../../src/core/db.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { writePage } from "../../../src/context/wiki/pages/storage.ts";
+import { pageBase, writePage } from "../../../src/context/wiki/pages/storage.ts";
 import { setEmbedderForTests, embedPendingMemories } from "../../../src/context/search/vectors/embeddings.ts";
 import { prepareSkillVectors } from "../../../src/context/skills/skill-suggest.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
@@ -195,7 +195,7 @@ export async function generatePrompt(branch: Branch, real = false) {
           app.config.sessions.maxTurns = 1;
         }
         if (branch === "work-state-updated") {
-          await writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "## 摘要\n\n项目 A 已完成规则核对，开始逐项验收。\n" }, { commit: false, actor: "user" });
+          await writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "## 摘要\n\n项目 A 已完成规则核对，开始逐项验收。\n" }, { base: pageBase(app, "personal", "state/work"), commit: false, actor: "user" });
           const at = new Date(Date.parse(FIXED_NOW) + 60_000);
           utimesSync(join(app.libraryDir, "personal", "wiki", "state", "work.md"), at, at);
         }

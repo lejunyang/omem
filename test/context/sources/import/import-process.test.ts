@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -6,7 +6,8 @@ import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { importDirectory, syncDirectorySpace } from "../../../../src/context/sources/import.ts";
 import { listSources } from "../../../../src/context/sources/store.ts";
-import { pgMode, testApp } from "../../../helpers.ts";
+import { dbTurn, one, openDb, SCHEMA_VERSION, sqliteExec } from "../../../../src/core/db.ts";
+import { pgMode, sqliteOnly, testApp } from "../../../helpers.ts";
 
 // 总时限包含子进程启动和 120 个文件的索引写入。HTTP 响应仍限一秒。
 const importTimeout = pgMode ? 90_000 : 30_000;
@@ -66,3 +67,25 @@ it("imports ordinary directories in the same isolated path and cancels work when
     await expect(syncDirectorySpace(app, "example", undefined, "owner")).rejects.toThrow();
   } finally { if (!closed) app.db.close(); }
 }, importTimeout);
+
+it.skipIf(sqliteOnly("校验导入子进程不迁移 SQLite"))("旧服务拉起新版同步进程时不建库、不迁移、不写入材料", async () => {
+  const app = await testApp();
+  const root = mkdtempSync(join(tmpdir(), "omem-import-version-"));
+  try {
+    const missing = join(root, "missing.db");
+    expect(() => openDb(missing, { worker: true })).toThrow(/找不到服务的数据库/);
+    expect(existsSync(missing)).toBe(false);
+    await createSpace(app, { id: "example", name: "示例仓库", kind: "repo", rootPath: root });
+    writeFileSync(join(root, "example.md"), "等待核实服务版本");
+    await dbTurn(() => sqliteExec(app.db, `pragma user_version = ${SCHEMA_VERSION - 1}`));
+    await expect(syncDirectorySpace(app, "example", undefined, "owner")).rejects.toThrow(/子进程与数据库的结构版本不一致/);
+    expect(await one(app.db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION - 1 });
+    expect((await listSources(app, { spaceId: "example" })).total).toBe(0);
+    await dbTurn(() => sqliteExec(app.db, `pragma user_version = ${SCHEMA_VERSION + 1}`));
+    expect(() => openDb(join(app.home, "omem.db"), { worker: true })).toThrow(/结构版本不一致/);
+    expect(await one(app.db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION + 1 });
+  } finally {
+    app.db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

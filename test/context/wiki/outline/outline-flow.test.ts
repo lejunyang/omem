@@ -334,7 +334,7 @@ describe("写页时的栏目", () => {
     expect(await save({ section: "nope" })).toMatchObject({ isError: true, text: expect.stringContaining("没有栏目 nope") });
     expect(pageExists(app, "shop", "rules/refund")).toBe(false);
     expect(await save({ section: "rules" })).not.toMatchObject({ isError: true });
-    expect(await save({ title: "退款多久能到账" })).not.toMatchObject({ isError: true });
+    expect(await save({ base: (await readPage(app, "shop", "rules/refund")).revision, title: "退款多久能到账" })).not.toMatchObject({ isError: true });
     expect((await readPage(app, "shop", "rules/refund")).meta).toMatchObject({ title: "退款多久能到账", section: "rules" });
     expect(await outlineDirectory(app, "shop")).toContain("- 规则和口径（rules/，1 页）：");
     expect((await outlineDirectory(app, "shop")).split("\n").length).toBeLessThanOrEqual(10);

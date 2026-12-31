@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../../src/core/git.ts";
-import { pageAsOf, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, pageAsOf, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const saved = { a: process.env.GIT_AUTHOR_DATE, c: process.env.GIT_COMMITTER_DATE };
@@ -17,7 +17,7 @@ it("gives a page as it stood at a time from the library history, and nothing bef
   at("2026-12-01T01:00:00Z");
   await writePage(app, "personal", "cases/button-disabled", { meta: { title: "按钮置灰" }, body: "原因一：没有分配运营人。" }, { commit: true });
   at("2026-12-04T05:48:00Z");
-  await writePage(app, "personal", "cases/button-disabled", { meta: { title: "按钮置灰" }, body: "原因一：没有分配运营人。\n原因二：账号被处罚。" }, { commit: true });
+  await writePage(app, "personal", "cases/button-disabled", { meta: { title: "按钮置灰" }, body: "原因一：没有分配运营人。\n原因二：账号被处罚。" }, { base: pageBase(app, "personal", "cases/button-disabled"), commit: true });
 
   const then = await pageAsOf(app, "personal", "cases/button-disabled", "2026-12-04T04:39:07Z");
   expect(then?.body.trim()).toBe("原因一：没有分配运营人。");

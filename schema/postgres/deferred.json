@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 332,
+  "sqliteVersion": 338,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1127,12 +1127,32 @@
       "references": []
     },
     {
+      "table": "eval_cohorts",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_expectations",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_leads",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "eval_pairs",
       "column": "rowid",
       "references": []
     },
     {
       "table": "eval_results",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "eval_retrieval_reports",
       "column": "rowid",
       "references": []
     },
@@ -2353,6 +2373,36 @@
       "references": []
     },
     {
+      "table": "topic_checks",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_facts",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_heads",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_revisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_subjects",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_watches",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "ui_pages",
       "column": "rowid",
       "references": []
@@ -2454,6 +2504,11 @@
     },
     {
       "table": "wiki_spaces",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "work_products",
       "column": "rowid",
       "references": []
     },

@@ -20,7 +20,7 @@ export const changeSchema = z.object({
   risk: z.string().trim().max(1000).optional().describe("变化带来的风险"),
   next: z.string().trim().max(1000).optional().describe("旧字段，有下一步时改用 steps"),
   steps: changeStepsSchema.optional(), req: z.string().optional(), stages: z.array(z.string()).max(20).optional(),
-  refs: z.array(z.string()).min(1).max(50), due: z.string().optional().describe("deadline 必填：ISO 时间或日期"),
+  refs: z.array(z.string()).min(1).max(50), due: z.string().optional().describe("正式改期必填 ISO 时间或日期，个人承诺不改截止"),
   fold: z.enum(["in-scope", "ask"]).optional().describe("scope、decision、blocker 影响进行中或已完成阶段时适用。in-scope：按既定目标处理的反馈；ask：扩大范围、推翻本人决定或需要本人拍板（默认）"),
   decided: z.boolean().optional().describe("scope 或 decision 有本人的拍板原话时填 true；deadline 直接更新，无需填"),
 });

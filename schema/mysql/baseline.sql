@@ -1,6 +1,6 @@
 -- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql。
--- SQLite 最终结构版本 332；MySQL 8.0.31+。
--- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0
+-- SQLite 最终结构版本 338；MySQL 8.0.31+。
+-- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0,topics=3
 
 
 create table "agent_hosts" (
@@ -1064,6 +1064,7 @@ create table "distill_nominations" (
   "written_at" longtext,
   "target" varchar(191),
   "detail" longtext not null default (''),
+  "ready_since" longtext,
   "rowid" bigint not null auto_increment unique,
   key "distill_nominations_run" ("run_id"),
   key "distill_nominations_target" ("target"),
@@ -1197,6 +1198,65 @@ create table "eval_cases" (
   primary key ("id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
+create table "eval_cohorts" (
+  "id" varchar(191) not null,
+  "user_id" varchar(191) not null,
+  "name" longtext not null,
+  "edition" bigint not null,
+  "purpose" longtext not null,
+  "revisions" longtext not null,
+  "created_at" longtext not null,
+  "rowid" bigint not null auto_increment unique,
+  unique key "sqlite_autoindex_eval_cohorts_2" ("user_id",(cast(unhex(sha2("name",256)) as binary(32))),"edition"),
+  key "sqlite_autoindex_eval_cohorts_2_prefix" ("user_id","name"(191),"edition"),
+  primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "eval_expectations" (
+  "id" varchar(191) not null,
+  "user_id" varchar(191) not null,
+  "case_id" varchar(191) not null,
+  "edition" bigint not null,
+  "parent_id" longtext,
+  "state" longtext not null,
+  "run_id" longtext not null,
+  "family" longtext not null,
+  "body" longtext not null,
+  "evidence" longtext not null,
+  "spaces" longtext not null,
+  "note" longtext not null,
+  "created_at" longtext not null,
+  "rowid" bigint not null auto_increment unique,
+  key "eval_expectations_user" ("user_id","case_id","edition"),
+  unique key "sqlite_autoindex_eval_expectations_2" ("case_id","edition"),
+  primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "eval_leads" (
+  "id" varchar(191) not null,
+  "user_id" varchar(191) not null,
+  "run_id" varchar(191) not null,
+  "space_id" longtext not null,
+  "conversation_id" longtext not null,
+  "reason" longtext not null,
+  "question" longtext not null,
+  "gap" longtext not null,
+  "scope_key" varchar(191) not null,
+  "task_key" varchar(191),
+  "case_id" varchar(191),
+  "state" varchar(64) not null,
+  "build_run" longtext,
+  "note" longtext not null default (''),
+  "created_at" longtext not null,
+  "updated_at" varchar(40) not null,
+  "rowid" bigint not null auto_increment unique,
+  key "eval_leads_cases" ("case_id"),
+  key "eval_leads_work" ("state","updated_at"),
+  key "eval_leads_task" ("user_id","task_key","scope_key"),
+  unique key "sqlite_autoindex_eval_leads_2" ("user_id","run_id"),
+  primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
 create table "eval_pairs" (
   "id" varchar(191) not null,
   "eval_run_id" varchar(191) not null,
@@ -1236,6 +1296,18 @@ create table "eval_results" (
   "rowid" bigint not null auto_increment unique,
   key "eval_results_case" ("case_id","at"),
   unique key "sqlite_autoindex_eval_results_2" ("eval_run_id","case_id","config"),
+  primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "eval_retrieval_reports" (
+  "id" varchar(191) not null,
+  "user_id" varchar(191) not null,
+  "cohort_id" varchar(191),
+  "settings" longtext not null,
+  "outcomes" longtext not null,
+  "created_at" varchar(40) not null,
+  "rowid" bigint not null auto_increment unique,
+  key "eval_reports_user" ("user_id","cohort_id","created_at"),
   primary key ("id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
@@ -1309,6 +1381,7 @@ create table "items" (
   "tier" longtext,
   "tier_by" longtext,
   "tier_at" longtext,
+  "due_revision" longtext,
   "rowid" bigint not null auto_increment unique,
   key "items_visibility" ("visibility","space_id"),
   key "items_parent" ("parent_id"),
@@ -1651,7 +1724,11 @@ create table "item_changes" (
   "source_key" longtext,
   "sources" longtext,
   "added" longtext,
+  "due_guard" longtext,
+  "commitment" longtext,
+  "commitment_check" varchar(191),
   "rowid" bigint not null auto_increment unique,
+  key "item_changes_recheck" ("commitment_check","item_id"),
   key "item_changes_run" ("run_id"),
   unique key "item_changes_source" ((case when "source_key" is not null then "item_id" end),(case when "source_key" is not null then "type" end),(case when "source_key" is not null then cast(unhex(sha2("source_key",256)) as binary(32)) end)),
   key "item_changes_source_prefix" ("item_id","type","source_key"(191)),
@@ -4648,6 +4725,128 @@ create table "team_posts" (
   primary key ("id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
+create table "topic_heads" (
+  "id" varchar(191) not null,
+  "space_id" varchar(191) not null,
+  "personal_by" varchar(191) not null,
+  "revision" longtext not null,
+  "meaning" varchar(191) not null,
+  "enabled" bigint not null,
+  "updated_at" longtext not null,
+  "rowid" bigint not null auto_increment unique,
+  unique key "sqlite_autoindex_topic_heads_2" ("space_id","personal_by","meaning"),
+  primary key ("id"),
+  foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "topic_watches" (
+  "id" varchar(191) not null,
+  "topic_id" varchar(191) not null,
+  "user_id" varchar(191) not null,
+  "topic_revision" longtext not null,
+  "version" longtext not null,
+  "settings" longtext not null,
+  "enabled" bigint not null,
+  "started_at" longtext not null,
+  "updated_at" longtext not null,
+  "scanned_at" longtext,
+  "cursor_ref" longtext,
+  "next_scan" varchar(191),
+  "issue" longtext,
+  "proposal_id" longtext not null,
+  "rowid" bigint not null auto_increment unique,
+  key "topic_watches_next" ("enabled","next_scan"),
+  unique key "sqlite_autoindex_topic_watches_2" ("topic_id","user_id"),
+  primary key ("id"),
+  foreign key ("topic_id") references "topic_heads" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "topic_checks" (
+  "id" varchar(191) not null,
+  "watch_id" varchar(191) not null,
+  "object_ref" longtext not null,
+  "initial" bigint not null,
+  "seen" longtext,
+  "seen_at" longtext,
+  "done" longtext,
+  "done_at" longtext,
+  "digest" longtext,
+  "changes" longtext,
+  "notice" longtext,
+  "notice_at" longtext,
+  "due_key" longtext,
+  "due_at" varchar(40),
+  "attempts" bigint not null default (0),
+  "retry_at" varchar(40),
+  "issue" longtext,
+  "rowid" bigint not null auto_increment unique,
+  key "topic_checks_retry" ("retry_at"),
+  key "topic_checks_due" ("due_at"),
+  key "topic_checks_watch" ("watch_id"),
+  primary key ("id"),
+  foreign key ("watch_id") references "topic_watches" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "topic_subjects" (
+  "id" varchar(191) not null,
+  "space_id" varchar(191) not null,
+  "personal_by" varchar(191) not null,
+  "family" varchar(191) not null,
+  "identity_hash" varchar(191) not null,
+  "identity_key" longtext not null,
+  "revision" longtext not null,
+  "enabled" bigint not null,
+  "created_at" longtext not null,
+  "updated_at" longtext not null,
+  "rowid" bigint not null auto_increment unique,
+  unique key "sqlite_autoindex_topic_subjects_2" ("space_id","personal_by","family","identity_hash"),
+  primary key ("id"),
+  foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "topic_facts" (
+  "id" varchar(191) not null,
+  "subject_id" varchar(191) not null,
+  "field_id" longtext not null,
+  "semantic" longtext not null,
+  "value_type" longtext not null,
+  "multiple" bigint not null,
+  "source_id" varchar(191),
+  "proof" longtext,
+  "value_hash" longtext,
+  "from_at" longtext not null,
+  "until_at" longtext,
+  "replaces" longtext not null,
+  "recorded_at" varchar(40) not null,
+  "actor_id" longtext not null,
+  "proposal_id" varchar(191) not null,
+  "undone_at" longtext,
+  "undone_by" longtext,
+  "rowid" bigint not null auto_increment unique,
+  key "topic_facts_proposal" ("proposal_id"),
+  key "topic_facts_source" ("source_id"),
+  key "topic_facts_subject" ("subject_id","recorded_at","id"),
+  primary key ("id"),
+  foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete SET NULL,
+  foreign key ("subject_id") references "topic_subjects" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "topic_revisions" (
+  "id" varchar(191) not null,
+  "topic_id" varchar(191) not null,
+  "previous_id" longtext,
+  "definition" longtext not null,
+  "enabled" bigint not null,
+  "stamp" longtext not null,
+  "proposal_id" longtext not null,
+  "actor_id" longtext not null,
+  "recorded_at" varchar(40) not null,
+  "rowid" bigint not null auto_increment unique,
+  key "topic_revisions_by_topic" ("topic_id","recorded_at"),
+  primary key ("id"),
+  foreign key ("topic_id") references "topic_heads" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
 create table "ui_pages" (
   "id" varchar(191) not null,
   "version" bigint not null,
@@ -5069,6 +5268,22 @@ create table "wiki_spaces" (
   "rowid" bigint not null auto_increment unique,
   key "wiki_spaces_status" ("status"),
   primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "work_products" (
+  "source_id" varchar(191) not null,
+  "source_hash" longtext not null,
+  "writes" bigint not null,
+  "first_run" varchar(191),
+  "first_at" varchar(40),
+  "last_run" varchar(191),
+  "last_at" varchar(40) not null,
+  "manifest" longtext,
+  "rowid" bigint not null auto_increment unique,
+  key "work_products_last" ("last_run","last_at"),
+  key "work_products_first" ("first_run","first_at"),
+  primary key ("source_id"),
+  foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "work_record_changes" (

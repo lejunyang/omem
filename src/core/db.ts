@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { setImmediate as drainNative } from "node:timers/promises";
 import * as sync from "../kernel/db/sync.ts";
 import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
@@ -8,7 +8,7 @@ import { externalEngine, requireSqlite, type DbEngine, type How } from "../kerne
 import { DbThreads } from "../kernel/db/threads.ts";
 import { SQL_RECORDING, SQL_RESULT_RECORDING, recordSql, recordCall } from "../kernel/db/sql-record.ts";
 import { currentTurn, inTurn, mayWrite, openTxOf, dbTurn } from "../kernel/db/turn.ts";
-import { migrateModules } from "../kernel/modules/migrations.ts";
+import { migrateModules, requireCurrentModules } from "../kernel/modules/migrations.ts";
 import { v297 } from "../kernel/db/migrations/0297.ts";
 import { v298 } from "../kernel/db/migrations/0298.ts";
 import { v299 } from "../kernel/db/migrations/0299.ts";
@@ -45,6 +45,12 @@ import { v329 } from "../kernel/db/migrations/0322-0346/0329.ts";
 import { v330 } from "../kernel/db/migrations/0322-0346/0330.ts";
 import { v331 } from "../kernel/db/migrations/0322-0346/0331.ts";
 import { v332 } from "../kernel/db/migrations/0322-0346/0332.ts";
+import { v333 } from "../kernel/db/migrations/0322-0346/0333.ts";
+import { v334 } from "../kernel/db/migrations/0322-0346/0334.ts";
+import { v335 } from "../kernel/db/migrations/0322-0346/0335.ts";
+import { v336 } from "../kernel/db/migrations/0322-0346/0336.ts";
+import { v337 } from "../kernel/db/migrations/0322-0346/0337.ts";
+import { v338 } from "../kernel/db/migrations/0322-0346/0338.ts";
 
 export { dbBackend, requireSqlite, sqlDriverDb, SqliteOnlyError, type DbBackend } from "../kernel/db/engine.ts";
 export { noteWalUse, openSqliteFile, sqliteFunction, sqliteFilePath, walFileBytes, walFrameBytes } from "../kernel/db/sync.ts";
@@ -53,7 +59,7 @@ export { apart, dbAfter, dbBegun, dbEvent, dbLater, dbRead, dbStart, dbTurn, dbT
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
-export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302, ...v303, ...v304, ...v305, ...v306, ...v307, ...v308, ...v309, ...v310, ...v311, ...v312, ...v313, ...v314, ...v315, ...v316, ...v317, ...v318, ...v319, ...v320, ...v321, ...v322, ...v323, ...v324, ...v325, ...v326, ...v327, ...v328, ...v329, ...v330, ...v331, ...v332];
+export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302, ...v303, ...v304, ...v305, ...v306, ...v307, ...v308, ...v309, ...v310, ...v311, ...v312, ...v313, ...v314, ...v315, ...v316, ...v317, ...v318, ...v319, ...v320, ...v321, ...v322, ...v323, ...v324, ...v325, ...v326, ...v327, ...v328, ...v329, ...v330, ...v331, ...v332, ...v333, ...v334, ...v335, ...v336, ...v337, ...v338];
 export const SCHEMA_VERSION = BASELINE_VERSION + migrations.length;
 
 export function sqliteUpgradeMessage(version: number): string {
@@ -61,10 +67,26 @@ export function sqliteUpgradeMessage(version: number): string {
 }
 
 /** `through` is an absolute core version. A peer snapshot must already have a version, even if empty. */
-export function openDb(path: string, options: { through?: number; snapshot?: boolean } = {}): Db {
-  const db = openSqliteFile(path, { timeout: 5000 });
+type SqliteOpenOptions =
+  | { through?: number; snapshot?: boolean; worker?: false; readOnly?: false }
+  | ({ worker: true; readOnly?: false } | { readOnly: true; worker?: false }) & { through?: never; snapshot?: never };
+
+export function openDb(path: string, options: SqliteOpenOptions = {}): Db {
+  const reader = options.readOnly ? "状态查询" : options.worker ? "子进程" : null;
+  if (reader && !existsSync(path)) throw new Error(`${reader}找不到服务的数据库，请先核实数据目录`);
+  const db = openSqliteFile(path, { timeout: 5000, readOnly: !!options.readOnly });
   try {
-    let version = sync.sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
+    const version = sync.sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
+    if (reader) {
+      if (version !== SCHEMA_VERSION)
+        throw new Error(`${reader}与数据库的结构版本不一致（需要 ${SCHEMA_VERSION}，当前 ${version}），请先核实服务版本再重试`);
+      requireCurrentModules(db, reader);
+      // The service status command must not change journal mode or initialize a store.
+      if (options.readOnly) {
+        sqliteFiles.set(db, path);
+        return db;
+      }
+    }
     // Changing journal_mode writes the file, so reject old databases first.
     if (version < BASELINE_VERSION && (version !== 0 || options.snapshot || sync.sqliteOne(db, "select 1 from sqlite_schema limit 1"))) {
       throw new Error(sqliteUpgradeMessage(version));
@@ -77,7 +99,7 @@ export function openDb(path: string, options: { through?: number; snapshot?: boo
     // journal_size_limit: a WAL that grew past 64 MB is cut back to it when it starts over.
     sync.exec(db, "pragma journal_mode = wal; pragma foreign_keys = on; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
     sqliteFiles.set(db, path);
-    return installSchema(db, version, options.through);
+    return options.worker ? db : installSchema(db, version, options.through);
   } catch (error) {
     db.close();
     throw error;

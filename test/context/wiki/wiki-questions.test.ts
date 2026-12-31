@@ -20,8 +20,8 @@ describe("open questions", () => {
   it("are recorded by write_page outside the page, and an agent can settle them", async () => {
     const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "biz", title: "写一页" });
     await run(app.db, "update runs set status = 'done' where id = ?", r.id);
-    await write("guides/limit", "退款按业务类型区分。");
-    const w = await callTool(await agent(r.id), "write_page", { page: "guides/limit", title: "退款上限", summary: "s", body: "上限按业务定。", questions: [{ question: "A 业务的上限是多少？", why: "两份材料不同", refs: [`src:${src}#L2-L2`] }, "B 业务呢？"] });
+    const first = await write("guides/limit", "退款按业务类型区分。");
+    const w = await callTool(await agent(r.id), "write_page", { base: first.revision, page: "guides/limit", title: "退款上限", summary: "s", body: "上限按业务定。", questions: [{ question: "A 业务的上限是多少？", why: "两份材料不同", refs: [`src:${src}#L2-L2`] }, "B 业务呢？"] });
     expect(w.text).toContain("2 个未决问题");
     expect((await readPage(app, "biz", "guides/limit")).body).not.toContain("上限是多少");
     const [a] = await listQuestions(app, { spaceId: "biz", page: "guides/limit" });

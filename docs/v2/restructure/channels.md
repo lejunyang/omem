@@ -953,7 +953,7 @@ export function settleLegacyCard(app: App, cardId: string): void;
 - **目标**：`bot/lark-actions.ts` 的分派（约 164–531 行）改成按 purpose 查表，每组 purpose 的处理搬进 `bot/actions/<名>.ts`（名字和第三波的批对应）；`ask` 分支（约 190–216 行）搬进 `bot/actions/ask.ts`，留给 R1 接旧按钮。行为、回调返回的卡和提示一字不变。
 - **只动**：`src/adapters/channels/lark/bot/lark-actions.ts`、新建 `bot/actions/*`。
 - **不动**：业务层、`lark-send.ts`。
-- **验收**：`test/adapters/channels/lark/guest-approval.test.ts`、`lark-answers.test.ts`、`cards/lark-message-action.test.ts`、`test/loops/rules/first-look-card.test.ts`、`test/loops/intake/watch-trial.test.ts`、`test/loops/intake/listen-meetings.test.ts`、`test/adapters/channels/lark/meeting-answers.test.ts`、`test/loops/mentions/mention-at.test.ts`、`test/kernel/agent/commands/command-gate-card.test.ts`、`test/loops/supervise/long-tasks.test.ts` 不改就过。
+- **验收**：`test/adapters/channels/lark/identity/guest-approval.test.ts`、`lark-answers.test.ts`、`cards/lark-message-action.test.ts`、`test/loops/rules/first-look-card.test.ts`、`test/loops/intake/watch-trial.test.ts`、`test/loops/intake/listen-meetings.test.ts`、`test/adapters/channels/lark/meeting-answers.test.ts`、`test/loops/mentions/mention-at.test.ts`、`test/kernel/agent/commands/command-gate-card.test.ts`、`test/loops/supervise/long-tasks.test.ts` 不改就过。
 - **依赖**：无。**和第 3 期重叠**：`lark-actions.ts`。
 
 **X1 内核和 context 用的扩展点**（约 500 行）

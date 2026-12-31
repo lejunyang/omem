@@ -116,9 +116,9 @@ export type CommandVerdict = {
 };
 /** One command-line tool the credential provides. */
 export type CredentialCommand = {
-  /** A prerequisite for this read. Pick a credential ID of this plugin, never an installer or a command line.
+  /** A prerequisite for this read. Pick a credential ID of this plugin or a module or runtime on this credential.
    * With loginFile, the host mounts this user's "session" read-only at /tmp/<loginFile> in the isolated executor. */
-  requiresTool?(argv: readonly string[]): { id: string; loginFile?: string } | null;
+  requiresTool?(argv: readonly string[]): { id: string; loginFile?: string } | { nodeModule: string } | { runtime: string } | null;
   name: string;
   /**
    * Optional: only invocations whose subcommand starts with these words belong to this credential
@@ -156,7 +156,7 @@ export type CredentialCommand = {
   judge?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandVerdict | null> | CommandVerdict | null;
   /**
    * The input files this command line names (`--file query.sql`), at most 4, spelled as in argv. The host reads each
-   * where the run sees it (UTF-8, up to 1 MiB total) and passes the text to `describe` and `judge` as `call.inputs`; an
+   * where the run sees it (UTF-8, up to 4 MiB total) and passes the text to `describe` and `judge` as `call.inputs`; an
    * approval is bound to that content.
    */
   inputs?(argv: readonly string[]): readonly string[];
@@ -312,6 +312,12 @@ export type CodingToolInstaller = {
   install(input: { directory: string; version: string; signal: AbortSignal }): Promise<void>;
 };
 
+type CommandInstaller = CodingToolInstaller & {
+  version: string;
+  /** Command paths for display only. These do not register commands or grant access. */
+  uses?: string[];
+};
+
 export type CredentialDef = {
   modelSource?: MemberModelSource;
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */
@@ -348,7 +354,20 @@ export type CredentialDef = {
   logout?(ctx: CredentialContext): Promise<void>;
   /** After a login or a refresh: write the credential where this person's tools look for it. */
   provide?(ctx: CredentialContext): Promise<void>;
-  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[]; codingTools?: CodingToolInstaller[]; commandTool?: CodingToolInstaller & { version: string }; browser?: CredentialBrowser };
+  provides: {
+    backends?: string[];
+    commands?: CredentialCommand[];
+    downloads?: CredentialDownload[];
+    codingTools?: CodingToolInstaller[];
+    commandTool?: CommandInstaller & { pathEnv?: string };
+    /** A fixed helper package with bin/<name> and optional supporting files. The host alone supplies
+     * its read-only path as the value of the declared tool path variable in this invocation. */
+    commandRuntimes?: (CommandInstaller & { pathEnv: string })[];
+    /** Install a fixed package and dependencies in node_modules instead of bin. The host exposes only
+     * node_modules, read-only, to the selected command. No credentials, caches or links. */
+    commandModules?: CommandInstaller[];
+    browser?: CredentialBrowser;
+  };
   /** Query access for req.user (the subject), using ctx only to authenticate the query.
    * For command lending, req.user is the requester if only a login is missing, or the consenting
    * holder if the requester lacks access and is borrowing the holder's read permission.
@@ -368,6 +387,9 @@ export type CredentialApi = {
   supportsOwnerCommandEnv?: true;
   supportsMemberInstallView?: true;
   supportsCommandTool?: true;
+  supportsCommandToolUses?: true;
+  supportsCommandModules?: true;
+  supportsCommandRuntimes?: true;
   supportsDynamicCommandDescription?: true;
   /** Older hosts omit this flag: they reject a command's `inputs`. */
   supportsCommandInputs?: true;

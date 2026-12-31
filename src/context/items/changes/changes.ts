@@ -2,6 +2,7 @@ import { seqEvery, seqFlatMap, seqMap, seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
+import type { DecisionTime } from "./due.ts";
 import { descendantIds, rootOf } from "../tree.ts";
 import { handlerOfOrigin, noteHandling } from "../../../kernel/runs/handling.ts";
 import { CHANGE_TYPES, stepBrief, stepViews } from "./change-step-store.ts";
@@ -189,7 +190,7 @@ export type ChangeInput = {
   refs?: string[]; runId?: string | null; origin: ChangeOrigin;
   /** The event it came from when no citation names it (`meeting:<id>#L3`, `metric:<id>@<at>`, `review:<run>`…): the key before any cited source. */
   source?: string | null;
-  req?: string | null; stages?: string[]; due?: string | null;
+  req?: string | null; stages?: string[]; due?: string | null; decisionTime?: DecisionTime;
 };
 type LedgerRow = { id: string; item_id: string; type: string; summary: string; detail: string | null; risk: string | null; next: string | null; refs: string; status: string; origin: string; run_id: string; due: string | null; req: string | null; stages: string; source_key: string | null; sources: string | null; added: string | null };
 export type Recorded = { id: string; created: boolean; updated: boolean; origin: string; status: string };
@@ -277,11 +278,12 @@ export async function recordChange(app: App, c: ChangeInput): Promise<Recorded |
     while (used.has(`${own}~${n}`)) n++;
     own = `${own}~${n}`;
   }
+  const guard = c.type === "deadline" ? await (await import("./due.ts")).dueGuard(app, c.itemId, c.due ?? null, c.refs ?? [], c.decisionTime) : null;
   try {
-    await run(app.db, `insert into item_changes(id,item_id,at,type,summary,detail,req,stages,refs,run_id,status,updated_at,due,risk,next,origin,source_key,sources)
-      values(?,?,?,?,?,?,?,?,?,?,'noted',?,?,?,?,?,?,?)`,
+    await run(app.db, `insert into item_changes(id,item_id,at,type,summary,detail,req,stages,refs,run_id,status,updated_at,due,risk,next,origin,source_key,sources,due_guard)
+      values(?,?,?,?,?,?,?,?,?,?,'noted',?,?,?,?,?,?,?,?)`,
       id, c.itemId, at, c.type, summary, detail, c.req ?? null, JSON.stringify(c.stages ?? []), JSON.stringify(c.refs ?? []), c.runId ?? "", at,
-      c.due ?? null, c.risk || null, c.next || null, c.origin, own, keys.length ? JSON.stringify(keys) : null);
+      c.due ?? null, c.risk || null, c.next || null, c.origin, own, keys.length ? JSON.stringify(keys) : null, guard);
   } catch (e) {
     // Another writer noted it between the look and the insert (the unique key): add to theirs.
     const again = sameChange(await keyedChanges(app, c.itemId, c.type, match.length ? match : keys), c, summary);

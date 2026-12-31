@@ -4,7 +4,7 @@ import { libraryLanding, promotionDecision } from "../../../kernel/proposals/lib
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
 import type { Level, ProposalKind } from "../../../kernel/proposals/types.ts";
 import { getSource, sourceText } from "../../sources/store.ts";
-import { replaceWorkFile, undoWorkFile, workGuard, workUri } from "../../sources/work.ts";
+import { deletedWorkWrites, replaceWorkFile, undoWorkFile, workGuard, workUri } from "../../sources/work.ts";
 import { parseDefinition } from "../definitions.ts";
 import { checkedPromotion, metricPromotionChange, metricPromotionSchema, metricVersion,
   promotionSource, promotionTarget, publishedExcerpt, spaceSource } from "./promotion.ts";
@@ -31,10 +31,11 @@ export const metricPromotionProposalKind: ProposalKind = {
     const body = { ...submitted, path: workUri(submitted.path).slice(5) };
     const target = await promotionTarget(app, targetSpaceId, source, body);
     const old = target ? await getSource(app, target.id) : null;
+    const deletedWrites = old ? 0 : await deletedWorkWrites(app, targetSpaceId, body.path);
     const published = await publishedExcerpt(app, source, excerpt);
     return { ref: { kind: this.id, id: newId("p") }, from, to,
       title: `将「${parseDefinition(body.path, body.text).object}」${target ? "合入" : "晋升到"}${to.level === "library" ? "全库" : "团队空间"}`,
-      change: { body, sourceId: source.id, sourceVersion: metricVersion(source), targetSpaceId, excerpt,
+      change: { body, sourceId: source.id, sourceVersion: metricVersion(source), targetSpaceId, excerpt, ...(deletedWrites ? { deletedWrites } : {}),
         target: old ? { ...await workGuard(app, old.id), path: old.uri.slice(5), title: old.title, text: await sourceText(app, old.id) } : null },
       origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
       evidence: { refs: body.sourceRefs, published: [published] }, state: draft ? "draft" : "pending", nativeState: draft ? "draft" : "pending",
@@ -57,10 +58,10 @@ export const metricPromotionProposalKind: ProposalKind = {
     return { ...p, resultRefs: [`src:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
   },
   async undo(app, p) {
-    const { body, target, targetSpaceId } = metricPromotionChange.parse(p.change);
+    const { body, target, targetSpaceId, deletedWrites } = metricPromotionChange.parse(p.change);
     const hash = sha256(body.text);
     await undoWorkFile(app, { spaceId: targetSpaceId, path: body.path, expected: { id: p.resultRefs[0].slice(4),
-      hash, writes: target?.hash === hash ? target.writes : (target?.writes ?? 0) + 1 }, before: target });
+      hash, writes: target?.hash === hash ? target.writes : (target?.writes ?? deletedWrites ?? 0) + 1 }, before: target });
     return { ...p, state: "withdrawn", undoUntil: null };
   },
   summary: p => ({ text: p.title, link: "#/evolution" }),

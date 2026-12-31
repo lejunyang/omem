@@ -77,8 +77,14 @@ async function view(app: App, id: string, userId: string, payloadGiven?: Awaited
   // Which of the steps this reader may change now: the same rule the change itself goes by (team/steps.ts).
   const may = (op: "remove" | "by" | "gate", stage: string) => !!flow && !flow.endedAt && !payload.flow?.study
     && !stepRefused(rights, op, flow.definition.stages.find((d) => d.id === stage), rows.find((r) => r.id === stage));
+  const reviewCard = (stage: string) => {
+    const row = rows.find(r => r.id === stage);
+    const review = row?.control.acceptance;
+    if (!review || !row?.askId || flow?.endedAt) return;
+    if (review.status === "assign" && item.userId === userId || review.status === "review" && review.reviewer === userId) return row.askId;
+  };
   return { ...payload, owner, addStep: !!flow && !flow.endedAt && !payload.flow?.study && !stepRefused(rights, "add"),
-    stages: payload.stages.map((s) => ({ ...s, ...(owner && s.carrier.kind === "owner" ? { carrier: { ...s.carrier, label: owner } } : {}), question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id), may: { remove: may("remove", s.id), by: may("by", s.id), gate: may("gate", s.id) } })) };
+    stages: payload.stages.map((s) => ({ ...s, reviewCard: reviewCard(s.id), ...(owner && s.carrier.kind === "owner" ? { carrier: { ...s.carrier, label: owner } } : {}), question: rows.find((r) => r.id === s.id)?.control.question ?? null, card: cards.get(s.id), may: { remove: may("remove", s.id), by: may("by", s.id), gate: may("gate", s.id) } })) };
 }
 
 function body<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
@@ -165,6 +171,19 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
   server.get("/api/flows/:id/times", async (req) => stageTimes(app, await readFlow(app, (req.params as { id: string }).id, await visibleTo(who(req)))));
   server.get("/api/flows/agreed", async (req) => agreements(app, who(req)));
   server.delete("/api/flows/agreed/:flow", async (req) => { await takeBack(app, who(req), (req.params as { flow: string }).flow); return agreements(app, who(req)); });
+  server.get("/api/items/:id/flow/receipt", async req => {
+    const { receiptPlan, receiptQuery } = await import("./requests/receipts.ts");
+    return receiptPlan(app, who(req), await itemId(req, false), body(receiptQuery, req.query).stage);
+  });
+  server.put("/api/items/:id/flow/receipt", async req => {
+    const { chooseReceipt, receiptChoice } = await import("./requests/receipts.ts");
+    return chooseReceipt(app, who(req), await itemId(req, false), body(receiptChoice, req.body));
+  });
+  server.get("/api/items/:id/flow/reviewers", async req => {
+    const { reviewers, reviewerQuery } = await import("./requests/reviewers.ts");
+    const q = body(reviewerQuery.pick({ stage: true }).extend({ history: z.literal("1").optional() }), req.query);
+    return reviewers({ app, readers: [who(req)], spaces: null }, { item: await itemId(req, false), stage: q.stage, history: !!q.history });
+  });
   server.get("/api/items/:id/flow", async (req) => view(app, await itemId(req, false), who(req)));
   server.post("/api/items/:id/flow", async (req) => { const id = await itemId(req, true); return view(app, id, who(req), await startFlow(app, id, body(z.object({ flow: z.string() }), req.body).flow, { actor: "owner", userId: who(req) })); });
   server.delete("/api/items/:id/flow", async (req) => { const id = await itemId(req, true); return view(app, id, who(req), await stopFlow(app, id, who(req))); });

@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../core/db.ts";
 import { markReadIds, notify } from "../../kernel/asks/notify.ts";
 import { runImages } from "../../kernel/agent/run/artifacts.ts";
-import { HttpError, json, now, truncate } from "../../core/util.ts";
+import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addItemEvent, getItem } from "../../context/items/store.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import { emitOmem } from "../rules/omem-events.ts";
@@ -14,7 +14,19 @@ import type { StageEvent } from "./review.ts";
 
 export type StageState = "pending" | "gated" | "doing" | "blocked" | "done" | "skipped" | "stale";
 export type FlowActor = { actor: string; runId?: string; userId?: string };
+export type Acceptance = {
+  basis: string;
+  status: "assign" | "review" | "passed" | "failed";
+  assignedBy?: string;
+  reviewer?: string;
+  version?: string;
+  decision?: string;
+  decidedAt?: string;
+};
 export type StageControl = {
+  /** One uninterrupted assignment. Giving it back to the same person starts a new one. */
+  assignment?: string;
+  acceptance?: Acceptance;
   gateReview?: import("./plugins/gates.ts").GateReview;
   gateReviewResult?: { review: import("./plugins/gates.ts").GateReview; askId: string };
   pluginEvidence?: import("../../../packages/plugin-sdk/server.ts").FlowEvidence[];
@@ -103,7 +115,17 @@ export async function changeStage(app: App, itemId: string, id: string, state: S
       waitFor: state === "doing" && patch.control?.waitFor?.carrier === next.control.runId ? patch.control?.waitFor : undefined } : {} };
     next.doneAt = state === "done" || state === "skipped" ? at : null;
   }
+  if (next.assignee || prev?.control.assignment) {
+    const keep = !changed && prev?.assignee === next.assignee && prev.round === next.round && prev.attempt === next.attempt;
+    next.control = { ...next.control, assignment: next.assignee ? keep ? prev?.control.assignment : newId("as") : undefined };
+  }
   const definition = f.definition.stages.find((s) => s.id === id);
+  if (definition?.acceptance) {
+    if (state === "skipped" || changed && state === "done" && !(prev?.state === "doing" && prev.assignee && prev.assignee === by.userId &&
+        prev.askId && patch.control?.acceptance?.decision === prev.askId && patch.control.acceptance.status === "passed"))
+      throw new HttpError(409, "独立验收必须由本次指定的人确认，不能跳过、补录或代点");
+    if (state === "pending" || state === "stale") next.control = { ...next.control, acceptance: undefined };
+  }
   const name = definition?.name ?? id;
   await atomic(app, async () => {
     await run(app.db, `insert into item_stages(item_id,stage_id,state,attempt,entered_at,done_at,"by",waiting_on,evidence,note,ask_id,since,control,updated_at,round,assignee) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)

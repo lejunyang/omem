@@ -281,10 +281,10 @@ export function registerEvalReplay() {
       app.config.agents.roles = roles;
       const { ROUTE_RULES } = await import("../../../src/kernel/identity/routes.ts");
       for (const [route, rule] of Object.entries(ROUTE_RULES)) if (route.includes("/api/evals")) {
-        if (route.includes("/api/evals/cases")) expect(rule, route).toMatchObject({ cap: "improve.cases.edit" });
+        if (/\/api\/evals\/(?:cases|expectations|cohorts|knowledge)(?:\/|$)/.test(route)) expect(rule, route).toMatchObject({ cap: "improve.cases.edit" });
         else expect(rule, route).toBe("owner");
       }
-      expect(Object.keys(ROUTE_RULES).filter((r) => r.includes("/api/evals")).length).toBe(18);
+      expect(Object.keys(ROUTE_RULES).filter((r) => r.includes("/api/evals")).length).toBe(28);
     });
   });
 }

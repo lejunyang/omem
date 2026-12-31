@@ -10,6 +10,7 @@ import { json, now } from "../../../core/util.ts";
 import { keepPromptTexts } from "../prompt/prompt-log.ts";
 import type { TokenCounts } from "../types.ts";
 import { forgetKeyWait, noteKeyWait } from "./key-wait.ts";
+import { confirmedRead, noteCompaction } from "./source-receipts.ts";
 import { runTokenUsage } from "./run-tokens.ts";
 
 // ---- events -------------------------------------------------------------
@@ -95,6 +96,7 @@ async function flushText(app: App, runId: string, stream?: string) {
 
 /** Streaming text is coalesced so a long answer is a handful of rows, not thousands. */
 export async function addRunEvent(app: App, runId: string, type: string, data: unknown) {
+  const original = data;
   // A turn's own tokens are kept as the run's running total (run-tokens.ts).
   if (type === "tokens") {
     const total = await runTokenUsage(app, runId, data);
@@ -136,6 +138,11 @@ export async function addRunEvent(app: App, runId: string, type: string, data: u
   await flushText(app, runId);
   // A turn's texts go to the prompt log; the event keeps where they are.
   const seq = await writeEvent(app, runId, type, type === "prompt" ? keepPromptTexts(app, data) : data);
+  if (type === "status") noteCompaction(app, runId, seq, data);
+  if (type === "tool") try {
+    const receipt = await confirmedRead(app, runId, original);
+    if (receipt) await writeEvent(app, runId, "source-echo", receipt);
+  } catch { /* Missing telemetry stays unknown. */ }
   try { await noteRunEvent(app, runId, type, data); } catch (e) { console.warn("[omem] 检查运行问题失败", e); }
   try { await noteCommandGateEvent(app, runId, type, data); } catch (e) { console.warn("[omem] 检查命令拦截失败", e); }
   return seq;
