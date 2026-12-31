@@ -65,7 +65,7 @@ export function holdoutReport(questions: Question[], setups: string[], attempts:
 function markdown(report: ReturnType<typeof holdoutReport>, notes: string[]) {
   const { setups, questions, runs, lines } = report;
   return ["# Wiki 留出题评测",
-    "写作全部结束后才答题。首列是对照写法，末列的读者只看原始材料。结论与引文分开判，主指标要求两者都通过。",
+    "写作全部结束后才答题。首列是对照写法，末列的答题助手只看原始材料。结论与引文分开判，主指标要求两者都通过。",
     "分母含所有预定题。缺测不算通过，不归入答错或拒答。全缺测时没有分数。比较时有缺测的两组不下结论。",
     ...notes.map(n => "- " + clean(n)), linesMarkdown(setups, lines),
     ...runs.flatMap((tries, i) => tries.map(({ rows, scores }, n) => [

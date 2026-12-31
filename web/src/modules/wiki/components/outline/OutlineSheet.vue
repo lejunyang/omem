@@ -102,7 +102,7 @@ async function move(i: number, by: 1 | -1) {
 <template>
   <SideSheet label="目录提纲" tag="目录提纲" :width="780" @close="close">
     <div ref="box" class="outline">
-      <HelpText>栏目按读者会问的问题分。助理照着它写页面，回答时也先看提纲。</HelpText>
+      <HelpText>栏目按用户会问的问题分。助理照着它写页面，回答时也先看提纲。</HelpText>
       <p v-if="error" class="small">{{ error }} <button type="button" class="btn ghost sm" @click="emit('changed')">重试</button></p>
       <Skeleton v-else-if="!outline" :rows="5" variant="lines" />
       <template v-else>

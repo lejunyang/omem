@@ -41,7 +41,7 @@ export function registerWikiOutlineTools() {
     write: false,
     description: "看空间目录提纲里的栏目：回答什么、收什么、不收什么、多少页；传 section 看一个栏目的全文，包括页面模板。改栏目之前先看。",
     schema: z.object({ space: z.string().optional(), section: sectionIdSchema.optional().describe("栏目 id，看这一个的全文"),
-      query: z.string().trim().min(1).max(200).optional().describe("按栏目名、路径、用途、问法或读者筛选，匹配整个提纲"),
+      query: z.string().trim().min(1).max(200).optional().describe("按栏目名、路径、用途、问法或用户筛选，匹配整个提纲"),
       template: z.string().min(1).max(600).optional().describe("只看可用模板，* 表示全部。看一个栏目全文时传它所属的模板键"),
       preview: sectionPatch.optional().describe("传要改的字段，按已有页面试算差异和依据，传空对象看当前缺项"),
       after: z.string().min(1).max(500).optional().describe("上次列出或预览返回的下一批起点，保持查询条件") }),

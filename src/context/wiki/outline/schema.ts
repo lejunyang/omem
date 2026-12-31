@@ -8,11 +8,11 @@ export const sectionIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "�
 const text = (max: number) => z.string().trim().max(max);
 const fields = {
   name: text(40).min(1).describe("栏目名，给人看的，如“排查案例”"),
-  answers: text(500).min(1).describe("这个栏目回答读者的什么问题，写成读者会问的话"),
+  answers: text(500).min(1).describe("这个栏目回答什么问题，按用户的问法写"),
   collect: text(1000).describe("收什么：哪些材料、哪些事写进来"),
   skip: text(1000).describe("不收什么"),
   readers: z.array(text(40).min(1)).max(8).describe("写给谁看"),
-  when: text(120).min(1).describe("什么时候该看这个栏目：读者提问里会出现的说法"),
+  when: text(120).min(1).describe("什么时候该看这个栏目：用户提问时常用的说法"),
   kind: text(48).min(1).describe("页面类型，和 write_page 的 kind 相同"),
   folder: text(200).min(1).describe("页面放在哪个目录"),
   body: z.string().trim().min(1).max(8000).describe("这一类页面的模板：分哪几节、每节写什么"),

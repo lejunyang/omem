@@ -46,7 +46,7 @@ async function ask(ctx: RunContext, title: string, body: string, questions: stri
 
 function reviseTask(draft: Draft, missed: string[], headQuestion: string | null) {
   return [
-    `页面 ${draft.slug}「${draft.title}」还没有发布。发布前拿读者会问的问题考了它一遍，下面的地方要改。`,
+    `页面 ${draft.slug}「${draft.title}」还没有发布。发布前拿用户会问的问题考了它一遍，下面的地方要改。`,
     missed.length ? [
       `只读页面答不出这些问题：\n${missed.map((q, i) => `${i + 1}. ${q}`).join("\n")}`,
       "- 材料里有的：补进去，补在该在的地方，不要在页尾加一节问答。",

@@ -72,7 +72,7 @@ async function saveLibrary(id: string) {
     const name = state.spaces.find((s) => s.id === id)?.name ?? id;
     const saved = await saveConfig({ members: { librarySpace: id || null } }, id ? `全库改为「${name}」，全体成员都能读它` : "不再指定全库");
     const former = (saved as { formerLibrary?: { name: string; readers: number } } | null)?.formerLibrary;
-    if (former?.readers) toast(`旧空间「${former.name}」还有 ${former.readers} 个读者，没有自动收回；要收回到那个空间的成员里去掉`, "info");
+    if (former?.readers) toast(`旧空间「${former.name}」仍有 ${former.readers} 位用户能查看。可在旧空间的成员设置里收回权限`, "info");
   } finally {
     savingLibrary.value = false;
   }
@@ -124,7 +124,7 @@ function saveOwnerBelow(raw: string) {
       </SetCard>
       <SetCard v-if="config?.members" id="set-member-library" title="全库" :keys="['members.librarySpace']">
         <template #help>指定一个共享空间作为记忆、Wiki、口径和材料的全库：全体成员都能读它，团队空间里的内容可以提到这里，由能管理设置的人决定。技能的全库另算。</template>
-        <SetRow label="全库对应的共享空间" :hint="canPickLibrary ? '换成别的空间时，旧空间的读者不会自动收回' : '只有能管理设置的人可以改'">
+        <SetRow label="全库对应的共享空间" :hint="canPickLibrary ? '换成别的空间时，旧空间用户的权限会保留' : '只有能管理设置的人可以改'">
           <UiSelect :model-value="config.members.librarySpace ?? ''" size="sm" width="220px" :options="librarySpaces" :disabled="!canPickLibrary || savingLibrary"
             aria-label="全库对应的共享空间" @update:model-value="(v: string) => saveLibrary(v)" />
         </SetRow>

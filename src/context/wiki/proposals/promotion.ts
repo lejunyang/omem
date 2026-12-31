@@ -51,7 +51,7 @@ export async function promotionTarget(app: App, spaceId: string, slug: string) {
   if ((await spaceHome(app, spaceId))?.level !== "space") throw new HttpError(400, "Wiki 晋升的目标须为团队空间");
   if (!await resolveSlug(app, spaceId, slug)) return null;
   const page = await teamPage(app, { space: spaceId, slug }, await promotionReaders(app, spaceId));
-  if (!page) throw new HttpError(422, "目标页无法供团队读者查看，请改用公开页面");
+  if (!page) throw new HttpError(422, "有团队用户看不到目标页，请改用公开页面");
   return readPage(app, spaceId, page.slug);
 }
 

@@ -179,7 +179,7 @@ export async function citeIssues(app: App, spaceId: string, body: string, writer
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
           checked.set(c.ref, -1);
-          out.push({ kind: "cite-unreachable", text: `src:${c.ref} 无法在线核对。检查共享授权、写作范围和所有读者的权限。${error.message}` });
+          out.push({ kind: "cite-unreachable", text: `src:${c.ref} 无法在线核对。检查共享授权、写作范围和所有用户的权限。${error.message}` });
         }
       }
       const lines = checked.get(c.ref)!;

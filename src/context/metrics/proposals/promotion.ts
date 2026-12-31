@@ -92,7 +92,7 @@ async function checkEvidence(app: App, spaceId: string, refs: string[]) {
         "select space_id,user_id,agent from memories where id=?", id);
       if (memory?.space_id === spaceId && memory.user_id === null && memory.agent === null) continue;
     }
-    throw new HttpError(422, "团队版引用了目标空间读者不能读的依据，请改用目标空间公开材料");
+    throw new HttpError(422, "目标空间有用户看不到团队版引用的依据，请改用目标空间公开材料");
   }
 }
 

@@ -62,7 +62,7 @@ export function sectionPatch(f: SectionForm, before: Section | null): Record<str
 export function formProblem(f: SectionForm): string {
   const v = fields(f);
   if (!v.name) return "先写栏目名";
-  if (!v.answers) return "写一下读者带着什么问题来";
+  if (!v.answers) return "请写一个用户会问的问题";
   if (!v.when) return "写一下什么时候该看这里";
   if (!v.folder) return "写一下页面放在哪个目录";
   if (!v.body) return "写一下每页分哪几节";

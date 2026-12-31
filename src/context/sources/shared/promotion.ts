@@ -42,7 +42,7 @@ export async function shareSource(app: App, id: string, userId: string): Promise
   if (home?.level !== "personal" || home.userId !== userId || !await can(app, userId, "sources.view", s.spaceId))
     throw new HttpError(403, "只能分享自己个人空间里的材料");
   if (s.deletedAt) throw new HttpError(409, "原件已删除，不能分享");
-  if (perReaderCopy(s)) throw new HttpError(422, "这份材料带着你在飞书里看到的其他文件内容（按读者采集），不能分享给团队");
+  if (perReaderCopy(s)) throw new HttpError(422, "这份材料带着你在飞书里看到的其他文件内容（按用户权限采集），不能分享给团队");
   return s;
 }
 

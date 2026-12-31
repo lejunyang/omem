@@ -86,7 +86,7 @@ export async function formerLibrary(app: App, spaceId: string): Promise<{ spaceI
 export async function checkLibrarySpace(app: App, spaceId: string) {
   const problem = await unusable(app, spaceId)
     ?? (await one(app.db, "select id from spaces where parent_id=? limit 1", spaceId)
-      ? "这个空间下挂着代码仓库，全库的读者会连带读到仓库，请选一个不带仓库的共享空间" : null);
+      ? "这个空间下挂着代码仓库，能查看全库的用户也会获得仓库的阅读权限，请选一个不带仓库的共享空间" : null);
   if (problem) throw new HttpError(400, problem);
 }
 

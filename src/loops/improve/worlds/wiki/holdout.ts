@@ -105,11 +105,11 @@ async function examine(ask: Ask, q: Question, answer: string, expected: Passage[
     return { id: i + 1, block: e.block, source: sources.get(source)!.number, from, ...(from !== to && { to }), text: e.text };
   });
   const context = [
-    note, put("问题", q.question), put("读者回答", answer),
+    note, put("问题", q.question), put("答题助手的回答", answer),
     ...(expected.length ? [put("参考答案", q.answer), put("参考原文", expected.map(p => p.text).join("\n……\n"))] : []),
     ...blocks.map((b, i) => put(`正文 ${i + 1}`, b.page + "\n" + b.body)),
     put("出处", JSON.stringify([...sources.values()])), put("引文", JSON.stringify(quotes)),
-    task("核对留出题依据。选出直接写出问题答案的正文段落。引文的 id 是编号，block 是引用它的正文编号，source 对应出处编号，from、to 是起止行号。再核对读者回答，只有所选段落自己的引文能直接支持全部关键说法，包括适用条件、数字和期限，才选出这些引文。回答指明了出处时，还要与所选出处一致。没有正文时直接核对读者读过的原文。仅同主题、行号相交或靠常识推测都不算。缺证、相反或没给结论时引文留空。",
+    task("核对留出题依据。选出直接写出问题答案的正文段落。引文的 id 是编号，block 是引用它的正文编号，source 对应出处编号，from、to 是起止行号。再核对答题助手的回答，只有所选段落自己的引文能直接支持全部关键说法，包括适用条件、数字和期限，才选出这些引文。回答指明了出处时，还要与所选出处一致。没有正文时直接核对答题助手看过的原文。仅同主题、行号相交或靠常识推测都不算。缺证、相反或没给结论时引文留空。",
       '{"blocks":[正文编号],"evidence":[引文编号],"why":"指出哪句话有据、与原文相反或缺证"}。没有可选的写空数组。'),
   ].join("\n\n");
   if (context.length > 60_000) throw new Error("材料过长，无法完整核对");

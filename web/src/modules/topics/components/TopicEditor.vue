@@ -157,7 +157,7 @@ watch(input, () => { trial.value = undefined; error.value = ""; });
           </div>
         </div>
         <p v-if="!head && !choices.length" class="warn">当前范围没有可用模板，请先检查对应模块的开关。</p>
-        <p class="small muted">只查一次时直接问助手。保存后按读者当时的权限查看，不自动开启维护、催办或发布。</p>
+        <p class="small muted">只查一次时直接问助手。保存后按用户查看时的权限显示，不自动开启维护、催办或发布。</p>
       </template>
     </div>
   </SideSheet>

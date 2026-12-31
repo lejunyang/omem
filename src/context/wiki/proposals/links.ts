@@ -38,7 +38,7 @@ export async function promotionLinks(app: App, body: string, base: PageBase, rea
       const page = await teamPage(app, { space: a.space, slug: a.path }, readers);
       if (!page) {
         const label = link.href.startsWith("wiki:") ? link.href.slice(5) : "所选页面";
-        throw new HttpError(422, `链接 ${label} 的页面不存在或目标空间读者不可读，请改用所有读者可读的页面`);
+        throw new HttpError(422, `链接 ${label} 的页面不存在，或目标空间中有用户看不到。请改用全体用户都能查看的页面`);
       }
       const href = hrefFrom({ ...a, path: page.slug }, base);
       // 页的内容可以更新。原路径被另一个页面占用时不能悄悄改指新页。

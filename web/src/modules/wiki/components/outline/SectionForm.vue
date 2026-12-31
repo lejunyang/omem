@@ -28,7 +28,7 @@ const pageOptions = computed(() => {
       <div class="field"><span>写成哪种页面</span><UiSelect v-model="form.kind" aria-label="写成哪种页面" :options="kindOptions" /></div>
     </div>
     <label class="field">
-      <span>读者带着什么问题来</span>
+      <span>用户会问什么</span>
       <textarea v-model="form.answers" class="textarea short" rows="2" maxlength="500" placeholder="如 出现某个现象时，先查什么、多半是什么原因、怎么处理" />
     </label>
     <label class="field">
@@ -42,7 +42,7 @@ const pageOptions = computed(() => {
     </div>
     <div class="field">
       <span>写给谁看</span>
-      <WordTags v-model="form.readers" label="加一种读者" placeholder="加一种人，回车" :max="8" :max-length="40" />
+      <WordTags v-model="form.readers" label="添加一类用户" placeholder="输入用户类型，按回车添加" :max="8" :max-length="40" />
     </div>
     <div class="three">
       <label class="field">

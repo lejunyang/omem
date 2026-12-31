@@ -55,7 +55,7 @@ export function registerPageReadTools() {
     name: "list_pages",
     write: false,
     description:
-      "按目录浏览 Wiki，或按读者问法、页面名、路径、栏目 id 找已有页面。大库先列目录，detail=compact 只看路径与标题。先确定适用场景和资料时效，再用 read_page 读原文。",
+      "按目录浏览 Wiki，或按用户问法、页面名、路径、栏目 id 找已有页面。大库先列目录，detail=compact 只看路径与标题。先确定适用场景和资料时效，再用 read_page 读原文。",
     schema: pageListQuery,
     handler: listWikiPages,
   });

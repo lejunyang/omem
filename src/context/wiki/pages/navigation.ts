@@ -17,7 +17,7 @@ export const pageListQuery = z.object({
   folder: z.string().optional().describe("只列这个目录（含子目录）里的页面。传空字符串列全库，省略时大库先给目录概况"),
   direct: z.boolean().optional().describe("只列目录直属页面，不填 folder 时只列顶层"),
   detail: z.enum(["compact", "brief", "full"]).optional().describe("compact 只列路径和标题，brief 带 30 字摘要，full 默认带 100 字摘要。三档都保留状态提示"),
-  query: z.string().trim().min(1).max(200).optional().describe("按路径、标题、摘要或读者问法筛选。可不指定目录或栏目，直接找深层页面"),
+  query: z.string().trim().min(1).max(200).optional().describe("按路径、标题、摘要或用户问法筛选。可不指定目录或栏目，直接找深层页面"),
   section: sectionIdSchema.optional().describe("只列归入这个栏目 id 的页面，旧页可能还没有归栏"),
   limit: z.number().int().min(1).max(300).optional().describe("每批最多列几页，默认 150，大库概况里的顶层页默认 20"),
   offset: z.number().int().min(0).optional().describe("跳过几页，续查时保留其他条件"),

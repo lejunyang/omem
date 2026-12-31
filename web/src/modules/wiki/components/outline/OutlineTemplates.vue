@@ -81,7 +81,7 @@ async function add() {
 
 <template>
   <section class="templates" aria-label="选择栏目">
-    <p class="small muted">按读者会问的问题选栏目。添加后可单独修改，已有栏目和页面都保留。</p>
+    <p class="small muted">按用户会问的问题选栏目。添加后可单独修改，已有栏目和页面都保留。</p>
     <p v-if="error" role="alert" class="small error">{{ error }} <button type="button" class="btn ghost sm" @click="load">重载模板</button></p>
     <Skeleton v-if="!sets && !error" variant="lines" :rows="3" />
     <input v-if="sets && (sets.length > 2 || sets.some(s => s.sections.length > 12))" v-model="search" class="input" placeholder="按模板名、栏目名、目录或问法筛选" aria-label="筛选模板栏目" />

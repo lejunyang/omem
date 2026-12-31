@@ -59,7 +59,7 @@ export function previewTopic(ctx: View, input: Change) {
       affected: sample?.rows.map(row => ({ ref: row.ref, changedEvidence: added.filter(f => row.missing.includes(f.split("#")[0])) })),
       effects: { authority: scope === "personal" ? "本人" : "空间管理者", reads: p ? [...p.picks.keys()] : [],
         facts: 0, modelCalls: 0, actions: 0, maintenance: false, recipients: [] },
-      note: "这是只读试算。保存后按读者权限查询，尚未开启维护、发消息或修改原记录。",
+      note: "这是只读试算。保存后按用户当前的权限查询，尚未开启维护、发消息或修改原记录。",
     };
   });
 }
