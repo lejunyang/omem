@@ -99,6 +99,7 @@ import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
 import { trackingStandardProposalKind } from "../context/items/tracking/signals/dispute.ts";
 import "../context/topics/tools/definitions.ts";
+import { watchProposal } from "../context/topics/maintenance/proposal.ts";
 import { recordProposal } from "../context/topics/records/proposal.ts";
 import { topicProposal } from "../context/topics/proposal.ts";
 import { commitmentKind } from "../context/items/commitments/proposal.ts";
@@ -174,6 +175,7 @@ registerProposalKind("wiki", wikiOutlineProposalKind);
 registerProposalKind("items", commitmentKind);
 registerProposalKind("topics", topicProposal);
 registerProposalKind("topics", recordProposal);
+registerProposalKind("topics", watchProposal);
 registerProposalKind("tracking", trackingStandardProposalKind);
 registerProposalKind("tracking", trackingTuneProposalKind);
 registerProposalKind("tracking", lineBreakdownProposalKind);

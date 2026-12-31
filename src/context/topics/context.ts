@@ -1,6 +1,6 @@
 import type { ContextDeclaration } from "../../kernel/modules/context-types.ts";
 
-export const tables = ["topic_heads", "topic_revisions", "topic_subjects", "topic_facts"] as const;
+export const tables = ["topic_heads", "topic_revisions", "topic_subjects", "topic_facts", "topic_watches", "topic_checks"] as const;
 
 export const contextDeclarations: readonly ContextDeclaration[] = [{
   id: "topics", label: "专题", switchable: true, scopes: ["personal", "space"],
@@ -15,8 +15,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
       { id: "reference", label: "引用与职责", type: "reference", many: true, change: "confirm" },
     ],
   },
-  read: { tools: ["list_topics", "preview_topic", "read_topic", "propose_topic", "preview_topic_record", "propose_topic_record"], injections: [], search: false },
-  write: { tools: ["propose_topic", "propose_topic_record"], check: "试算、原权限和基准修订", review: "个人或空间管理者采用" },
+  read: { tools: ["list_topics", "preview_topic", "read_topic", "propose_topic", "preview_topic_record", "propose_topic_record", "read_topic_watch", "preview_topic_watch", "propose_topic_watch"], injections: [], search: false },
+  write: { tools: ["propose_topic", "propose_topic_record", "propose_topic_watch"], check: "试算、原权限和基准修订", review: "个人或空间管理者采用" },
   origin: { refs: ["topic:", "record:", "src:"], reader: "read_topic" },
   version: ["append"], maintenance: [], promotion: [],
 }];

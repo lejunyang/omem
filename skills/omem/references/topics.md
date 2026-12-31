@@ -23,3 +23,10 @@
 - 采用专题后 `preview_topic_record` 填 `space`、`topic`、专题修订 `revision`、生效时间 `from`，可填结束时间 `until`（不含）。日期按实例时区，时刻要带时区。`changes` 每项填 `field`（如 `serial`）和 `source: { ref: "src:编号#L2-L2", quote: "原值" }`。每处最多 12 行，原值在其中只能出现一次。数值原文要带相应单位。关联目标在 `source.target` 填 `item:编号` 或 `member:编号`。
 - 更新带上 `record`（`record:编号`）和 `base`（该行 `origins` 中 `records` 的修订）。更正时在对应项的 `replaces` 填旧值的 `key` 数组。只撤销某条断言时可以只填 `field`、`replaces`。证据冲突保留双方，不要自动挑较晚的一条。把 `unlinked` 中的凭据逐一交给用户核对归属。
 - 用户要记下时，把刚才的参数和 `seal` 交给 `propose_topic_record`。本人或空间管理者确认之后才生效。查当时的分工用 `read_topic` 的 `effectiveAt`，查当时知道什么再加 `knownAt`，均为带时区时刻。过期、冲突和待核实的关系不能当成已决定的人选。
+
+## 个人订阅和到期复查
+
+- 只有用户希望持续维护时，先 `read_topic_watch(space, topic)` 查本人已有的订阅，再 `preview_topic_watch`。带专题 `revision`，已有订阅还要带它的 `version` 作 `base`。`settings.fields` 是关心的显示字段，`refs` 可选，最多 20 条。不指定时按整个专题的可见范围分批核对，超过 500 条请先收窄。
+- 到期条件填 `settings.review: { field: "records.through", days: 7, onlyOpenItem: true }`，日期须在选中的字段里。`onlyOpenItem` 为真时还需要展示事项状态，补充记录须关联原事项。到期当天起算填 0。没有明确的持续需求就不订阅。
+- 说明本机核对的范围和费用，用户认可后用同一组参数和 `seal` 调 `propose_topic_watch`。只有本人能决定。停止用 `settings: null` 试算并提议。
+- `read_topic_watch` 的 `changes` 是按现有依据能复核的最近变化，`review` 合并相同条件。`queued` 和 `failed` 说明仍未核清的部分。只有当下可证实的内容才能作为结论。这里没有对外发送权限。

@@ -62,9 +62,13 @@ export async function publish(ctx: View, p: Plan, proposalId: string) {
     ctx.space, owner, meaning, id);
   if (conflict) throw new HttpError(409, "相同范围已经保存了这组字段和条件，请修改原专题");
   if (p.topic && p.base) {
+    const prior = await current(ctx, p.topic);
+    const keep = p.enabled && prior.enabled && meaningOf(prior.draft) === meaning && prior.draft.question === p.draft.question;
     const updated = await run(db, `update topic_heads set revision=?,meaning=?,enabled=?,updated_at=?
       where id=? and revision=? and space_id=? and personal_by=?`, revision, meaning, +p.enabled, at, id, p.base, ctx.space, owner);
     if (!updated.changes) throw new HttpError(409, "专题已有新修订，请重看差异");
+    if (keep) await run(db, "update topic_watches set topic_revision=? where topic_id=? and topic_revision=? and enabled=1", revision, id, p.base);
+    else await run(db, "update topic_watches set enabled=0,issue='revision',next_scan=null,updated_at=? where topic_id=? and enabled=1", at, id);
   } else if (!p.topic && !p.base) {
     await run(db, `insert into topic_heads(id,space_id,personal_by,revision,meaning,enabled,updated_at) values(?,?,?,?,?,?,?)`,
       id, ctx.space, owner, revision, meaning, +p.enabled, at);

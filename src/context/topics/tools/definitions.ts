@@ -10,6 +10,9 @@ import { catalog, previewTopic } from "../preview.ts";
 import { proposeTopic } from "../proposal.ts";
 import { factChange, confirmedChange, previewFacts } from "../records/change.ts";
 import { proposeFacts } from "../records/proposal.ts";
+import { offerWatch } from "../maintenance/proposal.ts";
+import { watchReport } from "../maintenance/report.ts";
+import { previewWatch, watchQuery, watchChange, watchSigned } from "../maintenance/policy.ts";
 import { readTopic } from "../read.ts";
 import { change, id, query, sealed, spaceArg } from "../schema.ts";
 
@@ -53,4 +56,20 @@ def({
   name: "propose_topic_record", schema: confirmedChange, write: true, readsOwnerData: true,
   description: "用户要记下时，用 preview_topic_record 原参数和 seal 提议，由本人或空间管理者核实。说清旧值、冲突和未证实的归属。关系只作依据，不授权。",
   handler: async (ctx, a) => JSON.stringify(await proposeFacts(await topicView(ctx, a.space, true), a, ctx.runId)),
+});
+
+def({
+  name: "read_topic_watch", schema: watchQuery, write: false, readsOwnerData: true,
+  description: "只看本人对指定专题的本机订阅版本、已核实变化、合并后的到期复查与未处理数量。不是团队成员的订阅清单。",
+  handler: async (ctx, a) => JSON.stringify(await watchReport(await topicView(ctx, a.space), a.topic)),
+});
+def({
+  name: "preview_topic_watch", schema: watchChange, write: false, readsOwnerData: true,
+  description: "用户明确要持续核对时才试算个人订阅。先 read_topic_watch，带上它的 version 作 base 和专题的 revision。settings 选 fields、可选 refs 和 review。停止传 null。仅在应用内核对，不外发。",
+  handler: async (ctx, a) => JSON.stringify(await previewWatch(await topicView(ctx, a.space, true), a)),
+});
+def({
+  name: "propose_topic_watch", schema: watchSigned, write: true, readsOwnerData: true,
+  description: "用 preview_topic_watch 原参数和 seal 交给本人决定。采用专题和订阅分开，不替团队订阅，不催办。",
+  handler: async (ctx, a) => JSON.stringify(await offerWatch(await topicView(ctx, a.space, true), a, ctx.runId)),
 });

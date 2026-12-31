@@ -12,6 +12,7 @@ describe("built-in schedules start off the hour", () => {
     const by = Object.fromEntries((await listSchedules(app)).map((s) => [s.id, s.cron]));
     expect(by).toMatchObject({
       digest: "1-59/10 * * * *",
+      "topic-checks": "1-59/10 * * * *",
       "lark-readers": "3-59/10 * * * *",
       "lark-poll": "6-59/10 * * * *",
       "item-provider-sync": "8-59/10 * * * *",

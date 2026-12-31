@@ -2373,6 +2373,11 @@
       "references": []
     },
     {
+      "table": "topic_checks",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "topic_facts",
       "column": "rowid",
       "references": []
@@ -2389,6 +2394,11 @@
     },
     {
       "table": "topic_subjects",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_watches",
       "column": "rowid",
       "references": []
     },

@@ -91,7 +91,7 @@ export async function inspect(p: Prepared, ref: string, bounds: Bounds, at: numb
       where: { ref: kind === "items" && linked ? linked : ref },
       key: model ? familyOf(model) : kind === "flows" ? d.stage : kind === "definitions" ? d.column : undefined,
       effectiveAt: bounds.effectiveAt, knownAt: bounds.knownAt };
-    const k = cache && digest([ctx.space, ctx.readers, level, q]);
+    const k = cache && digest([ctx.space, ctx.readers, level, { ...q, fields: q.fields?.slice().sort() }]);
     let result = k ? cache!.get(k) : undefined;
     if (!result) {
       [result] = await readObjects({ app: ctx.app, readers: ctx.readers, spaces: [ctx.space], via: consumer, personal: level === "personal" }, [q]);
