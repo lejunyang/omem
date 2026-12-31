@@ -198,6 +198,10 @@ export async function recordSearchCites(app: App, runId: string | null | undefin
   try {
     const cited = new Set<string>();
     for (const m of text.matchAll(/\b(src|mem):([A-Za-z0-9_-]+)/g)) cited.add(`${m[1]}:${m[2]}`);
+    if (text.includes("omem:")) {
+      const { citedAddresses } = await import("../shared/addresses/source.ts");
+      for (const id of await citedAddresses(app, text)) cited.add("src:" + id);
+    }
     for (const link of extractLinks(text)) {
       const target = link.includes(":") ? link.replace(":", "/") : `${spaceId ?? turn?.spaceId}/${link}`;
       cited.add(`page:${target}`);

@@ -6,6 +6,12 @@ import { fmtTime, memoryKindLabel, openCitation, state, statusLabel, toast, type
 import ChatView from "../../modules/sources/components/ChatView.vue";
 import CodeView from "../../modules/sources/components/CodeView.vue";
 import Icon from "../Icon.vue";
+import { accessKey } from "../../lib/caps";
+import { lineRoute, resolveReference, unavailable, type RecordRef } from "../../lib/cite-click";
+import CopyReference from "./CopyReference.vue";
+import { pageHref, pageRoute } from "../../lib/wiki-references";
+import ProfileFactRow from "../../modules/profiles/components/ProfileFactRow.vue";
+import { profileAspect } from "../../modules/profiles/lib/findings";
 import Markdown from "../Markdown.vue";
 import MemoryText from "../../modules/memory/components/MemoryText.vue";
 import Skeleton from "../Skeleton.vue";
@@ -35,6 +41,8 @@ const source = ref<any>(null);
 const memory = ref<{ memory: Memory; history: Memory[] } | null>(null);
 const message = ref<any>(null);
 const page = ref<any>(null);
+const record = ref<RecordRef | null>(null);
+const section = computed(() => top.value?.kind === "page" ? top.value.fragment : undefined);
 const file = ref<{ lines?: string[]; binary?: "image" | "large" | "other"; size: number; from: string; space: string; path: string; sourceId?: string } | null>(null);
 /**
  * A material shared into a space (`src:<entryId>`, src/context/sources/shared/): read through the entry
@@ -104,7 +112,7 @@ function beginRead() {
 async function load(start?: number) {
   const t = top.value, current = beginRead();
   error.value = "";
-  online.value = null;
+  online.value = record.value = null;
   source.value = memory.value = message.value = page.value = file.value = cite.value = entry.value = null;
   expanding.value = raw.value = purged.value = false;
   citeShown.value = "cited";
@@ -115,6 +123,12 @@ async function load(start?: number) {
     if (current()) target.value = result;
   }
   try {
+    if (t.kind === "record") {
+      const result = await resolveReference(t.href);
+      if (result.type !== "profile" && result.type !== "line") throw new Error(unavailable);
+      if (current()) record.value = result;
+      return;
+    }
     if (t.kind === "source" && t.id && LIVE_ID.test(t.id)) {
       const from = start ?? Math.max(1, (t.from ?? 1) - 25);
       return await readInto(online, `/api/peer-citations/${t.id}?from=${from}&to=${from + 99}`);
@@ -149,12 +163,12 @@ async function load(start?: number) {
     else if (t.kind === "page") await readInto(page, `/api/wiki/${t.space}/page/${t.slug}`);
     else if (t.kind === "file") await readInto(file, `/api/runs/${t.runId}/file?path=${encodeURIComponent(t.path)}${t.space ? `&space=${encodeURIComponent(t.space)}` : ""}`);
   } catch (e) {
-    if (current()) error.value = (e as Error).message;
+    if (current()) error.value = t.kind === "record" ? unavailable : (e as Error).message;
   } finally {
     if (current()) loading.value = false;
   }
 }
-watch(top, () => load(), { immediate: true });
+watch([top, accessKey], () => load(), { immediate: true });
 watch(
   () => state.trail.length > 0,
   (open) => {
@@ -227,6 +241,7 @@ const title = computed(() => {
   if (t.kind === "memory") return "记忆";
   if (t.kind === "message") return "对话消息";
   if (t.kind === "file") return t.path;
+  if (t.kind === "record") return record.value?.type === "profile" ? record.value.title : record.value ? "工作线" : "引用";
   return page.value?.meta.title ?? t.slug;
 });
 </script>
@@ -238,6 +253,8 @@ const title = computed(() => {
         <button v-if="state.trail.length > 1" class="btn ghost sm icon" title="返回上一层（Esc）" @click="back"><Icon name="left" /></button>
         <div class="t ellipsis" :title="title">{{ title }}</div>
         <span v-if="state.trail.length > 1" class="muted small">{{ state.trail.length }} 层</span>
+        <CopyReference v-if="record && top.kind === 'record'" compact :href="top.href" />
+        <CopyReference v-if="page" compact label="复制页链" :href="pageHref(page.spaceId, page.slug, section)" />
         <button class="btn ghost sm wide-btn" :title="wide ? '收窄抽屉' : '加宽抽屉，宽表格和截图更好看'" @click="toggleWide">{{ wide ? "收窄" : "加宽" }}</button>
         <button class="btn ghost sm icon" title="关闭" @click="close"><Icon name="x" /></button>
       </header>
@@ -286,6 +303,7 @@ const title = computed(() => {
             <span class="badge">{{ source.source.spaceId }}</span>
             <span class="muted small">更新于 {{ fmtTime(source.source.updatedAt) }} · 共 {{ source.source.lines }} 行</span>
             <span class="spacer" />
+            <CopyReference v-if="!source.source.deletedAt" :href="source.href" :span="cite?.state === 'changed' ? null : hl" :lines="source.source.lines" />
             <button v-if="readsAsDocument(source.source) || source.source.kind === 'chat'" class="btn ghost sm" @click="raw = !raw">{{ raw ? (source.source.kind === "chat" ? "聊天视图" : "排版视图") : "原文行号" }}</button>
           </div>
           <div v-if="source.source.deletedAt && !cite" class="err">这份材料已在 {{ fmtTime(source.source.deletedAt) }} 移除，引用的内容不再可用。</div>
@@ -377,10 +395,16 @@ const title = computed(() => {
           <router-link :to="`/ask/${message.conversationId}`" class="btn sm" @click="close">打开对话</router-link>
         </template>
 
+        <template v-else-if="record?.type === 'profile'">
+          <ProfileFactRow v-for="fact in record.facts" :key="fact.id" :fact="fact" :label="profileAspect[fact.aspect]" />
+        </template>
+        <template v-else-if="record?.type === 'line'">
+          <router-link :to="lineRoute(record.space, record.id)" class="btn sm" target="_blank" rel="noopener">在新标签页打开工作线</router-link>
+        </template>
         <template v-else-if="page">
           <p v-if="page.meta.summary" class="muted">{{ page.meta.summary }}</p>
-          <Markdown :source="page.body" :space="page.spaceId" :holder="`page:${page.spaceId}/${page.slug}`" />
-          <router-link :to="`/wiki/${page.spaceId}/${page.slug}`" class="btn sm" @click="close">在 Wiki 中打开</router-link>
+          <Markdown :source="page.body" :space="page.spaceId" :wiki-slug="page.slug" :fragment="section" :holder="`page:${page.spaceId}/${page.slug}`" />
+          <router-link :to="pageRoute(page.spaceId, page.slug, section)" class="btn sm" @click="close">在 Wiki 中打开</router-link>
         </template>
       </div>
     </aside>

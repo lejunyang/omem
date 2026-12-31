@@ -6,6 +6,7 @@ import { audit } from "../../kernel/identity/permissions.ts";
 import { namedIn, privatelyHeld, type PrivateKind } from "../../kernel/identity/visibility/private.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
+import { evidenceText } from "../wiki/pages/links.ts";
 import { pageRefs, readPage, savePageEdit } from "../wiki/pages/storage.ts";
 import { proposalOrigins } from "../../kernel/proposals/origins.ts";
 import { readProposal } from "../../kernel/proposals/repository.ts";
@@ -126,7 +127,7 @@ async function follow(app: App, spaceId: string, moved: { sources: Set<string>; 
     await mark(app, "items", i.id, range, null);
     change.items++;
   }
-  return (await seqFilter(await all<{ id: string; body: string }>(app.db, "select id, body from pages where space_id = ? and visibility = ? and visibility_by is null", spaceId, other), p => follows(pageRefs(p.body)))).map(p => p.id);
+  return (await seqFilter(await all<{ id: string; body: string }>(app.db, "select id, body from pages where space_id = ? and visibility = ? and visibility_by is null", spaceId, other), async p => follows(pageRefs(await evidenceText(app, p.body))))).map(p => p.id);
 }
 
 

@@ -1,3 +1,4 @@
+import { excerptText } from "../shared/addresses/visibility.ts";
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, dbTurn } from "../../core/db.ts";
@@ -290,10 +291,11 @@ function pageRows(app: App, stage: string, ids: string[]) {
 }
 /** `section`: the stretch of the page nearest the question (vectors/page-vectors.ts), shown after the summary. */
 function pageHit(r: PageRow, query: string, keepWholeRefs: boolean, section?: PageSection): Ranked["hit"] {
-  const said = section ? snippet(r.body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260, keepWholeRefs) : "";
+  const body = excerptText(r.body);
+  const said = section ? snippet(body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260, keepWholeRefs) : "";
   return {
     type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug,
-    snippet: said ? `${r.summary ? inlinePrefix(r.summary, 200, keepWholeRefs) + "\n" : ""}${said}` : r.summary || snippet(r.body, query, 360, keepWholeRefs),
+    snippet: said ? `${r.summary ? inlinePrefix(r.summary, 200, keepWholeRefs) + "\n" : ""}${said}` : r.summary || snippet(body, query, 360, keepWholeRefs),
     ...(said ? { section: section!.heading } : {}), ...matchedAsk(r.asks, query),
   };
 }

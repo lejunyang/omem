@@ -206,6 +206,142 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.locator(".evidence").waitFor({ state: "hidden" });
   });
 
+  it("Wiki 正文和预览按各自页面解析路径，跨空间页链保留小节", async () => {
+    const body = [
+      "[到账规则](../rules/time.md#例外) [另一空间](omem://spaces/other/wiki/rules/time.md#例外) [[rules/time|旧写法]]",
+      "[材料](omem://spaces/shop/sources/渠道说明.md#L2-L3) [不可见](omem://spaces/hidden/wiki/one.md)",
+      '<a href="#" data-omem="javascript:alert(1)">无效协议</a> [错误](omem://spaces/shop/wiki/%2e%2e/secret.md)',
+      "[越界](../../private.md) [代码](demo.ts:12) [行号](./README.md:12) \\[转义](./escaped.md)",
+      "`[[示例]] [示例](./demo.md)`", "~~~", "[示例](omem://spaces/shop/wiki/demo.md) [[示例]]", "~~~",
+    ].join("\n");
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { document.body.dataset.copied = text; } } });
+    });
+    const copied = () => page.locator("body").getAttribute("data-copied");
+    const holders: string[] = [];
+    await page.route(origin + "/api/**", route => {
+      const url = new URL(route.request().url()), path = url.pathname;
+      const reply = (json: unknown) => route.fulfill({ json });
+      if (path === "/api/me") return reply({ id: "demo", role: "owner", perms: [], spaces: null, wiki: ["shop"], manages: null });
+      if (path === "/api/modules") return reply([{ id: "wiki" }]);
+      if (path === "/api/modules/context") return reply({ activeContextIds: ["pages", "sources", "people"] });
+      if (path === "/api/wiki/other/directory/people") return reply([
+        { type: "person", id: "example", title: "示例", facts: [], href: "omem://spaces/other/profiles/人物/示例" },
+        { type: "chat", id: "other", title: "缺少地址", facts: [] },
+      ]);
+      if (path === "/api/spaces") return reply(["shop", "other"].map(id => ({ id, name: id, kind: "project" })));
+      if (path === "/api/plugins" || path === "/api/wiki/kinds" || path.endsWith("/shelved")) return reply([]);
+      if (path === "/api/events") return route.fulfill({ status: 204 });
+      if (path === "/api/runs") return reply({ runs: [] });
+      if (path === "/api/references/resolve") {
+        const href = url.searchParams.get("href");
+        if (href === "omem://spaces/shop/sources/渠道说明.md#L2-L3") return reply({ type: "source", space: "shop", id: "detail", from: 2, to: 3 });
+        if (href === "omem://spaces/shop/wiki/rules/time.md#例外") return reply({ type: "page", space: "shop", slug: "rules/time", fragment: "例外" });
+        if (href === "omem://spaces/other/wiki/rules/time.md#例外") return reply({ type: "page", space: "other", slug: "rules/time", fragment: "例外" });
+        return route.fulfill({ status: 404, json: { error: "不可展示的原因" } });
+      }
+      if (path === "/api/sources/detail") {
+        if (url.searchParams.has("holder")) {
+          holders.push(["holder", "from", "to"].map(k => url.searchParams.get(k)).join(","));
+          return reply({ cite: { state: "moved", lines: [2, 3], current: [1, 2] } });
+        }
+        return reply({ href: "omem://spaces/shop/sources/渠道说明.md", source: { kind: "doc", uri: "渠道说明.md", spaceId: "shop", lines: 3 }, text: "一\n二\n三", lineStart: 1, lineEnd: 3 });
+      }
+      if (path.endsWith("/questions")) return reply({ counts: {}, lapsed: 0, questions: [] });
+      if (path.endsWith("/sections")) return reply({ revision: "test", sections: [] });
+      const pages = ["manual/start", "rules/time"].map(slug => ({ slug, title: slug, summary: "", kind: "guide", staleSources: 0, updatedAt: "2026-11-10" }));
+      if (/^\/api\/wiki\/(shop|other)$/.test(path)) return reply({ pages, nav: [], stalePages: [], aliases: [] });
+      const match = /^\/api\/wiki\/(shop|other)\/page\/(.+)$/.exec(path);
+      if (!match) return route.fallback();
+      const [, spaceId, slug] = match;
+      return reply({ id: spaceId + "/" + slug, spaceId, slug, meta: { title: slug }, updatedAt: "2026-11-10",
+        context: { backlinks: [], sources: [], missingLinks: [], history: [] },
+        body: slug === "manual/start" ? body : "前文\n\n".repeat(40) + "## 例外\n\n" + spaceId + " 的例外\n\n[同级](./note.md)",
+      });
+    });
+    await page.goto(origin + "/#/wiki/shop/manual/start");
+    const article = page.locator("article"), drawer = page.locator(".drawer");
+    const link = (name: string) => article.getByRole("link", { name, exact: true });
+    await link("到账规则").waitFor();
+    expect(await link("到账规则").getAttribute("href")).toBe("omem://spaces/shop/wiki/rules/time.md#例外");
+    expect(await link("材料").getAttribute("href")).toBe("omem://spaces/shop/sources/渠道说明.md#L2-L3");
+    expect(await link("无效协议").getAttribute("href")).toBe("#");
+    expect(await link("错误").count()).toBe(0);
+    expect(await link("旧写法").getAttribute("href")).toBe("#");
+    expect(await link("旧写法").getAttribute("data-wiki")).toBe("rules/time");
+    expect(await link("代码").getAttribute("data-uri")).toBe("demo.ts");
+    expect(await link("行号").getAttribute("data-uri")).toBe("./README.md");
+    expect(await link("行号").getAttribute("data-omem")).toBeNull();
+    expect(await article.locator("code a").count()).toBe(0);
+    expect(await article.locator("pre").innerText()).toContain("[[示例]]");
+    expect(await link("越界").count() + await link("转义").count()).toBe(0);
+    await link("不可见").click();
+    await page.getByText("引用不存在或你没有查看权限。").waitFor();
+    expect(await page.getByText("不可展示的原因").count()).toBe(0);
+    await link("材料").click();
+    await drawer.getByText("渠道说明.md", { exact: true }).first().waitFor();
+    expect(holders).toEqual(["page:shop/manual/start,2,3"]);
+    await drawer.getByRole("button", { name: "复制引用" }).click();
+    expect(await copied()).toBe("omem://spaces/shop/sources/渠道说明.md#L1-L2");
+    await page.keyboard.press("Escape");
+    await article.getByRole("button", { name: "编辑", exact: true }).click();
+    const draft = article.getByLabel("页面正文");
+    await draft.fill(body + "\n\n临时草稿");
+    await article.getByRole("radio", { name: "预览" }).click();
+    await link("到账规则").click();
+    await drawer.getByText("shop 的例外").waitFor();
+    expect(await drawer.locator("h2").evaluate(el => el.getBoundingClientRect().top < innerHeight)).toBe(true);
+    expect(await drawer.getByRole("link", { name: "同级" }).getAttribute("data-omem")).toBe("omem://spaces/shop/wiki/rules/note.md");
+    await page.keyboard.press("Escape");
+    await article.getByRole("radio", { name: "编辑" }).click();
+    expect(await draft.inputValue()).toContain("临时草稿");
+    await article.getByRole("button", { name: "取消" }).click();
+    await link("另一空间").click();
+    await article.getByText("other 的例外").waitFor();
+    expect(await article.locator("h2").evaluate(el => el.getBoundingClientRect().top < innerHeight)).toBe(true);
+    expect(decodeURIComponent(page.url())).toContain("/#/wiki/other/rules/time#例外");
+    expect(await article.getByRole("button", { name: "编辑" }).count()).toBe(0);
+    await article.getByRole("button", { name: "复制页链" }).click();
+    expect(await copied()).toBe("omem://spaces/other/wiki/rules/time.md#例外");
+    expect(await article.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await page.getByRole("button", { name: "目录", exact: true }).click();
+    await page.getByRole("button", { name: "画像", exact: true }).click();
+    await page.getByRole("button", { name: "复制引用 · 示例" }).click();
+    expect(await copied()).toBe("omem://spaces/other/profiles/人物/示例");
+    expect(await page.getByRole("button", { name: "复制引用 · 缺少地址" }).count()).toBe(0);
+  });
+
+  it("会话只按绝对地址打开画像和工作线，关闭抽屉后忽略迟到的解析", async () => {
+    await notifications("[原消息](msg:first)");
+    await page.route("**/api/messages/first", route => route.fulfill({ json: {
+      text: "[笔记](./notes.md) [画像](omem://spaces/shop/profiles/人物/示例) [工作线](omem://spaces/shop/lines/示例) [口径](omem://spaces/shop/definitions/示例.md)",
+    } }));
+    await page.route("**/api/references/resolve?*", route => {
+      const href = new URL(route.request().url()).searchParams.get("href")!;
+      return route.fulfill({ json: href.includes("/profiles/") ? { type: "profile", space: "shop", title: "示例", subject: "person",
+        facts: [{ id: "fact", aspect: "role", text: "负责核对订单", refs: [] }] } : { type: "line", space: "shop", id: "line" } });
+    });
+    await page.getByRole("link", { name: "原消息" }).click();
+    const drawer = page.locator(".drawer");
+    const note = drawer.getByRole("link", { name: "笔记" });
+    expect(await note.getAttribute("data-omem")).toBeNull();
+    expect(await note.getAttribute("data-uri")).toBe("./notes.md");
+    await drawer.getByRole("link", { name: "画像" }).click();
+    await drawer.getByText("负责核对订单").waitFor();
+    expect(await drawer.getByRole("button", { name: "复制引用" }).getAttribute("href")).toBe("omem://spaces/shop/profiles/人物/示例");
+    await page.keyboard.press("Escape");
+    await drawer.getByRole("link", { name: "工作线" }).click();
+    expect(await drawer.getByRole("link", { name: "在新标签页打开工作线" }).getAttribute("href")).toContain("/work/line");
+    await page.keyboard.press("Escape");
+    const late = await hold("/api/references/resolve?*");
+    await drawer.getByRole("link", { name: "口径" }).click();
+    await late.pending;
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "detached" });
+    await late.reply({ type: "source", space: "shop", id: "expired" });
+    expect(await drawer.count()).toBe(0);
+  });
+
   it.each([200, 503])("返回上一层时，迟到的消息（%i）不改内容、错误和加载状态", async status => {
     await notifications("[原消息](msg:first)");
     const first = { text: "第一层 [下一层](msg:next)" };

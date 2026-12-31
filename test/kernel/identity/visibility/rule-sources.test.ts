@@ -180,7 +180,7 @@ it("会话列表、按会话读和按消息读都不能借发起人权限读他�
 });
 
 it("整理结果、旧版和画像都按全部引用判断，隐藏一条不影响同群公开记录", async () => {
-  const { app, act, call, note } = await setup();
+  const { app, ctx, act, call, note } = await setup();
   const chat = await upsertSource(app, { spaceId, kind: "chat", uri: "lark:oc_demo", title: "示例群", text: "项目进展" });
   const hidden = await note("private.md", "草案");
   const refs = [`src:${chat.id}#L1`], mixed = [...refs, `src:${hidden.id}#L1`];
@@ -199,7 +199,8 @@ it("整理结果、旧版和画像都按全部引用判断，隐藏一条不影�
   expect((await findings()).text).toContain("预算初稿");
   expect((await findings()).text).toContain("预算二稿");
   expect((await profile()).text).toContain("预算三稿");
-  expect((await profile()).text).toContain("私下备注的群名");
+  expect((await profile()).text).not.toContain("私下备注的群名");
+  expect((await callTool({ ...ctx, spaces: null }, "read_profile", { subject })).text).toContain("私下备注的群名");
   await act(true);
   const results = await findings(), facts = await profile();
   expect(results.text).toContain("已定日期");

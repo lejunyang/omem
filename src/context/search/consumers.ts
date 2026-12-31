@@ -24,10 +24,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
     reads: [
       { kind: "sources", required: false }, { kind: "definitions", required: false }, { kind: "chats", required: false },
       { kind: "pages", required: false }, { kind: "cases", required: false }, { kind: "people", required: false },
-      { kind: "work", required: false },
+      { kind: "work", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
     ],
     writes: [],
-    files: ["objects/catalog.ts", "objects/evidence.ts", "opening/recovery.ts"],
+    files: ["objects/catalog.ts", "objects/evidence.ts", "objects/records.ts", "opening/recovery.ts"],
   },
   // 派生索引重建与问法向量，按回答检索记录统计知识页的使用情况。
   {

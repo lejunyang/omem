@@ -1,3 +1,6 @@
+import { addressOf, hrefFor, withRange } from "../../context/shared/addresses/address.ts";
+import { resolveAddress } from "../../context/shared/addresses/resolve.ts";
+import { sourceAddress } from "../../context/shared/addresses/source.ts";
 import { isDefinitionPath } from "../../context/metrics/definitions.ts";
 import { selection, tableSelection } from "./object.ts";
 import { seqFlatMap, seqMap } from "../../core/seq.ts";
@@ -122,7 +125,7 @@ export function registerSourceSearchTools() {
       query: z.string().describe("自然语言问题或关键词，中英文均可"),
       space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间；默认当前空间加上它的相关空间"),
       scope: z.enum(["all", "sources", "pages", "memories", "requirements"]).optional(),
-      objects: z.enum(modes).optional().describe("另列入口，原文照搜。按用途查口径用 definitions，Wiki 和案例用 wiki，工作成果用 products，未限种类用 usage。表名或引用用 exact。linked、relations 分别给 usage、exact 补引用。"),
+      objects: z.enum([...modes, "profiles", "lines"]).optional().describe("profiles 按职责或用途专查有效人物、群聊画像，lines 按标题或用途专查活动工作线。两者仅查本地记录，按返回提示继续读。其余模式另列入口，原文照搜。按用途查口径用 definitions，Wiki 和案例用 wiki，工作成果用 products，未限种类用 usage。表名或引用用 exact。linked、relations 分别给 usage、exact 补引用。"),
       object_cursor: z.string().min(1).max(128).optional().describe("续查对象入口，同一条件沿用上次返回的游标"),
       source_kind: z.enum(["doc", "code", "chat", "note", "web"]).optional(),
       limit: z.number().int().min(1).max(40).optional(),
@@ -131,14 +134,23 @@ export function registerSourceSearchTools() {
     }),
     handler: async (ctx, a) => {
       if (a.object_cursor && !a.objects) throw new HttpError(400, "续查时请保留 objects 参数和原条件");
+      if (a.objects === "profiles" || a.objects === "lines") {
+        if (a.scope && a.scope !== "all" || a.branch !== undefined || a.under !== undefined || a.source_kind !== undefined)
+          throw new HttpError(a.object_cursor ? 409 : 400, "画像或工作线专查只接受空间、问题、条数和续查游标");
+        const { searchRecords } = await import("../../context/search/objects/records.ts");
+        return searchRecords(ctx, await spacesFor(ctx, a.space), a.objects, a.query, a.object_cursor, a.limit);
+      }
+      // 直接粘贴本地地址时不把它发给外部检索，也不用相似文本替代缺失的原件。
+      const direct = a.query.trim().startsWith("omem:");
+      const mode = a.objects ?? (direct ? "exact" : undefined);
       const onBranch = a.branch ? await branchSpaces(ctx, a.space, a.branch) : null;
       const underSpace = a.under ? await space(ctx, a.space && a.space !== "*" ? a.space : undefined) : null;
       let searchedSpaces = underSpace ? [underSpace] : (onBranch?.spaces ?? await spacesFor(ctx, a.space));
       const scope = !a.space && ctx.role?.startsWith("wiki-") && ctx.spaces ? ctx.spaces : searchedSpaces;
-      const remote = a.branch || a.under ? "" : await searchReferences(ctx, a.query, scope, a);
+      const remote = direct || a.branch || a.under ? "" : await searchReferences(ctx, a.query, scope, a);
       let partial = false;
       const observe = (trace: { partial: boolean }) => { if (trace.partial) partial = true; };
-      const hits = await viewSearch(ctx, a.query, {
+      const hits = direct ? [] : await viewSearch(ctx, a.query, {
         observe,
         sourceSpaces: await querySourceSpaces(ctx),
         spaces: searchedSpaces,
@@ -152,20 +164,20 @@ export function registerSourceSearchTools() {
       // Directly readable spaces only. Group document exceptions below never widen the directory.
       const objectScope = a.scope ?? "all";
       const productScope = a.objects === "products" ? workAudience(ctx) : undefined;
-      if (a.objects && (a.objects !== "products" || productScope && (!ctx.tools || ctx.tools.has("read_source"))) && !a.branch && !a.under && !a.source_kind && !ctx.view &&
+      if (mode && (mode !== "products" || productScope && (!ctx.tools || ctx.tools.has("read_source"))) && !a.branch && !a.under && !a.source_kind && !ctx.view &&
           (objectScope === "all" || objectScope === "pages" || objectScope === "sources")) {
         try {
           const permitted = productScope?.spaces;
           const spaces = permitted ? searchedSpaces?.filter(id => permitted.includes(id)) ?? permitted : searchedSpaces;
           objects = await findObjects({ app: ctx.app, readers: readersFor(ctx), spaces },
-            { query: a.query, mode: a.objects, scope: objectScope, cursor: a.object_cursor });
+            { query: a.query, mode, scope: objectScope, cursor: a.object_cursor });
         } catch (e) {
           if (e instanceof HttpError && e.status === 409) throw e;
           partial = true;
         }
       } else if (a.object_cursor) throw new HttpError(409, "当前查询范围不支持续查对象入口");
       // Their groups' chats and the documents linked there, filed in spaces they cannot read (auth/chat-readers.ts).
-      const reader = !a.branch && !a.under && (!a.space || a.space === "*") && (a.scope ?? "all") !== "pages" && (a.scope ?? "all") !== "memories" && (a.scope ?? "all") !== "requirements" ? readerOf(ctx) : null;
+      const reader = !direct && !a.branch && !a.under && (!a.space || a.space === "*") && (a.scope ?? "all") !== "pages" && (a.scope ?? "all") !== "memories" && (a.scope ?? "all") !== "requirements" ? readerOf(ctx) : null;
       let unlisted = false;
       if (reader) {
         // Tens of thousands of documents for one person: listed in the read process. Each hit is checked on its own below.
@@ -196,6 +208,8 @@ export function registerSourceSearchTools() {
       const scopeNote = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
       const head = scopeNote + (objects ? forAssistant(objects) : "") + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录、原引用或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
       await recordSearch(ctx.app, a.query, searchedSpaces, hits, objects);
+      if (direct) return partial ? head : objects?.entries.length ? head :
+        "这个地址在本次可读范围内没有对应入口。请核对空间、种类和原地址。";
       if (!hits.length && remote) return head + remote;
       if (!hits.length && objects?.entries.length) return head + "普通检索没有命中，可按上面的引用回读。";
       if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;
@@ -249,7 +263,7 @@ export function registerSourceSearchTools() {
   def({
     name: "read_source",
     write: false,
-    description: "读取一个来源的内容：材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
+    description: "读取一个来源的内容。传材料或口径的 omem:// 地址（含行号）、材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
     schema: z.object({
       source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
       product: z.boolean().optional().describe("对工作文件原引用查首次产出、最近改写、统计范围、口径修订、逐批进度和明细可用性"),
@@ -260,6 +274,15 @@ export function registerSourceSearchTools() {
       as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
     }),
     handler: async (ctx, a) => {
+      if (a.source.startsWith("omem:")) {
+        const address = addressOf(a.source);
+        const target = address && (address.kind === "sources" || address.kind === "definitions") && !ctx.view &&
+          (!a.space || a.space === "*" || a.space === address.space) &&
+          await resolveAddress(ctx.app, address, readersFor(ctx), ctx.spaces);
+        if (!target || target.type !== "source") throw new HttpError(404, "找不到可读的材料地址，回放时请使用当时的原编号");
+        const range = a.from != null || a.to != null ? {} : { from: target.from, to: target.to };
+        a = { ...a, source: a.pick ? "src:" + target.id : target.id, space: target.space, ...range };
+      }
       if (a.product) {
         const audience = workAudience(ctx);
         if (!audience || a.pick || a.from || a.to || a.as_cited || !/^(?:src:)?[\w-]+$/.test(a.source))
@@ -415,7 +438,10 @@ export function registerSourceSearchTools() {
       const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? await (await import("../../kernel/runs/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
       const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
       const numbered = fmtLines(r.text, r.lineStart);
-      const output = await visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${revision}${origin}${evidenceNote}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${numbered}${more}`);
+      const address = !view && !asReader && (!ctx.tools || ctx.tools.has("write_page")) && r.lineStart <= r.lineEnd
+        ? await sourceAddress(ctx.app, s.id) : null;
+      const wiki = address ? `\nWiki 引用：[依据](${hrefFor(withRange(address, r.lineStart, r.lineEnd))})` : "";
+      const output = await visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${revision}${origin}${evidenceNote}${warn}${replayNote}${noteText_}${handledText}${wiki}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${numbered}${more}`);
       const direct = !asReader && !view && !ctx.shadow && ctx.role !== "guest" && s.visibility !== "private" &&
         r.lineEnd >= r.lineStart && !flagged && readers.length === 1;
       await noteRead(ctx, range, s.updatedAt, undefined, direct ? returnedRange(s, output, numbered) : undefined);

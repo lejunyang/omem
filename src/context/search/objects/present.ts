@@ -10,10 +10,10 @@ export const describe = (m: Match) => ({
 export const forWeb = (r: ObjectResults) => ({ ...r, entries: r.entries.map(describe), related: r.related.map(describe) });
 export function forAssistant(r: ObjectResults) {
   const lines = r.entries.map(m =>
-    `- ${labels[m.type]} · ${m.title}〔${m.space}〕 ${address(m)}（${reasons[m.matched]}${m.hint ? " · " + m.hint : ""}${m.conflict ? " · 有易混条件或待确认项" : ""}）`);
+    `- ${labels[m.type]} · ${m.title}〔${m.space}〕 ${m.href ?? address(m)}（${reasons[m.matched]}${m.hint ? " · " + m.hint : ""}${m.conflict ? " · 有易混条件或待确认项" : ""}）`);
   if (!lines.length) return "没有匹配的对象入口，仍需核对原文。\n\n";
   if (r.next) lines.push("还有候选，同一条件续查 object_cursor=" + r.next);
   if (r.related.length) lines.push("页面直接引用的原文，已核对位置", ...r.related.map(m =>
-    `- page:${m.via} → ${address(m)} ${m.title}`));
+    `- page:${m.via} → ${m.href ?? address(m)} ${m.title}`));
   return ["对象入口（先核对用途和限制，同名或别名不能直接确定对象）", ...lines, "", ""].join("\n");
 }

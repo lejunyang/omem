@@ -17,6 +17,7 @@ import { testApp } from "../../helpers.ts";
 // longer than MCP's. Allow each measurement up to 64 extra characters across all five blocks.
 // Re-measured affected roles after integrating quiet outcomes, change receipts and the new role sections.
 // 实测 2026-12-05：记忆首句后加适用范围，仅更新带 memory-write 段落的角色。
+// 实测 2026-12-31：对话按目录与用途检索，页链改为可读路径。更新助手、Wiki 规划和写作的对话值。
 const measured: Record<RoleName, [kind: RunKind, mcpChat: number, mcpBackground: number, noneChat: number, noneBackground: number]> = {
   // 实测 2026-11-28：加了“确认跑偏后先停下这一轮再发话”之后。
   // 实测 2026-12-05：加了“本人只看得到 askOwner 里的问题”一句之后。
@@ -53,7 +54,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-25：很少用到的做法移进说明页、按节名读，写记忆和提问只留要点之后。
   // 实测 2026-12-26：技能目录多了 report-charts 一行（画数据图）之后，listen-coach 同。
   // 实测 2026-12-26：加了“某个仓库的代码该怎么写，写成那个仓库的约定”一条之后。
-"assistant": ["agent", 14760, 13198, 1668, 1517],
+"assistant": ["agent", 14850, 13198, 1668, 1517],
 // 实测 2026-12-19：researcher、dreamer 和 distiller 增加 nominate_distill，带上共同的提名说明。
 "researcher": ["agent", 9646, 9593, 1902, 1849],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
@@ -76,8 +77,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-11-29：目录名用页面标题的语言、参照知识库层级之后（wiki-organizer 同）。
   // 实测 2026-12-02：聊天材料先看群画像和整理结果、按引用读那几行之后（wiki-planner、wiki-writer）。
 // 实测 2026-12-05：问法、适用范围与写作角色的 add_asks；只更新受影响角色。
-"wiki-planner": ["wiki-plan", 6292, 6239, 4097, 4044],
-"wiki-writer": ["wiki-write", 6444, 6391, 4133, 4080],
+"wiki-planner": ["wiki-plan", 6373, 6239, 4097, 4044],
+"wiki-writer": ["wiki-write", 6532, 6391, 4133, 4080],
 "wiki-linter": ["wiki-lint", 5145, 5197, 2627, 2574],
 "wiki-organizer": ["wiki-organize", 4646, 4698, 2765, 2712],
   // 实测 2026-12-23：加了“没有用的段落”（offtopic）一条之后。
@@ -236,7 +237,8 @@ it("bounds the HTTP instructions for each cloud role including every allowed too
   }, "owner");
   await confirmProbe(app, "doubao", probe.id, "owner");
   // 实测 2026-11-25：补充部分推送的说明后，助手的 HTTP 指令为 1796 / 1698 字符。
-  const http = { assistant: [1849, 1698], gatekeeper: [2381, 2328], summarizer: [1919, 1866], "replay-judge": [2510, 2457], "mention-triage": [2310, 2257] } as const;
+  // 实测 2026-12-31：有只读 search 时也会按资料用途选择入口。
+  const http = { assistant: [2092, 1872], gatekeeper: [2381, 2328], summarizer: [1919, 1866], "replay-judge": [2510, 2457], "mention-triage": [2310, 2257] } as const;
   for (const role of Object.keys(http) as (keyof typeof http)[]) {
     for (const chat of [true, false]) {
       const scene = { chat, kind: chat ? "ask" as const : measured[role][0], awareness: chat };

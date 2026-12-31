@@ -15,7 +15,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { renderCitedRows } from "../../../context/sources/tools/resolve.ts";
-import { CHAT_ASPECTS, CHAT_KIND_CODES, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../context/sources/profiles.ts";
+import { CHAT_ASPECTS, CHAT_KIND_CODES, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile, canonicalSubject } from "../../../context/sources/profiles.ts";
 
 // ------------------------------------------------------------------ 整理结果与画像 (docs/v2/context/source-findings.md)
 
@@ -193,10 +193,23 @@ export function registerFindingTools() {
   def({
     name: "read_profile",
     write: false,
-    description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用材料的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
+    description: "读群或人的画像：subject 写 omem:// 的 profiles 链接（只读该空间有效事实），或 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用材料的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
     schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
     handler: async (ctx, a) => {
       requireContextOpen("people", "读画像");
+      const { recordTarget, recordGuest, visibleRecords } = await import("../../../context/search/objects/records.ts");
+      const target = await recordTarget(ctx, a.subject, "profiles");
+      if (target || recordGuest(ctx)) {
+        if (ctx.view || a.include_stale) throw new HttpError(400, "画像链接和访客只读当前有效事实");
+        const subject = target ? undefined : (await canonicalSubject(ctx.app, a.subject)).subject;
+        const profiles = target?.type === "profile" ? [target]
+          : (await visibleRecords({ app: ctx.app, readers: readersFor(ctx), spaces: ctx.spaces ?? [], guest: true }, "profiles"))
+            .filter(r => r.key === a.subject || r.key === subject);
+        if (!profiles.length) throw new HttpError(404, "画像不存在或当前不可读");
+        // 这些依据已经换成当前行号，不能再按历史位置搬一次。
+        return profiles.map(r => ["「" + r.title + "」〔" + r.space + "〕", ...r.facts.map(f =>
+          `- ${f.id} [${f.aspect}${f.topic ? "：" + f.topic : ""}] ${f.text}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)}`)].join("\n")).join("\n");
+      }
       const p = await readProfile(ctx.app, readersFor(ctx), a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
       const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
       const rows = p.facts.map(f => ({

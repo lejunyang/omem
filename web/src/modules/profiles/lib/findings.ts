@@ -15,6 +15,7 @@ export type Finding = {
   /** The server says whether this reader may mark it wrong (write access to the space of every cited source). */
   canRetract?: boolean;
 };
+export const profileAspect: Record<string, string> = { purpose: "用途", kind: "类型", topic: "话题", driver: "推进", key_in: "参与", role: "职责", works_on: "跟进" };
 export type ProfileFact = { id: string; aspect: string; topic: string | null; text: string; refs: string[]; updatedAt: string; stale: boolean; by: string; canRetract?: boolean };
 export type Profile = { subject: string; name: string | null; facts: ProfileFact[] };
 

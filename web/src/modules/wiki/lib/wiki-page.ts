@@ -207,7 +207,7 @@ export function useWikiPage() {
       if (!current()) return;
       page.value = result;
       // A page that moved opens at its new path.
-      if (slug.value && page.value.slug !== slug.value) void router.replace(`/wiki/${space.value}/${page.value.slug}`);
+      if (slug.value && page.value.slug !== slug.value) void router.replace({ path: `/wiki/${space.value}/${page.value.slug}`, hash: route.hash, query: route.query });
     } catch {
       if (!current()) return;
       page.value = null;

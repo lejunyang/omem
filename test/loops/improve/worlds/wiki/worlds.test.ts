@@ -45,7 +45,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a Wiki in 
       ["cases/second", false, "done", true], ["rules/second", false, "done", true], ["steps/second", false, "cancelled", false]]);
     // 目录整理过，搬走的页在新路径下。
     expect(wiki.pages.map(p => p.slug)).toEqual(["cases/first", "cases/second", "steps/first", "规则/first", "规则/second"]);
-    expect(readFileSync(join(out, "products", "pages", "project", "规则", "second.md"), "utf8")).toContain("例外由主管批准，期限见 [[规则/first]]");
+    expect(readFileSync(join(out, "products", "pages", "project", "规则", "second.md"), "utf8")).toContain("例外由主管批准，期限见 [first](./first.md)");
     const run = readRun({ config: "现在的", zero: out });
     expect(run.unfinished).toEqual([]);
     expect(reportWiki([run]).configs[0].figures).toMatchObject({ pages: { mean: 5 }, facts: { mean: 0 } });

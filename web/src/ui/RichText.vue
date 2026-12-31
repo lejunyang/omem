@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { renderInline } from "../lib/markdown";
-import { citeClick } from "../lib/cite-click";
+import { citeClick, vReadableLinks } from "../lib/cite-click";
 
 /**
  * A short text an agent wrote (a reason, a summary, a row's subtitle), shown in a line or a few:
@@ -20,5 +20,5 @@ function onClick(e: MouseEvent) {
 </script>
 
 <template>
-  <component :is="tag" class="rich" :class="{ clamp: !!lines }" :style="lines ? { '--rich-lines': lines } : undefined" v-html="html" @click="onClick" />
+  <component :is="tag" class="rich" :class="{ clamp: !!lines }" :style="lines ? { '--rich-lines': lines } : undefined" v-html="html" v-readable-links="html" @click="onClick" />
 </template>

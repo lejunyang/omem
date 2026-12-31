@@ -6,6 +6,7 @@ import { canWrite, findUser, normalEmail, OWNER } from "../../core/users.ts";
 import { openIdsOf } from "../../kernel/identity/chat-readers.ts";
 import { storedChannelSemantics } from "../../kernel/channels/stored-semantics.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
+import { readableSourceIdsFor, spacesWithCapabilityFor } from "../../kernel/identity/visibility/readers.ts";
 import { classify, closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
@@ -14,8 +15,11 @@ import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../work/w
 import { findItem, isClosed } from "../items/store.ts";
 import { itemAccess } from "../items/access.ts";
 import { chatFollowChoices } from "../items/work/chat-follow-state.ts";
-import { checkLineRefs, listFindings, refsVisible, readerIds, visibleFindingItem, type Finding, type LineRef, type SourceReaders, type Writer } from "./findings.ts";
+import { checkLineRefs, listFindings, refsVisible, readerIds, visibleFindingItem, parseLineRef, type Finding, type LineRef, type SourceReaders, type Writer } from "./findings.ts";
 import { sourceText } from "./store.ts";
+import { recordHref } from "../shared/addresses/record.ts";
+import { flagsFromMeta } from "./guard.ts";
+import { effectiveLevel, notesOf, notesOn } from "./intake/attention.ts";
 
 /**
  * Profiles of chats and people (docs/v2/context/source-findings.md, 画像): one table of facts, each citing the
@@ -197,29 +201,38 @@ export async function canonicalSubject(app: App, raw: string, opts: { known?: bo
 /** A chat's name or a person's, when known (a chat's only to one who may see some of it). */
 export async function subjectName(app: App, subject: string, readers: SourceReaders, scope?: string[] | null): Promise<string | null> {
   const [kind, key] = [subject.slice(0, subject.indexOf(":")), subject.slice(subject.indexOf(":") + 1)];
+  const users = readerIds(readers);
+  if (!users.length) return null;
+  const unrestricted = !scope && users.length === 1 && await isOwner(app, users[0]);
   if (kind === "chat") {
-    const users = readerIds(readers);
-    if (users.length > 1) {
-      // The newest copy can have a private title in another space. Take the name from a readable copy.
-      const uri = `lark:${key}`;
-      const copies = await all<{ id: string; title: string }>(app.db,
-        "select id, title from sources where kind='chat' and deleted_at is null and (uri=? or (uri>=? and uri<?)) order by updated_at desc",
-        uri, `${uri}@`, `${uri}A`);
-      for (const copy of copies) if (copy.title && copy.title !== key && await refsVisible(app, users, [`src:${copy.id}`], scope)) return copy.title;
-      return null;
+    if (unrestricted) {
+      const n = await chatName(app, key);
+      return n && n !== key ? n : null;
     }
-    if (!users.length) return null;
-    if (!await isOwner(app, users[0])) {
-      const ids = (await all<{ id: string }>(app.db, "select id from sources where kind = 'chat' and deleted_at is null and (uri = ?1 or uri like ?2)", `lark:${key}`, `lark:${key}@%`)).map((r) => r.id);
-      if (!await seqSome(ids, (id) => refsVisible(app, users, [`src:${id}`]))) return null;
-    }
-    const n = await chatName(app, key);
-    return n && n !== key ? n : null;
+    // 同群可在别的空间有私密备注。单人限定空间和多人读取都只能取可见的副本。
+    const uri = `lark:${key}`;
+    const copies = await all<{ id: string; title: string }>(app.db,
+      "select id, title from sources where kind='chat' and deleted_at is null and (uri=? or (uri>=? and uri<?)) order by updated_at desc",
+      uri, `${uri}@`, `${uri}A`);
+    for (const copy of copies) if (copy.title && copy.title !== key && await refsVisible(app, users, [`src:${copy.id}`], scope)) return copy.title;
+    return null;
   }
+  const title = await personName(app, key);
+  if (title) return title;
+  if (!contextActive("chats")) return null;
+  if (unrestricted) return senderName(app, key);
+  const copies = await all<{ source_id: string; name: string }>(app.db,
+    "select source_id, max(sender_name) name from lark_messages where sender_id=? and sender_name!='' group by source_id order by source_id", key);
+  for (const copy of copies) if (await refsVisible(app, users, [`src:${copy.source_id}`], scope)) return copy.name;
+  return null;
+}
+
+/** 通讯录名字不依赖任何私聊里记录的发送者备注。 */
+async function personName(app: App, key: string) {
   const row = key.includes("@")
     ? await one<{ name: string }>(app.db, "select name from lark_people where lower(email) = ? and name != ''", key)
     : await larkPerson(app, key);
-  return row?.name || (await one<{ name: string }>(app.db, "select max(sender_name) name from lark_messages where sender_id = ? and sender_name != ''", key))?.name || null;
+  return row?.name;
 }
 
 // ------------------------------------------------------------------ writing
@@ -439,37 +452,98 @@ export async function profileFacts(app: App, readers: SourceReaders, subject: st
     .filter((f) => opts.includeStale || !f.stale);
 }
 
-/** 空间里的协作画像。只留全部依据都在本空间、对当前读者可见的现行事实。 */
-export async function spaceProfiles(app: App, user: string, space: string) {
-  const sources = new Map((await all<{ id: string; kind: string; uri: string; title: string }>(app.db,
-    "select id, kind, uri, title from sources where space_id=? and deleted_at is null and visibility='space'", space))
-    .filter(r => !closedClassOf("sources", r)).map(r => [r.id, r]));
-  if (!sources.size) return [];
-  const cache = new Map<string, boolean>();
-  const profiles = new Map<string, { id: string; type: "chat" | "person"; title: string; facts: Omit<ProfileFact, "by" | "itemId">[] }>();
-  const rows = await all<Row>(app.db, "select * from profile_facts where superseded_at is null and retracted=0 and stale_at is null order by updated_at desc, id");
-  for (const row of rows) {
-    if (row.subject.startsWith("chat:") && !contextActive("chats")) continue;
-    if (row.item_id && !contextActive("items")) continue;
+type VisibleProfile = {
+  id: string; subject: string; space: string; type: "chat" | "person"; title: string;
+  facts: Omit<ProfileFact, "by" | "itemId">[];
+};
+
+/** 空间里的协作画像。缺少任何一份依据，或者混入另一个空间的资料，都不作为该空间的资料入口。 */
+export async function spaceProfileRecords(app: App, readers: readonly string[], spaces: readonly string[]) {
+  if (!readers.length || !spaces.length || !contextActive("people") || !contextActive("sources")) return [];
+  const permitted = await spacesWithCapabilityFor(app, readers, "sources.view");
+  const scope = new Set(spaces.filter(s => !permitted || permitted.includes(s)));
+  if (!scope.size) return [];
+  const rows = await all<Row>(app.db, `select * from profile_facts f
+    where superseded_at is null and retracted=0 and stale_at is null
+      and not exists(select 1 from erasure_items e where e.kind='profile' and e.ref=f.id and e.state in ('rewrite','masked','hidden'))
+      and not exists(select 1 from cite_anchors a where a.holder='pf:' || f.id and a.state in ('changed','gone'))
+    order by updated_at desc, id`);
+  // 材料只是换了行时，用锚点的现行位置查标注和打开依据。
+  type Moved = { holder: string; source_id: string; line_start: number; line_end: number; cur_start: number; cur_end: number };
+  const moved = new Map((await all<Moved>(app.db, `select holder,source_id,line_start,line_end,cur_start,cur_end
+    from cite_anchors where holder like 'pf:%' and state='moved' and cur_start is not null and cur_end is not null`))
+    .map(a => [[a.holder, a.source_id, a.line_start, a.line_end].join("/"), a] as const));
+  const pending = rows.flatMap(row => {
+    if (row.subject.startsWith("chat:") && !contextActive("chats")) return [];
+    if (row.item_id && !contextActive("items")) return [];
     const refs = json<string[]>(row.refs, []);
-    const evidence = refs.map(ref => sources.get(/^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? ""));
-    if (!evidence.every(r => !!r)) continue;
-    if (!await refsVisible(app, user, refs, [space], cache) || await isStale(app, row)) continue;
-    if (row.item_id && !await visibleFindingItem(app, row.item_id, user, [space])) continue;
-    let profile = profiles.get(row.subject);
+    const parsed = refs.map(parseLineRef);
+    if (!parsed.length || !parsed.every(p => !!p)) return [];
+    for (const ref of parsed) {
+      const anchor = moved.get([`pf:${row.id}`, ref.sourceId, ref.from, ref.to].join("/"));
+      if (anchor) {
+        ref.from = anchor.cur_start;
+        ref.to = anchor.cur_end;
+        ref.ref = `src:${ref.sourceId}#L${ref.from}-L${ref.to}`;
+      }
+    }
+    return [{ row, refs: parsed.map(p => p.ref), parsed }];
+  });
+  if (!pending.length) return [];
+  // 先按本次范围和资料类别筛选，再批量核对所有读者的权限。群名只从命中的本空间证据里取。
+  const wanted = [...new Set(pending.flatMap(f => f.parsed.map(p => p.sourceId)))];
+  type Evidence = {
+    id: string; space_id: string; kind: string; uri: string; title: string; meta: string;
+    attention: string | null; attention_by: string | null; node_level: string | null; node_level_by: string | null;
+  };
+  const sources = new Map<string, Evidence>();
+  for (let i = 0; i < wanted.length; i += 500) {
+    const batch = wanted.slice(i, i + 500);
+    const docs = await all<Evidence>(app.db,
+      `select id, space_id, kind, uri, title, meta, attention, attention_by, node_level, node_level_by
+       from sources s where id in (select value from json_each(?)) and deleted_at is null and visibility='space'
+       and not exists(select 1 from erasure_items e where e.kind='source' and e.ref=s.id and e.state in ('rewrite','masked','hidden'))`, JSON.stringify(batch));
+    for (const doc of docs) if (scope.has(doc.space_id) && !closedClassOf("sources", doc) && effectiveLevel(doc).level !== "ignore")
+      sources.set(doc.id, doc);
+  }
+  if (!sources.size) return [];
+  const allowed = await readableSourceIdsFor(app, readers, [...sources.keys()]);
+  const notes = await notesOf(app, [...allowed]);
+  const profiles = new Map<string, VisibleProfile>();
+  for (const { row, refs, parsed } of pending) {
+    const evidence = parsed.map(r => {
+      const source = allowed.has(r.sourceId) && sources.get(r.sourceId);
+      if (!source || flagsFromMeta(source.meta).some(f => f.lineStart <= r.to && f.lineEnd >= r.from) ||
+          notesOn(notes.get(r.sourceId), r.from, r.to).some(n => ["exclude", "outdated", "wrong"].includes(n.kind))) return;
+      return source;
+    });
+    const space = evidence[0]?.space_id;
+    if (!space || !evidence.every(r => r?.space_id === space)) continue;
+    if (await isStale(app, row)) continue;
+    if (row.item_id) {
+      const item = await visibleFindingItem(app, row.item_id, readers, [space]);
+      if (!item || item.spaceId !== space || item.visibility === "private" || closedClassOf("items", item)) continue;
+    }
+    const key = JSON.stringify([space, row.subject]);
+    let profile = profiles.get(key);
     if (!profile) {
       const type = row.subject.startsWith("chat:") ? "chat" : "person";
-      // 群名只取自这条事实已核实的本空间原件，不能用同群在其他空间的备注。
       const chat = row.subject.slice(5);
       const title = type === "chat"
         ? evidence.find(r => r?.kind === "chat" && r.title && r.title !== chat && (r.uri === `lark:${chat}` || r.uri.startsWith(`lark:${chat}@`)))?.title
-        : await subjectName(app, row.subject, user, [space]);
-      profile = { id: row.id, type, title: title || (type === "chat" ? "未命名群聊" : "未命名成员"), facts: [] };
-      profiles.set(row.subject, profile);
+        : await personName(app, row.subject.slice(7));
+      profile = { id: row.id, subject: row.subject, space, type, title: title || (type === "chat" ? "未命名群聊" : "未命名成员"), facts: [] };
+      profiles.set(key, profile);
     }
     profile.facts.push({ id: row.id, aspect: row.aspect as ProfileAspect, topic: row.topic, text: row.text, refs, updatedAt: row.updated_at, stale: false });
   }
   return [...profiles.values()];
+}
+
+export async function spaceProfiles(app: App, user: string, space: string) {
+  return (await spaceProfileRecords(app, [user], [space])).map(({ id, subject, type, title, facts }) => ({
+    id, type, title, facts, href: recordHref(space, "profiles", title, subject),
+  }));
 }
 
 export type ProfileMistake = { subject: string; aspect: string; topic: string | null; was: string; now: string | null; reason: string; by: string; at: string };

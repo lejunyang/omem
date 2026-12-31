@@ -10,7 +10,7 @@ import { generateWiki } from "../wiki/generate.ts";
 import { extractCites, readPage, resolveSlug, type Page } from "../wiki/pages/storage.ts";
 import { generationOf, noteWriteCheck, refusals } from "../wiki/verify.ts";
 import { repeats, standing } from "./evidence.ts";
-import { marksIn, paragraphs, split } from "./pages.ts";
+import { evidenceRef, marksIn, paragraphs, split } from "./pages.ts";
 import { Passages, REMOVED } from "./passages.ts";
 import { memoryStands, queueMemories } from "./memories.ts";
 import { IN_HISTORY } from "./plan.ts";
@@ -111,7 +111,7 @@ export async function conclude(app: App, id: string) {
 
 // ---- pages ---------------------------------------------------------------------------
 
-export const refsOf = (text: string) => [...extractCites(text).map((c) => `src:${c.ref}${c.lineStart ? `#L${c.lineStart}-L${c.lineEnd}` : ""}`), ...[...text.matchAll(/\bmem:[\w-]+/g)].map((m) => m[0])];
+export const refsOf = (text: string) => [...extractCites(text).map(evidenceRef), ...[...text.matchAll(/\bmem:[\w-]+/g)].map((m) => m[0])];
 
 /** The page as it is now, wherever it was moved to. */
 async function pageNow(app: App, ref: string): Promise<Page | null> {

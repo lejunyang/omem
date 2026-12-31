@@ -80,7 +80,7 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
       return end;
     }
     if (names.includes("settle_nominations")) {
-      const ids = [...new Set(prompt.match(/\bdn[0-9a-z]+/g) ?? [])], folder = prompt.includes("规则/") ? "规则" : "rules";
+      const ids = [...new Set(prompt.match(/\bdn[0-9a-z]+/g) ?? [])], folder = /^- 规则\/(?:first|second)「/m.test(await call("list_pages", {})) ? "规则" : "rules";
       await call("settle_nominations", { items: ids.map(id => ({ id, decision: "page", page: `${folder}/third`, note: "" })) });
       await say(await call("submit_plan", { pages: [{ slug: `${folder}/third`, section: "rules", title: "大促期间怎么退款", who: "值班的人", kind: "guide", question: "大促期间怎么退款", outline: "照栏目的模板写", entry_points: ["例外.md"] }] }));
       return end;

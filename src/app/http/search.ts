@@ -17,6 +17,15 @@ import { entryResolver } from "../../context/sources/shared/access.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerSearchRoutes(server: FastifyInstance, app: App) {
+  server.get("/api/references/resolve", async req => dbRead(async () => {
+    const { href } = q(z.object({ href: z.string().min(1).max(8192) }), req.query);
+    const { addressOf } = await import("../../context/shared/addresses/address.ts");
+    const { resolveAddress } = await import("../../context/shared/addresses/resolve.ts");
+    const address = addressOf(href);
+    const result = address && await resolveAddress(app, address, [who(req)]);
+    if (!result) throw new HttpError(404, "引用不存在或当前不可见");
+    return result;
+  }));
   // ------------------------------------------------------------------- search
   server.get("/api/browser/context", async req => dbRead(async () => browserContext(app, who(req), q(browserContextSchema, req.query))));
   server.post("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.body)));

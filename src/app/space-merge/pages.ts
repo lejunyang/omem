@@ -7,27 +7,38 @@ import { sha256 } from "../../core/util.ts";
 import { textIndex } from "../../context/search/text-index.ts";
 import { fileChanges, rewriteLinks } from "../../context/wiki/store.ts";
 import { indexPageLinks, indexPageText, pageFile, parsePage, serializePage, shelvedFile } from "../../context/wiki/pages/storage.ts";
+import { moveEvidence } from "./evidence.ts";
 import type { Pair } from "./rows.ts";
 
 const destination = (dir: string, slug: string) => dir ? `${dir}/${slug}` : slug;
 
 export async function pageConflicts(app: App, { from, into, dir }: Pair) {
   const slugs = async (space: string) => (await all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", space)).map(r => r.slug);
-  const live = await slugs(into);
-  return [...(await slugs(from)).map(s => destination(dir, s)).filter(s =>
-    existsSync(pageFile(app, into, s)) || live.some(t => t === s || t.startsWith(s + "/") || s.startsWith(t + "/"))),
-  ...shelvedSlugs(app, from).map(s => destination(dir, s)).filter(s => existsSync(shelvedFile(app, into, s))).map(s => `${s}（收起的）`)];
+  const live = [...await slugs(into), ...shelvedSlugs(app, into)];
+  const conflicts = (s: string) => existsSync(pageFile(app, into, s)) || existsSync(shelvedFile(app, into, s))
+    || live.some(t => t === s || t.startsWith(s + "/") || s.startsWith(t + "/"));
+  return [...(await slugs(from)).map(s => destination(dir, s)).filter(conflicts),
+    ...shelvedSlugs(app, from).map(s => destination(dir, s)).filter(conflicts).map(s => `${s}（收起的）`)];
 }
 
-/** Pages put away go along as they are, only their links follow; they stay put away. */
-function moveShelved(app: App, { from, into, dir }: Pair, map: Map<string, string>, files: ReturnType<typeof fileChanges>) {
-  for (const slug of shelvedSlugs(app, from)) {
-    const old = shelvedFile(app, from, slug), to = shelvedFile(app, into, destination(dir, slug));
-    files.before(old);
-    files.before(to);
-    mkdirSync(dirname(to), { recursive: true });
-    writeFileSync(to, rewriteLinks(readFileSync(old, "utf8"), from, { space: from, into, map }));
-    rmSync(old);
+/** 收起页没有反链或引用索引，其他空间收起的页面也可能引用这里的证据。原样保留文件头和收起记录。 */
+async function moveShelved(app: App, { from, into, dir }: Pair, map: Map<string, string>,
+  files: ReturnType<typeof fileChanges>, evidence: Awaited<ReturnType<typeof moveEvidence>>) {
+  for (const { id: space } of await all<{ id: string }>(app.db, "select id from spaces order by case when id=? then 1 else 0 end", from)) {
+    const moving = space === from;
+    for (const slug of shelvedSlugs(app, space)) {
+      const old = shelvedFile(app, space, slug);
+      const raw = readFileSync(old, "utf8"), { body } = parsePage(raw);
+      const target = moving ? destination(dir, slug) : slug;
+      const next = await evidence(rewriteLinks(body, space, { space: from, into, map, from: slug, to: target }));
+      if (!moving && next === body) continue;
+      const to = moving ? shelvedFile(app, into, target) : old;
+      files.before(old);
+      files.before(to);
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(to, raw.slice(0, raw.length - body.length) + next);
+      if (moving) rmSync(old);
+    }
   }
 }
 
@@ -35,7 +46,11 @@ function moveShelved(app: App, { from, into, dir }: Pair, map: Map<string, strin
 export async function moveWiki(app: App, { from, into, dir }: Pair, files: ReturnType<typeof fileChanges>) {
   const pages = await all<{ space_id: string; slug: string; id: string }>(app.db,
     `select space_id,slug,id from pages where space_id = ? or id in
-      (select from_id from page_links where to_id like ?)`, from, from + "/%");
+      (select from_id from page_links where to_id like ?) or body like ? or id in
+      (select c.page_id from page_cites c where c.entry_id in (select id from source_entries where space_id=?)
+        or c.source_id in (select coalesce(s.source_id,a.source_ref) from source_addresses a
+          left join source_aliases s on s.alias_id=a.source_ref where a.space_id=?))`,
+    from, from + "/%", "%omem://spaces/" + from + "/%", from, from);
   const moved = pages.filter(p => p.space_id === from);
   const map = new Map(moved.map(p => [p.slug, destination(dir, p.slug)]));
   const aliases = await all<{ alias: string; slug: string }>(app.db, "select alias,slug from page_aliases where space_id = ?", from);
@@ -48,7 +63,8 @@ export async function moveWiki(app: App, { from, into, dir }: Pair, files: Retur
     await run(app.db, "update kv set key = ? where key = ? and not exists (select 1 from kv where key = ?)",
       checks, `wiki-checks:${from}/${old}`, checks);
   }
-  moveShelved(app, { from, into, dir }, map, files);
+  const evidence = await moveEvidence(app, { from, into, dir });
+  await moveShelved(app, { from, into, dir }, map, files, evidence);
   if (moved.length) await (await textIndex(app)).remove("page", moved.map(p => p.id));
   const links = [];
   for (const p of pages) {
@@ -57,7 +73,7 @@ export async function moveWiki(app: App, { from, into, dir }: Pair, files: Retur
     const slug = moving ? map.get(p.slug)! : p.slug;
     const id = `${space}/${slug}`;
     const { meta, body } = parsePage(readFileSync(pageFile(app, p.space_id, p.slug), "utf8"));
-    const next = rewriteLinks(body, p.space_id, { space: from, into, map });
+    const next = await evidence(rewriteLinks(body, p.space_id, { space: from, into, map, from: p.slug, to: slug }));
     if (!moving && next === body) continue;
     if (moving) {
       if (meta.aliases) meta.aliases = meta.aliases.filter(a => !occupied.has(a));

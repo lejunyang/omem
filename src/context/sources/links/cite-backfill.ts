@@ -132,7 +132,7 @@ async function nextRows(app: App, kind: Kind, after: string | null): Promise<Row
       return (await all<{ id: string; created_at: string; run_id: string | null }>(app.db, `select id, created_at, run_id from source_findings where id > ? and (summary like '%src:%' or refs like '%src:%') order by id limit ?`, after ?? "", BATCH))
         .map((r) => ({ key: r.id, holder: `sf:${r.id}`, at: r.created_at }));
     case "page":
-      return (await all<{ id: string; updated_at: string }>(app.db, `select id, updated_at from pages where id > ? and body like '%src:%' order by id limit ?`, after ?? "", BATCH))
+      return (await all<{ id: string; updated_at: string }>(app.db, `select id, updated_at from pages where id > ? and (body like '%src:%' or body like '%omem://spaces/%#L%') order by id limit ?`, after ?? "", BATCH))
         .map((r) => ({ key: r.id, holder: `page:${r.id}`, at: r.updated_at }));
     case "msg":
       // Answers: the run that wrote one (and its children, as with a delegation's reviewers) read what it cited.

@@ -5,6 +5,8 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { json, now } from "../../../core/util.ts";
+import { addressOf } from "../../shared/addresses/address.ts";
+import { citationOf, markdownLinks } from "../../shared/addresses/markdown.ts";
 import { awaitsRewrite } from "../../shared/erased.ts";
 import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 
@@ -22,7 +24,7 @@ export async function canonicalSourceId(app: App, id: string): Promise<string> {
 }
 
 /**
- * Citation anchors (docs/v2/context/cite-anchors.md): every `src:<id>#La-Lb` a material cites is recorded with
+ * Citation anchors (docs/v2/context/cite-anchors.md): every line range a material cites is recorded with
  * the passage it pointed at, so that when the source changes the citation can be followed: the passage
  * still there (`same`), moved (`cur_start` / `cur_end`), changed (not found any more) or gone (the
  * source deleted). The material's own text is never rewritten; readers translate it (`citeText`).
@@ -157,19 +159,27 @@ export const anchorAnswer = async (app: App, id: string, text?: string) => (text
 type Cite = { ref: string; a: number; b: number; /** where `#L…` starts and ends */ at: number; end: number; /** where a note goes (after a Markdown link's `)`) */ noteAt: number };
 
 const ID_CITE = /(?<![\w/])src:([A-Za-z0-9_-]+)#L(\d+)(?:-L?(\d+))?/g;
-const PAGE_CITE = /\]\(src:([^)#\s]+)#L(\d+)(?:-L?(\d+))?\)/g;
 
 function scan(text: string, page: boolean): Cite[] {
   const out: Cite[] = [];
-  for (const m of text.matchAll(page ? PAGE_CITE : ID_CITE)) {
+  if (page) {
+    for (const link of markdownLinks(text)) {
+      const c = citationOf(link);
+      if (!c?.lineStart || !c.lineEnd || c.lineEnd < c.lineStart || !Number.isSafeInteger(c.lineEnd)) continue;
+      // Only replace the fragment. A title, an angle bracket or even another #L in the label stays intact.
+      const start = link.destination?.[0] ?? link.start + 1;
+      out.push({ ref: c.ref, a: c.lineStart, b: c.lineEnd, at: start + link.href.indexOf("#"),
+        end: start + link.href.length, noteAt: link.end });
+    }
+    return out;
+  }
+  for (const m of text.matchAll(ID_CITE)) {
     const a = Number(m[2]), b = Number(m[3] ?? m[2]);
     if (a < 1 || b < a) continue;
-    let ref = m[1];
-    if (page) try { ref = decodeURIComponent(ref); } catch { continue; }
     const at = m.index + m[0].indexOf("#L");
-    const end = m.index + m[0].length - (page ? 1 : 0);
-    const link = !page && text[end] === ")" && text.slice(m.index - 2, m.index) === "](";
-    out.push({ ref, a, b, at, end, noteAt: page || link ? end + 1 : end });
+    const end = m.index + m[0].length;
+    const link = text[end] === ")" && text.slice(m.index - 2, m.index) === "](";
+    out.push({ ref: m[1], a, b, at, end, noteAt: link ? end + 1 : end });
   }
   return out;
 }
@@ -178,23 +188,39 @@ function scan(text: string, page: boolean): Cite[] {
  * The original a share entry (sources/shared/) cites: its lines are the original's, so the anchor follows
  * the original. Only where the passage is; who may read it is the entry's, judged where it is read.
  */
-async function entryOriginal(app: App, ref: string) {
-  const e = await one<{ source_id: string }>(app.db, "select source_id from source_entries where id = ?", ref);
+async function entryOriginal(app: App, ref: string, space?: string) {
+  const e = await one<{ source_id: string; space_id: string }>(app.db, "select source_id, space_id from source_entries where id = ?", ref);
+  if (space && e?.space_id !== space) return;
   return e ? await one<{ id: string }>(app.db, "select id from sources where id = ?", await canonicalSourceId(app, e.source_id)) : undefined;
 }
 
 /** A cited reference as a source id: an id (a merged copy's gives the one kept), a share entry's original, else, in a page, a path in its space. */
 function resolver(app: App, page: boolean, spaceId?: string | null) {
+  const resolve = async (ref: string) => {
+    let key = ref, space: string | undefined;
+    if (page && ref.startsWith("omem:")) {
+      const address = addressOf(ref);
+      if (!address) return null;
+      const { sourceAt } = await import("../../shared/addresses/source.ts");
+      const bound = await sourceAt(app, address);
+      if (!bound) return null;
+      key = bound;
+      space = address.space;
+    }
+    const id = await canonicalSourceId(app, key);
+    const direct = await one<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where id = ?", id);
+    if (direct) return space && direct.space_id !== space ? null : direct.id;
+    // Only legacy paths may fall back to a URI. An absolute address stays in its space even after a move.
+    const path = page && !space;
+    const r = await entryOriginal(app, key, space)
+      ?? (path && spaceId ? await one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ?", spaceId, ref) : undefined)
+      ?? (path ? await one<{ id: string }>(app.db, "select id from sources where uri = ? order by updated_at desc", ref) : undefined);
+    return r?.id ?? (await one(app.db, "select 1 from cite_anchors where source_id = ? limit 1", id) ? id : null);
+  };
   const seen = new Map<string, string | null>();
   return async (ref: string) => {
     if (seen.has(ref)) return seen.get(ref)!;
-    const id = await canonicalSourceId(app, ref);
-    // A page may cite by path, as wiki/store.ts resolveSourceRef reads it.
-    const r = await one<{ id: string }>(app.db, "select id from sources where id = ?", id)
-      ?? await entryOriginal(app, ref)
-      ?? (page && spaceId ? await one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ?", spaceId, ref) : undefined)
-      ?? (page ? await one<{ id: string }>(app.db, "select id from sources where uri = ? order by updated_at desc", ref) : undefined);
-    const out = r?.id ?? (await one(app.db, "select 1 from cite_anchors where source_id = ? limit 1", id) ? id : null);
+    const out = await resolve(ref);
     seen.set(ref, out);
     return out;
   };
@@ -570,7 +596,7 @@ export const citedFooter = (holder: string) => `\n（标“材料已改 / 材料
  */
 export async function citeTranslate(app: App, holder: string | null | undefined, text: string): Promise<{ text: string; flagged: boolean; kept: boolean }> {
   const h = holder ? holderOf(holder) : null;
-  if (!holder || !h || !text.includes("src:")) return { text, flagged: false, kept: false };
+  if (!holder || !h || (!text.includes("src:") && !(h.kind.pageRefs && text.includes("omem:")))) return { text, flagged: false, kept: false };
   const rows = await all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state <> 'same'", holder);
   if (!rows.length) return { text, flagged: false, kept: false };
   const by = new Map(rows.map((r) => [keyOf(r.source_id, r.line_start, r.line_end), r]));

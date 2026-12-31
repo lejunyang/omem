@@ -11,6 +11,7 @@ import { now } from "../../../../src/core/util.ts";
 import { confirm, goOn, undo } from "../../../../src/context/erasure/service.ts";
 import { remember, supersede } from "../../../../src/context/memory/store.ts";
 import { search } from "../../../../src/context/search/search.ts";
+import { bindSourceAddress } from "../../../../src/context/shared/addresses/source.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { defaultUser, freezeWorld } from "../../../../src/loops/improve/worlds/freeze.ts";
@@ -58,6 +59,9 @@ describe.skipIf(sqliteOnly("冻结只从 SQLite 的数据目录来"))("冻结库
   const secretOfHers = await doc(mine, "diary", "小梅的笔记", "小梅自己的笔记，只有她能看。");
   const quiet = await doc("proj", "quiet", "只给自己看的", "这一份设成了仅私下，别人不该看到。");
   await run(app.db, "update sources set visibility = 'private' where id = ?", quiet);
+  // 按曾用名冻结，不能从现在的材料标题重新猜。只取有权访问、范围内的原件。
+  for (const [id, space, title] of [[guide, "proj", "标准"], [flow, "proj", "审批"], [quiet, "proj", "草稿"], [cited, "other", "名词"]])
+    await bindSourceAddress(app, { space, kind: "sources", path: "文档/旧" + title + ".md" }, id);
   const first = await remember(app, { spaceId: "proj", kind: "fact", subject: "住宿上限", content: "差旅住宿每晚上限三百元", sourceRefs: [`src:${guide}`] });
   const second = await supersede(app, first.id, { content: "差旅住宿每晚上限五百元", sourceRefs: [`src:${guide}#L3`] });
   const hers = await remember(app, { spaceId: mine, kind: "preference", content: "小梅喜欢早上开会" });
@@ -116,6 +120,8 @@ describe.skipIf(sqliteOnly("冻结只从 SQLite 的数据目录来"))("冻结库
     await same("select holder, source_id, line_start, quote, state, created_at from cite_anchors order by holder, source_id");
     await same("select from_id, to_id from page_links order by from_id");
     await same("select alias, slug from page_aliases");
+    await same("select address_key, space_id, source_ref from source_addresses where source_ref in (select id from sources where visibility <> 'private') order by address_key");
+    expect(await rowsOf(into, "select source_ref from source_addresses where source_ref not in (select id from sources)")).toEqual([]);
     await same("select id, conclusion, refs, status from distill_nominations where space_id = 'proj'");
     await same("select id, question from wiki_questions");
     await same("select source_id, count(*) n, max(line_end) e from chunks where space_id in ('proj', 'personal') and source_id not in (select id from sources where visibility = 'private') group by 1 order by 1");
@@ -198,6 +204,7 @@ describe.skipIf(sqliteOnly("冻结只从 SQLite 的数据目录来"))("冻结库
     const w = await freezeWorld({ home: app.home }, evals, { ...scope, sources: [root] });
     expect(readRows<{ id: string }>(evals, w.id, "sources").map((r) => r.id).sort()).toEqual([root, flow].sort());
     expect(readRows<{ id: string }>(evals, w.id, "pages").map((r) => r.id)).toEqual(["proj/报销/流程"]);
+    expect([...new Set(readRows<{ source_ref: string }>(evals, w.id, "source_addresses").map(r => r.source_ref))]).toEqual([flow]);
     expect(readRows(evals, w.id, "memories")).toEqual([]);
     expect(readRows<{ id: string }>(evals, w.id, "distill_nominations").map((r) => r.id)).toEqual(["dn1"]);
     await expect(freezeWorld({ home: app.home }, evals, { ...scope, sources: ["nope"] })).rejects.toThrow("nope");

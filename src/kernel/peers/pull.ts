@@ -23,7 +23,7 @@ import { reindexReq } from "../../context/items/work/requirements.ts";
 import { reindexSource } from "../../context/sources/store.ts";
 import { refTables } from "../../context/sources/links/duplicates.ts";
 import { catalogChanged } from "../../context/sources/catalog.ts";
-import { syncWiki } from "../../context/wiki/store.ts";
+import { remapPageLines, syncWiki } from "../../context/wiki/store.ts";
 import { App } from "../../core/app.ts";
 import { all, iterate, one, openDb, run, SCHEMA_VERSION, sqliteExec, tx, requireSqlite, type Db } from "../../core/db.ts";
 import { sqliteFileVersion } from "../db/sqlite-file.ts";
@@ -355,8 +355,14 @@ async function mergeTable(db: Db, remote: Db, t: (typeof pullTables)[number]) {
   for await (const rows of rowBatches(remote, `select ${common.map(quote).join(",")} from ${t.name}`)) {
     const { fields, values, params } = valuesFor(rows, common);
     const prefix = `with x${fields} as (${values}) `;
-    const active = t.name === "runs"
-      ? await all<{ id: string }>(db, prefix + "select id from main.runs where status in ('queued','running') and id in (select id from x)", ...params) : [];
+    // 一份地址摘要覆盖整段 Git 历史，不能按新旧顺序覆盖，也不能只改最新一版的链接。
+    const check = t.name === "source_addresses"
+      ? `select x.address_key id from x join main.source_addresses l on l.address_key=x.address_key
+        where x.space_id<>l.space_id or x.source_ref<>l.source_ref limit 1`
+      : t.name === "runs" ? "select id from main.runs where status in ('queued','running') and id in (select id from x)" : "";
+    const active = check ? await all<{ id: string }>(db, prefix + check, ...params) : [];
+    if (t.name === "source_addresses" && active.length)
+      throw new Error("两台设备把同一引用地址绑定到了不同材料或共享入口，本次合并已回滚");
     added += Number((await run(db, prefix + insert, ...params)).changes);
     if (revise) updated += Number((await run(db, prefix + revise, ...params)).changes);
     if (t.local?.includes("visibility_at")) await run(db, prefix + `update main.${t.name} as l set visibility = x.visibility, visibility_by = x.visibility_by, visibility_at = x.visibility_at
@@ -549,8 +555,9 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
   if (!opts.dryRun) {
     for (const { manifest, declared, before } of destinations)
       await changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, await pluginSettings(app, manifest.id, manifest.settings, OWNER));
-    if (assets) await rewriteStaged(assets, prepared, paths);
-    else await rewriteLibrary(lib, prepared, paths);
+    const maps = prepared.lines.populated ? { ...prepared, pageLines: (body: string) => remapPageLines(body, prepared.lines.range) } : prepared;
+    if (assets) await rewriteStaged(assets, maps, paths);
+    else await rewriteLibrary(lib, maps, paths);
     const pages = (await seqMap(deletions, async (d) => await d.library())).every(Boolean);
     if (!pages) log("知识库这次没有合并：对方的页面里有刚删掉的内容，等这次删除擦掉或撤回以后再合并。");
     if (pages && !received) sanitizeLibrary(lib);

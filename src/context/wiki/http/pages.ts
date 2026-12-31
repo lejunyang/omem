@@ -1,3 +1,5 @@
+import { visibleAddresses } from "../../shared/addresses/visibility.ts";
+import { evidenceText } from "../pages/links.ts";
 import { citeIssues } from "../checks.ts";
 import { generateWiki } from "../generate.ts";
 import { coverageFor, runCoverage } from "../coverage.ts";
@@ -52,7 +54,12 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const v = (req.query as { version?: string }).version;
     const page = await openWikiPage(app, who(req), space, slug);
-    if (v) return pageVersion(app, space, slug, v);
+    const view = (text: string) => visibleAddresses(app, text, [who(req)]);
+    if (v) {
+      const version = await pageVersion(app, space, slug, v);
+      return { ...version, body: await view(version.body), diff: version.diff && await view(version.diff) };
+    }
+    const body = await view(page.body);
     // What the checker found when the page was last written (wiki/verify.ts), and — for those who may
     // review the space — what the page leaves open (wiki/questions.ts).
     const { pageChecks } = await import("../verify.ts");
@@ -63,7 +70,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const audit = await isOwner(app, who(req)) ? await one(app.db, "select at, verdict from quality_audits where space_id = ? and target = ? order by at desc limit 1", space, page.slug) : undefined;
     const context = await pageContext(app, space, page.slug, { history: true, viewer: who(req) });
     const notice = context.sources.some(s => s.stale) ? await checkOnUse(app, page) : undefined;
-    return { ...page, context, checks: await pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}), ...(notice && { notice }) };
+    return { ...page, body, ...(body !== page.body && { revision: undefined }), context, checks: await pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}), ...(notice && { notice }) };
   }));
   // Open questions of a space's pages (wiki/questions.ts): the list, answering one, dropping one,
   // having an agent look into the ones nobody has, and putting existing pages through the checks again.
@@ -151,10 +158,11 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ base: z.string().min(1).max(100).nullable().optional(), title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
     await requireEditable(app, who(req), space, slug);
     const kind = b.kind ?? (pageExists(app, space, slug) ? (await openPage(app, who(req), space, slug)).meta.kind : undefined);
-    const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body: b.body });
+    const body = await evidenceText(app, b.body, { readers: [who(req)] });
+    const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body });
     if (issues.length) throw new HttpError(400, issues.map(i => i.text).join("\n"));
-    if (b.body.includes("src:fed_")) {
-      const live = await citeIssues(app, space, b.body, { userId: who(req), spaces: null }, true);
+    if (body !== b.body || body.includes("src:fed_")) {
+      const live = await citeIssues(app, space, body, { userId: who(req), spaces: null }, body === b.body);
       if (live.length) throw new HttpError(400, live.map(i => i.text).join("\n"));
     }
     return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind, asks: b.asks }, body: b.body }, { base: b.base, userId: who(req), actor: "user", replaceAsks: b.replaceAsks });

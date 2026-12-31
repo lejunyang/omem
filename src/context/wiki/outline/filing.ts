@@ -12,6 +12,7 @@ import { installPage, pageConflict, requireRevision, snapshot, type Snapshot } f
 import { checkSlug, pageFile, parsePage, serializePage } from "../pages/storage.ts";
 import { fieldKinds } from "./field-list.ts";
 import { applies } from "./fields.ts";
+import { evidenceText } from "../pages/links.ts";
 import { checkSectionWrite } from "./inspection.ts";
 import { sectionPages } from "./pages.ts";
 import { sectionIdSchema } from "./schema.ts";
@@ -88,7 +89,7 @@ export async function filePages(app: App, space: string, user: string, change: z
         throw new HttpError(400, "案例要归入案例栏目，普通知识页要归入普通知识栏目");
       const file = readCurrent(app, space, p);
       if (!file || file.prior.revision !== revision) throw pageConflict();
-      await checkSectionWrite(app, space, slug, p.kind, target.id, file.body, undefined, user);
+      await checkSectionWrite(app, space, slug, p.kind, target.id, await evidenceText(app, file.body), undefined, user);
       const text = withSection(file.prior.text, target.id);
       const { meta, body } = parsePage(text);
       if (meta.section !== target.id || body !== file.body) throw pageConflict();

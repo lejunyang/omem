@@ -2,6 +2,7 @@ import { maybe, seqFilter, seqMap } from "../../core/seq.ts";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
+import type { Citation } from "../shared/addresses/markdown.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { forgetPageVectors } from "../search/vectors/page-vectors.ts";
 import { incomingFiles, incomingPath, pageText } from "./incoming-files.ts";
@@ -35,13 +36,19 @@ export function paragraphs(body: string): string[] {
 
 export type CiteGone = (sourceId: string, from: number | null, to: number | null) => boolean;
 
+export function evidenceRef({ ref, lineStart, lineEnd }: Citation) {
+  const target = ref.startsWith("omem:") ? ref : "src:" + ref;
+  if (!lineStart) return target;
+  return target + "#L" + lineStart + (lineEnd && lineEnd !== lineStart ? "-L" + lineEnd : "");
+}
+
 /** What a paragraph cites, split into what is deleted and what is left. */
 async function cites(app: App, spaceId: string, p: string, gone: CiteGone, memories: ReadonlySet<string>) {
   const out = { gone: false, left: new Set<string>() };
   const put = (deleted: boolean, ref: string) => { if (deleted) out.gone = true; else out.left.add(ref); };
   for (const c of extractCites(p)) {
     const s = await resolveSourceRef(app, spaceId, c.ref);
-    if (s) put(gone(await canonicalSourceId(app, s.id), c.lineStart, c.lineEnd), `src:${c.ref}${c.lineStart ? `#L${c.lineStart}${c.lineEnd !== c.lineStart ? `-L${c.lineEnd}` : ""}` : ""}`);
+    if (s) put(gone(await canonicalSourceId(app, s.id), c.lineStart, c.lineEnd), evidenceRef({ ...c, ref: s.entryId ?? s.id }));
   }
   for (const m of p.matchAll(/\bmem:([A-Za-z0-9_-]+)/g)) put(memories.has(m[1]), m[0]);
   return out;

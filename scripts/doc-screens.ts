@@ -325,9 +325,9 @@ await writePage(app, "shop", "refund/amount", {
     "",
     "## 相关",
     "",
-    "- [[refund/release]]：上线和回放对比的步骤",
+    "- [退款改造上线步骤](./release.md)，包括新旧结果的回放对比。",
   ].join("\n"),
-}, { actor: "wiki-writer" });
+}, { actor: "wiki-writer", userId: "owner" });
 await writePage(app, "shop", "refund/release", { meta: { title: "退款改造上线步骤", kind: "howto" }, body: "上线前回放上月部分发货退款，对比新旧结果（[技术方案](src:" + tech + "#L6-L6)）。\n" }, { actor: "wiki-writer" });
 
 // A nested folder tree (refund/cases/…), a folder with its own index page, a home page, and a page
@@ -3462,7 +3462,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     const id = "fed_0123456789abcdef01234567";
     await p.route("**/api/wiki/shop/page/refund/amount*", async route => {
       const data = await (await route.fetch()).json();
-      data.body = data.body.replace(/\[需求第 8–9 行\]\(src:[^)]+\)/, `[结算组的分摊规则](src:${id}#L3-L4)`);
+      data.body = data.body.replace(/\[需求第 8–9 行\]\((?:src|omem):[^)]+\)/, `[结算组的分摊规则](src:${id}#L3-L4)`);
       await route.fulfill({ json: data });
     });
     await p.route("**/api/peer-citations/*", route => route.fulfill({ json: {
@@ -3481,6 +3481,12 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     if (await p.locator(".drawer table tbody tr").count() !== 29) throw new Error("确认表没有完整渲染");
     await p.locator(".drawer table").evaluate((el) => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(400);
+  } },
+  { name: "wiki-link-preview", path: "/wiki/shop/refund/amount", prepare: async p => {
+    await p.getByRole("button", { name: "编辑", exact: true }).first().click();
+    await p.getByRole("radio", { name: "预览" }).click();
+    await p.getByRole("link", { name: "退款改造上线步骤", exact: true }).last().click();
+    await p.locator(".drawer").getByText("上线前回放上月部分发货退款", { exact: false }).first().waitFor();
   } },
   { name: "wiki-merge-edits", path: "/wiki/shop/refund/confirmation", prepare: async p => {
     await p.getByRole("button", { name: "编辑", exact: true }).first().click();

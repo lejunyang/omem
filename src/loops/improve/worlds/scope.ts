@@ -26,7 +26,7 @@ export type Reach = {
   /** Ids the rows taken so far point at, by the table they are in. */
   wanted: Record<Pointed, Set<string>>;
   /** What did go in, for the tables that hang on it. */
-  taken: { runs: Set<string>; items: Set<string>; jobs: Set<string> };
+  taken: { sourceRefs: Set<string>; runs: Set<string>; items: Set<string>; jobs: Set<string> };
 };
 const POINTED = ["items", "runs", "events", "queries", "tasks", "types", "people", "findings", "facts"] as const;
 type Pointed = typeof POINTED[number];
@@ -143,7 +143,7 @@ export async function reachOf(db: Db, home: string, scope: WorldScope, library: 
   for (const m of await rowsIn(db, "item_materials", "ref", found.keys(), "item_id, kind")) if (m.kind === "source") wanted.items.add(String(m.item_id));
   return {
     user: scope.user, sliced, spaces, whole, sources: new Set(found.keys()), memories: kept, pages: new Set([...pages].filter((id) => pageFileIn(home, id))), chats, bases,
-    since: new Date(Date.parse(at) - 30 * 86400_000).toISOString(), wanted, taken: { runs: new Set(), items: new Set(), jobs: new Set() },
+    since: new Date(Date.parse(at) - 30 * 86400_000).toISOString(), wanted, taken: { sourceRefs: new Set(), runs: new Set(), items: new Set(), jobs: new Set() },
   };
 }
 

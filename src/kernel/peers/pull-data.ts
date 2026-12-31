@@ -123,6 +123,7 @@ const corePullTables: Table[] = [
   { name: "source_cites", key: ["source_id", "ref"] },
   { name: "source_aliases", key: ["alias_id"] },
   { name: "source_entries", key: ["id"], newer: "coalesce(revoked_at, created_at)" },
+  { name: "source_addresses", key: ["address_key"] },
   // Citation anchors (sources/cite-anchors.ts): the passages records cited cannot be read again once their source is gone.
   { name: "cite_anchors", key: ["holder", "source_id", "line_start", "line_end"], newer: "checked_at" },
   // Compressed media: the variant file travels with files/, this row says which reference it answers.
@@ -206,6 +207,7 @@ function joinChat(local: string, remote: string) {
 type RefMaps = {
   ids: Pick<Prepared["ids"], "get"> | Map<string, string>;
   lines?: Pick<Prepared["lines"], "range">;
+  pageLines?: (body: string) => Promise<string>;
   entryIds?: Pick<Prepared["entryIds"], "get">;
 };
 
@@ -317,6 +319,7 @@ async function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepare
     if (target !== into) await prepared.entryIds.set(id, target);
     await run(remote, "insert into pull_pairs values('source_entries',?,?)", id, target);
   }
+  await prepareAddresses(remote, prepared);
   // The candidates contain every incoming row plus the local winners. Refill
   // the private table directly, avoiding a full UPDATE FROM result in temp memory.
   await exec(remote, `delete from source_entries;
@@ -324,6 +327,26 @@ async function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepare
     drop table pull_entry_keys;
     drop table pull_entry_merges;
     drop table pull_entry_candidates`);
+}
+
+/** 此时 source_entries 仍是对方的原始编号，候选表已换算到本地。撤销的入口不能借重新分享复活。 */
+async function prepareAddresses(remote: DatabaseSync, prepared: Prepared) {
+  if (!prepared.ids.populated && !prepared.entryIds.populated && !prepared.lines.populated) return;
+  const fields = `address_key,source_ref,space_id,
+    (select source_id from source_entries e where e.id=a.source_ref) source_id,
+    (select revoked_at from source_entries e where e.id=a.source_ref) revoked_at`;
+  for await (const row of paged(remote, "source_addresses a", fields)) {
+    const ref = String(row.source_ref);
+    // 行号按对方原件的编号换算，地址本身没有编号，先让摘要指到同一份行映射。
+    await prepared.lines.link(String(row.address_key), String(row.source_id ?? ref));
+    if (row.revoked_at) continue;
+    const target = row.source_id ? await prepared.entryIds.get(ref) : await prepared.ids.get(ref);
+    if (!target) continue;
+    if (row.source_id && !await one(remote, "select 1 from pull_entry_candidates where id=? and space_id=? and source_id=?",
+      target, row.space_id, await prepared.ids.get(String(row.source_id)) ?? row.source_id))
+      throw new Error("共享地址的入口与原件或目标空间不一致，已停止拉取");
+    await run(remote, "update source_addresses set source_ref=? where address_key=?", target, row.address_key);
+  }
 }
 
 /** A row changed in the private copy is no newer than it was. */
@@ -455,6 +478,7 @@ export async function prepareData(local: DatabaseSync, remote: DatabaseSync, pat
     // run events can pass through without parsing and serializing their JSON.
     const rewrite = rewriteValue(prepared, paths);
     if (paths.size || prepared.ids.populated || prepared.entryIds.populated || prepared.lines.populated) for (const t of pullTables) {
+      if (t.name === "source_addresses") continue; // 上面已按原件和入口分别换算，空间与地址摘要不参与替换。
       const fields = (await columns(remote, t.name)).filter((c) => !["id", "sync_key", "sync_updated_at"].includes(c) && !(t.name === "source_entries" && c === "source_id"));
       if (!fields.length) continue;
       for await (const row of paged(remote, t.name, fields.map(quote).join(","))) {
@@ -556,7 +580,8 @@ export async function rewriteLibrary(dir: string, prepared: RefMaps, paths: Map<
     if (e.isDirectory()) await rewriteLibrary(file, prepared, paths);
     else if (e.name.endsWith(".md")) {
       const before = readFileSync(file, "utf8");
-      const after = relocate(await rewriteRefs(before, prepared), paths);
+      const body = prepared.pageLines ? await prepared.pageLines(before) : before;
+      const after = relocate(await rewriteRefs(body, prepared), paths);
       if (before !== after) writeFileSync(file, after);
     }
   }

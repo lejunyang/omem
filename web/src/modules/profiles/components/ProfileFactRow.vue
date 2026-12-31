@@ -10,7 +10,7 @@ import { readableIds } from "../../work/lib/work";
  * and “有误” (marks it wrong; the parent drops it on `gone`). `label` goes before the sentence
  * (“谁在推”, a topic's name) when the fact needs one.
  */
-const props = defineProps<{ fact: ProfileFact; label?: string; canMark?: boolean }>();
+const props = defineProps<{ fact: Omit<ProfileFact, "by">; label?: string; canMark?: boolean }>();
 const emit = defineEmits<{ gone: [id: string] }>();
 const busy = ref(false);
 async function wrong() {

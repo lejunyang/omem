@@ -39,7 +39,7 @@ it("规划角色可以直接新建只有导航链接的目录页", async () => {
     page: "guide/index", kind: "index", title: "指南", summary: "指南目录", body,
   });
   expect(saved.isError, saved.text).toBe(false);
-  expect((await readPage(app, spaceId, "guide/index")).body.trim()).toBe(body);
+  expect((await readPage(app, spaceId, "guide/index")).body.trim()).toBe("- [报销审核](./expense.md)");
 });
 
 it("人物卡和案例页按路径或类型直接建页，引用仍须有效", async () => {

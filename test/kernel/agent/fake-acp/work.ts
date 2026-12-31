@@ -171,9 +171,11 @@ export async function reportWorkState({ p, prompt, say, sessions }: Scenario): P
       const ref = /src:[A-Za-z0-9_-]+#L\d+/.exec(prompt.slice(m.index))?.[0];
       // A card that still says his role (the old way): the role goes to the shared profile with the card's citation, and leaves the card.
       const old = m[2] === "已有" ? text(await call("read_page", { space: "personal", page: m[1] })) : "";
-      const said = /## 团队和角色\n\n(.+?)（\[消息\]\((src:[A-Za-z0-9_-]+#L\d+(?:-L\d+)?)\)）/.exec(old);
+      const said = /## 团队和角色\n\n(.+?)（\[消息\]\(((?:src:[A-Za-z0-9_-]+|omem:\/\/[^#)]+)#L\d+(?:-L\d+)?)\)）/.exec(old);
       if (said) {
-        const r = await call("update_profile", { subject: m[3], aspect: "role", text: said[1], refs: [said[2]] });
+        const line = said[2].startsWith("omem:") ? /src:[\w-]+#L\d+-L\d+/.exec(
+          text(await call("read_source", { source: said[2] })))?.[0] : said[2];
+        const r = await call("update_profile", { subject: m[3], aspect: "role", text: said[1], refs: [line] });
         moved.push(r.isError ? text(r) : m[3]);
         if (!r.isError) {
           await call("write_page", { base: revision(old), space: "personal", page: m[1], title: m[1].slice(7), kind: "person", summary: "项目 A 后端，常找本人确认退款字段", body: "## 通常找本人要什么\n\n确认退款字段的口径" });

@@ -63,14 +63,14 @@ describe("entries a rewritten home or folder page loses", async () => {
     expect(second.text).toContain("已补在页尾");
     const body = (await readPage(app, "biz", "index")).body;
     expect(body).toContain("## 其他页面");
-    expect(body).toContain("[[flows/ship|flows/ship]]");
+    expect(body).toContain("[flows/ship](./flows/ship.md)");
     expect((await getRun(app, runId)).output.writeChecks).toEqual({ rejected: { "lost-entries": 1 }, restored: 1 });
     // Outside a run nobody would see a refusal: they go back at once.
     await page("biz", "cases/index", "排查案例", "index");
     await page("biz", "cases/index", "- [[cases/a]]\n- [[cases/b]]", "index");
     const direct = await callTool(await agentCtx(null), "write_page", { base: (await readPage(app, "biz", "cases/index")).revision, page: "cases/index", title: "排查案例", kind: "index", summary: "s", body: "- [[cases/a]]" });
     expect(direct.isError, direct.text).toBe(false);
-    expect((await readPage(app, "biz", "cases/index")).body).toContain("[[cases/b|cases/b]]");
+    expect((await readPage(app, "biz", "cases/index")).body).toContain("[cases/b](./b.md)");
   });
 });
 

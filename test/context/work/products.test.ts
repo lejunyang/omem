@@ -225,7 +225,11 @@ it("只在工作成果入口按清单问题和统计范围找报告，不索引�
   const catalog = await writeWorkFile(app, { spaceId, path: "数据/数据源目录.md", text: "各处来源" });
   expect(await entries("src:" + catalog.id)).toEqual([]);
   const read = await callTool(ctx(), "search", { query: product.question, objects: "products" });
-  expect(read.text).toContain(source);
+  const href = `omem://spaces/${spaceId}/sources/工作文件/${path}`;
+  expect(read.text).toContain(href);
+  const opened = await callTool(ctx(), "read_source", { source: href, product: true });
+  expect(opened.isError, opened.text).toBe(false);
+  expect(opened.text).toContain(product.question);
   for (const patch of [{ tools: new Set(["search"]) }, { sourceSpaces: [] }, { commandHomeUser: null }])
     expect((await callTool({ ...ctx(), ...patch }, "search", { query: product.question, objects: "products" })).text).not.toContain("对象入口（");
   await setVisibility(app, id, "restricted", []);

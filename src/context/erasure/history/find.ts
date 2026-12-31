@@ -3,7 +3,8 @@ import { relative, sep } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
-import { extractCites, pageFile, parsePage } from "../../wiki/pages/storage.ts";
+import { addressOf } from "../../shared/addresses/address.ts";
+import { extractCites, pageFile, parsePage, resolveSourceRef } from "../../wiki/pages/storage.ts";
 import { repeats } from "../evidence.ts";
 import { marksIn, paragraphs, split } from "../pages.ts";
 import { bare, Passages } from "../passages.ts";
@@ -101,10 +102,10 @@ function takenOut(h: History, versions: (string | null)[], { by, past }: Covered
 
 const overlaps = (lines: [number, number][] | null, from: number | null, to: number | null) => !lines || from === null || lines.some(([a, b]) => a <= (to ?? from) && b >= from);
 /** Whether a text, in a file no deletion went over, says something that was deleted and that nothing it cites says. */
-async function says(app: App, d: Deletion, spaceId: string, raw: string, cited: ReadonlySet<string>, known: boolean): Promise<boolean> {
-  const cites = [...cited].some((id) => d.targets.has(id)), words = known && d.prints.find(raw, false).length > 0;
-  return (cites || words) && await seqSome(parts(raw), async (p) => cites && extractCites(p).some((c) => d.targets.has(c.ref) && overlaps(d.targets.get(c.ref)!, c.lineStart, c.lineEnd))
-    || words && d.prints.find(p, false).length > 0 && await repeats(app, d.prints, spaceId, p, refsOf(p)));
+async function says(app: App, d: Deletion, spaceId: string, raw: string, cited: ReturnType<typeof extractCites>, known: boolean): Promise<boolean> {
+  if (cited.some((c) => d.targets.has(c.ref) && overlaps(d.targets.get(c.ref)!, c.lineStart, c.lineEnd))) return true;
+  return known && d.prints.find(raw, false).length > 0 && await seqSome(parts(raw), async (p) =>
+    d.prints.find(p, false).length > 0 && await repeats(app, d.prints, spaceId, p, refsOf(p)));
 }
 
 /** `known`: what another device made of commits both have (others.ts). `prints`: found out before, on the history as it was (anew.ts). */
@@ -142,10 +143,19 @@ export async function findErased(app: App, dir: string, opts: { known?: Map<stri
   // The same words anywhere else in the spaces: a page's former path, a copy a merge put aside, a page that cited it once.
   const spaces = new Set(deletions.flatMap((d) => [...d.spaces])), any = Passages.join(deletions.map((d) => d.prints)), where = new Map<string, Set<string>>(), hits = new Map<string, Map<Deletion, Set<string>>>();
   for (const c of h.commits) for (const [p, b] of c.changes) if (b && spaces.has(spaceOf(p))) (where.get(b) ?? where.set(b, new Set()).get(b)!).add(p);
+  // 历史版本没有 page_cites。同一绝对地址跨版本只查一次，按落盘时绑定的原件比对。
+  const originals = new Map<string, string | null>();
   if (deletions.length) await readObjects(dir, [...where.keys()], async (id, type, body) => {
     if (type !== "blob" || body.length > MAX_FILE || body.includes(0)) return;
-    const raw = body.toString("utf8"), cited = new Set([...raw.matchAll(/\bsrc:([A-Za-z0-9_-]+)/g)].map((m) => m[1])), known = !any.empty && any.find(raw, false).length > 0;
-    if (!cited.size && !known) return;
+    const raw = body.toString("utf8"), known = !any.empty && any.find(raw, false).length > 0;
+    const cited = raw.includes("src:") || raw.includes("omem:") ? extractCites(raw) : [];
+    if (!cited.length && !known) return;
+    for (const c of cited) if (c.ref.startsWith("omem:")) {
+      const address = addressOf(c.ref);
+      if (!address) continue;
+      if (!originals.has(c.ref)) originals.set(c.ref, (await resolveSourceRef(app, address.space, c.ref))?.id ?? null);
+      c.ref = originals.get(c.ref) ?? c.ref;
+    }
     for (const d of deletions) for (const p of where.get(id)!) if (d.spaces.has(spaceOf(p)) && await says(app, d, spaceOf(p), raw, cited, known)) {
       const of = hits.get(p) ?? hits.set(p, new Map()).get(p)!;
       (of.get(d) ?? of.set(d, new Set()).get(d)!).add(id);

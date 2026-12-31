@@ -19,6 +19,12 @@ import { isWikiKnowledgePage } from "./kind.ts";
 import { isHiddenPrivate, privateFilter, seesPrivateIn, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
 import { liveId } from "../../../kernel/peers/live-citations.ts";
 import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
+import { sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { excerptText } from "../../shared/addresses/visibility.ts";
+import { addressOf } from "../../shared/addresses/address.ts";
+import { bindSourceAddress, sourceAt } from "../../shared/addresses/source.ts";
+import { evidenceText, extractCites, extractLinks, publishedText } from "./links.ts";
 import { installPage, pageConflict, requireRevision, snapshot } from "./revision.ts";
 
 export type PageMeta = {
@@ -124,24 +130,7 @@ export function serializePage(meta: PageMeta, body: string) {
   return `---\n${YAML.stringify(clean).trim()}\n---\n\n${body.trim()}\n`;
 }
 
-/** [[slug]] / [[slug|label]] wiki links and ](wiki:slug) markdown links. */
-export function extractLinks(body: string): string[] {
-  const out = new Set<string>();
-  for (const m of body.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) out.add(m[1].trim());
-  for (const m of body.matchAll(/\]\(wiki:([^)#\s]+)/g)) out.add(decodeURIComponent(m[1]));
-  return [...out];
-}
-
-/** ](src:<id or path>#L10-L20) citations. */
-export function extractCites(body: string): { ref: string; lineStart: number | null; lineEnd: number | null }[] {
-  const out: { ref: string; lineStart: number | null; lineEnd: number | null }[] = [];
-  for (const m of body.matchAll(/\]\(src:([^)#\s]+)(?:#L(\d+)(?:-L?(\d+))?)?\)/g))
-    out.push({ ref: decodeURIComponent(m[1]), lineStart: m[2] ? Number(m[2]) : null, lineEnd: m[3] ? Number(m[3]) : m[2] ? Number(m[2]) : null });
-  // Answers copied into a Wiki can also contain a bare online reference.
-  for (const m of body.matchAll(/(?<!\]\()\bsrc:(fed_[a-f0-9]{24})(?:#L(\d+)(?:-L?(\d+))?)?(?![\w-])/g))
-    out.push({ ref: m[1], lineStart: m[2] ? Number(m[2]) : null, lineEnd: m[2] ? Number(m[3] ?? m[2]) : null });
-  return out;
-}
+export { extractCites, extractLinks } from "./links.ts";
 
 /** What a page's text rests on, as references: the sources and memories it cites. */
 export const pageRefs = (body: string) => [...extractCites(body).map((c) => `src:${c.ref}`), ...[...body.matchAll(/\bmem:[A-Za-z0-9_-]+/g)].map((m) => m[0])];
@@ -150,17 +139,22 @@ export const pageRefs = (body: string) => [...extractCites(body).map((c) => `src
  * A citation's original: an id (a merged copy's gives the one kept), a share entry (`entryId` kept: the
  * original's hash and lines, the entry's id for who may read it), or a path in this space, then anywhere.
  */
-export async function resolveSourceRef(app: App, spaceId: string, ref: string): Promise<{ id: string; hash: string; entryId?: string } | null> {
-  if (liveId(ref)) return { id: ref, hash: "" }; // No local text or version to index.
-  const byId = await one<{ id: string; hash: string }>(app.db, "select id, hash from sources where id = ?", await canonicalSourceId(app, ref));
-  if (byId) return byId;
-  const entry = await entryCite(app, ref);
-  if (entry) return entry.original ? { id: entry.original.id, hash: entry.original.hash, entryId: entry.entry.id } : null;
-  return (
-    await one<{ id: string; hash: string }>(app.db, "select id, hash from sources where space_id = ? and uri = ?", spaceId, ref) ??
-    await one<{ id: string; hash: string }>(app.db, "select id, hash from sources where uri = ? order by updated_at desc", ref) ??
-    null
-  );
+export async function resolveSourceRef(app: App, spaceId: string, ref: string, localOnly = false): Promise<{ id: string; hash: string; entryId?: string } | null> {
+  if (liveId(ref)) return { id: ref, hash: "" };
+  const address = addressOf(ref);
+  if (ref.startsWith("omem:") && !address) return null;
+  const key = address ? await sourceAt(app, address) : ref;
+  if (!key) return null;
+  const byId = await one<{ id: string; hash: string; space_id: string }>(app.db,
+    "select id, hash, space_id from sources where id = ?", await canonicalSourceId(app, key));
+  if (byId) return !address || byId.space_id === address.space ? { id: byId.id, hash: byId.hash } : null;
+  const entry = await entryCite(app, key);
+  if (entry) return entry.original && (!address || entry.entry.spaceId === address.space)
+    ? { id: entry.original.id, hash: entry.original.hash, entryId: entry.entry.id } : null;
+  if (address) return null;
+  const local = await one<{ id: string; hash: string }>(app.db, "select id, hash from sources where space_id = ? and uri = ?", spaceId, ref);
+  if (local || localOnly) return local ?? null;
+  return await one<{ id: string; hash: string }>(app.db, "select id, hash from sources where uri = ? order by updated_at desc", ref) ?? null;
 }
 
 /** A link's target as a page id: a page that moved is linked through its new path. */
@@ -174,11 +168,11 @@ async function linkTarget(app: App, spaceId: string, to: string) {
 
 export async function indexPageLinks(app: App, id: string, spaceId: string, body: string) {
   await run(app.db, "delete from page_links where from_id = ?", id);
-  for (const to of extractLinks(body)) await run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, await linkTarget(app, spaceId, to));
+  for (const to of extractLinks(body, { space: spaceId, slug: id.slice(spaceId.length + 1) })) await run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, await linkTarget(app, spaceId, to));
 }
 
 export async function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body: string) {
-  await (await textIndex(app)).put("page", [{ id, spaceId: id.slice(0, id.indexOf("/")), titleTerms: terms(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), bodyTerms: terms(body) }]);
+  await (await textIndex(app)).put("page", [{ id, spaceId: id.slice(0, id.indexOf("/")), titleTerms: terms(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), bodyTerms: terms(excerptText(body)) }]);
 }
 
 /** One citation's key: an original cited through two entries, or directly and through an entry, is two. */
@@ -227,6 +221,8 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
       await run(app.db, "delete from page_cites where page_id = ?", id);
       for (const c of cites) {
         const s = await resolveSourceRef(app, spaceId, c.ref);
+        const address = addressOf(c.ref);
+        if (s && address) await bindSourceAddress(app, address, s.entryId ?? s.id);
         if (s) await run(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash,entry_id) values(?,?,?,?,?,?)", id, s.id, c.lineStart, c.lineEnd, was.get(citeKey(s.id, s.entryId)) ?? s.hash, s.entryId ?? null);
       }
     }
@@ -273,7 +269,7 @@ export function pageBase(app: App, space: string, path: string) {
 type WritePageOptions = {
   actor?: string; message?: string; commit?: boolean; replaceAsks?: boolean; runId?: string | null;
   /** Omitted only for creation. A version is not a permission grant. */
-  base?: string | null; userId?: string;
+  base?: string | null; userId?: string; readers?: readonly string[]; spaces?: string[] | null;
 };
 
 export async function writePage(
@@ -298,9 +294,12 @@ export async function writePage(
       if (origin) createdAt = at;
       receipt = { at, actor, origin };
     }
+    const audience = opts.userId ? { readers: opts.readers ?? [opts.userId], spaces: opts.spaces } : undefined;
+    const evidence = await evidenceText(app, input.body, audience);
+    const body = audience ? await publishedText(app, { space: spaceId, slug }, evidence, audience) : input.body;
     // Its range too: the person's own choice, else 仅私下 while any of what it cites is.
     const range = before.visibility_by ? { visibility: before.visibility, visibility_by: before.visibility_by }
-      : { visibility: await writtenPrivate(app, spaceId, pageRefs(input.body), opts.runId) ? "private" as const : undefined };
+      : { visibility: await writtenPrivate(app, spaceId, pageRefs(evidence), opts.runId) ? "private" as const : undefined };
     const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
     const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
     const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
@@ -317,15 +316,15 @@ export async function writePage(
         if (receipt) await run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)",
           spaceId, slug, receipt.at, receipt.actor, opts.runId ?? null, receipt.origin);
         if (outline && meta.section) {
-          const oldBody = prior && before.section === meta.section ? parsePage(prior.text).body : undefined;
-          const stamp = await outline.checkSectionWrite(app, spaceId, slug, meta.kind, meta.section, input.body, oldBody, opts.userId);
+          const oldBody = prior && before.section === meta.section ? await evidenceText(app, parsePage(prior.text).body) : undefined;
+          const stamp = await outline.checkSectionWrite(app, spaceId, slug, meta.kind, meta.section, evidence, oldBody, opts.userId);
           if (stamp) meta.mappingRevision = stamp;
         }
-        const saved = installPage(file, id, prior, serializePage(meta, input.body));
+        const saved = installPage(file, id, prior, serializePage(meta, body));
         written = saved.revision;
         // 改别的小节不重新确认旧行段。换了引用会建新锚点，原行段仍要由 confirm_page 明确核对。
         const keep = prior && meta.mappingRevision ? { fromId: id } : undefined;
-        await indexPage(app, spaceId, slug, meta, input.body.trim() + "\n", now(), keep, createdAt);
+        await indexPage(app, spaceId, slug, meta, body.trim() + "\n", now(), keep, createdAt);
         requireRevision(snapshot(file, id), written);
       });
     } catch (e) {
@@ -420,12 +419,14 @@ export function pageExists(app: App, spaceId: string, slug: string) {
 
 export async function pageBacklinks(app: App, ids: string[], viewer?: string) {
   const own = viewer ? await privateFilter(app, viewer, "p") : { sql: "1=1", params: [] };
-  return all<{ to_id: string; id: string; title: string; space_id: string; slug: string }>(
+  const rows = await all<{ to_id: string; id: string; title: string; space_id: string; slug: string }>(
     app.db,
     `select l.to_id, p.id, p.title, p.space_id, p.slug from page_links l join pages p on p.id = l.from_id
      where l.to_id in (${ids.map(() => "?").join(",")}) and ${own.sql} order by p.title`,
     ...ids, ...own.params,
   );
+  const allowed = viewer ? await spacesWithCapabilityFor(app, [viewer], "wiki.view") : null;
+  return allowed ? rows.filter(r => allowed.includes(r.space_id)) : rows;
 }
 
 /**
@@ -434,13 +435,16 @@ export async function pageBacklinks(app: App, ids: string[], viewer?: string) {
  * write pages all day. A share entry's citation is shown as `viewer` may see the entry (none: by id only),
  * within `scope` when a run's spaces are given.
  */
-export async function pageContext(app: App, spaceId: string, slugInput: string, opts: { history?: boolean; viewer?: string; scope?: string[] | null } = {}) {
+export async function pageContext(app: App, spaceId: string, slugInput: string, opts: { history?: boolean; viewer?: string; scope?: string[] | null; readers?: readonly string[] } = {}) {
   const slug = await resolveSlug(app, spaceId, slugInput) ?? slugInput;
   const id = `${spaceId}/${slug}`;
-  const backlinks = await pageBacklinks(app, [id], opts.viewer);
-  const cites = await all<{ source_id: string; entry_id: string | null; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
+  const readers = opts.readers ?? (opts.viewer ? [opts.viewer] : []);
+  const allowed = readers.length > 1 ? await spacesWithCapabilityFor(app, readers, "wiki.view") : null;
+  const backlinks = (await pageBacklinks(app, [id], opts.viewer)).filter(b =>
+    (!allowed || allowed.includes(b.space_id)) && (!opts.scope || opts.scope.includes(b.space_id)));
+  const cites = await all<{ source_id: string; entry_id: string | null; space_id: string; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
     app.db,
-    `select c.source_id, c.entry_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at, case when ${citeStale(true)} then 1 else 0 end stale
+    `select c.source_id, c.entry_id, s.space_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at, case when ${citeStale(true)} then 1 else 0 end stale
      from page_cites c left join sources s on s.id = c.source_id where c.page_id = ? and (s.id is not null or c.source_id like 'fed_%')`,
     id,
   );
@@ -457,15 +461,20 @@ export async function pageContext(app: App, spaceId: string, slugInput: string, 
     }
     if (liveId(c.source_id)) sources.set(key, { sourceId: c.source_id, uri: "在线引用", title: "在线引用 · 打开时核对权限", lineStart: c.line_start, lineEnd: c.line_end, stale: false, deleted: false });
     else if (c.entry_id) sources.set(key, await entryCited(app, c.entry_id, opts, { lineStart: c.line_start, lineEnd: c.line_end, stale, grew }));
-    else sources.set(key, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
+    else {
+      let show = !opts.scope || opts.scope.includes(c.space_id);
+      for (const reader of readers) if (show && await sourceVisible(app, reader, c.source_id) !== true) show = false;
+      if (show) sources.set(key, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
+    }
   }
   const hidden = opts.history ? await versionsHiddenUntil(app, id) : 0;
   const missing: string[] = [];
   for (const { to_id: to } of await all<{ to_id: string }>(app.db, "select l.to_id from page_links l left join pages p on p.id=l.to_id where l.from_id=? and p.id is null", id)) {
     const slash = to.indexOf("/"), space = to.slice(0, slash), path = to.slice(slash + 1);
-    if (!validSlug(to) || !existsSync(shelvedFile(app, space, path)) || opts.viewer && (
-      opts.scope && !opts.scope.includes(space) || !await can(app, opts.viewer, "wiki.view", space) || !await readShelved(app, opts.viewer, space, path)
-    )) missing.push(to);
+    if (opts.scope && !opts.scope.includes(space) || allowed && !allowed.includes(space) ||
+      opts.viewer && !await can(app, opts.viewer, "wiki.view", space)) continue;
+    if (!validSlug(to) || !existsSync(shelvedFile(app, space, path)) ||
+      opts.viewer && !await readShelved(app, opts.viewer, space, path)) missing.push(to);
   }
   return {
     backlinks: backlinks.map((b) => ({ spaceId: b.space_id, slug: b.slug, title: b.title })),

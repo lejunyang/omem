@@ -8,7 +8,8 @@ export type CitationTarget =
   | { kind: "source"; id?: string; uri?: string; space?: string; from?: number; to?: number; label?: string; holder?: string }
   | { kind: "memory"; id: string }
   | { kind: "message"; id: string }
-  | { kind: "page"; space: string; slug: string }
+  | { kind: "page"; space: string; slug: string; fragment?: string }
+  | { kind: "record"; href: string }
   /** A file a delegation or review names, read through the run (its worktree or branch). */
   | { kind: "file"; runId: string; path: string; space?: string; from?: number; to?: number };
 

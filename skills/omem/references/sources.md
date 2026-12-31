@@ -25,6 +25,8 @@
 <!-- groups: read -->
 
 - 查资料时给 `search` 加 `objects` 可单列入口。知道表名、字段或原引用用 `exact`，想按用途跨种类查用 `usage`。知道找哪类时，给 `query` 填业务问题，`objects` 选 `definitions`（口径）、`wiki`（Wiki 和案例）或 `products`（工作成果）。工作成果也查当前批次清单的问题和范围。筛选只影响附加入口，普通结果照常返回。需要顺着明确页面查直接引用用 `linked`，只在精确匹配上查引用用 `relations`。原条件加 `object_cursor` 接着翻。分支、限定目录、限定材料类型、只搜记忆或需求点仍走原通道。
+- `search(query="退款归谁处理", objects="profiles")` 按职责、话题或用途查当前可读的有效人物和群聊画像。按返回的 `read_profile(subject="omem://…")` 打开对应空间的事实。找项目进展用 `objects="lines"`，按返回的 `read_item(item_id="omem://…")` 读工作线。两种专查只查本地记录，可用原条件和 `object_cursor` 续查。
+- `read_source(source="omem://spaces/项目甲/sources/文档/说明.md#L2-L5")` 直接读对应行。口径地址在 `definitions/`，工作文件在 `sources/工作文件/`。照抄工具给的地址，保留重名后缀。历史回放、结构化 `refs`、提名目标和在线分享沿用各自的原编号。
 - 入口里的问法只帮助定位。短名和别名要回读原文核实，核对完整表名、适用条件和易混点。想续查过程记录，用 `list_sources(kind="work", query=业务词)` 单独查正文。不能拿前三个入口推断总数。
 - `search`：检索材料片段、Wiki 页面、记忆。结果是线索，需要细节就用 `read_source`（带行号）或 `read_page`。换几种说法（中英文、同义词、标识符）多查几次。提示有检索通道未完成时，改用原引用、目录或工作文件专查核对，说明仍未查全的范围。页面标题后面跟着小节名的，对得上的正文就在那一节。片段第一行是“整理结果（日期）：……”的，是整理读这几行时记的一句话，下面是原文；要引用或下结论，先打开原文核对。消息或任务后面附了“可能用得上的材料和页面”时，对得上的先直接打开，没有再搜。“另有 N 份相同内容”是正文完全相同的其他材料，“同一个聊天或文档另有 N 处”是同一个群或文档在别的空间的副本（别人采集的、镜像来的）；都引用排在前面的那份即可。写着“分享条目 <id>”的是别人分享进这个空间的材料：用条目 id 读（`read_source`）和引用（`src:<条目id>#L起-L止`），行号是原件的。
 - `read_source(source: "table:sales.orders", pick: { key: "paid_at", fields: ["table", "column", "meaning", "usage"] })` 按表名核实一列。也可传 `source: "src:<id>"` 和 `pick`。名称默认查当前和关联空间，`space: "*"` 查这次可读的全部空间。短名或别名返回 `candidates`，核实完整名或原引用再读。无折叠的整篇替换仍须重读工作文件。
@@ -109,7 +111,7 @@
 整理结果写明哪份材料的哪几行说了什么，群和人的画像也带引用。替成员做事时，发起人和成员都要能读一条记录的全部引用材料，才能看到这一条。旧版本逐条核对，读不到的版本也不显示修订依据。
 
 - **读整理结果**：`read_findings(item_id | source | chat_id, since?, before?, limit?, include_revised?)`，新的在前。只给你能看到全部引用材料、没作废的；`include_revised` 附上之前的版本和修订依据。
-- **读画像**：`read_profile(subject, include_stale?)`，`subject` 写 `chat:<群 id>` 或 `person:<open_id / 邮箱 / 人物卡页面 people/…>`。人按飞书邮箱认（和人物卡同一个人，不同应用下的 open_id 归到同一份），没有邮箱按 open_id。过期的默认不给：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。
+- **读画像**：`read_profile(subject, include_stale?)`，`subject` 支持 `profiles/` 的完整地址，也可写 `chat:<群 id>` 或 `person:<open_id / 邮箱 / 人物卡页面 people/…>`。人按飞书邮箱认（和人物卡同一个人，不同应用下的 open_id 归到同一份），没有邮箱按 open_id。过期的默认不给：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。
 - **交整理结果（仅整理角色）**：`record_findings(findings: [{ kind, summary, refs, item_id?, topic?, people?, whole_chat? }])`。kind 取 `progress` 进展、`decision` 决定、`deadline` 改期、`blocker` 阻塞、`result` 结果、`ask` 有人要本人做或答、`owner_reply` 本人回复或办了、`info` 背景；讲清了某个事件、表、数据集、指标是什么或怎么算的，不在这里交，用 `nominate_distill(kind="data")` 提名（见 [wiki](wiki.md)）；`people` 是 `{ id: open_id, role }`，role 取 `driver` `asker` `decider` `helper`。群和话题由宿主从引用的行推出来，不用填。带 `item_id` 且是本人开着的事项时，summary 记到事项时间线（和 `propose_item_update` 同一条路，同样的进展不重复记，`info` 不记）。整个群都在谈这件事（为它拉的临时群、它的项目群）时带 `whole_chat: true`：宿主把这个群挂进事项材料（备注“整理关联”）并从当前末尾开始跟进；本人移除过、从关注里拿掉过的群不挂回，本人自己加进关注列表的不重复挂。助手挂上的群之后连续 5 批整理都没有这件事的整理结果，就不再跟进（材料保留）。这个工具只给整理角色，不随分组授出。
 - **改整理结果**：`revise_source_finding(finding_id, reason, kind? / item_id? / summary? / refs? / topic?, wrong?)`。先用 `read_source` 读这条引用的行（新给的引用也要读过），再改；没读过会被拒。`item_id: null` 去掉事项关联，`wrong: true` 标整条误判。旧的留在修订链里。
 - **写画像** 用 `update_profile(subject, aspect, text, refs, kind_code?, topic?, item_id?, revises?, reason?, retract?)`。

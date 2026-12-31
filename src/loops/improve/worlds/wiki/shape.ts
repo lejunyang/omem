@@ -29,7 +29,7 @@ export function checkShape({ spaceId, sections, pages }: WikiCopy): Fault[] {
   for (const p of pages) for (const alias of aliasesOf(p.meta)) known.set(alias, p);
   for (const p of pages) known.set(p.slug, p);
   // A link to another space cannot be told from here.
-  const links = (p: WikiPage) => extractLinks(p.body).map(to => to.startsWith(`${spaceId}:`) ? to.slice(spaceId.length + 1) : to).filter(to => !to.includes(":"));
+  const links = (p: WikiPage) => extractLinks(p.body, { space: spaceId, slug: p.slug }).map(to => to.startsWith(`${spaceId}:`) ? to.slice(spaceId.length + 1) : to).filter(to => !to.includes(":"));
 
   // A section nothing was written for is a folder with nothing in it.
   const count = new Map(sections.map(s => [s.folder, 0]));

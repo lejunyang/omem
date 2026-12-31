@@ -27,7 +27,7 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
   const app = await App.open(home);
   try {
     await sqliteExec(app.db, "pragma synchronous = off");
-    const missing = new Set<string>(), here = new Set<string>(), known = new Set<string>();
+    const missing = new Set<string>(), here = new Set<string>(), sourceRefs = new Set<string>(), known = new Set<string>();
     const partOf = (t: WorldTable, row: Row) => (typeof t.part === "function" ? t.part(row) : t.part);
     /** Rows as today's tables have them: a column no longer there is dropped, one that is new takes its default. */
     const put = async (t: WorldTable, verb = "insert or replace") => {
@@ -45,6 +45,9 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
         if (part && without.includes(part) || (t.name === "sources" ? row.text === null : typeof row.source_id === "string" && !here.has(row.source_id))) continue;
         if (typeof row.memory_id === "string" && !known.has(row.memory_id)) continue;
         if (t.name === "sources") here.add(String(row.id));
+        if (t.name === "source_entries") sourceRefs.add(String(row.id));
+        if (t.name === "source_aliases") sourceRefs.add(String(row.alias_id));
+        if (t.name === "source_addresses" && !here.has(String(row.source_ref)) && !sourceRefs.has(String(row.source_ref))) continue;
         if (t.name === "memories") known.add(String(row.id));
         // Every row of a table was written with the same columns: one statement, not one for each of a hundred thousand.
         if (!names) {

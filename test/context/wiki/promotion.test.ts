@@ -101,7 +101,7 @@ it("裸链接映射目标页及目标 aliases，保留锚点和显示文字，�
   await movePages(app, targetSpace, [{ from: "guide/reference", to: "guide/current" }]);
   const p = await offer({ ...input.content, body: "[[guide/reference#步骤|参考]] 与 [参考](wiki:guide/reference#步骤)" });
   const result = await adopt(app, p);
-  expect((await readPage(app, targetSpace, "guide/reply")).body).toBe("[[guide/current#步骤|参考]] 与 [参考](wiki:guide/current#步骤)\n");
+  expect((await readPage(app, targetSpace, "guide/reply")).body).toBe("[参考](./current.md#步骤) 与 [参考](./current.md#步骤)\n");
   expect((await pageContext(app, targetSpace, "guide/reply")).missingLinks).toEqual([]);
   expect(await all(app.db, "select to_id from page_links where from_id=?", result.resultRefs[0].slice(5))).toEqual([{ to_id: `${targetSpace}/guide/current` }]);
 });
@@ -122,12 +122,57 @@ it("显式跨空间页面对所有目标读者可读时可保留，权限变化�
   for (const id of ["writer", "lead", "reader"]) await addMember(app, "project-b", id, "reader");
   const p = await offer({ ...input.content, body: "[[project-b:reference#细节|参考]]" });
   const result = await adopt(app, p);
-  expect((await readPage(app, targetSpace, "guide/reply")).body).toContain("[[project-b:reference#细节|参考]]");
+  expect((await readPage(app, targetSpace, "guide/reply")).body).toContain("[参考](omem://spaces/project-b/wiki/reference.md#细节)");
   await undo(app, result);
   const next = await offer({ ...input.content, body: "[[project-b:reference]]" });
   await removeMember(app, "project-b", "reader");
   await expect(adopt(app, next)).rejects.toMatchObject({ status: 422 });
   expect(await resolveSlug(app, targetSpace, "guide/reply")).toBeNull();
+});
+
+it("团队稿按目标目录核对相对路径，保留示例，冻结的可读正文与正式发布和撤销一致", async () => {
+  const { app, input, offer, personal } = await setup();
+  await put(app, personal, "rules/arrival", "私人的同名页。");
+  await put(app, targetSpace, "rules/arrival", "公开时限。");
+  const source = await upsertSource(app, { spaceId: targetSpace, kind: "doc", uri: "doc:team", title: "到账渠道", text: "第一行\n第二行" });
+  const text = "[时限](../rules/arrival.md#例外)\n[依据](omem://spaces/project-a/sources/文档/到账渠道.md#L1-L2)\n`[[孤立示例]]`\n";
+  const p = await offer({ ...input.content, body: text });
+  expect(p.change).toMatchObject({ body: { body: text } });
+  const result = await adopt(app, p);
+  expect((await readPage(app, targetSpace, input.content.slug)).body).toBe(text);
+  expect((await pageContext(app, targetSpace, input.content.slug)).sources[0].sourceId).toBe(source.id);
+  expect(await all(app.db, "select to_id from page_links where from_id=?", result.resultRefs[0].slice(5))).toEqual([{ to_id: targetSpace + "/rules/arrival" }]);
+  await undo(app, result);
+  expect(await resolveSlug(app, targetSpace, input.content.slug)).toBeNull();
+});
+
+it("正文、元数据和公开摘录都不能带入私人地址，走出目录、跨空间材料和无权限页也不能晋升", async () => {
+  const { app, input, offer, personal } = await setup();
+  await put(app, personal, "secret", "私人内容。");
+  await put(app, "project-b", "secret", "其他空间。");
+  await upsertSource(app, { spaceId: "project-b", kind: "doc", uri: "doc:other", title: "出处", text: "其他空间依据" });
+  const hidden = `omem://spaces/${personal}/wiki/secret.md`;
+  for (const href of [hidden, "omem://spaces/project-b/wiki/secret.md", "omem://spaces/project-b/sources/文档/出处.md",
+    "omem://spaces/project-a/profiles/人物/示例.md", "../secret.md", "../../secret.md", "../%2e%2e/secret.md"]) {
+    await expect(offer({ ...input.content, body: `[参考](${href})` })).rejects.toMatchObject({ status: 422 });
+  }
+  await expect(offer({ ...input.content, meta: { ...input.content.meta, title: encodeURIComponent(hidden) } })).rejects.toMatchObject({ status: 422 });
+  const quote = `请看 [页面](${hidden})`;
+  await put(app, personal, input.content.slug, quote);
+  await expect(offer({ ...input.content, excerpt: { start: 0, end: quote.length } })).rejects.toMatchObject({ status: 422 });
+  expect(await all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it("提议冻结时的原件路径重新分配给另一份公开原件，采纳拦下错连", async () => {
+  const { app, input, offer } = await setup();
+  const doc = { spaceId: targetSpace, kind: "doc" as const, uri: "doc:a", title: "退款指引", text: "依据甲" };
+  const source = await upsertSource(app, doc);
+  const p = await offer({ ...input.content, body: `[退款](src:${source.id}#L1)` });
+  expect(p.change).toMatchObject({ body: { body: "[退款](omem://spaces/project-a/sources/文档/退款指引.md#L1)\n" } });
+  await upsertSource(app, { ...doc, title: "更名的指引", text: "更新的甲" });
+  await upsertSource(app, { ...doc, uri: "doc:b", text: "依据乙" });
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(await resolveSlug(app, targetSpace, input.content.slug)).toBeNull();
 });
 
 it("团队 pending 只看到确认正文与逐字摘录，个人 draft 只有主人能读", async () => {

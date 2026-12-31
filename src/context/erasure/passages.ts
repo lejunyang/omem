@@ -16,7 +16,7 @@ const MAX_WINDOWS = 600_000;
 /** A short one is a single stretch and would be missed: far more are looked at, as they are not kept. */
 const MAX_SHORT = 5 * MAX_WINDOWS;
 const SKIP = /[\s"'“”‘’\\*_`>|#⏎「」]/;
-const ALIKE = /https?:\/\/[^\s)\]>"'，。；）]+|\b(?:src|mem|msg|wiki|item):[\w-]+(?:#L\d+(?:-L?\d+)?)?|\b(?:om|omt|oc|ou|on|img|file)_[\w-]+|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z?/g;
+const ALIKE = /(?:https?|omem):\/\/[^\s)\]>"'，。；）]+|\b(?:src|mem|msg|wiki|item):[\w-]+(?:#L\d+(?:-L?\d+)?)?|\b(?:om|omt|oc|ou|on|img|file)_[\w-]+|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z?/g;
 export const REMOVED = "［已删除］";
 
 type Text = { codes: number[]; at: number[] };

@@ -1,3 +1,4 @@
+import { markdownLinks, replaceLinks } from "../../../../context/shared/addresses/markdown.ts";
 import { aliasesOf } from "../../../../context/wiki/pages/storage.ts";
 import type { JobOutput } from "../inside.ts";
 import { bare, share } from "../mutate.ts";
@@ -11,7 +12,7 @@ type Updated = Pick<JobOutput<"wiki-update">, "before" | "wiki" | "checked" | "c
 
 const point = (id: string, claim: string, cites: string[] = []): Point => ({ id, claim, cites, want: "may", confirmed: false });
 /** Citations follow their passages about: a page whose text is the same but for them was not rewritten. */
-const saying = (body: string) => body.replace(/\]\([^)]*\)/g, "]").split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+const saying = (body: string) => replaceLinks(body, markdownLinks(body), link => `[${link.label}]`).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
 /** The page as it is afterwards, wherever it was moved. */
 const nowAt = ({ pages }: WikiCopy) => { const by = new Map(pages.flatMap(p => aliasesOf(p.meta).map(a => [a, p] as const))); for (const p of pages) by.set(p.slug, p); return by; };
 

@@ -228,6 +228,7 @@
     "situation_marks",
     "situation_seen",
     "source_access",
+    "source_addresses",
     "source_aliases",
     "source_cites",
     "source_entries",

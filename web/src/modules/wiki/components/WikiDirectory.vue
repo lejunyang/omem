@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { get } from "../../../api";
 import { capIn, featureOn, kindOn } from "../../../lib/caps";
 import { openCitation, relTime } from "../../../store";
+import CopyReference from "../../../ui/citations/CopyReference.vue";
 import Icon from "../../../ui/Icon.vue";
 import RichText from "../../../ui/RichText.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
@@ -10,11 +11,11 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 import { definitionGaps, type DefinitionLayout } from "../../insights/lib/metrics";
-import { withRefs, type ProfileFact } from "../../profiles/lib/findings";
+import { profileAspect as aspects, withRefs, type ProfileFact } from "../../profiles/lib/findings";
 import { readableIds } from "../../work/lib/work";
 
 type Tab = "definitions" | "people" | "lines";
-type Row = { id: string; title: string } & (
+type Row = { id: string; title: string; href?: string } & (
   | { system: string; table?: string; confirmed: string | null; aliases: string[]; pending: number; layout: DefinitionLayout | null }
   | { type: "chat" | "person"; facts: Omit<ProfileFact, "by">[] }
   | { updatedAt: string; status: "open" | "waiting" | "snoozed" }
@@ -36,7 +37,6 @@ const hint: Record<Tab, string> = {
   lines: "查看本空间还在推进、等待或暂缓的工作线。点击标题查看详情。",
 };
 const stateText = { open: "进行中", waiting: "等待中", snoozed: "暂缓" };
-const aspects: Record<string, string> = { purpose: "用途", kind: "类型", topic: "话题", driver: "推进", key_in: "参与", role: "职责", works_on: "跟进" };
 const active = ref<Tab>();
 const rows = ref<Row[]>();
 const error = ref("");
@@ -94,8 +94,13 @@ function navigate() {
       <VirtualList v-else :key="active + filter" :items="filtered" :item-key="(r: Row) => r.id" :estimate="96">
         <template #default="{ item: r }">
           <article>
+            <div class="row">
+              <button v-if="'system' in r" type="button" class="link" @click="openCitation({ kind: 'source', id: r.id }, true)">{{ r.title }}</button>
+              <template v-else-if="'facts' in r"><span class="badge">{{ r.type === "chat" ? "群聊" : "人物" }}</span><strong>{{ r.title }}</strong></template>
+              <router-link v-else class="link" :to="`/${capIn('work.view', space) ? 'work' : 'items'}/${r.id}`" @click="navigate">{{ r.title }}</router-link>
+              <CopyReference compact :label="`复制引用 · ${r.title}`" :href="r.href" />
+            </div>
             <template v-if="'system' in r">
-              <button type="button" class="link" @click="openCitation({ kind: 'source', id: r.id }, true)">{{ r.title }}</button>
               <code v-if="r.table && r.title !== r.table">{{ r.table }}</code>
               <p class="small muted">
                 <template v-if="r.system">{{ r.system }} · </template>{{ r.confirmed ? `上次确认 ${r.confirmed}` : "未记录确认日期" }}
@@ -105,13 +110,11 @@ function navigate() {
               <p v-if="r.layout?.examples.length" class="small example">{{ r.layout.examples[0] }}</p>
             </template>
             <template v-else-if="'facts' in r">
-              <div class="row"><span class="badge">{{ r.type === "chat" ? "群聊" : "人物" }}</span><strong>{{ r.title }}</strong></div>
               <div v-for="fact in r.facts" :key="fact.id" class="small">
                 <span class="muted">{{ aspects[fact.aspect] }}　</span><RichText :text="withRefs(readableIds(fact.text), fact.refs)" :holder="`pf:${fact.id}`" />
               </div>
             </template>
             <template v-else>
-              <router-link class="link" :to="`/${capIn('work.view', space) ? 'work' : 'items'}/${r.id}`" @click="navigate">{{ r.title }}</router-link>
               <span class="small muted">{{ stateText[r.status] }} · {{ relTime(r.updatedAt) }}更新</span>
             </template>
           </article>
@@ -153,7 +156,7 @@ p { margin: 0; max-width: none; }
 .count { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .input { min-width: 0; flex: 1; }
 .link {
-  justify-self: start;
+  min-width: 0;
   text-align: left;
   font-size: 15px;
   font-weight: 600;

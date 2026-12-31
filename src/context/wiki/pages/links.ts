@@ -1,0 +1,126 @@
+import type { App } from "../../../core/app.ts";
+import { HttpError } from "../../../core/util.ts";
+import { findSpace } from "../../../core/spaces.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { addressOf, hrefFor, hrefFrom, sourceRange, type Address, type PageBase } from "../../shared/addresses/address.ts";
+import { changeHref, markdownLinks, proseMask, replaceLinks, evidence, withoutLines, citationOf, type Citation } from "../../shared/addresses/markdown.ts";
+import { sourceAddress, sourceAt } from "../../shared/addresses/source.ts";
+import { resolveAddress, sourceForReaders } from "../../shared/addresses/resolve.ts";
+import { liveId } from "../../../kernel/peers/live-citations.ts";
+
+type Readers = { readers: readonly string[]; spaces?: readonly string[] | null };
+export { citationOf } from "../../shared/addresses/markdown.ts";
+const unavailable = () => new HttpError(400, "引用地址无法唯一定位或当前不可读，请在原空间重新检索并核对原文");
+
+export function extractLinks(body: string, base?: PageBase): string[] {
+  const out = new Set<string>();
+  for (const { target, href } of markdownLinks(body, base)) {
+    if (target?.kind === "wiki") {
+      out.add(target.space === base?.space ? target.path : target.space + ":" + target.path);
+    } else if (href.startsWith("wiki:")) {
+      try { out.add(decodeURIComponent(href.slice(5).split("#")[0]).trim()); } catch { /* 残缺的转义不是目标 */ }
+    }
+  }
+  return [...out];
+}
+
+export function extractCites(body: string): Citation[] {
+  const out: Citation[] = [];
+  for (const link of markdownLinks(body)) {
+    const c = citationOf(link);
+    if (c) out.push(c);
+  }
+  for (const m of proseMask(body).matchAll(/(?<!\]\()\bsrc:(fed_[a-f0-9]{24})(?:#L(\d+)(?:-L?(\d+))?)?(?![\w-])/g))
+    out.push({ ref: m[1], lineStart: m[2] ? Number(m[2]) : null, lineEnd: m[2] ? Number(m[3] ?? m[2]) : null });
+  return out;
+}
+
+/** 新地址在检查、草稿和权限判断时引用确定的原件。由外部同步的原文无法解析时保留原样。 */
+export async function evidenceText(app: App, body: string, audience?: Readers) {
+  if (!body.includes("omem:")) return body;
+  const links = markdownLinks(body), ids = new Map<string, string>();
+  for (const { href, target } of links) {
+    if (!href.startsWith("omem:")) continue;
+    if (!target || !addressOf(href)) {
+      if (audience) throw unavailable();
+      continue;
+    }
+    if (!evidence(target)) {
+      if (target.kind !== "wiki" && audience && !await resolveAddress(app, target, audience.readers, audience.spaces)) throw unavailable();
+      continue;
+    }
+    if (!sourceRange(target.fragment)) { if (audience) throw unavailable(); continue; }
+    const key = withoutLines(target);
+    if (ids.has(key)) continue;
+    if (audience) {
+      const item = await resolveAddress(app, target, audience.readers, audience.spaces);
+      if (!item || item.type !== "source") throw unavailable();
+      ids.set(key, item.id);
+    } else {
+      const ref = await sourceAt(app, target);
+      if (ref) ids.set(key, ref);
+    }
+  }
+  return replaceLinks(body, links, l => {
+    if (!l.target || !evidence(l.target)) return;
+    const id = ids.get(withoutLines(l.target));
+    if (id) return changeHref(l, "src:" + id + (l.target.fragment ? "#" + l.target.fragment : ""));
+  });
+}
+
+/** 写作时允许用原有编号交稿。落盘前对每个引用核权并转换一次，未发布的草稿继续持有稳定身份。 */
+export async function publishedText(app: App, base: PageBase, body: string, audience: Readers) {
+  const links = markdownLinks(body, base);
+  const paths = new Map<string, Address | null>();
+  const spaces = new Set<string>([base.space]);
+  const { resolveSourceRef } = await import("./storage.ts");
+  for (const link of links) {
+    const { target: a } = link;
+    if (!a && /^(?:\.\.?\/|\/)[^?#]*\.md(?:[?#]|$)/.test(link.href))
+      throw new HttpError(400, "页链超出 Wiki 根目录或路径格式有误，请从当前页面所在目录计算");
+    if (a?.kind === "wiki" && !spaces.has(a.space)) {
+      if (audience.spaces && !audience.spaces.includes(a.space)) throw unavailable();
+      for (const reader of audience.readers) if (!await can(app, reader, "wiki.view", a.space)) throw unavailable();
+      spaces.add(a.space);
+    }
+    const c = citationOf(link);
+    if (!c || liveId(c.ref) || paths.has(c.ref)) continue;
+    // 老的路径简写只在当前空间内转换。保留无法核实的旧写法，不通过别的空间猜目标。
+    const s = await resolveSourceRef(app, base.space, c.ref, true);
+    const ref = s?.entryId ?? s?.id;
+    const allowed = ref ? await sourceForReaders(app, ref, audience.readers, audience.spaces) : null;
+    if (!allowed) { paths.set(c.ref, null); continue; }
+    if (allowed.id === allowed.original.id && allowed.original.visibility !== "space" &&
+      (await findSpace(app, base.space))?.kind !== "personal") throw unavailable();
+    // 受众依赖分享入口。不要把显式原件换成另一个入口，也不要把入口换回原件。
+    paths.set(c.ref, await sourceAddress(app, allowed.id));
+  }
+  return replaceLinks(body, links, link => {
+    if (link.target?.kind === "wiki") return changeHref(link, hrefFrom(link.target, base));
+    const c = citationOf(link), a = c && paths.get(c.ref);
+    if (!c || !a) return;
+    const fragment = link.href.split("#")[1];
+    return changeHref(link, hrefFor({ ...a, fragment }));
+  });
+}
+
+/** 页链会随源页和目标页分别移动。仅改写在正文中实际可点击的目标。 */
+export function rewriteLinks(body: string, here: string,
+  moved: { space: string; into?: string; map: Map<string, string>; from?: string; to?: string }): string {
+  const before = { space: here, slug: moved.from ?? "index" };
+  const after = { space: here === moved.space && moved.into ? moved.into : here, slug: moved.to ?? before.slug };
+  return replaceLinks(body, markdownLinks(body, before), link => {
+    const a = link.target;
+    if (a?.kind !== "wiki") return;
+    const next = a.space === moved.space ? moved.map.get(a.path) : undefined;
+    if (!next && before.space === after.space && before.slug === after.slug) return;
+    const newSpace = next ? moved.into ?? a.space : a.space;
+    const target = { ...a, space: newSpace, path: next ?? a.path };
+    if (!link.href.startsWith("wiki:")) return changeHref(link, hrefFrom(target, after));
+    if (!next) return;
+    const explicit = link.href.slice(5).split("#")[0].includes(":");
+    const raw = (newSpace !== after.space || explicit ? newSpace + ":" : "") + next;
+    if (link.syntax === "wiki") return link.raw.replace(/^(\[\[)[^#|\]]+/, (_, open) => open + raw);
+    return changeHref(link, "wiki:" + raw + (a.fragment ? "#" + a.fragment : ""));
+  });
+}

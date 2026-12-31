@@ -84,7 +84,7 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
     "# 周五", "", `小王会带名单来，见面先对暗号${MARK}。[聊天](${ref})`, "", `下午三点碰头。[安排](src:${other}#L1)`, "", "- 带上电脑", `- 报出${MARK}（[聊天](${ref})）`,
     // Citing something else and saying the word in passing, which that does not say: covered and written again too.
     "", `门口的牌子上写着${MARK}。[安排](src:${other}#L2)`,
-  ].join("\n") }, { runId: ingest });
+  ].join("\n") }, { runId: ingest, userId: "mei" });
   const item = await upsertItem(app, undefined, { title: `周五报${MARK}取名单`, detail: `小王说：${said}`, spaceId: space, sourceRefs: [ref], userId: "mei" }, "agent", ingest);
   const kept = await upsertItem(app, undefined, { title: "准备周五的碰头", spaceId: space, sourceRefs: [`src:${other}#L1`], userId: "mei" });
   await run(app.db, "insert into item_events(item_id, at, kind, text, source_refs, actor, run_id) values(?,?,'note',?,?,'agent',?)", kept.id, now(), `小王补充：${said}`, JSON.stringify([ref]), ingest);
@@ -212,7 +212,8 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
     expect(given.filter((g) => g.tool === "review_memories").map((g) => g.result!.includes("已经删掉的原文"))).toEqual([true, false, false]);
 
     const page = await readPage(app, space, "plans/friday");
-    expect(page.body.trim()).toBe(["# 周五", "", `下午三点碰头。[安排](src:${other}#L1)`, "", "- 带上电脑", "", `名单由小王带来。[安排](src:${other}#L2)`].join("\n"));
+    const planRef = `omem://spaces/${space}/sources/文档/周五的安排.md`;
+    expect(page.body.trim()).toBe(["# 周五", "", `下午三点碰头。[安排](${planRef}#L1)`, "", "- 带上电脑", "", `名单由小王带来。[安排](${planRef}#L2)`].join("\n"));
     // One was corrected and keeps its earlier version in the chain, without its words; the other would have said the same.
     const was = await all<{ status: string; content: string; next: string | null; refs: string | null }>(app.db, "select o.status, o.content, n.content next, n.source_refs refs from memories o left join memories n on n.id = o.superseded_by where o.id in (?, ?) order by o.status", both.id, named.id);
     expect(was).toEqual([{ status: "retracted", content: "这条内容已删除", next: null, refs: null }, { status: "superseded", content: "这条内容已删除", next: "周五下午三点在会议室碰头", refs: JSON.stringify([`src:${other}#L1`]) }]);

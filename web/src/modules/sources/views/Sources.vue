@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyReference from "../../../ui/citations/CopyReference.vue";
 import WorkProduct from "../components/WorkProduct.vue";
 import { featureOn, moduleOn } from "../../../lib/caps";
 import RichText from "../../../ui/RichText.vue";
@@ -374,7 +375,6 @@ async function sync() {
 }
 const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "chat", note: "edit", web: "link", image: "eye", conversation: "chat", work: "layers" };
 </script>
-
 <template>
   <div class="sources" :class="{ picked: !!id }">
     <aside class="list-col">
@@ -438,7 +438,6 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
         <div v-else-if="paged && list.length < total && !exhausted" class="list-foot muted small">{{ loadingMore ? "加载中…" : "" }}</div>
       </div>
     </aside>
-
     <main class="detail">
       <div v-if="detailLoading && (!detail || detail.source.id !== id)" class="loading-detail"><Skeleton variant="text" :rows="10" /></div>
       <div v-else-if="!detail" class="empty">
@@ -457,6 +456,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <router-link v-for="l in labels" :key="l" class="badge" :to="{ path: route.path, query: { label: l } }" :title="`看这个空间里别的“${l}”`">{{ l }}</router-link>
             <span v-if="parserLine" class="muted small" :title="parserId ?? undefined">{{ parserLine }}</span>
             <span class="spacer" />
+            <CopyReference v-if="!detail.source.deletedAt && !(showStructured && hl)" :href="detail.href" :span="hl" :lines="detail.source.lines" />
             <UiSegmented v-if="display" v-model="structured" size="sm" aria-label="怎么看这份材料" :options="viewOptions" />
             <button v-if="(isMarkdown || isChat) && !showStructured" class="btn ghost sm" @click="raw = !raw">{{ raw ? (isChat ? "聊天视图" : "排版视图") : "原文行号" }}</button>
             <button v-if="larkChatId" class="btn ghost sm" title="把更早的消息也读进来" @click="backfill"><Icon name="history" :size="14" />回溯历史</button>
@@ -498,7 +498,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
               显示第 {{ detail.lineStart }}–{{ detail.lineEnd }} 行，共 {{ detail.source.lines }} 行
               <button class="btn ghost sm" :disabled="detailLoading" @click="loadAll">加载全部</button>
             </div>
-            <SourceStructured v-if="showStructured && display" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :display="display" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" @pick="pickLines" @raw="rawAt" />
+            <SourceStructured v-if="showStructured && display" :href="detail.href" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :display="display" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" @pick="pickLines" @raw="rawAt" />
             <ChatView v-else-if="isChat && !raw" :source-id="detail.source.id" :text="detail.text" :start="detail.lineStart" :space="detail.source.spaceId" :from="hl?.from" :to="hl?.to" :picking="picking" :pick-text="detail.erase === 'apply' ? '申请删除' : '看会影响什么'" @picked="pickedMessages" @cancel="picking = false" />
             <CodeView v-else-if="raw || !isMarkdown" :text="detail.text" :start="detail.lineStart" :path="detail.source.uri" :from="hl?.from" :to="hl?.to" :wrap="isMarkdown || isChat" />
             <div v-else-if="docParts?.cited.trim()" class="card pad doc">

@@ -1,3 +1,4 @@
+import { evidenceText } from "./pages/links.ts";
 /**
  * Checks the host makes on a Wiki page an agent writes (write_page), before it is saved. Only what can
  * be decided from data the host has: links, citations, who may read what, the code index, shape, length.
@@ -67,9 +68,9 @@ async function target(app: App, spaceId: string, link: string): Promise<{ space:
 export async function lostEntries(app: App, spaceId: string, slug: string, kind: string | undefined, before: string, after: string) {
   if (!isIndex(slug, kind)) return [];
   const key = (t: { space: string; slug: string }) => `${t.space}:${t.slug}`;
-  const now = new Set((await seqMap(extractLinks(after), (l) => target(app, spaceId, l))).filter((t): t is { space: string; slug: string } => !!t).map(key));
+  const now = new Set((await seqMap(extractLinks(after, { space: spaceId, slug }), (l) => target(app, spaceId, l))).filter((t): t is { space: string; slug: string } => !!t).map(key));
   const lost: { link: string; space: string; slug: string; title: string }[] = [];
-  for (const l of extractLinks(before)) {
+  for (const l of extractLinks(before, { space: spaceId, slug })) {
     const t = await target(app, spaceId, l);
     if (!t || now.has(key(t)) || (t.space === spaceId && t.slug === slug)) continue;
     // Reached through the index page of a folder it sits in.
@@ -165,7 +166,7 @@ export async function citeIssues(app: App, spaceId: string, body: string, writer
   const out: Issue[] = [];
   const seen = new Set<string>();
   const checked = new Map<string, number>();
-  for (const c of extractCites(body)) {
+  for (const c of extractCites(await evidenceText(app, body))) {
     const key = `${c.ref}#${c.lineStart}-${c.lineEnd}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -241,7 +242,7 @@ export async function codeRefIssues(app: App, spaceId: string, body: string, spa
   if (!spaces.length) return { issues, unresolved };
   const marks = spaces.map(() => "?").join(",");
   const text = prose(body);
-  const cited = new Set(await seqMap(extractCites(body), (c) => canonicalSourceId(app, c.ref)));
+  const cited = new Set(await seqMap(extractCites(await evidenceText(app, body)), (c) => canonicalSourceId(app, c.ref)));
   const paths = new Set<string>();
   for (const m of text.matchAll(CODE_LOCATION)) {
     const [whole, path, a, b] = m;

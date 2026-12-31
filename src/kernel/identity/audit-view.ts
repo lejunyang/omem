@@ -116,7 +116,7 @@ const LABELS: Record<string, string> = {
   "line-routine.on": "打开工作线的例行推进", "line-routine.off": "关掉工作线的例行推进", "member-assist.self": "成员改自己的推进设置", "member-progress.ask": "向成员问进度", "team-line.ask": "为团队工作线问成员",
   "topic.adopt": "采用专题定义", "topic.pause": "停用专题", "topic.record": "确认专题补充记录", "topic.record.undo": "撤销专题补充记录",
   "topic.watch.start": "保存专题订阅", "topic.watch.stop": "停止专题订阅",
-  "memory.asks": "改记忆能回答的问题", "wiki.asks": "改页面能回答的问题", "wiki.shelve": "收起 Wiki 页", "wiki.unshelve": "恢复收起的 Wiki 页", "wiki.outline": "改 Wiki 的栏目", "wiki.outline.file": "将 Wiki 旧页归入栏目", "range.private": "范围改成仅私下", "range.mine": "范围改成跟着我",
+  "memory.asks": "改记忆能回答的问题", "wiki.asks": "改页面能回答的问题", "wiki.shelve": "收起 Wiki 页", "wiki.unshelve": "恢复收起的 Wiki 页", "wiki.outline": "改 Wiki 的栏目", "wiki.outline.file": "将 Wiki 旧页归入栏目", "wiki.links": "把 Wiki 引用换成可读路径", "range.private": "范围改成仅私下", "range.mine": "范围改成跟着我",
   "plugins.loans": "插件借用权限设置", "plugins.loan.check": "插件借用权限检查",
   "plugin.tool.write": "插件工具写入", "plugins.telemetry": "插件收运行数据的开关", "plugins.telemetry.destination": "运行数据发到哪里", "plugins.trust.permanent": "一直信任插件", "plugins.trust.permanent.off": "不再一直信任插件",
   "queries.create": "存下一个查询", "queries.delete": "删除查询", "queries.preview": "试跑查询", "queries.start": "开始跑查询", "queries.done": "查询跑完了", "queries.failed": "查询没跑成",

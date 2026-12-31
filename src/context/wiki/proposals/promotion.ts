@@ -6,9 +6,10 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { checkLibraryLanding } from "../../../kernel/proposals/library-target.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
+import { markdownLinks } from "../../shared/addresses/markdown.ts";
 import { checkPageContent } from "../checks.ts";
-import { checkSlug, extractCites, readPage, resolveSlug, type Page } from "../pages/storage.ts";
-import { checkAttachments, checkEvidence, promotionLinks } from "./links.ts";
+import { checkSlug, readPage, resolveSlug, type Page } from "../pages/storage.ts";
+import { checkAttachments, checkEvidence, promotionLinks, promotionReaders, teamPage } from "./links.ts";
 
 const text = z.string().trim().min(1);
 const meta = z.object({ title: text, summary: z.string().optional(), kind: text.optional(),
@@ -20,7 +21,7 @@ export const wikiPromotionSchema = z.object({ source: text.regex(/^page:([^/]+)\
   to: z.discriminatedUnion("level", [z.object({ level: z.literal("space"), spaceId: text }).strict(),
     z.object({ level: z.literal("library") }).strict()]),
   content: body.extend({ excerpt, draft: z.boolean().default(false) }).strict(), note: z.string().optional() }).strict();
-export const wikiPromotionChange = z.object({ body, sourceSlug: text, sourceVersion: text, targetSpaceId: text, excerpt,
+export const wikiPromotionChange = z.object({ body, linksVersion: text.optional(), sourceSlug: text, sourceVersion: text, targetSpaceId: text, excerpt,
   target: z.object({ slug: text, version: text, meta: z.custom<Page["meta"]>(), body: z.string() }).nullable() }).strict();
 
 /** The agreed body only: reading counts, retrieval metadata and review marks are not content revisions. */
@@ -48,7 +49,10 @@ export async function spaceSource(app: App, spaceId: string, slug: string, userI
 
 export async function promotionTarget(app: App, spaceId: string, slug: string) {
   if ((await spaceHome(app, spaceId))?.level !== "space") throw new HttpError(400, "Wiki 晋升的目标须为团队空间");
-  return await resolveSlug(app, spaceId, slug) ? await readPage(app, spaceId, slug) : null;
+  if (!await resolveSlug(app, spaceId, slug)) return null;
+  const page = await teamPage(app, { space: spaceId, slug }, await promotionReaders(app, spaceId));
+  if (!page) throw new HttpError(422, "目标页无法供团队读者查看，请改用公开页面");
+  return readPage(app, spaceId, page.slug);
 }
 
 export function publishedExcerpt(source: Page, range: { start: number; end: number }) {
@@ -72,7 +76,7 @@ async function currentSource(app: App, p: Proposal, change: z.infer<typeof wikiP
 
 export async function checkedPromotion(app: App, p: Proposal) {
   const change = wikiPromotionChange.parse(p.change);
-  const { from, page: source } = await currentSource(app, p, change);
+  const { page: source } = await currentSource(app, p, change);
   if (source.slug !== change.sourceSlug || wikiBodyVersion(source) !== change.sourceVersion)
     throw new HttpError(409, "源页正文或路径已变化，请重新提出晋升");
   const target = await promotionTarget(app, change.targetSpaceId, change.body.slug);
@@ -83,13 +87,22 @@ export async function checkedPromotion(app: App, p: Proposal) {
   const { meta, body } = change.body;
   if (!knownKind(change.targetSpaceId, meta.kind ?? "page")) throw new HttpError(422, "未注册的目标页面类型：" + meta.kind);
   if (meta.kind === "person" || change.body.slug.startsWith("people/")) throw new HttpError(422, "画像卡不参与 Wiki 页晋升");
-  const text = `${meta.title}\n${meta.summary ?? ""}\n${body}\n${[...(meta.asks ?? []), ...(meta.tags ?? [])].join("\n")}`;
-  await promotionLinks(app, text, from, change.targetSpaceId);
-  const decoded = text.replace(/\]\((?:src|mem|msg):[^)]+\)/g, m => decodeURIComponent(m));
-  const refs = [...decoded.matchAll(/(?:src|mem|msg):[\w-]+(?:#L\d+(?:-L\d+)?)?/g)].map(m => m[0]);
-  refs.push(...extractCites(text).map(c => `src:${c.ref}${c.lineStart === null ? "" : `#L${c.lineStart}-L${c.lineEnd}`}`));
-  await checkEvidence(app, change.targetSpaceId, [...p.evidence.refs, ...refs]);
-  await checkAttachments(app, change.targetSpaceId, text);
+  const base = { space: change.targetSpaceId, slug: change.body.slug };
+  const readers = await promotionReaders(app, base.space);
+  const links = await promotionLinks(app, body, base, readers);
+  if (change.linksVersion && links.version !== change.linksVersion)
+    throw new HttpError(409, "引用目标已经改变，请核对最新版后重新提出晋升");
+  await checkEvidence(app, base.space, p.evidence.refs);
+  // 摘录是源页逐字原文，不能悄悄把相对链接重定向到同名团队页。
+  const excerpt = publishedExcerpt(source, change.excerpt).text;
+  if (markdownLinks(excerpt, base).some(link => link.target?.kind === "wiki" && !link.href.startsWith("omem:")))
+    throw new HttpError(422, "公开摘录包含依赖源页位置的引用，请改选不含引用的文字");
+  await promotionLinks(app, excerpt, base, readers);
+  for (const field of [meta.title, meta.summary, ...(meta.asks ?? []), ...(meta.tags ?? [])]) {
+    if (field) await promotionLinks(app, field, base, readers);
+  }
+  const text = [meta.title, meta.summary, body, ...(meta.asks ?? []), ...(meta.tags ?? []), excerpt].join("\n");
+  await checkAttachments(app, base.space, text);
   const checked = await checkPageContent(app, { spaceId: change.targetSpaceId, slug: change.body.slug, kind: meta.kind, title: meta.title,
     body, before: target?.body ?? null, readable: [change.targetSpaceId], restoreLost: false });
   if (checked.errors.length) throw new HttpError(422, checked.errors.map(e => e.text).join("\n"));
@@ -97,8 +110,8 @@ export async function checkedPromotion(app: App, p: Proposal) {
 }
 
 /** Resolve destination aliases before freezing the target and confirmed body. */
-export async function destinationBody(app: App, from: string, to: string, input: z.infer<typeof body>) {
-  const slug = checkSlug(input.slug);
-  return { ...input, slug: await resolveSlug(app, to, slug) ?? slug,
-    body: (await promotionLinks(app, input.body, from, to)).trim() + "\n" };
+export async function destinationBody(app: App, to: string, input: z.infer<typeof body>) {
+  const asked = checkSlug(input.slug), slug = await resolveSlug(app, to, asked) ?? asked;
+  const links = await promotionLinks(app, input.body.trim() + "\n", { space: to, slug }, await promotionReaders(app, to));
+  return { body: { ...input, slug, body: links.body }, linksVersion: links.version };
 }

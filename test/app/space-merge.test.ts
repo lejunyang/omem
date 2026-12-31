@@ -8,6 +8,10 @@ import { mergeSpace } from "../../src/app/space-merge/index.ts";
 import { registerWikiRoutes } from "../../src/context/wiki/http/pages.ts";
 import { readPage, writePage } from "../../src/context/wiki/store.ts";
 import { importText } from "../../src/context/sources/import.ts";
+import { upsertSource } from "../../src/context/sources/store.ts";
+import { insertEntry } from "../../src/context/sources/shared/entries.ts";
+import { markdownLinks } from "../../src/context/shared/addresses/markdown.ts";
+import { sourceAt } from "../../src/context/shared/addresses/source.ts";
 import * as duplicates from "../../src/context/sources/links/duplicates.ts";
 import { search } from "../../src/context/search/search.ts";
 import { closeReadProcess } from "../../src/context/search/read-process.ts";
@@ -214,4 +218,57 @@ it("takes along the pages put away, and never deletes a space that still has som
   expect((await readPage(app, "personal", "outside")).body).toContain("[[south:old/past]]");
   expect((await get("/api/wiki/north/page/past", "owner")).json()).toMatchObject({ body: expect.stringContaining("[[old/now]]"), shelved: { why: "暂时不用" } });
   expect((await changeShelf(app, "owner", "south", { slugs: ["old/past"] })).results).toEqual([{ slug: "old/past", ok: true }]);
+});
+
+it("合并后外部引用、收起页、共享入口和已改名的同名材料仍指向原件", async () => {
+  for (const id of ["left-docs", "right-docs", "other-docs"]) await create(id);
+  const doc = { spaceId: "left-docs", kind: "doc" as const, uri: "old.md", title: "说明", text: "第一段\n第二段" };
+  const source = await upsertSource(app, doc);
+  const other = await upsertSource(app, { ...doc, spaceId: "right-docs", uri: "new.md", text: "同名材料" });
+  const original = await upsertSource(app, { ...doc, spaceId: "personal", uri: "shared.md", title: "共享资料" });
+  const share = (spaceId: string) => insertEntry(app, { spaceId, sourceId: original.id, proposalId: null, createdBy: "owner" });
+  const prior = await share("left-docs"), kept = await share("right-docs");
+  const before = "omem://spaces/left-docs/sources/文档/说明.md#L2";
+  const shared = "omem://spaces/left-docs/sources/共享/共享资料.md#L1";
+  const evidence = `[依据](${before} "保留")`;
+  const save = (space: string, slug: string, body: string) => writePage(app, space, slug, { meta: { title: slug }, body });
+  await save("right-docs", "existing", "[同名](omem://spaces/right-docs/sources/文档/说明.md#L1)");
+  await save("left-docs", "section/intro", `[收起页](../stored.md) ${evidence} [共享](${shared})`);
+  await save("left-docs", "stored", "[正文](./section/intro.md) " + evidence);
+  await save("other-docs", "external", evidence + " `" + evidence + "`");
+  await save("other-docs", "encoded", evidence.replace("left-docs", "%6Ceft-docs"));
+  await save("other-docs", "hidden", `[正文](omem://spaces/left-docs/wiki/section/intro.md#摘要) ${evidence}`);
+  await save("other-docs", "legacy", `[旧入口](src:${prior.id}#L1)`);
+  for (const [space, slug] of [["left-docs", "stored"], ["other-docs", "hidden"]])
+    await changeShelf(app, "owner", space, { slugs: [slug], why: "备用" });
+  await upsertSource(app, { ...doc, title: "新标题", text: "前言\n" + doc.text });
+  const cite = (page: string) => one(db, "select source_id,line_start,hash from page_cites where page_id=? and entry_id is null", page);
+  const priorCite = await cite("left-docs/section/intro");
+  expect(priorCite).toMatchObject({ source_id: source.id, line_start: 2 });
+  expect(await mergeSpace(app, "left-docs", { into: "right-docs", dir: "archive", dryRun: false }, "owner", false)).toMatchObject({
+    phase: "done", counts: { source_addresses: 2 }, kept: { source_entries: 1 },
+  });
+  const path = "right-docs/archive/section/intro";
+  const body = (await readPage(app, "right-docs", "archive/section/intro")).body;
+  const href = markdownLinks(body).find(l => l.label === "依据")!;
+  expect(href.href).toMatch(/^omem:\/\/spaces\/right-docs\/sources\/文档\/说明~[a-f0-9]{12}\.md#L2$/);
+  expect(await sourceAt(app, href.target!)).toBe(source.id);
+  expect(await sourceAt(app, markdownLinks(body).find(l => l.label === "共享")!.target!)).toBe(kept.id);
+  expect(await cite(path)).toEqual(priorCite);
+  expect(await one(db, "select space_id,title from source_versions where source_id=?", source.id))
+    .toEqual({ space_id: "right-docs", title: "说明" });
+  expect(await cite("right-docs/existing")).toMatchObject({ source_id: other.id });
+  expect(await one(db, "select entry_id from page_cites where page_id=? and entry_id is not null", path)).toEqual({ entry_id: kept.id });
+  expect(await one(db, "select space_id,state,cur_start from cite_anchors where holder=? and source_id=?", "page:" + path, source.id))
+    .toEqual({ space_id: "right-docs", state: "moved", cur_start: 3 });
+  expect((await readPage(app, "other-docs", "external")).body.trim()).toBe(evidence.replace(before, href.href) + " `" + evidence + "`");
+  expect((await readPage(app, "other-docs", "encoded")).body.trim()).toBe(evidence.replace(before, href.href));
+  expect((await readPage(app, "other-docs", "legacy")).body).toContain("src:" + kept.id);
+  for (const [space, slug, link] of [["right-docs", "archive/stored", "./section/intro.md"], ["other-docs", "hidden", "omem://spaces/right-docs/wiki/archive/section/intro.md#摘要"]]) {
+    expect((await changeShelf(app, "owner", space, { slugs: [slug] })).results).toEqual([{ slug, ok: true }]);
+    const restored = await readPage(app, space, slug);
+    expect(restored.body).toContain(link);
+    expect(restored.body).toContain(href.href);
+    expect(await cite(space + "/" + slug)).toMatchObject({ source_id: source.id });
+  }
 });

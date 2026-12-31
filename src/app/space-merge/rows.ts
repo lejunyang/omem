@@ -85,8 +85,6 @@ export async function mergeRows(app: App, pair: Pair, apply: boolean) {
       (select 1 from pulled_repositories b where b.space_id = ? and b.checkout = pulled_repositories.checkout)`));
   await conflict("source_entries",
     stmt(db, `select count(*) n from source_entries where space_id = ? and exists
-      (select 1 from source_entries b where b.space_id = ? and b.source_id = source_entries.source_id and b.revoked_at is null and source_entries.revoked_at is null)`),
-    stmt(db, `delete from source_entries where space_id = ? and exists
       (select 1 from source_entries b where b.space_id = ? and b.source_id = source_entries.source_id and b.revoked_at is null and source_entries.revoked_at is null)`));
   await conflict("source_node_levels",
     stmt(db, `select count(*) n from source_node_levels where space_id = ? and exists
@@ -259,8 +257,10 @@ export async function mergeRows(app: App, pair: Pair, apply: boolean) {
     stmt(db, "update signal_feedback set space_id = ? where space_id = ?"));
   await table("situation_instances", stmt(db, "select count(*) n from situation_instances where space_id = ?"),
     stmt(db, "update situation_instances set space_id = ? where space_id = ?"));
-  await table("source_entries", stmt(db, "select count(*) n from source_entries where space_id = ?"),
-    stmt(db, "update source_entries set space_id = ? where space_id = ?"));
+  // moveEvidence 已将正文所用的地址和分享入口迁到目标空间。
+  await table("source_addresses", stmt(db, "select count(*) n from source_addresses where space_id = ?"));
+  if (apply) await run(db, "delete from source_addresses where space_id = ?", from);
+  await table("source_entries", stmt(db, "select count(*) n from source_entries where space_id = ?"));
   await table("source_node_levels", stmt(db, "select count(*) n from source_node_levels where space_id = ?"),
     stmt(db, "update source_node_levels set space_id = ? where space_id = ?"));
   await table("source_versions", stmt(db, "select count(*) n from source_versions where space_id = ?"),

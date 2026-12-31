@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql。
--- SQLite 最终结构版本 339；MySQL 8.0.31+。
+-- SQLite 最终结构版本 340；MySQL 8.0.31+。
 -- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0,topics=3
 
 
@@ -529,6 +529,7 @@ create table "sources" (
   "visibility_by" longtext,
   "visibility_at" longtext,
   "rowid" bigint not null auto_increment unique,
+  key "sources_address_title" ("space_id","kind","title"(191)),
   key "sources_cite_state" ("id","hash","kind","deleted_at"),
   key "sources_visibility" ("visibility","space_id"),
   key "sources_doc_lookup" ("space_id","uri"(191),(left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.token')) collate utf8mb4_0900_bin,191)),(left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.documentId')) collate utf8mb4_0900_bin,191))),
@@ -4244,6 +4245,16 @@ create table "source_access" (
   primary key ("source_id","user_id"),
   key "recent_source_access" ("checked_at"),
   foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "source_addresses" (
+  "address_key" varchar(191) not null,
+  "space_id" varchar(191) not null,
+  "source_ref" varchar(191) not null,
+  "rowid" bigint not null auto_increment unique,
+  key "source_addresses_by_space" ("space_id","source_ref"),
+  primary key ("address_key"),
+  foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "source_aliases" (

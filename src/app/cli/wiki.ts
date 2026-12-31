@@ -6,6 +6,7 @@ import { createRun } from "../../kernel/agent/run/runs.ts";
 import { asksBackfillCommand } from "./asks.ts";
 import { listPages, readPage, syncWiki } from "../../context/wiki/store.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export function wikiCommands(program: Command, { open: openLibrary, runJob: runAnyJob }: CliRuntime) {
@@ -71,13 +72,42 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
       console.log((r.output as { summary?: string }).summary ?? "");
     });
   wiki
+    .command("links <space>")
+    .description("预检旧 Wiki 引用，核对后按相同条件和版本写成可读路径")
+    .option("--page <slug>", "只检查选中的页面，可重复", (slug: string, pages: string[]) => [...pages, slug], [])
+    .option("--apply <revision>", "传本次预检给出的版本，页面或权限变化时重新预检")
+    .option("--json", "输出预检统计和需要核对的位置")
+    .action(async (space, o) => {
+      const { convertPageLinks } = await import("../../context/wiki/pages/convert.ts");
+      const app = await open();
+      const r = await convertPageLinks(app, { space, user: (await hostAccount(app)).userId, pages: o.page, apply: o.apply });
+      if (o.json) return void console.log(JSON.stringify(r));
+      console.log(`已检查 ${r.scanned} 页，${r.applied ? "已更新" : "可更新"} ${r.changed} 页，${r.pageLinks} 处页链，${r.cites} 处材料引用。${r.issues.length} 处保留原样。`);
+      for (const item of r.issues.slice(0, 30)) console.log(`${item.slug}.md 第 ${item.line} 行 · ${item.reason}`);
+      if (!r.applied && r.changed) console.log(`尚未修改。确认后用相同的选项，加 --apply ${r.revision}`);
+    });
+  wiki
     .command("export <space> <dir>")
-    .description("把 Wiki 导出成普通 Markdown 目录（页面互链、材料引用改成仓库内相对链接，适合提交到仓库或在 GitHub 上看）")
-    .option("--repo-root <dir>", "引用材料所在的仓库根目录（默认是空间关联的目录）")
+    .description("导出有权读取的 Wiki 为 Markdown 目录，按最终路径改写页链，附带文件清单")
+    .option("--include-space <space>", "一并导出的空间，可重复。多个空间各有自己的 wiki 目录", (id: string, ids: string[]) => [...ids, id], [])
+    .option("--recipient <user>", "按接收者和当前用户都可读的范围导出，填用户 id")
+    .option("--include-sources", "附带可离线提供的被引材料和口径。请先核对预检结果")
+    .option("--repo-root <dir>", "主空间被引代码和文档的仓库根目录。未附带材料时可链接到已核实的本地文件")
+    .option("--dry-run", "只预检引用和导出路径，不生成文件")
+    .option("--json", "输出机器可读的统计与待核对的位置")
     .action(async (sp, dir, o) => {
       const { exportWiki } = await import("../../context/wiki/store.ts");
-      const r = await exportWiki(await open(), sp, dir, { repoRoot: o.repoRoot });
-      console.log(`已导出 ${r.pages} 页到 ${r.outDir}，${r.links} 处材料引用改成了相对链接。`);
+      const app = await open();
+      const r = await exportWiki(app, sp, dir, {
+        userId: (await hostAccount(app)).userId, recipient: o.recipient, includeSpaces: o.includeSpace,
+        includeSources: o.includeSources, repoRoot: o.repoRoot, dryRun: o.dryRun,
+      });
+      if (o.json) return void console.log(JSON.stringify(r));
+      console.log(`${r.dryRun ? "预检通过的页面" : "已导出"} ${r.pages} 页，附带 ${r.sources} 份材料，改写 ${r.pageLinks} 处页链和 ${r.links} 处材料引用。${r.dryRun ? "未生成文件。" : r.outDir}`);
+      if (r.issues.length) {
+        console.log(`共 ${r.issues.length} 处需核对（正文行号）。${r.issues.length > 30 ? "这里只列前 30 处，用 --json 查看全部。" : ""}`);
+        for (const i of r.issues.slice(0, 30)) console.log(`${i.file}:${i.line}  ${i.message}`);
+      }
     });
   wiki
     .command("show <space> [slug]")

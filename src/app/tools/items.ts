@@ -293,17 +293,30 @@ export function registerReadItemTool() {
     name: "read_item",
     write: false,
     description: "读取一件事项的全貌：完整字段、当前来源、时间线（最近 40 条，更早的用 events_before 往前翻）、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
-    schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id"),
+    schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id 或 omem:// 的 lines 链接"),
       pick: itemSelection.optional().describe("只读指定字段和依据。kind=items 查事项，flows 查本轮阶段和指派，key 填阶段编号"),
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),
     handler: async (ctx, a) => {
       const readers = readersFor(ctx), member = readers[1];
-      const item = await requireItem(ctx.app, a.item_id, ctx.userId, "read");
+      const { recordTarget, recordGuest, visibleRecords } = await import("../../context/search/objects/records.ts");
+      const target = await recordTarget(ctx, a.item_id, "lines");
+      const item = await requireItem(ctx.app, target?.type === "line" ? target.id : a.item_id, ctx.userId, "read");
+      if (target && (item.kind !== "line" || target.space !== item.spaceId)) throw new HttpError(404, "工作线不可读");
       if (member && !await itemAccess(ctx.app, member, item, "read")) throw new HttpError(404, "事项不存在");
       requireOpenClass("items", item, `读工作线 ${item.id}`);
       const discovery = await itemToolScope(ctx, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces);
-      const readable = discovery.spaceIds ?? null;
-      if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能读取该事项");
+      if (discovery.spaceIds && !discovery.spaceIds.includes(item.spaceId)) throw new HttpError(403, "不能读取该事项");
+      const readable = target ? [target.space] : discovery.spaceIds ?? null;
+      if (item.kind === "line" && recordGuest(ctx)) {
+        // 访客借用宿主身份读共享记录，不能展开宿主的会话、运行、个人提醒等附属内容。
+        if (!ctx.spaces?.includes(item.spaceId) || ctx.view || a.pick || a.events_before)
+          throw new HttpError(403, "访客只读共享工作线的当前说明");
+        const lines = await visibleRecords({ app: ctx.app, readers, spaces: [item.spaceId], guest: true }, "lines");
+        const line = lines.find(r => r.key === item.id);
+        if (!line) throw new HttpError(404, "工作线不可读");
+        return JSON.stringify({ item: { id: line.key, kind: "line", title: line.title, spaceId: line.space,
+          detail: line.keywords.find(k => k.field === "usage")?.text, status: item.status, updatedAt: item.updatedAt } });
+      }
       if (a.pick) {
         if (a.events_before) throw new HttpError(400, "按字段查证和翻时间线请分开调用");
         return itemFields(ctx, item.id, readable, a.pick);

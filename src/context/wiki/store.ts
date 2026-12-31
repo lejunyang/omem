@@ -1,19 +1,21 @@
+import { rewriteLinks } from "./pages/links.ts";
 import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { holderAnchors, inheritAnchors, refreshAnchors } from "../sources/links/cite-anchors.ts";
 import { entryCite, entryCiteView, ORIGINAL_GONE, type EntryCiteView } from "../sources/shared/cites.ts";
 import { commitLibrary, git } from "../../core/git.ts";
-import { getSpace, spaceDir } from "../../core/spaces.ts";
+import { spaceDir } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { sectionsToFollow } from "./outline/sections.ts";
 
+export { remapPageLines } from "./pages/pull-links.ts";
 export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, pageBase, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pagesWrittenAfter, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
 
 export type NavNode = {
@@ -142,32 +144,8 @@ export function organizeNeeds(pages: (Pick<PageSummary, "slug"> & { title?: stri
 
 // ------------------------------------------------------------------ moving pages
 
+export { rewriteLinks } from "./pages/links.ts";
 export type PageMove = { from: string; to: string };
-
-/** Fix links to moved pages in `body` (`[[slug]]`, `[[space:slug]]`, `](wiki:slug)`); `here` is the page's own space. */
-export function rewriteLinks(body: string, here: string, moved: { space: string; into?: string; map: Map<string, string> }): string {
-  const fix = (raw: string) => {
-    const colon = raw.indexOf(":");
-    const space = colon > 0 ? raw.slice(0, colon) : here;
-    const slug = (colon > 0 ? raw.slice(colon + 1) : raw).trim();
-    if (space !== moved.space) return raw;
-    const to = moved.map.get(slug);
-    return to ? (colon > 0 ? `${moved.into ?? space}:${to}` : to) : raw;
-  };
-  return body
-    .replace(/\[\[([^\]|#]+)((?:#[^\]|]*)?(?:\|[^\]]*)?)\]\]/g, (m, t: string, rest: string) => {
-      const r = fix(t);
-      return r === t ? m : `[[${r}${rest}]]`;
-    })
-    .replace(/\]\(wiki:([^)#\s]+)/g, (m, t: string) => {
-      let raw = t;
-      try {
-        raw = decodeURIComponent(t);
-      } catch {}
-      const r = fix(raw);
-      return r === raw ? m : `](wiki:${r}`;
-    });
-}
 
 /** Folder moves (`from` and `to` ending in `/`) become one move per page. */
 export async function expandMoves(app: App, spaceId: string, moves: PageMove[]): Promise<PageMove[]> {
@@ -286,7 +264,7 @@ export async function movePages(app: App, spaceId: string, input: PageMove[], op
         const aliases = [...new Set([...(r.meta.aliases ?? []), r.from])].filter((a) => a !== r.to && !tos.has(a));
         const meta: PageMeta = { ...r.meta, aliases };
         // A moved page's own links to other moved pages are fixed too.
-        const body = rewriteLinks(r.body, spaceId, { space: spaceId, map });
+        const body = rewriteLinks(r.body, spaceId, { space: spaceId, map, from: r.from, to: r.to });
         const file = pageFile(app, spaceId, r.to);
         files.before(file);
         mkdirSync(dirname(file), { recursive: true });
@@ -303,12 +281,12 @@ export async function movePages(app: App, spaceId: string, input: PageMove[], op
       // 3. Other pages that link to a moved page.
       for (const id of linkers) {
         const sp = id.slice(0, id.indexOf("/"));
-        const slug0 = id.slice(sp.length + 1);
-        const slug = sp === spaceId ? (map.get(slug0) ?? slug0) : slug0;
+        const slug = id.slice(sp.length + 1);
+        if (sp === spaceId && map.has(slug)) continue;
         const file = pageFile(app, sp, slug);
         if (!existsSync(file)) continue;
         const { meta, body } = parsePage(readFileSync(file, "utf8"));
-        const next = rewriteLinks(body, sp, { space: spaceId, map });
+        const next = rewriteLinks(body, sp, { space: spaceId, map, from: slug });
         if (next === body) continue;
         files.before(file);
         await savePageEdit(app, sp, slug, meta, next);
@@ -499,51 +477,4 @@ export function appendLog(app: App, spaceId: string, line: string) {
   writeFileSync(file, prev + `- ${now().slice(0, 16).replace("T", " ")} ${line}\n`);
 }
 
-/**
- * Copy a space's wiki into a plain Markdown folder that reads well on GitHub or
- * in an editor: `[[slug]]` become relative links, citations to files of the
- * space's repository become relative links with line anchors (`#L10-L20`),
- * other internal links (memories, messages, non-file sources) keep their text.
- */
-export async function exportWiki(app: App, spaceId: string, outDir: string, opts: { repoRoot?: string } = {}) {
-  const space = await getSpace(app, spaceId);
-  const root = wikiDir(app, spaceId);
-  const repoRoot = opts.repoRoot ?? space.rootPath ?? null;
-  const out = resolve(outDir);
-  const files: string[] = [];
-  const walk = (dir: string) => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, e.name);
-      if (e.isDirectory()) walk(full);
-      else if (e.name.endsWith(".md")) files.push(full);
-    }
-  };
-  if (!existsSync(root)) throw new HttpError(404, `空间 ${spaceId} 还没有 Wiki`);
-  walk(root);
-  const uriOf = new Map((await all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", spaceId)).map((r) => [r.id, r.uri]));
-  let links = 0;
-  for (const file of files) {
-    const rel = relative(root, file);
-    const target = join(out, rel);
-    const here = dirname(target);
-    const toPage = (slug: string) => {
-      const [s, anchor] = slug.split("#");
-      const p = relative(here, join(out, `${s.replace(/^[^:]+:/, "")}.md`)).split(sep).join("/");
-      return (p.startsWith(".") ? p : `./${p}`) + (anchor ? `#${anchor}` : "");
-    };
-    let text = readFileSync(file, "utf8");
-    text = text.replace(/\[([^\]]*)\]\(src:([^)#\s]+)(?:#L(\d+)(?:-L(\d+))?)?\)/g, (m, label, id, a, b) => {
-      const uri = uriOf.get(id);
-      if (!uri || !repoRoot || !existsSync(join(repoRoot, uri))) return label;
-      links++;
-      const p = relative(here, join(repoRoot, uri)).split(sep).join("/");
-      return `[${label}](${p}${a ? `#L${a}${b && b !== a ? `-L${b}` : ""}` : ""})`;
-    });
-    text = text.replace(/\[([^\]]*)\]\((?:mem|msg|conv|wiki):[^)]+\)/g, "$1");
-    text = text.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, (_, slug, label) => `[${label}](${toPage(slug)})`);
-    text = text.replace(/\[\[([^\]]+)\]\]/g, (_, slug) => `[${slug}](${toPage(slug)})`);
-    mkdirSync(here, { recursive: true });
-    writeFileSync(target, text);
-  }
-  return { pages: files.length, links, outDir: out };
-}
+export { exportWiki, type WikiExportOptions } from "./pages/export.ts";

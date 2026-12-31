@@ -1,6 +1,8 @@
 import { type RouteRule, s, cap, AGENTS, SETTINGS } from "./rule.ts";
 
 export const knowledgeRoutes: Record<string, RouteRule> = {
+  // 目标类型不同，入口逐一核对实际空间、权限与原件可见性。
+  "GET /api/references/resolve": "self",
   // sources
   "GET /api/sources": cap("sources.view", "q.space"),
   "GET /api/sources/parsers": cap("sources.view", "list"),

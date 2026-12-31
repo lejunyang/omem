@@ -565,6 +565,16 @@ describe("数据口径条目", () => {
     const common = readFileSync(roleFile("_common"), "utf8");
     const tools = new Set(["write_file", "search"]);
     expect(toolSections(common, tools, true, sceneWords({ chat: true }, tools))).not.toContain("查数前看口径");
+    const readOnly = new Set(["search", "list_pages", "list_sources", "read_source", "read_profile", "read_item"]);
+    const directions = toolSections(common, readOnly, true, sceneWords({ chat: true, data: true }, readOnly));
+    for (const name of ["查数前看口径", "definitions", "products", "wiki", "profiles", "lines", "relations", "list_sources(kind="])
+      expect(directions).toContain(name);
+    expect(directions).not.toContain("## 补充数据口径");
+    expect(directions).not.toContain("## 更新排查案例");
+    const restricted = toolSections(common, new Set(["search"]), true, ["chat"]);
+    expect(restricted).not.toContain('objects="profiles"');
+    expect(restricted).not.toContain('objects="lines"');
+    expect(restricted).not.toContain("## 查数前看口径");
     const answer = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款申请 UV" });
     await run(app.db, "insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, ?, 'shop', '上周退款申请 UV', '按 user_id 去重', '[\"埋点平台 refund_apply\"]', '1284', ?, ?)", answer.id, ago(30), ago(30));
     expect(await dataActive(app, ["shop"])).toBe(true);

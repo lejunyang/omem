@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import CopyReference from "../../../ui/citations/CopyReference.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import RichText from "../../../ui/RichText.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
@@ -13,7 +14,7 @@ import { toast } from "../../../store";
  * `to`, like a citation does), a citation that lands here marks and scrolls to the rows it covers,
  * and “看原文” opens the same lines with line numbers.
  */
-const props = defineProps<{ sourceId: string; text: string; start: number; display: SourceDisplay; space?: string; from?: number; to?: number }>();
+const props = defineProps<{ sourceId: string; href?: string; text: string; start: number; display: SourceDisplay; space?: string; from?: number; to?: number }>();
 const emit = defineEmits<{ pick: [lines: Lines]; raw: [lines: Lines] }>();
 
 /** Past this many rows only the ones near the screen are drawn. */
@@ -69,7 +70,8 @@ watch(() => props.sourceId, () => (open.value = new Set()));
   <div ref="root" class="st">
     <div v-if="picked" class="st-pick small" role="status">
       <span class="muted">选中{{ linesLabel(picked) }}</span>
-      <button type="button" class="btn ghost sm" :title="citeRef(sourceId, picked)" @click="copy(picked)"><Icon name="link" :size="13" />复制引用</button>
+      <CopyReference v-if="href" :href="href" :span="{ from: picked[0], to: picked[1] }" />
+      <button v-else type="button" class="btn ghost sm" :title="citeRef(sourceId, picked)" @click="copy(picked)"><Icon name="link" :size="13" />复制引用</button>
       <button type="button" class="btn ghost sm" @click="emit('raw', picked)">看原文</button>
     </div>
 

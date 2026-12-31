@@ -12,6 +12,7 @@ import { sha256, HttpError } from "../../../core/util.ts";
 import { hiddenPrivateFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { missingObject, type FieldValue, type ObjectAudience, type ObjectReader } from "../../../kernel/modules/context-objects.ts";
 import { anchoredAddress, original, pageAnchors } from "../../search/objects/evidence.ts";
+import { evidenceText } from "../pages/links.ts";
 import { readPage, serializePage, type Page } from "../pages/storage.ts";
 import { applies, inspectMappings, mappingIssues, mappingRevision, passages, type Match } from "./fields.ts";
 import { listSections, planSection, sectionBase } from "./sections.ts";
@@ -58,7 +59,7 @@ async function inspect(scope: Scope, page: Page, section: Section): Promise<Chec
   const { app, readers } = scope;
   const current = page.meta.mappingRevision === mappingRevision(section);
   const checks: Check[] = [];
-  const matches = inspectMappings(section.mappings, passages(page.body));
+  const matches = inspectMappings(section.mappings, passages(await evidenceText(app, page.body)));
   const cited = matches.some(m => m.parts.some(p => p.cites.length));
   const anchors = cited ? await pageAnchors(app, page.id) : [];
   const canRead = cited ? await spacesWithCapabilityFor(app, readers, "sources.view") : [];

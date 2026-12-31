@@ -5,11 +5,11 @@ import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import {
-  listPages, folderOverview, folderOf, checkSlug, openPage, pageAsOf, pagesWrittenAfter, pageContext, pageExists, writePage,
+  listPages, checkSlug, openPage, pageAsOf, pagesWrittenAfter, pageContext, pageExists, writePage,
   appendLog, movePages, confirmPage,
 } from "../store.ts";
 import { space, writeSpace } from "../../../kernel/tools/scope.ts";
-import { truncate, HttpError, now } from "../../../core/util.ts";
+import { HttpError, now } from "../../../core/util.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { upkeepRoles } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
@@ -26,7 +26,7 @@ import { getMemory } from "../../memory/store.ts";
 import { logRejection } from "../../memory/quality.ts";
 import { provenance } from "../../memory/tools/validation.ts";
 import { wikiRoles } from "../module.ts";
-import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
+import { beneficiaryFor, readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema } from "../../../kernel/agent/execution.ts";
 import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { generateWiki } from "../generate.ts";
@@ -35,11 +35,16 @@ import { nearPages, matchesShelved } from "../pages/near.ts";
 import { listShelved, openWikiPage, requireEditable } from "../pages/shelved.ts";
 import { requestedPage } from "../pages/kind.ts";
 import { pageConflict } from "../pages/revision.ts";
+import { listWikiPages, pageListQuery } from "../pages/navigation.ts";
+import { addressOf, hrefFor } from "../../shared/addresses/address.ts";
+import { visibleAddresses } from "../../shared/addresses/visibility.ts";
+import { resolveAddress } from "../../shared/addresses/resolve.ts";
+import { evidenceText } from "../pages/links.ts";
 import { pageSent } from "../local-edit.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
-import { closedClassOf, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
+import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 
 // The wiki module's tools (src/context/wiki/module.ts): in the registry only while it is on. add_asks is the search's (its
 // asks are also written for memories and by asks-backfill), so it stays a core tool.
@@ -50,54 +55,34 @@ export function registerPageReadTools() {
     name: "list_pages",
     write: false,
     description:
-      "列出某空间已有的 Wiki 页面（路径、标题、摘要、引用的材料是否已变化）。页面按目录组织（路径 a/b/c 是目录 a/b 里的页面 c）：写新页面前先看有没有可更新的页面、有没有合适的目录。页面很多时先给目录概况，再用 folder 看某个目录。",
-    schema: z.object({
-      space: z.string().optional(),
-      folder: z.string().optional().describe("只列这个目录（含子目录）的页面，如 flows；不填且页面很多时先给目录概况"),
-      direct: z.boolean().optional().describe("只列直接放在目录里的页面，不含子目录里的；不填 folder 时即顶层页面"),
-      limit: z.number().int().min(1).max(300).optional().describe("最多列几页，默认 150"),
-      offset: z.number().int().min(0).optional(),
-    }),
-    handler: async (ctx, a) => {
-      if (ctx.view?.noPages) return "（这次不看 Wiki 页面）";
-      // Pages of a closed subclass (work state, person cards, case pages: src/kernel/modules/context-classes.ts) are not listed.
-      const at = await space(ctx, a.space), listed = (await listPages(ctx.app, at, ctx.userId)).filter((p) => !closedClassOf("pages", p));
-      const later = await pagesWrittenAfter(ctx.app, ctx.view?.asOf, listed.map((p) => `${at}/${p.slug}`));
-      const pages = later.size ? listed.filter((p) => !later.has(`${at}/${p.slug}`)) : listed;
-      if (!pages.length) return "（这个空间还没有页面）";
-      const asOf = ctx.view?.asOf;
-      const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
-      const folder = a.folder?.replace(/^\/+|\/+$/g, "");
-      const scoped = a.folder !== undefined || a.direct;
-      if (!scoped && pages.length > 80) {
-        const top = pages.filter((p) => !p.slug.includes("/"));
-        return `共 ${pages.length} 页，先看目录：\n${folderOverview(pages)}\n\n顶层页面：\n${top.map(line).join("\n") || "（无）"}\n\n用 folder=<目录> 列某个目录的页面（direct 只看直接放在里面的，limit / offset 翻页）。`;
-      }
-      const list = scoped ? pages.filter((p) => (a.direct ? folderOf(p.slug) === (folder ?? "") : folder ? p.slug.startsWith(folder + "/") : true)) : pages;
-      if (!list.length) return `${folder ? `目录 ${folder}` : "这里"}没有页面。\n${folderOverview(pages)}`;
-      const offset = a.offset ?? 0;
-      const limit = a.limit ?? 150;
-      const shown = list.slice(offset, offset + limit);
-      const head = !scoped && pages.length > 20 ? `目录概况：\n${folderOverview(pages)}\n\n` : "";
-      return head + shown.map(line).join("\n") + (list.length > offset + limit ? `\n…还有 ${list.length - offset - limit} 页（offset=${offset + limit}）` : "");
-    },
+      "按目录浏览 Wiki，或按读者问法、页面名、路径、栏目 id 找已有页面。大库先列目录，detail=compact 只看路径与标题。先确定适用场景和资料时效，再用 read_page 读原文。",
+    schema: pageListQuery,
+    handler: listWikiPages,
   });
 
   def({
     name: "read_page",
     write: false,
     description: "读取 Wiki 页面全文，以及反向链接、引用材料和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
-    schema: z.object({ page: z.string().describe("页面路径（slug），可写成 space/slug"), space: z.string().optional(),
+    schema: z.object({ page: z.string().describe("页面路径（可写成 space/slug）、Wiki 的 omem:// 地址，或与 from_page 配合的相对 .md 链接"), space: z.string().optional(),
+      from_page: z.string().optional().describe("相对链接所在页在这个空间的路径，例如 指南/首页。跨空间链接直接传 page。"),
       pick: selection.optional().describe("按原路径只看指定字段。普通知识页的 title、question 和栏目映射的小节，例如 usage、warning。旧页或依据有变时留空") }),
     also: { slug: "page", path: "page" },
     handler: async (ctx, a) => {
       const larkHint = "page 填 omem Wiki 的路径（slug）。手里是飞书知识库节点 token 时，用 lark_doc_fetch 的 doc 参数传完整飞书链接；已收录的文档可用 search 找到材料 id，再用 read_source。";
       if (/^https?:\/\/[^/]+\/(?:wiki|docx)\//i.test(a.page)) throw new HttpError(400, larkHint);
-      let sp = a.space;
-      let slug = a.page.replace(/^wiki:/, "");
+      const explicit = !!a.from_page || a.page.startsWith("omem:") || /^\.\.?\//.test(a.page);
+      const address = explicit ? addressOf(a.page, a.from_page
+        ? { space: a.space ?? ctx.spaceId, slug: checkSlug(a.from_page) } : undefined) : undefined;
+      if (explicit && (address?.kind !== "wiki" || a.space && a.space !== address.space))
+        throw new HttpError(400, "需要 Wiki 地址，读取相对路径时请用 from_page 指明链接所在页");
+      let sp = address?.space ?? a.space;
+      let slug = address?.path ?? a.page.replace(/^wiki:/, "");
       if (!sp && slug.includes("/") && await findSpace(ctx.app, slug.split("/")[0])) [sp, slug] = [slug.split("/")[0], slug.split("/").slice(1).join("/")];
       if (ctx.view?.noPages) throw new HttpError(404, "这次不看 Wiki 页面");
       let id = await space(ctx, sp);
+      if (address && !ctx.view && !await resolveAddress(ctx.app, address, readersFor(ctx), ctx.spaces))
+        throw new HttpError(404, "找不到可读的 Wiki 页面");
       if (a.pick) return readPageFields(ctx, id, checkSlug(slug), a.pick);
       const frozenPage = await ctx.view?.frozen?.page(ctx.app, id, slug, ctx.view.cutFrozen ? ctx.view.asOf : undefined);
       if (frozenPage) return frozenPage;
@@ -113,7 +98,7 @@ export function registerPageReadTools() {
         if (/^[A-Za-z0-9]{20,}$/.test(tail) && /[A-Z]/.test(tail))
           throw new HttpError(404, `没找到 Wiki 页面，这看起来是飞书知识库节点 token。${larkHint}`);
         // A replay is told of no page that may have come after its question.
-        if (ctx.view) throw e;
+        if (address || ctx.view) throw e;
         const { one, others } = await nearPages(ctx.app, ctx.userId, ctx.spaces, { spaceId: id, slug: checkSlug(slug), named: !!sp });
         if (!one) throw others.length ? new HttpError(404, `${e.message}。名字相同的：${others.map((o) => `${o.spaceId}/${o.slug}`).join("、")}`) : e;
         instead = `（没有 ${id}/${checkSlug(slug)}，打开的是名字相同的这一页）`;
@@ -125,9 +110,11 @@ export function registerPageReadTools() {
       const asOf = ctx.view?.asOf;
       // A replay reads the page as it was at the question when the library's history has that version.
       const then = asOf && p.updatedAt > asOf ? await pageAsOf(ctx.app, id, p.slug, asOf) : null;
-      if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${then.body}`;
-      if (p.shelved) return `这页在 ${p.shelved.at.slice(0, 10)} 收起了，不再更新。\n页面 ${p.id}\n---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${p.body}`;
-      const c = await pageContext(ctx.app, id, p.slug, { viewer: ctx.userId, scope: ctx.spaces });
+      if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${await visibleAddresses(ctx.app, then.body, readersFor(ctx), ctx.spaces)}`;
+      if (p.shelved) return `这页在 ${p.shelved.at.slice(0, 10)} 收起了，不再更新。\n页面 ${p.id}\n---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${await visibleAddresses(ctx.app, p.body, readersFor(ctx), ctx.spaces)}`;
+      const readers = readersFor(ctx);
+      const c = await pageContext(ctx.app, id, p.slug, { viewer: ctx.userId, scope: ctx.spaces, readers });
+      const shown = await visibleAddresses(ctx.app, p.body, readers, ctx.spaces);
       // 先看这次打开之前的使用记录，巡检自己读页面时不再排巡检。
       const reading = !ctx.view && !upkeepRoles.has(ownProfile(ctx) ?? "");
       const notice = reading && !ctx.shadow && c.sources.some(s => s.stale) ? await checkOnUse(ctx.app, p) : undefined;
@@ -146,12 +133,13 @@ export function registerPageReadTools() {
       const unsettled = ctx.view ? "" : await (await import("../questions.ts")).readerNote(ctx.app, id, p.slug, { canAnswer, reviewer: canWrite ? undefined : ctx.userId, scope: ctx.spaces, canSettle: canWrite && !canAnswer && may("settle_wiki_question") && may("write_page") });
       return [
         `页面 ${id}/${p.slug}${instead || (p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : "")} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
-        !ctx.view && canWrite && p.revision && may("write_page") ? `页面修订 ${p.revision}。整页改写时传给 write_page 的 base。` : "",
+        !ctx.view ? `页链 ${hrefFor({ space: id, kind: "wiki", path: p.slug, fragment: address?.fragment })}` : "",
+        !ctx.view && shown === p.body && canWrite && p.revision && may("write_page") ? `页面修订 ${p.revision}。整页改写时传给 write_page 的 base。` : "",
         asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
         notice,
         stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => (s.entry ? `src:${s.sourceId}` : s.uri)).join(", ")}` : "",
         closed.length ? `注意：这些引用读不到了：${closed.map((s) => `src:${s.sourceId}（${s.note}）`).join("、")}` : "",
-        `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${await citeText(ctx.app, `page:${id}/${p.slug}`, p.body)}`,
+        `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${await citeText(ctx.app, `page:${id}/${p.slug}`, shown)}`,
         c.backlinks.length ? `---\n被这些页面链接：${c.backlinks.map((b) => b.slug).join(", ")}` : "",
         unsettled,
       ]
@@ -221,7 +209,7 @@ export function registerPageWriteTools() {
   def({
     name: "write_page",
     description:
-      "创建一篇 Wiki 页面，或改已有的（Markdown，会进入 Git 历史）。只改几处用 edits，别的字不动；新页和改动大的用 body 交整页。改已有整页先 read_page 并传 base，冲突要重读合并。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
+      "创建一篇 Wiki 页面，或改已有的（Markdown，会进入 Git 历史）。只改几处用 edits，别的字不动；新页和改动大的用 body 交整页。改已有整页先 read_page 并传 base，冲突要重读合并。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。同空间写 [标题](../目录/页面.md#小节)，跨空间用 read_page 给的 omem:// 页链。材料用 read_source 给的地址和行号，旧引用也能读。",
     write: true,
     writes: { output: "wiki-page", kind: "document", label: "Wiki 页面", text: a => a.body ?? a.edits?.map(e => e.new).join("\n") ?? "", target: a => a.page },
     schema: z.object({
@@ -257,8 +245,10 @@ export function registerPageWriteTools() {
       const slug = checkSlug(sent.page);
       const existed = pageExists(ctx.app, id, slug);
       const previous = existed ? await openPage(ctx.app, ctx.userId, id, slug) : null;
-      const a = await pageSent(ctx.app, ctx.runId, slug, () => previous
+      const submitted = await pageSent(ctx.app, ctx.runId, slug, () => previous
         ? { title: previous.meta.title, summary: previous.meta.summary ?? "", body: previous.body } : null, sent);
+      const audience = { readers: readersFor(ctx), spaces: ctx.spaces };
+      const a = { ...submitted, body: await evidenceText(ctx.app, submitted.body, audience) };
       const refuse = async (codes: string[], message: string, status = 400) => {
         // A write_page row records the submitting role and slug, without copying the draft.
         await logRejection(ctx.app, id, { tool: "write_page", kind: ctx.role ?? ctx.spec ?? "agent", content: a.page }, codes.map(code => ({ code })), provenance(ctx));
@@ -280,11 +270,11 @@ export function registerPageWriteTools() {
       const prior = draft ? await wv.draftOf(ctx.app, ctx.runId!) : null;
       const started = job?.kind === "wiki-write" && job.spaceId === id && (job.input.brief as { slug?: string })?.slug === slug
         ? job.output.wikiPageBase : undefined;
-      const before = previous?.body ?? null;
+      const before = previous ? await evidenceText(ctx.app, previous.body) : null;
       // A page whose evidence was deleted in part: only its covered paragraphs are taken.
-      const only = await (await import("../../erasure/rewrite.ts")).coveredOnly(ctx.app, ctx.runId, previous, a);
+      const only = await (await import("../../erasure/rewrite.ts")).coveredOnly(ctx.app, ctx.runId, previous, submitted);
       if (only && "refused" in only) throw new HttpError(400, only.refused);
-      if (only) Object.assign(a, { title: only.title, summary: only.summary, body: only.body, kind: previous!.meta.kind, asks: undefined, replace_asks: undefined });
+      if (only) Object.assign(a, { title: only.title, summary: only.summary, body: await evidenceText(ctx.app, only.body, audience), kind: previous!.meta.kind, asks: undefined, replace_asks: undefined });
       const kind = a.kind ?? previous?.meta.kind ?? "page";
       // Neither the page as it is nor as it would be may be of a closed subclass: a person card does not become a plain page.
       for (const k of new Set([kind, previous?.meta.kind ?? kind])) requireOpenClass("pages", { slug, kind: k }, `写页面 ${id}/${slug}`);
@@ -335,7 +325,7 @@ export function registerPageWriteTools() {
         await setRunOutput(ctx.app, ctx.runId!, { writeNotes: checked.notes });
         return `已保存页面 ${id}/${slug} 的草稿（${wc.textLength(body)} 字）：写作结束后由核对角色对照材料和代码核对，有问题会交回给你改，通过后发布。${notes}`;
       }
-      const p = await writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, section: section?.id, asks: a.asks }, body }, { base, userId: ctx.userId, replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
+      const p = await writePage(ctx.app, id, a.page, { meta: { title: a.title, summary: a.summary, kind, section: section?.id, asks: a.asks }, body }, { base, userId: ctx.userId, ...audience, replaceAsks: a.replace_asks, actor: ctx.actor, runId: ctx.runId, message: `${ctx.actor}: ${existed ? "update" : "create"} ${id}/${a.page}${a.reason ? " — " + a.reason : ""}${ctx.runId ? ` (run ${ctx.runId})` : ""}` });
       // The log is read by whoever reads the space: a page kept 仅私下 does not show in it.
       if (p.meta.visibility !== "private") appendLog(ctx.app, id, `${existed ? "更新" : "新建"} [[${p.slug}]]${a.reason ? "：" + a.reason : ""}`);
       if (ctx.runId) await ctx.app.emit({ type: "run-event", runId: ctx.runId, seq: -1, event: { type: "change", data: { entity: "page", id: p.id }, at: new Date().toISOString() } });

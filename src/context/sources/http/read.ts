@@ -130,7 +130,9 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
       const { runId: _hiddenRun, ...visible } = r.source.meta;
       r.source.meta = visible;
     }
-    return { ...r, revision, product, readingTier, lastIngest: await lastIngest(app, sid), erase: await eraseRight(app, user, sid), outline: await sourceOutline(app, sid), citedBy, notes: await sourceNotes(app, sid), ...(cite ? { cite } : {}) };
+    const { readableSourceHref } = await import("../../shared/addresses/resolve.ts");
+    const href = await readableSourceHref(app, sid, user);
+    return { ...r, href, revision, product, readingTier, lastIngest: await lastIngest(app, sid), erase: await eraseRight(app, user, sid), outline: await sourceOutline(app, sid), citedBy, notes: await sourceNotes(app, sid), ...(cite ? { cite } : {}) };
   }));
   // 整理结果与画像 (docs/v2/context/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
   /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */

@@ -10,7 +10,7 @@ const COVERED_LINE = new RegExp(`^${ERASED}(?: \\([\\w-]+\\))?$`);
 
 /** What a reference shows as things are now, whichever deletions went over it: null when that is deleted. */
 export async function passageAt(app: App, spaceId: string, ref: string): Promise<string | null> {
-  const m = /^(src|mem|msg):([^#\s]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref);
+  const m = /^(?:(src|mem|msg):|(?=omem:\/\/spaces\/))([^#\s]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref);
   if (!m) return null;
   if (m[1] === "mem") {
     const text = (await one<{ content: string }>(app.db, "select content from memories where id = ? and status <> 'retracted'", m[2]))?.content;

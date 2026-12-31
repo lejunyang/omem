@@ -23,6 +23,7 @@ export type WorkProduct = {
 };
 
 export type Detail = {
+  href?: string;
   product?: WorkProduct;
   source: Source & { lines: number; hash: string };
   lineStart: number;

@@ -8,7 +8,7 @@ export const reasons = {
   about: "说明", note: "原文线索", meaning: "字段含义", values: "字段取值", filter: "筛选条件", related: "已核对的原文",
 };
 export type Match = Location & {
-  matched: keyof typeof reasons; from?: number; to?: number; conflict?: boolean; hint?: string;
+  href?: string; matched: keyof typeof reasons; from?: number; to?: number; conflict?: boolean; hint?: string;
 };
 export type Candidate = { match: Match; score: number; group: string };
 const weights: Record<string, number> = {
@@ -51,7 +51,7 @@ function exact(query: string, d: Document, tables: Set<string>) {
 }
 
 /** Score each question separately. Neither repetition nor extra paraphrases accumulate votes. */
-function lexical(query: string, docs: Document[]) {
+export function lexical(query: string, docs: Pick<Document, "keywords">[], minTerms = 2) {
   const wanted = queryTerms(query).filter(t => t.length > 1);
   const counts = new Map<string, number>();
   const bag = new Set(wanted);
@@ -72,7 +72,7 @@ function lexical(query: string, docs: Document[]) {
   return (i: number) => {
     let best: { score: number; item?: Term } = { score: 0 };
     for (const { item, shared, length } of inputs[i]) {
-      if (shared.length < 2 && wanted.length > 1 && item.text.length > 12) continue;
+      if (shared.length < minTerms && wanted.length > 1 && item.text.length > 12) continue;
       const sum = shared.reduce((n, t) => n + idf(t), 0);
       const score = Math.min(60, weights[item.field] * sum / (1 + Math.log1p(length / 10)));
       if (score > best.score) best = { score, item };

@@ -61,8 +61,11 @@ export const TABLES: WorldTable[] = [
   { name: "sources", rows: by("id", (r) => r.sources), long: ["text"], part: (s) => (s.kind === "conversation" || s.kind === "work" ? "conversations" : null) },
   { name: "source_viewers", rows: bySource, keep: (v, r) => v.user_id === r.user },
   { name: "source_access", rows: bySource, keep: (v, r) => v.user_id === r.user },
-  { name: "source_entries", rows: bySource, keep: (e, r) => r.whole.has(String(e.space_id)) },
-  { name: "source_aliases", rows: bySource },
+  { name: "source_entries", rows: bySource, keep: (e, r) => r.whole.has(String(e.space_id)), note: (e, r) => add(r.taken.sourceRefs, e.id) },
+  { name: "source_aliases", rows: bySource, note: (a, r) => add(r.taken.sourceRefs, a.alias_id) },
+  // 地址可能仍指向改名前的标题。只带入这次冻结的原件、分享入口和旧编号的绑定。
+  { name: "source_addresses", rows: by("space_id", (r) => r.spaces.map(s => s.id)),
+    keep: (a, r) => r.sources.has(String(a.source_ref)) || r.taken.sourceRefs.has(String(a.source_ref)) },
   { name: "source_routes", rows: bySource },
   { name: "source_locations", rows: bySource },
   { name: "source_notes", rows: bySource },

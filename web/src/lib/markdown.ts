@@ -18,6 +18,8 @@ import yamlLang from "highlight.js/lib/languages/yaml";
 import { Marked } from "marked";
 import { docBlocks } from "./doc-layout";
 import { unblock } from "./plain";
+import { knowledgeTarget, legacyReferences } from "./wiki-references";
+import type { PageBase } from "../../../src/context/shared/addresses/address.ts";
 
 export { plainLine } from "./plain";
 
@@ -49,6 +51,10 @@ export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
+function decoded(value: string) {
+  try { return decodeURIComponent(value); } catch { return ""; }
+}
+
 const marked = new Marked({ gfm: true, breaks: false });
 marked.use({
   renderer: {
@@ -71,14 +77,25 @@ marked.use({
     link({ href, title, tokens }) {
       const inner = this.parser.parseInline(tokens);
       const t = title ? ` title="${escapeHtml(title)}"` : "";
+      const link = knowledgeTarget(href, (this.options as { wiki?: PageBase }).wiki);
+      if (link === null) return `<span title="引用路径无效">${inner || "无效引用"}</span>`;
+      if (link) {
+        const { target } = link;
+        const label = inner || escapeHtml(target.path);
+        const attr = `data-omem="${escapeHtml(link.href)}"${t || ` title="${escapeHtml(link.href)}"`}`;
+        return target.kind === "wiki"
+          ? `<a class="wikilink" href="#" data-wiki="${escapeHtml(target.space + ":" + target.path)}" ${attr}>${label}</a>`
+          : `<a class="cite doc" href="#" ${attr}>${label}</a>`;
+      }
       let m: RegExpExecArray | null;
       if ((m = /^src:([^#\s]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(href))) {
+        if (!decoded(m[1])) return inner;
         const label = inner.replace(/<[^>]+>/g, "") || "原文";
-        return `<a class="cite" href="#" data-cite="source" data-ref="${escapeHtml(decodeURIComponent(m[1]))}"${m[2] ? ` data-from="${m[2]}" data-to="${m[3] ?? m[2]}"` : ""}${t}>${escapeHtml(label)}</a>`;
+        return `<a class="cite" href="#" data-cite="source" data-ref="${escapeHtml(decoded(m[1]))}"${m[2] ? ` data-from="${m[2]}" data-to="${m[3] ?? m[2]}"` : ""}${t}>${escapeHtml(label)}</a>`;
       }
       if ((m = /^mem:(\S+)$/.exec(href))) return `<a class="cite mem" href="#" data-cite="memory" data-ref="${escapeHtml(m[1])}"${t}>${inner || "记忆"}</a>`;
       if ((m = /^msg:(\S+)$/.exec(href))) return `<a class="cite mem" href="#" data-cite="message" data-ref="${escapeHtml(m[1])}"${t}>${inner || "消息"}</a>`;
-      if ((m = /^wiki:(\S+)$/.exec(href))) return `<a class="wikilink" href="#" data-wiki="${escapeHtml(decodeURIComponent(m[1]))}"${t}>${inner}</a>`;
+      if ((m = /^wiki:(\S+)$/.exec(href))) return !decoded(m[1]) ? inner : `<a class="wikilink" href="#" data-wiki="${escapeHtml(decoded(m[1]))}"${t}>${inner}</a>`;
       if (href.startsWith("omem-file:")) return `<a href="${escapeHtml(authUrl(`/api/files/${encodeURIComponent(href.slice(10))}`))}"${t} target="_blank" rel="noopener noreferrer">${inner}</a>`;
       // A code location, [说明](路径:起-止): opens the file (of the run when the text belongs to one, Markdown.vue).
       if ((m = /^((?:[\w.@~-]+\/)*[\w.@~-]+\.[\w]{1,8})(?::L?(\d+)(?:[-–]L?(\d+))?)?$/.exec((() => { try { return decodeURIComponent(href); } catch { return href; } })()))) return `<a class="cite doc code" href="#" data-cite="source" data-uri="${escapeHtml(m[1])}"${m[2] ? ` data-from="${m[2]}" data-to="${m[3] ?? m[2]}"` : ""}${t || ` title="${escapeHtml(m[0])}"`}>${inner || escapeHtml(m[0])}</a>`;
@@ -93,22 +110,18 @@ marked.use({
  * (Feishu docs) uses `src="omem-file:…"` for local files and `href="src:<id>"` for local sources.
  */
 function preprocess(md: string) {
-  return docBlocks(md)
+  return legacyReferences(docBlocks(md)
     // A paragraph covered because what it cited was deleted, with its mark (src/context/erasure/pages.ts): set off, the mark not shown.
     .replace(/(这一段的依据已删除，正在重写)<!--erased:[\w-]+:\d+-->/g, '<span class="covered">$1</span>')
     .replace(/\b(src|href)="omem-file:([\w.-]+)"/g, (_, a: string, name: string) => `${a}="${escapeHtml(authUrl(`/api/files/${encodeURIComponent(name)}`))}"`)
-    .replace(/<a\b([^>]*?)\bhref="src:([\w-]+)"/g, (_, pre: string, id: string) => `<a${pre}href="#" class="cite doc" data-cite="source" data-ref="${id}"`)
-    .replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => `[${(label ?? target.split("/").pop() ?? target).replace(/[[\]]/g, "")}](wiki:${encodeURIComponent(target.trim())})`)
-    // A bare reference in parentheses counts, a written link's target `](mem:…)` / `](src:…#L3-L9)` does not.
-    .replace(/(^|[\s（，,、：:。；;]|(?<!\])\()((?:mem|msg):[a-z0-9]{8,})/g, (_, pre, ref) => `${pre}[${ref.startsWith("mem") ? "记忆" : "消息"}](${ref})`)
-    // A bare source reference (src:<id>#L起-L止) in an Agent's question or note opens the original like a written link.
-    .replace(/(^|[\s（，,、：:。；;]|(?<!\])\()src:([\w-]{8,})(#L\d+(?:-L?\d+)?)?(?![\w#)\]-])/g, (_, pre: string, id: string, at = "") => `${pre}[原文${at ? ` ${at.slice(1)}` : ""}](src:${id}${at})`);
+    .replace(/<a\b([^>]*?)\bhref="src:([\w-]+)"/g, (_, pre: string, id: string) => `<a${pre}href="#" class="cite doc" data-cite="source" data-ref="${id}"`));
 }
 
-const KEPT_ATTRS = ["data-cite", "data-ref", "data-uri", "data-from", "data-to", "data-wiki", "data-mermaid", "data-chart", "target"];
+const KEPT_ATTRS = ["data-cite", "data-omem", "data-ref", "data-uri", "data-from", "data-to", "data-wiki", "data-mermaid", "data-chart", "target"];
 
-export function renderMarkdown(md: string, opts: { breaks?: boolean } = {}): string {
-  const html = marked.parse(preprocess(md ?? ""), { async: false, breaks: !!opts.breaks }) as string;
+export function renderMarkdown(md: string, opts: { breaks?: boolean; wiki?: PageBase } = {}): string {
+  const options = { async: false as const, breaks: !!opts.breaks, wiki: opts.wiki };
+  const html = marked.parse(preprocess(md ?? ""), options);
   return DOMPurify.sanitize(html, { ADD_ATTR: KEPT_ATTRS });
 }
 

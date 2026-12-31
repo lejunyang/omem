@@ -32,13 +32,13 @@ export const wikiPromotionProposalKind: ProposalKind = {
       from = { level: "personal", userId: caller.userId, spaceId };
     }
     const { excerpt, draft, ...inputBody } = content;
-    const body = await destinationBody(app, source.spaceId, targetSpaceId, inputBody);
+    const { body, linksVersion } = await destinationBody(app, targetSpaceId, inputBody);
     const target = await promotionTarget(app, targetSpaceId, body.slug);
     body.meta = { ...body.meta, kind: body.meta.kind ?? target?.meta.kind ?? "page",
       summary: body.meta.summary ?? target?.meta.summary };
     return { ref: { kind: this.id, id: newId("p") }, from, to,
       title: `将「${body.meta.title}」${target ? "合入" : "晋升到"}${to.level === "library" ? "全库" : "团队空间"}`,
-      change: { body, sourceSlug: source.slug, sourceVersion: wikiBodyVersion(source), targetSpaceId, excerpt,
+      change: { body, linksVersion, sourceSlug: source.slug, sourceVersion: wikiBodyVersion(source), targetSpaceId, excerpt,
         target: target ? { slug: target.slug, version: wikiBodyVersion(target), meta: target.meta, body: target.body } : null },
       origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
       evidence: { refs: [], published: [publishedExcerpt(source, excerpt)] }, state: draft ? "draft" : "pending",

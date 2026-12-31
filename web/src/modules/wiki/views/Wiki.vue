@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, post } from "../../../api";
+import CopyReference from "../../../ui/citations/CopyReference.vue";
+import { pageHref } from "../../../lib/wiki-references";
 import Icon from "../../../ui/Icon.vue";
 import RangeChoice from "../../../ui/RangeChoice.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -21,6 +23,7 @@ import ShelfNote from "../components/shelf/ShelfNote.vue";
 import { OUTLINE_KIND } from "../lib/outline";
 import { useWikiOutline } from "../lib/outline-state";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
+import WikiBodyEditor from "../components/WikiBodyEditor.vue";
 import Markdown from "../../../ui/Markdown.vue";
 import PersonProfile from "../../profiles/components/PersonProfile.vue";
 import AsksEditor from "../../search/components/AsksEditor.vue";
@@ -238,9 +241,8 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           <span v-if="kindOf(draft.kind)?.plugin" class="muted small kind-why">{{ kindOf(draft.kind)?.describe }}</span>
           <button v-if="draftTemplate" type="button" class="btn ghost sm" title="把这个类型的模板填进下面空的正文" @click="useTemplate">用模板开始</button>
         </div>
-        <textarea v-model="draft.body" class="textarea body-input" spellcheck="false" />
+        <WikiBodyEditor v-model="draft.body" :space="space" :slug="page.slug" />
         <div class="row">
-          <span class="muted small">支持 Markdown、[[页面链接]]、[说明](src:材料id#L1-L5) 引用、mermaid 图。</span>
           <span class="spacer" />
           <button class="btn" @click="editing = false">取消</button>
           <button class="btn primary" :disabled="savingEdit || editProblem" @click="saveEdit">保存</button>
@@ -275,6 +277,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
             <Icon name="alert" :size="12" />{{ staleSources.length }} 份材料已变化<template v-if="pageStale && canWrite"> · 检查这页</template>
           </button>
           <span class="spacer" />
+          <CopyReference label="复制页链" :href="pageHref(space, page.slug, $route.hash.slice(1))" />
           <div v-if="canWrite && !page.shelved" class="page-actions row">
             <button class="btn ghost sm" @click="startEdit"><Icon name="edit" :size="14" />编辑</button>
             <button class="btn ghost sm" @click="rewriteOpen = true"><Icon name="sparkles" :size="14" />让助理改写</button>
@@ -290,7 +293,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
             </div>
           </div>
         </div>
-        <Markdown :source="page.body" :space="space" :holder="`page:${space}/${page.slug}`" :existing-pages="slugs" :page-titles="titles" @rendered="onRendered" />
+        <Markdown :source="page.body" :space="space" :wiki-slug="page.slug" :fragment="$route.hash.slice(1)" :holder="`page:${space}/${page.slug}`" :existing-pages="slugs" :page-titles="titles" @rendered="onRendered" />
         <PersonProfile v-if="personCard" :key="page.slug" :slug="page.slug" />
         <footer v-if="page.context.backlinks.length" class="backlinks">
           <div class="section-title">链接到本页</div>
@@ -706,16 +709,12 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
 .edit-conflict pre { max-height: 35vh; overflow: auto; white-space: pre-wrap; }
 .editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .title-input {
   font-size: 22px;
   font-weight: 650;
-}
-.body-input {
-  min-height: 60vh;
-  font-family: var(--mono);
-  font-size: 13px;
 }
 .modal-overlay {
   position: fixed;

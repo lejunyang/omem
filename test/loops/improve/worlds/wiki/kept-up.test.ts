@@ -95,8 +95,8 @@ describe("what became of a Wiki after a change", () => {
   const update = (before: WikiCopy, after: WikiCopy) => ({ before, wiki: after, checked: [{ slug: "a", how: "changed" as const }], corrections: [{ id: "c1", wrong: "周末也能退", right: "周末不能" }], stopped: null, waits: null });
 
   it("follows the pages where they went, and tells the changed sentence from what should have stayed", () => {
-    const before = wiki(page("a", "7 天内能退。[说明](src:s#L1-L1)\n\n先看订单。\n\n再找客服。"), page("b", "发货看这里。"), page("c", "退款要 7 天内。"), page("d", "[说明](src:s#L9-L9)不变。"));
-    const after = wiki(page("规则/a", "10 天内能退。[说明](src:s#L1-L1)\n\n先看订单。\n\n再打电话。", ["a"]), page("b", "发货看这一页，周末也能退。"), page("c", "退款要 7 天内。"), page("d", "[说明](src:s#L12-L12)不变。"), page("e", "新开的一页。"));
+    const before = wiki(page("a", "7 天内能退。[说明](src:s#L1-L1)\n\n先看订单。\n\n再找客服。"), page("b", "发货看这里。"), page("c", "退款要 7 天内。"), page("d", "[说明](src:s#L9-L9)不变。见 [[细则/申请]]。"));
+    const after = wiki(page("规则/a", "10 天内能退。[说明](src:s#L1-L1)\n\n先看订单。\n\n再打电话。", ["a"]), page("b", "发货看这一页，周末也能退。"), page("c", "退款要 7 天内。"), page("d", "[说明](omem://spaces/p/sources/文档/版本(二).md#L12-L12)不变。见 [申请](./细则/申请.md)。"), page("e", "新开的一页。"));
     const u = update(before, after), questions = updateQuestions(change, u);
     // 指正只在动过的页里找；行号挪了的页不算动过。
     expect(questions.map(q => [q.wiki.pages.map(p => p.slug), q.points.map(p => p.id)])).toEqual([

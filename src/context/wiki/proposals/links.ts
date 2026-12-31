@@ -1,29 +1,78 @@
-import { seqFilter, seqReplace, seqSome } from "../../../core/seq.ts";
+import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { activeUser, listUsers } from "../../../core/users.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, json, sha256 } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { keptHere, keptHereIds } from "../../../kernel/identity/visibility.ts";
-import { resolveSlug } from "../pages/storage.ts";
+import { hrefFor, hrefFrom, sourceRange, type PageBase } from "../../shared/addresses/address.ts";
+import { changeHref, citationOf, evidence, markdownLinks, replaceLinks } from "../../shared/addresses/markdown.ts";
+import { resolveAddress, sourceForReaders } from "../../shared/addresses/resolve.ts";
+import { sourceAddress } from "../../shared/addresses/source.ts";
 
-/** Resolve each link in the destination, keeping its anchor and display label. */
-export async function promotionLinks(app: App, body: string, from: string, to: string) {
-  const readers = await seqFilter(await listUsers(app), async u => activeUser(u) && await can(app, u.id, "wiki.view", to));
-  const fix = async (raw: string) => {
-    const colon = raw.indexOf(":");
-    const slug = (colon < 0 ? raw : raw.slice(colon + 1)).trim();
-    const space = colon < 0 ? from : raw.slice(0, colon).trim();
-    if (colon < 0) {
-      const target = await resolveSlug(app, to, slug);
-      if (target) return target;
-      throw new HttpError(422, `链接 [[${raw}]] 在目标空间没有对应页，请改成显式 [[${from}:${slug}]] 并确认目标读者可读`);
+export async function promotionReaders(app: App, space: string) {
+  const users = await seqFilter(await listUsers(app), async u => activeUser(u) && await can(app, u.id, "wiki.view", space));
+  return users.map(u => u.id);
+}
+
+/** 团队版只能指向公开且所有目标读者都能打开的页面，包括准备合入的旧页。 */
+export async function teamPage(app: App, base: PageBase, readers: string[]) {
+  const page = await resolveAddress(app, { kind: "wiki", space: base.space, path: base.slug }, readers);
+  if (page?.type !== "page") return null;
+  const row = await one<{ created_at: string | null; hash: string }>(app.db,
+    `select p.created_at,p.hash from pages p join spaces s on s.id=p.space_id
+      where p.id=? and p.visibility='space' and s.kind not in ('personal','worktree')`, page.space + "/" + page.slug);
+  return row ? { ...page, identity: row.created_at ?? row.hash } : null;
+}
+
+const invalid = () => new HttpError(422, "引用不属于目标空间公开材料，或地址无法核对，请改用目标空间的公开原件");
+
+/** 按团队稿的最终位置解释相对链接。先确定实际目标，再冻结展示给审批人的正文。 */
+export async function promotionLinks(app: App, body: string, base: PageBase, readers: string[]) {
+  const links = markdownLinks(body, base);
+  const changes = new Map<number, string>(), identities: string[] = [];
+  const refs: string[] = [];
+  for (const link of links) {
+    const a = link.target;
+    if (a?.kind === "wiki") {
+      const page = await teamPage(app, { space: a.space, slug: a.path }, readers);
+      if (!page) {
+        const label = link.href.startsWith("wiki:") ? link.href.slice(5) : "所选页面";
+        throw new HttpError(422, `链接 ${label} 的页面不存在或目标空间读者不可读，请改用所有读者可读的页面`);
+      }
+      const href = hrefFrom({ ...a, path: page.slug }, base);
+      // 页的内容可以更新。原路径被另一个页面占用时不能悄悄改指新页。
+      identities.push(JSON.stringify([page.space, page.slug, page.identity]));
+      changes.set(link.start, !link.destination && link.syntax === "link" ? "[查看页面](" + href + ")" : changeHref(link, href));
+      continue;
     }
-    if (!await resolveSlug(app, space, slug) || await seqSome(readers, async u => !await can(app, u.id, "wiki.view", space)))
-      throw new HttpError(422, `链接 [[${raw}]] 的页面不存在或目标空间读者不可读，请移除或改用目标空间页面`);
-    return `${space}:${slug}`;
-  };
-  return seqReplace(await seqReplace(body, /\[\[([^\]|#]+)((?:#[^\]|]*)?(?:\|[^\]]*)?)\]\]/g, async (_m, link: string, rest: string) => `[[${await fix(link.trim())}${rest}]]`), /\]\(wiki:([^)#\s]+)/g, async (_m, link: string) => `](wiki:${await fix(decodeURIComponent(link))}`);
+    if (a && !evidence(a)) throw invalid();
+    const cite = citationOf(link);
+    if (cite) {
+      const fragment = a?.fragment ?? link.href.split("#")[1];
+      if (!sourceRange(fragment)) throw invalid();
+      const found = a ? await resolveAddress(app, a, readers, [base.space]) : null;
+      const id = a ? found?.type === "source" ? found.id : null : cite.ref;
+      if (!id) throw invalid();
+      const source = await sourceForReaders(app, id, readers, [base.space]);
+      if (!source || source.original.id !== id || source.original.visibility !== "space") throw invalid();
+      const path = await sourceAddress(app, id);
+      if (!path || path.space !== base.space) throw invalid();
+      refs.push("src:" + id);
+      identities.push(id);
+      changes.set(link.start, changeHref(link, hrefFor({ ...path, fragment })));
+      continue;
+    }
+    if (a || /^(?:wiki|omem|src):/i.test(link.href) ||
+        !/^[a-z][a-z0-9+.-]*:/i.test(link.href) && /\.md(?:[?#]|$)/i.test(link.href)) throw invalid();
+  }
+
+  // 标题、图片、未解析的地址和引用式定义也会随团队版公开。只剔除已经核过的目标本身。
+  const other = attachmentText(replaceLinks(body, links, link => changes.has(link.start) ? changeHref(link, "checked") : undefined));
+  if (/(?:omem:\/\/|wiki:[^\s:]+:)/i.test(other)) throw invalid();
+  refs.push(...[...other.matchAll(/(?:src|mem|msg):[\w-]+(?:#L\d+(?:-L\d+)?)?/g)].map(m => m[0]));
+  await checkEvidence(app, base.space, refs);
+  return { body: replaceLinks(body, links, link => changes.get(link.start)), version: sha256(JSON.stringify(identities)) };
 }
 
 /** Same evidence boundary as memory promotion: only ordinary destination evidence. */
@@ -33,9 +82,9 @@ export async function checkEvidence(app: App, spaceId: string, refs: string[]) {
     if (match) {
       const [, kind, id] = match;
       if (kind === "src") {
-        const source = await one<{ space_id: string; deleted_at: string | null }>(app.db,
-          "select space_id,deleted_at from sources where id=?", id);
-        if (source?.space_id === spaceId && !source.deleted_at && !await keptHere(app, id)) continue;
+        const source = await one<{ meta: string }>(app.db,
+          "select meta from sources where id=? and space_id=? and deleted_at is null and visibility='space'", id, spaceId);
+        if (source && !json<{ perReader?: unknown }>(source.meta, {}).perReader && !await keptHere(app, id)) continue;
       } else {
         const memory = await one<{ space_id: string; user_id: string | null; agent: string | null }>(app.db,
           "select space_id,user_id,agent from memories where id=?", id);

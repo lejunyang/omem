@@ -44,6 +44,10 @@ export async function* rewritten(input: AsyncIterable<Buffer>, maps: Maps, paths
 export async function rewriteStaged(files: StagedFiles, maps: Maps, paths: Map<string, string>) {
   for await (const entry of files.entries("library")) {
     if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
-    await files.replace(entry, rewritten(files.read(entry), maps, paths));
+    // 与 Wiki 建索引的上限相同。整页识别代码围栏和跨块的链接，超大文件仍按块搬运。
+    if (maps.pageLines && entry.size <= 8 * 1024 * 1024) {
+      const body = await maps.pageLines((await files.text(entry.name))!);
+      await files.replace(entry, relocate(await rewriteRefs(body, maps), paths));
+    } else await files.replace(entry, rewritten(files.read(entry), maps, paths));
   }
 }

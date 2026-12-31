@@ -35,7 +35,7 @@ it("题纸可以按完整原文移行，页面用读者实际打开的别名与�
   const app = await testApp(), source = await oldSource(app, "说明", "退款", [old, now].join("\n"));
   const shifted = { ...q, cites: [`src:${source}#L1`], quotes: [now] }, cite = `src:${source}#L2-L2`;
   const page = "rules/refund";
-  await writePage(app, "personal", page, { meta: { title: "退款", aliases: ["rules/old"] }, body: `${now}[期限](${cite})\n\n${old}[沿革](src:${source}#L1)` });
+  await writePage(app, "personal", page, { meta: { title: "退款", aliases: ["rules/old"] }, body: `${now}[期限](omem://spaces/personal/sources/文档/退款.md#L2-L2)\n\n${old}[沿革](src:${source}#L1)` });
   await writePage(app, "personal", "elsewhere", { meta: { title: "另一页" }, body: `不曾打开这一页。[期限](${cite})` });
   const wiki = await copyWiki(app, "personal");
   const ctx: ToolContext = { app, actor: "agent", userId: "owner", spaceId: "personal", spaces: ["personal"], tools: null, runId: null, view: {} };

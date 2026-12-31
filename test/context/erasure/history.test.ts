@@ -6,6 +6,8 @@ import { confirm, erasure, goOn } from "../../../src/context/erasure/service.ts"
 import { carryOut } from "../../../src/context/erasure/history/carry-out.ts";
 import { findErased } from "../../../src/context/erasure/history/find.ts";
 import { conclude } from "../../../src/context/erasure/rewrite.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { passageAt } from "../../../src/context/erasure/evidence.ts";
 import { pageBase, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { member } from "./fixture.ts";
 import { testApp } from "../../helpers.ts";
@@ -23,6 +25,32 @@ afterEach(async () => {
 const slugs = (list: { path: string }[]) => list.map((f) => f.path.slice(`${SPACE}/wiki/`.length)).sort();
 
 describe("知识库历史里还有什么", () => {
+  it("材料改名后按绑定地址擦除引用和旧版，保留口径、页链和代码示例", async () => {
+    const app = await open(), space = await member(app, "mei", "小梅");
+    const source = await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/plan", title: "说明", text: "甲行\n乙行" });
+    const definition = await upsertSource(app, { spaceId: space, kind: "work", uri: "work/数据/口径/系统/对象.md", title: "口径", text: "申请次数\n通过次数" });
+    const target = `omem://spaces/${space}/sources/文档/说明.md#L1-L2`;
+    const kept = `omem://spaces/${space}/definitions/系统/对象.md#L2`;
+    const example = "示例 `[甲](" + target + ")`，见[索引](./index.md)和[[other]]。";
+    const page = (slug: string, body: string) => writePage(app, space, slug, { meta: { title: "记录" }, body }, { base: pageBase(app, space, slug) });
+    await page("old", `[说明](${target})`);
+    await page("old", example);
+    await page("mix", `待改写。[甲](${target}) [乙](${kept})\n\n另有统计。[口径](${kept})\n\n${example}`);
+    await run(app.db, "update sources set title = ? where id = ?", "新名称", source.id);
+    expect(await passageAt(app, space, kept)).toBe("通过次数");
+    const e = await confirm(app, "mei", { scope: { kind: "sources", sources: [{ id: source.id }] }, now: true });
+    await goOn(app);
+    const body = (await readPage(app, space, "mix")).body;
+    expect(body).not.toContain("待改写");
+    expect(body).toContain(`另有统计。[口径](${kept})`);
+    expect(body).toContain(example);
+    const item = await one<{ detail: string }>(app.db, "select detail from erasure_items where erasure_id = ? and kind = 'page' and ref = ?", e.id, space + "/mix");
+    expect(Object.values(JSON.parse(item!.detail).left)).toEqual([[`src:${definition.id}#L2`]]);
+    const plan = await findErased(app, app.libraryDir);
+    expect(slugs(plan.found)).toEqual(["mix.md", "old.md"]);
+    expect(plan.left).toEqual([]);
+  });
+
   it("演练列得出每一处，什么都不改；别人自己写的同样的话不算", async () => {
     const app = await open();
     await written(app);
