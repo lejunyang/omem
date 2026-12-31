@@ -369,7 +369,7 @@ export async function registerLarkKnowledgeRoutes(server: FastifyInstance, app: 
       token: z.string().min(1).max(80), parent: z.string().min(1), name: z.string().trim().min(1).max(80),
       preview: z.string().length(64).optional(),
     }), req.body);
-    const { splitDirectory } = await import("../../../../context/sources/intake/split-directory.ts");
+    const { splitDirectory } = await import("../../../../context/sources/intake/kb-home.ts");
     return splitDirectory(app, b, who(req));
   });
   server.put("/api/lark/kb-home/dir", async (req) => {

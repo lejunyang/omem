@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { run } from "../../../src/core/db.ts";
 import { remember } from "../../../src/context/memory/store.ts";
-import { splitDirectory } from "../../../src/context/sources/intake/split-directory.ts";
 import { findSpace, createSpace } from "../../../src/core/spaces.ts";
 import { moveSource, sourceRoute } from "../../../src/context/sources/intake/archive.ts";
 import { aliasTarget } from "../../../src/context/sources/links/duplicates.ts";
-import { kbHome, kbStrays, rehomeKb, setDirHome } from "../../../src/context/sources/intake/kb-home.ts";
+import { kbHome, kbStrays, rehomeKb, setDirHome, splitDirectory } from "../../../src/context/sources/intake/kb-home.ts";
 import { getSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { treeChildren } from "../../../src/context/sources/catalog.ts";
 import { testApp } from "../../helpers.ts";
