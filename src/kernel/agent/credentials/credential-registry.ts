@@ -54,11 +54,13 @@ const installer = z.object({
   name: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/),
   install: z.custom<NonNullable<CredentialDef["provides"]["codingTools"]>[number]["install"]>(v => typeof v === "function"),
 }).strict();
+const versionedInstaller = installer.extend({
+  version: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){0,3}$/),
+  uses: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?: [a-zA-Z0-9_.+-]+)*$/).max(160)).max(64).optional(),
+});
 const providesSchema = z.object({
-  commandTool: installer.extend({
-    version: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){0,3}$/),
-    uses: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?: [a-zA-Z0-9_.+-]+)*$/).max(160)).max(64).optional(),
-  }).optional(),
+  commandModules: z.array(versionedInstaller).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "模块不能重复声明").optional(),
+  commandTool: versionedInstaller.optional(),
   codingTools: z.array(installer).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "工具不能重复声明").optional(),
   browser: z.object({
     origin: z.string().url().refine(value => {

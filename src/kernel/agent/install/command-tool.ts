@@ -14,27 +14,31 @@ import { sandboxSupport } from "../sandbox/sandbox.ts";
 import { ensureCommandTool } from "./command-install.ts";
 import { commandToolContext, installedTool } from "./locations.ts";
 
-const request = z.object({
+const request = z.union([z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
   loginFile: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/).optional(),
-}).strict();
+}).strict(), z.object({ nodeModule: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/) }).strict()]);
 const deny = (message: string) => ({ decision: "deny" as const, message });
-export type CommandToolMount = { executable: string; name: string; session?: { source: string; path: string } };
+export type CommandToolMount = { modules: string; session?: never } | { executable: string; name: string; session?: { source: string; path: string } };
 
 /** Hold the already gated read at its prerequisite. No command output or model report can select an installer. */
 export async function withCommandTool(ctx: Caller, entry: Entry, args: string[], read: boolean,
-  live: () => boolean | Promise<boolean>, runSignal: AbortSignal) {
+  live: () => boolean | Promise<boolean>, runSignal: AbortSignal, retryOrLoan: boolean) {
   const { app, runId, userId } = ctx;
   const { method, command } = entry;
   if (!command.requiresTool) return;
   try {
     const value = command.requiresTool([...args]);
     if (value === null) return;
-    const { id, loginFile } = request.parse(value);
-    const provider = credentialMethod(method.plugin + ":" + id);
-    const tool = provider?.provides.commandTool;
+    const selection = request.parse(value);
+    const provider = "id" in selection ? credentialMethod(method.plugin + ":" + selection.id) : method;
+    const loginFile = "id" in selection ? selection.loginFile : undefined;
+    const node = "nodeModule" in selection ? method.provides.commandModules?.find(m => m.name === selection.nodeModule) : undefined;
+    const tool = "nodeModule" in selection ? node : provider?.provides.commandTool;
     if (!provider || !tool) return deny("查询依赖的安装器未启用。");
-    if (!read || !sandboxSupport().ok || ctx.peer || ctx.role === "guest" ||
+    // Local output may make a read ineligible for lending. A module grants no login or lending rights.
+    const privateRead = node && ctx.operation?.effect === "read" && !ctx.operation.dynamic && ctx.operation.lendable === false;
+    if (retryOrLoan || !(read || privateRead) || !sandboxSupport().ok || ctx.peer || ctx.role === "guest" ||
         !(reportable(ctx) || borrowedAiLogin(ctx))) return deny("此工具只供发起人在隔离执行器中运行只读命令。");
     // Even a terminal outside the sandbox must never use a shared temporary directory for a private login.
     if (!ctx.commandSandbox && (app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed"))
@@ -47,21 +51,23 @@ export async function withCommandTool(ctx: Caller, entry: Entry, args: string[],
       await runUser(app, runId) === userId && (await getRun(app, runId)).status === "running";
     if (!await active()) return deny("原运行已停止。");
     const canAsk = ["ask", "front"].includes((await getRun(app, runId)).kind);
-    if (!installedTool(app, provider)) {
+    if (!installedTool(app, provider, node)) {
       if (!canAsk) return deny(`需要主人在问答中批准安装 ${tool.name}。`);
-      if (!await ensureCommandTool(app, runId, userId, command.name, provider, signal, active))
+      const op = ctx.operation?.op;
+      const label = op && tool.uses?.includes(op) ? op : command.name;
+      if (!await ensureCommandTool(app, runId, userId, label, provider, signal, active, { node }))
         return deny(`${tool.name} 安装未获批准，未执行命令。`);
     }
-    const files = commandToolContext(app, provider, userId);
-    if (!files || !await active()) return deny("安装要求或运行已变化。");
-    const mount: CommandToolMount = { executable: files.executable, name: tool.name };
+    const path = installedTool(app, provider, node);
+    if (!path || !await active()) return deny("安装要求或运行已变化。");
+    const mount: CommandToolMount = node ? { modules: path } : { executable: path, name: tool.name };
+    const session = loginFile && join(commandToolContext(app, provider, userId)!.directory, "session");
     const ready = async () => {
-      if (!loginFile) return true;
-      const file = join(files.directory, "session");
-      const stat = lstatSync(file, { throwIfNoEntry: false });
-      return !!stat?.isFile() && stat.nlink === 1 && realpathSync(file) === file && await usableCredential(app, userId, provider.kind);
+      if (!session) return true;
+      const stat = lstatSync(session, { throwIfNoEntry: false });
+      return !!stat?.isFile() && stat.nlink === 1 && realpathSync(session) === session && await usableCredential(app, userId, provider.kind);
     };
-    if (loginFile) {
+    if (session && "executable" in mount) {
       if (!await ready()) {
         if (!canAsk) return deny(`请先在账号页授权${provider.name}。`);
         await addRunEvent(app, runId, "status", { text: `等待发起人授权${provider.name}，授权后继续查询。` });
@@ -69,7 +75,7 @@ export async function withCommandTool(ctx: Caller, entry: Entry, args: string[],
         if (!await ready())
           return deny("登录未完成，未执行查询。");
       }
-      mount.session = { source: join(files.directory, "session"), path: "/tmp/" + loginFile };
+      mount.session = { source: session, path: "/tmp/" + loginFile };
     }
     const eligible = async () => await active() && await ready() && !signal.aborted;
     const ran = await runWith({ ...ctx, commandSandbox, commandTool: mount }, entry, args, userId, eligible, signal, {

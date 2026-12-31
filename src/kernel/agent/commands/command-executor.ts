@@ -313,7 +313,11 @@ export async function collectedExecution(ctx: ToolContext, call: Call, command: 
   const mounts = await executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method)
     .catch(error => explainMissing(ctx, executionScope, call.command, error));
   if (isolatedLogin) Object.assign(mounts.env, await commandLogin(ctx.app, user, method, command, call.args, signal));
-  if (tool) {
+  if (tool && "modules" in tool) {
+    const modules = "/opt/omem-command-modules";
+    mounts.installView.push({ source: tool.modules, path: modules });
+    mounts.env.NODE_PATH = modules;
+  } else if (tool) {
     const bin = "/opt/omem-command-tool";
     mounts.installView.push({ source: tool.executable, path: join(bin, tool.name) });
     if (tool.session) mounts.installView.push(tool.session);

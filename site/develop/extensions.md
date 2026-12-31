@@ -806,6 +806,8 @@ return {
 
 - **`provides.backends`**：这份登录同时供给哪些 AI 后端，写全名。
 - **`provides.commandTool`**。先检查 `api.supportsCommandTool`。给辅助程序单独登记一份凭据，声明 `{ name, version, install }`。安装回调和项目工具相同，版本由插件固定。查询命令的 `requiresTool(argv)` 返回 `{ id: "helper" }` 指向这份凭据，其他调用和帮助返回 `null`。问答和账号页共用一份安装。首次使用由主人批准，安装完成后自动继续当前查询或登录。
+- **`provides.commandModules`**。先检查 `api.supportsCommandModules`。在命令所属的凭据中登记模块列表，每项写 `{ name, version, uses, install }`。`uses` 可省略，列出的命令路径与本次操作一致时，安装申请会显示该路径。只读查询需要模块时，`requiresTool(argv)` 返回 `{ nodeModule: "sample-render" }`，其他模式和帮助返回 `null`。
+- **安装模块**。回调 `install({ directory, version, signal })` 将包和依赖装入 `directory/node_modules`。固定依赖版本并核对来源，禁用安装脚本和链接。宿主检查 `node_modules/<name>/package.json` 的名称和版本，拒绝链接和特殊文件。批准后，只有选中该模块的隔离进程会通过 `NODE_PATH` 只读加载这批依赖。
 - **说明个人授权的用途**。名称写授权工具，描述写它用于哪些操作。宿主支持 `api.supportsCommandToolUses` 时，用 `provides.commandTool.uses` 列出命令路径，例如 `["sample report get"]`。账号页在“供给”里展示这份清单。它不注册命令，也不授予调用权限。
 - **辅助程序的个人授权**。返回值带 `loginFile: "sample-login"` 时，宿主先让发起人完成这份凭据的授权。插件从 `ctx.commandTool.executable` 启动程序，在 `ctx.commandTool.directory` 下写入名为 `session` 的个人登录文件，退出时清除。执行器单独挂载程序和只读的 `/tmp/sample-login`。不要把账号数据写进安装目录。
 - **`provides.codingTools`**。宿主支持 `api.supportsCodingTools` 时，可为项目专用工具登记安装器。每项写 `name` 和 `install({ directory, version, signal })`。仅在主人允许后调用，输出目录中的 `bin` 只放所声明的可执行文件。工具要支持 `--version`。不写登录信息，不用链接，收到取消信号就退出。插件停用后不可再加载此工具。

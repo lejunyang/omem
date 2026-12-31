@@ -9,12 +9,12 @@ import { answerOf, signalDecision } from "../command-gate/requests.ts";
 import type { CredentialMethod } from "../credentials/credential-registry.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { askInstallation, requireInstallDecision } from "./approval.ts";
-import { commandToolContext, installedTool, toolRoot } from "./locations.ts";
+import { commandToolContext, installedTool, toolRoot, type CommandModule } from "./locations.ts";
 import { publishTool } from "./publish.ts";
 
 const handler = "command-install";
 const pending = new Map<string, () => Promise<boolean>>();
-const installing = new WeakMap<CredentialMethod, Promise<boolean>>();
+const installing = new WeakMap<CommandModule, Promise<boolean>>();
 type Display = (step: CredentialStep) => Promise<string | undefined>;
 
 registerAskHandler(handler, async (_app, ask) => { signalDecision(ask); }, async (app, ask, context, by, answer) => {
@@ -33,14 +33,14 @@ registerAskHandler(handler, async (_app, ask) => { signalDecision(ask); }, async
 
 /** A single grant publishes one version. Other calls can only reuse the finished, read-only program. */
 export async function ensureCommandTool(app: App, job: string | null, person: string, command: string, method: CredentialMethod,
-  signal: AbortSignal, live: () => Promise<boolean>, display?: Display) {
-  const provider = method.provides.commandTool!;
-  if (installedTool(app, method)) return true;
-  const tool = { source: method.kind, name: provider.name, version: provider.version };
+  signal: AbortSignal, live: () => Promise<boolean>, { display, node }: { display?: Display; node?: CommandModule }) {
+  const provider = node ?? method.provides.commandTool!;
+  if (installedTool(app, method, node)) return true;
+  const tool = { ...(node && { format: "node" }), source: method.kind, name: provider.name, version: provider.version };
   const label = `${tool.source}/${tool.name}@${tool.version}`;
   const active = async () => !signal.aborted && !method.signal.aborted && await live();
   if (!await active()) return false;
-  const current = installing.get(method);
+  const current = installing.get(provider);
   if (current) {
     await display?.({ text: `${tool.name} 已有安装申请，安装完成后会继续登录。` });
     return await untilAbort(signal, () => current) && await active();
@@ -65,8 +65,9 @@ export async function ensureCommandTool(app: App, job: string | null, person: st
         const expiresAt = new Date(Date.now() + 600_000).toISOString();
         const question = [
           job ? `**问答需要工具 · ${command}**` : `**登录需要工具 · ${method.name}**`,
-          `通过已信任的插件安装 ${label}。`,
-          `只安装这个版本。需要它的命令可以共用程序，账号各自授权。安装完成后继续${job ? "原查询" : "登录"}。请在 10 分钟内答复。`,
+          `通过已信任的插件安装${node ? " Node.js 模块" : ""} ${label}。`,
+          node ? "模块和依赖装在专用目录，查询时只读加载。安装后会继续原查询。请在 10 分钟内答复。"
+            : `只安装这个版本。需要它的命令可以共用程序，账号各自授权。安装完成后继续${job ? "原查询" : "登录"}。请在 10 分钟内答复。`,
           job ? `申请人 ${person}，运行 ${job}。` : `申请人 ${person}。`,
         ].join("\n\n");
         const ask = await askInstallation(app, job, question, { handler, tool, expiresAt, credential: method.kind }, false);
@@ -83,7 +84,7 @@ export async function ensureCommandTool(app: App, job: string | null, person: st
       await requireHostAccount(app, userId);
       await audit(app, userId, "command.install.run", target, { ask: askId, tool, result: label });
       try {
-        await publishTool(toolRoot(app, method), provider, provider.version, signal);
+        await publishTool(toolRoot(app, method, node), provider, provider.version, signal, node ? "node" : "binary");
       } catch {
         await audit(app, userId, "command.install.result", target, { ask: askId, tool, result: "安装失败" });
         if (job) await addRunEvent(app, job, "status", { text: `${provider.name} 安装失败，未执行查询。请检查插件和安装来源。`, askId });
@@ -100,9 +101,9 @@ export async function ensureCommandTool(app: App, job: string | null, person: st
     }
   };
   const task = work();
-  installing.set(method, task);
+  installing.set(provider, task);
   try { return await task; }
-  finally { installing.delete(method); }
+  finally { installing.delete(provider); }
 }
 
 // Only these host-generated messages are safe to show after the login page has already opened.
@@ -112,7 +113,7 @@ export async function prepareLoginTool(app: App, method: CredentialMethod, ctx: 
   if (!tool || ctx.commandTool) return;
   const live = async () => activeUser(await findUser(app, ctx.userId));
   try {
-    const approved = await ensureCommandTool(app, null, ctx.userId, method.name, method, ctx.signal, live, display);
+    const approved = await ensureCommandTool(app, null, ctx.userId, method.name, method, ctx.signal, live, { display });
     if (!approved) throw new LoginInstallError(`未安装 ${tool.name}。需要时可重新登录。`);
     ctx.signal.throwIfAborted();
     ctx.commandTool = commandToolContext(app, method, ctx.userId);
