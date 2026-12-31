@@ -171,6 +171,11 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
   server.get("/api/flows/:id/times", async (req) => stageTimes(app, await readFlow(app, (req.params as { id: string }).id, await visibleTo(who(req)))));
   server.get("/api/flows/agreed", async (req) => agreements(app, who(req)));
   server.delete("/api/flows/agreed/:flow", async (req) => { await takeBack(app, who(req), (req.params as { flow: string }).flow); return agreements(app, who(req)); });
+  server.get("/api/items/:id/flow/reviewers", async req => {
+    const { reviewers, reviewerQuery } = await import("./requests/reviewers.ts");
+    const q = body(reviewerQuery.pick({ stage: true }).extend({ history: z.literal("1").optional() }), req.query);
+    return reviewers({ app, readers: [who(req)], spaces: null }, { item: await itemId(req, false), stage: q.stage, history: !!q.history });
+  });
   server.get("/api/items/:id/flow", async (req) => view(app, await itemId(req, false), who(req)));
   server.post("/api/items/:id/flow", async (req) => { const id = await itemId(req, true); return view(app, id, who(req), await startFlow(app, id, body(z.object({ flow: z.string() }), req.body).flow, { actor: "owner", userId: who(req) })); });
   server.delete("/api/items/:id/flow", async (req) => { const id = await itemId(req, true); return view(app, id, who(req), await stopFlow(app, id, who(req))); });

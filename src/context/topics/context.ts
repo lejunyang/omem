@@ -15,7 +15,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
       { id: "reference", label: "引用与职责", type: "reference", many: true, change: "confirm" },
     ],
   },
-  read: { tools: ["list_topics", "preview_topic", "read_topic", "propose_topic", "preview_topic_record", "propose_topic_record", "read_topic_watch", "preview_topic_watch", "propose_topic_watch"], injections: [], search: false },
+  read: { tools: ["list_topics", "read_acceptance", "preview_topic", "read_topic", "propose_topic", "preview_topic_record", "propose_topic_record", "read_topic_watch", "preview_topic_watch", "propose_topic_watch"], injections: [], search: false },
   write: { tools: ["propose_topic", "propose_topic_record", "propose_topic_watch"], check: "试算、原权限和基准修订", review: "个人或空间管理者采用" },
   origin: { refs: ["topic:", "record:", "src:"], reader: "read_topic" },
   version: ["append"], maintenance: [], promotion: [],

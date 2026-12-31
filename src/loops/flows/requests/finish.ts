@@ -92,7 +92,7 @@ async function checkReply(app: App, ctx: Record<string, unknown>) {
   const item = await getItem(app, String(ctx.itemId));
   const pmo = await requireItemAction(app, item, false, ctx);
   const review = ctx.review as Reviewed | undefined;
-  if (review && (item.visibility === "private" || !await (await import("../engine/acceptance.ts")).currentDecision(app, item, review.stageId, review.decision)))
+  if (review && (item.visibility === "private" || !await (await import("../engine/acceptance-check.ts")).currentDecision(app, item, review.stageId, review.decision)))
     throw new HttpError(409, "验收结果已变化，请核实当前版本，不能发送这张回执");
   if (!pmo || !sameJson(ctx.to, await groupPlace(app, item, pmo.conversationId)))
     throw new HttpError(409, "原回执的目标已变化，请重新确认");

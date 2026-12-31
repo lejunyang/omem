@@ -23,7 +23,7 @@ const dates = computed(() => {
     <RowTitle :row="row" />
     <SignalList :signals="row.signals" :space="space" :item-id="row.item.id" />
     <span class="who">{{ ownerText(row) }}<RowTier :row="row" /></span>
-    <RequestProgress v-if="row.request" :request="row.request" :status="row.item.status" />
+    <RequestProgress v-if="row.request" :item="row.item.id" :request="row.request" :status="row.item.status" />
     <ul v-if="here.length" class="stages">
       <li v-for="s in here" :key="s.id"><strong>{{ s.label }}</strong><span>{{ stayed(s, now) }}</span><span v-if="s.due">计划 {{ day(s.due, now) }}</span></li>
     </ul>

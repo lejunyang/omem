@@ -1,7 +1,11 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
+import ReviewEvidence from "./ReviewEvidence.vue";
 import { approvalStates, type RequestSummary } from "../lib/overview";
 
-const props = defineProps<{ request: RequestSummary; status: string | null }>();
+const props = defineProps<{ item: string; request: RequestSummary; status: string | null }>();
+const examining = ref("");
+watch(() => [props.item, props.request], () => { examining.value = ""; });
 const reviewing = (id: string) => props.request.reviews?.some(r => r.id === id);
 const states: Record<string, string> = { doing: "进行中", gated: "等确认", blocked: "受阻", stale: "待复核" };
 </script>
@@ -14,6 +18,8 @@ const states: Record<string, string> = { doing: "进行中", gated: "等确认",
     </div>
     <div v-for="r in request.reviews" :key="r.id" class="approval">
       <strong>{{ r.stage }}</strong> · {{ approvalStates[r.status] ?? r.status }}<template v-if="r.reviewer"> · {{ r.reviewer.name }}</template>
+      <button v-if="request.canInspect" type="button" class="btn link sm" @click="examining = r.id">核对人选</button>
+      <ReviewEvidence v-if="request.canInspect && examining === r.id" :item="item" :stage="r.id" @close="examining = ''" />
     </div>
   </div>
 </template>

@@ -1,25 +1,26 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, setKv } from "../../../core/db.ts";
+import { all } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
-import { HttpError, json, sameJson } from "../../../core/util.ts";
+import { HttpError, sameJson } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { origin } from "../../../context/items/tracking/request-turn.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
 import type { Item } from "../../../context/items/store.ts";
-import { includesConversation, pmoState, requirePmo, type PmoPermit } from "../../../context/items/tracking/pmo.ts";
+export { bindRequest, itemPermit } from "../../../context/items/tracking/pmo.ts";
+import { includesConversation, itemPermit, pmoState, requirePmo, type PmoPermit } from "../../../context/items/tracking/pmo.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
 import { requesterOf, type Facts } from "./draft.ts";
 
-export async function canOfferRequest(app: App, userId: string, runId?: string | null, preview = false) {
+export async function canOfferRequest(app: App, userId: string, runId?: string | null, mode: "preview" | "read" | "offer" = "offer") {
   const turn = await origin(app, runId);
   if (!turn) return false;
   const spaces = turn.group || turn.spaceId && (await findSpace(app, turn.spaceId))?.kind !== "personal"
     ? [turn.spaceId] : (await all<{ key: string }>(app.db, "select key from kv where key like ?", "tracking_pmo_here:%"))
       .filter(r => r.key.startsWith("tracking_pmo_here:")).map(r => r.key.slice("tracking_pmo_here:".length));
   for (const id of spaces) {
-    if (!id || !await can(app, userId, "items.edit", id)) continue;
+    if (!id || !await can(app, userId, mode === "read" ? "flows.view" : "items.edit", id)) continue;
     const p = await pmoState(app, id);
-    if ((p.enabled || preview && p.ready && p.mode === "observe") && includesConversation(p, turn.conversationId)) return true;
+    if ((p.enabled || mode !== "offer" && p.ready && p.mode === "observe") && includesConversation(p, turn.conversationId)) return true;
   }
   return false;
 }
@@ -46,12 +47,6 @@ export async function requireRequest(app: App, facts: Facts, permit: PmoPermit |
       !await can(app, facts.ownerId, "space.read", facts.spaceId))
     throw new HttpError(403, "提出人或负责人已没有办理这件事的权限，请重新核实");
 }
-
-// An accepted item survives deactivation. Only the authorization for actions still to be started is local.
-const key = (itemId: string) => `tracking_pmo_item:${itemId}`;
-export const bindRequest = (app: App, itemId: string, permit: PmoPermit) => setKv(app.db, key(itemId), JSON.stringify(permit));
-export const itemPermit = async (app: App, itemId: string) => json<PmoPermit | undefined>((await one<{ value: string }>(app.db,
-  "select value from kv where key=?", key(itemId)))?.value, undefined);
 
 /** An ordinary flow has no request event and keeps its own approvals. Old accepted items without a grant cannot auto-resume. */
 export async function requireItemAction(app: App, item: Item, tickets = false, source?: Record<string, unknown>) {

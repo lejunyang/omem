@@ -1,5 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, one, setKv } from "../../../core/db.ts";
+import { seqEvery } from "../../../core/seq.ts";
+import { canReadThread, findThread } from "../../../kernel/agent/session/threads.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError, json, newId, sameJson } from "../../../core/util.ts";
 import { lapseAsk } from "../../../kernel/asks/asks.ts";
@@ -59,4 +61,24 @@ export async function requirePmo(app: App, spaceId: string, permit: PmoPermit | 
     throw new HttpError(409, "当前空间、话题或设备未获准受理，或受理设置已变化。原确认失效，已有事项保留。");
   if (tickets && !policy.tickets) throw new HttpError(409, "当前空间只允许本地交付，未开放建外部单据。请改用不建单的流程。");
   return policy;
+}
+
+// An accepted item survives deactivation. Only the authorization for actions still to be started is local.
+const itemKey = (itemId: string) => `tracking_pmo_item:${itemId}`;
+export const bindRequest = (app: App, itemId: string, permit: PmoPermit) => setKv(app.db, itemKey(itemId), JSON.stringify(permit));
+export const itemPermit = async (app: App, itemId: string) => json<PmoPermit | undefined>((await one<{ value: string }>(app.db,
+  "select value from kv where key=?", itemKey(itemId)))?.value, undefined);
+
+/** For a shared, readable request. Observation can inspect a past permit. It cannot reactivate it. */
+export async function visiblePermit(app: App, itemId: string, space: string, readers: readonly string[],
+  turn?: { conversation: string; group: boolean }) {
+  const permit = await itemPermit(app, itemId);
+  if (!permit || permit.spaceId !== space || !readers.length) return;
+  const p = await pmoState(app, space);
+  if (!p.ready || p.mode === "off" || !includesConversation(p, permit.conversationId) ||
+      turn && (!includesConversation(p, turn.conversation) || turn.group && turn.conversation !== permit.conversationId)) return;
+  const thread = await findThread(app, permit.conversationId);
+  if (!thread || (thread.settings.group ? thread.spaceId !== space :
+      !await seqEvery(readers, user => canReadThread(app, user, thread)))) return;
+  return permit;
 }

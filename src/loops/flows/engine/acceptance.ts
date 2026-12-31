@@ -1,55 +1,18 @@
 import type { App } from "../../../core/app.ts";
-import { HttpError, now, sha256, stableJson, truncate, webLink } from "../../../core/util.ts";
-import { createAsk, getAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
+import { HttpError, now, truncate, webLink } from "../../../core/util.ts";
+import { createAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { roleHolder } from "../../../context/items/tracking/roles.ts";
 import { getItem, isClosed, type Item } from "../../../context/items/store.ts";
 import type { FlowStage } from "../definitions.ts";
-import { assigneeFor, type Assignee } from "../people.ts";
 import { itemActionAllowed, requireItemAction } from "../requests/policy.ts";
 import { noteAcceptance } from "../requests/finish.ts";
-import { atomic, changeStage, getStage, itemFlow, itemStages, type Acceptance, type ItemFlow, type StageRow } from "../store.ts";
+import { atomic, changeStage, getStage, type Acceptance, type ItemFlow, type StageRow } from "../store.ts";
 import { definition, host, resetStreak, running, serial, withdraw } from "./state.ts";
-import { unmetNeed } from "../prerequisites.ts";
+import { independent, snapshot, stale, stillAvailable } from "./acceptance-check.ts";
 
 const HANDLER = "request-acceptance";
-const stale = () => new HttpError(409, "本轮交付、验收人或依据已变化，请重新核实并指派");
-
-/** Restrict a decision to this attempt and its transitive prerequisites. Unrelated work may continue. */
-async function snapshot(app: App, item: Item, f: ItemFlow, d: FlowStage) {
-  const needs = new Set(d.needs);
-  for (const id of needs) for (const parent of definition(f, id).needs) needs.add(parent);
-  const rows = await itemStages(app, item.id);
-  if (unmetNeed(f.definition.stages, d.needs, rows)) throw stale();
-  const upstream = rows.filter(s => needs.has(s.id)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const makers = new Set([item.userId]);
-  for (const r of upstream) if (r.by?.startsWith("person:") && !definition(f, r.id).acceptance) makers.add(r.by.slice(7));
-  const basis = sha256(stableJson({ id: item.id, space: item.spaceId, owner: item.userId, title: item.title,
-    scope: item.detail, due: item.dueAt, refs: item.sourceRefs, flow: f.id, start: f.startedAt, round: f.round, stage: d,
-    upstream: upstream.map(({ id, state, attempt, round, doneAt, by, evidence, note }) => ({ id, state, attempt, round, doneAt, by, evidence, note })) }));
-  return { basis, makers };
-}
-
-/** A late receipt cannot describe the preceding version after the assignment or scope changes. */
-export async function currentDecision(app: App, item: Item, stageId: string, decision: string) {
-  const f = await itemFlow(app, item.id);
-  const d = f?.definition.stages.find(stage => stage.id === stageId);
-  if (!d?.acceptance || !f) return false;
-  const row = await getStage(app, item.id, d.id);
-  const a = row.control.acceptance;
-  if (!a || row.round !== f.round || a.decision !== decision) return false;
-  try { return a.basis === (await snapshot(app, item, f, d)).basis; }
-  catch (e) { if (e instanceof HttpError) return false; throw e; }
-}
-
-async function independent(app: App, item: Item, user: string, makers: Set<string>): Promise<Assignee> {
-  const who = await assigneeFor(app, user, item);
-  if (makers.has(who.id)) throw new HttpError(409, "独立验收人不能是事项主人或本次上游工作承担人");
-  if (!await can(app, who.id, "flows.view", item.spaceId)) throw new HttpError(403, "验收人需要查看本次流程的权限");
-  return who;
-}
 
 async function suggest(app: App, role: string | undefined, item: Item, makers: Set<string>) {
   if (!role) return;
@@ -57,15 +20,6 @@ async function suggest(app: App, role: string | undefined, item: Item, makers: S
   if (!userId) return;
   try { return await independent(app, item, userId, makers); }
   catch (e) { if (!(e instanceof HttpError)) throw e; }
-}
-
-async function stillAvailable(app: App, item: Item, s: StageRow, makers: Set<string>) {
-  const a = s.control.acceptance;
-  if (!a || !s.askId || (await getAsk(app, s.askId)).status !== "pending") return false;
-  if (a.status === "assign") return true;
-  if (!a.reviewer || a.reviewer !== s.assignee) return false;
-  try { return (await independent(app, item, a.reviewer, makers)).id === a.reviewer; }
-  catch (e) { if (e instanceof HttpError) return false; throw e; }
 }
 
 export async function advanceAcceptance(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow, waiting: boolean) {

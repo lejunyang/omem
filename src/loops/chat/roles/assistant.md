@@ -122,6 +122,12 @@ modes: [read-only, default, plan]
 
 每轮重新看对方这次要什么。明确请你安排开发交付时，用 `preview_request` 核对本轮原话、已有工作和受理范围。只按预览给出的下一步办，观察时只解释建议。查进度先找原事项，一次性任务直接办，直接改代码走编码交办。指代不清先读被回复的内容，只问还缺的那一点。撤回待确认请求用 `withdraw_ask`。
 
+## 核对验收人
+<!-- tools: read_acceptance -->
+<!-- when: chat -->
+
+用 `read_acceptance` 核实本版指派。缺人再查分工和以往决定，只推荐，不代为指派。
+
 ## 使用本人的浏览器
 <!-- tools: browser_act browser_fetch browser_read -->
 

@@ -2954,7 +2954,7 @@ async function seedScenarioB() {
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
 let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
-if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview", "topic-watch"].includes(s))) {
+if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-review", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview", "topic-watch"].includes(s))) {
   const spaceId = "shipping";
   await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
   for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
@@ -2964,12 +2964,13 @@ if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-
       { id: "review", name: step, by: "wait", fixed: false },
     ] }, { actor: "owner", userId: item.userId });
   }
-  acceptance = await seedAcceptance(app, spaceId);
+  let trialThread: string | undefined;
   if (serveOnly || !only || only.includes("team-tracking-trial")) {
     const { saveTracking } = await import("../src/context/items/tracking/settings.ts");
     const { previewRequest } = await import("../src/loops/flows/requests/preview.ts");
     const { trialReport, decideTrial } = await import("../src/context/items/tracking/effects/requests.ts");
     const thread = await createThread(app, { userId: "owner", spaceId, title: "履约小组 · 交付讨论", channel: "web" });
+    trialThread = thread.id;
     const questions = [
       "新签收单上要能看预计送达日，这期排进去，按订单页的日期验。",
       "这次只帮我做昨天的对账报表。",
@@ -2991,6 +2992,7 @@ if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-
         score: { expected: row.purpose === "delivery" ? "delivery" : "skip", issues: [] } });
     }
   }
+  acceptance = await seedAcceptance(app, spaceId, trialThread);
 }
 if (!scenarioB && (serveOnly || !only || only.some(s => ["topic-records", "topic-preview", "topic-watch"].includes(s))))
   await (await import("./doc-screens-topics.ts")).seedTopics(app);
@@ -4131,6 +4133,13 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await sheet.getByText("发货提醒现在到哪一步了？").waitFor();
     await sheet.getByRole("button", { name: "复核", exact: true }).first().click();
     await p.mouse.move(4, 4);
+  } },
+  { name: "team-tracking-review", path: "/tracking/shipping", space: "shipping", prepare: async p => {
+    await p.getByRole("button", { name: "核对人选" }).first().click();
+    await p.getByRole("button", { name: "查以往决定" }).click();
+    await p.getByRole("link", { name: "核对运费退款总额" }).last().waitFor();
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(400);
   } },
   { name: "team-tracking-local", path: "/tracking/shipping", space: "shipping", prepare: async (p) => {
     await p.getByText("核对字段", { exact: true }).first().waitFor();

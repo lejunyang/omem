@@ -33,6 +33,7 @@ const rules: Record<string, RouteRule> = {
   // 自己答应过哪些流程以后都自动开始，和收回。
   "GET /api/flows/agreed": "self",
   "DELETE /api/flows/agreed/:flow": "self",
+  "GET /api/items/:id/flow/reviewers": cap("flows.view", "item:p.id"),
   "GET /api/items/:id/flow": cap("flows.view", "item:p.id"),
   "POST /api/items/:id/flow/changes/:change": cap("flows.operate", "item:p.id"),
   "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),

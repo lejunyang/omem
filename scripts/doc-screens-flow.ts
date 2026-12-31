@@ -6,7 +6,8 @@ import { saveTracking } from "../src/context/items/tracking/settings.ts";
 import { bindRequest } from "../src/loops/flows/requests/policy.ts";
 import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
-import { createAsk, getAsk } from "../src/kernel/asks/asks.ts";
+import { saveFlow } from "../src/loops/flows/definitions.ts";
+import { answerAsk, createAsk, getAsk } from "../src/kernel/asks/asks.ts";
 import { reportStage, startFlow } from "../src/loops/flows/engine.ts";
 import { getStage } from "../src/loops/flows/store.ts";
 import { flowQuestionCard } from "../src/loops/flows/stages/dependencies.ts";
@@ -35,19 +36,32 @@ export async function seedFlowDecision(app: App, spaceId: string) {
 }
 
 /** Run the real local request stage with a synthetic team, no issuance or delivery to an external service. */
-export async function seedAcceptance(app: App, spaceId: string) {
+export async function seedAcceptance(app: App, spaceId: string, thread?: string) {
   const reviewer = "demo-reviewer";
   await createUser(app, { id: reviewer, name: "小陈" });
   await saveRole(app, { id: "demo-review", name: "验收成员", scope: "space", permissions: ["space.read", "items.view", "work.view"] });
   await addMember(app, spaceId, reviewer, "demo-review");
-  const conversation = await createThread(app, { channel: "web", userId: "owner", spaceId, title: "本次交付" });
-  const { pmo } = await saveTracking(app, spaceId, "owner", { pmo: { mode: "assist", tickets: false } });
+  const previous = "demo-earlier-reviewer";
+  await createUser(app, { id: previous, name: "小周" });
+  await addMember(app, spaceId, previous, "demo-review");
+  const conversationId = thread ?? (await createThread(app, { channel: "web", userId: "owner", spaceId, title: "本次交付" })).id;
+  const { pmo } = await saveTracking(app, spaceId, "owner", {
+    pmo: { mode: "assist", tickets: false, conversations: [conversationId] },
+    roles: [{ id: "reviewers", label: "业务验收", who: reviewer }],
+  });
+  const begin = async (item: { id: string; userId: string }) => {
+    await addItemEvent(app, item.id, "request", "已确认本次交付范围", "owner");
+    await bindRequest(app, item.id, { spaceId, conversationId, revision: pmo!.revision! });
+    await startFlow(app, item.id, "demo-local-review", { actor: "owner", userId: item.userId });
+    return async () => getAsk(app, (await getStage(app, item.id, "accept")).askId!);
+  };
+  await saveFlow(app, JSON.stringify({ id: "demo-local-review", name: "交付核实", stages: [
+    { id: "accept", name: "业务验收", by: "wait", acceptance: { independent: true, role: "reviewers" }, fixed: true, note: "核对商品明细、退款合计与尾差去向。" },
+  ] }), "owner");
+  const prior = await begin(await upsertItem(app, undefined, { spaceId, title: "核对运费退款总额", kind: "todo" }, "user"));
+  await answerAsk(app, (await prior()).id, { value: { reviewer: previous, version: "第 1 版，运费只退一次" }, by: "owner" });
+  await answerAsk(app, (await prior()).id, { choice: 0, by: previous });
   const item = await upsertItem(app, undefined, { spaceId, title: "按商品行核对退款金额", detail: "拆成多行时总金额不变，尾差归最后一行。", kind: "todo" }, "user");
-  await addItemEvent(app, item.id, "request", "已确认本次交付范围", "owner");
-  await bindRequest(app, item.id, { spaceId, conversationId: conversation.id, revision: pmo!.revision! });
-  await startFlow(app, item.id, { name: "交付核实", stages: [
-    { id: "accept", name: "业务验收", by: "wait", acceptance: { independent: true }, fixed: true, note: "核对商品明细、退款合计与尾差去向。" },
-  ] }, { actor: "owner", userId: item.userId });
-  const ask = async () => getAsk(app, (await getStage(app, item.id, "accept")).askId!);
+  const ask = await begin(item);
   return { item, ask, reviewer };
 }

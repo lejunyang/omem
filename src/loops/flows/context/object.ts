@@ -27,21 +27,22 @@ export const flowReader: ObjectReader = {
       const evidence = `${at}&stage=${key}`;
       values.push({ field: "stage", value: stage.name, key, state: "recorded", evidence });
       values.push({ field: "state", value: row?.state, key, state: row ? "recorded" : "unknown", evidence });
+      let assignee = flow.endedAt ? undefined : row?.assignee || undefined;
       if (stage.acceptance) {
-        const a = row?.control.acceptance;
-        const status = flow.endedAt && !a?.decision ? "stopped" : a?.status ?? "pending";
+        const { checkedAcceptance } = await import("../engine/acceptance-check.ts");
+        const { status, record: a } = await checkedAcceptance(app, item, flow, stage, row);
+        if (status !== "review") assignee = undefined;
         const confirmed = a?.decidedAt ? { confirmedBy: a.reviewer, asOf: a.decidedAt } : {};
         values.push({ field: "acceptance", value: status, key, state: "recorded", evidence, ...confirmed });
-        values.push({ field: "reviewer", value: a?.reviewer, key, state: a?.reviewer ? "recorded" : "unknown", evidence });
+        values.push({ field: "reviewer", value: a?.reviewer, key, state: a?.reviewer ? "recorded" : "unknown", evidence, confirmedBy: a?.assignedBy });
         values.push({ field: "deliverable", value: a?.version, key, state: a?.version ? "reported" : "unknown", evidence });
       }
-      const assignee = flow.endedAt ? undefined : row?.assignee || undefined;
       const assignment = assignee && row?.control.assignment;
       values.push({ field: "assignee", value: assignee, state: assignee ? "recorded" : "unknown",
         evidence: assignment ? evidence + "&assignment=" + assignment : evidence, key });
     }
     const updatedAt = [flow.startedAt, flow.endedAt, latest?.at, ...rows.map(s => s.since)].filter((s): s is string => !!s).sort().at(-1)!;
-    const revision = sha256(JSON.stringify([at, flow.endedAt, latest?.id, flow.definition.stages.map(s => [s.id, s.name]),
+    const revision = sha256(JSON.stringify([at, flow.endedAt, latest?.id, values.filter(v => v.field === "acceptance"), flow.definition.stages.map(s => [s.id, s.name]),
       rows.map(s => [s.id, s.state, s.round, s.assignee, s.since, s.control.acceptance, s.control.assignment]).sort()]));
     return { status: "found", records: [{ ref, spaceId: item.spaceId, revision, updatedAt, values }] };
   },
