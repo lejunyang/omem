@@ -1,6 +1,6 @@
 # Wiki 目录提纲
 
-空间的**目录提纲**决定 Wiki 收哪些问题、每类页面怎么写。一个栏目可以管一整个目录。栏目总数不限，首次起草建议先列三到六个。目录层级、页面路径和所属栏目分别维护。
+空间的**目录提纲**决定 Wiki 收哪些问题、每类页面怎么写。一个栏目可以管一整个目录。栏目总数不限，首次起草建议先列三到六个。目录层级、页面路径和所属栏目分别维护。如何逐层浏览大目录、迁移时怎样保留链接，见[目录与引用评估](wiki-portability.md)。
 
 代码在 `src/context/wiki/outline/`：`schema.ts`（数据形状）、`sections.ts`（栏目文件）、`templates.ts`（内置模板）、`pages.ts`（页面归哪个栏目、环境里的目录、复查）、`planning.ts`（规划和写作的任务文字、检查交回的计划）、`proposal.ts`（提议）、`samples.ts`（样张和接着写的提问）、`state.ts`（自动规划要不要先等着）、`progress.ts`（走到哪一步，给网页看）、`gate.ts` 和 `sweep.ts`（该不该单独成页，见第 4 节）。工具在 `tools/outline.ts`，接口在 `http/outline.ts`。
 
