@@ -9,8 +9,9 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
 import UiDateTime from "../../../ui/UiDateTime.vue";
+import TopicWatch from "../components/TopicWatch.vue";
 import TopicRows from "../components/TopicRows.vue";
-import { askFor, base, phrase, roots, scopeName, shortTime, type Catalog, type Head, type Past, type Request, type Result } from "../lib/model";
+import { askFor, available, base, phrase, roots, scopeName, shortTime, type Catalog, type Head, type Past, type Request, type Result } from "../lib/model";
 
 const TopicEditor = defineAsyncComponent(() => import("../components/TopicEditor.vue"));
 const ProposalDetail = defineAsyncComponent(() => import("../../improve/components/ProposalDetail.vue"));
@@ -28,6 +29,11 @@ const effective = ref<string | null>(null), known = ref<string | null>(null), ti
 const editing = ref<{ head?: Head; pause?: boolean; restore?: Past }>();
 const proposal = ref<Request>(), showHistory = ref(false), past = ref<Past[]>(), historyError = ref("");
 const canEdit = computed(() => !!catalog.value?.groups.length && state.me?.role !== "observer");
+const watcherFields = computed(() => {
+  const t = topic.value;
+  const group = catalog.value?.groups.find(g => g.scope === t?.scope);
+  return group && t ? available(group, t.draft) : [];
+});
 const activeRows = computed(() => !!topic.value && result.value?.head.revision === topic.value.revision);
 const message = (e: unknown) => (e as Error).message;
 let generation = 0, seq = 0, request = 0;
@@ -171,6 +177,8 @@ void load();
             <span><Icon :name="topic.scope === 'personal' ? 'lock' : 'layers'" :size="14" />{{ scopeName[topic.scope] }}</span>
             <span>{{ currentSpace()?.name }} · {{ roots[topic.draft.root] }}</span>
             <span class="spacer" />
+            <TopicWatch v-if="canEdit && topic.enabled" :key="topic.revision" :head="topic" :space="space"
+              :fields="watcherFields" :rows="activeRows && result ? result.rows : []" @proposed="proposed" />
             <RouterLink :to="ask">{{ topic.draft.model ? "请助手核对凭据" : "带着专题提问" }} <Icon name="right" :size="13" /></RouterLink>
           </div>
           <p v-if="!topic.enabled" class="notice">专题已停用，原记录和修订历史仍保留。恢复前会重新核对字段和范围。</p>

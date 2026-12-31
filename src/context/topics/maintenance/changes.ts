@@ -4,7 +4,7 @@ import { digest } from "../schema.ts";
 import type { Prepared, Row } from "../read.ts";
 import type { Point, Policy } from "./policy.ts";
 
-export type Wake = { key: string; from: number; end: number; field: string; ref: string };
+export type Wake = { key: string; from: number; end: number; date?: string; field: string; ref: string };
 export type Shape = { match: boolean; fields: Record<string, string> };
 const shift = (date: string, days: number) => new Date(Date.parse(date) - days * 86400_000).toISOString().slice(0, 10);
 
@@ -25,7 +25,7 @@ export function windows(p: Prepared, policy: Policy, row: Row, at: number): Wake
     const from = date || !r.days ? zoneMidnight(shift(date ? v.value : zonedParts(end, zone).date, r.days), zone).getTime()
       : end - r.days * 86400_000;
     const key = digest([p.ctx.viewer, p.ctx.space, ref, v.field, end, v.field.startsWith("records.") ? row.ref : v.key]);
-    unique.set(key, { key, from, end, field: v.field, ref });
+    unique.set(key, { key, from, end, date: date ? v.value : undefined, field: v.field, ref });
   }
   return [...unique.values()].sort((a, b) => a.from - b.from);
 }

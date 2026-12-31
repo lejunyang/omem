@@ -27,7 +27,7 @@ async function refresh(p: Prepared, policy: Policy, slot: Point, at: number, cac
   return { title: title(row, p), row, fresh };
 }
 
-type Review = { key: string; title: string; ref: string; field: string; end: string; topics: string[] };
+type Review = { key: string; title: string; ref: string; field: string; end: string; date?: string; topics: string[] };
 /** Merge across this viewer's own subscriptions only. No title, count or reason survives a failed re-read. */
 async function pending(ctx: View, topic: string, at: number, cache: Cache) {
   const due = await all<Point & { topic_id: string }>(ctx.app.db,
@@ -38,7 +38,7 @@ async function pending(ctx: View, topic: string, at: number, cache: Cache) {
   const result = new Map<string, Review>();
   const add = (wake: Wake, name: string, id: string, field: string) => {
     const r = result.get(wake.key) ?? { key: wake.key, title: name, ref: wake.ref, field,
-      end: new Date(wake.end).toISOString(), topics: [] as string[] };
+      end: new Date(wake.end).toISOString(), date: wake.date, topics: [] as string[] };
     if (!r.topics.includes(id)) r.topics.push(id);
     result.set(wake.key, r);
   };

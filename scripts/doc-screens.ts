@@ -2954,7 +2954,7 @@ async function seedScenarioB() {
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
 let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
-if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview"].includes(s))) {
+if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview", "topic-watch"].includes(s))) {
   const spaceId = "shipping";
   await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
   for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
@@ -2992,7 +2992,7 @@ if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-
     }
   }
 }
-if (!scenarioB && (serveOnly || !only || only.some(s => ["topic-records", "topic-preview"].includes(s))))
+if (!scenarioB && (serveOnly || !only || only.some(s => ["topic-records", "topic-preview", "topic-watch"].includes(s))))
   await (await import("./doc-screens-topics.ts")).seedTopics(app);
 const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
@@ -4109,6 +4109,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
+  { name: "topic-watch", path: "/topics", space: "personal", prepare: async p => {
+    await p.getByRole("button", { name: "待复查 1" }).click();
+    await p.getByRole("dialog", { name: "个人订阅" }).getByText("停止订阅").waitFor();
+    await p.mouse.move(4, 4);
+  } },
   { name: "topic-records", path: "/topics", space: "personal", prepare: async p => {
     await p.getByRole("heading", { name: /PJ-2041/ }).first().waitFor();
     await p.mouse.move(4, 4);

@@ -87,6 +87,7 @@ export function previewWatch(ctx: View, input: Input) {
     const seal = digest([ctx.viewer, space, topic, revision, base, settings, refs?.refs.slice().sort(), sample?.rows]);
     return {
       seal, name: head.draft.name, count: refs?.refs.length ?? 0, sample,
+      dueLabel: p?.fields.find(f => f.field === settings?.review?.field)?.label,
       fields: p?.fields.filter(f => settings?.fields.includes(f.field)).map(f => f.label) ?? [],
       costs: { models: 0, messages: 0, businessWrites: 0 },
       note: settings ? "先以可见存量为起点。之后只在本机核对变化和约定时间，结果只对本人可见，不调用模型或外发。" : "停止本人在本机的核对。原专题、事项和其他人的选择不变。",

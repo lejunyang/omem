@@ -197,7 +197,7 @@ it("保修只核对临期且维修未结束的那件。另一台同型号物品�
   }
   await subscribe(head, { fields: ["records.through"], review: { field: "records.through", days: 3, onlyOpenItem: true } });
   expect(await tick(app)).toMatchObject({ watches: 1, committed: 2, failed: 0 });
-  expect((await report(head)).review).toMatchObject([{ ref: "item:" + repair.id, title: "M-001" }]);
+  expect((await report(head)).review).toMatchObject([{ ref: "item:" + repair.id, title: "M-001", date: "2025-04-02" }]);
   expect((await all(app.db, "select id from items"))).toHaveLength(1);
   await deleteSource(app, sources[0]);
   expect((await report(head)).review).toEqual([]);

@@ -8,6 +8,9 @@ import { proposeFacts } from "../src/context/topics/records/proposal.ts";
 import { decideProposal } from "../src/kernel/proposals/service.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { upsertItem } from "../src/context/items/store.ts";
+import { previewWatch } from "../src/context/topics/maintenance/policy.ts";
+import { offerWatch } from "../src/context/topics/maintenance/proposal.ts";
+import { sweep } from "../src/context/topics/maintenance/worker.ts";
 import { current } from "../src/context/topics/store.ts";
 
 /** All approvals stay in the disposable example database. */
@@ -28,7 +31,7 @@ export async function seedTopics(app: App) {
   const head = await save({ space, scope, topic: prior.id, base: prior.revision, draft });
   const repair = await upsertItem(app, undefined, { spaceId: space, title: "投影仪更换镜头", kind: "todo" }, "user");
   for (const [i, serial] of ["PJ-2041", "PJ-2052"].entries()) {
-    const model = "便携投影仪 A", start = i ? "2025-05-16" : "2025-02-03", end = i ? "2027-05-15" : "2028-02-02";
+    const model = "便携投影仪 A", start = i ? "2025-05-16" : "2025-02-03", end = new Date(Date.now() + (i ? 3 : 5) * 86400_000).toISOString().slice(0, 10);
     const source = await upsertSource(app, { spaceId: space, kind: "note", uri: "note:projector-" + i, title: model + " · 保修凭据",
       text: ["设备编号 " + serial, "型号 " + model, "起保日期 " + start, "保修到期 " + end, ...(i ? [] : [repair.title])].join("\n") });
     const pick = (field: string, n: number, quote: string, target?: string) => ({ field, source: { ref: `src:${source.id}#L${n}-L${n}`, quote, target } });
@@ -38,6 +41,11 @@ export async function seedTopics(app: App) {
     const { seal } = await previewFacts(view, change);
     await adopt(await proposeFacts(view, { ...change, seal }, null));
   }
+  const subscription = { space, topic: head.id, revision: head.revision,
+    settings: { fields: ["records.through", "items.status"], review: { field: "records.through", days: 7, onlyOpenItem: true } } };
+  const { seal } = await previewWatch(view, subscription);
+  await adopt(await offerWatch(view, { ...subscription, seal }, null));
+  await sweep(app);
   await save({ space, scope, template: "commitments" });
   await save({ space, scope, template: "guide" });
   await save({ space: "shipping", scope: "space", template: "delivery" });

@@ -63,7 +63,7 @@ export const watchProposal: ProposalKind = {
         ...(settings ? [
           { label: "复核范围", before: null, after: (settings.refs ? "仅指定记录" : "本专题现有和新增的可读记录") + "，现有 " + preview.count + " 条" },
           { label: "变化字段", before: null, after: preview.fields.join("、") },
-          { label: "到期复查", before: null, after: due ? `${due.field} 提前 ${due.days} 天${due.onlyOpenItem ? "，只核对仍在进行的事项" : ""}` : "不设到期复查" },
+          { label: "到期复查", before: null, after: due ? `${preview.dueLabel}${due.days ? "提前 " + due.days + " 天" : "当天"}${due.onlyOpenItem ? "，只核对仍在进行的事项" : ""}` : "不设到期复查" },
         ] : []),
       ];
     } catch (e) {
