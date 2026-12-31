@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../../core/db.ts";
 import { seqMap } from "../../../../core/seq.ts";
-import { HttpError, newId, now } from "../../../../core/util.ts";
+import { HttpError, json, newId, now } from "../../../../core/util.ts";
 import { requirePerm } from "../../../../kernel/identity/permissions.ts";
 import { keyId, readLabel, stampOf, unpack, type Label } from "./expectations.ts";
 import { Unavailable } from "./evidence.ts";
@@ -23,9 +23,21 @@ async function disjoint(app: App, user: string, purpose: Cohort["purpose"], labe
     "select revisions from eval_cohorts where user_id=? and purpose<>?", user, purpose);
   const ids = new Set(occupied.flatMap(r => JSON.parse(r.revisions) as string[]));
   if (!ids.size) return;
+  const groups = new Map<string, string[]>();
+  const link = (run: string, group: string) => groups.set(run, [...(groups.get(run) ?? []), group]);
+  // A diagnostic can have its own case while sharing the original task or a multi-turn case.
+  const cases = await all<{ id: string; turns: string }>(app.db,
+    "select id,turns from eval_cases where user_id=? and kind in ('session','knowledge')", user);
+  for (const c of cases) {
+    const turns = json<{ runId: string }[]>(c.turns, []);
+    if (turns.length > 1) for (const t of turns) link(t.runId, "case:" + c.id);
+  }
+  const tasks = await all<{ run_id: string; task_id: string }>(app.db, `select run_id,task_id from reply_outcomes
+    where task_id is not null and run_id in (select run_id from eval_expectations where user_id=? and state='reviewed')`, user);
+  for (const row of tasks) link(row.run_id, "task:" + row.task_id);
   const identities = (r: Label) => {
     const { key } = unpack(r), count = key.required.reduce((n, g) => n + g.anyOf.length, 0);
-    return [`case:${r.case_id}`, `turn:${r.run_id}`, `family:${r.family.trim().normalize("NFKC").toLowerCase()}`,
+    return [...(groups.get(r.run_id) ?? []), `case:${r.case_id}`, `turn:${r.run_id}`, `family:${r.family.trim().normalize("NFKC").toLowerCase()}`,
       ...stampOf(r).slice(0, count || undefined).map(s => `object:${s.object}`)];
   };
   const proposed = new Set(labels.flatMap(identities));

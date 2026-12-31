@@ -468,6 +468,10 @@ export async function getCase(app: App, id: string, userId: string): Promise<Eva
 }
 
 export type CaseFilter = { userId: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
+const containsRun = "(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))";
+export const removedCaseFor = (app: App, user: string, runId: string) =>
+  one(app.db, `select 1 from eval_cases where user_id=? and status='deleted' and ${containsRun} limit 1`, user, runId, runId);
+
 export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
   const where = ["user_id = ?", "status != 'deleted'"];
   const params: (string | number)[] = [f.userId];
@@ -487,7 +491,7 @@ export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
     const userId = f.userId;
     let id = f.runId;
     try { id = (await resolveCaseRun(app, id, userId)).id; } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
-    where.push("(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))");
+    where.push(containsRun);
     params.push(id, id);
   }
   if (f.q?.trim()) {

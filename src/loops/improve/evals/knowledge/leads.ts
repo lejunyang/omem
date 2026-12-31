@@ -8,7 +8,7 @@ import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { conversationOfRun } from "../../../../kernel/asks/asks.ts";
 import { getRun } from "../../../../kernel/agent/runs/read.ts";
 import { defaultSchedule } from "../../../../kernel/runs/scheduler.ts";
-import { listCases, getCase, type EvalCase } from "../cases.ts";
+import { listCases, getCase, removedCaseFor, type EvalCase } from "../cases.ts";
 import { caseQuestions } from "../turns.ts";
 import type { Question } from "../../replay/questions.ts";
 import { Unavailable } from "./evidence.ts";
@@ -63,17 +63,20 @@ export async function nominate(app: App, user: string, runId: string, request: z
 }
 
 /** Keep the question and which turns it came from. No command tape, original answer or generated key. */
-export async function questionOnly(app: App, user: string, q: Question, turns: Question[], by: "owner" | "assistant", signal: string) {
+export async function questionOnly(app: App, user: string, q: Question, turns: Question[], by: "owner" | "assistant",
+  signal: string, reuse: "overlap" | "single" = "overlap") {
   await requirePerm(app, user, "improve.cases.edit");
   const key = await scopeKey(app, user, q.run.id, q.spaceId);
   for (const t of turns) {
     if (t.spaceId !== q.spaceId || await scopeKey(app, user, t.run.id, t.spaceId) !== key) throw new Unavailable();
-    const prior = await one<{ status: string }>(app.db, "select status from eval_cases where user_id=? and base_run_id=? and status='deleted'", user, t.run.id);
-    if (prior) throw new HttpError(409, "这个问题已被移除");
+    if (await removedCaseFor(app, user, t.run.id)) throw new HttpError(409, "这个问题已被移除");
   }
   for (const t of turns) {
-    const [c] = await listCases(app, { userId: user, runId: t.run.id, status: "all" });
-    if (c) return c;
+    const matching = await listCases(app, { userId: user, runId: t.run.id, status: "all" });
+    // Nightly collection follows an existing task. An explicit diagnostic is scoped to one original turn.
+    const prior = reuse === "overlap" ? matching[0] : matching.find(c => c.kind === "knowledge" &&
+      c.baseRunId === t.run.id && c.turns.length === 1 && c.turns[0].runId === t.run.id);
+    if (prior) return prior;
   }
   const id = newId("ec"), at = now();
   const questions = turns.map(t => ({ runId: t.run.id, asOf: t.asOf, question: t.question, asker: t.asker ?? "", original: { answer: "" } }));

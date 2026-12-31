@@ -6,7 +6,7 @@ import { HttpError } from "../../../../core/util.ts";
 import { can, requirePerm } from "../../../../kernel/identity/permissions.ts";
 import { runSpaceLimit } from "../../../../kernel/identity/run-subjects.ts";
 import { caseQuestions } from "../turns.ts";
-import { listCases } from "../cases.ts";
+import { listCases, removedCaseFor } from "../cases.ts";
 import { questionOnly, scopeKey } from "./leads.ts";
 import { inspectReference, Unavailable } from "./evidence.ts";
 import { saveDraft } from "./expectations.ts";
@@ -32,6 +32,7 @@ type ImportResult = { key: string } & (
 
 async function importOne(app: App, user: string, row: Sample, apply: boolean): Promise<ImportResult> {
   const { anchor } = await caseQuestions(app, row.run, { scope: "turn" }, user);
+  if (row.run !== anchor.run.id) return { key: row.key, status: "changed" };
   await scopeKey(app, user, row.run, anchor.spaceId);
   const r = row.target;
   if (r.kind === "memory" || !await can(app, user, "space.read", anchor.spaceId)) throw new Unavailable();
@@ -44,14 +45,15 @@ async function importOne(app: App, user: string, row: Sample, apply: boolean): P
   const evidence = await inspectReference(app, user, spaces ?? [found.space_id], r);
   if (row.hash !== found.hash) return { key: row.key, status: "changed" };
   if (row.workTerm && (!evidence.work || r.from) || !row.workTerm && evidence.ignored) return { key: row.key, status: "mode" };
-  const [prior] = await listCases(app, { userId: user, runId: row.run, status: "all" });
-  if (prior && await one(app.db, "select 1 from eval_expectations where case_id=?", prior.id))
-    return { key: row.key, status: "existing", case: prior.id };
-  if (await one(app.db, "select 1 from eval_cases where base_run_id=? and user_id=? and status='deleted'", row.run, user))
-    return { key: row.key, status: "removed" };
+  const matching = await listCases(app, { userId: user, runId: row.run, status: "all" });
+  for (const prior of matching) {
+    if (await one(app.db, "select 1 from eval_expectations where user_id=? and case_id=? and run_id=? limit 1", user, prior.id, row.run))
+      return { key: row.key, status: "existing", case: prior.id };
+  }
+  if (await removedCaseFor(app, user, row.run)) return { key: row.key, status: "removed" };
   const notice = evidence.notice ? { notice: evidence.notice } : {};
   if (!apply) return { key: row.key, status: "available", ...notice };
-  const c = await questionOnly(app, user, anchor, [anchor], "owner", row.origin);
+  const c = await questionOnly(app, user, anchor, [anchor], "owner", row.origin, "single");
   const label = await saveDraft(app, user, c.id, {
     base: null, turn: row.run, family: row.key, query: row.workTerm ?? row.query, origin: row.origin,
     mode: row.workTerm ? "work" : "search", key: { required: [{ label: row.label, anyOf: [r] }] },

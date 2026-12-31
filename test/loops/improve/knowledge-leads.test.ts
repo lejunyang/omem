@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { callTool } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
-import { collectNightly, defaultSet, deleteCase, getCase, listCases, loadFrozen, resolveSet } from "../../../src/loops/improve/evals/cases.ts";
+import { collectCase, collectNightly, defaultSet, deleteCase, getCase, listCases, loadFrozen, resolveSet } from "../../../src/loops/improve/evals/cases.ts";
 import { collecting } from "../../../src/loops/improve/evals/knowledge/leads.ts";
 import { testApp, pastAsk, at } from "./eval-fixture.ts";
 import type { App } from "../../../src/core/app.ts";
@@ -113,4 +113,61 @@ it("诊断题包先预览，每题核对原运行和材料版本，重复导入�
   expect(await listCases(app, { userId })).toHaveLength(1);
   expect(await all(app.db, "select 1 from eval_expectations")).toHaveLength(1);
   expect(await all(app.db, "select 1 from eval_cohorts")).toHaveLength(0);
+});
+
+it("已有多轮题也按原运行各存一份诊断草稿，不能借导入覆盖旧题或恢复已移除的一轮", async () => {
+  const app = await testApp();
+  const { importDiagnostics } = await import("../../../src/loops/improve/evals/knowledge/diagnostics.ts");
+  const { oldSource } = await import("./eval-fixture.ts");
+  const a = await pastAsk(app, "发票申请是哪一步？", "原答甲", { minutesAgo: 45 });
+  const b = await pastAsk(app, "怎么领发票？", "原答乙", { conv: a.conv, minutesAgo: 42 });
+  const base = await collectCase(app, b.runId, { userId, by: "owner", scope: "session" });
+  expect(base.turns.map(t => t.runId)).toEqual([a.runId, b.runId]);
+  const id = await oldSource(app, "receipt.md", "申领流程", "先申请，再领取。");
+  const { hash } = (await one<{ hash: string }>(app.db, "select hash from sources where id=?", id))!;
+  const cases = [a, b].map(({ runId }, i) => ({ key: "q" + i, run: runId, query: i ? "怎样领" : "怎样申请",
+    label: "申领", origin: "opened" as const, target: { kind: "source" as const, id }, hash }));
+  const pack = { version: 1 as const, purpose: "debug" as const, cases };
+  const load = async (apply: boolean) => (await importDiagnostics(app, userId, { pack, apply })).results;
+  expect((await load(false)).map(r => r.status)).toEqual(["available", "available"]);
+  const saved = await load(true);
+  const ids = saved.flatMap(r => r.status === "draft" ? [r.case] : []);
+  expect(new Set(ids).size).toBe(2);
+  for (const [i, caseId] of ids.entries()) {
+    const c = await getCase(app, caseId, userId);
+    expect(c).toMatchObject({ kind: "knowledge", baseRunId: cases[i].run });
+    expect(c.turns.map(t => t.runId)).toEqual([cases[i].run]);
+    expect(JSON.stringify(c)).not.toContain("原答");
+  }
+  expect(await defaultSet(app, userId)).toEqual([base]);
+  expect(await one(app.db, "select 1 from eval_expectations where case_id=?", base.id)).toBeUndefined();
+  expect((await load(true)).map(r => r.status)).toEqual(["existing", "existing"]);
+  await deleteCase(app, ids[0], userId);
+  expect((await load(true)).map(r => r.status)).toEqual(["removed", "existing"]);
+  expect(await one(app.db, "select count(*) n from eval_expectations")).toEqual({ n: 1 });
+});
+
+it.each(["session", "task", "separate"])("分开存的两轮仍按已有多轮题或任务隔离调试与保留集 %s", async group => {
+  const app = await testApp();
+  const { saveDraft, reviewDraft } = await import("../../../src/loops/improve/evals/knowledge/expectations.ts");
+  const { saveCohort } = await import("../../../src/loops/improve/evals/knowledge/cohorts.ts");
+  const { runKnowledge } = await import("../../../src/loops/improve/evals/knowledge/reports.ts");
+  const { oldSource } = await import("./eval-fixture.ts");
+  const first = await pastAsk(app, "票据开具", "甲", { minutesAgo: 170 });
+  const second = await pastAsk(app, "申请时间", "乙", { minutesAgo: 165, conv: first.conv });
+  const ready = async (turn: string, name: string) => {
+    const id = await oldSource(app, name + ".md", name, name + "相关细则");
+    const c = await collectCase(app, turn, { userId, by: "owner", scope: "turn" });
+    const d = await saveDraft(app, userId, c.id, { base: null, query: name, family: name, note: "查证" + name,
+      key: { required: [{ label: name, anyOf: [{ kind: "source", id }] }] } });
+    const trial = await runKnowledge(app, userId, { revision: d.id, arm: "text" });
+    return (await reviewDraft(app, userId, d.id, { trial: trial.id, note: "原文已核对" })).id;
+  };
+  const a = await ready(first.runId, "票据开具"), b = await ready(second.runId, "申请时间");
+  await saveCohort(app, userId, { name: "调试组", purpose: "debug", base: null, revisions: [a] });
+  if (group === "session") await collectCase(app, second.runId, { userId, by: "owner", scope: "session" });
+  if (group === "task") await task(app, [first.runId, second.runId], "done");
+  const other = saveCohort(app, userId, { name: "保留组", purpose: "holdout", base: null, revisions: [b] });
+  if (group === "separate") await expect(other).resolves.toMatchObject({ purpose: "holdout" });
+  else await expect(other).rejects.toThrow("不能共用");
 });
