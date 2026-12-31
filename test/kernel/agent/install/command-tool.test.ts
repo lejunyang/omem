@@ -150,3 +150,47 @@ process.stdout.write(renderer);
     expect(existsSync(destination)).toBe(false);
   }
 });
+
+it.skipIf(!linuxSandbox)("子程序只给声明它的查询，按版本安装，保留相邻文件和原始参数", async () => {
+  await hold("reader", "self");
+  await run(app.db, "update runs set status='running' where id=?", runId);
+  const { command, method } = credentialCommand(name, args)!;
+  const install = vi.fn(async ({ directory, version }: { directory: string; version: string }) => {
+    mkdirSync(join(directory, "bin"));
+    writeFileSync(join(directory, "data"), version);
+    writeFileSync(join(directory, "bin", "sample"), `#!/bin/sh
+set -e
+cat "$(dirname "$0")/../data"
+printf ' %s' "$@"
+`, { mode: 0o700 });
+  });
+  const runtime = { name: "sample", version: "1.2.3", uses: ["sample-read show"], pathEnv: "SAMPLE_CLI_PATH", install };
+  const login = async () => ({ user: "demo" });
+  for (const pathEnv of ["PATH", "NODE_PATH", "LD_LIBRARY_PATH", "bad name"]) {
+    await expect(registerCredential("fixture", { id: "invalid", name: "工具", login,
+      provides: { commandRuntimes: [{ ...runtime, pathEnv }] } }, () => ({}), app)).rejects.toThrow();
+  }
+  method.provides.commandRuntimes = [runtime];
+  command.describe = () => ({ op: "sample-read show#help", effect: "read" });
+  command.requiresTool = () => ({ runtime: "sample" });
+  writeFileSync(join(app.home, "bin-fixtures", name), '#!/bin/sh\nexec "$SAMPLE_CLI_PATH" "$@"\n', { mode: 0o700 });
+  const pending = async () => (await listAsks(app, { userId: "owner", status: "pending" })).find(q => q.handler === "command-install");
+  for (const choice of [1, 0]) {
+    const response = gate();
+    await vi.waitFor(async () => expect(await pending()).toBeDefined(), { timeout: 4000 });
+    const ask = (await pending())!;
+    expect(ask.question).toContain("sample-read show --help");
+    expect(ask.question).toContain("fixture:account/sample@1.2.3");
+    expect(install).not.toHaveBeenCalled();
+    await answerAsk(app, ask.id, { by: "owner", choice });
+    if (choice) expect((await response).decision).toBe("deny");
+    else for (const result of [await response, await gate()]) {
+      expect(result, JSON.stringify(result)).toMatchObject({ execution: { code: 0 } });
+      expect(Buffer.from(result.execution.stdout, "base64").toString()).toBe(["1.2.3", ...args].join(" "));
+    }
+  }
+  expect(install).toHaveBeenCalledTimes(1);
+  command.requiresTool = () => ({ runtime: "undeclared" });
+  expect((await gate()).decision).toBe("deny");
+  expect(await pending()).toBeUndefined();
+});

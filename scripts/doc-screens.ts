@@ -4047,7 +4047,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       const data = await (await route.fetch()).json();
       for (const c of data.credentials) c.missingInstall = [];
       data.credentials.push({ kind: "example:helper", name: "示例查询工具", describe: "查询报表时，用你的账号验证身份。",
-        required: false, personal: true, state: "logging-in", backends: [], commands: ["sample report get"], missingInstall: [],
+        required: false, personal: true, state: "logging-in", backends: [], commands: ["sample report list", "sample report get"], missingInstall: [],
         url: "https://login.example.com/confirm", code: "DEMO-1234", login: true, machine: false });
       const demo = data.credentials.find((c: { kind: string }) => c.kind === "acmeauth:demo");
       if (demo) demo.browser = { profile: "@acmeauth:demo", origin: "https://login.example.com", enabled: false,
@@ -4056,6 +4056,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     });
   }, prepare: async (p) => {
     await p.locator(".cred").first().waitFor();
+    await p.locator(".cred.personal .cred-sub button").click();
     await p.locator(".cred-title").evaluate((el) => {
       el.scrollIntoView({ block: "start" });
       let s: HTMLElement | null = el.parentElement;

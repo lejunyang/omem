@@ -7,21 +7,25 @@ import { executable, privateDirectory } from "./storage.ts";
 
 export type CommandModule = NonNullable<CredentialMethod["provides"]["commandModules"]>[number];
 
-export function toolRoot(app: App, method: CredentialMethod, node?: CommandModule) {
-  const { name, version } = node ?? method.provides.commandTool!;
-  const key = sha256(JSON.stringify(node ? [method.kind, "node", name, version] : [method.kind, name, version]));
+export type CommandDependency = CommandModule | NonNullable<CredentialMethod["provides"]["commandRuntimes"]>[number];
+
+export function toolRoot(app: App, method: CredentialMethod, dependency?: CommandDependency) {
+  const tool = dependency ?? method.provides.commandTool!;
+  const { name, version } = tool;
+  const format = "pathEnv" in tool && tool.pathEnv ? ["runtime", tool.pathEnv] : dependency ? ["node"] : [];
+  const key = sha256(JSON.stringify([method.kind, ...format, name, version]));
   return join(privateDirectory(app.home, "command-tools", "packages"), key);
 }
 
-export function installedTool(app: App, method: CredentialMethod, node?: CommandModule) {
-  if (node) {
-    const root = toolRoot(app, method, node);
+export function installedTool(app: App, method: CredentialMethod, dependency?: CommandDependency) {
+  if (dependency && !("pathEnv" in dependency)) {
+    const root = toolRoot(app, method, dependency);
     if (!lstatSync(root, { throwIfNoEntry: false })) return;
-    return moduleDirectory(root, node);
+    return moduleDirectory(root, dependency);
   }
-  const tool = method.provides.commandTool;
+  const tool = dependency ?? method.provides.commandTool;
   if (!tool) return;
-  const root = toolRoot(app, method), file = join(root, "bin", tool.name);
+  const root = toolRoot(app, method, dependency), file = join(root, "bin", tool.name);
   const st = lstatSync(file, { throwIfNoEntry: false });
   if (!st) return;
   if (!st.isFile() || st.nlink !== 1 || realpathSync(file) !== file || !executable(file, root)) throw new Error("命令安装文件无效");

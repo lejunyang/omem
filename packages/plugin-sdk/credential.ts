@@ -116,9 +116,9 @@ export type CommandVerdict = {
 };
 /** One command-line tool the credential provides. */
 export type CredentialCommand = {
-  /** A prerequisite for this read. Pick a credential ID of this plugin or a Node module on this credential.
+  /** A prerequisite for this read. Pick a credential ID of this plugin or a module or runtime on this credential.
    * With loginFile, the host mounts this user's "session" read-only at /tmp/<loginFile> in the isolated executor. */
-  requiresTool?(argv: readonly string[]): { id: string; loginFile?: string } | { nodeModule: string } | null;
+  requiresTool?(argv: readonly string[]): { id: string; loginFile?: string } | { nodeModule: string } | { runtime: string } | null;
   name: string;
   /**
    * Optional: only invocations whose subcommand starts with these words belong to this credential
@@ -359,7 +359,10 @@ export type CredentialDef = {
     commands?: CredentialCommand[];
     downloads?: CredentialDownload[];
     codingTools?: CodingToolInstaller[];
-    commandTool?: CommandInstaller;
+    commandTool?: CommandInstaller & { pathEnv?: string };
+    /** A fixed helper package with bin/<name> and optional supporting files. The host alone supplies
+     * its read-only path as the value of the declared tool path variable in this invocation. */
+    commandRuntimes?: (CommandInstaller & { pathEnv: string })[];
     /** Install a fixed package and dependencies in node_modules instead of bin. The host exposes only
      * node_modules, read-only, to the selected command. No credentials, caches or links. */
     commandModules?: CommandInstaller[];
@@ -386,6 +389,7 @@ export type CredentialApi = {
   supportsCommandTool?: true;
   supportsCommandToolUses?: true;
   supportsCommandModules?: true;
+  supportsCommandRuntimes?: true;
   supportsDynamicCommandDescription?: true;
   /** Older hosts omit this flag: they reject a command's `inputs`. */
   supportsCommandInputs?: true;

@@ -58,9 +58,13 @@ const versionedInstaller = installer.extend({
   version: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){0,3}$/),
   uses: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?: [a-zA-Z0-9_.+-]+)*$/).max(160)).max(64).optional(),
 });
+// The plugin may name a tool path selector, never change PATH, loader variables, or the value.
+const pathEnv = z.string().regex(/^[A-Z][A-Z0-9_]{1,47}_(?:CLI|TOOL|PACK)_(?:PATH|BINARY)$/);
 const providesSchema = z.object({
   commandModules: z.array(versionedInstaller).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "模块不能重复声明").optional(),
-  commandTool: versionedInstaller.optional(),
+  commandTool: versionedInstaller.extend({ pathEnv: pathEnv.optional() }).optional(),
+  commandRuntimes: z.array(versionedInstaller.extend({ pathEnv })).max(20)
+    .refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "子程序不能重复声明").optional(),
   codingTools: z.array(installer).max(20).refine(entries => new Set(entries.map(t => t.name)).size === entries.length, "工具不能重复声明").optional(),
   browser: z.object({
     origin: z.string().url().refine(value => {

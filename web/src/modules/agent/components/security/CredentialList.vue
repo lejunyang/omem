@@ -233,7 +233,7 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
         </div>
         <dl v-if="open[c.kind]" :id="`${credAnchor(c.kind)}-cover`" class="cred-cover small">
           <template v-if="c.backends.length"><dt>AI 后端</dt><dd>{{ coverage(c, backendName).backends.join("、") }}</dd></template>
-          <template v-if="c.commands.length"><dt>命令行</dt><dd class="mono">{{ c.commands.join("  ") }}</dd></template>
+          <template v-if="c.commands.length"><dt>命令行</dt><dd class="mono">{{ c.commands.join(c.personal ? "\n" : "  ") }}</dd></template>
         </dl>
         <div v-if="c.browser?.request" class="cred-login browser-request small" role="region" aria-label="远程浏览器申请">
           <strong v-if="c.browser.request.target">助手要用你的登录打开 {{ c.browser.request.target }}</strong>
@@ -480,6 +480,9 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
   flex: 1 1 200px;
   min-width: 0;
   max-width: 100%;
+}
+.personal .cred-cover dd {
+  white-space: pre-line;
 }
 .personal .cred-link a.btn {
   flex: 0 0 auto;

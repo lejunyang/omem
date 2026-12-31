@@ -318,10 +318,16 @@ export async function collectedExecution(ctx: ToolContext, call: Call, command: 
     mounts.installView.push({ source: tool.modules, path: modules });
     mounts.env.NODE_PATH = modules;
   } else if (tool) {
-    const bin = "/opt/omem-command-tool";
-    mounts.installView.push({ source: tool.executable, path: join(bin, tool.name) });
+    const root = "/opt/omem-command-tool";
+    if (tool.pathEnv) {
+      // A companion can require files next to its executable. Only expose this approved version.
+      mounts.installView.push({ source: dirname(dirname(tool.executable)), path: root });
+      mounts.env[tool.pathEnv] = join(root, "bin", tool.name);
+    } else {
+      mounts.installView.push({ source: tool.executable, path: join(root, tool.name) });
+      mounts.env.PATH = root + ":" + mounts.env.PATH;
+    }
     if (tool.session) mounts.installView.push(tool.session);
-    mounts.env.PATH = bin + ":" + mounts.env.PATH;
   }
   const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, async () => await check(place.cwd));
   return { child, shared: place.shared };

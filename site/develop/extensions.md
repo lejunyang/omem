@@ -806,6 +806,8 @@ return {
 
 - **`provides.backends`**：这份登录同时供给哪些 AI 后端，写全名。
 - **`provides.commandTool`**。先检查 `api.supportsCommandTool`。给辅助程序单独登记一份凭据，声明 `{ name, version, install }`。安装回调和项目工具相同，版本由插件固定。查询命令的 `requiresTool(argv)` 返回 `{ id: "helper" }` 指向这份凭据，其他调用和帮助返回 `null`。问答和账号页共用一份安装。首次使用由主人批准，安装完成后自动继续当前查询或登录。
+- **`provides.commandRuntimes`**。先检查 `api.supportsCommandRuntimes`。命令会调用其他程序时，在所属凭据里登记 `{ name, version, pathEnv, uses, install }` 列表。只读调用的 `requiresTool` 按需返回 `{ runtime: "sample" }`。如果显示帮助也需要子程序，把这类调用一起登记。顶层帮助等无需加载子程序的调用仍返回 `null`。
+- **指定可执行文件**。安装器把入口放在 `bin/<name>`，配套文件放在同一安装目录，不能含登录文件或链接。宿主只读挂载整个版本目录。变量名用大写字母开头，以 `_CLI_PATH`、`_TOOL_PATH`、`_PACK_PATH` 或对应的 `_BINARY` 结尾，例如 `SAMPLE_CLI_PATH`。变量值只能是宿主给出的程序路径。需要按人授权时，在 `commandTool` 上声明 `pathEnv`，登录文件仍由宿主单独挂载。
 - **`provides.commandModules`**。先检查 `api.supportsCommandModules`。在命令所属的凭据中登记模块列表，每项写 `{ name, version, uses, install }`。`uses` 可省略，列出的命令路径与本次操作一致时，安装申请会显示该路径。只读查询需要模块时，`requiresTool(argv)` 返回 `{ nodeModule: "sample-render" }`，其他模式和帮助返回 `null`。
 - **安装模块**。回调 `install({ directory, version, signal })` 将包和依赖装入 `directory/node_modules`。固定依赖版本并核对来源，禁用安装脚本和链接。宿主检查 `node_modules/<name>/package.json` 的名称和版本，拒绝链接和特殊文件。批准后，只有选中该模块的隔离进程会通过 `NODE_PATH` 只读加载这批依赖。
 - **说明个人授权的用途**。名称写授权工具，描述写它用于哪些操作。宿主支持 `api.supportsCommandToolUses` 时，用 `provides.commandTool.uses` 列出命令路径，例如 `["sample report get"]`。账号页在“供给”里展示这份清单。它不注册命令，也不授予调用权限。
