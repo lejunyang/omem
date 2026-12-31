@@ -239,7 +239,7 @@
 | 文档模板（docs/v2/kernel/answer-style.md）：模板分消息和文档两种，规则、关注、持续跟进和 Agent 档案能另选一份文档模板，写飞书文档、工作文件时按它。没有内置的 | 已实现（2026-12-23）；用真实模型写周报的效果没验过 | `src/kernel/agent/answer/files.ts`、`choose.ts`、`web/src/modules/agent/components/answer/`、`test/kernel/agent/answer/` |
 | 回答里的代码依据：正文不写分支和提交号，末尾一行“依据：最新代码（日期）”；是不是主分支最新由宿主判断，写在材料的“代码来自”后面。索引落后时排一次同步，没成的话一小时内不再排；别的分支才在正文说明 | 已实现（2026-12-23）；模型会不会每次照写没验过。按目录索引、主分支有未推送的本地提交时会写成“还没更新到最新” | `src/context/sources/code/code-basis.ts`、`test/context/sources/code-basis.test.ts` |
 | Wiki 目录提纲（docs/v2/context/wiki-outline.md）按问题确定栏目、写法和复查周期，首次规划先定提纲和样张。已有 Wiki 可以保留路径逐批归栏 | 已实现（2026-12-31）。新旧提纲均可混选两套内置模板和插件栏目，助理增删改在 Wiki 内核对提议，栏目总数不限。阅读 Wiki 先取提纲概况，展开再取写法。目录超长时按用途和路径筛选、分批取。侧栏按原权限查口径、画像和工作线。只用假角色验证，未实测模型的起草质量 | `src/context/wiki/outline/`、`tools/outline.ts`、`http/outline.ts`、`web/src/modules/wiki/components/outline/`、`test/context/wiki/outline/` |
-| [Wiki 可读路径和导出](context/wiki-portability.md) | 已实现（2026-12-31）。发布时同空间用相对链接，跨空间、材料、口径、画像和工作线用 `omem://spaces/`。保留旧写法，已有页面可预检后转换。复制、阅读、迁移、导出和回放分别核权。 |
+| [Wiki 可读路径和导出](context/wiki-portability.md) | 已实现（2026-12-31）。发布时同空间用相对链接，跨空间、材料、口径、画像和工作线用 `omem://spaces/`。画像和工作线在目录、检索里使用相同的地址。打开画像时先按短后缀找候选，再查当前可读的事实。保留旧写法，已有页面可预检后转换。复制、阅读、迁移、导出和回放分别核权。 |
 | 大库导航与资料专查 | 已实现（2026-12-31）。目录、顶层页分别翻页，可按栏目和问法筛选、按需读摘要。`search` 增加画像和工作线入口，口径查找指引与写入权限分开。 |
 | 普通知识页的栏目可选字段和小节，先预览可读旧页的缺项、冲突和依据。按字段查询复查模板修订与引用，旧页不自动改写。 | 已实现（2026-12-31） | `src/context/wiki/outline/inspection.ts`、`test/context/wiki/outline/fields.test.ts` |
 | Wiki 网页和 `write_page` 改写按读取修订提交。核对轮保留初稿基准，发布重查权限、引用和磁盘原件。冲突时网页保留草稿 | 已实现 | [写作核对](context/wiki-verify.md)、`src/context/wiki/pages/revision.ts`、`publish.ts` |

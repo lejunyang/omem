@@ -69,9 +69,9 @@ export async function resolveAddress(app: App, a: Address, readers: readonly str
   }
   if (a.fragment) return null;
   const { visibleRecords } = await import("../../search/objects/records.ts");
-  const rows = await visibleRecords({ app, readers, spaces: [space] }, a.kind);
   // 改名后可沿用同一份记录的短后缀。只在当前空间可读记录中匹配，冲突不猜。
   const tag = a.path.match(/~[0-9a-f]{12}$/)?.[0];
+  const rows = await visibleRecords({ app, readers, spaces: [space] }, a.kind, tag);
   const matches = rows.filter(r => tag ? r.href.endsWith(tag) : r.href.replace(/~[0-9a-f]{12}$/, "") === hrefFor(a));
   if (matches.length !== 1) return null;
   const hit = matches[0];

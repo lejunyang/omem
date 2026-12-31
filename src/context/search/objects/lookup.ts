@@ -1,3 +1,4 @@
+import { redactLinks } from "../../shared/addresses/markdown.ts";
 import { seqMap } from "../../../core/seq.ts";
 import { addressOf, hrefFor, withRange } from "../../shared/addresses/address.ts";
 import { sourceAddress } from "../../shared/addresses/source.ts";
@@ -16,8 +17,6 @@ export const isPage = (entry: Match) => entry.type === "page" || entry.type === 
 export const address = (entry: Match) => (isPage(entry) ? "page:" : "src:") + entry.id +
   (entry.from ? `#L${entry.from}-L${entry.to}` : "");
 
-// A lead can contain a Markdown citation to a different object. Do not send its address before validating it.
-export const redactLinks = (s: string) => s.replace(/\[[^\]]*]\([^)]*\)|\[\[[^\]]*]]|(?:src|mem|msg|page|item|run|pf|sf|req|omem|chat|person|wiki|conv):[^\s）)]+|https?:\/\/[^\s]+/gi, "…");
 const clean = (s: string) => redactLinks(s).replace(/[\r\n\t]+/g, " ").trim().slice(0, 140);
 /** 只给最终入选的入口生成可读路径。日志、版本、游标和原件回读仍按编号核对。 */
 async function visible<T extends Match>(audience: Audience, r: T): Promise<T> {

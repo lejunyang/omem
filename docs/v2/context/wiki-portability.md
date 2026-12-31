@@ -56,7 +56,7 @@
 | 跨空间 | `[项目乙的规则](omem://spaces/项目乙/wiki/规则/到账时限.md)` |
 | 文档或代码 | `[渠道说明](omem://spaces/项目甲/sources/文档/渠道说明.md#L12-L15)`、`[实现](omem://spaces/项目甲/sources/代码/src/pay.ts#L19)` |
 | 工作文件与口径 | `sources/工作文件/每周/核对.md`、`definitions/结算/出款.md`。都放在对应空间的地址下 |
-| 画像与工作线 | `profiles/人物/`、`profiles/群聊/`、`lines/` 下的名称带短后缀。它们打开原记录，引用事实时仍要核对原始依据 |
+| 画像与工作线 | `profiles/人物/`、`profiles/群聊/`、`lines/` 下的名称带短后缀。目录和检索统一清理标题里的链接与控制符。带后缀的画像先筛候选，再核对同空间证据和所有读者权限，冲突时不猜。它们打开原记录，引用事实时仍要核对原始依据 |
 
 [解析器](../../../src/context/shared/addresses/address.ts)按路径段转义，保留中文，空格、括号和文件名中的 `#` 等转义一次。禁止越过 Wiki 根目录、非法转义和编码的路径分隔符。空间用唯一标识。[正文扫描](../../../src/context/shared/addresses/markdown.ts)保留链接文字和其他内容，跳过代码示例、图片与转义。
 

@@ -107,3 +107,6 @@ export function citationOf({ target, href }: MarkdownLink): Citation | undefined
     return { ref: decodeURIComponent(m[1]), lineStart: m[2] ? Number(m[2]) : null, lineEnd: m[2] ? Number(m[3] ?? m[2]) : null };
   } catch { return; }
 }
+
+// A lead can contain a Markdown citation to a different object. Do not send its address before validating it.
+export const redactLinks = (s: string) => s.replace(/\[[^\]]*]\([^)]*\)|\[\[[^\]]*]]|(?:src|mem|msg|page|item|run|pf|sf|req|omem|chat|person|wiki|conv):[^\s）)]+|https?:\/\/[^\s]+/gi, "…");

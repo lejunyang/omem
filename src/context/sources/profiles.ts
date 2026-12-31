@@ -17,7 +17,7 @@ import { itemAccess } from "../items/access.ts";
 import { chatFollowChoices } from "../items/work/chat-follow-state.ts";
 import { checkLineRefs, listFindings, refsVisible, readerIds, visibleFindingItem, parseLineRef, type Finding, type LineRef, type SourceReaders, type Writer } from "./findings.ts";
 import { sourceText } from "./store.ts";
-import { recordHref } from "../shared/addresses/record.ts";
+import { recordHref, recordTag } from "../shared/addresses/record.ts";
 import { flagsFromMeta } from "./guard.ts";
 import { effectiveLevel, notesOf, notesOn } from "./intake/attention.ts";
 
@@ -458,16 +458,25 @@ type VisibleProfile = {
 };
 
 /** 空间里的协作画像。缺少任何一份依据，或者混入另一个空间的资料，都不作为该空间的资料入口。 */
-export async function spaceProfileRecords(app: App, readers: readonly string[], spaces: readonly string[]) {
+export async function spaceProfileRecords(app: App, readers: readonly string[], spaces: readonly string[], tag?: string) {
   if (!readers.length || !spaces.length || !contextActive("people") || !contextActive("sources")) return [];
   const permitted = await spacesWithCapabilityFor(app, readers, "sources.view");
   const scope = new Set(spaces.filter(s => !permitted || permitted.includes(s)));
   if (!scope.size) return [];
+  // A copied link names just one profile. Narrow the candidate subjects before reading the
+  // sources. Keep all collisions and check scope, readers, current evidence and erasures below.
+  let subjects: string[] = [];
+  if (tag && scope.size === 1) {
+    const [space] = scope;
+    const keys = await all<{ subject: string }>(app.db, "select distinct subject from profile_facts");
+    subjects = keys.map(k => k.subject).filter(key => recordTag(space, "profiles", key) === tag);
+    if (!subjects.length) return [];
+  }
   const rows = await all<Row>(app.db, `select * from profile_facts f
-    where superseded_at is null and retracted=0 and stale_at is null
+    where (? = 1 or subject = ?) and superseded_at is null and retracted=0 and stale_at is null
       and not exists(select 1 from erasure_items e where e.kind='profile' and e.ref=f.id and e.state in ('rewrite','masked','hidden'))
       and not exists(select 1 from cite_anchors a where a.holder='pf:' || f.id and a.state in ('changed','gone'))
-    order by updated_at desc, id`);
+    order by updated_at desc, id`, subjects.length === 1 ? 0 : 1, subjects[0] ?? "");
   // 材料只是换了行时，用锚点的现行位置查标注和打开依据。
   type Moved = { holder: string; source_id: string; line_start: number; line_end: number; cur_start: number; cur_end: number };
   const moved = new Map((await all<Moved>(app.db, `select holder,source_id,line_start,line_end,cur_start,cur_end
@@ -502,7 +511,9 @@ export async function spaceProfileRecords(app: App, readers: readonly string[], 
     const docs = await all<Evidence>(app.db,
       `select id, space_id, kind, uri, title, meta, attention, attention_by, node_level, node_level_by
        from sources s where id in (select value from json_each(?)) and deleted_at is null and visibility='space'
-       and not exists(select 1 from erasure_items e where e.kind='source' and e.ref=s.id and e.state in ('rewrite','masked','hidden'))`, JSON.stringify(batch));
+       and space_id in (select value from json_each(?))
+       and not exists(select 1 from erasure_items e where e.kind='source' and e.ref=s.id and e.state in ('rewrite','masked','hidden'))`,
+      JSON.stringify(batch), JSON.stringify([...scope]));
     for (const doc of docs) if (scope.has(doc.space_id) && !closedClassOf("sources", doc) && effectiveLevel(doc).level !== "ignore")
       sources.set(doc.id, doc);
   }

@@ -6,22 +6,21 @@ import { contextActive } from "../../../kernel/modules/context-state.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { itemScope } from "../../items/access.ts";
 import { listItems } from "../../items/store.ts";
-import { recordHref } from "../../shared/addresses/record.ts";
+import { recordHref, recordLabel as clean } from "../../shared/addresses/record.ts";
 import { spaceProfileRecords } from "../../sources/profiles.ts";
 import type { Audience, Term } from "./catalog.ts";
-import { redactLinks, windowOf } from "./lookup.ts";
+import { windowOf } from "./lookup.ts";
 import { lexical } from "./rank.ts";
 
 type Kind = "profiles" | "lines";
 type Subject = "person" | "chat" | "line";
 const label = { person: "人物画像", chat: "群聊画像", line: "工作线" };
-const clean = (s: string) => redactLinks(s).replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, " ").trim();
 
 type Facts = Awaited<ReturnType<typeof spaceProfileRecords>>[number]["facts"];
 
 function record(space: string, type: Subject, key: string, name: string, usage: string[], version: string | Facts) {
   const title = clean(name) || label[type];
-  const href = recordHref(space, type === "line" ? "lines" : "profiles", title, key);
+  const href = recordHref(space, type === "line" ? "lines" : "profiles", name, key);
   const keywords: Term[] = [{ field: "title", text: title }, ...usage.map(text => ({ field: "usage", text: clean(text) }))];
   const facts = typeof version === "string" ? [] : version.map(f => ({
     ...f, topic: f.topic && clean(f.topic), text: clean(f.text),
@@ -30,14 +29,14 @@ function record(space: string, type: Subject, key: string, name: string, usage: 
 }
 
 /** 只列当前有权读的空间记录。地址解析也走这里，不凭名称或地址后缀直接打开。 */
-export async function visibleRecords({ app, readers, spaces, guest }: Audience & { guest?: boolean }, kind: Kind) {
+export async function visibleRecords({ app, readers, spaces, guest }: Audience & { guest?: boolean }, kind: Kind, tag?: string) {
   return dbTurn(async () => {
     if (!readers.length || readers.some(id => !id) || guest && !spaces?.length) return [];
     const scope = (await all<{ id: string; kind: string }>(app.db, "select id, kind from spaces where kind <> 'worktree'"))
       .filter(s => (!spaces || spaces.includes(s.id)) && (!guest || s.kind !== "personal")).map(s => s.id);
     if (!scope.length) return [];
     if (kind === "profiles") {
-      const rows = await spaceProfileRecords(app, readers, scope);
+      const rows = await spaceProfileRecords(app, readers, scope, tag);
       return rows.map(r => record(r.space, r.type, r.subject, r.title,
         r.facts.map(f => [f.topic, f.text].filter(Boolean).join(" ")), r.facts));
     }
