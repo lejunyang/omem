@@ -24,7 +24,9 @@ describe("open questions", () => {
     const w = await callTool(await agent(r.id), "write_page", { base: first.revision, page: "guides/limit", title: "退款上限", summary: "s", body: "上限按业务定。", questions: [{ question: "A 业务的上限是多少？", why: "两份材料不同", refs: [`src:${src}#L2-L2`] }, "B 业务呢？"] });
     expect(w.text).toContain("2 个未决问题");
     expect((await readPage(app, "biz", "guides/limit")).body).not.toContain("上限是多少");
-    const [a] = await listQuestions(app, { spaceId: "biz", page: "guides/limit" });
+    // 同一毫秒写入的问题按编号排序，前后次序不代表写入顺序。
+    const questions = await listQuestions(app, { spaceId: "biz", page: "guides/limit" });
+    const a = questions.find(q => q.question === "A 业务的上限是多少？")!;
     expect(a).toMatchObject({ question: "A 业务的上限是多少？", why: "两份材料不同", source: "writer", status: "open", refs: [`src:${src}#L2-L2`] });
     expect((await questionCounts(app, "biz"))["guides/limit"]).toBe(2);
     expect((await callTool(await agent(null), "settle_wiki_question", { id: a.id, outcome: "needs-owner", importance: 3, note: "两份制度都没写，要问结算的负责人" })).isError).toBe(false);
@@ -33,6 +35,7 @@ describe("open questions", () => {
 
   it("are listed under the page for an agent that reads it: with ids and how to hand an answer in when it can, the questions alone when it cannot write", async () => {
     const [a, b] = await listQuestions(app, { spaceId: "biz", page: "guides/limit" });
+    expect([a.importance, b.importance]).toEqual([3, 2]);
     const full = (await callTool(await agent(null), "read_page", { page: "guides/limit" })).text;
     expect(full).toContain("这页还有 2 个没查清的点，没有写进正文");
     expect(full).toContain(`- ${a.id}：A 业务的上限是多少？（查过，材料里没有答案）`);
@@ -101,7 +104,7 @@ describe("open questions", () => {
       expect(first.total).toBe(503);
       expect(last.total).toBe(503);
       expect(last.questions).toHaveLength(3);
-      expect([...first.questions, ...last.questions].map(x => x.id).sort()).toEqual([...ids].sort());
+      expect([...first.questions, ...last.questions].map(x => x.id)).toEqual([...ids].sort());
       expect((await read("q=" + encodeURIComponent("退款上限") + "&limit=1")).total).toBe(count.counts["guides/limit"]);
       expect((await read("q=GUIDES%2FLIMIT&limit=1")).total).toBe(count.counts["guides/limit"]);
       expect((await read("q=%25")).total).toBe(0);
