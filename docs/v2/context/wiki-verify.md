@@ -234,6 +234,8 @@ flowchart TD
 
 **网页**：有写 Wiki 权限的人在页面右栏看到“未决问题 N”和前几条，左侧目录上方有“N 个未决问题”，点开是按页面分组的清单：每条的状态（还没查 / 查过，材料里没有 / 正在写回页面）、为什么拿不准、引用；还没解决的都可以点“我知道答案”写答案“补进页面”或“不用管”；“让助手先查一遍”（排一次 `wiki-resolve`，最多 20 个）；“重新核对已有页面（10 页）”。只读的人页面接口里没有 `questions`，清单接口 403。接口：`GET /api/wiki/:space/questions`、`POST …/questions/:id/answer`、`…/questions/:id/drop`、`…/questions/resolve`、`POST /api/wiki/:space/recheck`（都要 `wiki.write`）。
 
+清单按重要性、创建时间和编号稳定排序。`GET /api/wiki/:space/questions` 用 `q` 在问题、页面标题和路径中筛选，`limit` 和 `offset` 在筛选以后生效，`total` 是筛选后的总数。网页每次取 50 条，侧栏只取统计。只有核对权限时先过滤不可见的引用，翻页序号和统计都不包含这些条目。
+
 ### 夜间处理积压与过期
 
 `wiki.questions.nightly` 默认 20，`expireDays` 默认 45。`nightlyQuestionCandidates` 按页面近 30 天 `page_reads` 的累计阅读次数降序，再按“还没查过的在前”、importance 和创建时间选全局预算；候选是 `open` 的，加上 `needs-owner` 里超过 30 天没再看、页面近 30 天有阅读的；回答或办事的运行才记阅读，网页打开和整理不记。没有阅读的页面只在预算剩余时入选；已有 queued/running 调查或当夜已标记处理的空间跳过。

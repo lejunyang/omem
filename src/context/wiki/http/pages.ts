@@ -74,23 +74,23 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   }));
   // Open questions of a space's pages (wiki/questions.ts): the list, answering one, dropping one,
   // having an agent look into the ones nobody has, and putting existing pages through the checks again.
-  server.get("/api/wiki/:space/questions", async (req) => {
+  server.get("/api/wiki/:space/questions", async (req) => dbRead(async () => {
     const space = (req.params as { space: string }).space;
-    const { listQuestions, reviewQuestions, questionCounts } = await import("../questions.ts");
-    const titles = new Map((await listPages(app, space, who(req))).map((p) => [p.slug, p.title]));
-    const status = q(z.object({ status: z.enum(["unsettled", "lapsed"]).default("unsettled") }), req.query ?? {}).status;
-    const title = (q: Awaited<ReturnType<typeof listQuestions>>[number]) => ({ ...q, pageTitle: titles.get(q.page) ?? q.page });
-    if (await can(app, who(req), "wiki.write", space)) {
-      const questions = (await listQuestions(app, { spaceId: space, ...(status === "lapsed" ? { status: ["lapsed" as const] } : {}) })).map(title);
-      const resolving = (await one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", space))?.id ?? null;
-      const lapsed = (await one<{ n: number }>(app.db, "select count(*) n from wiki_questions where space_id = ? and status = 'lapsed'", space))?.n ?? 0;
-      return { questions, counts: await questionCounts(app, space), lapsed, resolving };
-    }
-    const open = await reviewQuestions(app, space, who(req), { count: true });
-    const lapsed = await reviewQuestions(app, space, who(req), { lapsed: true, count: true });
-    const questions = (status === "lapsed" ? lapsed : open).questions.map(title);
-    return { questions, counts: open.counts, lapsed: lapsed.count, resolving: null };
-  });
+    const { questionWindow } = await import("../questions.ts");
+    const args = q(z.object({
+      status: z.enum(["unsettled", "lapsed"]).default("unsettled"),
+      q: z.string().trim().max(160).default(""),
+      limit: z.coerce.number().int().min(0).max(500).default(500),
+      offset: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+    }), req.query ?? {});
+    const titles = new Map(args.limit || args.q ? (await listPages(app, space, who(req))).map(p => [p.slug, p.title]) : []);
+    const term = args.q.normalize("NFKC").toLowerCase();
+    const result = await questionWindow(app, space, who(req), {
+      offset: args.offset, limit: args.limit, lapsed: args.status === "lapsed",
+      matches: term ? row => [row.question, row.page, titles.get(row.page)].some(s => s?.normalize("NFKC").toLowerCase().includes(term)) : undefined,
+    });
+    return { ...result, questions: result.questions.map(item => ({ ...item, pageTitle: titles.get(item.page) ?? item.page })) };
+  }));
   server.post("/api/wiki/:space/questions/:id/answer", async (req) => {
     const { space, id } = req.params as { space: string; id: string };
     const b = q(z.object({ answer: z.string().min(1).max(4000) }), req.body);

@@ -14,6 +14,7 @@
  */
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { refsVisible } from "../sources/findings.ts";
 import { json, newId, now } from "../../core/util.ts";
 
@@ -95,25 +96,66 @@ export async function listQuestions(app: App, opts: { spaceId: string; page?: st
     if (!opts.ids.length) return [];
     where.push(`id in (${opts.ids.map(() => "?").join(",")})`), params.push(...opts.ids);
   }
-  return (await all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by importance desc, created_at limit ? offset ?`, reads30Since(), ...params, opts.limit ?? 500, opts.offset ?? 0)).map(toQuestion);
+  return (await all<Row>(app.db, `select q.*, ${reads30Sql} reads30 from wiki_questions q where ${where.join(" and ")} order by q.importance desc, q.created_at, q.id limit ? offset ?`, reads30Since(), ...params, opts.limit ?? 500, opts.offset ?? 0)).map(toQuestion);
 }
 
-/** A question can quote a restricted original. Its body, title and counts have the same visibility. */
-export async function reviewQuestions(app: App, spaceId: string, userId: string, opts: { page?: string; lapsed?: boolean; count?: boolean; scope?: string[] | null } = {}) {
+type ReviewOptions = {
+  page?: string; lapsed?: boolean; count?: boolean; scope?: string[] | null;
+  offset?: number; limit?: number; matches?: (question: WikiQuestion) => boolean;
+};
+
+/** Count and page after checking the original. Only the writer's own list bypasses reference filtering. */
+async function scanQuestions(app: App, spaceId: string, reviewer: string | null, opts: ReviewOptions) {
   const cache = new Map<string, boolean>(), counts = new Map<string, number>(), questions: WikiQuestion[] = [];
-  let count = 0;
+  const start = opts.offset ?? 0, limit = opts.limit ?? 500;
+  let count = 0, total = 0;
   for (let offset = 0; ; offset += 500) {
     const batch = await listQuestions(app, { spaceId, page: opts.page, status: opts.lapsed ? ["lapsed"] : UNSETTLED, limit: 500, offset });
     for (const q of batch) {
-      const refs = [...q.refs, ...refsIn([q.question, q.why, q.answer, q.note].join(" "))];
-      if (refs.length && !await refsVisible(app, userId, refs, opts.scope ?? null, cache)) continue;
+      if (reviewer !== null) {
+        const refs = [...q.refs, ...refsIn([q.question, q.why, q.answer, q.note].join(" "))];
+        if (refs.length && !await refsVisible(app, reviewer, refs, opts.scope ?? null, cache)) continue;
+      }
       count++;
       counts.set(q.page, (counts.get(q.page) ?? 0) + 1);
-      if (questions.length < 500) questions.push({ ...q, askId: null, runId: null });
+      if (opts.matches && !opts.matches(q)) continue;
+      if (total++ >= start && questions.length < limit)
+        questions.push(reviewer === null ? q : { ...q, askId: null, runId: null });
     }
-    if (batch.length < 500 || (!opts.count && questions.length === 500)) break;
+    if (batch.length < 500 || (!opts.count && questions.length === limit)) break;
   }
-  return { questions, counts: Object.fromEntries(counts), count };
+  return { questions, counts: Object.fromEntries(counts), count, total };
+}
+
+/** A question can quote a restricted original. Its body, title and counts have the same visibility. */
+export function reviewQuestions(app: App, spaceId: string, userId: string, opts: ReviewOptions = {}) {
+  return scanQuestions(app, spaceId, userId, opts);
+}
+
+/** A zero limit serves the sidebar without reading titles or shipping the first batch of questions. */
+export async function questionWindow(app: App, spaceId: string, userId: string,
+  opts: { offset: number; limit: number; lapsed: boolean; matches?: (question: WikiQuestion) => boolean }) {
+  if (!await can(app, userId, "wiki.write", spaceId)) {
+    const other = { count: true, limit: 0 };
+    const open = await reviewQuestions(app, spaceId, userId, opts.lapsed ? other : { ...opts, count: true });
+    const expired = await reviewQuestions(app, spaceId, userId, opts.lapsed ? { ...opts, count: true } : { ...other, lapsed: true });
+    const { questions, total } = opts.lapsed ? expired : open;
+    return { questions, total, counts: open.counts, lapsed: expired.count, resolving: null };
+  }
+  const counts = await questionCounts(app, spaceId);
+  const byStatus = await all<{ status: string; n: number }>(app.db,
+    "select status, count(*) n from wiki_questions where space_id = ? group by status", spaceId);
+  const n = (status: string) => byStatus.find(row => row.status === status)?.n ?? 0;
+  const resolving = (await one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", spaceId))?.id ?? null;
+  const lapsed = n("lapsed");
+  const stats = { counts, lapsed, resolving, pending: { open: n("open"), owner: n("needs-owner") } };
+  if (opts.matches) {
+    const { questions, total } = await scanQuestions(app, spaceId, null, { ...opts, count: true });
+    return { ...stats, questions, total };
+  }
+  const questions = opts.limit ? await listQuestions(app, { spaceId, status: opts.lapsed ? ["lapsed"] : UNSETTLED,
+    limit: opts.limit, offset: opts.offset }) : [];
+  return { ...stats, questions, total: opts.lapsed ? lapsed : UNSETTLED.reduce((sum, status) => sum + n(status), 0) };
 }
 
 // Only answer/action runs record page_reads; opening a page in the web does not inflate it.

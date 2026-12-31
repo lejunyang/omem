@@ -87,6 +87,26 @@ describe("open questions", () => {
       const list = (await server.inject({ method: "GET", url: "/api/wiki/biz/questions" })).json();
       expect(list.counts["guides/limit"]).toBe(2);
       expect(list.questions.some((q: { pageTitle: string }) => q.pageTitle === "退款上限")).toBe(true);
+      const ids = await addQuestions(app, "biz", "guides/limit", Array.from({ length: 503 }, (_, i) =>
+        ({ question: `批次 ${i} 的退款时间按哪个渠道核对？` })), { source: "writer" });
+      await run(app.db, "update wiki_questions set created_at=? where space_id=? and question like ?", "2026-12-01", "biz", "批次 %");
+      const read = async (args: string) => (await server.inject({ url: "/api/wiki/biz/questions?" + args })).json();
+      const count = await read("limit=0");
+      expect(count.questions).toEqual([]);
+      expect(count.total).toBe(list.questions.length + ids.length);
+      expect(count.pending.open).toBe(list.pending.open + ids.length);
+      const query = "q=" + encodeURIComponent("按哪个渠道");
+      const first = await read(query + "&limit=500");
+      const last = await read(query + "&offset=500&limit=50");
+      expect(first.total).toBe(503);
+      expect(last.total).toBe(503);
+      expect(last.questions).toHaveLength(3);
+      expect([...first.questions, ...last.questions].map(x => x.id).sort()).toEqual([...ids].sort());
+      expect((await read("q=" + encodeURIComponent("退款上限") + "&limit=1")).total).toBe(count.counts["guides/limit"]);
+      expect((await read("q=GUIDES%2FLIMIT&limit=1")).total).toBe(count.counts["guides/limit"]);
+      expect((await read("q=%25")).total).toBe(0);
+      expect((await server.inject({ url: "/api/wiki/biz/questions?limit=501" })).statusCode).toBe(400);
+      expect((await server.inject({ url: "/api/wiki/biz/questions?offset=-1" })).statusCode).toBe(400);
     } finally {
       await server.close();
     }

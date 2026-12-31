@@ -93,7 +93,14 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
       if (p.startsWith("/api/metrics/")) return json({ charts: [], points: [], table: { labels: [], series: [] } });
       if (p === "/api/wiki/a") return json({ pages: [], aliases: [], stalePages: [], nav: [] });
       if (p === "/api/wiki/a/sections") return json({ sections: [], problems: [] });
-      if (p === "/api/wiki/a/questions") return json({ counts: { open: 1 }, questions: [{ id: "q", page: "demo", question: "何时验收？", status: "open", refs: [] }] });
+      if (p === "/api/wiki/a/questions") {
+        const last = q.get("offset") === "50", query = q.get("q"), lapsed = q.get("status") === "lapsed";
+        const questions = Array.from({ length: query || last || lapsed ? 1 : 50 }, (_, i) => ({
+          id: "q" + (last ? 50 : i), page: "demo", question: lapsed ? "过期的问题" : last || query ? "验收用哪份合同？" : i ? `节点 ${i}` : "何时验收？",
+          status: lapsed ? "lapsed" : "open", refs: [],
+        }));
+        return json({ counts: { demo: 51 }, total: query || lapsed ? 1 : 51, questions: q.get("limit") === "0" ? [] : questions });
+      }
       if (p === "/api/wiki/a/coverage") return json({ total: 2, covered: 1, uncovered: [], perSpace: 1 });
       if (p === "/api/skills") return json([{ name: "demo", description: "测试说明", group: "test", status: "active" }, { name: "private", status: "draft" }]);
       if (p === "/api/skills/demo") return json({ name: "demo", status: "active", body: "已发布的测试正文" });
@@ -198,7 +205,15 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
     await page.getByText("何时验收？").waitFor();
     expect(await page.getByText(/我知道答案|重新核对|不用管|现在写这几份/).count()).toBe(0);
     await update({ me: { wiki: ["a"] } });
-    await page.getByText("我知道答案").waitFor();
+    await page.getByText("我知道答案").first().waitFor();
+    await page.getByRole("button", { name: "下一页", exact: true }).click();
+    await page.getByText("验收用哪份合同？").waitFor();
+    expect(await page.getByRole("button", { name: "下一页", exact: true }).isDisabled()).toBe(true);
+    await page.getByRole("searchbox", { name: "筛选未决问题和过期问题" }).fill("合同");
+    await page.getByText("共 1 条", { exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: "下一页", exact: true }).count()).toBe(0);
+    await page.getByRole("searchbox", { name: "筛选未决问题和过期问题" }).fill("");
+    await page.getByText("何时验收？").waitFor();
     await update({ me: { wiki: [], spaceCaps: { "wiki.view": ["a"] } } });
     await page.getByText("何时验收？").waitFor({ state: "detached" });
     expect(await page.locator(".coverage").count()).toBe(0);

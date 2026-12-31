@@ -36,6 +36,13 @@ type Correction = { id: string; slug: string; title: string; wrong: string; righ
 const corrections = ref<Correction[]>([]);
 const resolving = ref<string | null>(null);
 const loading = ref(true);
+const list = ref<HTMLDivElement>();
+const query = ref("");
+const offset = ref(0);
+const total = ref(0);
+const counts = ref({ open: 0, owner: 0 });
+const limit = 50;
+const failed = ref(false);
 const filter = ref<"unsettled" | "lapsed">("unsettled");
 let loadSeq = 0, disposed = false;
 const drafts = ref<Record<string, string>>({});
@@ -44,45 +51,87 @@ const answering = ref<string | null>(null);
 const STATUS: Record<WikiQuestion["status"], string> = { open: "还没查", "needs-owner": "查过，材料里没有", asked: "查过，材料里没有", answered: "正在写回页面", resolved: "已解决", dropped: "不用管", lapsed: "已过期" };
 const answerable = (q: WikiQuestion) => q.status === "open" || q.status === "needs-owner" || q.status === "asked";
 
-async function load() {
+type Result = {
+  questions: WikiQuestion[]; resolving: string | null; total: number;
+  pending?: { open: number; owner: number };
+};
+
+let reload: ReturnType<typeof setTimeout> | undefined, debounce: ReturnType<typeof setTimeout> | undefined;
+async function load(start = offset.value): Promise<void> {
   if (disposed) return;
+  clearTimeout(debounce);
+  clearTimeout(reload);
+  reload = undefined;
   const seq = ++loadSeq;
-  const space = props.space, status = filter.value;
+  const space = encodeURIComponent(props.space), status = filter.value;
+  const q = query.value.trim();
   loading.value = true;
-  items.value = [];
-  corrections.value = [];
+  failed.value = false;
   try {
+    const params = new URLSearchParams({ status, limit: String(limit), offset: String(start), q });
     const [r, recent] = await Promise.all([
-      get<{ questions: WikiQuestion[]; resolving: string | null }>(`/api/wiki/${space}/questions?status=${status}`),
-      get<Correction[]>(`/api/wiki/${space}/corrections`),
+      get<Result>(`/api/wiki/${space}/questions?${params}`),
+      start || q || status === "lapsed" ? [] : get<Correction[]>(`/api/wiki/${space}/corrections`),
     ]);
-    if (seq !== loadSeq || space !== props.space || status !== filter.value) return;
+    if (seq !== loadSeq) return;
+    const size = r.total ?? r.questions.length;
+    // The last question on this page can be answered, dropped or made private meanwhile.
+    if (start && start >= size) return load(Math.max(0, Math.floor((size - 1) / limit) * limit));
+    offset.value = start;
+    total.value = size;
+    counts.value = r.pending ?? {
+      owner: r.questions.filter(row => row.status === "needs-owner" || row.status === "asked").length,
+      open: r.questions.filter(row => row.status === "open").length,
+    };
     items.value = r.questions;
     corrections.value = recent;
     resolving.value = r.resolving;
   } catch (e) {
-    if (seq === loadSeq) toast((e as Error).message, "error");
+    if (seq === loadSeq) {
+      items.value = [];
+      corrections.value = [];
+      total.value = 0;
+      failed.value = true;
+      toast((e as Error).message, "error");
+    }
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
 }
-watch([() => props.space, filter], load, { immediate: true });
-let reload: ReturnType<typeof setTimeout> | undefined;
-const off = onServerEvent((e) => {
-  if (e.type === "run" && !reload) reload = setTimeout(() => { reload = undefined; void load(); }, 2000);
+function jump(start: number) {
+  list.value?.scrollTo(0, 0);
+  void load(start);
+}
+watch(() => [props.space, props.editable, props.canRead], () => {
+  drafts.value = {};
+  answering.value = null;
+  query.value = "";
+  offset.value = total.value = 0;
+  items.value = [];
+  corrections.value = [];
+  counts.value = { open: 0, owner: 0 };
+  jump(0);
+}, { immediate: true });
+watch(filter, () => jump(0));
+watch(query, () => {
+  ++loadSeq;
+  clearTimeout(debounce);
+  clearTimeout(reload);
+  reload = undefined;
+  offset.value = 0;
+  loading.value = true;
+  debounce = setTimeout(() => jump(0), 220);
 });
-onBeforeUnmount(() => { disposed = true; off(); clearTimeout(reload); ++loadSeq; });
+const off = onServerEvent((e) => {
+  if (e.type === "run" && !loading.value && !reload) reload = setTimeout(() => { reload = undefined; void load(); }, 2000);
+});
+onBeforeUnmount(() => { disposed = true; off(); clearTimeout(reload); clearTimeout(debounce); ++loadSeq; });
 
 const groups = computed(() => {
   const by = new Map<string, WikiQuestion[]>();
   for (const q of items.value) by.set(q.page, [...(by.get(q.page) ?? []), q]);
   return [...by].map(([page, list]) => ({ page, title: list[0].pageTitle ?? page, list }));
 });
-const counts = computed(() => ({
-  owner: items.value.filter((q) => q.status === "needs-owner" || q.status === "asked").length,
-  open: items.value.filter((q) => q.status === "open").length,
-}));
-
 async function answer(q: WikiQuestion) {
   const text = drafts.value[q.id]?.trim();
   if (!text) return;
@@ -113,7 +162,7 @@ async function recheck() {
 
 <template>
   <div class="modal-overlay" @mousedown.self="emit('close')">
-    <div class="modal wide">
+    <div ref="list" class="modal wide">
       <header class="row">
         <strong class="nowrap">未决问题</strong>
         <span class="spacer" />
@@ -121,11 +170,14 @@ async function recheck() {
       </header>
       <p v-if="editable" class="muted small lead">写作时拿不准、没写进页面的点。不会来问你：助手用到时再确认，你知道答案也可以直接写。</p>
       <p v-else class="muted small lead">{{ bilingual("只读，可以查看未决问题和最近的指正。", "Read-only access to questions and recent corrections.") }}</p>
-      <UiSegmented v-model="filter" aria-label="问题状态" :options="[{ value: 'unsettled', label: '未决问题' }, { value: 'lapsed', label: '已过期' }]" />
+      <div class="row wrap filters">
+        <UiSegmented v-model="filter" aria-label="问题状态" :options="[{ value: 'unsettled', label: '未决问题' }, { value: 'lapsed', label: '已过期' }]" />
+        <input v-model="query" type="search" class="input" maxlength="160" placeholder="按问题、页面标题或路径筛选" aria-label="筛选未决问题和过期问题" />
+      </div>
       <div v-if="editable && filter === 'unsettled'" class="row wrap actions">
-        <span class="small">查过、材料里没有 {{ counts.owner }} 个 · 还没查 {{ counts.open }} 个</span>
+        <span v-if="!failed && (!loading || total)" class="small">全空间还没查 {{ counts.open }} 个 · 查过待补充 {{ counts.owner }} 个</span>
         <span class="spacer" />
-        <button class="btn ghost sm" :disabled="!counts.open || !!resolving" @click="resolve"><Icon name="search" :size="14" />{{ resolving ? "助手正在查" : "让助手先查一遍（最多 20 个）" }}</button>
+        <button class="btn ghost sm" :disabled="loading || failed || !counts.open || !!resolving" @click="resolve"><Icon name="search" :size="14" />{{ resolving ? "助手正在查" : "让助手先查一遍（最多 20 个）" }}</button>
         <button class="btn ghost sm" title="把没核对过的页面按现在的写法要求过一遍，一次 10 页" @click="recheck"><Icon name="refresh" :size="14" />重新核对已有页面（10 页）</button>
       </div>
       <Skeleton v-if="loading" :rows="5" variant="lines" />
@@ -137,7 +189,11 @@ async function recheck() {
           <div class="small muted">{{ c.status === 'swept' ? '排查结束' : '正在修改和排查' }} · 检查 {{ c.checked }} 页 / 已改 {{ c.fixed }} 页 <router-link v-if="c.sweep_run_id && capIn('runs.view', space)" :to="`/runs/${c.sweep_run_id}`">查看排查运行</router-link></div>
         </div>
       </section>
-      <div v-if="!loading && !items.length" class="muted pad">没有未决问题。</div>
+      <div v-if="!loading && failed" class="row wrap">
+        <span class="muted">问题清单没有读出来</span>
+        <button class="btn ghost sm" @click="load()">重试</button>
+      </div>
+      <div v-else-if="!loading && !items.length" class="muted pad">{{ query.trim() ? "没有匹配的问题。" : filter === "lapsed" ? "没有已过期的问题。" : "没有未决问题。" }}</div>
       <div v-if="!loading && items.length" class="groups">
         <section v-for="g in groups" :key="g.page" class="group">
           <a v-if="canRead" href="#" class="ptitle" @click.prevent="emit('open', g.page)">{{ g.title }}</a><strong v-else>{{ g.title }}</strong>
@@ -164,6 +220,14 @@ async function recheck() {
           </div></template></VirtualList>
         </section>
       </div>
+      <nav v-if="!loading && !failed && total" class="row wrap pages" aria-label="问题清单翻页">
+        <span class="muted small" aria-live="polite">{{ total > limit ? (offset + 1) + "–" + (offset + items.length) + " / " + total + " 条" : "共 " + total + " 条" }}</span>
+        <span class="spacer" />
+        <template v-if="total > limit">
+          <button class="btn ghost sm" :disabled="!offset" @click="jump(offset - limit)">上一页</button>
+          <button class="btn ghost sm" :disabled="offset + limit >= total" @click="jump(offset + limit)">下一页</button>
+        </template>
+      </nav>
     </div>
   </div>
 </template>
@@ -193,6 +257,26 @@ async function recheck() {
   display: grid;
   gap: 12px;
   align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.filters .input {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.pages {
+  position: sticky;
+  z-index: 1;
+  bottom: -16px;
+  padding: 9px 0;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.groups, .group {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ptitle, .group strong {
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 @media (max-width: 600px) {
   .modal-overlay {

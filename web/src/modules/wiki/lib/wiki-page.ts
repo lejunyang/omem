@@ -123,7 +123,7 @@ export function useWikiPage() {
     if (disposed || !canReview.value) return;
     const selected = space.value;
     try {
-      const r = await get<{ counts: Record<string, number>; lapsed: number }>(`/api/wiki/${selected}/questions`);
+      const r = await get<{ counts: Record<string, number>; lapsed: number }>(`/api/wiki/${selected}/questions?limit=0`);
       if (seq !== questionLoad || selected !== space.value) return;
       questionCount.value = Object.values(r.counts).reduce((a, b) => a + b, 0);
       lapsedCount.value = r.lapsed;

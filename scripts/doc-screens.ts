@@ -292,7 +292,7 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
-if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing"].includes(name))) {
+if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
     body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
@@ -1953,6 +1953,18 @@ const rewriteThread = await seedPairRewrite(app);
         i === 4 ? "written" : "pending", ago(i === 3 ? 0.1 : 5), ago(i === 3 ? 0.1 : 4), Number(i === 2), i === 4 ? ago(1) : null, i < 3 ? ago(0.5 - 0.05 * i) : null);
     }
   }
+  if (serveOnly || !only || only.includes("wiki-questions")) {
+    const { addQuestions, updateQuestion } = await import("../src/context/wiki/questions.ts");
+    const first = await addQuestions(app, "shop", "refund/amount", [
+      { question: "满减券和积分一起用时，部分退货先退哪一项？", why: "规则只列了单用满减券的例子。" },
+      { question: "订单里最后一件商品退款，前几次分摊留下的尾差算给谁？" },
+    ], { source: "writer" });
+    await updateQuestion(app, first[0], { status: "needs-owner", importance: 3, note: "已核对退款规则和订单示例，缺少组合支付的结算顺序。" });
+    const methods = ["银行卡", "余额", "储值卡", "积分", "礼品卡", "分期付款", "组合支付"];
+    const checks = ["跨月退款按哪天对账", "到账前能撤销吗", "收款账户注销后如何退回", "节假日是否顺延",
+      "部分退款是否另收手续费", "回执超时后多久重试", "重复收到渠道通知如何去重", "退款明细按笔还是按订单展示"];
+    await addQuestions(app, "shop", "refund/receipts", methods.flatMap(m => checks.map(c => ({ question: m + "退款，" + c + "？" }))), { source: "writer" });
+  }
   if (serveOnly || !only || only.includes("insights-table-names") || only.includes("wiki-directory")) {
     const terms = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "note:order-columns", title: "订单报表的日期",
       text: "按下单日取数看新增订单，用 created_at。\n按实际到账日对账，用 paid_at。" });
@@ -3440,6 +3452,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByText("检查旧页归属", { exact: true }).click();
     await p.locator(".filing .record").first().waitFor();
     await p.locator(".filing").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-questions", path: "/wiki/shop/refund/amount?questions=1", prepare: async p => {
+    await p.getByRole("navigation", { name: "问题清单翻页" }).waitFor();
     await p.mouse.move(4, 4);
   } },
   { name: "wiki-directory", path: "/wiki/shop/refund/amount", prepare: async p => {
