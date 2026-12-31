@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { execFileAsync, type ExecError } from "../kernel/runs/spawner.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { noteSync } from "../kernel/base/diagnostics/loop-monitor.ts";
 
 export type GitResult = { ok: boolean; stdout: string; stderr: string };
@@ -117,12 +117,13 @@ export function ensureLibraryRepo(dir: string) {
   git(dir, ["config", "core.quotepath", "false"]);
 }
 
-export function commitLibrary(dir: string, message: string, paths: string[] = ["."]) {
-  if (!gitAvailable() || !existsSync(join(dir, ".git"))) return null;
-  git(dir, ["add", "-A", "--", ...paths]);
-  const staged = git(dir, ["diff", "--cached", "--quiet"]);
-  if (staged.ok) return null; // nothing to commit
-  const r = git(dir, ["commit", "-q", "-m", message]);
+/** 指定文件时，只提交本次写入，保留其他文件已暂存和未暂存的修改。 */
+export function commitLibrary(dir: string, message: string, paths?: string[]) {
+  if (!gitAvailable() || !existsSync(join(dir, ".git")) || paths?.length === 0) return null;
+  const scope = paths ? ["--", ...paths.map(path => `:(literal)${path.split(sep).join("/")}`)] : [];
+  if (!git(dir, ["add", "-A", ...(paths ? scope : ["--", "."])]).ok) return null;
+  if (git(dir, ["diff", "--cached", "--quiet", ...scope]).ok) return null;
+  const r = git(dir, ["commit", "-q", "-m", message, ...scope]);
   if (!r.ok) return null;
   return git(dir, ["rev-parse", "HEAD"]).stdout.trim();
 }

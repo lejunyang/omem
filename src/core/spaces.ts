@@ -101,8 +101,11 @@ export async function createSpace(
   });
   const dir = spaceDir(app, id);
   mkdirSync(join(dir, "wiki"), { recursive: true });
-  if (!existsSync(join(dir, "SPACE.md"))) writeFileSync(join(dir, "SPACE.md"), SPACE_GUIDE(input.name, kind, input.description ?? ""));
-  commitLibrary(app.libraryDir, `space: create ${id}`);
+  const file = join(dir, "SPACE.md");
+  if (!existsSync(file)) {
+    writeFileSync(file, SPACE_GUIDE(input.name, kind, input.description ?? ""));
+    commitLibrary(app.libraryDir, `space: create ${id}`, [`${id}/SPACE.md`]);
+  }
   await app.emit({ type: "changed", entity: "space", id });
   if (input.parentId) await app.emit({ type: "changed", entity: "space", id: input.parentId });
   return getSpace(app, id);

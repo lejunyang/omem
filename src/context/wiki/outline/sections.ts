@@ -115,7 +115,7 @@ export async function writeSections(app: App, spaceId: string, sections: Section
 }
 
 async function settle(app: App, spaceId: string, userId: string, why: string, ids: string[]) {
-  commitLibrary(app.libraryDir, `${userId}: ${spaceId} 的目录提纲：${why}`);
+  commitLibrary(app.libraryDir, `${userId}: ${spaceId} 的目录提纲：${why}`, ids.map(id => `${spaceId}/sections/${id}.md`));
   await audit(app, userId, "wiki.outline", spaceId, { sections: ids, why });
   await app.emit({ type: "changed", entity: "space", id: spaceId });
 }

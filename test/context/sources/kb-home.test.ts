@@ -1,4 +1,9 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { git } from "../../../src/core/git.ts";
+import { deletePage, writePage, replacePageAsks } from "../../../src/context/wiki/pages/storage.ts";
+import { saveSection, deleteSection } from "../../../src/context/wiki/outline/sections.ts";
 import { run } from "../../../src/core/db.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { findSpace, createSpace } from "../../../src/core/spaces.ts";
@@ -108,7 +113,35 @@ it("预览并拆出目录，保留手动归属、独立子目录和引用，不�
     expect(await findSpace(app, before.id)).toBeNull();
     const unlisted = await doc(app, "project-a", "early", { parent: "dir1" });
     const { preview, id } = await splitDirectory(app, input, "owner");
+    // 已暂存的草稿与尚未提交的旧空间手改都不能混进拆分、写提纲或建页的版本。
+    const dir = app.libraryDir;
+    const changed = () => git(dir, ["status", "--porcelain", "-z"]).stdout;
+    const only = (name: string) => {
+      expect(git(dir, ["diff-tree", "--no-commit-id", "-r", "--name-only", "-z", "HEAD"]).stdout).toBe(name + "\0");
+      expect(changed()).toBe(dirty);
+    };
+    writeFileSync(join(dir, "draft.md"), "未完成");
+    expect(git(dir, ["add", "--", "draft.md"]).ok).toBe(true);
+    writeFileSync(join(dir, "draft.md"), "继续改过的草稿");
+    writeFileSync(join(dir, "project-a/SPACE.md"), "原空间手改");
+    const dirty = changed();
+    expect(dirty).toContain("AM draft.md");
+    expect(dirty).toContain(" M project-a/SPACE.md");
     expect(await splitDirectory(app, { ...input, preview }, "owner")).toMatchObject({ applied: true, move: 3 });
+    only(`${id}/SPACE.md`);
+    await saveSection(app, id, "rules", { name: "结算规则", answers: "何时结算", when: "结算", folder: "rules", body: "## 结论" }, "owner");
+    only(`${id}/sections/rules.md`);
+    await writePage(app, id, "rules/pay", { meta: { title: "结算日期", kind: "guide" }, body: "每周结算。" });
+    only(`${id}/wiki/rules/pay.md`);
+    await replacePageAsks(app, id, "rules/pay", ["每个月的款多久结一次？"]);
+    only(`${id}/wiki/rules/pay.md`);
+    await deletePage(app, id, "rules/pay");
+    only(`${id}/wiki/rules/pay.md`);
+    await deleteSection(app, id, "rules", "owner");
+    only(`${id}/sections/rules.md`);
+    expect(git(dir, ["show", ":draft.md"]).stdout).toBe("未完成");
+    expect(readFileSync(join(dir, "draft.md"), "utf8")).toBe("继续改过的草稿");
+    expect(readFileSync(join(dir, "project-a/SPACE.md"), "utf8")).toBe("原空间手改");
     expect((await findSpace(app, id))?.businessParentId).toBe("project-a");
     expect((await getSource(app, a)).spaceId).toBe(id);
     expect((await getSource(app, root)).spaceId).toBe(id);

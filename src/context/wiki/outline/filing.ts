@@ -1,4 +1,5 @@
 /** 旧页按人选定的栏目归档。路径、正文、问法、时间和引用均保留，不替写作者确认旧知识。 */
+import { relative } from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -114,7 +115,7 @@ export async function filePages(app: App, space: string, user: string, change: z
       }
       throw e;
     }
-    commitLibrary(app.libraryDir, `${user}: ${space} 归入「${target.name}」${files.length} 页`);
+    commitLibrary(app.libraryDir, `${user}: ${space} 归入「${target.name}」${files.length} 页`, files.map(f => relative(app.libraryDir, f.file)));
     await app.emit({ type: "changed", entity: "space", id: space });
     return { count: files.length };
   });

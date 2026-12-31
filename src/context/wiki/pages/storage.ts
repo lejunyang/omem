@@ -336,7 +336,7 @@ export async function writePage(
       }
       throw e;
     }
-    if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`);
+    if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: update ${spaceId}/${slug}`, [relative(app.libraryDir, file)]);
     return readPage(app, spaceId, slug);
   });
 }
@@ -364,7 +364,7 @@ async function replaceCurrentAsks(app: App, spaceId: string, slug: string, asks:
       JSON.stringify(meta.asks), sha256(serializePage(page.meta, page.body)), sha256(serializePage(meta, page.body)), page.id);
     await indexPageText(app, page.id, page.slug, meta, page.body);
   });
-  commitLibrary(app.libraryDir, message ?? `user: 改问法 ${page.id}`);
+  commitLibrary(app.libraryDir, message ?? `user: 改问法 ${page.id}`, [relative(app.libraryDir, pageFile(app, spaceId, page.slug))]);
   await app.emit({ type: "changed", entity: "page", id: page.id, spaceId });
   return readPage(app, spaceId, page.slug);
 }
@@ -374,7 +374,7 @@ export async function deletePage(app: App, spaceId: string, slugInput: string, a
   const file = pageFile(app, spaceId, slug);
   if (existsSync(file)) rmSync(file);
   await removeIndex(app, `${spaceId}/${slug}`);
-  commitLibrary(app.libraryDir, `${actor}: delete ${spaceId}/${slug}`);
+  commitLibrary(app.libraryDir, `${actor}: delete ${spaceId}/${slug}`, [relative(app.libraryDir, file)]);
   await app.emit({ type: "changed", entity: "page", id: `${spaceId}/${slug}`, spaceId });
 }
 
