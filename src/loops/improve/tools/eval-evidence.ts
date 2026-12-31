@@ -9,7 +9,7 @@ import { caseQuestions } from "../evals/turns.ts";
 import { citedIn } from "../evals/cases.ts";
 import { address, criteria, reference, references, type Reference, type Criteria } from "../evals/knowledge/score.ts";
 import { authorTask } from "../evals/knowledge/author.ts";
-import { inspectReference, openEvidence, type Evidence } from "../evals/knowledge/evidence.ts";
+import { inspectReference, openEvidence, requireIndependentEvidence, type Evidence } from "../evals/knowledge/evidence.ts";
 import { lookup } from "../evals/knowledge/probe.ts";
 import { saveDraft } from "../evals/knowledge/expectations.ts";
 import type { Lead } from "../evals/knowledge/leads.ts";
@@ -38,7 +38,7 @@ async function store(app: App, l: Lead, data: Work | { revision: string }, done 
 
 async function checkRead(app: App, l: Lead, spaces: string[], ref: Reference): Promise<Evidence> {
   const seen = await inspectReference(app, l.user_id, spaces, ref);
-  if (seen.ignored) throw new HttpError(409, "过程记录请交给人工单独核实");
+  requireIndependentEvidence(seen);
   return seen;
 }
 

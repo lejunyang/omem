@@ -590,6 +590,13 @@ export async function notesOf(app: App, sourceIds: string[]): Promise<Map<string
 export const notesOn = (notes: SourceNote[] | undefined, a?: number, b?: number) =>
   (notes ?? []).filter((n) => n.lineStart === null || a === undefined || b === undefined || (n.lineStart <= b && (n.lineEnd ?? n.lineStart) >= a));
 
+/** Only the active marker types, never the reviewer’s text, links or identity. */
+export function noteWarning(notes: SourceNote[] | undefined, from?: number, to?: number) {
+  const active = new Set(notesOn(notes, from, to).map(n => n.kind));
+  const labels = (["wrong", "outdated", "exclude"] as const).filter(k => active.has(k)).map(k => NOTE_LABELS[k]);
+  return labels.length ? "带“" + labels.join("”“") + "”标记" : undefined;
+}
+
 export const noteText = (n: SourceNote) =>
   `〔${NOTE_LABELS[n.kind]}${n.lineStart !== null ? ` L${n.lineStart}${n.lineEnd !== n.lineStart ? `-${n.lineEnd}` : ""}` : ""}${n.note ? `：${n.note}` : ""}${n.ref ? `；以 ${n.ref} 为准` : ""}${n.staleAt ? "；原文已改动，位置可能不对" : n.status === "reviewed" ? "；Agent 标的，另一个模型复核过" : n.by !== "owner" && n.status === "pending" ? n.reviewedAt ? "；复核拿不准，待本人确认" : "；Agent 标的，待本人确认" : ""}〕`;
 

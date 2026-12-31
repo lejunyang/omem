@@ -11,6 +11,7 @@ import { forAssistant } from "../../context/search/objects/present.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { matchLines, needsLower, type ScanLinesResult } from "../../context/search/scan-lines.ts";
+import { reuseNotice } from "../../context/sources/products/links.ts";
 import { productSummary, readProduct, workAudience } from "../../context/sources/products/read.ts";
 import { readersFor } from "../../kernel/identity/run-subjects.ts";
 import { hitFilter } from "../../kernel/identity/visibility.ts";
@@ -38,7 +39,7 @@ import { recordSearch, recordSearchOpen } from "../../context/search/search-log.
 import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
 import { inlinePrefix } from "../../context/sources/links/inline.ts";
-import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, LEVELS } from "../../context/sources/intake/attention.ts";
+import { LEVEL_LABELS, type Level, notesOf, notesOn, sourceNotes, noteText, LEVELS } from "../../context/sources/intake/attention.ts";
 import { levelSql } from "../../context/sources/intake/level-sql.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
@@ -575,7 +576,15 @@ export function registerSourceScanTools() {
       const r = await listSources(ctx.app, { userId: ctx.userId, readers, spaceId: sp, spaceIds: sp ? undefined : spaceIds, q: a.query, workBody, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
       // A replay arm does not see what was captured after the question or levels it was told to leave out.
       if (ctx.view) r.sources = r.sources.filter((s) => !sourceHidden(ctx.view, { captured_at: s.capturedAt, level: s.level?.level ?? null }));
-      return visibleRefText(ctx, `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${sp ? "" : `${s.spaceId}：`}${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n"));
+      const warnings = new Map<string, string>();
+      if (workBody) {
+        const notes = await notesOf(ctx.app, r.sources.map(s => s.id));
+        for (const s of r.sources) {
+          const warning = await reuseNotice(ctx.app, s, notes.get(s.id));
+          if (warning) warnings.set(s.id, "〔" + warning + "，复用前先核实〕");
+        }
+      }
+      return visibleRefText(ctx, `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${sp ? "" : `${s.spaceId}：`}${s.uri}${warnings.get(s.id) ?? ""}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n"));
     },
   });
 }

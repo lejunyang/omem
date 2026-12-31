@@ -3,7 +3,7 @@ import { HttpError } from "../../../core/util.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { readableSourceIdsFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { sourceFlags } from "../guard.ts";
-import { notesOf } from "../intake/attention.ts";
+import { notesOf, noteWarning, type SourceNote } from "../intake/attention.ts";
 import { getSource, sourceText, type Source } from "../store.ts";
 import { isDefinitionPath } from "../../metrics/definitions.ts";
 import { workFileHeld, workRevision, type WorkMeta } from "../work.ts";
@@ -24,6 +24,14 @@ export const expired = async (app: App, source: Pick<Source, "id" | "meta">) => 
     !(meta.process && !meta.keep && await workFileHeld(app, source.id, meta));
 };
 
+/** The file can still be useful for a historical question. Recheck before using it as current evidence. */
+export async function reuseNotice(app: App, source: Pick<Source, "id" | "meta"> & { kind: string },
+  notes?: SourceNote[], from?: number, to?: number) {
+  const warning = noteWarning(notes, from, to);
+  const due = source.kind === "work" && await expired(app, source);
+  return due ? warning ? "已到清理时间，" + warning : "已到清理时间" : warning;
+}
+
 export type LinkView = { state: "unavailable" } | (Original & { state: "current" | "expired" | "changed" | "review" });
 /** A missing, deleted, private or out-of-scope dependency has the same external representation. */
 export async function inspect(a: Audience, file: Original, kind: "definition" | "batch" | "previous"): Promise<LinkView> {
@@ -37,7 +45,7 @@ export async function inspect(a: Audience, file: Original, kind: "definition" | 
   if ((kind === "definition") !== isDefinitionPath(source.uri) || kind === "previous" && source.meta.process)
     return { state: "unavailable" };
   if ((await sourceFlags(a.app, source.id)).length ||
-      (await notesOf(a.app, [id])).get(id)?.some(n => ["wrong", "outdated", "exclude"].includes(n.kind))) return { ...file, state: "review" };
+      noteWarning((await notesOf(a.app, [id])).get(id))) return { ...file, state: "review" };
   if (kind === "definition") {
     const { evidenceState } = await import("../../metrics/definition/review.ts");
     if ((await evidenceState(a.app, source, await sourceText(a.app, source.id), a.readers)).invalid.size)

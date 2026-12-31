@@ -23,8 +23,14 @@ export const pack = z.strictObject({ version: z.literal(1), purpose: z.literal("
     "一个文件里题号和来源运行均不可重复");
 export const importRequest = z.strictObject({ pack, apply: z.boolean().default(false) });
 type Sample = z.infer<typeof example>;
+type ImportResult = { key: string } & (
+  | { status: "available"; notice?: string }
+  | { status: "draft"; case: string; revision: string; notice?: string }
+  | { status: "existing"; case: string }
+  | { status: "changed" | "mode" | "removed" | "unavailable" | "error" }
+);
 
-async function importOne(app: App, user: string, row: Sample, apply: boolean) {
+async function importOne(app: App, user: string, row: Sample, apply: boolean): Promise<ImportResult> {
   const { anchor } = await caseQuestions(app, row.run, { scope: "turn" }, user);
   await scopeKey(app, user, row.run, anchor.spaceId);
   const r = row.target;
@@ -43,21 +49,22 @@ async function importOne(app: App, user: string, row: Sample, apply: boolean) {
     return { key: row.key, status: "existing", case: prior.id };
   if (await one(app.db, "select 1 from eval_cases where base_run_id=? and user_id=? and status='deleted'", row.run, user))
     return { key: row.key, status: "removed" };
-  if (!apply) return { key: row.key, status: "available" };
+  const notice = evidence.notice ? { notice: evidence.notice } : {};
+  if (!apply) return { key: row.key, status: "available", ...notice };
   const c = await questionOnly(app, user, anchor, [anchor], "owner", row.origin);
   const label = await saveDraft(app, user, c.id, {
     base: null, turn: row.run, family: row.key, query: row.workTerm ?? row.query, origin: row.origin,
     mode: row.workTerm ? "work" : "search", key: { required: [{ label: row.label, anyOf: [r] }] },
     note: row.workTerm ? "诊断草稿，按给定业务词专查。原问题：" + row.query : "诊断草稿，须独立核对用途和具体行段",
   });
-  return { key: row.key, status: "draft", case: c.id, revision: label.id };
+  return { key: row.key, status: "draft", case: c.id, revision: label.id, ...notice };
 }
 
 /** One transaction per case. A failed or interrupted import can be resumed without overwriting a reviewed revision. */
 export async function importDiagnostics(app: App, user: string, input: z.input<typeof importRequest>) {
   await requirePerm(app, user, "improve.cases.edit");
   const { pack: data, apply } = importRequest.parse(input);
-  const results = await seqMap(data.cases, async row => {
+  const results = await seqMap(data.cases, async (row): Promise<ImportResult> => {
     try {
       return apply ? await withinTx(app.db, () => importOne(app, user, row, true)) : await importOne(app, user, row, false);
     } catch (e) {

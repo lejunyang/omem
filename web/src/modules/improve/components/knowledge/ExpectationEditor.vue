@@ -92,14 +92,14 @@ async function act(what: "save" | "trial" | "review") {
       <span class="muted small">{{ current ? "第 " + current.edition + " 版 · " + (current.stale ? "待复核" : current.state === "reviewed" ? "已核实" : "草稿") : latest ? "原依据不可用" : "待标注" }}</span>
       <span>{{ open ? "收起" : "展开" }}</span>
     </button>
-    <p v-if="error" class="warn small" role="alert">{{ error }} <button v-if="!loaded" class="linkish" @click="load">重试</button></p>
+    <p v-if="error" class="warn-text small" role="alert">{{ error }} <button v-if="!loaded" class="linkish" @click="load">重试</button></p>
     <template v-if="open">
       <Skeleton v-if="!loaded && !error" />
       <div v-if="loaded" class="fields">
         <div v-if="c.kind === 'knowledge'" class="small muted">填写独立核实的依据，试跑再固定。同一件事的不同问法用同一个问题组。</div>
         <div v-else class="small muted">原回答引用{{ cites.length ? "" : "为空" }}。下面独立标注应当找到的依据。改参考答案或标签不会改变它。</div>
         <div v-if="cites.length" class="refs"><EvidenceLink v-for="r in cites" :key="refText(r)" :entry="r" /></div>
-        <p v-if="current?.stale || latest && !current" class="warn small">原依据已更新或不可用。请重读后另存修订，旧报告会保留原版本。</p>
+        <p v-if="current?.stale || latest && !current" class="warn-text small">原依据已更新或不可用。请重读后另存修订，旧报告会保留原版本。</p>
         <UiSelect v-if="turns.length > 1" v-model="form.turn" aria-label="提问轮次" :options="turns" width="100%" @change="id => form.query = c.turns.find(t => t.runId === id)?.question.slice(0,500) || form.query" />
         <label>评测用的问法<textarea class="textarea" v-model="form.query" rows="2" maxlength="500" /></label>
         <label>问题组<input class="input" v-model="form.family" placeholder="同一件事的不同问法用同一个组名" /></label>
@@ -127,8 +127,10 @@ async function act(what: "save" | "trial" | "review") {
         </div>
         <div v-if="current && !edited" class="refs">
           <div v-for="(r, i) of [...current.key.required.flatMap(g => g.anyOf), ...current.key.distractors]" :key="refText(r)">
+            <span v-if="current.key.distractors.length" class="muted small">{{ i >= current.evidence.length - current.key.distractors.length ? "易误用" : "必要" }} · </span>
             <EvidenceLink :entry="r" :title="current.evidence[i]?.title" />
             <span class="muted small"> · 修订 {{ current.evidence[i]?.savedRevision.slice(0, 8) }}</span>
+            <span v-if="current.evidence[i]?.notice" class="warn-text small"> · {{ current.evidence[i]?.notice }}，请核对适用时间和原文</span>
             <div v-if="current.delivery?.results[i]" class="muted small">
               原轮工具返回 {{ coverage[current.delivery.results[i]!.returned] }} · 后端回报 {{ coverage[current.delivery.results[i]!.echoed] }}
               <span v-if="current.delivery.results[i]!.firstRead"> · 第 {{ current.delivery.results[i]!.firstRead }} 次有凭据的读取命中</span>
@@ -140,7 +142,7 @@ async function act(what: "save" | "trial" | "review") {
           </p>
         </div>
         <template v-if="result && !edited">
-          <p v-if="!result.result" class="warn small">{{ skipped(result) }}</p>
+          <p v-if="!result.result" class="warn-text small">{{ skipped(result) }}</p>
           <p v-else-if="current?.key.gap" class="small">缺口题只记干扰项位置。{{ result.result.distractions.map(rank).join("、") }}</p>
           <p v-else class="small">目标对象{{ rank(result.result.objectAt) }}，首条有效依据{{ rank(result.result.firstAt) }}。前十条{{ result.result.complete10 ? "已找齐" : "未找齐" }}。</p>
           <template v-if="result.result && current?.state === 'draft'">

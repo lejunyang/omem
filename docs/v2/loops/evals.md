@@ -230,7 +230,7 @@ API 在每个配置里传 `pairing: { mode: "off" }` 或 `pairing: { mode: "scou
 
 ### 导入个人诊断草稿
 
-`omem eval knowledge import <文件>` 默认只预览，带 `--apply` 逐题保存待核实的调试草稿。每题核对原运行、读者和原材料的内容哈希。已移除、无权、已有预期、查找方式不符或版本变化分别跳过，重跑不会覆盖已有人工作品。
+`omem eval knowledge import <文件>` 默认只预览，带 `--apply` 逐题保存待核实的调试草稿。每题核对原运行、读者和原材料的内容哈希。已移除、无权、已有预期、查找方式不符或版本变化分别跳过，重跑不会覆盖已有人工作品。预览和导入结果可附 `notice`，提醒到期或标过有误、已过时、不检索。只返回标记类型，不带批注原文。
 
 文件顶层为 `version: 1`、`purpose: "debug"` 和 `cases` 数组。每条包含题号 `key`、原运行 `run`、业务问法 `query`、核对目标 `label`、一个材料或页面引用 `target`、原件的 `hash` 和出处 `origin`（`cited`、`opened`、`selected`）。过程文件另写 `workTerm` 用于专查。导入不会核实、固定或写入普通检索。
 

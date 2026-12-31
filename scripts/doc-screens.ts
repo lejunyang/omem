@@ -2712,7 +2712,8 @@ let demoEval = "", knowledgeCandidate = "";
     knowledgeCandidate = c.id;
     const { saveDraft } = await import("../src/loops/improve/evals/knowledge/expectations.ts");
     await saveDraft(app, "owner", c.id, { base: null, query: c.question, family: "退款分摊", note: "需要核对优惠分摊尾差的归属",
-      key: { required: [{ label: "尾差处理", anyOf: [{ kind: "source", id: prd, from: 8, to: 9 }] }] } });
+      key: { required: [{ label: "尾差处理", anyOf: [{ kind: "source", id: prd, from: 8, to: 9 }] }],
+        distractors: [{ kind: "source", id: kbOld, from: 3, to: 3 }] } });
   }
   if (serveOnly || !only || only.includes("evals-knowledge")) {
     const { saveDraft, reviewDraft } = await import("../src/loops/improve/evals/knowledge/expectations.ts");
@@ -2721,7 +2722,8 @@ let demoEval = "", knowledgeCandidate = "";
     const revisions = [];
     for (const [c, label, from, to] of [[c1, "已发货的行和分摊办法", 7, 9], [c2, "金额精度", 10, 10], [c4, "订单级优惠", 8, 8]] as const) {
       const draft = await saveDraft(app, "owner", c.id, { turn: c.baseRunId!, base: null, query: c.question, family: "部分退款", critical: c === c2,
-        key: { required: [{ label, anyOf: [{ kind: "source", id: prd, from, to }] }] }, note: "按退款需求的规则逐项核实" });
+        key: { required: [{ label, anyOf: [{ kind: "source", id: prd, from, to }] }],
+          distractors: [{ kind: "source", id: kbOld, from: 3, to: 3 }] }, note: "按退款需求的规则逐项核实" });
       const trial = await runKnowledge(app, "owner", { revision: draft.id, arm: "text" });
       revisions.push((await reviewDraft(app, "owner", draft.id, { trial: trial.id, note: "已按产品确认的退款规则核对" })).id);
     }
@@ -3578,6 +3580,8 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "evals-knowledge", path: "/evolution?tab=evals", prepare: async p => {
     await p.getByRole("radio", { name: "知识回归" }).click();
     await p.locator(".knowledge-result .question").first().waitFor();
+    await p.locator(".knowledge-result .question details summary").first().click();
+    await p.locator(".knowledge-result .question details .warn-text").first().waitFor();
   } },
   { name: "evals-retrieval", path: "/evolution?tab=evals", prepare: async p => {
     await p.getByRole("button", { name: "检索评测", exact: true }).click();

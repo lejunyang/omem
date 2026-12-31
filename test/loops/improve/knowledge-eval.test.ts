@@ -133,3 +133,29 @@ it("过程记录专查按文件名、路径和正文核对。普通检索不把�
   await expect(saveDraft(app, user, c.id, { ...request, mode: "work", base: dedicated.id,
     key: { required: [need("错误的行段", source(f.id,1))] } })).rejects.toThrow("只对文件计分");
 });
+
+it("行段标记影响对应依据，变化后需重核，独立建题不能采纳已过时材料", async () => {
+  const { app, c, request, verified } = await question();
+  const { addSourceNote, removeSourceNote } = await import("../../../src/context/sources/intake/attention.ts");
+  const { openEvidence } = await import("../../../src/loops/improve/evals/knowledge/evidence.ts");
+  const d = await saveDraft(app, user, c.id, request);
+  const trial = await runKnowledge(app, user, { revision: d.id, arm: "text" });
+  const reviewed = await reviewDraft(app, user, d.id, { trial: trial.id, note: "核对到账记录" });
+  const note = { sourceId: verified, kind: "outdated" as const, note: "已另行修订", by: "owner" as const };
+  await addSourceNote(app, { ...note, lineStart: 1 });
+  expect((await readLabel(app, user, reviewed.id)).stale).toBe(false);
+  const check = () => openEvidence(app, user, ["personal"], source(verified, 2));
+  expect((await check()).text).toContain("到账终态");
+  const outdated = await addSourceNote(app, { ...note, lineStart: 2 });
+  const read = await readLabel(app, user, reviewed.id);
+  expect(read.stale).toBe(true);
+  expect(read.evidence[0].notice).toBe("带“已过时”标记");
+  expect(JSON.stringify(read)).not.toContain(note.note);
+  await expect(check()).rejects.toMatchObject({ status: 409 });
+  expect((await readReport(app, user, trial.id)).rows[0]).toMatchObject({ result: null, reason: "revision" });
+  const marked = await saveDraft(app, user, c.id, { ...request, base: reviewed.id });
+  expect(marked).toMatchObject({ state: "draft", stale: false });
+  await removeSourceNote(app, outdated.id, "owner");
+  expect((await readLabel(app, user, marked.id)).stale).toBe(true);
+  expect((await readLabel(app, user, reviewed.id)).stale).toBe(false);
+});

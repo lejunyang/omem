@@ -40,7 +40,7 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
     <div v-if="report.comparison" class="comparison small">
       <strong>{{ report.comparison.paired }} 道可比</strong> · 前 3 新增 {{ report.comparison.objects3.gains.length }} 道，退出 {{ report.comparison.objects3.losses.length }} 道 · 新找齐 {{ report.comparison.complete10.gains.length }} 道，退步 {{ report.comparison.complete10.losses.length }} 道
       <template v-if="delta">。找齐比例的差值区间为 {{ pct(delta.low) }} 至 {{ pct(delta.high) }}（95%）{{ delta.told ? "。" : "，样本或差异不足以下结论。" }}</template>
-      <p v-if="critical" class="warn">有 {{ critical }} 道标记为不可退步的题退步了。</p>
+      <p v-if="critical" class="warn-text">有 {{ critical }} 道标记为不可退步的题退步了。</p>
     </div>
     <UiSegmented size="sm" v-model="tab" aria-label="查看逐题结果" :options="[{value:'all',label:'全部'}, {value:'missed',label:'未找齐'}, {value:'skipped',label:'未评分'}, ...(report.comparison ? [{value:'changed',label:'有得失'}] : [])]" />
     <p v-if="!displayed.length" class="muted small">没有符合条件的结果。</p>
@@ -50,7 +50,7 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
           <div class="headline">
             <button v-if="row.label" class="linkish" type="button" @click="emit('show', row.label.caseId)">{{ row.label.query }}</button>
             <span v-else class="muted">这道题目前不可查看</span>
-            <span class="small" :class="lost(row) || !row.result ? 'warn' : row.result.complete10 ? 'good' : 'muted'">{{ improved(row) ? "新找齐" : lost(row) ? "退步" : resultWord(row) }}</span>
+            <span class="small" :class="lost(row) || !row.result ? 'warn-text' : row.result.complete10 ? 'good' : 'muted'">{{ improved(row) ? "新找齐" : lost(row) ? "退步" : resultWord(row) }}</span>
           </div>
           <div v-if="row.label" class="small muted">
             {{ row.label.family }} · 第 {{ row.label.edition }} 版{{ row.label.critical ? " · 不可退步" : "" }}{{ row.label.mode === "work" ? " · 工作文件专查" : "" }}
@@ -63,7 +63,7 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
             <div v-if="row.result.entries" class="small muted">
               单看入口 {{ rank(row.result.entryAt) }} · 单看原文 {{ rank(row.result.originalAt) }} · 补充 {{ row.result.linked || 0 }} 处引用
             </div>
-            <div v-for="(g,i) in row.label.key.required" :key="g.label" class="small" :class="(row.result.ranks[i] ?? 51) > 10 ? 'warn' : 'muted'">
+            <div v-for="(g,i) in row.label.key.required" :key="g.label" class="small" :class="(row.result.ranks[i] ?? 51) > 10 ? 'warn-text' : 'muted'">
               {{ g.label }} · <span v-if="row.previous">{{ rank(row.previous.ranks[i]) }} → </span>{{ rank(row.result.ranks[i]) }}
             </div>
           </template>
@@ -74,7 +74,8 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
             <div v-for="(entry,i) in refs(row.label)" :key="i">
               <span class="muted">{{ i >= row.label.evidence.length - row.label.key.distractors.length ? "易误用" : "必要" }} · </span>
               <EvidenceLink :entry="entry" :title="row.label.evidence[i]?.title" />
-              <span v-if="row.label.evidence[i]?.revision !== row.label.evidence[i]?.savedRevision" class="warn"> 原件已变</span>
+              <span v-if="row.label.evidence[i]?.notice" class="warn-text"> · {{ row.label.evidence[i]?.notice }}，请核实</span>
+              <span v-if="row.label.evidence[i]?.revision !== row.label.evidence[i]?.savedRevision" class="warn-text"> 原件已变</span>
             </div>
           </details>
         </article>

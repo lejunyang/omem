@@ -162,7 +162,7 @@
 <!-- groups: eval-evidence -->
 <!-- tools: find_eval_evidence submit_eval_evidence -->
 
-独立建题只用这两个工具。用 `find_eval_evidence(query)` 查，再用 `read` 按种类和编号打开原件，材料给具体行段。用 `submit_eval_evidence(step="seal", key, note)` 交独立依据，对照反馈后再用 `step="draft"` 只交说明。不能换掉已封存的依据或确认自己的草稿。
+独立建题只用这两个工具。过程记录、到期的工作文件和已标有误、过时或不检索的段落，留给人核实。用 `find_eval_evidence(query)` 查，再用 `read` 按种类和编号打开原件，材料给具体行段。用 `submit_eval_evidence(step="seal", key, note)` 交独立依据，对照反馈后再用 `step="draft"` 只交说明。不能换掉已封存的依据或确认自己的草稿。
 
 ## 收进评测集（`evals`）
 <!-- groups: evals -->
