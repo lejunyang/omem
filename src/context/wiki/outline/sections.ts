@@ -51,11 +51,25 @@ export function readSectionFiles(files: { id: string; raw: string }[]): { sectio
   return { sections: sections.sort(byOrder), problems };
 }
 
-/** 一个目录下的栏目文件。 */
-export const readSectionDir = (dir: string) => readSectionFiles((existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")) : [])
-  .map(file => ({ id: file.slice(0, -3), raw: readFileSync(join(dir, file), "utf8") })));
+const sectionFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")) : [])
+  .map(file => ({ id: file.slice(0, -3), raw: readFileSync(join(dir, file), "utf8") }));
 
-export const readOutline = (app: App, spaceId: string) => readSectionDir(sectionsDir(app, spaceId));
+/** 一个目录下的栏目文件。 */
+export const readSectionDir = (dir: string) => readSectionFiles(sectionFiles(dir));
+
+// 连续翻页、规划和环境注入经常读取同一份提纲。只存最近一个空间的解析结果，
+// 每次仍逐份比对文件名和原文。手改文件、同长度替换和删除都立即生效。
+const recent = new WeakMap<App, { spaceId: string; files: ReturnType<typeof sectionFiles>; parsed: ReturnType<typeof readSectionFiles> }>();
+export function readOutline(app: App, spaceId: string) {
+  const files = sectionFiles(sectionsDir(app, spaceId)), last = recent.get(app);
+  if (last?.spaceId === spaceId && files.length === last.files.length &&
+    files.every(({ id, raw }, i) => id === last.files[i].id && raw === last.files[i].raw))
+    return structuredClone(last.parsed);
+  const parsed = readSectionFiles(files);
+  if (files.length) recent.set(app, { spaceId, files, parsed: structuredClone(parsed) });
+  else recent.delete(app);
+  return parsed;
+}
 /** 空间的栏目，按顺序；没有提纲时是空的。 */
 export const listSections = (app: App, spaceId: string) => readOutline(app, spaceId).sections;
 

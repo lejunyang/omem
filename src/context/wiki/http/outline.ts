@@ -29,9 +29,13 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/wiki/:space/sections", async (req) => {
     const { space } = req.params as { space: string };
-    const { sections, problems } = readOutline(app, space), counts = await sectionCounts(app, space);
+    const { view } = q(z.object({ view: z.enum(["summary", "full"]).optional() }), req.query);
+    const { sections, problems } = readOutline(app, space);
     // problems：直接改文件改坏了的栏目，规划和写作时不算在内。progress：起草、样张里还没完的那一步。
     const progress = await outlineProgress(app, space, who(req));
+    // 普通阅读只需要栏目数和进度，空 Wiki 再列几个名字。打开提纲才逐页统计、取完整模板。
+    if (view === "summary") return { count: sections.length, names: sections.slice(0, 6).map(s => s.name), problemCount: problems.length, ...(progress && { progress }) };
+    const counts = await sectionCounts(app, space);
     return { sections: sections.map(s => ({ ...s, base: sectionBase(s), pages: counts.get(s.id) ?? 0 })), problems, ...(progress && { progress }) };
   });
   server.get("/api/wiki/:space/sections/filing", async req => dbRead(() =>

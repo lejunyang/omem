@@ -39,6 +39,7 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
   it("Wiki 保留整组问题计数，已有提纲可混选模板和当场核对助手的删除提议", async () => {
     const section = (id: string, name: string) => ({ id, name, folder: id, answers: "怎么查", collect: "", skip: "", when: "查流程", readers: [], body: "## 示例", kind: "guide", base: id, pages: 0 });
     const sections = [section("old", "临时入口")];
+    const outlineViews: string[] = [];
     const product = section("product", "产品手册"), extra = section("extra", "客服排查");
     const space = { level: "space", spaceId: "shop" };
     let picks: unknown, request: unknown;
@@ -55,7 +56,12 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
       if (path === "/api/runs") return reply({ runs: [] });
       if (path === "/api/wiki/shop") return reply({ pages: [], nav: [], stalePages: [], aliases: [] });
       if (path === "/api/wiki/shop/questions") return reply({ counts: { open: 2345 }, lapsed: 12345, questions: [] });
-      if (path === "/api/wiki/shop/sections") return reply({ sections, problems: [], ...(request ? { progress: { step: "proposed", proposalId: "draft" } } : {}) });
+      if (path === "/api/wiki/shop/sections") {
+        const view = new URL(route.request().url()).searchParams.get("view") ?? "full";
+        outlineViews.push(view);
+        const data = view === "summary" ? { count: sections.length, names: sections.slice(0, 6).map(s => s.name), problemCount: 0 } : { sections, problems: [] };
+        return reply({ ...data, ...(request ? { progress: { step: "proposed", proposalId: "draft" } } : {}) });
+      }
       if (path === "/api/wiki/outlines") return reply([{ key: "/团队", name: "团队", sections: [product] }, { key: "demo/服务", name: "服务", plugin: "示例插件", sections: [extra] }]);
       if (path === "/api/wiki/shop/sections/template") {
         picks = route.request().postDataJSON();
@@ -78,8 +84,12 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     const label = page.locator(".question-label");
     await label.getByText("已过期 12345").waitFor();
     expect(await label.evaluate(el => Array.from(el.children).every(row => row.getBoundingClientRect().height <= 22 && row.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1))).toBe(true);
-    await page.getByRole("button", { name: /目录提纲.*1 个栏目/ }).click();
+    const entry = page.getByRole("button", { name: /目录提纲.*1 个栏目/ });
+    await entry.waitFor();
+    expect(outlineViews).toEqual(["summary"]);
+    await entry.click();
     await page.getByRole("button", { name: "从模板添加栏目" }).click();
+    expect(outlineViews.at(-1)).toBe("full");
     for (const name of ["产品手册", "客服排查"]) await page.getByRole("checkbox", { name }).click();
     await page.getByRole("button", { name: "添加所选栏目" }).click();
     await page.getByText("共 3 个栏目", { exact: true }).waitFor();

@@ -2,14 +2,18 @@
 import { computed } from "vue";
 import Icon from "../../../../ui/Icon.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
-import type { Outline } from "../../lib/outline";
+import type { OutlineSummary } from "../../lib/outline";
 import OutlineStart from "./OutlineStart.vue";
 import OutlineStep from "./OutlineStep.vue";
 
 /** 一个还没有页面的空间打开 Wiki 时看到的：先定目录提纲，走到哪一步，下一步点哪里。`running`：正在规划、写作的有几个。 */
-const props = defineProps<{ space: string; name: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; running: number }>();
+const props = defineProps<{ space: string; name: string; outline: OutlineSummary | null; error: string; editable: boolean; manage: boolean; running: number }>();
 const emit = defineEmits<{ changed: []; plan: []; open: [adding: boolean]; review: [id: string] }>();
-const names = computed(() => props.outline?.sections.map((s) => s.name).join("、") ?? "");
+const names = computed(() => {
+  const o = props.outline;
+  if (!o?.count) return "";
+  return o.names.join("、") + (o.count > o.names.length ? ` 等 ${o.count} 个栏目` : "");
+});
 const step = computed(() => props.outline?.progress);
 const choosing = computed(() => props.editable && !names.value && step.value?.step !== "drafting" && step.value?.step !== "proposed");
 </script>
@@ -26,8 +30,8 @@ const choosing = computed(() => props.editable && !names.value && step.value?.st
     <Skeleton v-else-if="!outline" :rows="4" variant="lines" />
     <template v-else>
       <OutlineStep v-if="step" :space="space" :progress="step" :manage="manage" :editable="editable" @changed="emit('changed')" @plan="emit('plan')" @review="emit('review', $event)" />
-      <OutlineStart v-if="choosing && !outline.problems.length" :key="space" :current="[]" :space="space" :pages="0" :manage="manage" @changed="emit('changed')" @add="emit('open', true)" />
-      <button v-else-if="editable && outline.problems.length" type="button" class="btn sm" @click="emit('open', false)">查看无法读取的栏目</button>
+      <OutlineStart v-if="choosing && !outline.problemCount" :key="space" :current="[]" :space="space" :pages="0" :manage="manage" @changed="emit('changed')" @add="emit('open', true)" />
+      <button v-else-if="editable && outline.problemCount" type="button" class="btn sm" @click="emit('open', false)">查看无法读取的栏目</button>
       <div v-else-if="names" class="next">
         <span v-if="running && !step" class="small busy">助理在规划，每个栏目先写一页样张（{{ running }} 个任务在跑）。</span>
         <button v-else-if="editable && (!step || step.step === 'failed')" type="button" class="btn primary" @click="emit('plan')"><Icon name="sparkles" :size="16" />按提纲开始写</button>

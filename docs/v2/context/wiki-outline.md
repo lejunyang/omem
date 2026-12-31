@@ -142,7 +142,8 @@ mappings:
 | 接口 | 做什么 |
 | --- | --- |
 | `GET /api/wiki/outlines` | 内置的和场景包带来的几套模板 |
-| `GET /api/wiki/:space/sections` | 栏目和各自的页数，写坏的文件，`progress`（走到哪一步，见下） |
+| `GET /api/wiki/:space/sections?view=summary` | 阅读 Wiki 时只取栏目总数、前六个名字、文件错误数和进度。六个名字供空 Wiki 预览 |
+| `GET /api/wiki/:space/sections` | 打开目录提纲时取全部栏目和各自的页数、写坏的文件、`progress`（走到哪一步，见下） |
 | `PUT`、`DELETE /api/wiki/:space/sections/:id` | 改或加一个栏目（只传要改的字段，`recheck`、`limits`、`sample` 传 null 去掉）；删栏目，页面留在原处 |
 | `POST /api/wiki/:space/sections/order` | 排序，`ids` 列全 |
 | `POST /api/wiki/:space/sections/template` | `picks` 逐栏指定 `key`、`id` 和 `base` 追加栏目。按 `name` 整套添加的入口只给空提纲 |
@@ -181,6 +182,8 @@ mappings:
 - 改过的那份照样过种类的检查，通过才写进记录，版本随之换新，开着的提问跟着换到新版本；没过就什么都不改。
 
 ### 网页
+
+连续翻页时，服务复用最近一次读取的栏目解析结果。每次仍比对文件名和原文，同长度改字也会重新解析。页数、权限和进度每次单独核对。
 
 组件在 `web/src/modules/wiki/components/outline/`：`OutlineHome`（还没有页面的空间打开 Wiki 看到的）、`OutlineEntry`（目录里那一行）、`OutlineSheet`（看和改提纲）、`OutlineStep`（走到哪一步）、`OutlineProposal`（提议详情里的那一段）、`AskSamples`（提问卡里的样张）。文字和换算在 `lib/outline.ts`，取数在 `lib/outline-state.ts`。
 

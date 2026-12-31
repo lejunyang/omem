@@ -61,6 +61,9 @@ describe("栏目文件", () => {
     const { sections, problems } = (await request("reader", "GET", "help/sections")).json();
     expect(sections.map((s: { id: string }) => s.id)).toEqual(["howto", "mistakes", "decisions"]);
     expect(problems).toEqual([{ id: "concepts", message: expect.stringContaining("when") }]);
+    expect((await request("reader", "GET", "help/sections?view=summary")).json()).toEqual({
+      count: 3, names: sections.map((s: { name: string }) => s.name), problemCount: 1,
+    });
     await deleteSection(app, "help", "concepts", "owner");
     expect((await request("reader", "GET", "help/sections")).json().problems).toEqual([]);
   });
@@ -241,7 +244,20 @@ it("一百二十栏照样保存。环境与规划只读简目，助手能按用�
     answers: "从什么地方查", collect: "", skip: "", readers: [], body: "## 说明\n" + "例子".repeat(60), kind: "guide", order: i + 1,
   }));
   await writeSections(app, "wide", sections, "owner", "测试多栏目");
-  expect(listSections(app, "wide")).toHaveLength(120);
+  const first = listSections(app, "wide");
+  expect(first).toHaveLength(120);
+  first[0].name = "在返回结果里修改";
+  first[0].readers.push("访问者");
+  expect(listSections(app, "wide")[0]).toMatchObject({ name: "流程 0", readers: [] });
+  const preview = (await server.inject("/api/wiki/wide/sections?view=summary")).json();
+  expect(preview).toEqual({ count: 120, names: sections.slice(0, 6).map(s => s.name), problemCount: 0 });
+  const file = join(app.libraryDir, "wide", "sections", "s0.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace("流程 0", "校验 0"));
+  expect((await server.inject("/api/wiki/wide/sections?view=summary")).json().names[0]).toBe("校验 0");
+  const full = (await server.inject("/api/wiki/wide/sections")).json();
+  expect(full.sections).toHaveLength(120);
+  expect(full.sections[0]).toMatchObject({ name: "校验 0", body: sections[0].body, pages: 0 });
+  expect([403, 404]).toContain((await request("stranger", "GET", "wide/sections?view=summary")).statusCode);
   const menu = await outlineDirectory(app, "wide"), planning = await planSections(app, "wide");
   expect(menu).toContain("共 120 个栏目");
   expect(menu.length).toBeLessThan(1700);

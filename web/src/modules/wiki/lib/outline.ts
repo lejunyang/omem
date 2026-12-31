@@ -17,6 +17,11 @@ export type OutlineProgress = {
   runId?: string; proposalId?: string; askId?: string; samples?: SamplePage[];
 };
 export type Outline = { sections: (Section & { pages: number })[]; problems: { id: string; message: string }[]; progress?: OutlineProgress };
+export type OutlineSummary = { count: number; names: string[]; problemCount: number; progress?: OutlineProgress };
+export function outlineSummary(o: Outline | OutlineSummary): OutlineSummary {
+  if ("count" in o) return o;
+  return { count: o.sections.length, names: o.sections.slice(0, 6).map(s => s.name), problemCount: o.problems.length, progress: o.progress };
+}
 export type OutlineSet = { key: string; name: string; plugin?: string; sections: (Section & { base: string })[] };
 
 export { templateSlots, sectionMatches } from "../../../../../src/context/wiki/outline/field-list.ts";
@@ -136,11 +141,12 @@ export function stepText(p: OutlineProgress, manage: boolean): StepText {
   }
 }
 /** 目录里“目录提纲”那一行右边写什么。 */
-export function entryNote(o: Outline, manage: boolean): { text: string; tone: "" | "warn"; busy?: boolean } {
+export function entryNote(o: Outline | OutlineSummary, manage: boolean): { text: string; tone: "" | "warn"; busy?: boolean } {
   const p = o.progress;
   if (p && stepText(p, manage).yours) return { text: p.step === "review" ? "等你看样张" : "等你定", tone: "warn" };
   if (p?.step === "drafting") return { text: "起草中", tone: "", busy: true };
   if (p?.step === "sampling") return { text: "在写样张", tone: "", busy: true };
   if (p?.step === "proposed" || p?.step === "review") return { text: "等人定", tone: "" };
-  return { text: o.sections.length ? `${o.sections.length} 个栏目` : "还没有", tone: "" };
+  const count = "count" in o ? o.count : o.sections.length;
+  return { text: count ? `${count} 个栏目` : "还没有", tone: "" };
 }
