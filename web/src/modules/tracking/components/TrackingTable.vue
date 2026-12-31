@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import VirtualList from "../../../ui/VirtualList.vue";
-import RequestProgress from "./RequestProgress.vue";
+import RequestProgress from "./requests/RequestProgress.vue";
 import ReadState from "./ReadState.vue";
 import RelatedTickets from "./RelatedTickets.vue";
 import RowTier from "./RowTier.vue";

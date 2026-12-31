@@ -6,7 +6,7 @@ import { state, toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import ChangeHistory from "./ChangeHistory.vue";
 import ColumnSettings from "./ColumnSettings.vue";
-import RequestSettings from "./RequestSettings.vue";
+import RequestSettings from "./requests/RequestSettings.vue";
 import FlowRoles from "./FlowRoles.vue";
 import JoinSettings from "./JoinSettings.vue";
 import PeopleSettings from "./PeopleSettings.vue";

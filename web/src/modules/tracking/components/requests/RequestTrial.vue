@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { get, put } from "../../../api";
-import SideSheet from "../../../ui/SideSheet.vue";
-import UiSelect from "../../../ui/UiSelect.vue";
-import UiCheckbox from "../../../ui/UiCheckbox.vue";
-import VirtualList from "../../../ui/VirtualList.vue";
-import Skeleton from "../../../ui/Skeleton.vue";
+import { get, put } from "../../../../api";
+import SideSheet from "../../../../ui/SideSheet.vue";
+import UiSelect from "../../../../ui/UiSelect.vue";
+import UiCheckbox from "../../../../ui/UiCheckbox.vue";
+import VirtualList from "../../../../ui/VirtualList.vue";
+import Skeleton from "../../../../ui/Skeleton.vue";
 
 const props = defineProps<{ space: string; conversations: { id: string; title: string }[] }>();
 const emit = defineEmits<{ close: [] }>();

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { get } from "../../../api";
-import { state } from "../../../store";
-import Skeleton from "../../../ui/Skeleton.vue";
-import SideSheet from "../../../ui/SideSheet.vue";
+import { get } from "../../../../api";
+import { state } from "../../../../store";
+import Skeleton from "../../../../ui/Skeleton.vue";
+import SideSheet from "../../../../ui/SideSheet.vue";
 import ReviewReceipts from "./ReviewReceipts.vue";
-import { approvalStates } from "../lib/overview";
+import { approvalStates } from "../../lib/overview";
 
 const props = defineProps<{ item: string; stage: string }>();
 const emit = defineEmits<{ close: [] }>();

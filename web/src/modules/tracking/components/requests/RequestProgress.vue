@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import ReviewEvidence from "./ReviewEvidence.vue";
-import { approvalStates, type RequestSummary } from "../lib/overview";
+import { approvalStates, type RequestSummary } from "../../lib/overview";
 
 const props = defineProps<{ item: string; request: RequestSummary; status: string | null }>();
 const examining = ref("");

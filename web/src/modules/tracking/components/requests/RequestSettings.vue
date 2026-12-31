@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { get } from "../../../api";
+import { get } from "../../../../api";
 import RequestTrial from "./RequestTrial.vue";
-import { confirmDialog } from "../../../lib/dialog";
-import UiCheckbox from "../../../ui/UiCheckbox.vue";
-import UiSelect from "../../../ui/UiSelect.vue";
-import UiSegmented from "../../../ui/UiSegmented.vue";
-import SetCard from "../../settings/components/SetCard.vue";
-import type { Pmo, Settings } from "../lib/settings";
+import { confirmDialog } from "../../../../lib/dialog";
+import UiCheckbox from "../../../../ui/UiCheckbox.vue";
+import UiSelect from "../../../../ui/UiSelect.vue";
+import UiSegmented from "../../../../ui/UiSegmented.vue";
+import SetCard from "../../../settings/components/SetCard.vue";
+import type { Pmo, Settings } from "../../lib/settings";
 
 const props = defineProps<{ space: string; settings: Settings; busy: boolean; save: (p: Pmo) => Promise<boolean> }>();
 const modes = [{ value: "off", label: "关闭" }, { value: "observe", label: "观察" }, { value: "assist", label: "协助" }] as const;

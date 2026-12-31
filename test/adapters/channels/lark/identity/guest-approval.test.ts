@@ -1,9 +1,9 @@
 import { afterEach, expect, it } from "vitest";
-import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
-import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { guestApprovalCard, onGuestApproved, type GuestApproval } from "../../../../src/adapters/channels/lark/bot/lark-guest.ts";
-import { buildCard, getInteraction, recordInteraction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { testApp } from "../../../helpers.ts";
+import { createRun, runEvents } from "../../../../../src/kernel/agent/run/runs.ts";
+import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { guestApprovalCard, onGuestApproved, type GuestApproval } from "../../../../../src/adapters/channels/lark/bot/lark-guest.ts";
+import { buildCard, getInteraction, recordInteraction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { testApp } from "../../../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {

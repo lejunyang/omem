@@ -5888,7 +5888,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - `test/loops/improve/knowledge-delivery.test.ts` 读同一份材料的错段、部分行和完整行。核对后端未回报、只回报一段与完整回报。模拟压缩、换会话、旧摘要引用落在截断之后、撤权、改稿和模块停用。`test/kernel/agent/acp/handover.test.ts` 经假 ACP 验证更换会话后收到原行段。
 - `test/context/metrics/table-identity.test.ts` 验证口径清单的示例、写法统计和可见范围。限制阅读或标成有误后不再显示对应示例。桌面和手机用业务词、完整表名、同名短称和缺项分别筛选，点回原件。
 - `test/context/metrics/definition-review.test.ts` 验证存量缺项给建议，新引用按当前读者、空间和行号检查。只改问法或别名不能推迟事实确认日。撤回共享入口、改动原行和追加无关内容分别检查，不用另一行的修改恢复已过时依据。
-- `test/context/metrics/definition-fields.test.ts` 和 `test/kernel/modules/context-reads.test.ts` 验证同一字段两个用途按行回查，转义竖线、重名表头、缺列、代码示例和待确认项不串入字段。事件和指标可按原引用读取，别名不注册成表。
+- `test/context/metrics/definition-fields.test.ts` 和 `test/kernel/modules/context/context-reads.test.ts` 验证同一字段两个用途按行回查，转义竖线、重名表头、缺列、代码示例和待确认项不串入字段。事件和指标可按原引用读取，别名不注册成表。
 - `test/context/search/objects/objects.test.ts` 覆盖完整表名、短名、字段、用途、重复问法、三页续查、改稿、撤权、联合读者、停用和一层引用。原文检索不因入口改变次序。冻结副本上验证入口不能替代原文依据。
 - 用同一问题切换口径、Wiki 和案例、工作成果，入口回第一组，原文顺序不变。只有工作成果可按当前清单的问题和范围找到报告，过期、改版、过程记录和数据源目录不能借此命中。知识回归整组使用同一种方法。
 - `test/loops/improve/knowledge-eval.test.ts` 覆盖同名错段、等价依据、全量找齐、干扰、调试和保留隔离、普通检索与工作专查、核实前试跑、旧报告复核和冻结库实跑。手机与电脑从报告打开题目，核实后另建一组并比较两次名次。
@@ -6259,7 +6259,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-04a | 回看曾留有临时明细的问答运行 | 本人或原提问者可见常见文件类型和数量。统计里没有文件名或正文。指引要求核对原运行，缺信息时说明已查范围和下一步 | `test/kernel/runs/read-run-steps.test.ts`、`test/kernel/agent/instructions.test.ts` |
 | ds-05 | `write_file` 换大小写或引号重复建表口径，给条目或目录追加 | 都被拒。完整表名重复时给原路径，受限条目隐去路径和引用 | `test/context/wiki/distill.test.ts` |
 | ds-05a | 两张表同短名、别名相同，旧稿缺库名，一份不可见 | 两张表各自可写可查。短名只列可读候选。旧稿保留引用，可筛待核实项，补名后按完整名合入 | `test/context/metrics/{table-identity,promotion}.test.ts` |
-| ds-05b | 对照按表名、引用、列名、阶段编号查询，改原文、撤权、停流程，指定过去时间 | 同一修订和证据行号。矛盾、缺失、空值分开。受限读者交集生效，停用流程仍能读事项。历史不明就留空，上一轮指派不代填 | `test/kernel/modules/context-reads.test.ts` |
+| ds-05b | 对照按表名、引用、列名、阶段编号查询，改原文、撤权、停流程，指定过去时间 | 同一修订和证据行号。矛盾、缺失、空值分开。受限读者交集生效，停用流程仍能读事项。历史不明就留空，上一轮指派不代填 | `test/kernel/modules/context/context-reads.test.ts` |
 | ds-05c | 重复字段、缺实现、越权绑定、关系目标不存在、声明历史却未实现 | 指明错误种类和提供方，原生入口与工具调用仍可加载 | `test/kernel/modules/context-{registry,loading}.test.ts` |
 | ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`list_sources(kind="work", query=正文关键词)` 能找到，`read_source` 按 id 或路径读得到，有权时能回看写入运行；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/context/wiki/distill.test.ts` |
 | ds-07 | 上线后不做任何操作，等几次巡检 | 以前的查数记录没有变成提名，没有“回扫提名（补以前的 N 件）”运行，已有工作文件的关注级别没变；`GET /api/distill/backlog` 给出三部分的数量 | `test/context/wiki/distill.test.ts`、手动 |

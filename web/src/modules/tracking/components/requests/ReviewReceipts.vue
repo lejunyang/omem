@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from "vue";
-import { get, put } from "../../../api";
-import { confirmDialog } from "../../../lib/dialog";
-import Skeleton from "../../../ui/Skeleton.vue";
+import { get, put } from "../../../../api";
+import { confirmDialog } from "../../../../lib/dialog";
+import Skeleton from "../../../../ui/Skeleton.vue";
 
 const props = defineProps<{ item: string; stage: string; version: string; reviewer: string }>();
 type Action = {
