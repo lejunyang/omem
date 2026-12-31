@@ -34,6 +34,17 @@ export function entry() {
   throw new Error("找不到 omem 的入口（dist/src/cli.js 或 src/cli.ts）");
 }
 
+/** PM2 keeps the original pm_exec_path on startOrRestart, even with --update-env. */
+export async function launchService(
+  command: (args: string[]) => Promise<unknown>,
+  file: string,
+  previous: string | undefined,
+  script: string,
+) {
+  if (previous && resolve(previous) !== resolve(script)) await command(["delete", NAME]);
+  await command(["startOrRestart", file, "--only", NAME, "--update-env"]);
+}
+
 export async function manageService(home: string, action: ServiceAction) {
   const pm2Home = join(home, "service", "pm2");
   const logs = serviceLogs(home);
@@ -94,6 +105,7 @@ export async function manageService(home: string, action: ServiceAction) {
       await mkdir(logs.dir, { recursive: true, mode: 0o700 });
       await mkdir(pm2Home, { recursive: true, mode: 0o700 });
       const file = join(home, "service", "ecosystem.json");
+      const script = entry();
       await writeFile(
         file,
         JSON.stringify(
@@ -101,7 +113,7 @@ export async function manageService(home: string, action: ServiceAction) {
             apps: [
               {
                 name: NAME,
-                script: entry(),
+                script,
                 args: ["--home", home, "serve"],
                 interpreter: process.execPath,
                 cwd: home,
@@ -127,7 +139,9 @@ export async function manageService(home: string, action: ServiceAction) {
         ),
         { mode: 0o600 },
       );
-      await command(["startOrRestart", file, "--only", NAME, "--update-env"]);
+      await launchService(command, file, app?.pm2_env?.pm_exec_path, script);
+      const actual = (await find(NAME))?.pm2_env?.pm_exec_path;
+      if (!actual || resolve(actual) !== resolve(script)) throw new Error("后台服务没有从这次指定的入口启动，请检查 omem service logs。");
       try {
         await ensureRotation();
       } catch (e) {

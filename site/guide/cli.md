@@ -30,6 +30,8 @@ omem db                                     # 查看数据库大小和空闲页�
 omem diag [<设备>]                           # 健康状态：版本、定时任务、最近的失败，可以看另一台
 ```
 
+换到另一个安装目录后，用新目录的 `omem service restart` 切换后台入口。`start` 会保留已经在线的服务。如果还想让新目录的程序在开机时启动，在新目录再执行一次 `omem service enable`。
+
 服务启动失败时，先看 `omem service logs`。它直接读数据目录里的 `service/logs/`，服务没启动或配置文件有误也能看。换过数据目录时，用 `omem --home <目录> service logs` 指向同一份数据。
 
 ### 2. 空间、材料与问答

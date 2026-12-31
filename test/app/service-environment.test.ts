@@ -5,7 +5,7 @@ import { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
 import { cliRuntime } from "../../src/app/cli/runtime.ts";
 import { serviceCommands } from "../../src/app/cli/service.ts";
-import { serviceEnvironment, stillStarting } from "../../src/core/service.ts";
+import { launchService, serviceEnvironment, stillStarting } from "../../src/core/service.ts";
 import { tail } from "../../src/kernel/peers/maintenance.ts";
 
 describe("background service desktop environment", () => {
@@ -14,6 +14,29 @@ describe("background service desktop environment", () => {
       DISPLAY: ":12", XAUTHORITY: "/tmp/example-xauth", WAYLAND_DISPLAY: "", XDG_RUNTIME_DIR: "", DBUS_SESSION_BUS_ADDRESS: "", OMEM_TOOL_AAD: "/opt/example/aad",
     });
     expect(serviceEnvironment({}).DISPLAY).toBe("");
+  });
+});
+
+describe("background service upgrades", () => {
+  const file = "ecosystem.json";
+  const script = join("app", "cli.js");
+  const restart = ["startOrRestart", file, "--only", "omem", "--update-env"];
+
+  it("preserves the existing registration on first install and same-path restarts", async () => {
+    const command = vi.fn(async (_args: string[]) => "");
+    await launchService(command, file, undefined, script);
+    await launchService(command, file, script, script);
+    expect(command.mock.calls).toEqual([[restart], [restart]]);
+  });
+
+  it("replaces only the server registration when switching installs, and stops on a failed shutdown", async () => {
+    const command = vi.fn(async (_args: string[]) => "");
+    const old = join("other", "cli.js");
+    await launchService(command, file, old, script);
+    expect(command.mock.calls).toEqual([[["delete", "omem"]], [restart]]);
+    command.mockClear().mockRejectedValueOnce(new Error("busy"));
+    await expect(launchService(command, file, old, script)).rejects.toThrow("busy");
+    expect(command.mock.calls).toEqual([[["delete", "omem"]]]);
   });
 });
 
