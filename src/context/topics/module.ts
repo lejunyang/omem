@@ -12,7 +12,7 @@ export const topicsModule: ModuleManifest = {
   consumers,
   context: contextDeclarations,
   toolGroups: [
-    { id: "topics", label: "专题定义和查询", doc: "topics", capability: "space.read", names: true,
+    { id: "topics", label: "专题定义和查询", doc: "topics", capability: "ask.send", names: true,
       tools: ["list_topics", "preview_topic", "propose_topic", "read_topic", "preview_topic_record", "propose_topic_record", "read_topic_watch", "preview_topic_watch", "propose_topic_watch"] },
   ],
   routes: {

@@ -2904,7 +2904,7 @@ async function seedScenarioB() {
   const memory = await remember(app, { spaceId: personal, kind: "preference", subject: "周报习惯", content: "周报先写结论，再列依据。", userId: wang, agent: "assistant", createdBy: "user" });
   const page = await writePage(app, personal, "notes/weekly-format", { meta: { title: "周报格式", kind: "guide" }, body: "周报分三段：做完的、卡住的、下周的。\n" }, { actor: "user" });
   const metricPath = "数据/口径/示例系统/周报条目.md";
-  const metricText = "# 周报条目\n\n- 系统：示例系统\n- 种类：表\n- 别名：weekly_items\n- 最近确认：2026-12-13\n\n## 字段和取值\nitem_id：条目号。";
+  const metricText = "# 周报条目\n\n- 系统：示例系统\n- 种类：表\n- 完整表名：reports.weekly_items\n- 别名：weekly_items\n- 最近确认：2026-12-13\n\n## 字段和取值\nitem_id：条目号。";
   const metric = await writeWorkFile(app, { spaceId: personal, path: metricPath, text: metricText });
   const material = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-plan", title: "下周排期草稿", text: "第一行：先定范围\n第二行：再排人" });
   const wide = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-glossary", title: "周报用词表", text: "进展：本周做完的\n风险：可能延期的" });

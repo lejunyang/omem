@@ -144,11 +144,17 @@ it("按同一字段筛选口径，不能把到账的字段和下单的用途拼�
 it("助手只有原工具和原空间支持时才读得到。提议尚未保存，不在普通任务中自动开启", async () => {
   const ctx: ToolContext = { app, actor: "agent", runId: null, userId: "owner", spaces: [space], spaceId: space, tools: null };
   const load = (name: string, args: Record<string, unknown>, patch: Partial<ToolContext> = {}) => callTool({ ...ctx, ...patch }, name, args);
+  const member = { userId: "reader", writable: [] };
+  const allowed = await load("list_topics", { space }, member);
+  expect(allowed.isError, allowed.text).toBe(false);
+  expect((await load("list_topics", { space: "team-b" }, { ...member, spaces: null })).isError).toBe(true);
+  expect((await load("list_topics", { space }, { ...member, role: "guest" })).isError).toBe(true);
   const groups = (await catalog(view())).groups;
   expect(groups.find(g => g.scope === "space")?.templates.map(t => t.id)).toContain("delivery");
   const first = await load("preview_topic", personal);
   expect(first.isError, first.text).toBe(false);
   const args = { ...personal, seal: JSON.parse(first.text).plan.seal };
+  expect((await load("propose_topic", args, member)).isError).toBe(true);
   const sent = await load("propose_topic", args);
   expect(sent.isError, sent.text).toBe(false);
   expect(await count("head")).toBe(0);
