@@ -74,6 +74,15 @@ it("独立验收不能回落、代点、跳过或由阶段汇报顶替。没有�
   } } });
   const [detail] = await readObjects({ app, spaces: ["team"], readers: ["wang", "lin"], via: { tool: "read_item" } },
     [{ kind: "flows", where: { ref: "item:" + id }, key: "accept", fields: ["acceptance", "reviewer", "deliverable"] }]);
+  const { previewTopic } = await import("../../../../src/context/topics/preview.ts");
+  const { sample } = await previewTopic({ app, viewer: "wang", readers: ["wang"], space: "team", private: true },
+    { scope: "space", space: "team", template: "delivery" });
+  const confirmed = sample?.rows.find(r => r.ref === "item:" + id);
+  expect(confirmed?.values).toEqual(expect.arrayContaining([
+    expect.objectContaining({ field: "flows.acceptance", key: "accept", confirmedBy: "lin", value: "passed" }),
+    expect.objectContaining({ field: "flows.reviewer", key: "accept", value: "lin" }),
+    expect.objectContaining({ field: "flows.deliverable", key: "accept", value: "第 2 版，按清单核对" }),
+  ]));
   expect(detail.records[0].values).toContainEqual(expect.objectContaining({ field: "acceptance", confirmedBy: "lin", value: "passed", key: "accept" }));
   expect((await trackingOverview(app, "team", "wang")).rows[0].request?.reviews).toMatchObject([{ status: "passed", reviewer: { id: "lin" } }]);
   await noteAcceptance(app, await getItem(app, id), "accept", stage.control.acceptance!);

@@ -1,29 +1,6 @@
 import type { App } from "../../core/app.ts";
-
-/** Public field ids are independent of storage column names and display labels. */
-export type ObjectField = {
-  id: string;
-  label: string;
-  type: "text" | "number" | "date" | "reference" | "boolean";
-  many?: boolean;
-  /** Restricted to one authorized person in a private view, even when the object itself is shared. */
-  personal?: boolean;
-  unit?: string;
-  /** A typed edge. The target is read again with the same audience. */
-  target?: string;
-  compare?: readonly ("eq" | "range" | "contains")[];
-  change: "read" | "source" | "propose" | "confirm";
-};
-export type ObjectDeclaration = {
-  tool: string;
-  ref: string;
-  fields: readonly ObjectField[];
-  /** Identifiers in addition to an exact reference. */
-  byName?: boolean;
-  key?: string;
-  history: boolean;
-  changes: "revision" | "none";
-};
+import type { ObjectDeclaration } from "./context-shape.ts";
+export type { ObjectDeclaration, ObjectField } from "./context-shape.ts";
 
 export type ObjectAudience = {
   app: App;

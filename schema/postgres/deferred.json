@@ -2373,6 +2373,16 @@
       "references": []
     },
     {
+      "table": "topic_heads",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "topic_revisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "ui_pages",
       "column": "rowid",
       "references": []

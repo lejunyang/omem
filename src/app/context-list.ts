@@ -7,6 +7,7 @@ import { contextDeclarations as memory } from "../context/memory/context.ts";
 import { contextDeclarations as metrics } from "../context/metrics/context.ts";
 import { contextDeclarations as search } from "../context/search/context.ts";
 import { contextDeclarations as items } from "../context/items/context.ts";
+import { contextDeclarations as topics } from "../context/topics/context.ts";
 import { contextDeclarations as work } from "../context/work/context.ts";
 import { contextDeclarations as skills } from "../context/skills/context.ts";
 import { contextDeclarations as profiles } from "../context/profiles/context.ts";
@@ -62,6 +63,7 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
   { owner: "intake", declarations: intake },
   { owner: "coding", declarations: coding },
   { owner: "flows", declarations: flows },
+  { owner: "topics", declarations: topics },
 ];
 
 // 原来整组常驻的消费者拆给模块后，order 保留这组的声明顺序。

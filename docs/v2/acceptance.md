@@ -6224,6 +6224,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | pf-07 | 网页上把一条人物事实标“有误” | 下次整理这个群的任务里有“以前记错过的” | `test/context/sources/import/ingest-findings-context.test.ts` |
 | pf-08 | `node scripts/profile-coverage.ts` | 只读跑完，只输出数字 | 手动 |
 
+## 专题定义和复用（2026-12-31）
+
+| 编号 | 怎么试 | 通过标准 | 验证 |
+| --- | --- | --- | --- |
+| tp-1 | 两名成员分别通过原话和模板提出相同范围，管理者先采用一份。重复点旧按钮 | 试算不留业务记录。同义草稿不重复生效，旧决定不能覆盖新修订 | `test/context/topics/definitions.test.ts` |
+| tp-2 | 改显示名、换字段、改原事项、撤成员、停模块，在原提议上先后采用和撤销 | 显示名不影响依据。含义或来源变化须重看，失权后不能采用。退出和恢复都不倒写原事项 | 同上 |
+| tp-3 | 组合到账字段和下单用途，再改知识页依据，最后验收一版交付 | 不跨字段拼条件。知识页依据变动只撤掉对应值。验收人、版本与本次确认对应同一阶段 | 同上及 `test/context/wiki/outline/fields.test.ts`、`test/loops/flows/requests/acceptance.test.ts` |
+
 ## 知识更新建议、口径条目、工作文件分两种（2026-12-03）
 
 | 编号 | 做什么 | 应当看到 | 怎么验 |

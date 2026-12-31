@@ -31,6 +31,8 @@ const privateTables = [
   "search_uses", "search_candidates", "page_vectors",
   // 待建题依赖原会话授权。工作清单依赖本机的首次运行、文件写入次数和明细。
   "eval_leads", "work_products",
+  // 专题的生效修订和采用记录依赖本机的提议与决定。
+  "topic_heads", "topic_revisions",
   ...snapshotProviderTables,
 ];
 

@@ -7,7 +7,7 @@ import type { z } from "zod";
 import { markCarried } from "../../../kernel/base/diagnostics/injection-uses.ts";
 import { recordSearchOpen } from "../../search/search-log.ts";
 import type { App } from "../../../core/app.ts";
-import { one } from "../../../core/db.ts";
+import { all, one } from "../../../core/db.ts";
 import { sha256, HttpError } from "../../../core/util.ts";
 import { hiddenPrivateFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { missingObject, type FieldValue, type ObjectAudience, type ObjectReader } from "../../../kernel/modules/context-objects.ts";
@@ -27,6 +27,15 @@ async function permitted(scope: Scope, space: string) {
   if (!readers.length || spaces && !spaces.includes(space)) return false;
   const allowed = await spacesWithCapabilityFor(app, readers, "wiki.view");
   return !allowed || allowed.includes(space);
+}
+
+/** Page identifiers only. Values still pass through visible() and the current section rules. */
+export async function readablePageRefs(scope: Scope, space: string) {
+  if (!await permitted(scope, space)) return [];
+  const pages = await all<{ id: string; slug: string; kind: string }>(scope.app.db,
+    `select id,slug,kind from pages where space_id=? and visibility <> 'private'
+      and not exists (select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked')) order by id`, space);
+  return pages.filter(p => applies(space, p.slug, p.kind)).map(p => "page:" + p.id);
 }
 
 /** Use exactly the indexed file. No redirect, shelved or stale copy can serve as a new field value. */

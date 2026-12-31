@@ -1,0 +1,26 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { App } from "../../core/app.ts";
+import { q } from "../../kernel/http/request.ts";
+import { signedIn } from "./access.ts";
+import { catalog, previewTopic } from "./preview.ts";
+import { proposeTopic } from "./proposal.ts";
+import { readTopic } from "./read.ts";
+import { change, id, query, sealed, spaceArg } from "./schema.ts";
+
+export function register(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  const view = (req: FastifyRequest) => signedIn(app, q(z.object({ space: spaceArg }), req.params).space, who(req));
+  server.get("/api/topics/:space", req => catalog(view(req), q(z.strictObject({ topic: id.optional() }), req.query).topic));
+  server.post("/api/topics/:space/preview", req => {
+    const c = view(req);
+    return previewTopic(c, { space: c.space, ...q(change.omit({ space: true }), req.body) });
+  });
+  server.post("/api/topics/:space/propose", req => {
+    const c = view(req);
+    return proposeTopic(c, { space: c.space, ...q(sealed.omit({ space: true }), req.body) }, null);
+  });
+  server.post("/api/topics/:space/read", req => {
+    const c = view(req);
+    return readTopic(c, { space: c.space, ...q(query.omit({ space: true }), req.body) });
+  });
+}
