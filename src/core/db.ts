@@ -67,17 +67,25 @@ export function sqliteUpgradeMessage(version: number): string {
 }
 
 /** `through` is an absolute core version. A peer snapshot must already have a version, even if empty. */
-type SqliteOpenOptions = { through?: number; snapshot?: boolean; worker?: false } | { worker: true; through?: never; snapshot?: never };
+type SqliteOpenOptions =
+  | { through?: number; snapshot?: boolean; worker?: false; readOnly?: false }
+  | ({ worker: true; readOnly?: false } | { readOnly: true; worker?: false }) & { through?: never; snapshot?: never };
 
 export function openDb(path: string, options: SqliteOpenOptions = {}): Db {
-  if (options.worker && !existsSync(path)) throw new Error("子进程找不到服务的数据库，请先核实数据目录");
-  const db = openSqliteFile(path, { timeout: 5000 });
+  const reader = options.readOnly ? "状态查询" : options.worker ? "子进程" : null;
+  if (reader && !existsSync(path)) throw new Error(`${reader}找不到服务的数据库，请先核实数据目录`);
+  const db = openSqliteFile(path, { timeout: 5000, readOnly: !!options.readOnly });
   try {
     const version = sync.sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
-    if (options.worker) {
+    if (reader) {
       if (version !== SCHEMA_VERSION)
-        throw new Error(`子进程与数据库的结构版本不一致（需要 ${SCHEMA_VERSION}，当前 ${version}），请先核实服务版本再重试`);
-      requireCurrentModules(db);
+        throw new Error(`${reader}与数据库的结构版本不一致（需要 ${SCHEMA_VERSION}，当前 ${version}），请先核实服务版本再重试`);
+      requireCurrentModules(db, reader);
+      // The service status command must not change journal mode or initialize a store.
+      if (options.readOnly) {
+        sqliteFiles.set(db, path);
+        return db;
+      }
     }
     // Changing journal_mode writes the file, so reject old databases first.
     if (version < BASELINE_VERSION && (version !== 0 || options.snapshot || sync.sqliteOne(db, "select 1 from sqlite_schema limit 1"))) {

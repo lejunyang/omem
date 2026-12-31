@@ -1,4 +1,4 @@
-import { dbBackend, dbTurn, stopDbThreads, dbEvent } from "../../core/db.ts";
+import { dbBackend, dbTurn, stopDbThreads, dbEvent, one } from "../../core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
 import { relayOnly } from "../../kernel/base/node-mode.ts";
 import { stopScheduler } from "../../kernel/runs/scheduler.ts";
@@ -127,11 +127,24 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
         return;
       }
       if (!["start", "stop", "restart", "status"].includes(a)) throw new Error("用法：omem service start | stop | restart | status | logs | enable | disable");
-      const s = await manageService(home(), a as "start");
+      const dir = home();
+      const s = await manageService(dir, a as "start" | "stop" | "status" | "restart");
       console.log(formatService(s));
       if (a === "status" && !s.relay) {
-        try { for (const l of await (await import("../../kernel/base/diagnostics/health.ts")).healthLines(await open())) console.log(l); }
-        catch (e) { console.log(`服务状态：没拿到（${(e as Error).message}）`); }
+        try {
+          const { inspectConfig } = await import("../../core/config.ts");
+          const { openDatabase } = await import("../../kernel/db/database.ts");
+          const { healthLines } = await import("../../kernel/base/diagnostics/health.ts");
+          const config = inspectConfig(dir);
+          const db = await openDatabase(dir, config, "status");
+          try {
+            const active = await one<{ total: number; hosted: number }>(db, `select count(*) as total,
+              count(case when exists(select 1 from agent_hosts h where h.run_id=r.id) then 1 end) as hosted
+              from runs r where status='running'`);
+            if (active) console.log(`当前有 ${active.total} 个任务在运行，其中 ${active.hosted} 个登记了托管进程。`);
+            for (const l of await healthLines({ db, config })) console.log(l);
+          } finally { db.close(); }
+        } catch (e) { console.log(`服务状态：没拿到（${(e as Error).message}）`); }
       }
       if ((a === "start" || a === "restart") && !s.healthy && !s.starting) process.exitCode = 1;
     });

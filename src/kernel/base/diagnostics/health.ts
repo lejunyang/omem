@@ -85,11 +85,12 @@ const METRICS: Metric[] = [
 ];
 const MAX_KEYS = new Set(["max_ms", "max_query_wait_ms", "max_turn_wait_ms", "max_turn_ms", "p99_ms", "rss_mb", "heap_mb", "max_wait_s"]);
 
+type HealthSource = Pick<App, "db" | "config">;
 type Point = { metric: string; dims: Record<string, string>; value: number };
 const PART_KEYS: [keyof Parts, string][] = [["sqlMs", "sql_ms"], ["sqlN", "sql_n"], ["gitMs", "git_ms"], ["gcMs", "gc_ms"], ["cpuMs", "cpu_ms"]];
 
 const hourKey = (t: number) => new Date(Math.floor(t / 3600_000) * 3600_000).toISOString();
-function dayKey(app: App, t: number) {
+function dayKey(app: HealthSource, t: number) {
   return new Date(t).toLocaleDateString("en-CA", { timeZone: app.config.timezone || "Asia/Shanghai" });
 }
 export const dimsKey = (dims: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))));
@@ -193,7 +194,7 @@ async function collect(app: App, from: number, to: number, mem: { mainRss: numbe
 // ---- reading it back ----------------------------------------------------------------------------------
 
 type Row = { at: string; dims: string; value: number };
-async function rows(app: App, metric: string, fromKey: string, hourly: boolean): Promise<(Row & { d: Record<string, string> })[]> {
+async function rows(app: HealthSource, metric: string, fromKey: string, hourly: boolean): Promise<(Row & { d: Record<string, string> })[]> {
   return (await all<Row>(app.db, `select at, dims, value from metric_points where metric_id = ? and at >= ? and length(at) ${hourly ? "> 10" : "= 10"} order by at`, metric, fromKey))
     .map((r) => ({ ...r, d: JSON.parse(r.dims) as Record<string, string> }));
 }
@@ -206,7 +207,7 @@ export type HealthBucket = {
 };
 
 /** One bucket per hour (`hours` back) or day (`days` back), in order, with gaps filled as nothing recorded. */
-export async function healthSeries(app: App, opts: { hours?: number; days?: number; now?: number }): Promise<HealthBucket[]> {
+export async function healthSeries(app: HealthSource, opts: { hours?: number; days?: number; now?: number }): Promise<HealthBucket[]> {
   const now = opts.now ?? Date.now();
   const hourly = !!opts.hours;
   const keys: string[] = [];
@@ -264,7 +265,7 @@ export function sourceLabel(name: string): string {
 
 export type StallSource = { name: string; label: string; n: number; ms: number; avgMs: number };
 /** Where the stalls of the last `hours` came from, the heaviest first. */
-export async function stallSources(app: App, hours = 24, now = Date.now()): Promise<StallSource[]> {
+export async function stallSources(app: HealthSource, hours = 24, now = Date.now()): Promise<StallSource[]> {
   const by = new Map<string, { n: number; ms: number }>();
   for (const r of await rows(app, "omem.health.loop_source", hourKey(now - (hours - 1) * 3600_000), true)) {
     const s = by.get(r.d.source) ?? { n: 0, ms: 0 };
@@ -291,7 +292,7 @@ export async function searchStages(app: App, hours = 24, now = Date.now()) {
 export type AlertKind = "loop" | "search" | "outside-check" | "crash" | "memory" | "collect" | "tool" | "run-setup" | "sql-driver" | "command-gate-bypass" | "page-probe" | "send-budget" | "sources" | "decision" | "backlog" | "quiet-rate";
 type Open = { id: string; since: string; lastSeen?: string; good: number; last: string; lanes?: Verdict["lanes"] };
 const ALERTS_KEY = "health_alerts";
-const loadAlerts = async (app: App): Promise<Partial<Record<AlertKind, Open>>> => JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY))?.value ?? "{}");
+const loadAlerts = async (app: HealthSource): Promise<Partial<Record<AlertKind, Open>>> => JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY))?.value ?? "{}");
 const saveAlerts = (app: App, a: Partial<Record<AlertKind, Open>>) =>
   setKv(app.db, ALERTS_KEY, JSON.stringify(a));
 
@@ -548,7 +549,7 @@ export async function healthReport(app: App, now = Date.now()) {
 }
 
 /** A few lines for `omem service status`: fine or what is wrong, and the last hour's numbers (from the database, no live process needed). */
-export async function healthLines(app: App, now = Date.now()): Promise<string[]> {
+export async function healthLines(app: HealthSource, now = Date.now()): Promise<string[]> {
   const open = await loadAlerts(app);
   const titles = (await seqMap(Object.values(open), async (a) => (await one<{ title: string }>(app.db, "select title from notifications where id = ?", a!.id))?.title)).filter(Boolean) as string[];
   const [prev, cur] = await healthSeries(app, { hours: 2, now });

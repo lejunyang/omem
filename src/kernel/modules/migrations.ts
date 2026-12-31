@@ -7,11 +7,11 @@ export const MODULE_VERSIONS_TABLE = "omem_module_versions";
 const currentVersion = (db: Db, id: string) =>
   one<{ version: number }>(db, "select version from omem_module_versions where module = ?", id)?.version ?? 0;
 
-/** A new worker may have been loaded from disk by an older server. Never migrate on its behalf. */
-export function requireCurrentModules(db: Db, list: readonly ModuleManifest[] = modules()) {
-  for (const m of list) {
+/** A new worker or a status check must never migrate an older server's database. */
+export function requireCurrentModules(db: Db, reader: "子进程" | "状态查询") {
+  for (const m of modules()) {
     const current = currentVersion(db, m.id), required = m.migrations?.length ?? 0;
-    if (current !== required) throw new Error(`子进程与数据库的模块 ${m.id} 版本不一致（需要 ${required}，当前 ${current}），请先核实服务版本再重试`);
+    if (current !== required) throw new Error(`${reader}与数据库的模块 ${m.id} 版本不一致（需要 ${required}，当前 ${current}），请先核实服务版本再重试`);
   }
 }
 

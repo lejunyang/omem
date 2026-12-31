@@ -60,7 +60,7 @@ const cutOff = async (app: App, since: string) => (await all<{ id: string; title
 const lasted = (ms: number) => ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${Math.round(ms / 60_000)} 分钟`;
 
 /** Unplanned restarts since `days` ago, counted from the daily points. */
-export async function unplannedRestarts(app: App, days: number, now = Date.now()): Promise<number> {
+export async function unplannedRestarts(app: Pick<App, "config" | "db">, days: number, now = Date.now()): Promise<number> {
   return (await one<{ n: number }>(app.db, `select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.restarts' and length(at) = 10
     and at >= ? and dims <> ?`, new Date(now - (days - 1) * 86400_000).toLocaleDateString("en-CA", { timeZone: app.config.timezone || "Asia/Shanghai" }), dimsKey({ m: "planned" })))!.n;
 }
@@ -105,7 +105,7 @@ export function keepServiceAlive(app: App) {
 }
 
 /** For the health page and `omem service status`: how often in two weeks, and the last time. */
-export async function restartSummary(app: App, now = Date.now()) {
+export async function restartSummary(app: Pick<App, "config" | "db">, now = Date.now()) {
   const last = await one<{ code: string; message: string; at: string }>(app.db,
     "select code, message, last_at at from incidents where area = 'host' and code in ('uncaught','unhandled-rejection','killed','reboot') and last_at >= ? order by last_at desc limit 1",
     new Date(now - 14 * 86400_000).toISOString());

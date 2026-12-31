@@ -2257,7 +2257,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 31 | `omem setup` | 交互式选择各部分；有 osdk 时下载并锁定向量模型、重排模型和 Docling 模型；选 Docling 时经 osdk 装 uv；没启动过服务也能勾选定时任务；最后可启动后台服务 | macOS 本机已验 uv / llama.cpp 安装与 Docling 依赖解析 |
 | 31a | 已配置云端或插件重排，执行 `omem setup rerank --model <目录>`，另试向导里的“开启本机重排” | 重排来源改为本机，云端参数、外部门槛保留。`--off` 只关闭重排。组件名、线程数或压缩参数填错时，安装前就报错 | `test/app/setup-rerank.test.ts`，模拟向导，不下载模型 |
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
-| 31b-entry | 先从一个目录启动，再从另一目录执行 `service start` 和 `service restart`，最后从原目录重启 | start 保留在线进程。两次重启后核对 PM2 实际入口和网页，均切到本次目录。日志轮换不随服务注销 | `test/app/service-environment.test.ts$ |
+| 31b-entry | 先从一个目录启动，再从另一目录执行 `service start` 和 `service restart`，最后从原目录重启 | start 保留在线进程。两次重启后核对 PM2 实际入口和网页，均切到本次目录。日志轮换不随服务注销 | `test/app/service-environment.test.ts` |
+| 31b-status | 在空目录、旧版库、旧版模块和当前库执行 `omem service status`。从另一目录查已经在线的服务 | 不建库、不迁移。版本不符时报告差异。当前库显示正在运行和登记了托管进程的任务数。换目录前提示等待成员任务。只读挂载变化后不能接回旧进程 | `test/app/service-environment.test.ts`、`test/kernel/module-migrations.test.ts`、`test/kernel/agent/host-access.test.ts` |
 | 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
 | 31d | 临时目录的配置文件损坏，运行 `omem service logs -n 1`。再测远程日志读取的字节上限 | 分别打印两份日志的最后一行。末尾有换行也不会少一行。远程最多读 2,000,000 字节，遇到半个汉字时从下一个完整字符开始 | `test/app/service-environment.test.ts` |
 | 31e | 关掉空间的自动整理后 `omem add`。模拟问答订阅收到和错过正文，以及多批运行里一批失败 | 材料照常保存，无整理任务时不查空运行。正文只打印一次。首批或后续批次失败时退出码为 1 | `test/app/cli-jobs.test.ts` |

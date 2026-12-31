@@ -172,6 +172,7 @@ describe("SQLite module migrations", () => {
     await run(db, "insert into fixture_rows(id, value) values ('a', 'kept')"); db.close();
     setModulesForTests([fixture]);
     expect(() => openDb(path, { worker: true })).toThrow(/模块 fixture 版本不一致/);
+    expect(() => openDb(path, { readOnly: true })).toThrow(/状态查询.*模块 fixture 版本不一致/);
     const inspect = openDb(path, { through: SCHEMA_VERSION });
     try {
       expect(await one(inspect, "select version from omem_module_versions where module = 'fixture'")).toEqual({ version: 1 });

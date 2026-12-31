@@ -1,12 +1,14 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
 import { cliRuntime } from "../../src/app/cli/runtime.ts";
 import { serviceCommands } from "../../src/app/cli/service.ts";
-import { launchService, serviceEnvironment, stillStarting } from "../../src/core/service.ts";
+import { formatService, launchService, manageService, serviceEnvironment, stillStarting } from "../../src/core/service.ts";
 import { tail } from "../../src/kernel/peers/maintenance.ts";
+import { one, openDb, run, sqliteExec, sqliteFilePath } from "../../src/core/db.ts";
+import { sqliteTestApp } from "../helpers.ts";
 
 describe("background service desktop environment", () => {
   it("carries desktop access from the terminal and clears values left by an earlier login", () => {
@@ -38,6 +40,50 @@ describe("background service upgrades", () => {
     await expect(launchService(command, file, old, script)).rejects.toThrow("busy");
     expect(command.mock.calls).toEqual([[["delete", "omem"]]]);
   });
+});
+
+it("service status does not initialize a missing store or migrate an older one", async () => {
+  const app = await sqliteTestApp();
+  const path = join(app.home, "omem.db");
+  const missing = join(app.home, "no-store");
+  const open = vi.fn(async () => { throw new Error("must not initialize"); });
+  const status = async (home: string) => {
+    const program = new Command().exitOverride();
+    serviceCommands(program, { ...cliRuntime(program), home: () => home, open });
+    await program.parseAsync(["service", "status"], { from: "user" });
+  };
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    await status(missing);
+    expect(existsSync(missing)).toBe(false);
+    expect(log.mock.calls.flat().join("\n")).toContain("找不到服务的数据库");
+    const base = await manageService(missing, "status");
+    expect(formatService(base)).not.toContain("另一个程序入口");
+    expect(formatService({ ...base, differentEntry: true })).toContain("请等成员任务结束");
+    log.mockClear();
+    await status(app.home);
+    expect(log).toHaveBeenCalledWith("当前有 0 个任务在运行，其中 0 个登记了托管进程。");
+    expect(log.mock.calls.flat().join("\n")).toContain("服务状态：还没有记录");
+    const inspection = openDb(path, { readOnly: true });
+    try {
+      expect(sqliteFilePath(inspection)).toBe(path);
+      await expect(run(inspection, "insert into kv(key,value) values ('status_test','bad')")).rejects.toThrow(/readonly|read-only|只读/i);
+    } finally { inspection.close(); }
+    await sqliteExec(app.db, "pragma user_version=333");
+    const config = existsSync(join(app.home, "config.json")) ? readFileSync(join(app.home, "config.json"), "utf8") : null;
+    log.mockClear();
+    await status(app.home);
+    expect(log.mock.calls.flat().join("\n")).toMatch(/状态查询.*版本不一致.*当前 333/);
+    expect(await one(app.db, "pragma user_version")).toMatchObject({ user_version: 333 });
+    expect(existsSync(join(app.home, "config.json")) ? readFileSync(join(app.home, "config.json"), "utf8") : null).toBe(config);
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    fetch.mockRestore();
+    log.mockRestore();
+    app.db.close();
+    rmSync(app.home, { recursive: true, force: true });
+  }
 });
 
 describe("service start without a web answer yet", () => {

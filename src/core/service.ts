@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { loadConfig } from "./config.ts";
+import { inspectConfig, loadConfig } from "./config.ts";
 
 const exec = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -64,7 +64,7 @@ export async function manageService(home: string, action: ServiceAction) {
   const list = async (): Promise<Proc[]> => ((await daemonAlive()) ? JSON.parse(await command(["jlist"])) : []);
   const find = async (name: string) => (await list()).find((p) => p.name === name) ?? null;
 
-  const config = loadConfig(home);
+  const config = action === "status" ? inspectConfig(home) : loadConfig(home);
   const url = `http://127.0.0.1:${config.port}`;
   let relay = config.node.mode === "relay";
   const health = async () => {
@@ -164,6 +164,7 @@ export async function manageService(home: string, action: ServiceAction) {
   const starting = stillStarting(h.healthy, launched, app);
   return {
     state: app?.pm2_env?.status ?? "stopped",
+    differentEntry: app?.pm2_env?.status === "online" && !!app.pm2_env.pm_exec_path && resolve(app.pm2_env.pm_exec_path) !== resolve(entry()),
     pid: app?.pid || null,
     restarts: app?.pm2_env?.restart_time ?? 0,
     since: app?.pm2_env?.pm_uptime ? new Date(app.pm2_env.pm_uptime).toISOString() : null,
@@ -189,6 +190,7 @@ export function stillStarting(healthy: boolean, launched: Pm2Process | null, now
 export function formatService(s: Awaited<ReturnType<typeof manageService>>) {
   return [
     `服务：${s.state}${s.pid ? ` · PID ${s.pid}` : ""}${s.restarts ? ` · 重启过 ${s.restarts} 次` : ""}${s.since ? ` · 启动于 ${localStamp(s.since, undefined, { seconds: true })}` : ""}`,
+    ...(s.differentEntry ? ["当前服务使用另一个程序入口。换目录可能让成员沙箱无法接回旧进程，请等成员任务结束后再切换。"] : []),
     s.relay ? `纯中继：${s.url}（${s.healthy ? "正常" : s.starting ? "启动中" : "无响应"}）` : `网页：${s.url}（${s.healthy ? "正常" : s.starting ? "还在启动：进程在运行，网页还没响应，稍后用 omem service status 再看" : "无响应"}）`,
     `日志：${s.logs.join("  ")}`,
     s.autostart ? `开机自启：已设置（${s.autostart}）` : "开机自启：未设置（omem service enable）；电脑重启后需要 omem service start。",
