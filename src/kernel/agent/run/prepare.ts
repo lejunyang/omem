@@ -74,11 +74,13 @@ import { type Actor, recordRunAI, accountProfile } from "./profiles.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** What a run is told about the spaces related to its own. */
-function relatedGuide(related: { space: string; name: string; kind: string; note: string }[], readOnly: boolean, searchTools: string, writesHere = true) {
+function relatedGuide(related: { via?: string; space: string; name: string; kind: string; note: string }[], readOnly: boolean, searchTools: string, writesHere = true) {
   return [
+    ...(related.some(r => r.via === "descendant") ? ["本空间整理公共约定、业务全景和跨业务关系。下级已有的细节，查它的页面和原文后引用，避免重复写。"] : []),
+    ...(related.some(r => r.via === "ancestor") ? ["本业务的细节留在本空间。涉及公共约定，先查上级空间。"] : []),
     ...related.map((r) => `- ${r.space}（${r.name}，${kindLabel(r.kind)}）${r.note ? `：${r.note}` : ""}`),
     "",
-    searchTools ? `${searchTools} 不指定 space 时会同时查当前空间和这些空间，结果里标出所在空间；只查当前空间就传 space。问题或材料涉及它们（调用、依赖、共用的约定）时去读它们的材料和页面，不要只凭当前空间下结论。${readOnly ? `这次对这些空间只能读${writesHere ? "：记忆、事项、页面只写进当前空间" : ""}，用到它们的材料时照常引用材料。` : ""}` : "",
+    searchTools ? `${searchTools} 不指定 space 时会同时查当前空间和这些空间，结果里标出所在空间；${related.some(r => r.via === "descendant") ? "指定业务空间也查它的下级" : "只查当前空间就传 space"}。问题或材料涉及它们（调用、依赖、共用的约定）时去读它们的材料和页面，不要只凭当前空间下结论。${readOnly ? `这次对这些空间只能读${writesHere ? "：记忆、事项、页面只写进当前空间" : ""}，用到它们的材料时照常引用材料。` : ""}` : "",
   ].join("\n").trimEnd();
 }
 /**

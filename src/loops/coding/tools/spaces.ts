@@ -46,18 +46,26 @@ export function registerRepositoryTools() {
   def({
     name: "create_space",
     readsOwnerData: true,
-    description: "本人要求时创建知识空间。先 list_spaces 去重；关联仓库用 connect_repository。相同 id 重试返回已有空间，配置冲突时报错。",
-    schema: z.object({ id: z.string().optional(), name: z.string().trim().min(1), kind: z.enum(["personal", "project", "repo", "learning", "topic"]).optional(), description: z.string().optional() }),
+    description: "本人要求时创建知识空间。先 list_spaces 去重；关联仓库用 connect_repository。相同 id 重试返回已有空间。本人明确要求时用 parent 指定业务上级，也可给已有业务空间换上级，空字符串移出。",
+    schema: z.object({ id: z.string().optional(), name: z.string().trim().min(1), kind: z.enum(["personal", "project", "repo", "learning", "topic"]).optional(), description: z.string().optional(), parent: z.string().optional() }),
     write: true,
     handler: async (ctx, a) => {
       const existing = await findSpace(ctx.app, slugify(a.id || a.name));
+      if (a.parent) await managedTarget(ctx, a.parent);
+      if (a.parent !== undefined && ["repo", "personal", "worktree"].includes(existing?.kind ?? a.kind ?? ""))
+        throw new HttpError(400, "这里只能设置业务空间的上级，仓库请用 connect_repository");
       if (existing) {
         await managedTarget(ctx, existing.id);
         if (existing.name !== a.name || (a.kind && existing.kind !== a.kind) || (a.description !== undefined && existing.description !== a.description))
           throw new HttpError(409, `空间 ${existing.id} 已存在且配置不同；请使用已有空间或换一个 id`);
+        if (a.parent !== undefined && (existing.businessParentId ?? "") !== a.parent) {
+          if (existing.businessParentId) await managedTarget(ctx, existing.businessParentId);
+          await setSpaceParent(ctx.app, existing.id, a.parent || null);
+          return a.parent ? `已将 ${existing.id} 挂到 ${a.parent} 下。` : `已将 ${existing.id} 移到顶层。`;
+        }
         return `空间 ${existing.id} 已存在（${existing.name}，${existing.kind}）。`;
       }
-      const s = await newSpace(ctx, a);
+      const s = await newSpace(ctx, { ...a, parentId: a.parent || null });
       return `已创建空间 ${s.id}（${s.name}，${s.kind}）。`;
     },
   });
@@ -112,6 +120,7 @@ export function registerRepositoryTools() {
       let s = target ?? same;
       // Already connected: only where it belongs changes.
       if (s?.rootPath && under !== undefined && rootOf(s.rootPath) === root) {
+        if (s.kind !== "repo") throw new HttpError(400, "请用 create_space 调整业务空间的上级");
         const moved = await setSpaceParent(ctx.app, s.id, under);
         return moved.parentId ? `仓库 ${s.id}（${s.name}）已归到业务空间 ${moved.parentId} 下：检索、交办、评审和编码记录都算在那里。` : `仓库 ${s.id}（${s.name}）已移出业务空间，现在是独立仓库。`;
       }

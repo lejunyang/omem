@@ -3471,6 +3471,13 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(400);
   } },
   { name: "sources", path: `/sources/${prd}` },
+  { name: "sources-split", path: "/sources", space: "refund", init: { "omem.sourceTree.refund": JSON.stringify(["wiki:kb_demo", "wn:wn_root", "wn:wn_refund"]) }, prepare: async p => {
+    await p.locator(".tree-row").filter({ hasText: "退款改造", hasNotText: "需求" }).first().locator(".more").click();
+    await p.getByRole("button", { name: "拆出子空间" }).click();
+    await p.getByLabel("子空间名称").fill("订单退款");
+    await p.getByRole("button", { name: "预览影响" }).click();
+    await p.getByRole("button", { name: "确认拆分" }).waitFor();
+  } },
   { name: "sources-catalog", path: `/sources/${kbPrd}`, space: "refund", init: { "omem.sourceTree.refund": JSON.stringify(["wiki:kb_demo", "wn:wn_root", "wn:wn_refund", "~loose", "chat:group", "chat:oc_demo_team", "lark-drive", "@refund-web@", "@refund-web@dir:src", "~ig~", "~ig~chat:group"]) } },
   { name: "sources-kb", path: "/sources/kb", prepare: async (p) => { await p.getByRole("radio", { name: /已归入/ }).click(); await p.getByRole("button", { name: /没读到 3 篇/ }).click(); await p.waitForTimeout(600); } },
   { name: "sources-review", path: `/sources/${kbOld}`, space: "refund", prepare: async (p) => { await p.getByRole("button", { name: /待复核/ }).click(); await p.waitForTimeout(600); } },
@@ -3759,6 +3766,16 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     const card = p.locator("#set-node-mode");
     await card.getByRole("radio", { name: "纯中继" }).waitFor();
     await card.evaluate(el => el.scrollIntoView({ block: "start" }));
+  } },
+  { name: "settings-business", path: "/settings?tab=spaces&space=refund", space: "refund", init: { "omem.settings.spaces.open": '["refund"]' }, before: async p => {
+    await deviceSettings(p);
+    // Show a three-level tree only in this screenshot.
+    await p.route("**/api/spaces", async route => {
+      const spaces = await (await route.fetch()).json();
+      const business = { kind: "project", description: "", settings: {}, rootPath: null };
+      const parents = [{ ...business, id: "mall", name: "商城业务" }, { ...business, id: "orders", name: "交易中台", businessParentId: "mall" }];
+      await route.fulfill({ json: [...parents, ...spaces.map((s: { id: string }) => s.id === "refund" ? { ...s, businessParentId: "orders" } : s.id === "refund-web" ? { ...s, rootPath: "~/repos/refund-web" } : s)] });
+    });
   } },
   { name: "settings-peer-space", path: "/settings?tab=spaces&space=billing-rules", before: async p => {
     await deviceSettings(p);

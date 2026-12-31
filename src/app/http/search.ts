@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { indexBranch } from "../../loops/coding/branch/worktree-index.ts";
 import type { App } from "../../core/app.ts";
-import { spaceFamily } from "../../core/spaces.ts";
+import { knowledgeFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { hitFilter, visibleHits } from "../../kernel/identity/visibility.ts";
 import { browserContext, browserContextSchema } from "../../context/search/browser/browser-context.ts";
@@ -29,8 +29,8 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
   server.get("/api/search", async (req) => dbRead(async () => {
     const o = q(z.object({ q: z.string().min(1), space: z.string().optional(), types: z.string().optional(), limit: z.coerce.number().optional(),
       objects: z.enum(modes).optional(), object_cursor: z.string().min(1).max(128).optional(), branch: z.string().optional() }), req.query);
-    // A business space covers its repositories, unless a branch of one repository is asked for.
-    const requested = o.space && o.space !== "*" ? (o.branch ? o.space.split(",") : [...new Set(await seqFlatMap(o.space.split(","), (id) => spaceFamily(app, id)))]) : null;
+    // A business space covers its descendants and repositories, unless a branch of one repository is asked for.
+    const requested = o.space && o.space !== "*" ? (o.branch ? o.space.split(",") : [...new Set(await seqFlatMap(o.space.split(","), (id) => knowledgeFamily(app, id)))]) : null;
     const permitted = await spacesWithCapability(app, who(req), "search.use");
     let spaces = (requested ? requested.filter(id => !permitted || permitted.includes(id)) : permitted) ?? undefined;
     // A repository space on one branch: its index of the branch stands in for the files it changed.

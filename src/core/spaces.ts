@@ -6,7 +6,7 @@ import { browserSitesSchema } from "../loops/mocks/site-settings.ts";
 import { modules } from "../kernel/modules/sync.ts";
 import { moduleEnabled } from "../kernel/modules/switch.ts";
 import type { App } from "./app.ts";
-import { all, one, run } from "./db.ts";
+import { all, one, run, withinTx } from "./db.ts";
 import { commitLibrary } from "./git.ts";
 import { HttpError, json, now, slugify, sameJson } from "./util.ts";
 
@@ -26,12 +26,14 @@ export type Space = {
   rootPath: string | null;
   /** The business space a repository belongs to (searched, delegated and reviewed as part of it); null for the others. */
   parentId: string | null;
+  /** A knowledge hierarchy, independent of repository membership and permissions. */
+  businessParentId?: string | null;
   settings: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 };
 
-type Row = { id: string; name: string; kind: string; description: string; root_path: string | null; parent_id: string | null; settings: string; created_at: string; updated_at: string };
+type Row = { id: string; name: string; kind: string; description: string; root_path: string | null; parent_id: string | null; business_parent_id: string | null; settings: string; created_at: string; updated_at: string };
 const toSpace = (r: Row): Space => ({
   id: r.id,
   name: r.name,
@@ -39,6 +41,7 @@ const toSpace = (r: Row): Space => ({
   description: r.description,
   rootPath: r.root_path,
   parentId: r.parent_id ?? null,
+  businessParentId: r.business_parent_id ?? null,
   settings: json(r.settings, {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -77,6 +80,7 @@ ${description || "（在这里写这个空间的范围、用户和整理要求�
 export async function createSpace(
   app: App,
   input: { id?: string; name: string; kind?: SpaceKind; description?: string; rootPath?: string | null; parentId?: string | null },
+  initialize?: (id: string) => Promise<void>,
 ): Promise<Space> {
   const id = slugify(input.id || input.name);
   if (id.startsWith("_")) throw new HttpError(400, "空间 id 不能以下划线开头（知识库保留给 Agent 档案和技能）");
@@ -86,24 +90,21 @@ export async function createSpace(
   if (rootPath && !existsSync(rootPath)) throw new HttpError(400, `目录不存在：${rootPath}`);
   if (input.parentId) await checkSpaceParent(app, { id, name: input.name, kind, rootPath }, input.parentId);
   const at = now();
-  await run(
-    app.db,
-    "insert into spaces(id,name,kind,description,root_path,settings,created_at,updated_at) values(?,?,?,?,?,?,?,?)",
-    id,
-    input.name,
-    kind,
-    input.description ?? "",
-    rootPath,
-    "{}",
-    at,
-    at,
-  );
+  const parent = input.parentId || null;
+  await withinTx(app.db, async () => {
+    await run(app.db,
+      "insert into spaces(id,name,kind,description,root_path,settings,created_at,updated_at,parent_id,business_parent_id) values(?,?,?,?,?,?,?,?,?,?)",
+      id, input.name, kind, input.description ?? "", rootPath, "{}", at, at,
+      kind === "repo" ? parent : null, kind === "repo" ? null : parent);
+    // Complete a directory split before publishing the space or creating any files.
+    await initialize?.(id);
+  });
   const dir = spaceDir(app, id);
   mkdirSync(join(dir, "wiki"), { recursive: true });
   if (!existsSync(join(dir, "SPACE.md"))) writeFileSync(join(dir, "SPACE.md"), SPACE_GUIDE(input.name, kind, input.description ?? ""));
   commitLibrary(app.libraryDir, `space: create ${id}`);
   await app.emit({ type: "changed", entity: "space", id });
-  if (input.parentId) return setSpaceParent(app, id, input.parentId);
+  if (input.parentId) await app.emit({ type: "changed", entity: "space", id: input.parentId });
   return getSpace(app, id);
 }
 
@@ -174,42 +175,76 @@ export async function ensurePersonalSpace(app: App) {
 
 // ---- relations between spaces --------------------------------------------------
 
-/** `via`: not a relation of its own but the repository's business space (`parent`) or one of its repositories (`child`). */
-export type SpaceRelation = { space: string; name: string; kind: SpaceKind; note: string; origin: "owner" | "agent"; status: "active" | "rejected"; evidence: string; updatedAt: string; via?: "parent" | "child" };
+/** `via` identifies a repository link or a business ancestor/descendant, separate from explicit relations. */
+export type SpaceRelation = { space: string; name: string; kind: SpaceKind; note: string; origin: "owner" | "agent"; status: "active" | "rejected"; evidence: string; updatedAt: string; via?: "parent" | "child" | "ancestor" | "descendant" };
 type RelRow = { space_a: string; space_b: string; note: string; origin: string; status: string; evidence: string; updated_at: string };
 const pair = (a: string, b: string) => (a < b ? [a, b] : [b, a]);
 
-/**
- * The spaces related to one space (relations have no direction). Rejected ones only on request. A
- * repository's business space and a business space's repositories come first: everything that reads
- * related spaces (a run's reach, the default search, the space guide) treats them as related.
- */
-export async function relatedSpaces(app: App, id: string, opts: { includeRejected?: boolean } = {}): Promise<SpaceRelation[]> {
-  const self = await findSpace(app, id);
-  const rows = await all<RelRow>(app.db, `select * from space_relations where (space_a = ? or space_b = ?) ${opts.includeRejected ? "" : "and status = 'active'"} order by updated_at desc`, id, id);
-  const near = [self?.parentId, ...rows.flatMap((r) => [r.space_a, r.space_b])].filter((x) => !!x && x !== id);
-  const others = new Map((await all<Row>(app.db, "select * from spaces where id in (select value from json_each(?))", JSON.stringify(near))).map((r) => [r.id, toSpace(r)]));
-  return relationsOf(id, self, await childSpaces(app, id), rows, others);
+type Branch = Pick<Row, "id" | "name" | "kind" | "parent_id" | "business_parent_id" | "updated_at">;
+
+/** Walk only up and down from the starting node. Never descend from an ancestor or follow a lateral link. */
+function knowledgeTree(nodes: Branch[]) {
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const children = new Map<string, Branch[]>();
+  for (const n of nodes) {
+    const parent = n.parent_id ?? n.business_parent_id;
+    if (!parent) continue;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent)!.push(n);
+  }
+  function relatives(id: string, up: boolean) {
+    const seen = new Set([id]);
+    const family: SpaceRelation[] = [];
+    function add(n: Branch, via: NonNullable<SpaceRelation["via"]>, note: string) {
+      seen.add(n.id);
+      family.push({ space: n.id, name: n.name, kind: n.kind as SpaceKind, note, origin: "owner", status: "active", evidence: "", updatedAt: n.updated_at, via });
+    }
+    if (up) {
+      let at = byId.get(id);
+      while (at) {
+        const p = byId.get(at.parent_id ?? at.business_parent_id ?? "");
+        if (!p || seen.has(p.id)) break;
+        if (at.parent_id) add(p, "parent", "它所属的业务空间");
+        else add(p, "ancestor", "上级业务空间，可查公共约定");
+        at = p;
+      }
+    }
+    const queue = [id];
+    for (const parent of queue) for (const c of children.get(parent) ?? []) {
+      if (seen.has(c.id)) continue;
+      if (c.parent_id && parent === id) add(c, "child", "它的代码仓库");
+      else add(c, "descendant", c.parent_id ? "下级业务的代码仓库" : "下级业务空间");
+      if (!c.parent_id) queue.push(c.id);
+    }
+    return family;
+  }
+  return { byId, relatives };
 }
-/** The same for many at once: a page that shows every space. */
+const treeRows = (app: App) => all<Branch>(app.db, "select id,name,kind,parent_id,business_parent_id,updated_at from spaces order by name");
+
+/** Explicit knowledge queries include descendants. Do not use this for grants, guests or coding. */
+export async function knowledgeFamily(app: App, id: string) {
+  return [id, ...knowledgeTree(await treeRows(app)).relatives(id, false).map(r => r.space)];
+}
+
+export async function relatedSpaces(app: App, id: string, opts: { includeRejected?: boolean } = {}): Promise<SpaceRelation[]> {
+  const rows = await all<RelRow>(app.db, `select * from space_relations where (space_a = ? or space_b = ?) ${opts.includeRejected ? "" : "and status = 'active'"} order by updated_at desc`, id, id);
+  return relationsOf(id, knowledgeTree(await treeRows(app)), rows);
+}
+
 export async function relatedSpacesOfAll(app: App): Promise<Map<string, SpaceRelation[]>> {
-  const spaces = new Map((await all<Row>(app.db, "select * from spaces order by name")).map((r) => [r.id, toSpace(r)]));
-  const children = new Map<string, Space[]>();
-  for (const s of spaces.values()) if (s.parentId) children.set(s.parentId, [...(children.get(s.parentId) ?? []), s]);
+  const tree = knowledgeTree(await treeRows(app));
   const rows = new Map<string, RelRow[]>();
   for (const r of await all<RelRow>(app.db, "select * from space_relations where status = 'active' order by updated_at desc"))
     for (const id of new Set([r.space_a, r.space_b])) rows.set(id, [...(rows.get(id) ?? []), r]);
-  return new Map([...spaces].map(([id, self]) => [id, relationsOf(id, self, children.get(id) ?? [], rows.get(id) ?? [], spaces)]));
+  return new Map([...tree.byId.keys()].map(id => [id, relationsOf(id, tree, rows.get(id) ?? [])]));
 }
-function relationsOf(id: string, self: Space | null, children: Space[], rows: RelRow[], others: ReadonlyMap<string, Space>): SpaceRelation[] {
-  const family: SpaceRelation[] = [];
-  const parent = self?.parentId ? others.get(self.parentId) : null;
-  if (parent) family.push({ space: parent.id, name: parent.name, kind: parent.kind, note: "它所属的业务空间", origin: "owner", status: "active", evidence: "", updatedAt: self!.updatedAt, via: "parent" });
-  for (const c of children) family.push({ space: c.id, name: c.name, kind: c.kind, note: "它的代码仓库", origin: "owner", status: "active", evidence: "", updatedAt: c.updatedAt, via: "child" });
+function relationsOf(id: string, tree: ReturnType<typeof knowledgeTree>, rows: RelRow[]): SpaceRelation[] {
+  const family = tree.relatives(id, true);
   return [...family, ...rows.flatMap((r) => {
-    const other = others.get(r.space_a === id ? r.space_b : r.space_a);
+    const other = tree.byId.get(r.space_a === id ? r.space_b : r.space_a);
     if (!other || family.some((f) => f.space === other.id)) return [];
-    return [{ space: other.id, name: other.name, kind: other.kind, note: r.note, origin: r.origin as SpaceRelation["origin"], status: r.status as SpaceRelation["status"], evidence: r.evidence, updatedAt: r.updated_at }];
+    return [{ space: other.id, name: other.name, kind: other.kind as SpaceKind, note: r.note, origin: r.origin as SpaceRelation["origin"], status: r.status as SpaceRelation["status"], evidence: r.evidence, updatedAt: r.updated_at }];
   })];
 }
 
@@ -241,29 +276,39 @@ export async function repositoryParent(app: App, parent: string): Promise<Space>
   return p;
 }
 
-/** Whether `child` (an existing space, or one about to be created) may go under `parent`. */
-async function checkSpaceParent(app: App, child: Pick<Space, "id" | "name" | "kind" | "rootPath">, parent: string): Promise<Space> {
-  if (!child.rootPath || child.kind !== "repo") throw new HttpError(400, `${child.name} 不是代码仓库，不能挂到业务空间下`);
+export const businessSpace = (s: Pick<Space, "kind" | "settings">) =>
+  ["project", "topic", "learning"].includes(s.kind) && !s.settings.mirror;
+
+async function checkSpaceParent(app: App, child: Pick<Space, "id" | "name" | "kind" | "rootPath"> & Partial<Pick<Space, "settings">>, parent: string) {
   if (parent === child.id) throw new HttpError(400, "不能挂到自己下面");
-  return repositoryParent(app, parent);
+  if (child.kind === "repo") {
+    if (!child.rootPath) throw new HttpError(400, "仓库还没有关联目录");
+    return repositoryParent(app, parent);
+  }
+  const p = await getSpace(app, parent);
+  if (!businessSpace({ kind: child.kind, settings: child.settings ?? {} }) || !businessSpace(p))
+    throw new HttpError(400, "业务层级只支持项目、通用和学习空间，不能挂在代码仓库、个人空间或镜像下");
+  if ((await knowledgeFamily(app, child.id)).includes(parent)) throw new HttpError(400, "不能挂到自己的下级空间，会形成循环");
+  return p;
 }
 
-/**
- * Put a repository under a business space (`parent`), or take it out (null). Only a space with a
- * repository directory goes under one, never under another repository; the relation the two had is
- * dropped, the parent stands in for it.
- */
+/** Repository membership and the business tree share the UI, never the permission path. */
 export async function setSpaceParent(app: App, id: string, parent: string | null) {
-  const s = await getSpace(app, id);
-  if (parent) {
-    const p = await checkSpaceParent(app, s, parent);
-    const [x, y] = pair(s.id, p.id);
-    await run(app.db, "delete from space_relations where space_a = ? and space_b = ?", x, y);
-  }
-  await run(app.db, "update spaces set parent_id = ?, updated_at = ? where id = ?", parent, now(), id);
-  await app.emit({ type: "changed", entity: "space", id });
-  if (parent) await app.emit({ type: "changed", entity: "space", id: parent });
-  if (s.parentId && s.parentId !== parent) await app.emit({ type: "changed", entity: "space", id: s.parentId });
+  const old = await withinTx(app.db, async () => {
+    const s = await getSpace(app, id);
+    if (parent) await checkSpaceParent(app, s, parent);
+    if (s.kind === "repo") {
+      if (parent) {
+        const [x, y] = pair(s.id, parent);
+        await run(app.db, "delete from space_relations where space_a = ? and space_b = ?", x, y);
+      }
+      await run(app.db, "update spaces set parent_id = ?, updated_at = ? where id = ?", parent, now(), id);
+    } else {
+      await run(app.db, "update spaces set business_parent_id = ?, updated_at = ? where id = ?", parent, now(), id);
+    }
+    return s.parentId ?? s.businessParentId;
+  });
+  for (const space of new Set([id, parent, old])) if (space) await app.emit({ type: "changed", entity: "space", id: space });
   return getSpace(app, id);
 }
 
@@ -382,6 +427,7 @@ export async function deleteSpace(app: App, id: string) {
   const s = await getSpace(app, id);
   if (s.kind === "personal") throw new HttpError(400, "个人空间不能删除");
   if (s.kind === "worktree") throw new HttpError(400, `${s.name} 是分支或交办的索引，由 omem 自己收回`);
+  if (await one(app.db, "select 1 from spaces where business_parent_id = ? limit 1", id)) throw new HttpError(409, "还有业务子空间，请先将它们移出");
   const children = await childSpaces(app, id);
   if (children.length) throw new HttpError(409, `${s.name} 下面还有仓库（${children.map((c) => c.name).join("、")}）：先把它们移出`);
   // Check the writer's current data; deleting an empty space never yields between this check and the writes.

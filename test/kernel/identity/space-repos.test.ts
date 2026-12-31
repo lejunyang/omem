@@ -8,8 +8,9 @@ import { codeRepos, homeSpace } from "../../../src/loops/coding/code.ts";
 import { createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { can, spacesWith } from "../../../src/kernel/identity/permissions.ts";
 import { repoSuggestions } from "../../../src/kernel/identity/space-repos.ts";
-import { businessOf, createSpace, getSpace, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily } from "../../../src/core/spaces.ts";
+import { deleteSpace, knowledgeFamily, relatedIds, businessOf, createSpace, getSpace, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
+import { spacesFor } from "../../../src/kernel/tools/turn.ts";
 import { testApp } from "../../helpers.ts";
 
 const repoDir = () => {
@@ -22,7 +23,7 @@ const repoDir = () => {
 };
 
 describe("repositories under a business space", () => {
-  it("puts a repository under a business space in place of their relation, and only a repository under a business", async () => {
+  it("puts a repository under a business space in place of their relation, and rejects a repository as parent", async () => {
     const app = await testApp();
     try {
       await createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
@@ -37,7 +38,7 @@ describe("repositories under a business space", () => {
       // The relation they had is gone: the parent stands in for it, and reads as related both ways.
       expect((await relatedSpaces(app, "shop")).map((r) => [r.space, r.via])).toEqual([["shop-web", "child"], ["shop-api", "child"]]);
       expect(await relatedSpaces(app, "shop-web")).toMatchObject([{ space: "shop", via: "parent" }]);
-      await expect(() => setSpaceParent(app, "shop", "shop-web")).rejects.toThrow(/不是代码仓库/);
+      await expect(() => setSpaceParent(app, "shop", "shop-web")).rejects.toThrow(/不能挂在代码仓库/);
       await expect(() => setSpaceParent(app, "shop-web", "shop-api")).rejects.toThrow(/不是业务空间/);
       await setSpaceParent(app, "shop-web", null);
       expect(await spaceFamily(app, "shop")).toEqual(["shop", "shop-api"]);
@@ -67,6 +68,44 @@ describe("repositories under a business space", () => {
       const ctx: ToolContext = { app, userId: "owner", spaceId: "shop", runId: null, spaces: null, tools: null, actor: "user" };
       const listed = (await callTool(ctx, "list_spaces", {})).text;
       expect(listed).toMatch(/- shop（示例商城[^\n]*\n(  [^\n]*\n)*  - shop-web（商城前端/);
+    } finally { app.db.close(); }
+  });
+
+  it("业务树向上查公共知识，向下查各业务和仓库，不穿过上级查兄弟，也不继承上级的权限", async () => {
+    const app = await testApp();
+    try {
+      await createSpace(app, { id: "team", name: "业务组" });
+      await createSpace(app, { id: "shop", name: "商城" });
+      await createSpace(app, { id: "pay", name: "支付", parentId: "shop" });
+      await createSpace(app, { id: "web", name: "支付前端", kind: "repo", rootPath: app.home, parentId: "pay" });
+      await createSpace(app, { id: "news", name: "资讯", parentId: "team" });
+      await setSpaceParent(app, "shop", "team");
+      expect(await knowledgeFamily(app, "team")).toEqual(expect.arrayContaining(["team", "shop", "pay", "web", "news"]));
+      expect(await relatedIds(app, "pay")).toEqual(["shop", "team", "web"]);
+      expect(await relatedIds(app, "web")).toEqual(["pay", "shop", "team"]);
+      expect(await spaceFamily(app, "team")).toEqual(["team"]);
+      expect(await businessOf(app, "web")).toBe("pay");
+      expect(await businessOf(app, "pay")).toBe("pay");
+      await createUser(app, { name: "小林", id: "lin" });
+      await addMember(app, "team", "lin", "manager");
+      expect(await can(app, "lin", "space.read", "pay")).toBe(false);
+      expect(await can(app, "lin", "space.read", "web")).toBe(false);
+      const ctx: ToolContext = { app, userId: "owner", spaceId: "pay", runId: null, spaces: null, tools: null, actor: "user" };
+      expect(await spacesFor(ctx)).toEqual(["pay", "shop", "team", "web"]);
+      expect(await spacesFor(ctx, "pay")).toEqual(["pay", "web"]);
+      expect(await spacesFor({ ...ctx, spaces: ["team", "pay"] }, "team")).toEqual(["team", "pay"]);
+      expect((await callTool(ctx, "list_spaces", {})).text).toContain("\n      - web（");
+      await expect(setSpaceParent(app, "team", "pay")).rejects.toThrow(/循环/);
+      await expect(setSpaceParent(app, "shop", "shop")).rejects.toThrow(/自己/);
+      await expect(setSpaceParent(app, "shop", "personal")).rejects.toThrow(/个人空间/);
+      await expect(deleteSpace(app, "shop")).rejects.toThrow(/子空间/);
+      expect((await callTool({ ...ctx, writable: ["shop", "news"] }, "create_space",
+        { id: "shop", name: "商城", parent: "news" })).isError).toBe(true);
+      expect((await getSpace(app, "shop")).businessParentId).toBe("team");
+      expect((await callTool(ctx, "create_space", { id: "shop", name: "商城", parent: "news" })).isError).toBe(false);
+      expect(await relatedIds(app, "pay")).toEqual(["shop", "news", "team", "web"]);
+      await setSpaceParent(app, "shop", null);
+      expect(await relatedIds(app, "pay")).toEqual(["shop", "web"]);
     } finally { app.db.close(); }
   });
 

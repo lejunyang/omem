@@ -5,7 +5,7 @@ import { isBuiltinRole } from "../agent/prompt/builtin-roles.ts";
 import { HttpError } from "../../core/util.ts";
 import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { writeSpace, space, runThread } from "./scope.ts";
-import { relatedIds, findSpace, spaceFamily } from "../../core/spaces.ts";
+import { relatedIds, findSpace, knowledgeFamily } from "../../core/spaces.ts";
 import { one } from "../../core/db.ts";
 import { can } from "../identity/permissions.ts";
 import { readersFor, runUser } from "../identity/run-subjects.ts";
@@ -54,12 +54,12 @@ async function homeSpaces(ctx: ToolContext) {
   return [ctx.spaceId, ...await relatedIds(ctx.app, ctx.spaceId)].filter(id => !ctx.spaces || ctx.spaces.includes(id));
 }
 
-/** Spaces to read: '*' = all readable, a space id = that one (a business space with its repositories), nothing = current + related. */
+/** Spaces to read: '*' = all readable, a space id = that one (a business space with its descendants and repositories), nothing = current + related. */
 export async function spacesFor(ctx: ToolContext, requested?: string | null, all = false) {
   if (requested === "*" || all) return ctx.spaces ?? undefined;
   if (!requested && await findSpace(ctx.app, ctx.spaceId)) return homeSpaces(ctx);
   const one = await space(ctx, requested);
-  return (await spaceFamily(ctx.app, one)).filter((id) => id === one || !ctx.spaces || ctx.spaces.includes(id));
+  return (await knowledgeFamily(ctx.app, one)).filter((id) => id === one || !ctx.spaces || ctx.spaces.includes(id));
 }
 
 /** Read the server's recorded task, including assignments inherited from a parent run. */

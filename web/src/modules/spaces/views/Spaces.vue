@@ -16,22 +16,24 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import ModuleSlot from "../../ModuleSlot.vue";
 import { LINK_HINT, mayLink, useSpaceList } from "../lib/space-list";
+import { businessSpace } from "../lib/spaces";
 import { useRepoBranches } from "../lib/repo-branches";
 
 // ?space=<id> opens a space from a page that needs its settings.
 const route = useRoute();
 
 const {
-  filter, showPersonal, filtering, reposOf, expanded, toggle, isOpen, listed, personal, isRepo, dirName, summary,
+  filter, showPersonal, filtering, reposOf, reveal, businessParents, toggle, isOpen, listed, personal, isRepo, dirName, summary,
   submoduleTip,
 } = useSpaceList();
 
 // ---- a new space ----
 const creating = ref(false);
-const newSpace = ref({ name: "", kind: "project", rootPath: "", description: "", init: false });
+const newSpace = ref({ name: "", kind: "project", parent: "", rootPath: "", description: "", init: false });
 const creatingSpace = ref(false);
-function startCreate() {
-  // The space being edited stays behind the form: 取消 goes back to it.
+function startCreate(parent = "") {
+  newSpace.value.parent = parent;
+  if (parent) newSpace.value.kind = "project";
   creating.value = true;
   void nextTick(() => document.getElementById("new-space-name")?.focus());
 }
@@ -41,11 +43,12 @@ async function createSpace() {
   const init = newSpace.value.kind === "repo" && newSpace.value.init;
   const input = { ...newSpace.value, rootPath: newSpace.value.rootPath.trim(), init: init || undefined };
   try {
-    await post("/api/spaces", { ...input, rootPath: input.rootPath || undefined });
+    const made = await post<Space>("/api/spaces", { ...input, parent: input.kind === "repo" ? undefined : input.parent || undefined, rootPath: input.rootPath || undefined });
     toast(init ? "已新建仓库和空间，可以交办编码了" : input.rootPath ? "已创建，正在导入目录" : "已创建空间", "ok");
-    newSpace.value = { name: "", kind: "project", rootPath: "", description: "", init: false };
+    newSpace.value = { name: "", kind: "project", parent: "", rootPath: "", description: "", init: false };
     creating.value = false;
     await loadSpaces();
+    if (input.parent) await openSpace(state.spaces.find(s => s.id === made.id) ?? made);
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
@@ -81,7 +84,7 @@ async function openSpace(s: Space) {
   const ticket = ++opening;
   creating.value = false;
   editing.value = { ...s, settings: { ...s.settings } };
-  if (s.parentId && !expanded.value.has(s.parentId)) toggle(s.parentId);
+  reveal(s.id);
   if (s.kind === "personal") showPersonal.value = true;
   try { localStorage.setItem(LAST_KEY, s.id); } catch { /* private window */ }
   related.value = (s.related ?? []).filter((r) => !r.via);
@@ -104,13 +107,17 @@ async function openSpace(s: Space) {
     if (ticket === opening) slots.value = list;
   }
 }
-async function moveRepo(repo: string, parent: string | null) {
+async function moveSpace(id: string, parent: string | null) {
   try {
-    await post(`/api/spaces/${repo}/parent`, { parent });
-    toast(parent ? `已归到 ${state.spaces.find((s) => s.id === parent)?.name ?? parent} 下` : "已移出，现在是独立仓库", "ok");
+    const moved = await post<Space>(`/api/spaces/${id}/parent`, { parent });
+    toast(parent ? `已归到 ${state.spaces.find((s) => s.id === parent)?.name ?? parent} 下` : "已移到顶层", "ok");
     await loadSpaces();
     if (editing.value && !isRepo(editing.value)) await loadSuggestions(editing.value.id);
-    if (editing.value?.id === repo) editing.value.parentId = parent;
+    reveal(id);
+    if (editing.value?.id === id) {
+      Object.assign(editing.value, { parentId: moved.parentId, businessParentId: moved.businessParentId });
+      related.value = (original.value?.related ?? []).filter(r => !r.via);
+    }
   } catch (e) {
     toast((e as Error).message, "error");
   }
@@ -137,7 +144,7 @@ const syncRepo = async (id: string) => {
 };
 /** Business spaces a repository can go under. */
 const parentOptions = computed(() => [{ value: "", label: "不属于任何业务（独立仓库）" }, ...state.spaces.filter((s) => s.kind !== "repo" && !s.parentId && s.kind !== "worktree").map((s) => ({ value: s.id, label: s.name }))]);
-const relatable = computed(() => state.spaces.filter((s) => editing.value && s.id !== editing.value.id && s.parentId !== editing.value.id && s.id !== editing.value.parentId && !related.value.some((r) => r.space === s.id)).map((s) => ({ value: s.id, label: s.name })));
+const relatable = computed(() => state.spaces.filter((s) => editing.value && s.id !== editing.value.id && s.parentId !== editing.value.id && s.id !== editing.value.parentId && !original.value?.related?.some((r) => r.space === s.id)).map((s) => ({ value: s.id, label: s.name })));
 async function addRelated() {
   if (!editing.value || !newRelated.value.space) return;
   try {
@@ -238,27 +245,27 @@ onMounted(() => {
 
 <template>
   <div class="spaces-page" data-no-toc>
-    <HelpText lead>空间把不同领域的知识分开：每个空间有自己的材料、Wiki、记忆和事项。助理默认在当前空间和它的相关空间里调查，需要时才查所有空间；整理、复核这类只管一个空间的任务也能读相关空间，但只写自己的。代码仓库挂在它所属的业务空间下，检索、交办、评审和编码记录都算在业务空间里；不属于任何业务的仓库单独列出。</HelpText>
+    <HelpText lead>业务空间按层级整理，助理默认查当前空间、上下级和直接相关的空间。成员权限分开设。</HelpText>
     <div class="sp-layout">
       <aside class="sp-list card" aria-label="空间">
         <div class="sp-list-head">
           <label class="sp-search"><Icon name="search" :size="13" /><input v-model="filter" placeholder="筛选空间" aria-label="筛选空间" /></label>
-          <button class="btn ghost sm icon" :class="{ on: creating }" aria-label="新建空间" title="新建空间" @click="startCreate"><Icon name="plus" :size="15" /></button>
+          <button class="btn ghost sm icon" :class="{ on: creating }" aria-label="新建空间" title="新建空间" @click="startCreate()"><Icon name="plus" :size="15" /></button>
         </div>
         <div class="sp-items">
-          <template v-for="{ space: s, child, repos, standaloneHead } in listed" :key="s.id">
+          <template v-for="{ space: s, depth, count, standaloneHead } in listed" :key="s.id">
             <div v-if="standaloneHead" class="sp-label">独立仓库</div>
-            <div class="sp-row" :class="{ child, on: editing?.id === s.id }">
+            <div class="sp-row" :style="{ paddingLeft: Math.min(depth, 6) * 15 + 'px' }" :class="{ child: depth, on: editing?.id === s.id }">
               <button
-                v-if="!child && repos"
+                v-if="count"
                 type="button"
                 class="sp-fold"
                 :aria-expanded="isOpen(s.id)"
-                :aria-label="`${isOpen(s.id) ? '收起' : '展开'} ${s.name} 的仓库`"
+                :aria-label="`${isOpen(s.id) ? '收起' : '展开'} ${s.name} 的下级`"
                 :disabled="filtering"
                 @click="toggle(s.id)"
               ><Icon name="right" :size="12" class="sp-chev" :class="{ open: isOpen(s.id) }" /></button>
-              <span v-else-if="!child" class="sp-fold" aria-hidden="true" />
+              <span v-else class="sp-fold" aria-hidden="true" />
               <button
                 type="button"
                 class="sp-item"
@@ -269,7 +276,7 @@ onMounted(() => {
                 <Icon v-if="s.kind === 'repo'" name="code" :size="13" class="sp-icon" />
                 <span class="sp-name ellipsis">{{ s.name }}</span>
                 <span v-if="s.settings?.submodules?.failed?.length" class="sp-warn" :title="submoduleTip(s)" :aria-label="`子模块 ${s.settings.submodules.failed.length} 个失败`" />
-                <span v-if="!child && repos" class="sp-count" :title="`${repos} 个仓库`">{{ repos }}</span>
+                <span v-if="count" class="sp-count" :title="`${count} 个下级`">{{ count }}</span>
               </button>
             </div>
           </template>
@@ -297,6 +304,7 @@ onMounted(() => {
               <label class="field"><span>名称</span><input id="new-space-name" v-model="newSpace.name" class="input" required :disabled="creatingSpace" placeholder="例如：项目A、英语学习、omem 仓库" /></label>
               <div class="field"><span>类型</span><UiSelect v-model="newSpace.kind" aria-label="空间类型" :disabled="creatingSpace" :options="[{ value: 'project', label: '项目' }, { value: 'repo', label: '代码仓库' }, { value: 'learning', label: '学习' }, { value: 'topic', label: '通用' }]" /></div>
             </div>
+            <label v-if="newSpace.kind !== 'repo'" class="field"><span>上级空间</span><UiSelect v-model="newSpace.parent" :options="businessParents()" aria-label="上级空间" /></label>
             <p v-if="!mayLink()" class="hint">{{ LINK_HINT }}</p>
             <label v-else class="field">
               <span>{{ newSpace.kind === 'repo' && newSpace.init ? '新仓库放在哪（可选）' : newSpace.kind === 'repo' ? '仓库目录或 Git 地址（可选）' : '关联目录（代码仓库或文档目录，可选）' }}</span>
@@ -335,16 +343,21 @@ onMounted(() => {
             <UiCheckbox v-if="!editing.settings.mirror" v-model="editing.settings.local" title="这个空间的内容不出这台机器：不能共享给别的 omem，在这个空间里的运行也不会用从别人的 omem 借来的 AI">仅本机：不共享、不同步，也不交给借来的 AI</UiCheckbox>
           </div>
 
+          <div v-if="businessSpace(editing)" class="sp-sec">
+            <div class="row"><h4 class="grow">上级空间</h4><button class="btn sm" @click="startCreate(editing.id)">新建子空间</button></div>
+            <UiSelect :model-value="editing.businessParentId ?? ''" :options="businessParents(editing.id)" aria-label="上级空间" @change="v => moveSpace(editing!.id, v || null)" />
+            <span class="hint">更改后立即生效。下级空间和仓库一起移动，成员权限不变。</span>
+          </div>
           <div v-if="isRepo(editing)" class="sp-sec">
             <h4>所属业务空间</h4>
-            <UiSelect :model-value="editing.parentId ?? ''" :options="parentOptions" aria-label="所属业务空间" @update:model-value="(v) => moveRepo(editing!.id, v || null)" />
+            <UiSelect :model-value="editing.parentId ?? ''" :options="parentOptions" aria-label="所属业务空间" @update:model-value="(v) => moveSpace(editing!.id, v || null)" />
             <span class="hint">挂到业务空间下后，在业务空间里检索、交办、评审都包括这个仓库，交办记在业务空间。</span>
           </div>
           <div v-else class="sp-sec">
             <h4>仓库</h4>
             <div v-for="r in suggestions" :key="r.space" class="suggest small">
               <span class="grow">可能也属于这里：<strong>{{ r.name }}</strong>（{{ r.reasons.join("；") }}）</span>
-              <button class="btn sm" @click="moveRepo(r.space, editing!.id)">归到这里</button>
+              <button class="btn sm" @click="moveSpace(r.space, editing!.id)">归到这里</button>
               <button class="btn ghost sm" @click="suggestions = suggestions.filter((x) => x.space !== r.space)">不是</button>
             </div>
             <div v-for="c in reposOf(editing.id)" :key="c.id" class="line-row">
@@ -354,7 +367,7 @@ onMounted(() => {
               </div>
               <button class="btn ghost sm" @click="syncRepo(c.id)">同步</button>
               <button class="btn ghost sm" @click="openSpace(c)">设置</button>
-              <button class="btn ghost sm danger" @click="moveRepo(c.id, null)">移出</button>
+              <button class="btn ghost sm danger" @click="moveSpace(c.id, null)">移出</button>
             </div>
             <div v-if="mayLink()" class="row">
               <input v-model="newRepo" class="input sm mono grow" placeholder="添加仓库：本地路径或 Git 链接" aria-label="添加仓库" :disabled="addingRepo" @keydown.enter.prevent="addRepo" />
@@ -472,181 +485,19 @@ onMounted(() => {
 
         <div v-else class="sp-none">
           <p class="muted">选一个空间看它的设置，或者新建一个。</p>
-          <button class="btn sm" @click="startCreate"><Icon name="plus" :size="13" />新建空间</button>
+          <button class="btn sm" @click="startCreate()"><Icon name="plus" :size="13" />新建空间</button>
         </div>
       </section>
     </div>
   </div>
 </template>
 
+<style scoped src="./space-list.css"></style>
 <style scoped>
 .spaces-page {
   display: grid;
   gap: 16px;
   min-width: 0;
-}
-.sp-layout {
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  min-width: 0;
-}
-.sp-list {
-  position: sticky;
-  top: 12px;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  max-height: calc(100vh - 140px);
-  overflow: hidden;
-}
-.sp-list-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px 8px 8px 12px;
-  border-bottom: 1px solid var(--line);
-}
-.sp-list-head .btn.on {
-  background: var(--hover);
-}
-.sp-search {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted);
-}
-.sp-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 13px;
-  color: var(--ink);
-  padding: 4px 0;
-}
-.sp-search input:focus {
-  outline: none;
-}
-.sp-items {
-  overflow-y: auto;
-  padding: 6px;
-  display: grid;
-  align-content: start;
-}
-.sp-label {
-  padding: 12px 10px 4px 30px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.sp-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  border-radius: var(--radius-sm);
-}
-.sp-row:hover {
-  background: var(--hover);
-}
-.sp-row.on {
-  background: var(--accent-soft);
-}
-.sp-row.on .sp-name {
-  color: var(--accent);
-  font-weight: 600;
-}
-.sp-row.child {
-  padding-left: 22px;
-}
-.sp-fold {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 30px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-  padding: 0;
-}
-.sp-fold:disabled {
-  cursor: default;
-}
-span.sp-fold {
-  cursor: default;
-}
-.sp-item {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: 30px;
-  border: 0;
-  background: none;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  padding: 0 8px 0 2px;
-  cursor: pointer;
-}
-.sp-row.child .sp-item {
-  padding-left: 8px;
-}
-.sp-name {
-  min-width: 0;
-  font-size: 13.5px;
-  color: var(--ink);
-}
-.sp-row.child .sp-name {
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.sp-icon {
-  flex: none;
-  color: var(--muted);
-}
-.sp-count {
-  flex: none;
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.sp-warn {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warn);
-}
-.sp-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 8px 10px 8px 6px;
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: none;
-  font: inherit;
-  font-size: 13px;
-  color: var(--ink-2);
-  cursor: pointer;
-  text-align: left;
-}
-.sp-chev {
-  transition: transform 0.15s ease;
-}
-.sp-chev.open {
-  transform: rotate(90deg);
-}
-.sp-empty {
-  padding: 8px 10px;
 }
 .sp-detail {
   min-width: 0;

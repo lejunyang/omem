@@ -43,6 +43,7 @@ export const http = {
       "POST /api/lark/kb/retry": { g: "settings.manage" },
       "GET /api/lark/kb-home": { g: "settings.manage" },
       "POST /api/lark/kb-home": { g: "settings.manage" },
+      "POST /api/lark/kb-home/split": "owner",
       "PUT /api/lark/kb-home/dir": { g: "settings.manage" },
       "POST /api/lark/kb/:id": { g: "settings.manage" },
       "GET /api/lark/reception": { cap: "lark.reception", at: "global" },
@@ -361,6 +362,15 @@ export async function registerLarkKnowledgeRoutes(server: FastifyInstance, app: 
     ownerOnly(req);
     const b = q(z.object({ kb: z.string().max(80).optional(), dryRun: z.boolean().default(false) }), req.body ?? {});
     return (await import("../../../../context/sources/intake/kb-home.ts")).rehomeKb(app, b);
+  });
+  server.post("/api/lark/kb-home/split", async (req) => {
+    ownerOnly(req);
+    const b = q(z.strictObject({
+      token: z.string().min(1).max(80), parent: z.string().min(1), name: z.string().trim().min(1).max(80),
+      preview: z.string().length(64).optional(),
+    }), req.body);
+    const { splitDirectory } = await import("../../../../context/sources/intake/split-directory.ts");
+    return splitDirectory(app, b, who(req));
   });
   server.put("/api/lark/kb-home/dir", async (req) => {
     ownerOnly(req);

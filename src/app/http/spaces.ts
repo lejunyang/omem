@@ -15,15 +15,17 @@ import { mergeProgress, mergeSpace } from "../space-merge/index.ts";
 
 export function registerSpaceRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- spaces
-  const spaceView = (space: Awaited<ReturnType<typeof getSpace>>, req: FastifyRequest) => who(req) === OWNER ? space
-    : { ...space, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess, sites: space.settings.sites, sessionOthers: space.settings.sessionOthers } };
+  const spaceView = (space: Awaited<ReturnType<typeof getSpace>>, req: FastifyRequest, allowed: string[] | null) => {
+    const view = space.businessParentId && allowed && !allowed.includes(space.businessParentId) ? { ...space, businessParentId: null } : space;
+    return who(req) === OWNER ? view : { ...view, rootPath: undefined, settings: { larkAccess: space.settings.larkAccess, sites: space.settings.sites, sessionOthers: space.settings.sessionOthers } };
+  };
   server.get("/api/spaces", async (req) => {
     const counts = new Map((await all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from sources where deleted_at is null group by space_id")).map((r) => [r.space_id, r.n]));
     const pages = new Map((await all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from pages group by space_id")).map((r) => [r.space_id, r.n]));
     const allowed = await accessibleSpaces(app, who(req));
     const related = await relatedSpacesOfAll(app);
     return (await listSpaces(app)).filter((s) => allowed === null || allowed.includes(s.id))
-      .map((s) => ({ ...spaceView(s, req), sources: counts.get(s.id) ?? 0, pages: pages.get(s.id) ?? 0, related: (related.get(s.id) ?? []).filter((r) => allowed === null || allowed.includes(r.space)) }));
+      .map((s) => ({ ...spaceView(s, req, allowed), sources: counts.get(s.id) ?? 0, pages: pages.get(s.id) ?? 0, related: (related.get(s.id) ?? []).filter((r) => allowed === null || allowed.includes(r.space)) }));
   });
   // Related spaces: the owner adds or removes; removing one an agent added keeps it from coming back.
   server.post("/api/spaces/:id/related", async (req) => {
@@ -50,7 +52,7 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     if ((b.rootPath || b.init) && !await can(app, who(req), "code.delegate")) throw new HttpError(403, "关联仓库或本机目录要有全局的“交办编码”权限，空间角色带的不算");
     if (b.kind === "personal" && who(req) !== OWNER) throw new HttpError(403, "个人空间由 omem 建");
     // Before init or clone, so a refused parent leaves no directory behind.
-    if (b.parent) await repositoryParent(app, b.parent);
+    if (b.parent && (b.init || b.kind === "repo")) await repositoryParent(app, b.parent);
     if (b.init) {
       // A new empty repository: rootPath is where (absolute) or its name; by default the space's id under repos/.
       if (b.kind && b.kind !== "repo") throw new HttpError(400, "新建仓库只用于代码仓库空间");
@@ -71,19 +73,21 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     // Whoever made it (other than the owner) manages it.
     if (who(req) !== OWNER) await addMember(app, s.id, who(req), "manager");
     if (s.rootPath && await can(app, who(req), "sources.edit", s.id)) await scheduleSpaceSync(app, s.id, who(req));
-    return spaceView(s, req);
+    return spaceView(s, req, await accessibleSpaces(app, who(req)));
   });
-  // A repository under a business space, or taken out of one (docs/v2/loops/coding/coding-work.md 第 4 节).
+  // Both ends of a business link must be managed, including the old parent when detaching.
   server.post("/api/spaces/:id/parent", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ parent: z.string().nullable() }), req.body);
     if (b.parent && !await can(app, who(req), "space.manage", b.parent)) throw new HttpError(403, `不能管理空间 ${b.parent}`);
-    return spaceView(await setSpaceParent(app, id, b.parent || null), req);
+    const old = (await getSpace(app, id)).businessParentId;
+    if (old) await requirePerm(app, who(req), "space.manage", old);
+    return spaceView(await setSpaceParent(app, id, b.parent || null), req, await accessibleSpaces(app, who(req)));
   });
   server.get("/api/spaces/:id/repo-suggestions", async (req) => (await import("../../kernel/identity/space-repos.ts")).repoSuggestions(app, (req.params as { id: string }).id));
   server.get("/api/spaces/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    return { ...spaceView(await getSpace(app, id), req), guide: spaceGuide(app, id), content: await spaceContent(app, id) };
+    return { ...spaceView(await getSpace(app, id), req, await accessibleSpaces(app, who(req))), guide: spaceGuide(app, id), content: await spaceContent(app, id) };
   });
   server.post("/api/spaces/:id/merge", async req => {
     const body = q(z.object({ into: z.string().min(1), dir: z.string().optional(), dryRun: z.boolean().default(true) }), req.body);
@@ -113,7 +117,7 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     // What the last sync found is omem's to write: a page saving the settings it loaded earlier must not roll it back.
     // The same page must not undo the team's tracking settings, which have their own route and audit (/api/tracking).
     if (b.settings) for (const own of ["codeIndexState", "tracking"]) delete b.settings[own];
-    return spaceView(await updateSpace(app, id, { name: b.name, description: b.description, settings: b.settings ? { ...(await getSpace(app, id)).settings, ...b.settings } : undefined }), req);
+    return spaceView(await updateSpace(app, id, { name: b.name, description: b.description, settings: b.settings ? { ...(await getSpace(app, id)).settings, ...b.settings } : undefined }), req, await accessibleSpaces(app, who(req)));
   });
   server.post("/api/spaces/:id/sync", async (req) => scheduleSpaceSync(app, (req.params as { id: string }).id, who(req)));
 }

@@ -16,6 +16,8 @@ import { changeConfig, settings } from "./settings.ts";
 async function preview(app: App, pair: Pair, dryRun: boolean) {
   const { from, into } = pair;
   const blockers: string[] = [];
+  if (await one(app.db, "select 1 from spaces where business_parent_id = ? limit 1", from))
+    blockers.push("原空间还有业务子空间，请先把它们移出再合并");
   if (from === into) blockers.push("请选择另一个目标空间");
   for (const id of [from, into]) {
     const s = await getSpace(app, id);

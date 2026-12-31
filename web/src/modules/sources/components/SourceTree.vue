@@ -2,7 +2,10 @@
 import { computed, ref, watch } from "vue";
 import { get, post, put } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
-import { state, toast } from "../../../store";
+import { state, toast, loadSpaces } from "../../../store";
+import { hostOwner, moduleOn } from "../../../lib/caps";
+import { businessSpace } from "../../spaces/lib/spaces";
+import SplitDirectory from "./SplitDirectory.vue";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
@@ -233,8 +236,17 @@ async function nameSpace(e: TreeEntry) {
   }
 }
 // A knowledge-base directory that belongs to another business: it and what is below go to that space.
+const split = ref<{ parent: string; token: string; folder: string }>();
+const canSplit = computed(() => state.spaces.some(s => s.id === props.space && businessSpace(s)));
+async function splitDone(id: string, count: number) {
+  split.value = undefined;
+  menuFor.value = null;
+  toast(`已拆出子空间，移入 ${count} 份材料`, "ok");
+  await loadSpaces();
+  emit("open-space", id);
+}
 const FOLLOW = "";
-const homeOptions = computed(() => [{ value: FOLLOW, label: "跟随知识库" }, ...state.spaces.filter((s) => !["personal", "repo", "worktree"].includes(s.kind)).map((s) => ({ value: s.id, label: s.name }))]);
+const homeOptions = computed(() => [{ value: FOLLOW, label: "跟随知识库" }, ...state.spaces.filter(businessSpace).map((s) => ({ value: s.id, label: s.name }))]);
 async function setHome(e: TreeEntry, space: string) {
   try {
     const r = await put<{ moved: { moved: number; merged: number } | null }>("/api/lark/kb-home/dir", { token: locate(e.key).node.slice("wn:".length), space: space || null });
@@ -272,11 +284,13 @@ const rowTitle = (e: TreeEntry) =>
   : e.kind === "ignored" ? "定为“忽略”的材料：不进检索、不整理。在这里改回别的关注程度就回到原来的位置"
   : e.from ? `${e.title} · ${e.from}` : e.title;
 /** Rows with a menu: levels for folders and sources; a repository's own (open it alone). The gathering folders (仓库、零散的知识库文档、已忽略) have none. */
-const hasMenu = (e: TreeEntry) => !e.uncaptured && !["repos", "loose", "ignored"].includes(e.kind);
+const canFile = (e: TreeEntry) => hostOwner() && moduleOn("lark") && e.kind === "wiki-node" && e.hasChildren;
+const hasMenu = (e: TreeEntry) => (!e.uncaptured || canFile(e)) && !["repos", "loose", "ignored"].includes(e.kind);
 defineExpose({ reload });
 </script>
 
 <template>
+  <SplitDirectory v-if="split" v-bind="split" @done="splitDone" @close="split = undefined" />
   <Skeleton v-if="rootLoading && !children.size" :rows="8" />
   <div v-else-if="!childrenOf('').length" class="empty small">
     <p>{{ q || kind || level ? "没有符合筛选的材料。" : "这个空间还没有材料。" }}</p>
@@ -294,9 +308,10 @@ defineExpose({ reload });
         <UiSegmented :model-value="ownLevel(r.entry)" size="sm" aria-label="关注程度" :options="levelOptions" @change="(v) => setLevel(r.entry, v)" />
         <button v-if="r.entry.level && !r.entry.level.inherited" class="btn ghost sm" type="button" @click="setLevel(r.entry, null)">清除</button>
         <button v-if="r.entry.kind === 'wiki-space' && r.entry.unnamed" class="btn ghost sm" type="button" @click="nameSpace(r.entry)">命名</button>
-        <template v-if="r.entry.kind === 'wiki-node' && r.entry.hasChildren">
+        <template v-if="canFile(r.entry)">
           <span class="muted" title="知识库的文档默认都放在知识库归入的空间；个别目录属于别的业务时，在这里单独指定">放在</span>
           <UiSelect :model-value="r.entry.home ?? FOLLOW" size="sm" width="150px" aria-label="这个目录放在哪个空间" :options="homeOptions" @change="(v) => setHome(r.entry, String(v))" />
+          <button v-if="canSplit && (!r.entry.home || r.entry.home === space)" class="btn sm" @click="split = { parent: space, token: locate(r.entry.key).node.slice(3), folder: r.entry.title }">拆出子空间</button>
         </template>
         <button class="btn ghost sm icon" type="button" title="收起" @click="menuFor = null"><Icon name="x" :size="13" /></button>
       </div>

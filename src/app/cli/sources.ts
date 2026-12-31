@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import type { Command } from "commander";
 import { ask, scheduleIngest } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
-import { createSpace, findSpace, getSpace, kindLabel, listSpaces, relatedSpaces, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
+import { createSpace, findSpace, getSpace, kindLabel, listSpaces, knowledgeFamily, relatedSpacesOfAll, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { initRepository } from "../../kernel/base/repositories.ts";
 import { search } from "../../context/search/search.ts";
 import { importDirectory, importFile, bringText, importUrl, syncDirectorySpace } from "../../context/sources/import.ts";
@@ -19,9 +19,10 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .description("列出空间")
     .action(async () => {
       const app = await open();
+      const related = await relatedSpacesOfAll(app);
       for (const s of await listSpaces(app)) {
-        const rel = (await relatedSpaces(app, s.id)).filter((r) => !r.via).map((r) => r.space);
-        console.log(`${s.id.padEnd(20)} ${kindLabel(s.kind).padEnd(6)} ${s.name}${s.parentId ? `  属于 ${s.parentId}` : ""}${s.rootPath ? `  ${s.rootPath}` : ""}${rel.length ? `  相关：${rel.join(", ")}` : ""}`);
+        const rel = (related.get(s.id) ?? []).filter((r) => !r.via).map((r) => r.space);
+        console.log(`${s.id.padEnd(20)} ${kindLabel(s.kind).padEnd(6)} ${s.name}${s.parentId || s.businessParentId ? `  属于 ${s.parentId ?? s.businessParentId}` : ""}${s.rootPath ? `  ${s.rootPath}` : ""}${rel.length ? `  相关：${rel.join(", ")}` : ""}`);
       }
     });
   space
@@ -46,12 +47,13 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
       console.log(o.remove ? `已取消 ${a} 与 ${b} 的关联` : `已关联 ${a} 与 ${b}`);
     });
   space
-    .command("parent <repo> [business]")
-    .description("把代码仓库挂到业务空间下（不给业务空间就是移出）：在业务空间里检索、交办、评审都包括它")
-    .action(async (repo, business) => {
+    .command("parent <space> [business]")
+    .description("把业务空间或代码仓库挂到上级业务空间下，省略上级表示移出")
+    .action(async (id, business) => {
       const app = await open();
-      const s = await setSpaceParent(app, repo, business ?? null);
-      console.log(s.parentId ? `${repo} 已归到 ${s.parentId} 下` : `${repo} 已移出，现在是独立仓库`);
+      const s = await setSpaceParent(app, id, business ?? null);
+      const parent = s.parentId ?? s.businessParentId;
+      console.log(parent ? `${id} 已归到 ${parent} 下` : `${id} 已移出`);
     });
   space
     .command("add <name>")
@@ -61,12 +63,12 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .option("--kind <kind>", "personal | project | repo | learning | topic（通用）")
     .option("-d, --description <text>", "说明")
     .option("--exclude <patterns...>", "不导入的路径（前缀或 glob，如 docs/archive '**/*.lock'）")
-    .option("--parent <space>", "代码仓库所属的业务空间")
+    .option("--parent <space>", "上级业务空间")
     .option("--init", "新建一个空的 Git 仓库（--path 给位置，不给就在数据目录的 repos/<id>）")
     .action(async (name, o) => {
       const app = await open();
       let rootPath = o.path;
-      if (o.parent) await repositoryParent(app, o.parent);
+      if (o.parent && (o.init || o.kind === "repo")) await repositoryParent(app, o.parent);
       if (o.init) {
         const id = slugify(o.id || name);
         if (await findSpace(app, id)) throw new Error(`空间已存在：${id}`);
@@ -146,7 +148,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .option("-b, --branch <name>", "查代码仓库空间（--space）某个分支上的代码")
     .action(async (query: string[], o) => {
       const app = await open();
-      let spaces: string[] | undefined = o.space ? [o.space] : undefined;
+      let spaces: string[] | undefined = o.space ? await knowledgeFamily(app, o.space) : undefined;
       if (o.branch) {
         if (!o.space) throw new Error("--branch 要和 --space（代码仓库空间）一起用");
         const { indexBranch } = await import("../../loops/coding/branch/worktree-index.ts");

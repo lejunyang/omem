@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { remember } from "../../../src/context/memory/store.ts";
+import { splitDirectory } from "../../../src/context/sources/intake/split-directory.ts";
+import { findSpace, createSpace } from "../../../src/core/spaces.ts";
 import { moveSource, sourceRoute } from "../../../src/context/sources/intake/archive.ts";
 import { aliasTarget } from "../../../src/context/sources/links/duplicates.ts";
 import { kbHome, kbStrays, rehomeKb, setDirHome } from "../../../src/context/sources/intake/kb-home.ts";
@@ -80,4 +82,44 @@ describe("a knowledge base's documents live in the space it is filed under", () 
     expect((await getSource(app, under)).spaceId).toBe("project-a");
     await expect(() => setDirHome(app, "dir1", "personal")).rejects.toThrow(/业务空间/);
   });
+});
+
+it("预览并拆出目录，保留手动归属、独立子目录和引用，不顺带收回同库其他材料", async () => {
+  const app = await setup();
+  try {
+    await run(app.db, `insert into wiki_nodes(token,wiki_space_id,parent_token,title) values
+      ('fixed','kb1','dir1','手动指定'),('other','kb1','dir1','独立目录'),('leaf','kb1','other','独立材料')`);
+    const a = await doc(app, "project-a", "n1");
+    const fixed = await doc(app, "project-b", "fixed");
+    await moveSource(app, fixed, "project-a", "本人指定空间");
+    const other = await doc(app, "project-b", "n2");
+    await setDirHome(app, "other", "project-b");
+    const leaf = await doc(app, "project-a", "leaf");
+    await run(app.db, "insert into page_cites(page_id,source_id) values('project-a/guide',?)", a);
+    await remember(app, { spaceId: "project-a", kind: "fact", subject: "对账", content: "项目 A 每周五核对已结算的订单。", sourceRefs: [`src:${a}#L1-L2`] });
+    const input = { parent: "project-a", token: "dir1", name: "结算" };
+    await expect(splitDirectory(app, input, "guest")).rejects.toThrow();
+    await expect(splitDirectory(app, { ...input, parent: "project-b" }, "owner")).rejects.toThrow(/所属空间/);
+    const before = await splitDirectory(app, input, "owner");
+    expect(before).toMatchObject({ applied: false, move: 1, keep: 1, assigned: 1, pages: 1, memories: 1 });
+    expect(await findSpace(app, before.id)).toBeNull();
+    expect((await getSource(app, a)).spaceId).toBe("project-a");
+    const root = await doc(app, "project-a", "dir1");
+    await expect(splitDirectory(app, { ...input, preview: before.preview }, "owner")).rejects.toThrow(/重新预览/);
+    expect(await findSpace(app, before.id)).toBeNull();
+    const unlisted = await doc(app, "project-a", "early", { parent: "dir1" });
+    const { preview, id } = await splitDirectory(app, input, "owner");
+    expect(await splitDirectory(app, { ...input, preview }, "owner")).toMatchObject({ applied: true, move: 3 });
+    expect((await findSpace(app, id))?.businessParentId).toBe("project-a");
+    expect((await getSource(app, a)).spaceId).toBe(id);
+    expect((await getSource(app, root)).spaceId).toBe(id);
+    expect((await getSource(app, unlisted)).spaceId).toBe(id);
+    expect((await getSource(app, fixed)).spaceId).toBe("project-a");
+    expect((await getSource(app, other)).spaceId).toBe("project-b");
+    expect((await getSource(app, leaf)).spaceId).toBe("project-a");
+    const fresh = await doc(app, "personal", "fresh", { archive: true, parent: "dir1" });
+    expect((await getSource(app, fresh)).spaceId).toBe(id);
+    expect(await kbHome(app, { wikiSpaceId: "kb1", wikiNodeToken: "leaf" })).toMatchObject({ space: "project-b" });
+    await expect(splitDirectory(app, { ...input, preview }, "owner")).rejects.toThrow(/已存在/);
+  } finally { app.db.close(); }
 });

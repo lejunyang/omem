@@ -1,7 +1,6 @@
-import { seqMap } from "../../core/seq.ts";
 import { z } from "zod";
 import { def } from "./registry.ts";
-import { listSpaces, relatedSpaces, kindLabel, unrelateSpaces, relateSpaces } from "../../core/spaces.ts";
+import { listSpaces, relatedSpacesOfAll, kindLabel, unrelateSpaces, relateSpaces } from "../../core/spaces.ts";
 import { readersFor } from "../identity/run-subjects.ts";
 import { inScope, space } from "./scope.ts";
 import { HttpError } from "../../core/util.ts";
@@ -47,16 +46,32 @@ export function registerAccessTools() {
   def({
     name: "list_spaces",
     write: false,
-    description: "列出可访问的知识空间（领域隔离：个人、项目、代码仓库、学习、通用），以及空间之间的关联。业务空间下的代码仓库缩进列在它下面：限定在业务空间时也包括这些仓库。交办工作区是进行中的交办改过的文件（临时，只读），工作区删除后消失。",
+    description: "列出可访问的知识空间（领域隔离：个人、项目、代码仓库、学习、通用），以及空间之间的关联。子空间和仓库逐级缩进，检索业务空间时也查有权读取的下级。交办工作区是进行中的交办改过的文件（临时，只读），工作区删除后消失。",
     schema: z.object({}),
     handler: async (ctx) => {
       const shown = (await listSpaces(ctx.app, { worktrees: true })).filter((s) => !ctx.spaces || ctx.spaces.includes(s.id));
-      const line = async (s: (typeof shown)[number], indent: string) => {
-        const rel = (await relatedSpaces(ctx.app, s.id)).filter((r) => !r.via && (!ctx.spaces || ctx.spaces.includes(r.space)));
+      const related = await relatedSpacesOfAll(ctx.app);
+      const line = (s: (typeof shown)[number], indent: string) => {
+        const rel = (related.get(s.id) ?? []).filter((r) => !r.via && (!ctx.spaces || ctx.spaces.includes(r.space)));
         return `${indent}- ${s.id}（${s.name}，${kindLabel(s.kind)}）${s.description ? "：" + s.description : ""}${s.rootPath ? `\n${indent}  目录：${s.rootPath}` : ""}${rel.length ? `\n${indent}  相关：${rel.map((r) => `${r.space}${r.note ? `（${r.note}）` : ""}`).join("；")}` : ""}`;
       };
-      const top = shown.filter((s) => !s.parentId || !shown.some((p) => p.id === s.parentId));
-      return (await seqMap(top, async (s) => [await line(s, ""), ...await seqMap(shown.filter((c) => c.parentId === s.id), (c) => line(c, "  "))].join("\n"))).join("\n") || "（无）";
+      const children = new Map<string, typeof shown>();
+      const ids = new Set(shown.map(s => s.id));
+      for (const s of shown) {
+        const parent = s.parentId ?? s.businessParentId;
+        const key = parent && ids.has(parent) ? parent : "";
+        if (!children.has(key)) children.set(key, []);
+        children.get(key)!.push(s);
+      }
+      const lines: string[] = [];
+      function visit(id: string, indent: string) {
+        for (const s of children.get(id) ?? []) {
+          lines.push(line(s, indent));
+          visit(s.id, indent + "  ");
+        }
+      }
+      visit("", "");
+      return lines.join("\n") || "（无）";
     },
   });
 

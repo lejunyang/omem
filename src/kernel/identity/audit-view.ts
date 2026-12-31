@@ -63,7 +63,7 @@ const LABELS: Record<string, string> = {
   "mention-reply.rest-end": "“有人找你”照常拟回复",
   "user.create": "添加成员", "user.email": "改成员的邮箱", "user.role": "改成员的角色", "user.approve": "批准成员加入",
   "user.disable": "停用成员", "user.enable": "恢复成员", "user.login-any": "成员的登录方式", "user.sign-out": "让成员退出登录",
-  "space.member": "空间成员", "space.remove": "移出空间", "space.merge": "合并空间",
+  "space.member": "空间成员", "space.remove": "移出空间", "space.merge": "合并空间", "space.split": "拆出子空间",
   "role.save": "保存角色", "role.delete": "删除角色",
   "token.cli": "命令行登录", "token.revoke": "撤销令牌",
   "invite.create": "创建邀请", "invite.revoke": "撤销邀请",
@@ -221,6 +221,8 @@ async function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnT
       return { ...base, target: (await one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", r.target))?.name ?? r.target, result: null };
     case "lark.meeting-answer":
       return { ...base, result: str(d.question) ? truncate(String(d.question), 120) : null };
+    case "space.split":
+      return { ...base, result: `从 ${await n.target(String(d.parent))} 移入 ${d.moved} 份材料，保留 ${d.kept} 份` };
     case "space.member":
     case "space.remove":
       return { ...base, result: [str(d.user) ? await n.user(String(d.user)) : null, str(d.role)].filter(Boolean).join(" · ") || null };

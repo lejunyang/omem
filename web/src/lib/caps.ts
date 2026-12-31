@@ -26,6 +26,7 @@ export function followMe(get: () => Who) {
 }
 
 const isOwner = (me: Who) => !me || me.role === "owner";
+export const hostOwner = () => current()?.role === "owner";
 
 export type RuntimeModule = { id: string; label: string; description: string };
 export type ContextKind = {

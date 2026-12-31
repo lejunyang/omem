@@ -1,8 +1,8 @@
 import { computed, ref } from "vue";
 import type { Space } from "../../../api";
-import { hasPerm } from "../../../lib/caps";
+import { capIn, hasPerm } from "../../../lib/caps";
 import { state } from "../../../store";
-import { nestedSpaces } from "./spaces";
+import { businessSpace, nestedSpaces } from "./spaces";
 
 /** Choosing a directory of omem's machine takes the global 交办编码: a space role's does not. */
 export const mayLink = () => hasPerm("code.delegate");
@@ -25,26 +25,29 @@ export function useSpaceList() {
     try { localStorage.setItem(OPEN_KEY, JSON.stringify([...next])); } catch { /* private window */ }
   }
   const isOpen = (id: string) => filtering.value || expanded.value.has(id);
-  /**
-   * One row per space: business spaces, their repositories under them (folded unless opened), then repositories of no
-   * business. Filtering keeps a business space when it or one of its repositories matches.
-   */
-  const listed = computed(() => {
-    const rows: { space: Space; child: boolean; repos: number; standaloneHead?: boolean }[] = [];
-    let standalone = false;
-    for (const { space: s, child } of nestedSpaces(state.spaces.filter((x) => x.kind !== "personal"))) {
-      if (child) {
-        const parent = state.spaces.find((p) => p.id === s.parentId);
-        if (parent && isOpen(parent.id) && (matches(s) || matches(parent))) rows.push({ space: s, child, repos: 0 });
-        continue;
-      }
-      const repos = reposOf(s.id);
-      if (!matches(s) && !repos.some(matches)) continue;
-      const head = s.kind === "repo" && !standalone;
-      if (head) standalone = true;
-      rows.push({ space: s, child, repos: repos.length, standaloneHead: head });
+  const tree = computed(() => nestedSpaces(state.spaces.filter(x => x.kind !== "personal")));
+  function reveal(id: string) {
+    for (const p of tree.value.find(r => r.space.id === id)?.ancestors ?? []) expanded.value.add(p);
+  }
+  function businessParents(id?: string) {
+    const options = [{ value: "", label: "顶层空间" }];
+    const names = new Map(state.spaces.map(s => [s.id, s.name]));
+    for (const { space: s, ancestors } of tree.value) {
+      if (!businessSpace(s) || !capIn("space.manage", s.id) || (id && (s.id === id || ancestors.includes(id)))) continue;
+      options.push({ value: s.id, label: [...ancestors.map(p => names.get(p)), s.name].join(" / ") });
     }
-    return rows;
+    return options;
+  }
+  const listed = computed(() => {
+    const matched = new Set(tree.value.filter(r => matches(r.space)).map(r => r.space.id));
+    const parents = new Set(tree.value.flatMap(r => matched.has(r.space.id) ? r.ancestors : []));
+    let standalone = false;
+    return tree.value.flatMap(({ space, ancestors, count }) => {
+      if (!ancestors.every(isOpen) || !(matched.has(space.id) || parents.has(space.id) || ancestors.some(id => matched.has(id)))) return [];
+      const standaloneHead = !ancestors.length && space.kind === "repo" && !standalone;
+      if (standaloneHead) standalone = true;
+      return [{ space, depth: ancestors.length, count, standaloneHead }];
+    });
   });
   const personal = computed(() => state.spaces.filter((s) => s.kind === "personal" && matches(s)));
   const isRepo = (s: Space) => s.kind === "repo" && !!s.rootPath;
@@ -67,7 +70,7 @@ export function useSpaceList() {
   }
 
   return {
-    filter, showPersonal, filtering, reposOf, expanded, toggle, isOpen, listed, personal, isRepo, dirName, summary,
+    filter, showPersonal, filtering, reposOf, reveal, businessParents, toggle, isOpen, listed, personal, isRepo, dirName, summary,
     submoduleTip,
   };
 }
