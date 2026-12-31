@@ -149,6 +149,38 @@ it("查询写在文件里：读到只读的直接过，写入的要批；批了�
   expect((await waiting).decision).toBe("deny");
 });
 
+it.runIf(process.platform !== "win32")("成员本轮的查询文件读全后才能同批确认，换文件要重新检查正文", async () => {
+  const userId = "member";
+  const { id } = await createRun(app, { userId, kind: "ask", title: "查询分批数据" });
+  await run(app.db, "update runs set status='running' where id=?", id);
+  const runDir = join(realpathSync(app.home), "runs", id, "scratch");
+  mkdirSync(runDir, { recursive: true });
+  const commandSandbox = { profile: { ownAccount: { home: join(app.home, "account"), ro: [], hide: [app.home] } },
+    workspace: { ro: [], rw: [], runDirs: { runDir } } };
+  const query = (file: string) => gateOperation(app,
+    { app, runId: id, userId, commandHomeUser: userId, commandSandbox, actor: "agent", role: "assistant", spaceId: "personal", spaces: [], tools: null } as never,
+    { kind: "command", executable: name, argv: ["file", file], cwd: runDir }, { stage: "wrapper" });
+  describe.mockImplementation(({ argv, inputs }) => {
+    const text = inputs?.[0]?.text;
+    return { dynamic: true, op: argv.join(" "), effect: text?.startsWith("update") ? "write" : "unknown",
+      ...(text?.startsWith("select") && { group: "query" }) };
+  });
+  writeFileSync(join(runDir, "a.sql"), "select 1".padEnd(1_400_000));
+  writeFileSync(join(runDir, "b.sql"), "select 2");
+  const first = query("a.sql");
+  const [ask] = await cards(1);
+  expect(ask!.options.map(o => o.label)).toContain("这一轮的同类查询都通过");
+  await answerAsk(app, ask!.id, { by: userId, approved: true, choice: 1 });
+  expect((await first).decision).toBe("allow");
+  expect((await query("b.sql")).decision).toBe("allow");
+  writeFileSync(join(runDir, "b.sql"), "update rows");
+  const write = query("b.sql");
+  const [other] = await cards(1);
+  expect(other!.options.map(o => o.label)).toEqual(["只这一次"]);
+  await answerAsk(app, other!.id, { by: userId, approved: false });
+  expect((await write).decision).toBe("deny");
+});
+
 it("文件还没写出来时，进命令入口之前先不问，由入口在执行前判", async () => {
   expect((await gate(["file", "later.sql"], runId, "turn-1", "before-wrapper")).decision).toBe("allow");
   expect(await pending()).toHaveLength(0);
@@ -163,9 +195,9 @@ it("只读得到这一轮看得见的普通文本文件", () => {
   mkdirSync(join(app.home, "folder"));
   writeFileSync(join(app.home, "a.sql"), "select 1");
   writeFileSync(join(app.home, "binary"), Buffer.from([0xff, 0xfe, 0x00]));
-  writeFileSync(join(app.home, "large"), "x".repeat(1024 * 1024 + 1));
-  writeFileSync(join(app.home, "batch.sql"), "x".repeat(1024 * 1024));
-  expect(read("batch.sql").inputs[0]?.text.length).toBe(1024 * 1024);
+  writeFileSync(join(app.home, "large"), "x".repeat(4 * 1024 * 1024 + 1));
+  writeFileSync(join(app.home, "batch.sql"), "x".repeat(4 * 1024 * 1024));
+  expect(read("batch.sql").inputs[0]?.text.length).toBe(4 * 1024 * 1024);
   expect(read("a.sql", "batch.sql")).toEqual({ inputs: [{ path: "a.sql", text: "select 1" }], unread: true });
   expect(read("a.sql")).toEqual({ inputs: [{ path: "a.sql", text: "select 1" }], unread: false });
   expect(read("a.sql", "a.sql").inputs).toHaveLength(1);
@@ -197,6 +229,19 @@ it.runIf(process.platform !== "win32")("沙箱里的 /tmp 是这一轮自己的�
       expect(read(tmp, "q.sql")).toBe(home === outside ? tmp : undefined);
       expect(read("/tmp", "link.sql")).toBeUndefined();
       expect(read("/tmp", join(hidden, "q.sql"))).toBeUndefined();
+
+      const runDir = join(hidden, "scratch"), artifactDir = join(hidden, "inbox");
+      for (const dir of [runDir, artifactDir]) { mkdirSync(dir); writeFileSync(join(dir, "q.sql"), "select 1"); }
+      symlinkSync(join(hidden, "q.sql"), join(runDir, "link.sql"));
+      const memberRead = (cwd: string, file: string, runDirs = {}) => commandInputs({ commandSandbox: {
+        profile: { ownAccount: { home: work, ro: [], hide: [hidden] } }, workspace: { ro: [], rw: [], privateTmp: tmp, runDirs }
+      } as never }, { name, inputs: argv => argv }, [file], cwd).inputs[0]?.text;
+      expect(memberRead(work, join(runDir, "q.sql"), { runDir })).toBe("select 1");
+      expect(memberRead(runDir, "q.sql", { runDir })).toBe("select 1");
+      expect(memberRead(work, join(artifactDir, "q.sql"), { artifactDir })).toBe("select 1");
+      expect(memberRead(runDir, "link.sql", { runDir })).toBeUndefined();
+      expect(memberRead(runDir, "../q.sql", { runDir })).toBeUndefined();
+      expect(memberRead(runDir, "q.sql")).toBeUndefined();
     }
   } finally { for (const dir of [outside, inside]) rmSync(dir, { recursive: true, force: true }); }
 });

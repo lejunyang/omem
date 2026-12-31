@@ -762,7 +762,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | `describe(call, ctx)` | 3 秒 | 说明这条命令是什么操作：`{ op, effect, dynamic?, resource?, requires?, group?, lendable?, label?, why? }`，`effect` 是 `read`、`write` 或 `unknown` |
 | `strictDescribe` | — | `describe` 出错时拦下，而不是当普通命令 |
 | `judge(call, ctx)` | 3 秒 | 决定 `allow`、`approve`、`deny` 或 `log`，可带标题、理由和由谁审批 |
-| `inputs(argv)` | — | 命令行里点名的输入文件，最多 4 个、合计 1 MiB。omem 读出内容放进 `call.inputs`，审批和内容绑定 |
+| `inputs(argv)` | — | 命令行里点名的输入文件，最多 4 个、合计 4 MiB。omem 读出内容放进 `call.inputs`，审批和内容绑定 |
 | `resource` | — | 从参数取出资源名，例如 `{ match: { subcommand: ["show"] }, key: "project:{option.project}" }` |
 | `outcome(call, ctx)` | 3 秒 | 命令结束后说明结果：`ok`、`unauthenticated`、`expired`、`denied`、`failed`。`ok` 也可以表示非零退出但查询成功，终端仍收到真实退出码。`denied` 可带 `applyUrl` 和 `resource` |
 | `outcomes` | — | 只看几个 JSON 字段时的简写，`outcome` 没意见时才用 |
