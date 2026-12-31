@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { git } from "../../../src/core/git.ts";
 import { deletePage, writePage, replacePageAsks } from "../../../src/context/wiki/pages/storage.ts";
 import { saveSection, deleteSection } from "../../../src/context/wiki/outline/sections.ts";
+import { writeSpaceGuide } from "../../../src/context/wiki/store.ts";
 import { run } from "../../../src/core/db.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { findSpace, createSpace } from "../../../src/core/spaces.ts";
@@ -129,6 +130,9 @@ it("预览并拆出目录，保留手动归属、独立子目录和引用，不�
     expect(dirty).toContain(" M project-a/SPACE.md");
     expect(await splitDirectory(app, { ...input, preview }, "owner")).toMatchObject({ applied: true, move: 3 });
     only(`${id}/SPACE.md`);
+    writeSpaceGuide(app, id, "# 结算\n\n按账期核对结算规则。\n");
+    only(`${id}/SPACE.md`);
+    expect(git(dir, ["show", `HEAD:${id}/SPACE.md`]).stdout).toContain("按账期核对结算规则");
     await saveSection(app, id, "rules", { name: "结算规则", answers: "何时结算", when: "结算", folder: "rules", body: "## 结论" }, "owner");
     only(`${id}/sections/rules.md`);
     await writePage(app, id, "rules/pay", { meta: { title: "结算日期", kind: "guide" }, body: "每周结算。" });

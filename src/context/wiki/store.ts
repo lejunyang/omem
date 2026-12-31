@@ -467,7 +467,7 @@ export function writeSpaceGuide(app: App, spaceId: string, text: string) {
   const file = join(spaceDir(app, spaceId), "SPACE.md");
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
-  commitLibrary(app.libraryDir, `user: update ${spaceId}/SPACE.md`);
+  commitLibrary(app.libraryDir, `user: update ${spaceId}/SPACE.md`, [relative(app.libraryDir, file)]);
 }
 
 export function appendLog(app: App, spaceId: string, line: string) {
