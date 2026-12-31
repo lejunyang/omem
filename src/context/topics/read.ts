@@ -1,4 +1,5 @@
 import { dbTurn } from "../../core/db.ts";
+import { findUser } from "../../core/users.ts";
 import { seqEvery } from "../../core/seq.ts";
 import { HttpError, now } from "../../core/util.ts";
 import type { FieldValue, ObjectQuery, ObjectResult } from "../../kernel/modules/context-objects.ts";
@@ -130,7 +131,16 @@ export async function page(p: Prepared, opts: Bounds & { limit: number; cursor?:
     if (row && (opts.preview || row.matches)) rows.push(row);
   }
   const next = i < refs.length ? basis + "." + i : undefined;
-  return { at, rows, matched: rows.filter(r => r.matches).length, next, partial: partial || !!next || rows.some(r => r.partial),
+  const people: Record<string, string> = Object.create(null);
+  for (const v of rows.flatMap(r => r.values)) {
+    const person = typeof v.value === "string" && (["items.owner", "items.promiser", "flows.reviewer", "flows.assignee"].includes(v.field)
+      ? v.value : v.field.startsWith("records.") && d.model?.fields.some(f => "records." + f.id === v.field && f.type === "person") && v.value.startsWith("member:") ? v.value.slice(7) : undefined);
+    for (const id of [person, v.confirmedBy]) if (id && !people[id]) {
+      const user = await findUser(ctx.app, id);
+      if (user) people[id] = user.name;
+    }
+  }
+  return { at, rows, people, matched: rows.filter(r => r.matches).length, next, partial: partial || !!next || rows.some(r => r.partial),
     ...(partial && { note: "这里只检查第一批记录。可以用原工具找到具体编号后按 refs 查。" }) };
 }
 
