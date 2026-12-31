@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { setImmediate as drainNative } from "node:timers/promises";
 import * as sync from "../kernel/db/sync.ts";
 import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
@@ -8,7 +8,7 @@ import { externalEngine, requireSqlite, type DbEngine, type How } from "../kerne
 import { DbThreads } from "../kernel/db/threads.ts";
 import { SQL_RECORDING, SQL_RESULT_RECORDING, recordSql, recordCall } from "../kernel/db/sql-record.ts";
 import { currentTurn, inTurn, mayWrite, openTxOf, dbTurn } from "../kernel/db/turn.ts";
-import { migrateModules } from "../kernel/modules/migrations.ts";
+import { migrateModules, requireCurrentModules } from "../kernel/modules/migrations.ts";
 import { v297 } from "../kernel/db/migrations/0297.ts";
 import { v298 } from "../kernel/db/migrations/0298.ts";
 import { v299 } from "../kernel/db/migrations/0299.ts";
@@ -67,10 +67,18 @@ export function sqliteUpgradeMessage(version: number): string {
 }
 
 /** `through` is an absolute core version. A peer snapshot must already have a version, even if empty. */
-export function openDb(path: string, options: { through?: number; snapshot?: boolean } = {}): Db {
+type SqliteOpenOptions = { through?: number; snapshot?: boolean; worker?: false } | { worker: true; through?: never; snapshot?: never };
+
+export function openDb(path: string, options: SqliteOpenOptions = {}): Db {
+  if (options.worker && !existsSync(path)) throw new Error("子进程找不到服务的数据库，请先核实数据目录");
   const db = openSqliteFile(path, { timeout: 5000 });
   try {
-    let version = sync.sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
+    const version = sync.sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
+    if (options.worker) {
+      if (version !== SCHEMA_VERSION)
+        throw new Error(`子进程与数据库的结构版本不一致（需要 ${SCHEMA_VERSION}，当前 ${version}），请先核实服务版本再重试`);
+      requireCurrentModules(db);
+    }
     // Changing journal_mode writes the file, so reject old databases first.
     if (version < BASELINE_VERSION && (version !== 0 || options.snapshot || sync.sqliteOne(db, "select 1 from sqlite_schema limit 1"))) {
       throw new Error(sqliteUpgradeMessage(version));
@@ -83,7 +91,7 @@ export function openDb(path: string, options: { through?: number; snapshot?: boo
     // journal_size_limit: a WAL that grew past 64 MB is cut back to it when it starts over.
     sync.exec(db, "pragma journal_mode = wal; pragma foreign_keys = on; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
     sqliteFiles.set(db, path);
-    return installSchema(db, version, options.through);
+    return options.worker ? db : installSchema(db, version, options.through);
   } catch (error) {
     db.close();
     throw error;

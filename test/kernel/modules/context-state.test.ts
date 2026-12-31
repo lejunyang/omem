@@ -334,7 +334,7 @@ describe("injected()", () => {
 describe("打开数据目录", () => {
   const open = async (home: string, extra: Record<string, unknown>) => {
     const config = { ...loadConfig(home), ...extra } as ReturnType<typeof loadConfig>;
-    return new App(home, config, await openDatabase(home, config));
+    return new App(home, config, await openDatabase(home, config, "app"));
   };
 
   it("App 构造时按配置定下快照；同一目录开两次（命令行、MCP 的入口）结果一致", async () => {

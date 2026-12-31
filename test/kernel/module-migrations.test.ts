@@ -171,6 +171,12 @@ describe("SQLite module migrations", () => {
     const db = database(), path = join(homes.at(-1)!, "db.sqlite");
     await run(db, "insert into fixture_rows(id, value) values ('a', 'kept')"); db.close();
     setModulesForTests([fixture]);
+    expect(() => openDb(path, { worker: true })).toThrow(/模块 fixture 版本不一致/);
+    const inspect = openDb(path, { through: SCHEMA_VERSION });
+    try {
+      expect(await one(inspect, "select version from omem_module_versions where module = 'fixture'")).toEqual({ version: 1 });
+      expect(await one(inspect, "select * from fixture_rows")).toEqual({ id: "a", value: "kept" });
+    } finally { inspect.close(); }
     const upgraded = database(path);
     expect(await one(upgraded, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
     expect(await one(upgraded, "select * from fixture_rows")).toEqual({ id: "a", value: "kept", extra: null });
@@ -188,10 +194,12 @@ describe("SQLite module migrations", () => {
     expect(await all(reopened, "select * from omem_module_versions")).toEqual([]);
     reopened.close();
     setModulesForTests(null);
+    expect(() => openDb(path, { worker: true })).toThrow(/模块 topics 版本不一致/);
     const topics = database(path);
     expect(await one(topics, "select version from omem_module_versions where module='topics'")).toEqual({ version: 3 });
     expect(await all(topics, "select * from topic_watches")).toEqual([]);
     topics.close();
+    openDb(path, { worker: true }).close();
     const again = database(path);
     expect(await one(again, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
     expect(await all(again, "select * from topic_checks")).toEqual([]);

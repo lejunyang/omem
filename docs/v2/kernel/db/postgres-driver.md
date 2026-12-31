@@ -202,7 +202,7 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 | 结构版本比这一版旧 | 不启动，提示 `omem setup database --migrate` |
 | 结构版本比这一版新 | 不启动，提示先升级 omem |
 
-服务和导入进程用 `await openDatabase(home, config)`。PostgreSQL 打开失败时服务停止启动。启动时只读结构版本。全文排序有变化时，后台建好新索引后再替换旧索引。
+服务和导入进程都用 `openDatabase`，第三个参数分别为 `app` 和 `worker`。PostgreSQL 打开失败时服务停止启动。启动时只读结构版本。全文排序有变化时，后台建好新索引后再替换旧索引。
 
 `sqlDriverDb(driver)` 把异步引擎挂到 `app.db` 上。同步的 `prepare`、`exec` 和 SQLite 文件专用入口在 PostgreSQL 上抛 `SqliteOnlyError`（HTTP 409）。`threadWatch.spent` 记录排队和执行时间，汇总见 `omem diag` 的 `eventLoop.database`。
 
@@ -255,7 +255,7 @@ PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。�
 | 进程 | PostgreSQL 时怎么开库 |
 | --- | --- |
 | 检索读进程（`search/read-worker.ts`） | 按任务设置 `statement_timeout`，普通查询复用默认只读的连接。全文查询要取共享锁，单独开读写事务 |
-| 导入进程（`sources/import-worker.ts`） | `await openDatabase(home, config)`，和服务同一个函数 |
+| 导入进程（`sources/import-worker.ts`） | `await openDatabase(home, config, "worker")`，只接入版本一致的库 |
 | 附件引用线程（`kernel/db/file-refs-worker.ts`） | `workerData` 是 `{home, database}`，自己开连接 |
 
 密码不进参数：子进程从继承的环境变量或数据目录的 `secrets/postgres.json` 读。

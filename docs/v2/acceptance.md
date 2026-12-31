@@ -369,6 +369,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 2. `test/kernel/db/sqlite-baseline.test.ts` 核对新库版本和重开行为。打开第 295 版的库，错误提示里有原版本、基线版本和过渡提交 `dbece9793`，原文件不变。
 3. `test/kernel/peers/pull-resume.test.ts` 分别用合并和覆盖方式拉取旧快照。两次都提示先升级对方的库。目标目录里没有对方的附件，两端的临时文件都已清理。
 4. 运行 `npm run build`，用 `node dist/src/cli.js` 在空数据目录执行只读命令。构建产物能读到基线并建出当前版本的库。
+5. `test/context/sources/import/import-process.test.ts` 和 `test/kernel/module-migrations.test.ts` 验证新版子进程遇到旧服务的库时拒绝接入，库不存在时不创建。核心版本或模块版本单独不一致都不能迁移，原数据保留。应用打开完成升级后能再次同步。
 
 ## PostgreSQL 服务入口：初始化、版本与升级（2026-12-09）
 
