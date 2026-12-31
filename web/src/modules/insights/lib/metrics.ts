@@ -56,9 +56,9 @@ export type MetricTable = { labels: string[]; series: { name: string; values: (n
 export type ThresholdTrial = { now: string[]; next: string[]; days: number };
 export type MetricDetail = { kind: ViewKind; charts: import("@omem-ai/plugin-sdk/charts").ChartSpec[]; table: MetricTable; points: { at: string; value: number; dims: Record<string, string> }[] };
 /** `definition`: a data definition (数据/口径/<系统>/<对象>.md) with its system, last confirmed day and how often it was cited. */
-export type DefinitionGap = "usage" | "question" | "anchor" | "meaning" | "row" | "conflict";
+export type DefinitionGap = "usage" | "question" | "anchor" | "column" | "meaning" | "row" | "conflict";
 export const definitionGaps: Record<DefinitionGap, string> = {
-  usage: "缺用途", question: "缺问法", anchor: "缺原文行号", meaning: "字段缺含义", row: "场景行缺项", conflict: "字段含义冲突",
+  usage: "缺用途", question: "缺问法", anchor: "缺原文行号", column: "未识别到字段名", meaning: "字段缺含义", row: "场景行缺项", conflict: "字段含义冲突",
 };
 export type DefinitionLayout = { fields: number; uses: number; questions: number; anchored: number;
   rows: number; mapped: number; gaps: DefinitionGap[]; examples: string[] };

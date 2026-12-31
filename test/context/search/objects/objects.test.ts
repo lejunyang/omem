@@ -193,3 +193,29 @@ it("只给明确要找的种类排入口，Wiki 包括案例。游标、原件�
   expect((await findObjects(audience, { query, mode: "definitions" })).entries).toEqual([]);
   expect((await findObjects(audience, { query, mode: "wiki" })).entries).toEqual([]);
 });
+
+it("问法带多张表共用的关联键时，优先定位业务用途，明确点名表或字段时保留精确候选", async () => {
+  const { add, audience } = await library();
+  const table = (name: string, field: string, use: string) => `# sales.${name}
+种类：表（日快照）
+## 字段和取值
+| 字段 | 含义 | 适用场景 |
+|---|---|---|
+| ${field} | 交易编号 | ${use} |`;
+  const a = await add("orders", table("orders", "order_id", "按收货地区统计交易额"));
+  await add("settlements", table("settlements", "order_id", "按月统计分成"));
+  const b = await add("delivery", table("delivery", "external_id", "检查签收延迟和补发情况"));
+  const query = "拿 order_id 核对这批快递有没有签收延迟";
+  const find = async (q: string, mode: "definitions" | "exact" = "definitions") =>
+    (await findObjects(audience, { query: q, mode })).entries;
+  expect((await find(query))[0]).toMatchObject({ id: b.id, matched: "usage", from: 6 });
+  expect((await find("sales.orders " + query))[0]).toMatchObject({ id: a.id, matched: "table" });
+  for (const hits of [await find(query, "exact"), await find("order_id")]) {
+    expect(hits.filter(h => h.matched === "column")).toHaveLength(2);
+    expect(hits[0].matched).toBe("column");
+  }
+  const both = await add("courier", table("courier", "order_id", "按网点复核签收延迟"));
+  const hits = await find(query);
+  expect(hits.slice(0, 2).map(x => x.id).sort()).toEqual([b.id, both.id].sort());
+  expect(hits.find(x => x.id === both.id)).toMatchObject({ matched: "usage", from: 6 });
+});

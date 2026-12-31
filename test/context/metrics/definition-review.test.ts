@@ -120,3 +120,20 @@ it("同一张表的用途分别核查。未改动的引用行保留原修订，�
   const result = await callTool(ctx, "read_source", { source: "src:" + r.id });
   expect(result.text).toContain("依据已变或无法核实");
 });
+
+it("字段和过滤条件混写时明确提示无法按列读取。普通指标说明和已拆开的字段不误报", async () => {
+  const raw = `# sales.orders
+- 种类：表（每日快照）
+## 字段和取值
+| 要查什么 | 字段和条件 | 使用限制 |
+|---|---|---|
+| 到账 | paid = 1 | 保留退款 |`;
+  expect(coverage(path, raw).gaps).toContain("column");
+  expect(coverage(path, raw.replace("表（每日快照）", "指标")).gaps).not.toContain("column");
+  const ctx: ToolContext = { app, spaceId, spaces: [spaceId], userId: "owner", runId: null, actor: "agent", tools: null };
+  const result = await callTool(ctx, "write_file", { space: spaceId, path, content: raw });
+  expect(result.text).toContain("没有可读取的字段名");
+  const updated = raw + "\n\n## 适用场景\n| 字段 | 含义 | 筛选和去重 |\n|---|---|---|\n| paid | 已到账 | 按订单计数 |";
+  expect(coverage(path, updated).fields).toBe(1);
+  expect(coverage(path, updated).gaps).not.toContain("column");
+});

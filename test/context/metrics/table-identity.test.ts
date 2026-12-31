@@ -126,3 +126,16 @@ it("盘点只返回有权看的条目和少量示例，隐去其他出处和链�
     expect(after.body).not.toContain("昨天到账多少");
   } finally { await server.close(); }
 });
+
+it("种类附带粒度、来源或句号仍按完整表名核对，接口、报表和别名不转成表", () => {
+  const file = folder + "sales.orders.md";
+  for (const kind of ["数据表（按日汇总）", "表 (每日快照)", "表。", "SQL 表", "table (daily)"]) {
+    const text = `# sales.orders\n- 种类：${kind}`;
+    expect(parseDefinition(file, text).table).toMatchObject({ name: "sales.orders", multiple: false });
+    expect(parseDefinition(file, text + "\n- 表名：archive.orders").table).toMatchObject({ name: null, multiple: true });
+  }
+  for (const kind of ["接口（表）", "报表", "列表", "表与指标", "数据库表组", "接口"]) {
+    expect(parseDefinition(file, `# sales.orders\n- 种类：${kind}`).table).toBeUndefined();
+  }
+  expect(parseDefinition(folder + "订单.md", "# 订单\n- 种类：表（日快照）\n- 别名：sales.orders").table?.name).toBeNull();
+});

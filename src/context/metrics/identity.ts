@@ -25,8 +25,15 @@ const unique = (names: string[]) => [...new Set(names.filter(Boolean))];
 /** Only a declared name, heading or path can identify the table. An alias is never such a declaration. */
 export function tableOf(path: string, kind: string, title: string, declared: string): Table | undefined {
   const file = filename(path);
-  const isTable = /^(?:数据表|表|事实表|明细表|汇总表|维度表|维表|table)$/i.test(kind.trim());
-  if (!isTable && (kind || !declared && (!tableName(title) || tableName(title) !== tableName(file)))) return;
+  // Qualifiers describe the grain or source. Keep the declaration separate from the name.
+  const label = kind.normalize("NFKC").trim().replace(/。$/, "").replace(/\s*\([^()]*\)$/, "").trim();
+  const ordinary = /^(?:数据表|表|事实表|明细表|汇总表|维度表|维表|table)$/i.test(label);
+  // Older definitions also put the storage type before “表”. A dotted interface or report is not
+  // a table, even when the file shares its exact name.
+  const specific = /^(?:[a-z][a-z\d_-]*\s+)?(?:数据库表|库表|业务表|映射表|离线表|宽表|数据表|明细表|表)$/i.test(label);
+  const qualifiedTitle = tableName(title);
+  const isTable = ordinary || specific && (tableName(declared) || qualifiedTitle || tableName(file));
+  if (!isTable && (kind || !declared && (!qualifiedTitle || qualifiedTitle !== tableName(file)))) return;
   const declaredNames = declared.split(/[、,，;；/\n]/).map(s => s.trim()).filter(Boolean);
   const titles = title.split(/[、,，;；/]/);
   const names = unique([...declaredNames, ...titles, file].map(t => tableName(t) ?? ""));

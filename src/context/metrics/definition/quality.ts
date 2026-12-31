@@ -7,6 +7,7 @@ export const checks = {
   usage: "写清适用场景和边界",
   question: "补一条不用表名也能问的业务问题",
   anchor: "给关键结论补原材料行号",
+  column: "字段表没有可读取的字段名。用“字段”列逐行写一个原名，条件另列",
   meaning: "核对关键字段的业务含义",
   row: "把不同用途的条件、问法和依据放在同一行",
   conflict: "同一字段的含义有冲突，分清适用范围或留待确认",
@@ -65,6 +66,7 @@ export function coverage(path: string, text: string): Coverage {
   if (!uses) gaps.push("usage");
   if (!questions) gaps.push("question");
   if (!anchored.length) gaps.push("anchor");
+  if (!fields && values.some(v => v.field === "table") && entries.some(r => r.section === "column" && r.cells)) gaps.push("column");
   if (values.some(v => v.field === "column" && !withMeaning.has(v.key))) gaps.push("meaning");
   if (mapped < rows.length) gaps.push("row");
   return { fields, questions, uses, anchored: locations.size, rows: rows.length, mapped, gaps };

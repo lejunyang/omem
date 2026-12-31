@@ -1963,7 +1963,8 @@ const rewriteThread = await seedPairRewrite(app);
         "## 用途和适用场景", "字段 | 用途 | 问法 | 不适用 | 依据", "---|---|---|---|---",
         `paid_at | 核对入账 | 上周实际到账的订单有几笔？ | 不能按下单日统计 | src:${terms.id}#L2-L2`,
         `created_at | 跟踪新订单 | 昨天一共下了多少单？ | 不能代替到账时间 | src:${terms.id}#L1-L1`,
-      ] : name ? ["## 是什么", "包含上个月以前的订单。", "## 问法", "- 怎么查上个季度的历史订单？"]
+      ] : name ? ["## 是什么", "包含上个月以前的订单。", "## 问法", "- 怎么查上个季度的历史订单？",
+        "## 字段和取值", "要查什么 | 字段和条件", "---|---", "历史入账 | paid_at 有值"]
         : ["## 用途和适用场景", "核对每笔退款的支付状态。", "## 字段和取值", "- refunded_at：实际退款时间"];
       await upsertSource(app, { spaceId: "shop", kind: "work", uri: `work/数据/口径/订单系统/${title}.md`, title, mime: "text/markdown", text: [text, ...detail].join("\n") });
     }

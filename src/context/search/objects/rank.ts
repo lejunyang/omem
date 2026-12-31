@@ -45,7 +45,8 @@ function exact(query: string, d: Document, tables: Set<string>) {
     if (item.field !== "table" && tables.has(name)) continue;
     const score = field === "table" ? 100 : field === "column" ? 90 : field === "short" ? 85
       : (field === "alias" ? 70 : 75) + Math.min(8, name.length / 4);
-    if (score > best.score) best = { score, field, item };
+    if (score > best.score || score === best.score && field === "column" && name.length > (best.item?.text.length ?? 0))
+      best = { score, field, item };
   }
   return best;
 }
@@ -86,12 +87,25 @@ export function rank(query: string, docs: Document[], usage: boolean) {
   const input = query.normalize("NFKC").trim().toLowerCase().replace(/[`\x27"“”‘’「」《》]/g, "").replace(/\s*\.\s*/g, ".");
   const score = usage ? lexical(query, docs) : null;
   const tables = new Set(docs.flatMap(d => d.keywords.filter(k => k.field === "table").map(k => definitionKey(k.text))));
+  const names = docs.map(doc => exact(input, doc, tables));
+  const repeated = new Map<string, number>();
+  if (usage) for (const name of names) {
+    if (name.field !== "column" || !name.item) continue;
+    const key = definitionKey(name.item.text);
+    repeated.set(key, (repeated.get(key) ?? 0) + 1);
+  }
+  // A shared join key is a clue in a longer question. Let the remaining terms distinguish the
+  // purpose. A literal lookup and a question naming the full table retain their original priority.
+  const ambiguous = new Set([...repeated].filter(([key, count]) =>
+    count > 1 && queryTerms(input.replaceAll(key, " ")).some(t => t.length > 1)).map(([key]) => key));
   const ranked: Candidate[] = [];
   for (const [i, doc] of docs.entries()) {
-    const named = exact(input, doc, tables);
+    const named = names[i];
     const meaning = score?.(i);
-    const item = named.score ? named.item : meaning?.item;
-    const matched = (named.field || item?.field) as Match["matched"];
+    const shared = named.field === "column" && named.item && ambiguous.has(definitionKey(named.item.text));
+    const byPurpose = meaning?.item && (!named.score || shared);
+    const item = byPurpose ? meaning.item : named.item;
+    const matched = (byPurpose ? item?.field : named.field) as Match["matched"];
     if (!matched) continue;
     const line = item?.line;
     const hint = item && !["title", "table", "short"].includes(matched) ? item.text : usage
@@ -99,7 +113,7 @@ export function rank(query: string, docs: Document[], usage: boolean) {
     ranked.push({
       match: { ...doc.location, matched, ...(line && { from: line, to: line }),
         ...(doc.conflict || matched === "warning" ? { conflict: true } : {}), ...(hint && { hint }) },
-      score: named.score + (meaning?.score ?? 0) * (named.score ? 0.01 : 1),
+      score: shared ? 1 + (meaning?.score ?? 0) : named.score + (meaning?.score ?? 0) * (named.score ? 0.01 : 1),
       group: definitionKey(doc.keywords.find(k => k.field === "usage")?.text ?? doc.location.title),
     });
   }
