@@ -97,10 +97,16 @@ export type EmbeddingStatus = {
   queues: { id: string; label: string; pending: number; refused?: number; reason?: string }[];
   /** Vectors already stored: original chunks and active memories, and the two together. */
   embedded?: { chunks: number; memories: number; total: number };
+  /** Chats still in the segments of an earlier version, whose later half is not found by meaning (src/context/sources/jobs/recut.ts). */
+  recut?: number;
   state: "off" | "unavailable" | "model-changed" | "paused" | "failed" | "ready" | "idle";
 };
 /** `title`: the stored vectors split into originals and memories, for hovering over the line. */
 export function embeddingStatusLine(s: EmbeddingStatus | null | undefined): { text: string; bad: boolean; title?: string } {
+  const line = providerLine(s);
+  return s?.recut ? { ...line, text: [line.text, `还有 ${s.recut.toLocaleString("zh-CN")} 个群聊等着重新分段`].filter(Boolean).join("，") } : line;
+}
+function providerLine(s: EmbeddingStatus | null | undefined): { text: string; bad: boolean; title?: string } {
   if (!s || s.state === "off") return { text: "", bad: false };
   const what = [s.name || s.model, s.dimensions && `${s.dimensions} 维`].filter(Boolean).join(" · ");
   const n = (v: number) => v.toLocaleString("zh-CN");

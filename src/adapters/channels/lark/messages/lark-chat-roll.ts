@@ -91,9 +91,9 @@ export async function pastBeside(app: App, part: string, live: string) {
  */
 export async function rollChatSource(app: App, sourceId: string): Promise<{ archived: string; live: string; uri: string } | null> {
   type Row = { id: string; space_id: string; kind: string; uri: string; title: string; mime: string | null; meta: string; captured_at: string; deleted_at: string | null;
-    attention: string | null; attention_by: string | null; attention_at: string | null; attention_reason: string | null; node_level: string | null; node_level_by: string | null; visibility: string; origin_key: string | null };
+    attention: string | null; attention_by: string | null; attention_at: string | null; attention_reason: string | null; node_level: string | null; node_level_by: string | null; visibility: string; origin_key: string | null; chat_cut: number };
   const s = await one<Row>(app.db, `select id, space_id, kind, uri, title, mime, meta, captured_at, deleted_at, attention, attention_by, attention_at, attention_reason,
-    node_level, node_level_by, visibility, origin_key from sources where id = ?`, sourceId);
+    node_level, node_level_by, visibility, origin_key, chat_cut from sources where id = ?`, sourceId);
   if (!s || s.kind !== "chat" || s.deleted_at) return null;
   const meta = json<Record<string, unknown>>(s.meta, {});
   const past = await asHistory(app, { id: s.id, uri: s.uri, meta }, s.space_id);
@@ -108,9 +108,9 @@ export async function rollChatSource(app: App, sourceId: string): Promise<{ arch
     // Title, text and chunks stay: the lines are where they were, and the chat's name is still its name.
     await run(app.db, "update sources set uri = ?, meta = ?, origin_key = ? where id = ?", uri, JSON.stringify(past.meta), originKeyOf({ kind: "chat", uri }), s.id);
     await run(app.db, `insert into sources(id, space_id, kind, uri, title, mime, hash, text, meta, captured_at, updated_at, origin_key,
-        attention, attention_by, attention_at, attention_reason, node_level, node_level_by, visibility) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        attention, attention_by, attention_at, attention_reason, node_level, node_level_by, visibility, chat_cut) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       live, s.space_id, "chat", s.uri, s.title, s.mime, sha256(""), "", JSON.stringify(liveMeta), s.captured_at, at, s.origin_key,
-      s.attention, s.attention_by, s.attention_at, s.attention_reason ?? "", s.node_level, s.node_level_by, s.visibility);
+      s.attention, s.attention_by, s.attention_at, s.attention_reason ?? "", s.node_level, s.node_level_by, s.visibility, s.chat_cut);
     // Where captures of this address land, and how it was filed, carry over to the new live source.
     await run(app.db, "update source_locations set uri = ? where source_id = ? and uri = ?", uri, s.id, s.uri);
     await run(app.db, `insert into source_locations(origin_space, uri, source_id) select l.origin_space, ?, ? from source_locations l where l.source_id = ? and l.uri = ?

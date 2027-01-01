@@ -43,7 +43,7 @@ v1 已能收材料、查资料和整理知识，也能通过飞书跟进事项�
 ```
 Space（空间/领域）
  ├─ Source（材料）     只读；文档、代码仓库、聊天、网页、图片
- │   └─ Chunk（片段） 检索单位：Markdown 按标题、代码按符号、聊天按会话窗口
+ │   └─ Chunk（片段） 检索单位：Markdown 按标题、代码按符号、聊天按字数在消息之间断开
  ├─ Page（Wiki 页）    Agent 维护的 Markdown；[[链接]] + 材料引用
  ├─ Memory（记忆）     一句话事实/约定/偏好/经验，带来源与有效期
  └─ Item（事项）       待办、等待回复、提醒、关注；状态机 + 时间线
@@ -108,6 +108,16 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 
 融合后可选重排（`src/context/search/rerank.ts`，默认关）：本地交叉编码器 bge-reranker-v2-m3（ONNX q8，transformers.js，经 osdk 别名 `rerank-m3` 下载）把问题和前 `rerank.top`（默认 20）条逐条打分重新排序，片段读整块（标题路径 + 正文，截到 `maxTokens`）。调用一个接一个排队，超过 `timeoutMs`（含排队）就在下一批前停下、保持融合顺序；模型在服务启动时装进 `rerank.processes`（默认 2）个子进程，`rerank.keepLoaded`（默认开）时一直留着，进程死了一分钟内补上，接连出错时等 1 到 30 分钟再补；关掉就按需加载、闲置五分钟释放。一次检索来时有几个进程闲着，就把候选按长短交错分给它们一起算，每个至少 8 条；有一份没算完，整次保持融合顺序。改模型、线程、长度或进程数马上重新安排，不用重启。T2Retrieval 子集 nDCG@10 86.61 → 91.58（evaluation.md）。对话前带上记忆默认不经重排（[context/recall.md](context/recall.md) 第 3 节）；开着重排又打开 `memory.passive.rerank` 时改为：余弦 ≥ 0.4 的最近 20 条交给重排，打分过 `rerank.passiveThreshold`（默认 0.5）的才带上。这一轮最多等重排 3 秒：从最像的开始打分，到点没排到的不带；一条都没排到时按余弦门槛，而且至少 0.7。每次怎么定的记在运行事件 `memories` 里，次数在 设置 → 检索与记忆。重排进程超时后不杀，让它把模型装完，十分钟还没回应才停掉。
 
+### 群聊怎么分段
+
+算向量只取一段的前 2,000 字（`src/context/search/vectors/embed-limit.ts`）。群聊照这个长度分段，整段都能按意思搜到。
+
+- **在消息之间断开**（`src/context/sources/chunk.ts`）：一段 1,400 字上下，连标题不超过 2,000 字。相邻两段重叠最后几条消息，不超过一段的五分之一。一条消息自己就放不下时切成几段，行号都是这一行。
+- **记下时间**：`chunks.at` 是段里最晚一条消息的时间（UTC）。认不出时间的段留空，别的材料也留空，看材料自己的更新时间。
+- **搜到以后**：相邻两段都命中时各列一条，同一条长消息的几段合成一条。摘录里看得到命中的那句，消息再长也不从头截。
+- **跟着正文改**（`src/context/sources/chunk-index.ts`）：来了新消息只重分最后一段，改了中间一条只重分有它的那几段。没变的段留着编号、向量和全文条目。
+- **换了分法**：`sources.chat_cut` 记着这个群聊是按哪一版分的，比代码里的 `CHAT_CUT` 旧就由后台重分（`src/context/sources/jobs/recut.ts`）。最近有消息的群先做，做完一个再做下一个。一次写一小片，写完让路。最近写的 600 段里有 300 段还没有向量就停下来等，没开向量时不等。停掉服务不丢进度，下次启动接着做。
+
 ### 回答时常搜到却没人打开的知识页
 
 近 30 天里，Wiki 知识页在回答检索的前十名里出现至少 10 次，期间从未打开或引用，回答时的融合分乘 0.7。开了重排，比较重排分时也用这个系数，负分除以 0.7。精确匹配标题、别名、页面路径或 ID 时照原分排序。
@@ -156,7 +166,7 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 | `POST /api/search/rerank/test` | 未保存的 `rerank` 字段，云端字段放在 `api` 下 | `{ ok, results: [{ index, score }], elapsedMs, error }`；成功时按分数降序 |
 | `GET /api/search/providers` | 无 | `embeddings`、`rerank` 当前状态，以及 `embedders`、`retrievers`、`rerankers` 可选列表和 `config` |
 
-检测失败返回 `ok: false` 和最多 500 字符的脱敏错误。向量状态包含来源、模型、维度、最近耗时和错误、`pending` 积压、按类拆开的 `queues`（`[{ id, label, pending, refused?, reason? }]`，关着的类不在里面）、`excludedSpaces`、`excludedReason`；`state` 为 `off / idle / ready / failed / paused / unavailable / model-changed`。重排状态包含当前来源、插件名称、`lastProvider` 实际评分来源、`lastMs` 和 `lastError`。插件自己算向量的注册方法和升级处理见 [plugins.md](plugins.md#自己算向量)。
+检测失败返回 `ok: false` 和最多 500 字符的脱敏错误。向量状态包含来源、模型、维度、最近耗时和错误、`pending` 积压、按类拆开的 `queues`（`[{ id, label, pending, refused?, reason? }]`，关着的类不在里面）、`excludedSpaces`、`excludedReason`、`recut`（等着重新分段的群聊数）；`state` 为 `off / idle / ready / failed / paused / unavailable / model-changed`。重排状态包含当前来源、插件名称、`lastProvider` 实际评分来源、`lastMs` 和 `lastError`。插件自己算向量的注册方法和升级处理见 [plugins.md](plugins.md#自己算向量)。
 
 网页入口在 **设置 → 知识 → 检索与记忆**。`web/src/modules/settings/views/Search.vue` 同时挂载两张卡。两者都能选本机模型或云端接口。有对应插件时还会列出插件，云端配置可以先点“试一下”再保存。
 
