@@ -116,6 +116,9 @@ it("原文变更后只停用相应字段，改别处不续确认。栏目修订�
   const r = await callTool(ctx, "read_page", { page: slug, pick: { fields: ["注意", "没有这一项"] } });
   expect(r.isError, r.text).toBe(false);
   expect(JSON.parse(r.text).records[0]).toMatchObject({ values: [{ key: "注意", value: "不能用下单时间。" }], missing: ["没有这一项"] });
+  const cited = JSON.parse((await callTool(ctx, "read_page", { page: slug, pick: { fields: ["适用场景"] } })).text).records[0].values[0].value;
+  expect(cited).toContain(`](src:${doc.id}#L2`);
+  expect(cited).not.toContain("omem:");
   const replay = await callTool({ ...ctx, view: { asOf: "2025-01-01T00:00:00Z" } }, "read_page", { page: slug, pick: {} });
   expect(replay.text).not.toContain("不能用下单时间");
   await source("金额\n按到账时间核对\n拒付另算");
