@@ -473,6 +473,7 @@ export const crawlPage = (id: string) => onPage.get(id) ?? null;
 export const CRAWL_HALT = /缺少飞书权限|登录不可用|没有可用的飞书个人登录|已撤回同意或账号不可用|token_missing|need_user_authorization|不接受你的授权|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|请检查登录和网络/i;
 /** This many failures in a row pause a crawl too: something is wrong beyond the pages. */
 const FAILED_IN_ROW = 10;
+const UNSUPPORTED_DOCUMENT_TYPE = /unsupported document type|\b3380002\b/i;
 
 function drive(app: App, id: string) {
   if (driving.has(id)) return;
@@ -524,10 +525,14 @@ async function readCrawl(app: App, id: string) {
     const entry = c.queue[0];
     // A missing permission, a lost login or a broken network fails every remaining page the same way:
     // pause with this page still queued (it is read when the crawl goes on), not a failure each.
-    // Several failures in a row are taken the same way, whatever they say.
-    const halt = async (e: unknown) => {
+    const halt = async (e: unknown, page?: WikiNode | null) => {
       const message = (e as Error).message;
-      if (!CRAWL_HALT.test(message) && ++failedInRow < FAILED_IN_ROW) return false;
+      if (!CRAWL_HALT.test(message)) {
+        // Whole branches can consist of old documents. Record each format error and still list
+        // its children. Leave the counter for other failures (including listing failures) intact.
+        if (page?.objType === "doc" && UNSUPPORTED_DOCUMENT_TYPE.test(message) && failureKind(message) === "unsupported") return false;
+        if (++failedInRow < FAILED_IN_ROW) return false;
+      }
       c.status = "paused";
       c.halted = message.slice(0, 300);
       c.errors.push(c.halted);
@@ -563,7 +568,7 @@ async function readCrawl(app: App, id: string) {
       // Read, already there, or not a doc: whatever kept it from being read before is over.
       await clearFailure(app, c.spaceId, entry.url, "page");
     } catch (e) {
-      if (await halt(e)) return c;
+      if (await halt(e, node)) return c;
       c.failed++;
       if (c.errors.length < 50) c.errors.push(`${entry.title ?? entry.url}：${(e as Error).message.slice(0, 200)}`);
       await noteFailure(app, c, entry, node, "page", (e as Error).message);
@@ -611,7 +616,7 @@ export type FailureKind = (typeof FAILURE_KINDS)[number];
 export function failureKind(message: string): FailureKind {
   if (/token_missing|need_user_authorization|登录不可用|没有可用的飞书个人登录|已撤回同意|不接受你的授权|缺少飞书权限|请检查登录/i.test(message)) return "login";
   if (/no permission|lacks? (view|read)|permission denied|forbidden|无权限|没有权限|3380004|131006|1770032/i.test(message)) return "permission";
-  if (/unsupported document type|3380002|不支持/i.test(message)) return "unsupported";
+  if (UNSUPPORTED_DOCUMENT_TYPE.test(message) || message.includes("不支持")) return "unsupported";
   if (/not found|not exist|已删除|已被删除|deleted|131005|1770002/i.test(message)) return "gone";
   if (/ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|timed? ?out|超时/i.test(message)) return "network";
   return "other";

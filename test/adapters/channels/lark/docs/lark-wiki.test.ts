@@ -30,7 +30,7 @@ type Node = { title: string; children?: string[]; space?: string; type?: string;
  * A fake lark-cli with a knowledge base: wiki nodes by token (their children listed by node-list),
  * docs fetched by the same token, the personal library, and doc writes recorded.
  */
-function fakeWiki(nodes: Record<string, Node>, opts: { denyList?: boolean; nodeError?: string; failUpdates?: number; fetchError?: () => string | null; onWrite?: (args: string[], cwd: string) => void } = {}) {
+function fakeWiki(nodes: Record<string, Node>, opts: { denyList?: boolean; nodeError?: string; failUpdates?: number; fetchError?: (token: string) => string | null; onWrite?: (args: string[], cwd: string) => void } = {}) {
   const calls: string[][] = [];
   let updates = 0;
   setLarkCliForTests(async (args, cwd) => {
@@ -44,7 +44,7 @@ function fakeWiki(nodes: Record<string, Node>, opts: { denyList?: boolean; nodeE
     };
     if (args[0] === "docs" && args[1] === "+fetch") {
       const token = flag("--doc").split("/").pop()!;
-      const failing = opts.fetchError?.();
+      const failing = opts.fetchError?.(token);
       if (failing) return { ok: false, error: { type: "authentication", message: failing } };
       if (!nodes[token]) throw new Error("not found");
       return { ok: true, data: { document: { document_id: `obj_${token}`, revision_id: 1, content: `<title>${nodes[token].title}</title>\n${nodes[token].title} 的正文` } } };
@@ -219,6 +219,54 @@ describe("feishu knowledge bases", () => {
 });
 
 describe("a crawl that cannot go on", () => {
+  it("keeps individual unsupported legacy documents in the failure list and reaches their children", async () => {
+    const app = await testApp();
+    const older = Array.from({ length: 20 }, (_, i) => `Old${i}`);
+    const nodes: Record<string, Node> = {
+      Root: { title: "目录", children: [...older, "Supported"] },
+      Supported: { title: "可读的旧版", type: "doc", parent: "Root" },
+      Child: { title: "新版说明", parent: "Old19" },
+    };
+    for (const key of older) nodes[key] = { title: key, type: "doc", parent: "Root" };
+    nodes.Old19.children = ["Child"];
+    fakeWiki(nodes, { fetchError: (token) => {
+      if (!older.includes(token)) return null;
+      return older.indexOf(token) < 10 ? "3380002" : "Unsupported document type: doc";
+    } });
+    const c = await startCrawl(app, { spaceId: "personal", url: `${ORIGIN}/wiki/Root`, depth: 2 }, { background: false });
+    const after = await crawlLoop(app, c.id);
+    expect(after).toMatchObject({ status: "done", failed: older.length, read: 3, skipped: 0 });
+    expect(await titles(app)).toEqual(["目录", "可读的旧版", "新版说明"].sort());
+    const rows = await all(app.db, "select token, part, kind, tries from lark_kb_failures where crawl_id = ?", c.id);
+    expect(rows).toHaveLength(older.length);
+    for (const token of older) expect(rows).toContainEqual({ token, part: "page", kind: "unsupported", tries: 1 });
+  });
+
+  it("still halts on a lost login while reading a legacy document", async () => {
+    const app = await testApp();
+    fakeWiki({ Root: { title: "旧文档", type: "doc" } }, { fetchError: () => "token_missing: Unsupported document type" });
+    const c = await startCrawl(app, { spaceId: "personal", url: `${ORIGIN}/wiki/Root` }, { background: false });
+    const after = await crawlLoop(app, c.id);
+    expect(after).toMatchObject({ status: "paused", failed: 0 });
+    expect(after.queue).toHaveLength(1);
+    expect(after.halted).toContain("token_missing");
+  });
+
+  it("a legacy format error does not erase the count of other failures", async () => {
+    const app = await testApp();
+    const keys = Array.from({ length: 11 }, (_, i) => `P${i}`);
+    const nodes: Record<string, Node> = { Root: { title: "目录", children: keys } };
+    for (const key of keys) nodes[key] = { title: key, parent: "Root", type: "doc" };
+    fakeWiki(nodes, { fetchError: (token) => {
+      if (token === "Root") return null;
+      return token === "P9" ? "3380002" : "服务不支持此操作";
+    } });
+    const c = await startCrawl(app, { spaceId: "personal", url: `${ORIGIN}/wiki/Root`, depth: 1 }, { background: false });
+    const paused = await crawlLoop(app, c.id);
+    expect(paused).toMatchObject({ status: "paused", read: 1, failed: 10 });
+    expect(paused.queue.map(row => row.url)).toEqual([`${ORIGIN}/wiki/P10`]);
+  });
+
   it("a lost login pauses the crawl with the page still queued; continued, it reads on", async () => {
     const app = await testApp();
     let gone = false;
@@ -239,11 +287,16 @@ describe("a crawl that cannot go on", () => {
     expect(done).toMatchObject({ status: "done", read: 4, failed: 0 });
   });
 
-  it("failures in a row pause it even when they say nothing known", async () => {
+  it.each([
+    ["docx", "3380004 No permission to operate on this document"],
+    ["doc", "3380004 No permission to operate on this document"],
+    ["docx", "3380002 Unsupported document type"],
+    ["doc", "request failed"],
+  ])("pauses after consecutive %s errors: %s", async (type, failure) => {
     const app = await testApp();
-    const many: Record<string, Node> = { Root: { title: "根", children: Array.from({ length: 15 }, (_, i) => `P${i}`) } };
-    for (let i = 0; i < 15; i++) many[`P${i}`] = { title: `第 ${i} 篇`, parent: "Root" };
-    fakeWiki(many, { fetchError: () => "3380004 No permission to operate on this document" });
+    const many: Record<string, Node> = { Root: { title: "根", type, children: Array.from({ length: 15 }, (_, i) => `P${i}`) } };
+    for (let i = 0; i < 15; i++) many[`P${i}`] = { title: `第 ${i} 篇`, type, parent: "Root" };
+    fakeWiki(many, { fetchError: () => failure });
     const c = await startCrawl(app, { spaceId: "personal", url: `${ORIGIN}/wiki/Root`, depth: 1 }, { background: false });
     const after = await crawlLoop(app, c.id);
     expect(after.status).toBe("paused");
