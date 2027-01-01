@@ -20,7 +20,7 @@ export async function sectionPages(app: App, spaceId: string, sharedOnly = false
   read.set(app, known);
   return (await all<{ id: string; slug: string; kind: string; title: string; hash: string; updated_at: string }>(app.db,
     `select id, slug, kind, title, hash, updated_at from pages where space_id = ? and (? = 0 or (visibility <> 'private'
-      and not exists (select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked'))))`,
+      and not exists (select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked','hidden'))))`,
     spaceId, sharedOnly ? 1 : 0)).map(p => {
     let r = known.get(p.id);
     if (r?.hash !== p.hash) {

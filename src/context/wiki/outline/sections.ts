@@ -8,7 +8,7 @@ import { join } from "node:path";
 import YAML from "yaml";
 import type { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, setKv } from "../../../core/db.ts";
 import { commitLibrary } from "../../../core/git.ts";
 import { spaceDir } from "../../../core/spaces.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
@@ -117,6 +117,8 @@ export async function writeSections(app: App, spaceId: string, sections: Section
 async function settle(app: App, spaceId: string, userId: string, why: string, ids: string[]) {
   commitLibrary(app.libraryDir, `${userId}: ${spaceId} 的目录提纲：${why}`, ids.map(id => `${spaceId}/sections/${id}.md`));
   await audit(app, userId, "wiki.outline", spaceId, { sections: ids, why });
+  // 首次给旧空间装提纲也需要一次按用途检查，新库的样张仍照常等确认。
+  await setKv(app.db, "wiki-organized:" + spaceId, JSON.stringify({ id: "", outline: "", seen: [] }), false);
   await app.emit({ type: "changed", entity: "space", id: spaceId });
 }
 
@@ -139,23 +141,33 @@ function commonFolder(folder: string, moves: Moves) {
  * 移动页面时要跟着改目录的栏目：目录下的页面全部搬到了同一个新目录。`text` 是改好的栏目文件，
  * 由 movePages 和页面一起写、一起提交。`stay` 是这次不动的页面，`renamed` 是整个移动的目录。
  */
-export async function sectionsToFollow(app: App, spaceId: string, moves: Moves, stay: Iterable<string>, renamed: string[]) {
-  const staying = [...stay];
+export async function sectionsToFollow(app: App, spaceId: string, moves: Moves, stay: Iterable<string>, renamed: string[], fixed = false) {
+  const staying = [...stay], now = new Map(moves.map(m => [m.from, m.to]));
+  const aliases = await all<{ alias: string; slug: string }>(app.db, "select alias, slug from page_aliases where space_id = ?", spaceId);
   return seqFlatMap(listSections(app, spaceId), async s => {
-    // 人手写的文件可能带着首尾的斜杠。
     const from = s.folder.replace(/^\/+|\/+$/g, ""), leaving = moves.filter(m => inside(m.from, from));
-    if (!leaving.length || staying.some(slug => inside(slug, from)) || moves.some(m => inside(m.to, from))) return [];
-    const to = commonFolder(from, leaving);
-    if (!to) return [];
-    // 一页一页分几次搬的，这是最后一批：前几批（旧路径留作别名）去了别的目录，就是搬散了。
-    if (!renamed.some(dir => dir === from || inside(from, dir))) {
-      const now = new Map(moves.map(m => [m.from, m.to]));
-      const left = (await all<{ alias: string; slug: string }>(app.db, "select alias, slug from page_aliases where space_id = ?", spaceId)).filter(a => inside(a.alias, from));
-      if (left.some(a => !inside(now.get(a.slug) ?? a.slug, to))) return [];
+    let to = from;
+    // 按提纲归栏时目录不变。普通移动搬空目录、且前几批没有搬散时，栏目才跟着改。
+    if (!fixed && leaving.length && !staying.some(slug => inside(slug, from)) && !moves.some(m => inside(m.to, from))) {
+      const folder = commonFolder(from, leaving);
+      if (folder && (renamed.some(dir => dir === from || inside(from, dir)) ||
+        !aliases.some(a => inside(a.alias, from) && !inside(now.get(a.slug) ?? a.slug, folder)))) to = folder;
     }
-    const parsed = sectionSchema.safeParse({ ...s, folder: to });
-    if (!parsed.success) throw new HttpError(400, `没有移动：栏目「${s.name}」的目录要跟着改成 ${to}/，但是${issuesText(parsed.error)}`);
-    return [{ id: s.id, name: s.name, from, to, file: join(sectionsDir(app, spaceId), `${s.id}.md`), text: serializeSection({ ...parsed.data, id: s.id }) }];
+    const samplePath = s.sample?.replace(/\.md$/, "");
+    const source = samplePath && !now.has(samplePath) && !staying.includes(samplePath)
+      ? aliases.find(a => a.alias === samplePath)?.slug : samplePath;
+    const sample = source && now.has(source) ? now.get(source) : s.sample;
+    if (to === from && sample === s.sample) return [];
+    const parsed = sectionSchema.safeParse({ ...s, folder: to, sample });
+    if (!parsed.success) throw new HttpError(400, `没有移动：栏目「${s.name}」的目录或样张改动不合法，${issuesText(parsed.error)}`);
+    const file = join(sectionsDir(app, spaceId), `${s.id}.md`), before = snapshot(file, file);
+    if (!before || serializeSection(parseSection(s.id, before.text)) !== serializeSection(s)) throw new HttpError(409, "目录提纲已变化，请重新查看");
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(before.text);
+    if (!front) throw new HttpError(409, "栏目文件缺少头部，请先修复");
+    const doc = YAML.parseDocument(front[1]);
+    if (to !== from) doc.set("folder", to);
+    if (sample !== s.sample) doc.set("sample", sample);
+    return [{ id: s.id, name: s.name, from, to, file, before, text: `---\n${doc.toString()}---${before.text.slice(front[0].length)}` }];
   });
 }
 

@@ -1,6 +1,6 @@
 import { renameSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
-import { all, tx } from "../../../core/db.ts";
+import { all, run, tx } from "../../../core/db.ts";
 import { commitLibrary } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
 import { aliasesOf, archivePageIndex, indexPage, indexPageLinks, pageExists, pageFile, readPage, savePageEdit, type Page } from "./storage.ts";
@@ -14,7 +14,7 @@ async function saveAliases(app: App, page: Page, aliases: string[], createdAt?: 
 }
 
 /** 指向两页的链接可能出现在同一篇文章里。按原文重算反向链接，撤销时仍能分开。 */
-async function relink(app: App, targetId: string) {
+export async function relink(app: App, targetId: string) {
   for (const p of await all<{ id: string; space_id: string; body: string }>(app.db,
     "select p.id, p.space_id, p.body from pages p join page_links l on l.from_id = p.id where l.to_id = ?", targetId))
     await indexPageLinks(app, p.id, p.space_id, p.body);
@@ -27,7 +27,8 @@ export async function mergePage(app: App, spaceId: string, keep: string, merge: 
   // 原件随知识库进 Git。syncWiki 只收录 .md，旧路径交给 page_aliases。
   renameSync(file, `${file}.${proposalId}.merged`);
   await tx(app.db, async () => {
-    // 先接过旧别名，保留页正文也可能用它链接原页。
+    // 只允许接过归档页的别名，不抢其他页仍在用的旧地址。
+    await run(app.db, "delete from page_aliases where space_id=? and slug=?", spaceId, merge);
     await saveAliases(app, target, [...new Set([...aliasesOf(target.meta), merge, ...aliasesOf(source.meta)])]);
     await archivePageIndex(app, source.id);
     await relink(app, source.id);
