@@ -3,6 +3,13 @@ export const fieldTypes = { text: "文字", date: "日期", number: "数字", ch
 export type FieldType = keyof typeof fieldTypes;
 export const fieldKinds = ["page", "guide", "concept", "howto", "reference", "topic", "project"];
 export const checkModes = { hint: "缺项时提示", required: "要写明", evidence: "要写明并引用原文行段" } as const;
+/** 一项写成什么样，给人看的一句。 */
+export const fieldText = (f: { type: FieldType; options?: string[]; check: keyof typeof checkModes; heading?: string }) =>
+  [f.options?.length ? f.options.join(" / ") : f.type === "text" ? "" : fieldTypes[f.type], checkModes[f.check], f.heading ? `写在「${f.heading}」` : ""].filter(Boolean).join("，");
+/** 一项没写好时怎么说。 */
+export const fieldGaps = {
+  empty: (name: string) => `没写${name}`, conflict: (name: string) => `${name}写了几处`, mistyped: (name: string) => `${name}读不出来`, unproven: (name: string) => `${name}没引用原文`,
+};
 
 type Slot = { id: string; name: string; folder: string };
 const folder = (s: Slot) => s.folder.replace(/^\/+|\/+$/g, "").normalize("NFKC");

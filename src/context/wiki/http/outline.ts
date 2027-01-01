@@ -6,6 +6,7 @@ import { fieldFilters } from "../outline/values.ts";
 import { editDefinition, wikiDocument, wikiRecords } from "../records/catalog.ts";
 import { dbRead } from "../../../core/db.ts";
 import { listSpaces } from "../../../core/spaces.ts";
+import { planKinds } from "../../search/plan/change.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { contentList, contentLists } from "../../../kernel/modules/content-lists.ts";
 import { filePages, filingChange, filingQuery, filingReview } from "../outline/filing.ts";
@@ -29,6 +30,8 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
   // 栏目里能列哪些现查的内容，各能按什么条件挑。关着的也给出来，写过的栏目还认得出名字。
   server.get("/api/wiki/contents", async () => [...contentLists()].map(([kind, { label, statuses, under, hint }]) =>
     ({ kind, label, statuses, under: under?.needed, hint, ...(!contentList(kind) && { off: true }) })));
+  // 在一栏里怎么查，能分别说的各类内容。
+  server.get("/api/wiki/search-kinds", async () => planKinds().map(({ name, label, in: of }) => ({ name, label, in: of })));
   // 群、规则和流程里选先看哪一栏时列的：他看得到的空间各有哪些栏目。
   server.get("/api/wiki/sections", async req => dbRead(async () => {
     const visible = await spacesWithCapability(app, who(req), "wiki.view");

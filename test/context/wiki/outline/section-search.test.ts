@@ -9,6 +9,7 @@ import { addMember, createUser } from "../../../../src/core/users.ts";
 import { planFor } from "../../../../src/context/search/plan/layers.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import type { Section } from "../../../../src/context/wiki/outline/schema.ts";
+import { revisionRows } from "../../../../src/context/wiki/outline/revisions.ts";
 import { listSections, saveSection, sectionBase, serializeSection } from "../../../../src/context/wiki/outline/sections.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
@@ -92,4 +93,14 @@ it("手改的文件里种类写错了，别的照样起作用，看这一栏时�
   writeFileSync(at, serializeSection({ ...s, search: { kinds: { chat: { days: 0 } } } as never }));
   expect((await tool("search", { query: "退款", section: "退款" })).text).toContain("没有栏目「退款」");
   writeFileSync(at, serializeSection(s));
+});
+
+it("提纲提议里，改了什么写成话，没改的不提", () => {
+  const before: Section = { id: "refund", ...outline("退款", "refund") };
+  const after: Section = { ...before, fields: [{ name: "生效日期", type: "date", check: "evidence" }], contents: [{ kind: "items", where: { title: "退款", status: "进行中" } }],
+    search: { kinds: { definitions: { weight: 2 }, chat: { days: 30 } } } };
+  const [row] = revisionRows({ spaceId: space, questions: [], sections: [{ ...after, pages: [] }], revision: { base: "", before: [before] } });
+  expect(row.before).toBe("（没写）");
+  expect(row.after!.split("\n")).toEqual(["每页写明生效日期：日期，要写明并引用原文行段", "打开时另外列出：事项，标题含“退款”，进行中",
+    "在这一栏里查时，口径：算 2 份", expect.stringMatching(/^在这一栏里查时，.+：只要最近 30 天的$/)]);
 });

@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { fieldTypes } from "./field-list.ts";
+import { fieldGaps, fieldTypes } from "./field-list.ts";
 import { applies, type FieldState, fieldsRevision, fieldValue, inspectFields, passages } from "./fields.ts";
 import type { Section } from "./schema.ts";
 
@@ -98,11 +98,8 @@ export function filterPages<T extends { slug: string }>(section: Section, pages:
   return { pages: kept, unsaid: pages.filter(p => values.get(p.slug)?.some(f => names.has(f.name) && f.value === undefined)).length };
 }
 
-const gap: Record<Exclude<FieldState, "filled">, (f: PageField) => string> = {
-  empty: f => `没写${f.name}`, conflict: f => `${f.name}写了几处`, mistyped: f => `${f.name}读不出来`, unproven: f => `${f.name}没引用原文`,
-};
 /** 列页面时跟在后面的一句：写了的值，再是缺的。 */
 export const fieldsText = (fields: readonly PageField[]) => [
   fields.filter(f => f.value !== undefined).map(f => `${f.name} ${truncate(String(f.value).replace(/\s+/g, " "), 30)}`).join("，"),
-  fields.flatMap(f => f.state === "filled" ? [] : [gap[f.state](f)]).join("，"),
+  fields.flatMap(f => f.state === "filled" ? [] : [fieldGaps[f.state](f.name)]).join("，"),
 ].filter(Boolean).join("；");

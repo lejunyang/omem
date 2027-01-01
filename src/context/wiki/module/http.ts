@@ -16,6 +16,7 @@ const rules: Record<string, RouteRule> = {
   "PUT /api/wiki/page-sources": "owner",
   "GET /api/wiki/outlines": cap("wiki.view", "list"),
   "GET /api/wiki/contents": cap("wiki.view", "list"),
+  "GET /api/wiki/search-kinds": cap("wiki.view", "list"),
   "GET /api/wiki/sections": cap("wiki.view", "list"),
   "GET /api/wiki/outline-samples": "self",
   "GET /api/wiki/:space/records": cap("wiki.view", "p.space"),
