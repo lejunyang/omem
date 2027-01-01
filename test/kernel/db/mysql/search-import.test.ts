@@ -4,7 +4,9 @@ import { findMysql, startMysql } from "../../../../scripts/sql-mysql-check.ts";
 import { freeLoopbackPort } from "../../../../scripts/sql-temp-server.ts";
 import { sqliteTestApp } from "../../../helpers.ts";
 import { App } from "../../../../src/core/app.ts";
-import { dbTurn, exec, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
+import { dbTurn, exec, openSqliteFile, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
+import { sqliteRun } from "../../../../src/kernel/db/sync.ts";
+import { setModulesForTests } from "../../../../src/kernel/modules/host.ts";
 import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
 import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
 import { importSqlite, ImportStopped } from "../../../../src/kernel/db/sql-driver/import-sqlite.ts";
@@ -57,6 +59,19 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
       await other.native("select 1", []);
       await expect(importSqlite({ home, config })).rejects.toThrow(/还有别的连接/);
     } finally { await other.close(); }
+    // 模块的结构版本是建库时记下的，不算已有数据，也不从源库搬。源库的模块没升到这一版时，表结构对不上，不能搬。
+    // 现在没有模块自带迁移，用一个替身。
+    server.mysql("insert into omem_module_versions(module,version,updated_at) values ('fixture',2,'建库的时间')");
+    const versions = () => server.mysql("select module,version from omem_module_versions order by module").stdout;
+    const installed = versions();
+    expect(installed).toContain("fixture\t");
+    const older = openSqliteFile(join(home, "omem.db"));
+    sqliteRun(older, "insert into omem_module_versions(module,version,updated_at) values ('fixture',1,'源库的时间')");
+    setModulesForTests([{ id: "fixture", label: "测试模块", migrations: ["select 1;", "select 1;"] }]);
+    try { await expect(importSqlite({ home, config })).rejects.toThrow(/模块 fixture 的结构版本是 1.*打开一次/); }
+    finally { setModulesForTests(null); }
+    sqliteRun(older, "update omem_module_versions set version=2 where module='fixture'");
+    older.close();
     const stop = new AbortController();
     await expect(importSqlite({ home, config, signal: stop.signal, onBatch: table => {
       if (table === "audit_events") stop.abort();
@@ -72,6 +87,9 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     const report = await importSqlite({ home, config });
     expect(report.check?.ok).toBe(true);
     expect(report.textIndex?.done).toBe(true);
+    expect(report.skipped.source.map(t => t.table)).toContain("omem_module_versions");
+    expect(versions()).toBe(installed);
+    expect(server.mysql("select count(*) from omem_module_versions where updated_at='源库的时间'").stdout.trim()).toBe("0");
     await expect(importSqlite({ home, config })).rejects.toThrow(/已经有数据/);
     driver = mysqlDriver(home, config);
     app = new App(home, config, sqlDriverDb(driver));

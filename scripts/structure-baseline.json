@@ -2,8 +2,7 @@
   "dirLimit": 25,
   "fileLimit": 800,
   "dirs": {
-    "test/context/items": 26,
-    "test/context/wiki": 27
+    "test/context/items": 26
   },
   "files": {},
   "owner": {

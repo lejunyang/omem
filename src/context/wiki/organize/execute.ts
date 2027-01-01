@@ -4,6 +4,8 @@ import { HttpError, truncate } from "../../../core/util.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { sectionIndex } from "../outline/browse.ts";
+import { checkedPage } from "../pages/move-files.ts";
+import { mergeAddresses } from "../proposals/combined.ts";
 import { folderOverview } from "../store.ts";
 import { applyOrganization, authorizeOrganization, type Receipt } from "./apply.ts";
 import { type Batch, batchKey, nextBatch, wrapUpBatch } from "./batches.ts";
@@ -41,11 +43,14 @@ async function guideLinks(app: App, scan: Inspection) {
 
 async function reviewTask(app: App, scan: Inspection, batch: Batch, group: Candidate[], remaining: number, focus?: string, wrapUp?: boolean) {
   const locked = await reservedForMerge(app, scan.space), clue = await guideLinks(app, scan);
+  const consistent = !wrapUp && group.some(p => !p.guide && !p.example) ? await mergeAddresses(app, scan.space) : null;
   const counts = new Map<string, number>();
   for (const p of scan.pages) if (p.section) counts.set(p.section, 1 + (counts.get(p.section) ?? 0));
   const list = group.map((p, i) => {
     const info = [p.guide ? (p.kind === "index" ? "导读，可独立命名" : "导读") : p.example ? "案例" : p.kind, p.section || "无栏目",
-      locked.has(p.slug) ? "整合稿待审，保留" : "",
+      locked.has(p.slug) ? "整合稿待审，保留" :
+        consistent && !p.guide && !p.example && !consistent(p.slug, checkedPage(app, scan.space, p.slug, p.hash).meta)
+          ? "旧地址冲突，只归位" : "",
       p.flags.includes("duplicate") ? "同名" : "", p.flags.includes("misplaced") ? "位置不符" : ""];
     return `${i + 1}. ${plain(p.slug, 175)}「${plain(p.title)}」[${info.filter(Boolean).join("，")}]${clue(p)}`;
   });
