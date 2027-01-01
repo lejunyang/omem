@@ -89,8 +89,9 @@ export const FREE: Record<Exclude<Field, "weight">, { label: string; value: numb
 export const fieldText = (field: Field, n: number | undefined): string =>
   field === "weight" ? shares(n ?? 1) : n === undefined || n >= FREE[field].value ? FREE[field].label : field === "max" ? `${n} 条` : age(n);
 
-const LEVELS: Record<Field, number[]> = { weight: [0, 0.5, 1, 1.5, 2, 3, 5], max: [1, 2, 3, 5, 10, 20], days: [7, 14, 30, 90, 180, 365], halfLife: [7, 30, 90, 180, 365] };
-const WEIGHT_HINT: Record<number, string> = { 0.5: "靠后一些", 1: "照常", 2: "更靠前", 5: "几乎总在最前" };
+/** 每一路按名次算分，第 1 名和第 30 名只差三分之一，所以份数在 1 附近要细：1.2 份就能挪十来名。 */
+const LEVELS: Record<Field, number[]> = { weight: [0, 0.5, 0.8, 0.9, 1, 1.1, 1.2, 1.5, 2, 3], max: [1, 2, 3, 5, 10, 20], days: [7, 14, 30, 90, 180, 365], halfLife: [7, 30, 90, 180, 365] };
+const WEIGHT_HINT: Record<number, string> = { 0.5: "基本都在后面", 0.8: "靠后十来名", 0.9: "靠后几名", 1: "照常", 1.1: "靠前几名", 1.2: "靠前十来名", 1.5: "基本都在前面" };
 /** 下拉里的各档；现在的值不在档位上（助手设的）也列上。 */
 export function levels(field: Field, now?: number) {
   const list = now === undefined || LEVELS[field].includes(now) || (field !== "weight" && now >= FREE[field].value) ? LEVELS[field] : [...LEVELS[field], now].sort((a, b) => a - b);
@@ -118,4 +119,4 @@ export const routeLevels = (now?: number) => withNow([0, 0.25, 0.5, 1, 1.5, 2, 3
 export const rerankText = (n: number) => (n ? `读前 ${n} 条` : "不重排");
 export const rerankLevels = (now?: number) => withNow([0, 10, 20, 30, 40, 60, 100], now).map((value) => ({ value, label: rerankText(value) }));
 export const hereText = (n: number) => (n === 1 ? "照常" : n ? `乘 ${n}` : "不出现");
-export const hereLevels = (now?: number) => withNow([0.5, 1, 1.2, 1.5, 2, 3], now).map((value) => ({ value, label: hereText(value) }));
+export const hereLevels = (now?: number) => withNow([0.5, 0.8, 1, 1.1, 1.2, 1.5, 2], now).map((value) => ({ value, label: hereText(value) }));

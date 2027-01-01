@@ -139,10 +139,12 @@ describe("检索方式分层", () => {
   });
 
   it("空间合并后检索方式跟着走，两边都改过时留目标空间的", async () => {
-    await createSpace(app, { id: "from", name: "项目乙", kind: "project" });
-    await save("from", { here: 2 });
-    await mergeSpace(app, "from", { into: "old" }, "owner", false);
-    expect(await planFor(app, { spaceId: "old" })).toEqual({ here: 2, home: "old" });
+    for (const [id, here] of [["from", 2], ["later", 3]] as const) {
+      await createSpace(app, { id, name: `项目 ${id}`, kind: "project" });
+      await save(id, { here });
+      await mergeSpace(app, id, { into: "old", dryRun: false }, "owner", false);
+      expect(await planFor(app, { spaceId: "old" })).toEqual({ here: 2, home: "old" });
+    }
   });
 
   it("改动并进原来那份，null 去掉，说重新查就盖过大类的不查", () => {
@@ -173,10 +175,10 @@ describe("检索方式分层", () => {
     ]);
     expect(planGaps({ kinds: { chat: { weight: 2 } } })).toBe("");
     // 只问某几类时，只说和它们有关的：大类说的也算，别的种类不提。
-    const kinds = { memory: false, sources: { days: 90 }, code: false } as const;
-    expect(planGaps({ kinds }, ["pages"])).toBe("");
-    expect(planGaps({ kinds }, ["chat"])).toBe("按设好的检索方式，材料只查了最近 90 天的");
-    expect(planGaps({ kinds }, ["sources"])).toBe("按设好的检索方式，没查代码，材料只查了最近 90 天的");
+    const set = { memory: false, sources: { days: 90 }, code: false } as const;
+    expect(planGaps({ kinds: set }, ["pages"])).toBe("");
+    expect(planGaps({ kinds: set }, ["chat"])).toBe("按设好的检索方式，材料只查了最近 90 天的");
+    expect(planGaps({ kinds: set }, ["sources"])).toBe("按设好的检索方式，没查代码，材料只查了最近 90 天的");
     // 大类不查、里面有一类照查的，不能说成都没查；只问那一类时它查全了，没什么要说。
     const chatOnly = { sources: false, chat: { weight: 1 }, doc: { days: 30 } } as const;
     expect(planGaps({ kinds: chatOnly })).toBe("按设好的检索方式，没查材料（聊天除外）");

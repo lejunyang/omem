@@ -59,6 +59,6 @@ describe("改了哪几处", () => {
 
   it("档位里没有的值也列得出来", () => {
     expect(levels("days", 45).map((o) => o.label)).toEqual(["不限", "7 天", "14 天", "30 天", "45 天", "90 天", "半年", "一年"]);
-    expect(levels("weight").map((o) => o.label)).toEqual(["不查", "0.5 份", "1 份", "1.5 份", "2 份", "3 份", "5 份"]);
+    expect(levels("weight").map((o) => o.label)).toEqual(["不查", "0.5 份", "0.8 份", "0.9 份", "1 份", "1.1 份", "1.2 份", "1.5 份", "2 份", "3 份"]);
   });
 });

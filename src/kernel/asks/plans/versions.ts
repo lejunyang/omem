@@ -48,20 +48,19 @@ export async function revertLayer(app: App, place: LayerPlace, userId: string, r
   });
 }
 
-/** 这几处最近的各版。替换和撤回都写 reverted_at：沿生效版的 replaces 回溯，链外的旧版才是被撤回的。 */
+/** 这几处最近的各版，合起来新的在前。替换和撤回都写 reverted_at：沿生效版的 replaces 回溯，链外的旧版才是被撤回的。 */
 export async function layerHistory<P>(app: App, task: string, places: Omit<LayerPlace, "task">[], audited: string, limit = 20) {
-  type Version = Omit<LayerRow, "task"> & { status: string; reverted_at: string | null; reverted_by: string | null };
-  if (!places.length) return [];
-  const rows = await all<Version>(app.db, `select l.id,l.scope,l.scope_id,l.patch,l."by",l.by_user,l.reason,l.created_at,
-      l.status,l.replaces,l.reverted_at,r.actor as reverted_by
+  type Version = Omit<LayerRow, "task"> & { status: string; reverted_at: string | null; reverted_by: string | null; saved: number | null };
+  const rows = (await Promise.all(places.map(({ scope, scope_id }) => all<Version>(app.db, `select l.id,l.scope,l.scope_id,l.patch,l."by",l.by_user,l.reason,l.created_at,
+      l.status,l.replaces,l.reverted_at,r.actor as reverted_by,s.id as saved
     from decision_plan_layers l
     left join audit_events s on s.action=? and s.target=l.id
     left join audit_events r on r.action=? and r.target=l.id
-    where l.task=? and (${places.map(() => "(l.scope=? and l.scope_id=?)").join(" or ")})
-    order by l.created_at desc,s.id desc limit ?`,
-  `${audited}.save`, `${audited}.revert`, task, ...places.flatMap(p => [p.scope, p.scope_id]), limit);
+    where l.task=? and l.scope=? and l.scope_id=?
+    order by l.created_at desc,s.id desc limit ?`, `${audited}.save`, `${audited}.revert`, task, scope, scope_id, limit)))).flat()
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || (b.saved ?? 0) - (a.saved ?? 0)).slice(0, limit);
   const replaced = new Set<string>();
-  return rows.map(({ status, replaces, reverted_at, reverted_by, patch, ...fields }) => {
+  return rows.map(({ status, replaces, reverted_at, reverted_by, patch, saved: _, ...fields }) => {
     const version = { ...fields, patch: JSON.parse(patch) as P };
     if (status !== "active" && !replaced.has(fields.id))
       return { ...version, state: "reverted" as const, reverted_at, reverted_by: reverted_by ?? undefined };

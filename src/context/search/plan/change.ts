@@ -12,7 +12,7 @@ import { type KindPlan, type PlanPatch, type Route, ROUTES } from "./plan.ts";
 
 const share = z.number().min(0).max(10);
 const kindChange = z.strictObject({
-  weight: share.nullable().optional().describe("算几份：1 照常，2 更靠前，0.5 更靠后，0 不查"),
+  weight: share.nullable().optional().describe("算几份，很灵敏：1 照常，1.1 靠前几名，1.2 靠前十来名，1.5 以上基本整类在最前；0.9 靠后几名，0.5 基本整类在最后；0 不查"),
   max: z.number().int().min(1).max(50).nullable().optional().describe("一次最多几条"),
   days: z.number().int().min(1).max(3650).nullable().optional().describe("只要最近多少天的，更早的不出现"),
   halfLife: z.number().int().min(1).max(3650).nullable().optional().describe("旧的往后排：份量有一半看新旧，每过这么多天这一半减半，再旧也还剩一半"),
