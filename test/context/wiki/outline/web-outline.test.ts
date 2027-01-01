@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { changesText, contentText, draftsChange, draftsProblem, entryNote, fieldChanges, formProblem, newSectionId, recheckOptions, sectionMatches, sectionPatch, stepText, toDraft, toForm,
+import { changesText, contentText, draftsChange, draftsProblem, entryNote, fieldChanges, formProblem, newSectionId, recheckOptions, searchText, sectionMatches, sectionPatch, stepText, toDraft, toForm,
   type Outline, type ProposedSection } from "../../../../web/src/modules/wiki/lib/outline.ts";
 
 const section: ProposedSection = { id: "cases", name: "排查案例", answers: "先查什么", collect: "处理完的问题", skip: "", readers: ["客服"], when: "报错、不生效", kind: "case", folder: "cases",
@@ -63,6 +63,25 @@ it("现查的内容一类一行：条件空着就不写，全去掉发 null，�
   plain.form.contents.push({ kind: "lines", ...blank });
   expect(changesText([draft, plain])).toBe("改了“排查案例”、“规则”");
   expect(placed.contents).toHaveLength(3);
+});
+
+it("怎么查只存和平时不一样的，页面上不列的找法和重排原样留着", () => {
+  const labels = [{ name: "definitions", label: "口径" }, { name: "chat", label: "聊天" }, { name: "web", label: "网页" }];
+  const search = { kinds: { definitions: { weight: 2 }, chat: { days: 30, halfLife: 90 }, web: false as const }, rerank: 20 };
+  const saved = { ...section, search }, form = toForm(saved);
+  expect(sectionPatch(form, saved)).toEqual({});
+  expect(searchText(search, labels)).toBe("口径算 2 份；聊天只看最近 30 天，旧的往后排（90 天）；网页不查；找法或重排另外写过");
+  // 加了一类、还什么都没选的不算改。
+  form.search.kinds = { ...form.search.kinds, memory: {} };
+  expect(sectionPatch(form, saved)).toEqual({});
+  form.search.kinds = { definitions: { weight: 1.5 } };
+  expect(sectionPatch(form, saved)).toEqual({ search: { rerank: 20, kinds: { definitions: { weight: 1.5 } } } });
+  expect(saved.search.kinds.definitions.weight).toBe(2);
+  form.search = {};
+  expect(sectionPatch(form, saved)).toEqual({ search: null });
+  expect(sectionPatch(toForm(null), null)).not.toHaveProperty("search");
+  const draft = toDraft({ ...saved, pages: section.pages });
+  expect(draftsChange([draft]).sections).toEqual([saved]);
 });
 
 it("新栏目的文件名照目录来，不和现有的、写坏的撞上", () => {

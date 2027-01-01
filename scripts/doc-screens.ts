@@ -293,19 +293,21 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
-if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
+if (serveOnly || !only || only.some(name => ["wiki-section", "wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
-    body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
+    body: "## 什么时候用\n\n说明适用范围。\n\n## 生效日期\n\n写到日。\n\n## 适用渠道\n\n小店、商城或者都算。\n\n## 注意事项\n\n哪些情况要另算。" };
   const section = "rules";
-  for (const [slug, title, body] of [
-    ["receipts", "退款到账日期", "## 什么时候用\n\n对账按实际到账日统计。\n\n## 注意事项\n\n原路退回可能晚一天到账。"],
-    ["parts", "部分发货退款", "## 什么时候用\n\n部分发货时只退未发的部分。"],
-    ["cost", "退回运费", "## 注意事项\n\n已发货的包裹单独算运费。"],
-  ]) await writePage(app, "shop", "refund/" + slug, { meta: { title, kind: "guide", section }, body }, { actor: "user" });
+  for (const [slug, title, summary, body] of [
+    ["receipts", "退款到账日期", "对账按实际到账日，不按申请日", "## 什么时候用\n\n对账按实际到账日统计。\n\n## 生效日期\n\n2026-10-08\n\n## 适用渠道\n\n都算\n\n## 注意事项\n\n原路退回可能晚一天到账。"],
+    ["parts", "部分发货退款", "只退已经发出的那几行，没发货的走取消", "## 什么时候用\n\n部分发货时只退未发的部分。\n\n## 生效日期\n\n2026-12-01\n\n## 适用渠道\n\n商城"],
+    ["cost", "退回运费", "已发货的包裹单独算运费", "## 适用渠道\n\n小店\n\n## 注意事项\n\n已发货的包裹单独算运费。"],
+  ]) await writePage(app, "shop", "refund/" + slug, { meta: { title, summary, kind: "guide", section }, body }, { actor: "user" });
   await saveSection(app, "shop", section, { ...opt, fields: [
-    { name: "适用场景", type: "text", check: "required", heading: "什么时候用" }, { name: "注意事项", type: "text", check: "hint" },
-  ] }, "owner");
+    { name: "生效日期", type: "date", check: "required" }, { name: "适用渠道", type: "choice", options: ["小店", "商城", "都算"], check: "hint" },
+    { name: "适用场景", type: "text", check: "required", heading: "什么时候用" },
+  ], contents: [{ kind: "items", where: { title: ["退款"], status: "进行中" } }, { kind: "definitions", where: { title: ["退款"] } }],
+  search: { kinds: { definitions: { weight: 2 }, chat: { days: 30 } } } }, "owner");
   await saveSection(app, "shop", "refund-cases", {
     name: "案例", folder: "refund/cases", kind: "case", answers: "退款金额异常时怎么核对原因", when: "多退、金额不符、优惠分摊为负",
     body: "## 现象和范围\n\n说明哪些订单受影响。\n\n## 检查步骤\n\n写明核对方法和处理结果。",
@@ -1985,7 +1987,7 @@ const rewriteThread = await seedPairRewrite(app);
       "部分退款是否另收手续费", "回执超时后多久重试", "重复收到渠道通知如何去重", "退款明细按笔还是按订单展示"];
     await addQuestions(app, "shop", "refund/receipts", methods.flatMap(m => checks.map(c => ({ question: m + "退款，" + c + "？" }))), { source: "writer" });
   }
-  if (serveOnly || !only || only.includes("insights-table-names") || only.includes("wiki-directory")) {
+  if (serveOnly || !only || only.some(name => ["insights-table-names", "wiki-directory", "wiki-section"].includes(name))) {
     const terms = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "note:order-columns", title: "订单报表的日期",
       text: "按下单日取数看新增订单，用 created_at。\n按实际到账日对账，用 paid_at。" });
     for (const [title, name, alias] of [["订单", "sales.orders", "下单记录"], ["历史订单", "archive.orders", "下单记录"], ["退款明细", "", "退款流水"]]) {
@@ -3487,6 +3489,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "wiki-directory", path: "/wiki/shop/~definitions", space: "shop", prepare: async p => {
     await p.locator(".wiki-records .entry").filter({ hasText: "sales.orders" }).getByRole("link", { name: "订单", exact: true }).click();
     await p.locator(".record-page").getByText("字段和取值").first().waitFor();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-section", path: "/wiki/shop/~sections/rules", space: "shop", prepare: async p => {
+    await p.locator(".section-open .live li").first().waitFor();
     await p.mouse.move(4, 4);
   } },
   { name: "wiki-section-fields", path: "/wiki/shop/refund/receipts?outline=1", space: "shop", prepare: async p => {

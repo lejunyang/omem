@@ -22,10 +22,10 @@ type FieldValue = { name: string; state: "filled" | keyof typeof fieldGaps; valu
 type Row = { ref: string; title: string; note?: string; status?: string; updatedAt?: string; href?: string };
 type Opened = {
   section: Section; total: number; unsaid: number;
-  pages: { slug: string; title: string; summary: string; updatedAt: string; stale: boolean; visibility?: string; fields?: FieldValue[] }[];
+  pages: { slug: string; title: string; summary: string; updatedAt: string; stale: number; visibility?: string; fields?: FieldValue[] }[];
   contents: { kind: string; label: string; where: string; rows: Row[]; more: boolean; problem?: string }[];
 };
-/** `intros`：有目录说明的那几页，这一栏有就给个入口。 */
+/** `slugs`：这个空间有哪些页，目录下有说明页就给个入口。 */
 const props = defineProps<{ space: string; id: string; editable: boolean; slugs: string[] }>();
 const emit = defineEmits<{ edit: [] }>();
 const route = useRoute(), router = useRouter();
@@ -41,9 +41,8 @@ const filter = computed(() => {
   return by.value && (said.length || missing.value) ? JSON.stringify([{ name: by.value, ...Object.fromEntries(said), ...(missing.value && { missing: true }) }]) : "";
 });
 function narrow(patch: Record<string, string>) {
-  const { by: _, from: __, to: ___, is: ____, missing: _____, ...rest } = route.query;
-  const next = { by: by.value, from: text("from"), to: text("to"), is: text("is"), missing: text("missing"), ...patch };
-  void router.replace({ query: { ...rest, ...Object.fromEntries(Object.entries(next).filter(([, v]) => v)) } });
+  const next = Object.entries({ ...route.query, ...patch }).filter(([, v]) => v !== "");
+  void router.replace({ query: Object.fromEntries(next) });
 }
 const pick = (name: string) => narrow({ by: name, from: "", to: "", is: "", missing: "" });
 const isoOf = (day: string) => { const [y, m, d] = day.split("-").map(Number); return y ? fromWallDate(new Date(y, (m || 1) - 1, d || 1, 12)).toISOString() : null; };
@@ -92,7 +91,8 @@ const live = ref<HTMLElement>();
       <div v-else-if="error" class="empty">
         <h3>这一栏打不开</h3>
         <p>{{ error }}</p>
-        <router-link :to="`/wiki/${encodeURIComponent(space)}`" class="btn">返回目录</router-link>
+        <button v-if="filter" type="button" class="btn" @click="pick('')">去掉筛选再看</button>
+        <router-link v-else :to="`/wiki/${encodeURIComponent(space)}`" class="btn">返回目录</router-link>
       </div>
       <template v-else-if="opened">
         <h1>{{ opened.section.name }}</h1>

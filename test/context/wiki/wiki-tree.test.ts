@@ -8,7 +8,7 @@ import { spaceDir } from "../../../src/core/spaces.ts";
 import { moveWorkFile, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { pageBase, buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
-import { ancestors, defaultOpen, flattenNav, navAncestors, withRecordFolders } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
+import { ancestors, defaultOpen, flattenNav, navAncestors, navTarget, withRecordFolders } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
 import { testApp } from "../../helpers.ts";
 
 const page = (app: Awaited<ReturnType<typeof testApp>>, slug: string, title: string, body = "正文", extra: Record<string, unknown> = {}) =>
@@ -96,9 +96,13 @@ describe("wiki folder tree", () => {
       { id: "rules", folder: "rules", name: "规则" }, { id: "refund", folder: "refund", name: "退款", fields },
       { id: "doing", folder: "doing", name: "在做的事", contents: [{ kind: "lines", where: { title: "退款" } }] },
       { id: "usage", folder: "data", name: "指标定义", contents: [{ kind: "definitions" }] },
+      { id: "late", folder: "refund/late", name: "逾期退款", fields },
     ], true);
     const shown = withRecordFolders(slots, [{ folder: "~lines", slug: "~lines", title: "工作线", count: 1, children: [] }]);
     expect(shown.map(n => [n.title, n.opens])).toEqual([["规则", undefined], ["退款", true], ["在做的事", true], ["工作线", undefined]]);
+    expect(shown.map(navTarget)).toEqual([undefined, "~sections/refund", "~sections/doing", "~lines"]);
+    expect(navAncestors(shown, "~sections/late")).toEqual(["refund"]);
+    expect(navAncestors(shown, "~sections/gone")).toEqual([]);
   });
 
   it("子目录优先显示栏目名，其次看目录首页标题，保留原路径", () => {
