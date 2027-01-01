@@ -14,7 +14,7 @@ import { callTool, issueToolToken, toolList } from "../../../src/agents/tools.ts
 import type { App } from "../../../src/core/app.ts";
 import { commandRuleSchema, migrateCommands } from "../../../src/core/config.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { caseDir, caseHealth, caseMaterials, collectCase, collectNightly, defaultSet, deleteCase, getCase, loadFrozen, noteHealth, resolveSet, STALE_AFTER, updateCase } from "../../../src/loops/improve/evals/cases.ts";
+import { caseDir, citedIn, caseHealth, caseMaterials, collectCase, collectNightly, defaultSet, deleteCase, getCase, loadFrozen, noteHealth, resolveSet, STALE_AFTER, updateCase } from "../../../src/loops/improve/evals/cases.ts";
 import { evalTools, NEVER, parseConfig, scoringPoints } from "../../../src/loops/improve/evals/run.ts";
 import { canonical, commandKey, HEAD_KEEP, LIVE_TOOLS, NO_DATA, parseTape, plainCommand, readTape, recordCommand, recordTool, sweepTapes, tapeFromEvents, tapePath, TapeReplay, toolKey, type TapeEntry } from "../../../src/loops/improve/evals/tape.ts";
 import { answerMessageIds, previewCase } from "../../../src/loops/improve/evals/turns.ts";
@@ -366,6 +366,22 @@ describe("collecting a session", () => {
     expect(read.text).not.toContain("原回答续行");
     const [id] = ctx.view.hideMessages;
     expect((await callTool(ctx, "read_source", { source: `msg:${id}` })).text).toContain("重答时不提供");
+  });
+
+  it("评测按原答地址记引用，录像只计有明确出处且读成功的 Wiki 页", async () => {
+    const app = await testApp();
+    await writePage(app, "personal", "退货/流程", { meta: { title: "退货流程", aliases: ["旧流程"] }, body: "检查包装。" }, { commit: false });
+    const answer = "[流程](omem://spaces/personal/wiki/旧流程.md#步骤) [[旧流程]] [[项目甲:退款|退款]] <omem://spaces/项目甲/wiki/退款.md> [相对](./猜测.md) `[[示例]]`";
+    expect([...(await citedIn(app, answer, "personal")).pages]).toEqual(["personal/旧流程", "项目甲/退款"]);
+    for (const slug of ["退货/包装", "退货/运费", "失败", "猜测"])
+      await writePage(app, "personal", slug, { meta: { title: slug }, body: "退货说明" }, { commit: false });
+    const ask = await pastAsk(app, "退货条件？", "[流程](omem://spaces/personal/wiki/退货/流程.md) [相对](./猜测.md)");
+    recordTool(app, ask.runId, "read_page", { page: "./包装.md", from_page: "退货/首页" }, { text: "包装", isError: false }, 10, false);
+    recordTool(app, ask.runId, "read_page", { page: "omem://spaces/personal/wiki/退货/运费.md#说明" }, { text: "运费", isError: false }, 10, false);
+    recordTool(app, ask.runId, "read_page", { page: "omem://spaces/personal/wiki/失败.md" }, { text: "不可读", isError: true }, 10, false);
+    const c = await collectCase(app, ask.runId, { userId: "owner", by: "owner" });
+    expect(c.materials.gold.pages).toEqual(["personal/退货/流程"]);
+    expect([...loadFrozen(app, c.id).pack.pages.keys()]).toEqual(["personal/退货/流程", "personal/退货/包装", "personal/退货/运费"]);
   });
 
   it("unites the recordings and evidence without exposing later frozen content to an early round", async () => {

@@ -3,11 +3,14 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
+import { mergedPage } from "../../core/spaces.ts";
 import { OWNER, scopeFor, userName } from "../../core/users.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, localStamp, truncate } from "../../core/util.ts";
 import { queryTerms, terms } from "../../context/search/tokenize.ts";
 import { textIndex } from "../../context/search/text-index.ts";
-import { checkSlug } from "../../context/wiki/store.ts";
+import { addressOf } from "../../context/shared/addresses/address.ts";
+import { markdownLinks } from "../../context/shared/addresses/markdown.ts";
+import { checkSlug, resolveSlug } from "../../context/wiki/store.ts";
 import { asOfContent } from "../improve/replay-view.ts";
 import { callList, callPreview } from "../../kernel/agent/run/run-calls.ts";
 import { caseQuestions } from "../improve/evals/turns.ts";
@@ -73,18 +76,23 @@ const PROMPT_MAX = 24_000;
 const compact = (text: string, max: number) => truncate(text.replace(/\s+/g, " ").trim(), max);
 const argsOf = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
 const addMemoryRefs = (dst: Set<string>, text: string) => { for (const m of text.matchAll(/\bmem:([\w-]+)/g)) dst.add(m[1]); };
-const pageId = async (app: App, spaceId: string, page: string, explicit?: string) => {
+// 原答留下原路径。找漏读页时，已读页改名后的路径也要排除。
+async function notePage(app: App, pages: Set<string>, excluded: Set<string>, spaceId: string, page: string, explicit?: string) {
   const path = page.replace(/^wiki:/, "");
   const sep = path.indexOf(path.includes(":") ? ":" : "/");
   const prefix = sep === -1 ? "" : path.slice(0, sep);
   const qualified = !explicit && prefix && !!await one(app.db, "select 1 from spaces where id = ?", prefix);
   const space = explicit || (qualified ? prefix : spaceId);
-  try {
-    const slug = checkSlug(qualified ? path.slice(sep + 1) : path);
-    const alias = await one<{ slug: string }>(app.db, "select slug from page_aliases where space_id = ? and alias = ?", space, slug);
-    return `${space}/${alias?.slug ?? slug}`;
-  } catch { return `${space}/${path}`; }
-};
+  let slug: string;
+  try { slug = checkSlug(qualified ? path.slice(sep + 1) : path); } catch { return; }
+  const id = `${space}/${slug}`;
+  if (pages.has(id)) return;
+  pages.add(id);
+  excluded.add(id);
+  const moved = await mergedPage(app, space, slug);
+  const into = moved?.space ?? space, current = await resolveSlug(app, into, moved?.slug ?? slug);
+  if (current) excluded.add(`${into}/${current}`);
+}
 
 async function turnEvidence(app: App, t: Turn) {
   const calls = await callList(app, t.id);
@@ -98,13 +106,25 @@ async function turnEvidence(app: App, t: Turn) {
     "select question, status, answer, result, approved from asks where run_id = ? and kind = 'approval' order by created_at", t.id);
   for (const a of approvals) blocked.push([a.question, a.approved === 1 ? "已批准" : a.approved === 0 ? "未批准" : a.status === "pending" ? "待审批" : a.status === "cancelled" ? "已取消" : "", a.answer, a.result].filter(Boolean).join(" · "));
   const skills = new Set<string>(), pages = new Set<string>(), memories = new Set(recalls.map(r => r.id));
+  const seenPages = new Set<string>();
+  const page = (path: string, space?: string) => notePage(app, pages, seenPages, t.spaceId, path, space);
   addMemoryRefs(memories, t.answer);
-  for (const m of t.answer.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)) pages.add(await pageId(app, t.spaceId, m[1].trim()));
+  for (const { target, syntax, href } of markdownLinks(t.answer)) {
+    if (target?.kind === "wiki") await page(target.path, target.space);
+    else if (syntax === "wiki") await page(href.slice(5).split("#")[0]);
+  }
   for (const c of calls) {
     if (c.isError || c.t !== "tool") continue;
     const a = argsOf(c.args);
     if (c.name === "read_skill" && typeof a.name === "string") skills.add(a.name);
-    if (c.name === "read_page" && typeof a.page === "string") pages.add(await pageId(app, t.spaceId, a.page, typeof a.space === "string" ? a.space : undefined));
+    if (c.name === "read_page" && typeof a.page === "string") {
+      const space = typeof a.space === "string" ? a.space : undefined;
+      const from = typeof a.from_page === "string" ? a.from_page : undefined;
+      if (from || a.page.startsWith("omem:") || /^\.\.?\//.test(a.page)) {
+        const target = addressOf(a.page, from ? { space: space ?? t.spaceId, slug: from } : undefined);
+        if (target?.kind === "wiki" && (!space || space === target.space)) await page(target.path, target.space);
+      } else await page(a.page, space);
+    }
     if (c.name === "read_source" && typeof a.source === "string") addMemoryRefs(memories, a.source);
   }
   let callLines = "";
@@ -112,17 +132,17 @@ async function turnEvidence(app: App, t: Turn) {
     callLines += `- ${callPreview(c, i)}\n`;
     if (callLines.length > PROMPT_MAX) break; // The turn will appear in the shorter directory instead.
   }
-  return { callCount: calls.length, callLines, recalls, suggested, blocked, skills, pages, memories };
+  return { callCount: calls.length, callLines, recalls, suggested, blocked, skills, pages, seenPages, memories };
 }
 
 /** Local search so the original conclusion is not sent to a retriever just to assemble the review. */
 async function missedKnowledge(app: App, query: string, asOf: string, spaces: string[] | null, evidence: Awaited<ReturnType<typeof turnEvidence>>[]) {
   const searchTerms = queryTerms(query);
   if (!searchTerms.length || spaces?.length === 0) return [];
-  const ids = (field: "memories" | "pages") => [...new Set(evidence.flatMap(e => [...e[field]]))];
+  const ids = (field: "memories" | "seenPages") => [...new Set(evidence.flatMap(e => [...e[field]]))];
   // Only the kinds that are on (kernel/modules/context-state.ts); a page of a closed subclass (work state, person card, case) is not named.
   const memories = !contextActive("memory") ? [] : (await (await textIndex(app)).query("memory", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("memories") } })).map(r => r.data);
-  const pages = !contextActive("pages") ? [] : (await (await textIndex(app)).query("page", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("pages") } })).map(r => r.data).filter(p => !closedClassOf("pages", { slug: p.slug }));
+  const pages = !contextActive("pages") ? [] : (await (await textIndex(app)).query("page", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("seenPages") } })).map(r => r.data).filter(p => !closedClassOf("pages", { slug: p.slug }));
   const seen = new Set(evidence.flatMap(e => [...e.skills, ...e.suggested]));
   const matchingTerms = new Set(searchTerms);
   const groups = loadSkillGroups(app);

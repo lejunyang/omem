@@ -21,9 +21,10 @@ export async function resolveReference(href: string) {
   const link = knowledgeTarget(href);
   if (!link) throw new Error(unavailable);
   const query = new URLSearchParams({ href: link.href });
-  const result = await get<Reference>(`/api/references/resolve?${query}`);
+  const result = await get<Reference & { fromSpace?: string }>(`/api/references/resolve?${query}`);
   const expected = { wiki: "page", sources: "source", definitions: "source", profiles: "profile", lines: "line" };
-  if (result.space !== link.target.space || result.type !== expected[link.target.kind]) throw new Error(unavailable);
+  const moved = (result.type === "source" || result.type === "page") && result.fromSpace === link.target.space;
+  if (result.type !== expected[link.target.kind] || (result.space !== link.target.space && !moved)) throw new Error(unavailable);
   return result;
 }
 

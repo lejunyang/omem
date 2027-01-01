@@ -1,42 +1,51 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { refWords } from "../../../lib/refs";
-import { openCitation, state, type CitationTarget } from "../../../store";
+import { useRouter } from "vue-router";
+import { citeClick } from "../../../lib/cite-click";
+import { memoryLinks } from "../lib/memory-links";
+import { openCitation, type CitationTarget } from "../../../store";
 
-/**
- * A memory's text with its references made clickable: `[[cases/x]]` / `[[space:slug|文字]]` a Wiki page
- * (a case page is one), `[文字](src:<id>#L1-L9)` and bare `src:` / `mem:` / `msg:` refs. All open in the
- * citation drawer on this page, the way a Wiki page's citations do.
- */
 /** `holder`: the material this is (mem:<id>), passed with its `src:` citations so the drawer can follow them. */
 const props = defineProps<{ text: string; space?: string; holder?: string }>();
 
-type Part = { text: string; target?: CitationTarget };
-const RE = /\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]|\[([^\]]+)\]\((src:[^)\s]+)\)|\b(src|mem|msg):([\w.-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g;
+const router = useRouter();
+type MemoryPart = { text: string; target?: CitationTarget; href?: string };
+const RE = /\[([^\]]+)\]\((src:[^)\s]+)\)|\b(src|mem|msg):([\w.-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g;
 
 function src(id: string, from?: string, to?: string): CitationTarget {
   return { kind: "source", id, from: from ? +from : undefined, to: to ? +to : from ? +from : undefined, holder: props.holder };
 }
-const parts = computed<Part[]>(() => {
-  const out: Part[] = [];
+function appendText(out: MemoryPart[], text: string) {
   let last = 0;
-  for (const m of props.text.matchAll(RE)) {
-    if (m.index > last) out.push({ text: props.text.slice(last, m.index) });
+  for (const m of text.matchAll(RE)) {
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
     last = m.index + m[0].length;
     if (m[1]) {
-      const t = m[1].trim();
-      // Slugs have no ":", space ids may be any script (`[[项目A:cases/x]]`).
-      const [space, slug] = /^[^:/\s]+:/.test(t) ? [t.slice(0, t.indexOf(":")), t.slice(t.indexOf(":") + 1)] : [props.space ?? state.space, t];
-      out.push({ text: m[2] ?? slug, target: { kind: "page", space, slug } });
-    } else if (m[3]) {
-      const r = /^src:([^#]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(m[4]);
-      out.push(r ? { text: m[3], target: src(r[1], r[2], r[3]) } : { text: m[0] });
-    } else if (m[5] === "src") out.push({ text: refWords(m[0]), target: src(m[6], m[7], m[8]) });
-    else out.push({ text: refWords(m[0]), target: { kind: m[5] === "mem" ? "memory" : "message", id: m[6] } });
+      const r = /^src:([^#]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(m[2]);
+      out.push(r ? { text: m[1], target: src(r[1], r[2], r[3]) } : { text: m[0] });
+    } else if (m[3] === "src") out.push({ text: refWords(m[0]), target: src(m[4], m[5], m[6]) });
+    else out.push({ text: refWords(m[0]), target: { kind: m[3] === "mem" ? "memory" : "message", id: m[4] } });
   }
-  if (last < props.text.length) out.push({ text: props.text.slice(last) });
+  if (last < text.length) out.push({ text: text.slice(last) });
+}
+
+const parts = computed(() => {
+  const out: MemoryPart[] = [];
+  let last = 0;
+  for (const { start, end, part } of memoryLinks(props.text, props.space)) {
+    appendText(out, props.text.slice(last, start));
+    out.push(part);
+    last = end;
+  }
+  appendText(out, props.text.slice(last));
   return out;
 });
+
+function follow(e: MouseEvent) {
+  citeClick(e, { space: props.space, holder: props.holder, preview: true, go: path => void router.push(path) });
+}
+
 function open(e: MouseEvent, t: CitationTarget) {
   // Inside the drawer a reference goes one layer deeper; elsewhere it opens the drawer afresh.
   openCitation(t, !(e.target as HTMLElement).closest(".drawer"));
@@ -44,7 +53,11 @@ function open(e: MouseEvent, t: CitationTarget) {
 </script>
 
 <template>
-  <span class="memory-text"><template v-for="(p, i) in parts" :key="i"><a v-if="p.target" href="#" class="ref" :class="`ref-${p.target.kind}`" :title="p.target.kind === 'page' ? `${p.target.space}:${p.target.slug}` : undefined" @click.prevent.stop="open($event, p.target)">{{ p.text }}</a><template v-else>{{ p.text }}</template></template></span>
+  <span class="memory-text"><template v-for="(p, i) in parts" :key="i">
+    <a v-if="p.href" :key="p.href" :href="p.href" :data-omem="p.href" class="ref" :title="p.href" @click.prevent.stop="follow">{{ p.text }}</a>
+    <a v-else-if="p.target" href="#" class="ref" :class="`ref-${p.target.kind}`" :title="p.target.kind === 'page' ? `${p.target.space}:${p.target.slug}` : undefined" @click.prevent.stop="open($event, p.target)">{{ p.text }}</a>
+    <template v-else>{{ p.text }}</template>
+  </template></span>
 </template>
 
 <style scoped>

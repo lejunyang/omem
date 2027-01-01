@@ -87,6 +87,19 @@ describe("owner's conversation review", async () => {
     expect(denied.runId).toBeNull();
   });
 
+  it("复盘识别原答和成功调用中的 Wiki 地址，按现有别名排除读过的页面", async () => {
+    const t = await createThread(app, { userId: "owner", channel: "web", title: "退货", spaceId: "personal" });
+    const current = await writePage(app, "personal", "退货/流程", { meta: { title: "退货流程", aliases: ["旧流程"] }, body: "检查包装。" }, { commit: false });
+    await run(app.db, "update pages set updated_at=? where id=?", at(0), current.id);
+    const id = await past(t, "怎样退货？", "[流程](omem://spaces/personal/wiki/旧流程.md#步骤) [[说明]] [相对](./猜测.md) `[示例](omem://spaces/personal/wiki/示例.md)`", 1);
+    for (const args of [{ page: "omem://spaces/仓库/wiki/退货/登记.md" }, { page: "./包装.md", from_page: "退货/首页" }])
+      recordTool(app, id, "read_page", args, { text: "页面", isError: false }, 10, false);
+    const review = await startConversationReview(app, "owner", t.id, { runId: id });
+    const block = await conversationReviewContext(app, review.settings.conversationReview!, "owner");
+    expect(block.split("\n").find(l => l.includes("读过或引用的页面"))).toContain("读过或引用的页面：personal/旧流程、personal/说明、仓库/退货/登记、personal/退货/包装");
+    expect(block.split("当时库里就有")[1]).not.toContain("Wiki personal/退货/流程");
+  });
+
   it("gives every new turn the historic evidence and filters old knowledge by time and use", async () => {
     const t = await createThread(app, { userId: "owner", channel: "web", title: "退款原因", spaceId: "personal" });
     const a = await past(t, "退款为什么一直等待？", "没查到，需要补时间。", 1, { asker: "小王" });

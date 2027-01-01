@@ -210,6 +210,7 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     const body = [
       "[到账规则](../rules/time.md#例外) [另一空间](omem://spaces/other/wiki/rules/time.md#例外) [[rules/time|旧写法]]",
       "[材料](omem://spaces/shop/sources/渠道说明.md#L2-L3) [不可见](omem://spaces/hidden/wiki/one.md)",
+      "[迁出原件](omem://spaces/other/sources/渠道说明.md#L2-L3) [错误改向](omem://spaces/shop/wiki/wrong.md)",
       '<a href="#" data-omem="javascript:alert(1)">无效协议</a> [错误](omem://spaces/shop/wiki/%2e%2e/secret.md)',
       "[越界](../../private.md) [代码](demo.ts:12) [行号](./README.md:12) \\[转义](./escaped.md)",
       "`[[示例]] [示例](./demo.md)`", "~~~", "[示例](omem://spaces/shop/wiki/demo.md) [[示例]]", "~~~",
@@ -235,6 +236,9 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
       if (path === "/api/runs") return reply({ runs: [] });
       if (path === "/api/references/resolve") {
         const href = url.searchParams.get("href");
+        if (href === "omem://spaces/other/sources/渠道说明.md#L2-L3") return reply({ type: "source", fromSpace: "other", space: "shop", id: "detail", from: 2, to: 3 });
+        if (href === "omem://spaces/retired/wiki/archive.md") return reply({ type: "page", fromSpace: "retired", space: "shop", slug: "rules/time" });
+        if (href === "omem://spaces/shop/wiki/wrong.md") return reply({ type: "page", space: "other", slug: "wrong" });
         if (href === "omem://spaces/shop/sources/渠道说明.md#L2-L3") return reply({ type: "source", space: "shop", id: "detail", from: 2, to: 3 });
         if (href === "omem://spaces/shop/wiki/rules/time.md#例外") return reply({ type: "page", space: "shop", slug: "rules/time", fragment: "例外" });
         if (href === "omem://spaces/other/wiki/rules/time.md#例外") return reply({ type: "page", space: "other", slug: "rules/time", fragment: "例外" });
@@ -284,6 +288,14 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await drawer.getByRole("button", { name: "复制引用" }).click();
     expect(await copied()).toBe("omem://spaces/shop/sources/渠道说明.md#L1-L2");
     await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "detached" });
+    await link("迁出原件").click();
+    await drawer.getByText("渠道说明.md", { exact: true }).first().waitFor();
+    expect(holders).toHaveLength(2);
+    await page.keyboard.press("Escape");
+    await link("错误改向").click();
+    await page.getByText("引用不存在或你没有查看权限。").last().waitFor();
+    expect(page.url()).toContain("/wiki/shop/manual/start");
     await article.getByRole("button", { name: "编辑", exact: true }).click();
     const draft = article.getByLabel("页面正文");
     await draft.fill(body + "\n\n临时草稿");
@@ -309,6 +321,9 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.getByRole("button", { name: "复制引用 · 示例" }).click();
     expect(await copied()).toBe("omem://spaces/other/profiles/人物/示例");
     expect(await page.getByRole("button", { name: "复制引用 · 缺少地址" }).count()).toBe(0);
+    await page.goto(origin + "/#/wiki/retired/archive?ref=archive#例外");
+    await article.getByText("shop 的例外").waitFor();
+    expect(decodeURIComponent(page.url())).toContain("/#/wiki/shop/rules/time?ref=archive#例外");
   });
 
   it("会话只按绝对地址打开画像和工作线，关闭抽屉后忽略迟到的解析", async () => {

@@ -1,3 +1,4 @@
+import { citedPages } from "./page-refs.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
@@ -86,9 +87,9 @@ export class EvalPair {
   }
   cite(answer: string) {
     const refs = new Set([...answer.matchAll(/(?:src|mem):[\w-]+/g)].map(m => m[0]));
-    const pages = [...answer.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].map(m => `page:${m[1].includes(":") ? m[1].replace(":", "/") : `${this.spaceId}/${m[1]}`}`);
-    for (const ref of [...refs, ...pages]) this.cited.add(ref);
-    for (const n of this.notes) n.cited ||= n.delivered && (refs.has(n.ref) || pages.includes(n.ref));
+    for (const page of citedPages(answer, this.spaceId)) refs.add(`page:${page}`);
+    for (const ref of refs) this.cited.add(ref);
+    for (const n of this.notes) n.cited ||= n.delivered && refs.has(n.ref);
   }
 }
 

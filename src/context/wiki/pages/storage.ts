@@ -165,8 +165,12 @@ async function linkTarget(app: App, spaceId: string, to: string) {
   const id = to.includes(":") ? to.replace(":", "/") : `${spaceId}/${to}`;
   if (await one(app.db, "select 1 from pages where id = ?", id)) return id;
   const sp = id.slice(0, id.indexOf("/"));
-  const a = await one<{ slug: string }>(app.db, "select slug from page_aliases where space_id = ? and alias = ?", sp, id.slice(sp.length + 1));
-  return a ? `${sp}/${a.slug}` : id;
+  const path = id.slice(sp.length + 1);
+  const a = await one<{ slug: string }>(app.db, "select slug from page_aliases where space_id = ? and alias = ?", sp, path);
+  if (a) return `${sp}/${a.slug}`;
+  const moved = sp !== spaceId && await mergedPage(app, sp, path);
+  if (!moved) return id;
+  return `${moved.space}/${await resolveSlug(app, moved.space, moved.slug) ?? moved.slug}`;
 }
 
 export async function indexPageLinks(app: App, id: string, spaceId: string, body: string) {

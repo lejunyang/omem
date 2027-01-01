@@ -9,6 +9,7 @@
 - 大库用 `folder_offset` 继续列目录，用 `direct=true, offset=…` 继续列顶层页。传 `folder=""` 平铺。`detail` 可选 `compact`（路径和标题）、`brief`（30 字摘要）、`full`（默认 100 字摘要），保留同名与过期提示。`section` 按栏目编号筛，`query` 查标题、路径、摘要或问法。正文用 `search` 查。
 - `read_page(page="omem://spaces/项目甲/wiki/规则/到账.md")` 按完整地址读。相对地址要给起点，如 `read_page(space="项目甲", from_page="指南/出款", page="../规则/到账.md#例外")`。核对章节和适用版本。地址不明确时先查目录。
 - `read_page(page, pick: {fields: ["usage","warning"]})` 可按原路径只查普通知识页的指定字段。`reported` 是原页的说法。`unknown` 时回读原文和依据，不能拿旧字段下结论。选读字段不算读了整页。
+- 已合并空间的旧 Wiki 地址可以原样交给 `read_page`。能否打开按当前目标空间和本次授权核对。旧空间编号重新使用后，不再跳转。
 - `read_page` 按路径打开已收起的页时，先提示“这页在 <日期> 收起了，不再更新”，再给出原文。
 - 闲置知识页引用的材料变了，`read_page` 打开时会安排巡检。看到“这页引用的材料之后有更新，正在重新核对”时，读到的是原文，回答前先看最新材料。
 - `write_page` 新建页面或改已有的。修改前先 `read_page`。整页改写时把返回的页面修订传给 `write_page(base=修订)`。原页在核对期间改过时，保留当前页，重读并合并。不要换路径绕开冲突。只改几处用 `edits: [{old, new}]`：`old` 照页面原文抄，要只对得上一处，别的字不动，不用再给 `title`、`summary`、`body`；新页和改动大的才用 `body` 交整页，保留仍然成立的内容。同空间写 `[到账](../规则/到账.md)`，跨空间用 `read_page` 给的页链。原文用 `read_source` 返回的 Wiki 引用，放在支撑的句末，例如 `[依据](omem://spaces/项目甲/sources/文档/说明.md#L1-L5)`。旧 `[[slug]]`、`wiki:`、`src:` 仍可读。

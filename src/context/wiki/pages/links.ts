@@ -73,12 +73,20 @@ export async function publishedText(app: App, base: PageBase, body: string, audi
   const links = markdownLinks(body, base);
   const paths = new Map<string, Address | null>();
   const spaces = new Set<string>([base.space]);
+  const absent = new Set<string>();
   const { resolveSourceRef } = await import("./storage.ts");
   for (const link of links) {
     const { target: a } = link;
     if (!a && /^(?:\.\.?\/|\/)[^?#]*\.md(?:[?#]|$)/.test(link.href))
       throw new HttpError(400, "页链超出 Wiki 根目录或路径格式有误，请从当前页面所在目录计算");
     if (a?.kind === "wiki" && !spaces.has(a.space)) {
+      if (absent.has(a.space) || !await findSpace(app, a.space)) {
+        absent.add(a.space);
+        const page = await resolveAddress(app, a, audience.readers, audience.spaces);
+        if (page?.type !== "page" || page.space === a.space) throw unavailable();
+        link.target = { ...a, space: page.space, path: page.slug };
+        continue;
+      }
       if (audience.spaces && !audience.spaces.includes(a.space)) throw unavailable();
       for (const reader of audience.readers) if (!await can(app, reader, "wiki.view", a.space)) throw unavailable();
       spaces.add(a.space);

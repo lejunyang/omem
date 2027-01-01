@@ -80,9 +80,12 @@ export function registerPageReadTools() {
       let slug = address?.path ?? a.page.replace(/^wiki:/, "");
       if (!sp && slug.includes("/") && await findSpace(ctx.app, slug.split("/")[0])) [sp, slug] = [slug.split("/")[0], slug.split("/").slice(1).join("/")];
       if (ctx.view?.noPages) throw new HttpError(404, "这次不看 Wiki 页面");
+      if (address && !ctx.view) {
+        const location = await resolveAddress(ctx.app, address, readersFor(ctx), ctx.spaces);
+        if (location?.type !== "page") throw new HttpError(404, "找不到可读的 Wiki 页面");
+        [sp, slug] = [location.space, location.slug];
+      }
       let id = await space(ctx, sp);
-      if (address && !ctx.view && !await resolveAddress(ctx.app, address, readersFor(ctx), ctx.spaces))
-        throw new HttpError(404, "找不到可读的 Wiki 页面");
       if (a.pick) return readPageFields(ctx, id, checkSlug(slug), a.pick);
       const frozenPage = await ctx.view?.frozen?.page(ctx.app, id, slug, ctx.view.cutFrozen ? ctx.view.asOf : undefined);
       if (frozenPage) return frozenPage;

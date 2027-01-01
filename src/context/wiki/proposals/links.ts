@@ -40,7 +40,7 @@ export async function promotionLinks(app: App, body: string, base: PageBase, rea
         const label = link.href.startsWith("wiki:") ? link.href.slice(5) : "所选页面";
         throw new HttpError(422, `链接 ${label} 的页面不存在，或目标空间中有用户看不到。请改用全体用户都能查看的页面`);
       }
-      const href = hrefFrom({ ...a, path: page.slug }, base);
+      const href = hrefFrom({ ...a, space: page.space, path: page.slug }, base);
       // 页的内容可以更新。原路径被另一个页面占用时不能悄悄改指新页。
       identities.push(JSON.stringify([page.space, page.slug, page.identity]));
       changes.set(link.start, !link.destination && link.syntax === "link" ? "[查看页面](" + href + ")" : changeHref(link, href));

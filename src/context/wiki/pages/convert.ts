@@ -67,7 +67,7 @@ async function planLinks(app: App, { space, pages, movedOnly = false }: Input) {
         if (!targets.has(key)) targets.set(key, await teamPage(app, { space: target.space, slug: target.path }, readers));
         const to = targets.get(key);
         if (!to) { issues.push({ slug, line, reason: "page" }); continue; }
-        changes.set(l.start, changeHref(l, hrefFrom({ ...target, path: to.slug }, base)));
+        changes.set(l.start, changeHref(l, hrefFrom({ ...target, space: to.space, path: to.slug }, base)));
         pageLinks++;
         continue;
       }

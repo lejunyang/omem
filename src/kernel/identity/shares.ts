@@ -74,10 +74,21 @@ export async function citationAccess(app: App, runId: string) {
   return { userId, reader, scope, space: row.space_id, grant: live?.grantId };
 }
 
+/** 快照和纯文字标签只保留链接文字。路径可能含有未分享的标题，不查目标，也不把它加入分享。 */
+export function readableLabels(text: string) {
+  if (!/omem:|\.md/i.test(text)) return text;
+  return text
+    .replace(/\[((?:\\.|[^\[\]\\\n]|\[[^\[\]\n]*\])*)\]\([ \t]*(?:<([^>\n]+)>|((?:[^\s()<>]|\([^\s()]*\))+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)/g,
+      (raw, label: string, angle: string, plain: string) => {
+        const href = angle ?? plain;
+        return /^omem:/i.test(href) || (!/^(?:[a-z][\w+.-]*:|\/)/i.test(href) && /^[^?#]+\.md(?:[?#]|$)/i.test(href)) ? label : raw;
+      })
+    .replace(/<omem:\/\/[^<>\s]+>|omem:\/\/[^\s<>()\]，。；]+/gi, "（内部引用）");
+}
+
 /** Internal references inside shared text are not followable: keep their words only. */
 export function stripRefs(md: string) {
-  return md
-    .replace(/!\[([^\]]*)\]\((?!https?:)[^)]*\)/g, (_a, alt: string) => (alt ? `（图片：${alt}）` : "（图片）"))
+  return readableLabels(md.replace(/!\[([^\]]*)\]\((?!https?:)[^)]*\)/g, (_a, alt: string) => (alt ? `（图片：${alt}）` : "（图片）")))
     .replace(/\[([^\]]*)\]\((?:src|mem|msg|wiki):[^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\(#\/[^)]*\)/g, "$1")
     .replace(/\[\[([^\]|]+?)\|([^\]]+)\]\]/g, "$2")
@@ -118,7 +129,7 @@ async function sourceItem(app: App, scope: string[] | null, id: string, from: nu
   const format: "code" | "text" | "markdown" = s.kind === "code" ? "code" : s.kind === "chat" || s.kind === "conversation" ? "text" : "markdown";
   const raw = all.slice(start - 1, end);
   const lines = clipLines(format === "code" ? raw : raw.map(stripRefs));
-  return { kind: "source" as const, title: s.title, sourceKind: s.kind, path: /^https?:/.test(s.uri) || s.uri.startsWith("lark:") ? "" : s.uri, from: a, to: b, start, lines, total, format };
+  return { kind: "source" as const, title: readableLabels(s.title), sourceKind: s.kind, path: /^https?:/.test(s.uri) || s.uri.startsWith("lark:") ? "" : s.uri, from: a, to: b, start, lines, total, format };
 }
 
 /** The page a `[[…]]` names: in the space it says, else the run's own, else the first that has it. */
@@ -130,7 +141,12 @@ async function findPage(app: App, scope: string[] | null, target: string, runSpa
   const spaces = maybeSpace ? [maybeSpace] : [runSpace, ...((await all<{ id: string }>(app.db, "select id from spaces")).map((r) => r.id))].filter((s): s is string => !!s);
   for (const space of spaces) {
     if (!inScope(scope, space)) continue;
-    try { return { page: await readPage(app, space, slug), slug, section }; } catch {}
+    try {
+      const page = await readPage(app, space, slug);
+      // 旧空间可能已被合并。快照只取本次运行有权查看的实际目标。
+      if (!inScope(scope, page.spaceId)) continue;
+      return { page, slug, section };
+    } catch {}
   }
   return null;
 }
@@ -151,7 +167,7 @@ async function pageItem(app: App, scope: string[] | null, target: string, runSpa
     }
   }
   const title = String((page.meta as { title?: string }).title ?? slug.split("/").pop() ?? slug);
-  return { kind: "page" as const, title, section: section ?? null, markdown: clipLines(stripRefs(body).split("\n")).join("\n").trim() };
+  return { kind: "page" as const, title: readableLabels(title), section: section ? readableLabels(section) : null, markdown: clipLines(stripRefs(body).split("\n")).join("\n").trim() };
 }
 
 /**
@@ -221,7 +237,7 @@ export async function prepareShare(app: App, input: { refs: ShareRef[]; runId: s
       const item = own === undefined ? await snapshot(app, scope, r.ref, runSpace) : null;
       if (!item) continue;
       index.set(r.ref, items.length);
-      items.push({ ...item, i: items.length, label: r.label } as ShareItem);
+      items.push({ ...item, i: items.length, label: readableLabels(r.label) } as ShareItem);
     }
   });
   if (!items.length && !pages.size) return null;
@@ -244,7 +260,7 @@ export async function prepareShare(app: App, input: { refs: ShareRef[]; runId: s
       await run(
         app.db,
         "insert into shares(id, token_hash, user_id, run_id, origin, title, items, created_at, expires_at) values(?,?,?,?,?,?,?,?,?)",
-        id, hash(token), userId, input.runId, input.origin ?? "", title.slice(0, 120), JSON.stringify(items), created, expires,
+        id, hash(token), userId, input.runId, input.origin ?? "", readableLabels(title).slice(0, 120), JSON.stringify(items), created, expires,
       );
       return id;
     },
@@ -323,7 +339,7 @@ export async function shareReview(app: App, runId: string, userId: string, limit
     if (!item) return null;
     const i = evidence.length + 1;
     index.set(ref, i);
-    evidence.push({ ...item, i, label } as ShareItem);
+    evidence.push({ ...item, i, label: readableLabels(label) } as ShareItem);
     return i;
   }
   /** The text with each citation it can copy pointing at the copy, the rest as plain words. */
@@ -355,14 +371,15 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   const summary = await linked(lastOut.reviewLead?.summary ?? "");
   const current = last === runId ? await allowed(runId) : intersect(await allowed(runId), await allowed(last));
   if (current && (!scope || scope.some(s => !current.includes(s)))) throw new HttpError(403, "这次分享的权限已变更");
-  const item: ShareItem = { i: 0, label: r.title, kind: "review", title: r.title, verdict: findings.some((f) => f.decision === "fix") ? "changes-requested" : "approved", summary, branches, findings, at: r.finished_at ?? r.created_at };
+  const title = readableLabels(r.title);
+  const item: ShareItem = { i: 0, label: title, kind: "review", title, verdict: findings.some((f) => f.decision === "fix") ? "changes-requested" : "approved", summary, branches, findings, at: r.finished_at ?? r.created_at };
   const token = randomBytes(32).toString("base64url");
   const id = newId("sh");
   const days = app.config.shares.expiryDays;
   const created = now();
   const expires = days > 0 ? new Date(Date.parse(created) + days * 86400_000).toISOString() : null;
   await run(app.db, "insert into shares(id, token_hash, user_id, run_id, origin, title, items, created_at, expires_at) values(?,?,?,?,?,?,?,?,?)",
-    id, hash(token), userId, r.id, "review", `评审：${r.title}`.slice(0, 120), JSON.stringify([item, ...evidence]), created, expires);
+    id, hash(token), userId, r.id, "review", `评审：${title}`.slice(0, 120), JSON.stringify([item, ...evidence]), created, expires);
   const url = `${base}/#/share/${token}`;
   // Each finding opens at its own place on the page (`…/f<n>`, web Share.vue).
   return { id, url, findings: findings.length, links: new Map(rows.map((f, k) => [f.id, `${url}/f${k + 1}`])), evidence: evidence.length, expiresAt: expires };

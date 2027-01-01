@@ -1,5 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
+import { mergedPage } from "../../../core/spaces.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
@@ -39,21 +40,35 @@ export async function readableSourceHref(app: App, ref: string, reader: string) 
 }
 
 export async function resolveAddress(app: App, a: Address, readers: readonly string[], spaces?: readonly string[] | null) {
-  if (!readers.length || readers.some(r => !r) || !addressOf(hrefFor(a)) || spaces && !spaces.includes(a.space)) return null;
-  const space = a.space;
+  if (!readers.length || readers.some(r => !r) || !addressOf(hrefFor(a))) return null;
   if (a.kind === "wiki") {
     if (!contextActive("pages")) return null;
+    // An absorbed space no longer exists. Match the direct Wiki route: use its
+    // recorded destination only while the old space id has not been reused.
+    const moved = await mergedPage(app, a.space, a.path);
+    const space = moved?.space ?? a.space, path = moved?.slug ?? a.path;
+    if (spaces && !spaces.includes(space)) return null;
     for (const reader of readers) if (!await can(app, reader, "wiki.view", space)) return null;
-    const { resolveSlug } = await import("../../wiki/pages/storage.ts");
-    const slug = await resolveSlug(app, space, a.path);
-    if (!slug) return null;
+    const { readShelved, resolveSlug } = await import("../../wiki/pages/storage.ts");
+    const current = await resolveSlug(app, space, path);
+    const slug = current ?? path;
     const id = space + "/" + slug;
-    const page = await one<{ kind: string; slug: string }>(app.db,
-      "select kind,slug from pages where id=? and not exists (select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked'))", id);
-    if (!page || closedClassOf("pages", page)) return null;
-    for (const reader of readers) if (await isHiddenPrivate(app, reader, "page", id)) return null;
+    if (current) {
+      const page = await one<{ kind: string; slug: string }>(app.db,
+        "select kind,slug from pages where id=? and not exists (select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked','hidden'))", id);
+      if (!page || closedClassOf("pages", page)) return null;
+      for (const reader of readers) if (await isHiddenPrivate(app, reader, "page", id)) return null;
+    } else {
+      if (await one(app.db, "select 1 from erasure_items where kind='page' and ref=? and state in ('rewrite','masked','hidden')", id)) return null;
+      for (const reader of readers) {
+        const kept = await readShelved(app, reader, space, path);
+        if (!kept || closedClassOf("pages", { kind: kept.meta.kind ?? "page", slug: path })) return null;
+      }
+    }
     return { type: "page" as const, space, slug, ...(a.fragment && { fragment: a.fragment }) };
   }
+  const space = a.space;
+  if (spaces && !spaces.includes(space)) return null;
   if (a.kind === "sources" || a.kind === "definitions") {
     if (!contextActive("sources") || a.kind === "definitions" && !contextActive("definitions")) return null;
     const range = sourceRange(a.fragment);

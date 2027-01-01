@@ -122,7 +122,7 @@ async function addNote() {
         <div v-for="c in shownCandidates" :key="c.id" class="cand row">
           <div class="cand-main">
             <div class="cand-head"><router-link :to="`/items/${c.id}`" class="ttl">{{ c.title }}</router-link><span class="small muted when">{{ candidateWhen(c) }}</span></div>
-            <RichText v-if="c.auto?.follow || c.auto?.why" tag="div" class="small why" :text="c.auto.follow ? `要跟的：${c.auto.follow}` : c.auto.why" :lines="1" />
+            <RichText v-if="c.auto?.follow || c.auto?.why" tag="div" class="small why" :space="c.spaceId" :text="c.auto.follow ? `要跟的：${c.auto.follow}` : c.auto.why" :lines="1" />
           </div>
           <div class="cand-actions row">
             <button class="btn sm primary" :disabled="deciding === c.id" @click="decide(c, true)">留下</button>
@@ -177,8 +177,8 @@ async function addNote() {
         </p>
         <div v-if="detail.item.status === 'candidate'" class="cand-banner">
           <p><strong>助手先跟着的：</strong>{{ detail.auto?.by ? `${detail.auto.by}自己建的` : "助手自己建的" }}，不用你确认，也不提醒、不进上面的列表。7 天没有新动静它会自己放下；想自己管就点“留下”。</p>
-          <RichText v-if="detail.auto?.follow" tag="p" class="small why" :text="`要跟的：${detail.auto.follow}`" />
-          <RichText v-if="detail.auto?.why" tag="p" class="small why" :text="detail.auto.why" />
+          <RichText v-if="detail.auto?.follow" tag="p" class="small why" :space="detail.item.spaceId" :text="`要跟的：${detail.auto.follow}`" />
+          <RichText v-if="detail.auto?.why" tag="p" class="small why" :space="detail.item.spaceId" :text="detail.auto.why" />
           <div v-if="canEdit" class="row">
             <button class="btn sm primary" :disabled="deciding === detail.item.id" @click="decide(detail.item, true)">留下</button>
             <button class="btn sm ghost" :disabled="deciding === detail.item.id" @click="decide(detail.item, false)">不要</button>
@@ -186,7 +186,7 @@ async function addNote() {
         </div>
         <template v-if="!canEdit">
           <h2 class="ro-title">{{ detail.item.title }}</h2>
-          <Markdown v-if="detail.item.detail" :source="detail.item.detail" compact />
+          <Markdown v-if="detail.item.detail" :source="detail.item.detail" :space="detail.item.spaceId" compact />
           <dl class="ro-fields small">
             <dt>状态</dt>
             <dd>
@@ -296,7 +296,7 @@ async function addNote() {
           <ol>
             <li v-for="e in detail.events.slice().reverse()" :key="e.id">
               <div class="small muted">{{ fmtTime(e.at) }} · {{ e.actor === "user" ? "本人" : "助理" }}</div>
-              <Markdown :source="e.text" class="small-prose" :holder="eventHolder(e)" />
+              <Markdown :source="e.text" :space="detail.item.spaceId" class="small-prose" :holder="eventHolder(e)" />
               <div v-if="eventRefs(e).length" class="ev-refs small">
                 <a v-for="r in openRefs.has(e.id) ? eventRefs(e) : eventRefs(e).slice(0, EV_REFS_SHOWN)" :key="r" href="#" class="ev-ref" :title="r" @click.prevent="refAction(r, undefined, eventHolder(e))?.()">{{ refLabel(r) }}</a>
                 <button v-if="!openRefs.has(e.id) && eventRefs(e).length > EV_REFS_SHOWN" type="button" class="ev-more" @click="openRefs = new Set(openRefs).add(e.id)">还有 {{ eventRefs(e).length - EV_REFS_SHOWN }} 处</button>

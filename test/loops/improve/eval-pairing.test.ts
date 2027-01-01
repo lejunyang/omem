@@ -54,6 +54,17 @@ it("only accepts references read through this arm's view, bounds notes and recor
   expect(pair.deliver()).toBe("");
 });
 
+it("Pair 按回答里的 Wiki 地址核对提醒，不把代码示例或相对路径当引用", () => {
+  const pair = new EvalPair(1);
+  pair.read("read_page", {}, { text: "页面 项目甲/退货/流程 ·guide", isError: false }, true);
+  pair.tool("pair_note", { ref: "page:项目甲/退货/流程", why: "相关" });
+  pair.closed = true;
+  pair.deliver();
+  pair.cite("[流程](omem://spaces/项目甲/wiki/退货/流程.md#包装) [[说明]] [相对](./猜测.md) `[[示例]]`");
+  expect([...pair.cited]).toEqual(["page:项目甲/退货/流程", "page:personal/说明"]);
+  expect(pair.notes[0].cited).toBe(true);
+});
+
 it("records long-annotated source reads for scout notes and worker deduplication", async () => {
   const app = await testApp();
   try {

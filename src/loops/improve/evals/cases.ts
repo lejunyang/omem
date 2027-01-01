@@ -16,6 +16,8 @@ import { questionOf, signalOf, SIGNAL_LABEL } from "../replay.ts";
 import { exampleReader, exampleRun, type HistoryRow } from "../study-user.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../replay-view.ts";
 import { toolList } from "../../../agents/tools.ts";
+import { addressOf } from "../../../context/shared/addresses/address.ts";
+import { citedPages } from "./page-refs.ts";
 import { pageAsOf, readPage } from "../../../context/wiki/store.ts";
 import { answerMessageIds, caseQuestions, originalTurn, resolveCaseRun, type CaseRange, type EvalTurn, type Original } from "./turns.ts";
 import { FrozenPack, type FrozenMemory, type FrozenPage, type FrozenSource } from "./frozen.ts";
@@ -129,13 +131,9 @@ const addRange = (m: Ranges, id: string, from?: number, to?: number) => {
 export async function citedIn(app: App, answer: string, spaceId: string) {
   const sources: Ranges = new Map();
   const memories = new Set<string>();
-  const pages = new Set<string>();
+  const pages = citedPages(answer, spaceId);
   for (const m of answer.matchAll(/src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g)) addRange(sources, await canonicalSourceId(app, m[1]), m[2] ? Number(m[2]) : undefined, m[3] ? Number(m[3]) : undefined);
   for (const m of answer.matchAll(/mem:(m[0-9a-z]{8,})/g)) memories.add(m[1]);
-  for (const m of answer.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)) {
-    const [a, b] = m[1].includes(":") ? [m[1].split(":")[0].trim(), m[1].split(":").slice(1).join(":").trim()] : [spaceId, m[1].trim()];
-    if (b) pages.add(`${a}/${b}`);
-  }
   return { sources, memories, pages };
 }
 
@@ -156,7 +154,13 @@ async function readIn(app: App, tape: TapeEntry[], spaceId: string) {
       }
     }
     if (e.name === "recall") for (const m of e.text.matchAll(/mem:(m[0-9a-z]{8,})/g)) memories.add(m[1]);
-    if (e.name === "read_page" && typeof a.page === "string") {
+    if (e.name === "read_page" && !e.isError && typeof a.page === "string") {
+      const from = typeof a.from_page === "string" ? a.from_page : undefined;
+      if (from || a.page.startsWith("omem:") || /^\.\.?\//.test(a.page)) {
+        const target = addressOf(a.page, from ? { space: typeof a.space === "string" ? a.space : spaceId, slug: from } : undefined);
+        if (target?.kind === "wiki" && (!a.space || a.space === target.space)) pages.add(`${target.space}/${target.path}`);
+        continue;
+      }
       const slug = a.page.replace(/^wiki:/, "");
       const sp = typeof a.space === "string" ? a.space : slug.includes("/") && await one(app.db, "select 1 from spaces where id = ?", slug.split("/")[0]) ? slug.split("/")[0] : spaceId;
       pages.add(`${sp}/${typeof a.space !== "string" && slug.startsWith(sp + "/") ? slug.slice(sp.length + 1) : slug}`);

@@ -9,6 +9,8 @@ import { promptDialog } from "../../../lib/dialog";
 import { shelvePage, type Shelved } from "./shelf";
 import type { NavNode } from "./wikiTree";
 import { accessKey, capIn, featureOn } from "../../../lib/caps";
+import { resolveReference } from "../../../lib/cite-click";
+import { pageHref, pageRoute } from "../../../lib/wiki-references";
 import { state, toast } from "../../../store";
 
 export function useWikiPage() {
@@ -43,7 +45,8 @@ export function useWikiPage() {
   const canWrite = computed(() => canRead.value && (state.me?.wiki === null || !!state.me?.wiki?.includes(space.value)));
   // The questions and coverage routes check wiki.review.view alone (wiki.write grants it unless it is denied).
   const canReview = computed(() => enabled.value && capIn("wiki.review.view", space.value));
-  const viewer = computed(() => JSON.stringify([space.value, accessKey(), canRead.value, canWrite.value, canReview.value]));
+  const listed = computed(() => state.spaces.some(s => s.id === space.value));
+  const viewer = computed(() => JSON.stringify([space.value, accessKey(), listed.value, canRead.value, canWrite.value, canReview.value]));
   let disposed = false;
   const slug = computed(() => {
     const s = route.params.slug;
@@ -180,7 +183,7 @@ export function useWikiPage() {
   let spaceSeq = 0, pageSeq = 0, spaceWatchSeq = 0;
   async function loadSpace() {
     const seq = ++spaceSeq, selected = space.value;
-    if (disposed || !canRead.value) return;
+    if (disposed || !canRead.value || !listed.value) return;
     const r = await get<{ nav: NavNode[]; pages: PageSummary[]; aliases: string[]; stalePages: StalePage[]; upkeep: Upkeep }>(`/api/wiki/${space.value}`);
     if (seq !== spaceSeq || selected !== space.value) return;
     nav.value = r.nav;
@@ -194,7 +197,7 @@ export function useWikiPage() {
   }
   async function loadPage() {
     const seq = ++pageSeq, selected = space.value;
-    if (disposed || !canRead.value) return;
+    if (disposed || !enabled.value || (listed.value && !canRead.value)) return;
     const current = () => seq === pageSeq && selected === space.value;
     editing.value = false;
     version.value = null;
@@ -203,8 +206,21 @@ export function useWikiPage() {
     if (!target) { page.value = null; pageLoading.value = false; return; }
     if (!page.value || page.value.slug !== target) pageLoading.value = true;
     try {
+      // A bookmark can precede a space merge. Resolve it before asking for the
+      // old tree, which no longer exists. Only the server can name the new page.
+      if (!listed.value) {
+        const ref = await resolveReference(pageHref(selected, target));
+        if (!current()) return;
+        if (ref.type !== "page" || ref.space === selected) { notFound.value = true; return; }
+        await router.replace({ path: pageRoute(ref.space, ref.slug), hash: route.hash, query: route.query });
+        return;
+      }
       const result = await get<PageData>(`/api/wiki/${selected}/page/${target}`);
       if (!current()) return;
+      if (result.spaceId !== selected) {
+        await router.replace({ path: pageRoute(result.spaceId, result.slug), hash: route.hash, query: route.query });
+        return;
+      }
       page.value = result;
       // A page that moved opens at its new path.
       if (slug.value && page.value.slug !== slug.value) void router.replace({ path: `/wiki/${space.value}/${page.value.slug}`, hash: route.hash, query: route.query });

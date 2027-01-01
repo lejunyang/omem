@@ -7,7 +7,7 @@ import { addMember, createApiToken, createUser, removeMember } from "../../../sr
 import { createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { listShares, prepareShare, readShare, revokeShare } from "../../../src/kernel/identity/shares.ts";
 import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
-import { resolveCardCitations, resolveCitations, resolveCitationsNow, restoreWorkFileLinks } from "../../../src/kernel/channels/citations.ts";
+import { citationLabel, resolveCardCitations, resolveCitations, resolveCitationsNow, restoreWorkFileLinks } from "../../../src/kernel/channels/citations.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -111,6 +111,23 @@ describe("citations in messages sent outside omem", () => {
     const share = (await readShare(app, token))!;
     expect(share.items).toHaveLength(1);
     expect(share.items[0]).toMatchObject({ kind: "page", title: "退款流程", section: "审核", markdown: "## 审核\n客服审核，见 other。" });
+  });
+
+  it("分享旧页别名时只复制所选小节和链接文字，保留网页链接，不带出 Wiki 路径或跨空间地址", async () => {
+    const { app } = await fixture();
+    const links = '[流程](../目录/流程.md#说明 "标题")、[条款](<./条款.md>)、[补充](说明/补充.md)、[依据](omem://spaces/personal/sources/目录/说明.md#L1)、[其他](omem://spaces/personal/wiki/目录/其他.md)';
+    const site = "[网页](https://example.org/guide.md)";
+    await writePage(app, "lib", "规则/说明", { meta: { title: "[规则](../目录/入口.md)", aliases: ["旧址"] },
+      body: ["## 公开", links, "<omem://spaces/personal/wiki/目录/附注.md>", site, "## 其他章节", "未选择"].join("\n") }, { commit: false });
+    const [out] = await resolveCitationsNow(app, ["见[[lib:旧址#公开|规则]]。"], { runId: "r_owner" });
+    const share = await readShare(app, tokenOf(out)!);
+    expect(share?.items).toEqual([expect.objectContaining({ kind: "page", title: "规则", section: "公开",
+      markdown: ["## 公开", "流程、条款、补充、依据、其他", "（内部引用）", site].join("\n") })]);
+    expect(citationLabel(links)).toBe("流程、条款、补充、依据、其他");
+    await run(app.db, "insert into kv(key,value) values(?,?)", "merged-page/old-team/旧址", JSON.stringify({ space: "lib", slug: "规则/说明" }));
+    await run(app.db, "update runs set input=? where id=?", JSON.stringify({ spaces: ["old-team"] }), "r_owner");
+    expect(await prepareShare(app, { runId: "r_owner", refs: [{ ref: "wiki:old-team:旧址", label: "规则" }] })).toBeNull();
+    expect(await all(app.db, "select id from shares")).toHaveLength(1);
   });
 
   it("numbers a card's blocks together in one share and leaves callback values alone", async () => {

@@ -9,43 +9,64 @@ export type MarkdownLink = {
 };
 
 const blank = (s: string) => s.replace(/[^\r\n]/g, " ");
-const ticks = /`+/g;
+// An HTML-looking tag in a code span is an example, not the start of an HTML
+// block. Whichever opens first owns its contents, including the other marker.
+function inlineMask(output: string) {
+  const tokens = [...output.matchAll(/`+|<!--|<(code|pre|script|style)\b(?=[^>\n]*>)|\n[ \t\r]*\n/gi)];
+  if (!tokens.length) return output;
+  const next = new Map<number, number>(), closes: (number | undefined)[] = [];
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const mark = tokens[i][0];
+    if (mark[0] === "\n") next.clear();
+    if (mark[0] !== "`") continue;
+    closes[i] = next.get(mark.length);
+    next.set(mark.length, tokens[i].index! + mark.length);
+  }
+  let at = 0, text = "";
+  for (const [i, token] of tokens.entries()) {
+    const start = token.index!, mark = token[0];
+    if (start < at || mark[0] === "\n") continue;
+    let end = closes[i];
+    if (mark[0] === "<") {
+      const close = token[1] ? new RegExp("</" + token[1] + "\\s*>", "ig") : /-->/g;
+      close.lastIndex = start + mark.length;
+      end = close.test(output) ? close.lastIndex : output.length;
+    }
+    if (end === undefined) continue;
+    text += output.slice(at, start) + blank(output.slice(start, end));
+    at = end;
+  }
+  return text + output.slice(at);
+}
 
 /** 围栏、缩进代码、行内示例和反斜线保护的位置留白，换行和 UTF-16 偏移保持不变。 */
 export function proseMask(body: string) {
-  let fence = "", output = "";
+  let fence = "", output = "", depth = 0;
+  const items: number[] = [];
   for (const line of body.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     const content = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
-    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(content.trimEnd());
+    const quote = line.slice(0, line.length - content.length).split(">").length - 1;
+    if (!fence && quote !== depth && content.trim()) { items.length = 0; depth = quote; }
+    // A continuation may start four spaces into a numbered list. Count code
+    // indentation relative to the item, while preserving the original offsets.
+    const indent = content.match(/^ */)![0].length;
+    if (!fence && content.trim()) while (items.length && indent < items.at(-1)!) items.pop();
+    let rest = content.slice(Math.min(indent, items.at(-1) ?? 0));
+    const item = !fence && /^ {0,3}(?:[-+*]|\d{1,9}[.)])( {1,4})(?=\S)/.exec(rest);
+    if (item) {
+      items.push((items.at(-1) ?? 0) + item[0].length);
+      rest = rest.slice(item[0].length);
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(rest.trimEnd());
     if (fence) {
       if (open && open[1].startsWith(fence) && !open[2].trim()) fence = "";
       output += blank(line);
     } else if (open && (open[1][0] !== "`" || !open[2].includes("`"))) {
       fence = open[1];
       output += blank(line);
-    } else output += /^(?: {4}|\t)/.test(content) ? blank(line) : line;
+    } else output += /^(?: {4}|\t)/.test(rest) ? blank(line) : line;
   }
-  output = output.replace(/<!--[\s\S]*?(?:-->|$)|<(code|pre|script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, blank)
-    .replace(/\\[\\`[\]<>!()]/g, blank);
-  if (!output.includes("`")) return output;
-  // 相同长度的反引号配对。未闭合的反引号不吞掉后面的链接。
-  const spans = [...output.matchAll(ticks)];
-  const next = new Map<number, number>(), closes: (number | undefined)[] = [];
-  for (let i = spans.length - 1; i >= 0; i--) {
-    const n = spans[i][0].length;
-    closes[i] = next.get(n);
-    next.set(n, i);
-  }
-  let at = 0, text = "";
-  for (let i = 0; i < spans.length; i++) {
-    const j = closes[i];
-    if (j === undefined) continue;
-    const start = spans[i].index!, end = spans[j].index! + spans[j][0].length;
-    text += output.slice(at, start) + blank(output.slice(start, end));
-    at = end;
-    i = j;
-  }
-  return text + output.slice(at);
+  return inlineMask(output.replace(/\\[\\`[\]<>!()]/g, blank));
 }
 
 /** 支持旧双括号、行内 Markdown 链接和包在尖括号里的 omem 地址。图片不当作文内证据。 */

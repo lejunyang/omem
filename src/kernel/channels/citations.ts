@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { json, webBase } from "../../core/util.ts";
-import { citationAccess, prepareShare, type ShareRef } from "../identity/shares.ts";
+import { citationAccess, prepareShare, readableLabels, type ShareRef } from "../identity/shares.ts";
 import { sourceVisible } from "../identity/visibility.ts";
 import { readingForRun } from "../identity/visibility/private.ts";
 import { liveId, referenceAddress } from "../peers/live-citations.ts";
@@ -355,7 +355,7 @@ export async function resolveCitations(app: App, md: string, opts: CiteOptions =
 
 /** Plain titles, chart labels and notification summaries cannot display a clickable citation. */
 export function citationLabel(text: string) {
-  return text.replace(CITE, (_, label, _ref, wiki, alias) => label ?? alias ?? wiki?.split(/[:/]/).pop() ?? "");
+  return readableLabels(text.replace(CITE, (_, label, _ref, wiki, alias) => label ?? alias ?? wiki?.split(/[:/]/).pop() ?? ""));
 }
 
 /** A card's Markdown and table cells, numbered together. Never descend into callback values. */
