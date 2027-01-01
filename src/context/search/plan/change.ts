@@ -130,11 +130,10 @@ export function changeLines(change: PlanChange): PlanLine[] {
   ];
 }
 
-/** 有哪些按设置不会出现在结果里，说给助手听：不说它会把“没查”当成“没有”。 */
+/** 有哪些按设好的没查，一句话，没有就是空的。不说的话，没查会被当成没有。 */
 export function planGaps({ kinds = {} }: PlanPatch): string {
   const labels = new Map(planKinds().map(k => [k.name, k.label]));
   const named = Object.entries(kinds).flatMap(([name, k]) => labels.has(name) ? [{ label: labels.get(name)!, off: k === false || k.weight === 0, days: k ? k.days : undefined }] : []);
-  const off = named.filter(k => k.off).map(k => k.label), old = named.filter(k => !k.off && k.days).map(k => `${k.label}只要最近 ${k.days} 天的`);
-  const said = [off.length ? `不查${off.join("、")}，点名要查才查` : "", old.length ? `${old.join("，")}，更早的不在结果里` : ""].filter(Boolean);
-  return said.length ? `（按设好的检索方式，${said.join("；")}。）\n\n` : "";
+  const off = named.filter(k => k.off).map(k => k.label), old = named.filter(k => !k.off && k.days).map(k => `${k.label}只查了最近 ${k.days} 天的`);
+  return off.length || old.length ? `按设好的检索方式，${[...(off.length ? [`没查${off.join("、")}`] : []), ...old].join("，")}` : "";
 }

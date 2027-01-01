@@ -83,7 +83,7 @@ describe("检索方式分层", () => {
   it("搜索工具按对话所在的空间，点名一个空间就按那个空间的，并说明哪些没查", async () => {
     await save("shop", { kinds: { chat: { days: 30 }, memory: false } });
     const inShop = await ask("shop");
-    expect(inShop).toContain("（按设好的检索方式，不查记忆，点名要查才查；聊天只要最近 30 天的，更早的不在结果里。）");
+    expect(inShop).toContain("（按设好的检索方式，没查记忆，聊天只查了最近 30 天的。不等于没有：要用就点名种类、给起始日期再查。）");
     expect(inShop).toContain("chat:shop");
     expect(inShop).not.toContain("chat:old");
     expect(inShop).not.toContain("退款当天到账");

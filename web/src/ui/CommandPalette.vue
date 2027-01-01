@@ -17,7 +17,7 @@ const hits = ref<Hit[]>([]);
 const idHits = ref<IdHit[]>([]);
 type Entry = { id: string; kind: "page" | "source"; space: string; title: string; hint?: string; from?: number; to?: number;
   label: string; why: string; conflict?: boolean; via?: string };
-type SearchResults = { hits: Hit[]; objects?: { entries: Entry[]; related: Entry[]; next?: string }; objectsIncomplete?: boolean };
+type SearchResults = { hits: Hit[]; objects?: { entries: Entry[]; related: Entry[]; next?: string }; objectsIncomplete?: boolean; /** 按检索方式没查的。 */ gaps?: string };
 const entryType = ref("linked");
 const choices = [
   { value: "linked", label: "所有入口" },
@@ -33,7 +33,7 @@ const resultList = ref<HTMLElement>();
 const scopeAll = ref(true);
 watch([q, scopeAll, byUsage, entryType, () => state.space], () => { cursor.value = ""; }, { flush: "sync" });
 const searching = ref(false);
-const failure = ref("");
+const failure = ref(""), gaps = ref("");
 const retry = ref(0);
 let opener: Element | null = null;
 
@@ -62,7 +62,7 @@ watch([q, scopeAll, byUsage, entryType, cursor, () => state.space, () => state.p
   nextGroup.value = "";
   idHits.value = [];
   active.value = 0;
-  failure.value = "";
+  failure.value = gaps.value = "";
   searching.value = state.palette && !!query;
   if (!searching.value) return;
   const id = idQuery(query);
@@ -81,6 +81,7 @@ watch([q, scopeAll, byUsage, entryType, cursor, () => state.space, () => state.p
       nextGroup.value = data.objects.next || "";
     }
     if (data?.hits) hits.value = data.hits.filter(h => h.type !== "requirement" || pageOn("/code/reqs"));
+    gaps.value = data?.gaps ?? "";
     if (!data?.hits) failure.value = cursor.value ? "这组结果已不可用，请从头查。" : id && ids ? "正文搜索失败。" : "搜索失败。";
     else if (data.objectsIncomplete) failure.value = "对象查找未完成，可先看原文。";
     else if (!ids) failure.value = "按编号查找失败。";
@@ -267,6 +268,7 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
         </div>
         <div v-else-if="q.trim() && picking && !rows.length" class="muted small pad">没有可勾选的材料。</div>
         <div v-else-if="q.trim() && !hits.length && !idHits.length && !entries.length" class="muted small pad">没有直接命中。按回车让助理调查。</div>
+        <div v-if="gaps && !searching" class="muted small pad">{{ gaps }}。</div>
       </div>
       <div class="foot muted small">
         <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> {{ picking ? "勾选" : "打开" }} · <kbd>Esc</kbd> {{ picking ? "不勾了" : "关闭" }}</span>

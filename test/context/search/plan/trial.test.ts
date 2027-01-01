@@ -20,7 +20,7 @@ describe("存之前拿真实问题试", () => {
   let asked = 0;
   /** 以前搜过的一个问题：在哪个空间、谁问的、结果从哪些空间来、后来打开了哪几份。 */
   async function ask(query: string, used: string[], { space = "shop", user = "owner", from = [space] }: { space?: string; user?: string; from?: string[] } = {}) {
-    const { id: r } = await createRun(app, { kind: "chat", spaceId: space, title: query, userId: user });
+    const { id: r } = await createRun(app, { kind: "ask", spaceId: space, title: query, userId: user });
     await run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces,results,opened) values(?,?,?,?,'answer',?,?,1,?,?)",
       `s${++asked}`, new Date(Date.now() - 1000 * (1000 - asked)).toISOString(), r, user, query, query, JSON.stringify(from.map((id, i) => ({ kind: "chunk", ref: `src:${i}`, space: id, rank: i + 1 }))), JSON.stringify(used));
   }

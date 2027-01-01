@@ -205,7 +205,8 @@ export function registerSourceSearchTools() {
         }
       }
       const scopeNote = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
-      const head = scopeNote + planGaps(plan) + (objects ? forAssistant(objects) : "") + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录、原引用或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
+      const gaps = planGaps(plan);
+      const head = scopeNote + (gaps ? `（${gaps}。不等于没有：要用就点名种类、给起始日期再查。）\n\n` : "") + (objects ? forAssistant(objects) : "") + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录、原引用或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
       await recordSearch(ctx.app, a.query, searchedSpaces, hits, objects);
       if (direct) return partial ? head : objects?.entries.length ? head :
         "这个地址在本次可读范围内没有对应入口。请核对空间、种类和原地址。";

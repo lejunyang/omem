@@ -33,7 +33,7 @@ describe("在对话里和网页上改检索方式", () => {
     await addMember(app, "shop", "wang", "reader");
     await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "shop.md", title: "退款说明", text: "退款三天到账。" });
     await upsertSource(app, { spaceId: "shop", kind: "chat", uri: "chat:shop", title: "退款群", text: "[10:00] 小周: 退款到账了" });
-    chatRun = (await createRun(app, { kind: "chat", spaceId: "shop", title: "对话", userId: "wang" })).id;
+    chatRun = (await createRun(app, { kind: "ask", spaceId: "shop", title: "对话", userId: "wang" })).id;
   });
   afterAll(async () => { await server.close(); app.db.close(); });
   beforeEach(async () => {
@@ -104,6 +104,8 @@ describe("在对话里和网页上改检索方式", () => {
     const hits = async (query: string) => ((await server.inject({ url: `/api/search?q=${encodeURIComponent("退款")}${query}` })).json().hits as { uri?: string }[]).map(h => h.uri);
     expect(await hits("&space=shop")).toEqual(["shop.md"]);
     expect(await hits("")).toEqual(["chat:shop"]);
+    const { gaps } = (await server.inject({ url: `/api/search?q=${encodeURIComponent("退款")}&space=shop` })).json();
+    expect(gaps).toBe("按设好的检索方式，没查聊天");
   });
 
   it("网页接口：各人只看得到、改得了自己定的那几处", async () => {
@@ -113,7 +115,7 @@ describe("在对话里和网页上改检索方式", () => {
     expect(got).toMatchObject({ patch: {}, above: {}, layer: null, history: [], rerank: null });
     expect(got.kinds.map((k: { name: string }) => k.name)).toContain("definitions");
     expect(got.routes.map((r: { usual: number }) => typeof r.usual)).not.toContain("undefined");
-    const put = (payload: object, as?: object) => server.inject({ method: "PUT", url, payload, ...(as ? { headers: as } : {}) } as Parameters<typeof server.inject>[0]);
+    const put = (payload: object, as?: Record<string, string>) => server.inject({ method: "PUT", url, payload, headers: as });
     expect((await put({ space: "shop", kinds: { chat: { days: 30 } }, reason: "只看最近的" }, headers)).json()).toMatchObject({
       patch: { kinds: { chat: { days: 30 } } }, layer: { by: "user", by_user: "lin" }, people: { lin: "小林" },
       history: [{ state: "active", reason: "只看最近的", changes: [{ key: "kinds.chat", label: "聊天", before: null, after: "只要最近 30 天的" }] }],
