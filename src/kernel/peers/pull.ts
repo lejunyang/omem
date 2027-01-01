@@ -291,10 +291,10 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
       const after = resolveSettings(fields, await readSettingsRecord(app, manifest.id, OWNER));
       await changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, after);
     }
-    // What was deleted here on purpose stays deleted, whatever the copy it is replaced by.
-    if (old) for (const e of erasures()) await e.replaced(app, old);
     for (const id of reworded) await tx(app.db, () => reindexSource(app, id));
     for (const { handler } of registeredExtensions("peerFiles")) await (await handler(app))({ conflicts: [], preferRemote: true, log: () => {} });
+    // What was deleted here on purpose stays deleted, whatever the copy it is replaced by. Last: a file goes with its record.
+    if (old) for (const e of erasures()) await e.replaced(app, old);
   } finally { old?.close(); app.db.close(); }
   return backup;
 }

@@ -8,7 +8,7 @@ import { hashOf, passageOf, quoteOf } from "../../context/sources/links/anchor.t
 import { reindexSource } from "../../context/sources/store.ts";
 import { evidenceText } from "../../context/wiki/pages/links.ts";
 import { sameDefinition } from "../../context/wiki/records/definitions.ts";
-import { bindDefinition, definitionFile, definitionLocation, definitionRows, definitionSnapshot, unbindDefinition, type DefinitionRow } from "../../context/wiki/records/files.ts";
+import { bindDefinition, definitionFile, definitionLocation, definitionRows, readableDefinition, unbindDefinition, type DefinitionRow } from "../../context/wiki/records/files.ts";
 import type { fileChanges } from "../../context/wiki/store.ts";
 import type { Pair } from "./rows.ts";
 
@@ -60,9 +60,9 @@ export async function moveDefinitions(app: App, { from, into }: Pair, files: Ret
     // 归属早就对不上材料的，留给 omem wiki definitions 按内容核对。
     if (bound && !r.deleted && (bound.uri !== r.uri || r.space !== (moving ? into : bound.space))) continue;
     // 没有归属的，文件可能一直在原空间，内容对得上就一起带走。
-    const file = bound || r.space === into ? definitionSnapshot(app, r.id, bound ?? { space: from, uri: r.uri }) : null;
+    const file = bound || r.space === into ? readableDefinition(app, r.id, bound ?? { space: from, uri: r.uri }) : null;
     const synced = !!file && (bound ? sha256(file.text) === bound.hash
-      : !existsSync(definitionFile(app, r)) && await sameDefinition(app, file.text, r.text));
+      : readableDefinition(app, r.id, r) === null && await sameDefinition(app, file.text, r.text));
     if (r.deleted) {
       // 目标空间已有同一份，材料合并留了那份。这份的正文留在墓碑里，没同步的手改并进去，别处没有它。
       if (file && !synced) {
@@ -76,7 +76,7 @@ export async function moveDefinitions(app: App, { from, into }: Pair, files: Ret
     const text = await rewrite(r.text), hash = sha256(text), body = file && await rewrite(file.text);
     if (text !== r.text) await readdress(app, r, text, hash);
     if (!bound && !synced) {
-      if (r.space === into) loose.add(definitionLocation(r));
+      if (r.space === into && file !== undefined) loose.add(definitionLocation(r));
       continue;
     }
     if (file && (moving || !bound)) place(r.uri, body!);
