@@ -6,22 +6,26 @@ import { all, one, run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { json, now } from "../../../core/util.ts";
 import { addressOf } from "../../shared/addresses/address.ts";
-import { citationOf, markdownLinks } from "../../shared/addresses/markdown.ts";
+import { changed, citationOf, hrefStart, markdownLinks, type Change } from "../../shared/addresses/markdown.ts";
 import { awaitsRewrite } from "../../shared/erased.ts";
 import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 
 /**
- * Where a merged copy's id now lives (sources/duplicates.ts keeps the aliases), else the id itself.
- * Read here with the same SQL as `aliasTargets` there: importing duplicates.ts would pull search into
- * every module that anchors (items, threads), closing an import cycle. sources/shared/cites.ts uses it for the same reason.
+ * Resolve merged references together, following the last of up to five indexed merge steps (duplicates.ts keeps the
+ * aliases). Here and not there: importing duplicates.ts would pull search into every module that anchors (items,
+ * threads), closing an import cycle. sources/shared/cites.ts uses it for the same reason.
  */
-export async function canonicalSourceId(app: App, id: string): Promise<string> {
-  const r = await one<{ target: string }>(app.db, `with recursive chain(target, depth) as (
-    select source_id, 1 from source_aliases where alias_id = ?
-    union all select a.source_id, c.depth + 1 from chain c join source_aliases a on a.alias_id = c.target where c.depth < 5
-  ) select target from chain order by depth desc limit 1`, id);
-  return r?.target ?? id;
+export async function aliasTargets(app: App, ids: readonly string[]) {
+  const rows = await all<{ original: string; target: string }>(app.db, `with recursive chain(original,target,depth) as (
+    select alias_id,source_id,1 from source_aliases where alias_id in (select value from json_each(?))
+    union all select c.original,a.source_id,c.depth+1 from chain c
+      join source_aliases a on a.alias_id=c.target where c.depth<5
+  ) select original,target from chain order by depth`, JSON.stringify(ids));
+  return new Map(rows.map(row => [row.original, row.target]));
 }
+
+/** The id to use for a source reference: its merge target when it was merged, else itself. */
+export const canonicalSourceId = async (app: App, id: string) => (await aliasTargets(app, [id])).get(id) ?? id;
 
 /**
  * Citation anchors (docs/v2/context/cite-anchors.md): every line range a material cites is recorded with
@@ -167,7 +171,7 @@ function scan(text: string, page: boolean): Cite[] {
       const c = citationOf(link);
       if (!c?.lineStart || !c.lineEnd || c.lineEnd < c.lineStart || !Number.isSafeInteger(c.lineEnd)) continue;
       // Only replace the fragment. A title, an angle bracket or even another #L in the label stays intact.
-      const start = link.destination?.[0] ?? link.start + 1;
+      const start = hrefStart(link);
       out.push({ ref: c.ref, a: c.lineStart, b: c.lineEnd, at: start + link.href.indexOf("#"),
         end: start + link.href.length, noteAt: link.end });
     }
@@ -595,30 +599,36 @@ export const citedFooter = (holder: string) => `\n（标“材料已改 / 材料
  * to read (`kept`): a tool listing several materials (search results) says once at its end how to read them.
  */
 export async function citeTranslate(app: App, holder: string | null | undefined, text: string): Promise<{ text: string; flagged: boolean; kept: boolean }> {
+  const { changes, ...t } = await citeChangesIn(app, holder, text);
+  return { text: changed(text, changes), ...t };
+}
+
+/** What citeTranslate changes in the text, by where it is. */
+export async function citeChangesIn(app: App, holder: string | null | undefined, text: string) {
+  const changes: Change[] = [], out = { changes, flagged: false, kept: false };
   const h = holder ? holderOf(holder) : null;
-  if (!holder || !h || (!text.includes("src:") && !(h.kind.pageRefs && text.includes("omem:")))) return { text, flagged: false, kept: false };
+  if (!holder || !h || (!text.includes("src:") && !(h.kind.pageRefs && text.includes("omem:")))) return out;
   const rows = await all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state <> 'same'", holder);
-  if (!rows.length) return { text, flagged: false, kept: false };
+  if (!rows.length) return out;
   const by = new Map(rows.map((r) => [keyOf(r.source_id, r.line_start, r.line_end), r]));
   const resolve = resolver(app, !!h.kind.pageRefs, h.kind.pageRefs ? h.id.slice(0, h.id.indexOf("/")) : null);
-  let out = "", last = 0, flagged = false, kept = false;
   for (const c of scan(text, !!h.kind.pageRefs)) {
     const id = await resolve(c.ref);
     const r = id ? by.get(keyOf(id, c.a, c.b)) : undefined;
     if (!r) continue;
-    if (r.state === "moved" && r.cur_start !== null && r.cur_end !== null) {
-      out += text.slice(last, c.at) + lineSpec(r.cur_start, r.cur_end);
-      last = c.end;
-    } else if (r.state === "changed" || r.state === "gone") {
-      out += text.slice(last, c.noteAt) + (r.state === "changed" ? "（材料已改）" : "（材料已删）");
-      last = c.noteAt;
-      flagged = true;
-      kept ||= r.snapshot !== null || r.version !== null;
+    if (r.state === "moved" && r.cur_start !== null && r.cur_end !== null)
+      changes.push({ at: c.at, end: c.end, text: lineSpec(r.cur_start, r.cur_end) });
+    else if (r.state === "changed" || r.state === "gone") {
+      changes.push({ at: c.noteAt, end: c.noteAt, text: r.state === "changed" ? "（材料已改）" : "（材料已删）" });
+      out.flagged = true;
+      out.kept ||= r.snapshot !== null || r.version !== null;
     }
   }
-  out += text.slice(last);
-  return { text: out, flagged, kept };
+  return out;
 }
+
+/** The marks are the reading's, not the text's: a page handed back with them is saved without. */
+export const withoutMarks = (text: string) => text.replace(/(?<=[)>])（材料已[改删]）/g, "");
 
 /** citeText for a review finding's text, by the finding's local id (a lookup only when it cites something). */
 export const citeFinding = async (app: App, id: number, text: string, opts: { footer?: boolean } = {}) =>

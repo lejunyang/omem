@@ -12,6 +12,7 @@ import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driv
 import { importSqlite, ImportStopped } from "../../../../src/kernel/db/sql-driver/import-sqlite.ts";
 import { initMysql } from "../../../../src/kernel/db/sql-driver/mysql-schema.ts";
 import { mysqlDriver } from "../../../../src/kernel/db/sql-driver/open.ts";
+import { reindexReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
 import { importText } from "../../../../src/context/sources/import.ts";
 import { textIndex, type TextIndex } from "../../../../src/context/search/text-index.ts";
@@ -23,7 +24,7 @@ const tools = findMysql();
 describe.skipIf(!tools)("MySQL 搬入与检索", () => {
   let server: Awaited<ReturnType<typeof startMysql>>, driver: ReturnType<typeof mysqlDriver>, app: App, index: TextIndex;
   const vector = new Float32Array([1, 0, 0, 0]), bytes = pack(vector);
-  let chunk: number, memory: string, page: string;
+  let chunk: number, memory: string, page: string, row: string;
   beforeAll(async () => {
     server = await startMysql(tools!);
     const dir = process.env.OMEM_MYSQL_DRIVER_DIR ?? join(server.dir, "driver");
@@ -41,13 +42,16 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     chunk = (await one<{ id: number }>(db, "select id from chunks where source_id=?", source.id))!.id;
     await run(db, "update chunks set embedding=? where id=?", bytes, chunk);
     memory = (await remember(src, { spaceId: "personal", kind: "fact", content: "报销 payment", asks: ["怎么报销"], createdBy: "user" })).id;
-    await run(db, "update ask_vectors set embedding=? where target_id=?", new Uint8Array(vector.buffer), memory);
+    // 向量有两种存法：压过的，和以前按浮点数原样存的。
+    await run(db, "update search_rows set embedding=? where item=? and part='ask'", new Uint8Array(vector.buffer), memory);
+    await run(db, "update search_rows set embedding=? where item=? and part='body'", bytes, memory);
     await writePage(src, "personal", "expense", { meta: { title: "差旅" }, body: "报销" }, { commit: false });
     page = (await one<{ id: string }>(db, "select id from pages where slug='expense'"))!.id;
-    await run(db, "insert into page_vectors(page_id,space_id,hash,sections,embedding) values (?,'personal','a','[]',?)", page, bytes);
+    await run(db, "update search_rows set embedding=? where item=? and part='body'", bytes, page);
     await exec(db, `insert into req_nodes(id,space_id,kind,title,created_at,updated_at) values ('r','personal','feature','结算','1','1');
       insert into audit_events(id,at,actor,action,target,detail) values (900,'1','test','x','t','{}'),(901,'1','test','x','t','{}');
       delete from audit_events where id=901;`);
+    await reindexReqs(src, ["r"]);
     await run(db, "insert into kv(key,value) values (?,cast(x'ff' as text))", "长".repeat(192));
     await run(db, "insert into audit_events(at,actor,action,target,detail) values ('1','test',?,'t','bad')", "x".repeat(192));
     await expect(importSqlite({ home, config })).rejects.toThrow(/audit_events.action.*rowid=.*[\s\S]+audit_events.detail.*JSON[\s\S]+kv.key.*191[\s\S]+kv.value.*UTF-8/);
@@ -82,7 +86,7 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     await expect(importSqlite({ home, config })).rejects.toThrow(/audit_events：SQLite[\s\S]+chunks.*找不到 sources/);
     const text = new AbortController();
     await expect(importSqlite({ home, config, restart: true, signal: text.signal, log: line => {
-      if (line.includes("正在建 page")) text.abort();
+      if (line.includes("正在建 row")) text.abort();
     } })).rejects.toBeInstanceOf(ImportStopped);
     const report = await importSqlite({ home, config });
     expect(report.check?.ok).toBe(true);
@@ -94,6 +98,7 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     driver = mysqlDriver(home, config);
     app = new App(home, config, sqlDriverDb(driver));
     index = await textIndex(app);
+    row = String((await one<{ id: number }>(app.db, "select id from search_rows where item=? and part='body'", memory))!.id);
   }, 90000);
 
   afterAll(async () => {
@@ -102,16 +107,17 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     vi.unstubAllEnvs();
   });
 
-  const find = (word: string) => index.query("memory", { terms: [word], limit: 1 });
-  it("按源计数继续分配自增值，四类全文都能查到", async () => {
+  const find = (word: string) => index.query("row", { terms: [word], limit: 1, visibility: { rowKinds: ["memory"] } });
+  it("按源计数继续分配自增值，片段和每一类内容的全文都能查到", async () => {
     expect((await run(app.db, "insert into audit_events(at,actor,action,target,detail) values ('1','test','x','t','{}')")).lastInsertRowid).toBe(903);
-    for (const [kind, word, id] of [["chunk", "步骤", String(chunk)], ["page", "差旅", page], ["memory", "payment", memory], ["requirement", "结算", "r"]] as const)
-      expect((await index.query(kind, { terms: [word], limit: 1 }))[0]?.id).toBe(id);
+    expect((await index.query("chunk", { terms: ["步骤"], limit: 1 }))[0]?.id).toBe(String(chunk));
+    for (const [kind, word, item] of [["pages", "差旅", page], ["memory", "payment", memory], ["requirements", "结算", "r"]] as const)
+      expect((await index.query("row", { terms: [word], limit: 1, visibility: { rowKinds: [kind] } }))[0]?.data).toMatchObject({ kind, item });
   });
-  const put = async (...terms: string[]) => index.put("memory", [{ id: memory, spaceId: "personal", titleTerms: [], bodyTerms: terms }]);
+  const put = async (...terms: string[]) => index.put("row", [{ id: row, spaceId: "personal", titleTerms: [], bodyTerms: terms }]);
   it("单字、双字、英文停用词都能命中", async () => {
     await put("字", "短词", "a", "the");
-    for (const word of ["字", "短词", "a", "the"]) expect((await find(word))[0]?.id).toBe(memory);
+    for (const word of ["字", "短词", "a", "the"]) expect((await find(word))[0]?.id).toBe(row);
   });
   it("转义词字符，按前缀在内的 84 字符截断", async () => {
     await put("é_$", "长".repeat(100));
@@ -131,24 +137,24 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
       expect(await find("交付")).toHaveLength(0);
     });
     expect(await find("交付")).toHaveLength(1);
-    await expect(tx(app.db, async () => { await index.remove("memory", [memory]); throw new Error("撤回"); })).rejects.toThrow("撤回");
+    await expect(tx(app.db, async () => { await index.remove("row", [row]); throw new Error("撤回"); })).rejects.toThrow("撤回");
     expect(await find("交付")).toHaveLength(1);
     // 回滚以后 InnoDB 以为表里一行也没有，相关度是无穷大。标题和正文都命中时两个相加。
-    await index.put("memory", [{ id: memory, spaceId: "personal", titleTerms: ["交付"], bodyTerms: ["交付"] }]);
-    await expect(tx(app.db, async () => { await index.remove("memory", [memory]); throw new Error("撤回"); })).rejects.toThrow("撤回");
+    await index.put("row", [{ id: row, spaceId: "personal", titleTerms: ["交付"], bodyTerms: ["交付"] }]);
+    await expect(tx(app.db, async () => { await index.remove("row", [row]); throw new Error("撤回"); })).rejects.toThrow("撤回");
     expect(await find("交付")).toHaveLength(1);
-    await index.remove("memory", [memory]);
+    await index.remove("row", [row]);
     expect(await find("交付")).toHaveLength(0);
-    await index.rebuild("memory");
+    await index.rebuild("row");
   });
-  it("超过两百个高分候选时先过滤空间、历史和排除名单", async () => {
-    await mysqlRows(app.db, `insert into memories(id,space_id,kind,content,status,created_at,updated_at)
+  it("超过两百个高分候选时先过滤空间、历史和限定的条目", async () => {
+    await mysqlRows(app.db, `insert into search_rows(id,kind,item,part,space_id,live,at,version,title,text)
       with recursive seq(n) as (select 1 union all select n+1 from seq where n<205)
-      select concat('m',n),if(n<203,'other','personal'),'fact','报销',if(n=203,'retracted','active'),'1','1' from seq`);
-    await index.put("memory", Array.from({ length: 205 }, (_, i) => ({ id: "m" + (i + 1), spaceId: i < 202 ? "other" : "personal", titleTerms: ["报销", "报销"], bodyTerms: [] })));
-    const hits = await index.query("memory", { terms: ["报销"], spaces: ["personal"], visibility: { excludeIds: ["m204", "m205"] }, limit: 1 });
-    expect(hits.map(h => h.id)).toEqual([memory]);
-    expect(await index.query("memory", { terms: ["报销"], spaces: ["other"], limit: 300 })).toHaveLength(202);
+      select 1000+n,'memory',concat('m',n),'body',if(n<203,'other','personal'),if(n=203,0,1),'1','1','','报销' from seq`);
+    await index.put("row", Array.from({ length: 205 }, (_, i) => ({ id: String(1001 + i), spaceId: i < 202 ? "other" : "personal", titleTerms: ["报销", "报销"], bodyTerms: [] })));
+    const hits = await index.query("row", { terms: ["报销"], spaces: ["personal"], visibility: { rowKinds: ["memory"], among: { sql: "select id from memories where space_id=?", params: ["personal"] } }, limit: 1 });
+    expect(hits.map(h => h.data.item)).toEqual([memory]);
+    expect(await index.query("row", { terms: ["报销"], spaces: ["other"], limit: 300 })).toHaveLength(202);
   });
   it("别处正占着写入的这一轮时，照样能查全文", async () => {
     let release = () => {};
@@ -169,12 +175,15 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
       // 不用 sleep()：它被服务器打断时可能照常返回 1，不报错。
       const all = "information_schema.collations";
       await expect(sql(`select count(*) from ${all} a, ${all} b, ${all} c, ${all} d`, 100)).rejects.toBeInstanceOf(SearchTimeout);
-      const options = { spaces: ["personal"], limit: 2 };
-      expect(await worker.request({ op: "page-vectors", vector, options }, 30000)).toMatchObject([{ id: page }]);
+      const spaces = ["personal"], near = expect.closeTo(1, 5);
+      expect(await worker.request({ op: "near-rows", vector, query: { spaces, lanes: [
+        { kinds: ["pages", "memory"], parts: ["title", "body"], limit: 2 }, { kinds: ["pages", "memory"], parts: ["ask"], limit: 2 },
+      ] } }, 30000)).toMatchObject([[{ item: memory, part: "body", score: near }, { item: page, part: "body", score: near }], [{ item: memory, part: "ask", text: "怎么报销", score: near }]]);
       expect(worker.pid).toBe(pid);
-      expect(await worker.request({ op: "ask-vectors", vector, options })).toMatchObject([{ id: memory }]);
-      expect(await worker.request({ op: "memory-vectors", vector, sql: "select id,embedding from memories where id=?", params: [memory], threshold: 0.8, limit: 1 })).toMatchObject([{ id: memory, score: 1 }]);
-      expect(await worker.request({ op: "vector", query: "", vector, config: app.config, ...options }, 30000)).toMatchObject([{ chunkId: chunk }]);
+      expect(await worker.request({ op: "near-rows", vector, query: {
+        lanes: [{ kinds: ["pages", "memory"], parts: ["body", "ask"], limit: 5 }], among: { sql: "select id from memories where id=?", params: [memory] }, floor: 0.8,
+      } })).toMatchObject([[{ kind: "memory", item: memory, score: near }]]);
+      expect(await worker.request({ op: "vector", query: "", vector, config: app.config, spaces, limit: 2 }, 30000)).toMatchObject([{ chunkId: chunk }]);
     } finally { worker.stop(); }
   }, 60000);
 });

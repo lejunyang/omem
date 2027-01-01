@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
-import { one, run } from "../../../../src/core/db.ts";
-import { remember } from "../../../../src/context/memory/store.ts";
+import { one } from "../../../../src/core/db.ts";
+import { remember, retract } from "../../../../src/context/memory/store.ts";
 import { closeReadProcess } from "../../../../src/context/search/read-process.ts";
 import { setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -20,13 +20,13 @@ async function library() {
   await writePage(app, "personal", "guide", { meta: { title: "差旅指南", asks: ["住宿上限是多少"] }, body: "每晚五百元。" }, { actor: "agent", commit: false });
   await remember(app, { spaceId: "personal", kind: "fact", content: "差旅住宿每晚上限五百元", createdBy: "user" });
   const old = await remember(app, { spaceId: "personal", kind: "fact", content: "周五之前交单据", createdBy: "user" });
-  await run(app.db, "update memories set status = 'retracted' where id = ?", old.id);
+  await retract(app, old.id);
   return app;
 }
-const without = async (a: App) => (await one<{ n: number }>(a.db, `select (select count(*) from chunks where embedding is null) + (select count(*) from memories where embedding is null and status = 'active')
-  + (select count(*) from ask_vectors where embedding is null) n`))!.n;
+const without = async (a: App) => (await one<{ n: number }>(a.db,
+  "select (select count(*) from chunks where embedding is null) + (select count(*) from search_rows where embedding is null and live = 1) n"))!.n;
 
-it("gives every passage, memory in use and question its vector, more than one batch of them", async () => {
+it("gives every passage and every row of what is in use its vector, more than one batch of them", async () => {
   const a = await library();
   setEmbedderForTests(fakeEmbedder());
   expect(await without(a)).toBeGreaterThan(70);

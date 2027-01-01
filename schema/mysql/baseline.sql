@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql。
--- SQLite 最终结构版本 342；MySQL 8.0.31+。
+-- SQLite 最终结构版本 346；MySQL 8.0.31+。
 -- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0
 
 
@@ -202,20 +202,6 @@ create table "ask_other_recipients" (
   key "ask_other_by_ask" ("ask_id"),
   primary key ("user_id","ask_id"),
   foreign key ("ask_id") references "asks" ("id") on update NO ACTION on delete CASCADE
-) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
-
-create table "ask_vectors" (
-  "id" bigint not null auto_increment,
-  "target_type" varchar(64) not null,
-  "target_id" varchar(191) not null,
-  "space_id" varchar(191) not null,
-  "ask" longtext not null,
-  "embedding" longblob,
-  primary key ("id"),
-  key "ask_vectors_embedded" ((embedding is not null),"space_id","target_type","target_id"),
-  key "ask_vectors_pending" ((embedding is null),"space_id","id"),
-  unique key "sqlite_autoindex_ask_vectors_1" ("target_type","target_id",(cast(unhex(sha2("ask",256)) as binary(32)))),
-  key "sqlite_autoindex_ask_vectors_1_prefix" ("target_type","target_id","ask"(191))
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "attention_rules" (
@@ -528,7 +514,9 @@ create table "sources" (
   "reading_store_hint" longtext,
   "visibility_by" longtext,
   "visibility_at" longtext,
+  "chat_cut" bigint not null default (0),
   "rowid" bigint not null auto_increment unique,
+  key "sources_chat_cut" ("chat_cut","kind","deleted_at","updated_at","id"),
   key "sources_uri_route" ("uri"(191),"deleted_at","captured_at","space_id"),
   key "sources_address_title" ("space_id","kind","title"(191)),
   key "sources_cite_state" ("id","hash","kind","deleted_at"),
@@ -568,6 +556,7 @@ create table "chunks" (
   "line_end" bigint not null,
   "text" longtext not null,
   "embedding" longblob,
+  "at" longtext,
   primary key ("id"),
   key "chunks_unembedded" ((embedding is null),"space_id"),
   key "chunks_vector_space" ((embedding is not null),"space_id","id"),
@@ -948,6 +937,18 @@ create table "decisions" (
   key "decisions_at" ("at"),
   key "decisions_scene_at" ("scene","at"),
   primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "definition_files" (
+  "source_id" varchar(191) not null,
+  "space_id" longtext not null,
+  "uri" longtext not null,
+  "file_hash" longtext not null,
+  "index_hash" longtext not null,
+  "updated_at" longtext not null,
+  "rowid" bigint not null auto_increment unique,
+  primary key ("source_id"),
+  foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "design_revisions" (
@@ -2577,7 +2578,6 @@ create table "memories" (
   "reviewed_by" longtext,
   "agent" longtext,
   "tags" longtext not null default ('[]'),
-  "embedding" longblob,
   "folder" varchar(191) not null default (''),
   "asks" longtext not null default ('[]'),
   "visibility" varchar(64) not null default ('space'),
@@ -2587,8 +2587,6 @@ create table "memories" (
   key "memories_visibility" ("visibility","space_id"),
   key "memories_run" ("run_id"),
   key "memories_without_asks" ("asks"(2),"status","space_id","valid_from","valid_to"),
-  key "memories_embedded" ((embedding is not null),"status","space_id"),
-  key "memories_unembedded" ((embedding is null),"space_id"),
   key "memories_folder" ("space_id","folder"),
   key "memories_review" ("reviewed_at","status"),
   key "memories_space" ("space_id","status"),
@@ -2642,13 +2640,6 @@ create table "memory_rejections" (
   "rowid" bigint not null auto_increment unique,
   key "memory_rejections_at" ("at"),
   primary key ("id")
-) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
-
-create table "memory_rowids" (
-  "rowid" bigint not null auto_increment,
-  "memory_id" varchar(191) not null,
-  primary key ("rowid"),
-  unique key "sqlite_autoindex_memory_rowids_1" ("memory_id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "messages" (
@@ -2967,24 +2958,6 @@ create table "page_reads" (
   "n" bigint not null default (0),
   "rowid" bigint not null auto_increment unique,
   primary key ("space_id","slug","day")
-) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
-
-create table "page_rowids" (
-  "rowid" bigint not null auto_increment,
-  "page_id" varchar(191) not null,
-  primary key ("rowid"),
-  unique key "sqlite_autoindex_page_rowids_1" ("page_id")
-) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
-
-create table "page_vectors" (
-  "page_id" varchar(191) not null,
-  "space_id" varchar(191) not null,
-  "hash" longtext not null,
-  "sections" longtext not null,
-  "embedding" longblob not null,
-  "rowid" bigint not null auto_increment unique,
-  key "page_vectors_space" ("space_id"),
-  primary key ("page_id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "page_writes" (
@@ -3691,13 +3664,6 @@ create table "req_nodes" (
   primary key ("id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
-create table "req_rowids" (
-  "rowid" bigint not null auto_increment,
-  "node_id" varchar(191) not null,
-  primary key ("rowid"),
-  unique key "sqlite_autoindex_req_rowids_1" ("node_id")
-) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
-
 create table "req_status" (
   "id" varchar(191) not null,
   "node_id" varchar(191) not null,
@@ -4028,6 +3994,28 @@ create table "search_log" (
   key "search_log_at" ("at"),
   key "search_log_run" ("run_id"),
   primary key ("id")
+) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
+
+create table "search_rows" (
+  "id" bigint not null auto_increment,
+  "kind" varchar(191) not null,
+  "item" varchar(191) not null,
+  "part" longtext not null,
+  "space_id" varchar(191) not null,
+  "section" longtext not null default (''),
+  "live" bigint not null default (1),
+  "at" longtext not null,
+  "version" longtext not null,
+  "title" longtext not null default (''),
+  "also" longtext not null default (''),
+  "text" longtext not null,
+  "place" longtext,
+  "embedding" longblob,
+  primary key ("id"),
+  key "search_rows_embedded" ((embedding is not null),"space_id"),
+  key "search_rows_pending" ((embedding is null),"kind","id"),
+  key "search_rows_space" ("space_id","kind"),
+  key "search_rows_item" ("kind","item")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "search_seen" (

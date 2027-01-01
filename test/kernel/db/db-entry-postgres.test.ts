@@ -218,8 +218,8 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     // The full-text query goes through the search process, which opens its own PostgreSQL connection.
     const chunks = await queryText(main, "pg-entry", "chunk", { terms: queryTerms("退款审批"), spaces: ["personal"], limit: 5 });
     expect(chunks.map(c => c.data.source_id)).toContain(source.id);
-    const memories = await queryText(main, "pg-entry", "memory", { terms: queryTerms("主管签字"), spaces: ["personal"], limit: 5 });
-    expect(memories.map(m => m.id)).toContain(memory.id);
+    const memories = await queryText(main, "pg-entry", "row", { terms: queryTerms("主管签字"), spaces: ["personal"], limit: 5, visibility: { rowKinds: ["memory"] } });
+    expect(memories.map(m => m.data.item)).toContain(memory.id);
     expect(readProcessPids(main).map(p => p.lane)).toContain("sql");
     expect(Number((await one<{ n: number }>(main.db, "select count(*) n from pg_stat_activity where datname = current_database()"))!.n)).toBeGreaterThanOrEqual(2);
     await expect(() => tx(main.db, async () => {

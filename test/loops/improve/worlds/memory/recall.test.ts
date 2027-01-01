@@ -115,7 +115,7 @@ describe("the memories of a library", () => {
 
     // 放回去：之后的都没有了，文字没变的向量还在。
     await putMemories(app, then, { only: true });
-    expect(await all(app.db, "select id, status, superseded_by, embedding is null bare, user_id from memories order by id")).toEqual(
+    expect(await all(app.db, "select m.id, m.status, m.superseded_by, r.embedding is null bare, m.user_id from memories m join search_rows r on r.item = m.id and r.part = 'body' order by m.id")).toEqual(
       sorted.map(id => ({ id, status: "active", superseded_by: null, bare: Number(id === ids.birthday), user_id: id === ids.pref ? "owner" : null })));
     const said = await carried(app, { id: "said", text: "项目 A 周二发布前要做什么？", chat: true, userId: "owner", spaceId: "proj", want: [ids.deploy] });
     expect(said.passive.ids).toContain(ids.deploy);

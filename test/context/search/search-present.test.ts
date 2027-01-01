@@ -18,6 +18,20 @@ describe("snippet", () => {
     expect(snippet(text, "vue", 28)).toBe("…修订\r\n清单\r\n链接\r\nparseVueFile");
     expect(snippet(text, "归档", 8)).toBe("票据\r\n  记录…");
   });
+  it("reaches into a line longer than itself where it is asked to, and changes nothing else", () => {
+    const text = `第一行\n${"先说别的事情。".repeat(100)}退款要先查订单。${"后面又是别的。".repeat(100)}\n第三行`;
+    expect(snippet(text, "退款订单")).not.toContain("查订单");
+    const said = snippet(text, "退款订单", 360, false, true);
+    expect(said).toContain("退款要先查订单。");
+    expect([said.length <= 362, text.includes(said.slice(1, -1))]).toEqual([true, true]);
+    // At the end of the line; and after others that leave no room for it.
+    expect(snippet(`${"先说别的事情。".repeat(100)}退款要先查订单`, "退款订单", 360, false, true)).toMatch(/退款要先查订单$/);
+    const talk = ["退回来的件", "在仓库", "等人签收"].map((s) => `${s}，${"说的是别的。".repeat(30)}`);
+    expect(snippet([...talk, "退款要先查订单"].join("\n"), "退款订单", 360, false, true)).toMatch(/退款要先查订单$/);
+    expect(snippet([...talk, "退款要先查订单"].join("\n"), "退款订单")).not.toContain("查订单");
+    const short = Array.from({ length: 60 }, (_, i) => `第 ${i} 行${i === 41 ? "说的是退款订单" : "说的是排班"}`).join("\n");
+    expect(snippet(short, "退款订单", 360, false, true)).toBe(snippet(short, "退款订单"));
+  });
 });
 
 describe("plainText", () => {

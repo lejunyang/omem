@@ -10,14 +10,14 @@ try {
   const db = sqlDriverDb(writer), observer = sqlDriverDb(monitor);
   const index = await PostgresTextSwitch.open({} as App, db); // put only uses the caller's connection.
   await tx(db, async () => {
-    await run(db, "update pages set asks=asks where id=?", record.id);
+    await run(db, "update search_rows set text=text where id=?", Number(record.id));
     parentPort!.postMessage("locked");
     const deadline = Date.now() + 10000;
     while (!(await one<{ blocked: number }>(observer, "select exists(select 1 from pg_stat_activity where pid=? and wait_event_type='Lock') blocked", parentPid))!.blocked) {
-      if (Date.now() > deadline) throw new Error("rebuild never waited for the page row");
+      if (Date.now() > deadline) throw new Error("rebuild never waited for the row");
       await new Promise(resolve => setTimeout(resolve, 10));
     }
-    await index.put("page", [record]);
+    await index.put("row", [record]);
   });
   parentPort!.postMessage("done");
 } catch (error) { parentPort!.postMessage({ error: String(error) }); }

@@ -1,6 +1,6 @@
 import { seqFilter, seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, expect, it } from "vitest";
-import { setEmbedderForTests, embedPending, embedPendingMemories } from "../../../../src/context/search/vectors/embeddings.ts";
+import { setEmbedderForTests, embedPending, embedPendingRows } from "../../../../src/context/search/vectors/embeddings.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { nearMemories } from "../../../../src/context/memory/passive.ts";
@@ -126,7 +126,7 @@ it("主动带上的记忆：私聊里带，群里不带", async () => {
   f.app.config.embeddings.provider = "local";
   setEmbedderForTests(fakeEmbedder());
   await embedPending(f.app);
-  while (await embedPendingMemories(f.app)) {}
+  while (await embedPendingRows(f.app)) {}
   await f.set("private");
   const near = (runId: string) => readingForRun(f.app, runId, () => nearMemories(f.app, { text: `${WORD}的预算是三万`, spaces: [f.own], userId: "writer", threshold: 0, limit: 10 }));
   expect((await near("r_dm")).map(h => h.memory.id)).toContain(f.memory);

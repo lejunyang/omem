@@ -25,7 +25,7 @@ describe.skipIf(!!reason)("pg_textsearch backend", () => {
     fixture = withPgTextsearch(runtime!, async (database, pg) => {
       db = database; dir = pg.dir; await copyTextMainTables(app.db, db);
       index = new PostgresPgTextsearchIndex(db); await index.create("chunk");
-      const owners = await index.owners("chunk", "", 500, false);
+      const owners = await index.owners("chunk", "", 500);
       await index.put("chunk", owners.map(r => ({ id: r.id, spaceId: r.spaceId, titleTerms: terms(r.title), bodyTerms: terms(r.body) })));
       ready(); await gate;
     }).catch(fail);

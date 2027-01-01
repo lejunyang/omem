@@ -49,7 +49,7 @@ beforeEach(async () => {
   app.config.agents.groups = [{ id: "cheap", name: "省", items: [{ profile: "small" }] }] as never;
   await createSpace(app, { id: "shop", name: "示例商城" });
   source = (await upsertSource(app, { spaceId: "shop", kind: "doc", title: "退款说明", uri: "test:refund", text: "退款申请提交后由渠道处理。\n签收七天内可以自己申请退款。\n" } as never)).id;
-  await writePage(app, "shop", "cases/old", { meta: { title: "退款没到账", summary: "多久到账", kind: "guide" }, body: "渠道处理要三个工作日，超过再去查渠道单号。" }, { actor: "user" });
+  await writePage(app, "shop", "cases/old", { meta: { title: "退款没到账", summary: "多久到账", kind: "guide" }, body: "渠道处理要三个工作日[依据](omem://spaces/shop/sources/文档/退款说明.md#L1)，超过再去查渠道单号。" }, { actor: "user" });
   gate = tool => tool("submit_page_gate", { verdict: "drop", reason: "记的是一次沟通，过后不会再查", quote: "周三和仓库电话沟通了一次" });
   planPages = [];
 });
@@ -114,7 +114,8 @@ describe("新写的页先判该不该单独成页", () => {
   });
 
   it("已有页装得下的，把草稿交给那一页的一次修改", async () => {
-    gate = tool => tool("submit_page_gate", { verdict: "merge", page: "cases/old", reason: "那一页已经在讲多久到账", quote: "渠道处理要三个工作日" });
+    // 判的角色读那一页时引用是编号。
+    gate = tool => tool("submit_page_gate", { verdict: "merge", page: "cases/old", reason: "那一页已经在讲多久到账", quote: `渠道处理要三个工作日[依据](src:${source}#L1)，超过再去查` });
     const { plan, write } = await planned(page("cases/slow", "到账很慢"));
     const [revision] = await queued();
     expect(revision).toMatchObject({ parentId: write.id, input: { brief: { slug: "cases/old" } } });

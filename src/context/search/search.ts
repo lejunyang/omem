@@ -29,7 +29,7 @@ import { entryResolver } from "../sources/shared/access.ts";
 import { type Candidate } from "./candidates.ts";
 import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
-import { andNot, PASSAGE } from "./context-off.ts";
+import { andNot, PASSAGE, sourceColumns } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { now } from "../../core/util.ts";
 
@@ -256,7 +256,8 @@ function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["h
     sourceKind: r.kind,
     lineStart: r.line_start,
     lineEnd: r.line_end,
-    snippet: snippet(r.text, query, 360, keepWholeRefs),
+    // Several readers: each reference in it is checked for them, and one that lost its front would not be seen.
+    snippet: snippet(r.text, query, 360, keepWholeRefs, !keepWholeRefs),
     ...(r.attention ? { attention: r.attention } : {}),
     hash: r.hash,
     at: r.at,
@@ -348,11 +349,11 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   if (scope.code && route.symbol) {
     const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
     if (idents.length) {
-      const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude);
-      const closed = andNot(scope.skip, PASSAGE);
+      const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude), file = sourceColumns("s");
+      const closed = andNot(scope.skip, file);
       const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string; at: string }>(
         app, "symbol",
-        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri, ${PASSAGE.at} at
+        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri, ${file.at} at
          from symbols y join sources s on s.id = y.source_id
          where lower(y.name) in (${idents.map(() => "?").join(",")}) ${sf.sql}${underIds ? " and y.source_id in (select value from json_each(?))" : ""} and s.deleted_at is null${closed.sql}
          order by y.exported desc, (y.line_end - y.line_start) desc limit 30`,
@@ -502,7 +503,12 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // Entries must be checked through their target. Filter before a hidden copy can claim the first
   // position, contribute its id to sameAs/elsewhere, or reach a reranker.
   const readable = opts.readers ? await visibleHitsFor(app, opts.readers, hits, entry ? entryResolver(app) : undefined) : hits;
-  // A symbol hit and a chunk covering the same lines are the same evidence.
+  // A symbol hit and a chunk covering the same lines are the same evidence, and so are the pieces of one chat message.
+  // Two segments of a chat are not: they only share the few messages that lead from one into the other (sources/chunk.ts).
+  const sameLines = (a: Hit, b: Hit) => {
+    const [from, to] = [Math.max(a.lineStart!, b.lineStart!), Math.min(a.lineEnd!, b.lineEnd!)];
+    return from <= to && (a.sourceKind !== "chat" || [a, b].some((h) => h.lineStart === from && h.lineEnd === to));
+  };
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
   const cap = opts.perSource ?? 3;
@@ -539,9 +545,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
       continue;
     }
     if (h.type === "chunk" || h.type === "symbol") {
-      const dup = out.find(
-        (o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && o.lineStart! <= h.lineEnd! && h.lineStart! <= o.lineEnd!,
-      );
+      const dup = out.find((o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && sameLines(o, h));
       if (dup) {
         merged++;
         dup.score += h.score / 2;

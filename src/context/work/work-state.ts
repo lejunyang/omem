@@ -3,6 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { truncate } from "../../core/util.ts";
+import { shownText } from "../shared/addresses/visibility.ts";
 import { checkSlug, deletePage, movePages, openPage, pageExists, readPage, writePage } from "../wiki/store.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 
@@ -138,6 +139,7 @@ export function keepOwnerSection(before: string, after: string): string {
   const mine = sectionOf(before, OWNER_SECTION);
   if (!mine) return after;
   const theirs = sectionOf(after, OWNER_SECTION);
+  if (theirs?.text === mine.text) return after;
   if (theirs) return `${after.slice(0, theirs.start)}${mine.text}\n\n${after.slice(theirs.end).replace(/^\n+/, "")}`.trimEnd();
   return `${after.trimEnd()}\n\n${mine.text}`;
 }
@@ -153,13 +155,16 @@ async function pageOrNull(app: App, slug: string) {
   }
 }
 
+/** Part of the work state put into a task: its citations by id, as read_page gives them. */
+export const toldText = async (app: App, text: string) => (await shownText(app, text, [(await spaceJobUser(app, WORK_STATE_SPACE))!])).text;
+
 /** The work state in a few hundred characters: the page's 摘要 section (else its summary line), capped. */
 export async function workStateBrief(app: App, chars = app.config.workState.briefChars, withTools = true): Promise<string> {
   if (!moduleEnabled("work")) return "";
   const p = await pageOrNull(app, WORK_STATE_PAGE);
   if (!p) return "";
   const s = sectionOf(p.body, SUMMARY_SECTION);
-  const text = (s ? s.text.replace(/^##[^\n]*\n/, "") : String(p.meta.summary ?? "")).trim();
+  const text = (await toldText(app, s ? s.text.replace(/^##[^\n]*\n/, "") : String(p.meta.summary ?? ""))).trim();
   return text ? `${truncate(text, chars)}\n（整理于 ${String(p.meta.updated ?? p.updatedAt.slice(0, 10))}${withTools ? `；全文 read_page(space="personal", page="${WORK_STATE_PAGE}")` : ""}）` : "";
 }
 
