@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 342；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 344；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -972,7 +972,7 @@ CREATE INDEX chat_reads_run on chat_reads(run_id);
 CREATE UNIQUE INDEX chat_settings_sync on chat_settings(sync_key) where sync_key != '';
 
 -- index: chunks_unembedded
-CREATE INDEX chunks_unembedded on chunks(space_id) where embedding is null;
+CREATE INDEX chunks_unembedded on chunks(space_id, id) where embedding is null;
 
 -- index: chunks_vector_space
 CREATE INDEX chunks_vector_space on chunks(space_id, id) where embedding is not null;

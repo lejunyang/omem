@@ -39,6 +39,8 @@ type Reply = { id: number; ready?: boolean; result?: unknown; error?: string; ti
 export class SearchTimeout extends Error {
   constructor() { super("检索通道超时"); this.name = "SearchTimeout"; }
 }
+/** The process itself failed, whatever it was asked. */
+export class ReadProcessGone extends Error {}
 
 /** What a query gets when its caller names no limit, counted from the moment the process takes work. OMEM_READ_WAIT_MS: for tests on a busy machine. */
 const QUERY_MS = Number(process.env.OMEM_READ_WAIT_MS) || 5000;
@@ -105,7 +107,7 @@ export class ReadProcess {
     };
     child.on("message", ready);
     child.on("exit", () => clearTimeout(hung));
-    child.on("error", () => { if (this.child === child) this.active?.reject(new Error("检索进程无法启动")); });
+    child.on("error", () => { if (this.child === child) this.active?.reject(new ReadProcessGone("检索进程无法启动")); });
     child.on("exit", (code, signal) => {
       if (this.child !== child) return;
       // Not stopped by us (stop() lets go of the child first) and not its own idle exit: it died.
@@ -113,7 +115,7 @@ export class ReadProcess {
         readCrashes.push({ at: Date.now(), why: signal ?? `exit ${code}` });
         this.setback();
       }
-      this.active?.reject(new Error("检索进程已退出"));
+      this.active?.reject(new ReadProcessGone("检索进程已退出"));
       this.child = null;
       this.up = false;
       this.model = null;
@@ -203,7 +205,7 @@ export class ReadProcess {
       if (job.op === "vector" || job.op === "prepare") this.listenForVectorChanges(child);
       return new Promise<Reply>((resolve, reject) => {
         // What is left of the time in whole milliseconds, not when it ends: the process counts from when the message arrives.
-        const send = () => child.send({ id, job, left: Math.round(left()) }, (e) => { if (e) finish(new Error("检索进程通信失败")); });
+        const send = () => child.send({ id, job, left: Math.round(left()) }, (e) => { if (e) finish(new ReadProcessGone("检索进程通信失败")); });
         const finish = (e?: Error, value?: Reply) => {
           child.off("message", message);
           this.onUp.delete(send);
@@ -238,7 +240,7 @@ export class ReadProcess {
 
   stop() {
     this.queue = { waiting: 0 };
-    this.active?.reject(new Error("检索进程已停止"));
+    this.active?.reject(new ReadProcessGone("检索进程已停止"));
     this.child?.kill("SIGKILL");
     this.child = null;
     this.up = false;

@@ -117,7 +117,7 @@
 | --- | --- | --- | --- |
 | 材料/聊天 | activity、repo-sync、digest、archive-sweep、note-review | 无 | 导入触发整理与归属判断；启动时继续回填引用锚、刷新索引。`sources/jobs/ingest.ts`、`sources/intake/archive.ts`、`sources/quality/audit.ts` |
 | 页面 | wiki-coverage、wiki-resolve、quality-audit | miss-scout | 材料变化触发 linter，写后检查、目录整理、提名写作不全依赖定时。`wiki/upkeep.ts`、`wiki/verify.ts`、`wiki/distill/tasks.ts` |
-| 问法/检索 | 无独立必开的问法补写任务 | asks-backfill | 写页面和记忆时更新问法。服务启动后定期补齐向量。见 `search/asks/*`、`main.ts` |
+| 问法/检索 | 无独立必开的问法补写任务 | asks-backfill | 写页面和记忆时更新问法。向量由后台的队补齐。见 `search/asks/*`、`search/vectors/encode-turns.ts` |
 | 记忆 | memory-review、memory-organize、dream | 无 | 写前校验；被引用记忆复核；digest 合并；`memory/jobs/review.ts`、`dream-consolidate.ts` |
 | 人物/工作近况 | work-state | 无 | 整理写共享画像；stale 是读取和维护时判定，不是独立“人物定时”。`sources/profiles.ts`、`work/work-state-job.ts` |
 | 事项/工作线/流程 | heartbeat、item-sweep、item-digest、item-provider-sync、object-poll | brief | 变化触发跟进、提交归属/核对、提醒；周报 weekly-report 默认开。`items/changes/*`、`loops/flows/engine.ts`、`loops/supervise/weekly-report.ts` |

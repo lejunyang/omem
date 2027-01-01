@@ -1,9 +1,10 @@
-import { seqEach, seqFlatMap } from "../../../core/seq.ts";
+import { seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, type Db, iterate, one, run, tx } from "../../../core/db.ts";
+import { all, type Db, iterate, one, run } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
 import { runDataSince } from "../../../kernel/base/retention.ts";
 import { readProcess } from "../read-process.ts";
+import { type Encode, type Refused, storeBatch } from "../vectors/encode-refused.ts";
 import { pack, storedScore } from "../vectors/vector-codec.ts";
 
 /**
@@ -34,16 +35,16 @@ export async function recordUses(app: App, use: SearchUse) {
       use.runId, use.userId, use.conversationId, use.origin ?? null, at, text, JSON.stringify(cited), JSON.stringify(opened));
 }
 
-/** The next `limit` texts without a vector (embeddings.ts `embedPendingUses`). A provider kept to some spaces gets none: a question may be about any. */
-export async function embedUses(app: App, spaces: readonly string[] | undefined, limit: number, encode: (texts: string[]) => Promise<Float32Array[] | null>): Promise<number> {
+/** The newest `limit` texts without a vector (embeddings.ts `embedPendingUses`). A provider kept to some spaces gets none: a question may be about any. */
+export async function embedUses(app: App, spaces: readonly string[] | undefined, limit: number, refused: Refused, encode: Encode): Promise<number> {
   if (spaces) return 0;
-  const rows = await all<{ id: number; text: string }>(app.db, "select id, text from search_uses where embedding is null order by id limit ?", limit);
-  if (!rows.length) return 0;
-  const vectors = await encode(rows.map((r) => r.text));
+  const said = (r: { text: string }) => r.text;
+  const rows = refused.pick(await all<{ id: number; text: string }>(app.db, "select id, text from search_uses where embedding is null order by id desc limit ?", limit + refused.size), said, limit);
+  const vectors = rows.length ? await encode(rows.map(said)) : null;
   if (!vectors) return 0;
-  await tx(app.db, () => seqEach(rows, (r, i) => run(app.db, "update search_uses set embedding = ? where id = ? and text = ?", pack(vectors[i]), r.id, r.text)));
-  return rows.length;
+  return storeBatch(app, refused, rows, said, vectors, (r, v) => run(app.db, "update search_uses set embedding = ? where id = ? and text = ?", pack(v), r.id, r.text));
 }
+export const pendingUses = async (app: App, spaces?: readonly string[]) => (spaces ? 0 : (await one<{ n: number }>(app.db, "select count(*) n from search_uses where embedding is null"))!.n);
 
 export const anyUses = async (app: App) => !!await one(app.db, "select 1 from search_uses where embedding is not null limit 1");
 

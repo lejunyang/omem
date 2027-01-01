@@ -17,7 +17,7 @@ import { useProcessZone } from "./core/util.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { consumerActive, contextActive } from "./kernel/modules/context-state.ts";
-import { embedPending, embedPendingMemories, embedPendingAsks, embedPendingFindings, embedPendingPages, embedPendingUses } from "./context/search/vectors/embeddings.ts";
+import { startEncoding } from "./context/search/vectors/embeddings.ts";
 import { readProcess } from "./context/search/read-process.ts";
 import { fitRerankProcesses } from "./context/search/rerank.ts";
 import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
@@ -311,23 +311,7 @@ async function start(app: App, opts: BootOptions) {
       void import("./context/search/vectors/vectors.ts").then((m) => dbAfter(() => m.pruneVectorLog(app))).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
     }, 3600_000).unref();
     {
-      const loop = async () => {
-        try {
-          while ((await embedPending(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          // Memories, and the questions written for pages and memories, are embedded only while their kind is on.
-          while (contextActive("memory") && (await embedPendingMemories(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while ((contextActive("pages") || contextActive("memory")) && (await embedPendingAsks(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          // A first pass over reading results, past questions and every page takes hours: a minute of it at a time, so that new materials come first.
-          const until = Date.now() + 60_000;
-          while (Date.now() < until && (await embedPendingFindings(app)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while (Date.now() < until && (await embedPendingUses(app)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while (contextActive("pages") && Date.now() < until && (await embedPendingPages(app)) > 0) await new Promise((r) => setTimeout(r, 10));
-        } catch (e) {
-          console.warn("[omem] 向量化失败：", (e as Error).message);
-        }
-        setTimeout(() => dbEvent(() => loop()), 30_000).unref();
-      };
-      setTimeout(() => dbEvent(() => loop()), 3000).unref();
+      startEncoding(app);
       // The processes that answer full-text queries: started now, the first search does not wait for them.
       const warming = setTimeout(() => readProcess(app).warm(), 500).unref();
       app.events.once("close", () => clearTimeout(warming));

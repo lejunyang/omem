@@ -1,9 +1,9 @@
-import { seqEach } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, type Db, iterate, one, run, tx } from "../../../core/db.ts";
+import { all, type Db, iterate, one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { type ClassRule, matchesClassRule } from "../../../kernel/modules/context-classes.ts";
 import { readProcess } from "../read-process.ts";
+import { type Encode, type Refused, storeBatch } from "./encode-refused.ts";
 import { pack, storedScore } from "./vector-codec.ts";
 
 /**
@@ -28,16 +28,17 @@ export const embeddedFindings = async (app: App, spaces?: readonly string[]) =>
 export const anyFindings = async (app: App) => !!await one(app.db, `select 1 from source_findings where embedding is not null and ${CURRENT} limit 1`);
 
 /** The newest `limit` without a vector (embeddings.ts `embedPendingFindings`); once none is left, those too old to be looked at give theirs back. */
-export async function embedFindings(app: App, spaces: readonly string[] | undefined, limit: number, encode: (texts: string[]) => Promise<Float32Array[] | null>): Promise<number> {
-  const rows = await all<{ id: string; topic: string | null; summary: string }>(app.db, `select id, topic, summary ${waiting(spaces)} order by created_at desc limit ?`, since(), ...(spaces ?? []), limit);
-  if (!rows.length) {
+export async function embedFindings(app: App, spaces: readonly string[] | undefined, limit: number, refused: Refused, encode: Encode): Promise<number> {
+  const left = await all<{ id: string; topic: string | null; summary: string }>(app.db, `select id, topic, summary ${waiting(spaces)} order by created_at desc limit ?`, since(), ...(spaces ?? []), limit + refused.size);
+  if (!left.length) {
     await run(app.db, `update source_findings set embedding = null where id in (select id from source_findings where embedding is not null and ${CURRENT} and created_at < ? limit 500)`, since());
     return 0;
   }
-  const vectors = await encode(rows.map((r) => (r.topic ? `${r.topic}\n${r.summary}` : r.summary)));
+  const said = (r: { topic: string | null; summary: string }) => (r.topic ? `${r.topic}\n${r.summary}` : r.summary);
+  const rows = refused.pick(left, said, limit);
+  const vectors = rows.length ? await encode(rows.map(said)) : null;
   if (!vectors) return 0;
-  await tx(app.db, () => seqEach(rows, (r, i) => run(app.db, "update source_findings set embedding = ? where id = ? and summary = ?", pack(vectors[i]), r.id, r.summary)));
-  return rows.length;
+  return storeBatch(app, refused, rows, said, vectors, (r, v) => run(app.db, "update source_findings set embedding = ? where id = ? and coalesce(topic, '') = ? and summary = ?", pack(v), r.id, r.topic ?? "", r.summary));
 }
 
 export type FindingOptions = {

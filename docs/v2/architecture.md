@@ -140,7 +140,7 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 
 示例中的维度和门槛需按所选模型调整。`dimensions` 可省略，支持变长向量的模型才填写。向量一次请求的 `batch` 为 1–256，默认 32；`timeoutMs` 默认 5000 ms（1–120000 ms）。旧 `provider: "openai"` 读取时归一成 `api`，原有 `url` 和 `apiKeyEnv` 继续有效。
 
-云端向量会收到材料分块、记忆正文和查询；云端重排会收到查询和候选正文。确认外发内容可接受后再启用。向量请求为 `POST <url>/embeddings`，包含 `model`、`input: string[]` 和可选 `dimensions`。宿主按批核对条数、索引、维度和有限数值，整批成功后归一化、落库；不保存半批结果。429、5xx 和超时最多试三次，退避也包含在总时限内。其他 4xx 直接记错误。查询失败退回没有向量的检索；写入失败保留积压，暂停 30 秒后再试，不切换模型。
+云端向量会收到材料分块、记忆正文和查询；云端重排会收到查询和候选正文。确认外发内容可接受后再启用。向量请求为 `POST <url>/embeddings`，包含 `model`、`input: string[]` 和可选 `dimensions`。宿主按批核对条数、索引、维度和有限数值，都对才归一化。429、5xx 和超时最多试三次，退避也包含在总时限内。其他 4xx 不重试。查询失败退回没有向量的检索。写入时服务只是不收其中几段，就找出这几段隔一阵单独再试，别的照常落库；整批都没成时保留积压，暂停 30 秒后再试，不切换模型（[后台怎么补](context/recall.md#向量在后台怎么补)）。
 
 本地、云端和插件向量共享同一组索引。改变模型、维度或服务地址会清空旧的分块和记忆向量，并重新排队。关闭向量保留索引。通过 `PUT /api/settings` 保存时先返回 HTTP 409 和 `{ confirmation: "embedding-model", clear, rebuild, pending, token, to }`，配置仍未生效；确认后用相同内容和 `?confirmEmbedding=<token>` 再保存。同名服务返回不同长度时，查询降级、写入暂停，旧向量保留。核对服务后可重新保存当前向量配置，确认数量后按新维度重建。这个确认也用于本地模型。命令行换本地模型使用 `--confirm-rebuild <token>`，setup 向导会列出数量再询问。
 
@@ -156,13 +156,13 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 | `POST /api/search/rerank/test` | 未保存的 `rerank` 字段，云端字段放在 `api` 下 | `{ ok, results: [{ index, score }], elapsedMs, error }`；成功时按分数降序 |
 | `GET /api/search/providers` | 无 | `embeddings`、`rerank` 当前状态，以及 `embedders`、`retrievers`、`rerankers` 可选列表和 `config` |
 
-检测失败返回 `ok: false` 和最多 500 字符的脱敏错误。向量状态包含来源、模型、维度、最近耗时和错误、`pending` 积压、`excludedSpaces`、`excludedReason`；`state` 为 `off / idle / ready / failed / paused / unavailable / model-changed`。重排状态包含当前来源、插件名称、`lastProvider` 实际评分来源、`lastMs` 和 `lastError`。插件自己算向量的注册方法和升级处理见 [plugins.md](plugins.md#自己算向量)。
+检测失败返回 `ok: false` 和最多 500 字符的脱敏错误。向量状态包含来源、模型、维度、最近耗时和错误、`pending` 积压、按类拆开的 `queues`（`[{ id, label, pending, refused?, reason? }]`，关着的类不在里面）、`excludedSpaces`、`excludedReason`；`state` 为 `off / idle / ready / failed / paused / unavailable / model-changed`。重排状态包含当前来源、插件名称、`lastProvider` 实际评分来源、`lastMs` 和 `lastError`。插件自己算向量的注册方法和升级处理见 [plugins.md](plugins.md#自己算向量)。
 
 网页入口在 **设置 → 知识 → 检索与记忆**。`web/src/modules/settings/views/Search.vue` 同时挂载两张卡。两者都能选本机模型或云端接口。有对应插件时还会列出插件，云端配置可以先点“试一下”再保存。
 
 | 卡片 | 已接入的操作 | 实现 |
 | --- | --- | --- |
-| 向量检索 | 可以选“不用”。显示积压、错误和没有向量的空间。保存遇到 409 时列出清空和重算数量，点“换并重算”才带确认令牌重发 | `web/src/modules/search/components/EmbeddingSettings.vue` |
+| 向量检索 | 可以选“不用”。按类列出还差多少，显示错误、服务不收的条数和没有向量的空间。保存遇到 409 时列出清空和重算数量，点“换并重算”才带确认令牌重发 | `web/src/modules/search/components/EmbeddingSettings.vue` |
 | 重排 | 开启后选择来源，调整条数、长度和超时。记忆重排及本机和非本机的门槛在“对话前带上相关记忆”里单独设 | `web/src/modules/search/components/RerankSettings.vue` |
 
 ### 检索结果和材料范围

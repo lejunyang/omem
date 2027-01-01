@@ -101,7 +101,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 868,
+      "count": 870,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -201,10 +201,11 @@
         "src/context/search/sql/text-read.ts": 2,
         "src/context/search/sqlite-text-index.ts": 17,
         "src/context/search/uses/uses.ts": 1,
+        "src/context/search/vectors/chunk-backlog.ts": 2,
         "src/context/search/vectors/embedding-index.ts": 8,
-        "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/search/vectors/embeddings.ts": 2,
         "src/context/search/vectors/finding-vectors.ts": 6,
-        "src/context/search/vectors/page-vectors.ts": 1,
+        "src/context/search/vectors/page-vectors.ts": 2,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/shared/range.ts": 4,
         "src/context/sources/catalog.ts": 4,
@@ -1720,14 +1721,15 @@
       }
     },
     "indexed by": {
-      "count": 70,
+      "count": 72,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/memory/passive.ts": 1,
         "src/context/metrics/omem-usage.ts": 1,
         "src/context/search/browser/browser-context-query.ts": 3,
+        "src/context/search/vectors/chunk-backlog.ts": 3,
         "src/context/search/vectors/embedding-index.ts": 12,
-        "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/search/vectors/embeddings.ts": 2,
         "src/context/search/vectors/near.ts": 1,
         "src/context/sources/store.ts": 1,
         "src/context/wiki/distill.ts": 1,

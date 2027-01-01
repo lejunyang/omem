@@ -25,6 +25,8 @@ export async function inspectSchema(db: Db): Promise<CheckSchema> {
   notes.push("FTS5 虚拟表和影子表不建；80 个 AFTER 行级触发器由 triggers.sql 安装，完整来源与状态列入 deferred.json。检查不创建占位 FTS 表。");
   return schema;
 }
+/** Indexes with other columns than on SQLite. There each ends with the row number, which taking a space's latest passages relies on (context/search/vectors/chunk-backlog.ts). */
+const INDEX_COLUMNS: Record<string, string> = { chunks_unembedded: "(space_id, id)" };
 /** `jsonb = false` renders the JSON columns as text: the static check's comparison (`sql-pg-check.ts --jsonb`). */
 export function schemaObjects(schema: CheckSchema, jsonb = true): SchemaObject[] {
   const objects: SchemaObject[] = [], { tables } = schema;
@@ -54,7 +56,8 @@ export function schemaObjects(schema: CheckSchema, jsonb = true): SchemaObject[]
   }
   for (const table of tables.filter(t => !t.virtual)) {
     for (const index of table.indexes.filter(i => i.sql)) {
-      const result = translate(index.sql!, "postgres", { tables }); objects.push({ name: index.name, kind: "index", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
+      const columns = INDEX_COLUMNS[index.name], sql = columns ? index.sql!.replace(/\([^()]*\)/, columns) : index.sql!;
+      const result = translate(sql, "postgres", { tables }); objects.push({ name: index.name, kind: "index", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
     }
   }
   for (const { table, name, clause } of foreignKeys(tables)) {
