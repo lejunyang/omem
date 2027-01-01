@@ -1,4 +1,4 @@
-import type { Api, Run, RunEvent } from "./api";
+import { followEvents, type Api, type Run, type RunEvent } from "./api";
 import type { Ai } from "./chat-input";
 
 export type Live = { id: string; text: string; phase: string; tools: string[]; model: string };
@@ -70,33 +70,11 @@ export class ChatStream {
   }
 
   private async events() {
-    const { signal } = this.controller;
-    const res = await this.api.response(`/api/events?run=${encodeURIComponent(this.id)}`, { signal });
-    if (!res.ok || !res.body || !res.headers.get("content-type")?.startsWith("text/event-stream")) {
-      await res.body?.cancel();
-      return;
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let rest = "";
-    try {
-      while (!signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done || signal.aborted) return;
-        const lines = (rest + decoder.decode(value, { stream: true })).split("\n");
-        rest = lines.pop()!;
-        if (rest.length > 4_000_000) return;
-        for (const line of lines) {
-          if (!line.startsWith("data:")) continue;
-          const e = JSON.parse(line.slice(5)) as Update;
-          if (e.runId !== this.id) continue;
-          if (e.type === "run-event" && e.event) this.apply({ ...e.event, seq: e.seq });
-          if (e.type === "run") void this.poll();
-        }
-      }
-    } finally {
-      await reader.cancel();
-    }
+    await followEvents<Update>(this.api, `/api/events?run=${encodeURIComponent(this.id)}`, this.controller.signal, (e) => {
+      if (e.runId !== this.id) return;
+      if (e.type === "run-event" && e.event) this.apply({ ...e.event, seq: e.seq });
+      if (e.type === "run") void this.poll();
+    });
   }
 
   private async poll() {

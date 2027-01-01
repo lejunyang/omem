@@ -87,6 +87,7 @@ import { seedOwnRules } from "./doc-screens-own-rules.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
 import { seedAcceptance, seedFlowDecision, seedReceipt } from "./doc-screens-flow.ts";
+import { seedTour } from "./doc-screens-tour.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
 import { seedWorldResults } from "./doc-screens-worlds.ts";
 import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
@@ -477,6 +478,7 @@ writeFileSync(join(wtPath, "README.md"), "# 示例商城\n\n订单、退款与�
 sh(wtPath, "add", "-A");
 const patch = git(wtPath, ["diff", "--cached", "--no-color", "HEAD"]).stdout;
 writeFileSync(join(app.runsDir, r.id, "patches", "shop.patch"), patch);
+await seedTour(app, { runId: r.id, base, patch, prd });
 const stat = sh(wtPath, "diff", "--cached", "--stat", "HEAD");
 const checks = ["reviewer", "review-business", "review-arch", "review-history", "review-style"];
 const points = [
@@ -2995,7 +2997,7 @@ if (!scenarioB && (serveOnly || !only || only.includes("team-tracking-receipt"))
   await seedReceipt(app, "receipt-team");
 }
 let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
-if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-review", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview", "topic-watch"].includes(s))) {
+if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-review", "team-tracking-trial", "flow-acceptance"].includes(s))) {
   const spaceId = "shipping";
   await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
   for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
@@ -3035,8 +3037,6 @@ if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-
   }
   acceptance = await seedAcceptance(app, spaceId, trialThread);
 }
-if (!scenarioB && (serveOnly || !only || only.some(s => ["topic-records", "topic-preview", "topic-watch"].includes(s))))
-  await (await import("./doc-screens-topics.ts")).seedTopics(app);
 const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
   status: "ready", at: new Date().toISOString(), space: "shop", command: "workkit install", origin: "agent", evidence: ["AGENTS.md", "package.json"],
@@ -3596,6 +3596,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "review-overview", path: `/code/${r.id}` },
   { name: "review-checks", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: "评审" }).click(); await p.locator(".chead").nth(1).click(); await p.waitForTimeout(300); } },
   { name: "review-change", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: /变更/ }).click(); await p.locator(".pick", { hasText: "补测试与说明" }).click(); await p.waitForTimeout(900); await p.getByRole("button", { name: "下一处" }).click(); await p.waitForTimeout(1200); } },
+  { name: "code-tour", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: "导读" }).click(); await p.locator(".tour .rail").waitFor(); await p.waitForTimeout(400); } },
+  { name: "code-tour-step", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: "导读" }).click(); await p.locator(".tour .rail button", { hasText: "优惠按已发货的行分摊" }).click(); await p.waitForTimeout(900); } },
+  { name: "code-tour-finish", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: "导读" }).click(); await p.locator(".tour .rail button", { hasText: "收尾" }).click(); await p.waitForTimeout(500); } },
   { name: "review-split-diff", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: /变更/ }).click(); await p.getByRole("radio", { name: "左右" }).click(); await p.getByRole("radio", { name: "文件" }).click(); await p.locator(".tree .row-btn.file").first().click(); await p.waitForTimeout(1200); } },
   { name: "review-activity", path: `/code/${r.id}`, prepare: async (p) => { await p.getByRole("tab", { name: "活动" }).click(); await p.waitForTimeout(500); await p.locator(".seg-head").last().click(); await p.waitForTimeout(300); await p.locator(".sess-head").nth(1).click(); await p.waitForTimeout(300); } },
   // A long delegation in its ninth round: the stage review check by check, and the round split into coding, the host's check and the review.
@@ -3735,6 +3738,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "design-own", path: `/code/designs/${ownDesign.id}` },
   { name: "design-external", path: `/code/designs/${extDesign.id}` },
   { name: "review-change-mobile", path: `/code/${r.id}`, width: 390, prepare: async (p) => { await p.getByRole("tab", { name: /变更/ }).click(); await p.waitForTimeout(400); } },
+  { name: "code-tour-mobile", path: `/code/${r.id}`, width: 390, prepare: async (p) => { await p.getByRole("tab", { name: "导读" }).click(); await p.locator(".tour .rail button", { hasText: "优惠按已发货的行分摊" }).click(); await p.waitForTimeout(900); } },
   // 评审页：问题发到合并请求以后的状态，和发布、读讨论的入口。
   { name: "review-sync", path: `/code/${r.id}`, prepare: async (p) => {
     await p.locator(".rsync").waitFor();
@@ -4222,22 +4226,6 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
-  { name: "topic-watch", path: "/topics", space: "personal", prepare: async p => {
-    await p.getByRole("button", { name: "待复查 1" }).click();
-    await p.getByRole("dialog", { name: "个人订阅" }).getByText("停止订阅").waitFor();
-    await p.mouse.move(4, 4);
-  } },
-  { name: "topic-records", path: "/topics", space: "personal", prepare: async p => {
-    await p.getByRole("heading", { name: /PJ-2041/ }).first().waitFor();
-    await p.mouse.move(4, 4);
-  } },
-  { name: "topic-preview", path: "/topics", space: "shipping", prepare: async p => {
-    await p.getByRole("button", { name: "修改", exact: true }).click();
-    await p.getByLabel("专题名称").fill("交付版本与验收分工");
-    await p.getByRole("button", { name: "预览影响" }).click();
-    await p.getByRole("button", { name: "提出并查看" }).waitFor();
-    await p.mouse.move(4, 4);
-  } },
   { name: "team-tracking-trial", path: "/tracking/shipping?tab=settings", space: "shipping", prepare: async p => {
     await p.getByRole("button", { name: "复核试点" }).click();
     const sheet = p.getByRole("dialog", { name: "交付试点复核" });

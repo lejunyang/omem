@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { all, one, openDb, run, SCHEMA_VERSION, stopDbThreads, type Db } from "../../src/core/db.ts";
+import { all, exec, one, openDb, run, SCHEMA_VERSION, stopDbThreads, type Db } from "../../src/core/db.ts";
 import { modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { App } from "../../src/core/app.ts";
@@ -133,10 +133,8 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
   it("upgrades an existing database with no module version table without changing core versions", async () => {
     const target = home("existing"), driver = postgresDriver(target, loadConfig(target));
     try {
-      setModulesForTests([]);
       const dir = scripts();
-      writeFileSync(join(dir, "baseline.sql"), (await generateBaseline(resolve(".")))["baseline.sql"]);
-      await initSchema(driver, "ts_rank", dir);
+      await initSchema(driver, "ts_rank");
       await driver.nativeScript("drop table omem_module_versions");
       const old = await open(target); old.close();
       const before = await driver.native("select version, updated_at from omem_schema_version");
@@ -144,15 +142,16 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
       expect(await driver.native("select version, updated_at from omem_schema_version")).toEqual(before);
       expect(await driver.native("select * from omem_module_versions")).toEqual([]);
       expect(await driver.native("select * from omem_schema_migrations")).toEqual([]);
-      setModulesForTests(null);
-      await expect(() => open(target)).rejects.toThrow(/模块 topics 的结构版本是 0/);
-      await migrateSchema(driver);
+      setModulesForTests([fixture]);
+      await expect(() => open(target)).rejects.toThrow(/模块 fixture 的结构版本是 0/);
+      for (const version of [1, 2]) writeFileSync(join(dir, "modules/fixture", `000${version}.sql`), (await generateMigration(version, "fixture")).sql);
+      await migrateSchema(driver, { dir });
       expect(await driver.native("select version, updated_at from omem_schema_version")).toEqual(before);
-      expect((await readSchemaState(driver))).toMatchObject({ moduleVersions: { topics: 3 } });
+      expect((await readSchemaState(driver))).toMatchObject({ moduleVersions: { fixture: 2 } });
       const reopened = await open(target);
-      expect(await all(reopened, "select * from topic_watches")).toEqual([]);
+      expect(await all(reopened, "select * from fixture_rows")).toEqual([]);
       reopened.close();
-      expect((await migrateSchema(driver)).applied).toEqual([]);
+      expect((await migrateSchema(driver, { dir })).applied).toEqual([]);
     } finally { await driver.close(); }
   }, 60000);
 });
@@ -184,7 +183,7 @@ describe("SQLite module migrations", () => {
     expect(await one(upgraded, "select version from omem_module_versions where module = 'fixture'")).toEqual({ version: 2 });
     upgraded.close(); expect(() => database(path)).not.toThrow();
   });
-  it("keeps an empty module version table until the first built-in migrations are loaded", async () => {
+  it("keeps an empty module version table until the first module migrations are loaded", async () => {
     setModulesForTests([]);
     const db = database(), path = join(homes.at(-1)!, "db.sqlite");
     expect(modules().every(m => !m.migrations?.length)).toBe(true);
@@ -194,16 +193,35 @@ describe("SQLite module migrations", () => {
     expect(await one(reopened, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
     expect(await all(reopened, "select * from omem_module_versions")).toEqual([]);
     reopened.close();
-    setModulesForTests(null);
-    expect(() => openDb(path, { worker: true })).toThrow(/模块 topics 版本不一致/);
-    const topics = database(path);
-    expect(await one(topics, "select version from omem_module_versions where module='topics'")).toEqual({ version: 3 });
-    expect(await all(topics, "select * from topic_watches")).toEqual([]);
-    topics.close();
+    setModulesForTests([fixture]);
+    expect(() => openDb(path, { worker: true })).toThrow(/模块 fixture 版本不一致/);
+    const loaded = database(path);
+    expect(await one(loaded, "select version from omem_module_versions where module='fixture'")).toEqual({ version: 2 });
+    expect(await all(loaded, "select * from fixture_rows")).toEqual([]);
+    loaded.close();
     openDb(path, { worker: true }).close();
     const again = database(path);
     expect(await one(again, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
-    expect(await all(again, "select * from topic_checks")).toEqual([]);
+    expect(await all(again, "select * from fixture_rows")).toEqual([]);
+  });
+  it("drops the removed topics module's tables, version and schedule, and leaves the rest", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-module-")); homes.push(home);
+    const path = join(home, "db.sqlite"), old = openDb(path, { through: 341 });
+    await exec(old, `create table topic_heads(id text primary key);
+      create table topic_revisions(id text primary key, topic_id text not null references topic_heads(id) on delete cascade);
+      create table topic_subjects(id text primary key);
+      create table topic_facts(id text primary key, subject_id text not null references topic_subjects(id) on delete cascade);
+      create table topic_watches(id text primary key, topic_id text not null references topic_heads(id) on delete cascade);
+      create table topic_checks(id text primary key, watch_id text not null references topic_watches(id) on delete cascade);
+      insert into topic_heads values('t'); insert into topic_revisions values('r','t'); insert into topic_subjects values('s');
+      insert into topic_facts values('f','s'); insert into topic_watches values('w','t'); insert into topic_checks values('c','w');
+      insert into omem_module_versions values('topics',3,'2027-01-01'), ('fixture',0,'2027-01-01');
+      insert into schedules(id,kind,cron,config,enabled) values('topic-checks','topic-checks','* * * * *','{}',1), ('digest','digest','* * * * *','{}',1);`);
+    old.close();
+    const db = database(path);
+    expect(await all(db, "select name from sqlite_schema where name like 'topic\\_%' escape '\\'")).toEqual([]);
+    expect((await all<{ module: string }>(db, "select module from omem_module_versions")).map(m => m.module)).toEqual(["fixture"]);
+    expect((await all<{ id: string }>(db, "select id from schedules")).map(s => s.id)).toEqual(["digest"]);
   });
   it("rolls back a failed version with its data and retries that version on reopening", async () => {
     setModulesForTests([{ ...fixture, migrations: [fixture.migrations![0], "alter table fixture_rows add column extra text; insert into missing_table values (1);"] }]);

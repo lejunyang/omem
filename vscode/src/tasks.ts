@@ -170,6 +170,20 @@ export class Tasks implements vscode.TreeDataProvider<TaskItem>, vscode.TextDocu
     return vscode.Uri.from({ scheme: "omem-rev", path: `/${path}`, query: new URLSearchParams({ run, space, rev: rev ?? "", side, ...live }).toString() });
   }
 
+  /** Both sides of one file of a patch: what it was, and with `local` the checkout's own file where the patch's end is checked out (so questions and fix points work on it). */
+  sides(run: string, p: Patch, f: { oldPath: string | null; newPath: string | null }, local = true): { left: vscode.Uri; right: vscode.Uri } {
+    // Only a checkout of exactly the compared tip (omem says where): another folder of the work may be
+    // on another branch by now (a confirmed work's repository back on main), its files not these.
+    const root = local && p.at ? this.api.conn.uri(p.at) : null;
+    if (root && p.at && !this.current.folders.some((x) => x.path === p.at)) this.current.folders.push({ space: p.space, path: p.at, kind: "work", branch: null });
+    const path = f.newPath ?? f.oldPath!, old = f.oldPath ?? path, here = (x: string) => (root ? vscode.Uri.joinPath(root, x) : undefined);
+    return {
+      // With the work folder's file on the right, the left takes the same kind of path (not a rename).
+      left: this.revUri(run, p.space, old, f.oldPath ? p.from ?? null : null, "before", here(old)),
+      right: root && f.newPath ? here(path)! : this.revUri(run, p.space, path, f.newPath ? p.to ?? null : null, "after", here(path)),
+    };
+  }
+
   /**
    * Open a change in the multi-file diff: one task, a checkpoint's step, since a checkpoint, since the
    * owner last looked, the branch against another, or everything the work changed as it stands
@@ -190,17 +204,10 @@ export class Tasks implements vscode.TreeDataProvider<TaskItem>, vscode.TextDocu
     const run = { id: runId };
     const files: ChangedFile[] = [];
     for (const p of patches) {
-      // Only a checkout of exactly the compared tip (omem says where): another folder of the work may be
-      // on another branch by now (a confirmed work's repository back on main), its files not these.
-      const root = local && p.at ? this.api.conn.uri(p.at) : null;
-      if (root && p.at && !this.current.folders.some((x) => x.path === p.at)) this.current.folders.push({ space: p.space, path: p.at, kind: "work", branch: null });
       for (const f of patchFiles(p.patch)) {
         const path = f.newPath ?? f.oldPath!;
-        // With the work folder's file on the right, the left takes the same kind of path (not a rename).
-        const left = this.revUri(run.id, p.space, f.oldPath ?? path, f.oldPath ? p.from ?? null : null, "before", root ? vscode.Uri.joinPath(root, f.oldPath ?? path) : undefined);
-        const right = root && f.newPath ? vscode.Uri.joinPath(root, path) : this.revUri(run.id, p.space, path, f.newPath ? p.to ?? null : null, "after", root ? vscode.Uri.joinPath(root, path) : undefined);
         const status = !f.oldPath ? "A" : !f.newPath ? "D" : f.oldPath !== f.newPath ? "R" : "M";
-        files.push({ path: patches.length > 1 ? `${p.space}/${path}` : path, left, right, status, add: f.add, rm: f.rm });
+        files.push({ path: patches.length > 1 ? `${p.space}/${path}` : path, ...this.sides(run.id, p, f, local), status, add: f.add, rm: f.rm });
       }
     }
     await this.files?.set(title, files);

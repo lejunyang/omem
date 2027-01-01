@@ -13,9 +13,9 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const cli = join(root, "src", "cli.ts");
 const fixtureAgent = fileURLToPath(new URL("./context-acceptance-agent.ts", import.meta.url));
 const contract = {
-  "personal-notes": { modules: ["memory", "wiki"], absent: ["flows", "rules", "coding", "intake", "mentions", "metrics", "topics"], kinds: ["sources", "search", "asks", "answers", "pages", "memory"], schedules: [] },
-  "team-development": { modules: ["memory", "wiki", "flows", "coding", "rules", "intake", "supervise", "topics"], absent: ["metrics", "mentions", "studies"], kinds: ["sources", "pages", "memory", "flows", "requirements", "repo-lessons", "topics"], schedules: ["wiki-coverage", "wiki-resolve", "memory-review", "memory-organize", "work-state", "item-sweep", "heartbeat", "repo-sync", "topic-checks"] },
-  "on-call": { modules: ["memory", "wiki", "rules", "intake", "mentions", "situations", "supervise", "metrics", "topics"], absent: ["flows", "coding", "studies"], kinds: ["sources", "pages", "memory", "cases", "items", "metrics", "topics"], schedules: ["heartbeat", "item-sweep", "memory-review", "wiki-resolve", "work-state", "topic-checks"] },
+  "personal-notes": { modules: ["memory", "wiki"], absent: ["flows", "rules", "coding", "intake", "mentions", "metrics"], kinds: ["sources", "search", "asks", "answers", "pages", "memory"], schedules: [] },
+  "team-development": { modules: ["memory", "wiki", "flows", "coding", "rules", "intake", "supervise"], absent: ["metrics", "mentions", "studies"], kinds: ["sources", "pages", "memory", "flows", "requirements", "repo-lessons"], schedules: ["wiki-coverage", "wiki-resolve", "memory-review", "memory-organize", "work-state", "item-sweep", "heartbeat", "repo-sync"] },
+  "on-call": { modules: ["memory", "wiki", "rules", "intake", "mentions", "situations", "supervise", "metrics"], absent: ["flows", "coding", "studies"], kinds: ["sources", "pages", "memory", "cases", "items", "metrics"], schedules: ["heartbeat", "item-sweep", "memory-review", "wiki-resolve", "work-state"] },
 };
 type PresetId = keyof typeof contract;
 type RunDetail = { run: { id: string; status: string; error?: string; output?: { answer?: string } }; events: { type: string; data: { phase?: string; ok?: boolean; name?: string } }[] };
@@ -144,7 +144,7 @@ async function scenario(id: PresetId) {
       "heartbeat", "activity", "asks-backfill", "note-review", "item-sweep", "quality-audit", "profile-review",
       "outcome-review", "repo-sync", "digest", "platform-sync", "archive-sweep", "memory-review", "memory-organize",
       "dream", "wiki-coverage", "miss-scout", "wiki-resolve", "work-state", "learn", "learning-digest", "replay",
-      "eval-collect", "item-digest", "item-provider-sync", "review-thread-sync", "brief", "weekly-report", "topic-checks",
+      "eval-collect", "item-digest", "item-provider-sync", "review-thread-sync", "brief", "weekly-report",
     ]);
     const active = schedules.filter(s => s.enabled && managed.has(s.id)).map(s => s.id).sort();
 

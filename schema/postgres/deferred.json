@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 341,
+  "sqliteVersion": 342,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2374,36 +2374,6 @@
     },
     {
       "table": "team_posts",
-      "column": "rowid",
-      "references": []
-    },
-    {
-      "table": "topic_checks",
-      "column": "rowid",
-      "references": []
-    },
-    {
-      "table": "topic_facts",
-      "column": "rowid",
-      "references": []
-    },
-    {
-      "table": "topic_heads",
-      "column": "rowid",
-      "references": []
-    },
-    {
-      "table": "topic_revisions",
-      "column": "rowid",
-      "references": []
-    },
-    {
-      "table": "topic_subjects",
-      "column": "rowid",
-      "references": []
-    },
-    {
-      "table": "topic_watches",
       "column": "rowid",
       "references": []
     },

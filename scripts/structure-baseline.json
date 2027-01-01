@@ -6,9 +6,9 @@
   },
   "files": {},
   "owner": {
-    "total": 1126,
-    "outsideIdentity": 1077,
-    "files": 299
+    "total": 1017,
+    "outsideIdentity": 971,
+    "files": 280
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao.ts",
@@ -33,7 +33,6 @@
     "src/context/sources/run-context.ts",
     "src/context/sources/tools/resolve.ts",
     "src/context/wiki/coverage.ts",
-    "src/context/wiki/distill/nominations.ts",
     "src/context/work/changes.ts",
     "src/context/work/work-state-job.ts",
     "src/context/work/work-state.ts",
@@ -53,7 +52,6 @@
     "src/kernel/identity/stored-files.ts",
     "src/kernel/identity/visibility.ts",
     "src/kernel/peers/peer-exec.ts",
-    "src/kernel/peers/pull-transfer.ts",
     "src/kernel/peers/pull.ts",
     "src/kernel/runs/handling.ts",
     "src/loops/chat/awareness.ts",

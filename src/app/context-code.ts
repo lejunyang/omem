@@ -14,13 +14,11 @@ import { registerCasesFocusInjection } from "../loops/intake/focus-injection.ts"
 import { bindRepoLessonsInjection } from "../loops/coding/injection.ts";
 import { registerCaseInjections } from "../loops/intake/injection.ts";
 import { pageReader } from "../context/wiki/outline/inspection.ts";
-import { recordReader } from "../context/topics/records/reader.ts";
 import { definitionReader } from "../context/metrics/object.ts";
 import { itemReader } from "../context/items/object.ts";
 import { flowReader } from "../loops/flows/context/object.ts";
 import { registerObjectReader, sealContextBindings } from "../kernel/modules/context-registry.ts";
 
-registerObjectReader("topics", "topics", recordReader);
 registerObjectReader("wiki", "pages", pageReader);
 registerObjectReader("sources", "definitions", definitionReader);
 registerObjectReader("items", "items", itemReader);

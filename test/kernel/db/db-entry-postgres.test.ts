@@ -55,9 +55,8 @@ describe("PostgreSQL structure versions", () => {
     const db = openDb(join(dir, "fresh.sqlite"));
     try {
       const tables = await seqFilter((await sqliteAll<{ name: string }>(db, "select name from pragma_table_list where schema='main' and type='table' and name not like 'sqlite_%'")).map(r => r.name), async name => (await one<{ n: number }>(db, `select count(*) n from "${name}"`))!.n > 0);
-      expect(tables.sort()).toEqual(["kv", "omem_module_versions", "users"]);
+      expect(tables.sort()).toEqual(["kv", "users"]);
       const modules = Object.fromEntries(Object.entries(baselineModuleVersions()).filter(([, version]) => version > 0));
-      expect(modules).toMatchObject({ topics: 3 });
       expect(Object.fromEntries((await all<{ module: string; version: number }>(db,
         "select module, version from omem_module_versions")).map(m => [m.module, m.version]))).toEqual(modules);
       expect((await all(db, "select id from users")).map(r => r.id)).toEqual(["owner"]);

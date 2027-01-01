@@ -164,12 +164,6 @@ export async function mergeRows(app: App, pair: Pair, apply: boolean) {
       note = case when state in ('waiting','candidate','queued') then '来源空间已合并，需按当前范围重新核实' else note end,
       updated_at = case when state in ('waiting','candidate','queued') then ? else updated_at end,
       state = case when state in ('waiting','candidate','queued') then 'blocked' else state end where space_id = ?`), now());
-  // 移入的专题先停用。保留原修订的含义，重新试算后才能占用目标空间里的唯一位置。
-  if (apply) await run(db, "update topic_watches set enabled=0,issue='moved',next_scan=null where topic_id in (select id from topic_heads where space_id=?)", from);
-  await table("topic_heads", stmt(db, "select count(*) n from topic_heads where space_id = ?"),
-    stmt(db, "update topic_heads set space_id = ?, enabled = 0, meaning = id where space_id = ?"));
-  await table("topic_subjects", stmt(db, "select count(*) n from topic_subjects where space_id = ?"),
-    stmt(db, "update topic_subjects set space_id = ?, enabled = 0, identity_hash = id where space_id = ?"));
   await table("eval_cases", stmt(db, "select count(*) n from eval_cases where space_id = ?"),
     stmt(db, "update eval_cases set space_id = ? where space_id = ?"));
   await table("git_commit_cursors", stmt(db, "select count(*) n from git_commit_cursors where space_id = ?"),

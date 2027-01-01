@@ -84,7 +84,6 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `flow` | 流程：一件事的阶段和关卡 | [references/flows.md](references/flows.md) |
 | `study` | 研究：提方向、逐个试验、读记录、归并发现、在对话里改写发现或标已改好、把发现交给改、结束方向、登记范围内推送；study_push 仅宿主按授权临时授予 | [references/flows.md](references/flows.md) |
 | `notifications` | 事项通知排查：关联修复、通知检查与重发、忽略规则 | 同上 |
-| `topics` | 按专题查已有记录、预览和提议定义、核实补充记录、设置个人订阅 | [references/topics.md](references/topics.md) |
 | `wiki` | 读写 Wiki 页面、生成 Wiki | [references/wiki.md](references/wiki.md) |
 | `wiki-organize` | 按提纲整理已有页面、提交正文整合稿 | [references/wiki.md](references/wiki.md) |
 | `distill` | 沉淀：回扫、事项收尾、本人复盘时提名；Wiki 写作角色处理提名 | [references/wiki.md](references/wiki.md) |
@@ -113,6 +112,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `code-environment` | 查交办环境，重新准备依赖、检查当前提交或继续原运行 | 同上 |
 | `code-toolchain` | 确认项目工具和安装方式，编码中申请补工具（仅限专用角色） | 同上 |
 | `code-handin` | 编码与评审角色交结果（只给对应角色） | 同上 |
+| `code-tour` | 交代码导读（只给写导读的角色） | 同上 |
 | `code-results` | 编码的验证结果：截图、报告与测试结果（只给编码、评审角色和设备的外部 Agent） | 同上 |
 | `commands` | 执行命令：终端执行不了 omem 登记的命令时用 `run_protected_command` 经 omem 运行；经 omem 运行的命令失败时，报告是没登录、登录过期、没权限、被沙箱挡住还是找不到程序 | [references/commands.md](references/commands.md) |
 | `lark-msg` | 飞书消息、卡片、表情、文件，用机器人新建群（`lark_chat_create`，本人和成员都能用） | [references/lark.md](references/lark.md) |

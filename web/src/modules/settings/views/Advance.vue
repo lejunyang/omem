@@ -49,6 +49,15 @@ async function saveOfferDays(raw: string) {
   await saveConfig({ asks: { ...(config.value.asks ?? {}), offerDays: v } }, `助手来问你的事，${v} 天没理就收起`);
   void load();
 }
+/** agents.tour (src/loops/coding/tour/mode.ts): whether code tours are written, and for how large a change by themselves. */
+const TOUR: Record<string, string> = { off: "不记原因，也不生成", manual: "编码时记原因，你点了才生成", auto: "编码时记原因，改动大的评审和修改都结束后自己写" };
+const saveTour = (next: Record<string, unknown>, said: string) => saveConfig({ agents: { ...config.value.agents, tour: { ...(config.value.agents?.tour ?? {}), ...next } } }, said);
+async function saveTourSize(key: "minLines" | "minFiles", e: Event) {
+  const raw = (e.target as HTMLInputElement).value, n = Number(raw), [max, fallback] = key === "minLines" ? [100_000, 300] : [10_000, 10];
+  const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(0, Math.min(max, Math.round(n))) : fallback;
+  await saveTour({ [key]: v }, key === "minLines" ? `改动超过 ${v} 行自动写导读` : `改动超过 ${v} 个文件自动写导读`);
+  void load();
+}
 async function savePreCheck(v: boolean) {
   const cur = config.value.agents?.autoAdvance ?? { turns: 6, codeRounds: 3 };
   await saveConfig({ agents: { ...config.value.agents, autoAdvance: { ...cur, preCheck: v } } }, v ? "新交办开始编码前先做检查" : "新交办直接开始编码");
@@ -153,6 +162,22 @@ async function saveTeamNum(key: "stallDays" | "repeatDays" | "perPersonDay", raw
       <SetRow label="谁来确认">
         <UiSegmented :model-value="config.agents?.design?.confirm ?? 'owner'" size="sm" aria-label="谁来确认方案" :options="[{ value: 'owner', label: '我确认' }, { value: 'assistant', label: '没有要我定的就由助手确认' }]" @change="(v) => saveDesign({ confirm: v })" />
       </SetRow>
+    </SetCard>
+
+    <SetCard v-if="moduleOn('coding')" id="set-tour" title="代码导读" :keys="['agents.tour']">
+      <template #help>给没参与的人讲一次改动：先讲背景，再按步骤讲每段代码做什么、为什么这么写。开着时，编码 Agent 每做完一项会记下从代码看不出来的选择；导读本身等你在交办或分支评审的“导读”里点了才写；选自动时，改动大的在评审和修改都结束后自己写。写一份用一次模型，代码再改时只重写变了的段。仓库空间的设置里可以单独开关；你对助手说“这次不用导读”时只影响那一次。</template>
+      <SetRow label="要不要代码导读">
+        <template #hint>{{ TOUR[config.agents?.tour?.mode ?? 'manual'] }}</template>
+        <UiSegmented :model-value="config.agents?.tour?.mode ?? 'manual'" size="sm" aria-label="要不要代码导读" :options="[{ value: 'off', label: '关闭' }, { value: 'manual', label: '手动' }, { value: 'auto', label: '自动' }]" @change="(v) => saveTour({ mode: v }, v === 'off' ? '已关闭代码导读' : v === 'auto' ? '大改动评审完自动写代码导读' : '代码导读改为手动生成')" />
+      </SetRow>
+      <template v-if="config.agents?.tour?.mode === 'auto'">
+        <SetRow label="超过多少行自动写" hint="新增和删掉的行加起来，不算生成的文件和只挪了位置的。行数和文件数超过一个就写，更小的仍可以手动点">
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="100000" aria-label="超过多少行自动写导读" :value="config.agents?.tour?.minLines ?? 300" @change="saveTourSize('minLines', $event)" />
+        </SetRow>
+        <SetRow label="超过多少个文件自动写">
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="10000" aria-label="超过多少个文件自动写导读" :value="config.agents?.tour?.minFiles ?? 10" @change="saveTourSize('minFiles', $event)" />
+        </SetRow>
+      </template>
     </SetCard>
 
     <SetCard v-if="moduleOn('coding')" id="set-code-ci" title="推送后盯 CI" :keys="['agents.codeCi']">

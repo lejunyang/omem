@@ -67,6 +67,7 @@ export function registerTaskPlanTools() {
       summary: z.string().trim().min(1).max(4000).optional().describe("做了什么、改了哪些文件、怎么验证的（命令和结果）"),
       validation: z.string().trim().min(1).max(2000).optional().describe("本项相关测试：实际命令、结果；没跑的写原因，不跑全量"),
       checkpoint: z.array(z.object({ task: z.union([z.string(), z.number()]), validation: z.string().trim().min(1).max(1500).describe("实际运行并通过的单项验证命令及结果") })).min(1).max(20).optional().describe("本人要先验或长轮主动交付：只传 checkpoint，选已经 finish_task 的一批连续提交"),
+      reasons: z.array(z.string().trim().min(1).max(500)).max(3).optional().describe("任务里说开着代码导读时：从代码看不出来的选择，为什么这么写、没选什么，一条一件；看代码就知道的不写"),
       deviation: z.string().max(2000).optional().describe("照方案实现时：实际做法和方案不一样的地方和原因；一样就不填"),
       simpler: z.string().max(2000).optional().describe("照方案实现时：做完以后看，有没有更简单或可以统一的做法没做"),
     }),
@@ -75,7 +76,7 @@ export function registerTaskPlanTools() {
       await assertBranchSyncIdle(ctx.app, actor);
       const t = await import("../../../loops/coding/tasks/code-tasks.ts");
       if (a.checkpoint) {
-        if (helper || a.task !== undefined || a.summary || a.validation || a.deviation || a.simpler) throw new HttpError(400, "中途检查点由主编码提交，只传 checkpoint");
+        if (helper || a.task !== undefined || a.summary || a.validation || a.reasons || a.deviation || a.simpler) throw new HttpError(400, "中途检查点由主编码提交，只传 checkpoint");
         const { offerCheckpoint } = await import("../../../loops/coding/code-delivery.ts");
         const offer = await offerCheckpoint(ctx.app, actor, rootId, a.checkpoint.map(proof => ({ ...proof, task: t.parseTaskRef(proof.task) })), space => codeSpace(ctx, space));
         return `检查点 ${offer.seq} 已交给本人确认（${offer.ask.id}），没有推送；本轮继续，不用等本人。`;
@@ -98,6 +99,8 @@ export function registerTaskPlanTools() {
       const art = await import("../../../kernel/agent/run/artifacts.ts");
       const taken = await art.collectInbox(ctx.app, actor, { task: seq, source: "agent", by: "coder", keep: true });
       await t.updateTask(ctx.app, rootId, seq, { state: task.verifier ? "verify" : "done" }, { by: "coder", kind: "coder", text: `${a.summary}${a.validation ? `\n验证：${a.validation}` : ""}` });
+      const recorded = a.reasons?.length && await (await import("../../../loops/coding/tour/mode.ts")).tourMode(ctx.app, await getRun(ctx.app, rootId)) !== "off" ? a.reasons : [];
+      for (const text of recorded) await t.updateTask(ctx.app, rootId, seq, {}, { by: "coder", kind: "reason", text });
       for (const result of checks) if (result.note) await t.updateTask(ctx.app, rootId, seq, {}, { by: "host", kind: "host", text: result.note });
       // The round's own tasks are verified as they are finished, while it codes on (code-overlap.ts).
       const started = !helper && task.verifier ? await (await import("../../../loops/coding/branch/code-overlap.ts")).taskFinished(ctx.app, actor, seq) : false;

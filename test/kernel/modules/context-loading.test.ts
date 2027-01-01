@@ -44,7 +44,7 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
 ];
 const kinds = [
   "sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search",
-  "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers", "topics",
+  "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers",
 ];
 
 function native(code: string): string {

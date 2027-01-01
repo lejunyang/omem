@@ -10,18 +10,18 @@ import { moduleList } from "./module-list.ts";
 
 const moduleIds = [
   "actions", "skills", "memory", "wiki", "work", "learn", "insights", "improve", "profiles", "studies", "designs",
-  "mocks", "uidesign", "metrics", "items", "lines", "tracking", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries", "topics",
+  "mocks", "uidesign", "metrics", "items", "lines", "tracking", "flows", "rules", "mentions", "situations", "coding", "intake", "supervise", "emulator", "queries",
 ] as const;
 const contextIds = [
   "sources", "chats", "people", "pages", "memory", "definitions", "metrics", "search", "items", "lines",
-  "requirements", "work", "skills", "agents", "asks", "cases", "repo-lessons", "flows", "answers", "topics",
+  "requirements", "work", "skills", "agents", "asks", "cases", "repo-lessons", "flows", "answers",
 ] as const;
 const businessIds = [
   "heartbeat", "activity", "asks-backfill", "note-review", "item-sweep", "quality-audit", "profile-review",
   "outcome-review", "repo-sync", "digest", "platform-sync", "archive-sweep",
   "memory-review", "memory-organize", "dream", "wiki-coverage", "miss-scout", "wiki-resolve", "work-state",
   "learn", "learning-digest", "replay", "eval-collect", "item-digest", "item-provider-sync", "review-thread-sync",
-  "brief", "weekly-report", "topic-checks",
+  "brief", "weekly-report",
 ] as const;
 type ModuleId = typeof moduleIds[number];
 type ContextId = typeof contextIds[number];
@@ -47,8 +47,8 @@ type Preset = {
 const schedules = (...enabled: BusinessId[]): Preset["schedules"] =>
   businessIds.map(id => ({ id, kind: id, enabled: enabled.includes(id) }));
 const coreContext = ["sources", "search", "asks", "answers"] as const;
-const workModules = ["actions", "memory", "wiki", "skills", "items", "lines", "work", "profiles", "rules", "situations", "intake", "supervise", "queries", "topics"] as const;
-const workContext = [...coreContext, "chats", "people", "pages", "memory", "definitions", "items", "lines", "work", "skills", "agents", "cases", "topics"] as const;
+const workModules = ["actions", "memory", "wiki", "skills", "items", "lines", "work", "profiles", "rules", "situations", "intake", "supervise", "queries"] as const;
+const workContext = [...coreContext, "chats", "people", "pages", "memory", "definitions", "items", "lines", "work", "skills", "agents", "cases"] as const;
 
 export const presets = [
   {
@@ -64,7 +64,7 @@ export const presets = [
     context: [...workContext, "requirements", "flows", "repo-lessons"],
     // 巡检也能触发回复复盘；只把它的定时行关掉不够。不改回复授权或旧记录。
     settings: { replies: { outcome: { review: { enabled: false } } } },
-    schedules: schedules("wiki-coverage", "wiki-resolve", "memory-review", "memory-organize", "work-state", "item-sweep", "heartbeat", "repo-sync", "topic-checks"),
+    schedules: schedules("wiki-coverage", "wiki-resolve", "memory-review", "memory-organize", "work-state", "item-sweep", "heartbeat", "repo-sync"),
     channels: ["lark"],
   },
   {
@@ -73,7 +73,7 @@ export const presets = [
     context: [...workContext, "metrics"],
     // 巡检也能触发回复复盘；只把它的定时行关掉不够。不改回复授权或旧记录。
     settings: { replies: { outcome: { review: { enabled: false } } } },
-    schedules: schedules("heartbeat", "item-sweep", "memory-review", "wiki-resolve", "work-state", "topic-checks"),
+    schedules: schedules("heartbeat", "item-sweep", "memory-review", "wiki-resolve", "work-state"),
     channels: ["lark"],
   },
 ] as const satisfies readonly Preset[];

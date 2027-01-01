@@ -13,7 +13,7 @@ export function registerProposeRequestTool() {
   def({
     name: "read_acceptance", write: false, readsOwnerData: true, schema: reviewerQuery,
     available: (app, user, turn) => canOfferRequest(app, user, turn?.runId, "read"),
-    description: "查团队需求本次独立验收的指派、版本和轮值。填事项 item，多处验收再填 stage。需要推荐人选才用 history 查同话题以往决定。duty 可指定团队专题、修订、记录和职责字段。只读，不指派、不催办。",
+    description: "查团队需求本次独立验收的指派、版本和轮值。填事项 item，多处验收再填 stage。需要推荐人选才用 history 查同话题以往决定。只读，不指派、不催办。",
     handler: async (ctx, q) => {
       const turn = await origin(ctx.app, ctx.runId);
       if (!turn || !turn.spaceId || ctx.view || ctx.shadow || ctx.boardAccess || ctx.incomingWork ||
@@ -21,7 +21,7 @@ export function registerProposeRequestTool() {
         throw new HttpError(403, "本轮不能查看团队验收");
       const personal = !turn.group && (await findSpace(ctx.app, turn.spaceId))?.kind === "personal";
       const spaces = ctx.sourceSpaces?.filter(id => !ctx.spaces || ctx.spaces.includes(id)) ?? ctx.spaces;
-      return JSON.stringify(await reviewers({ app: ctx.app, readers: readersFor(ctx), spaces, tools: ctx.tools,
+      return JSON.stringify(await reviewers({ app: ctx.app, readers: readersFor(ctx), spaces,
         turn: { space: personal ? undefined : turn.spaceId, group: turn.group, conversation: turn.conversationId } }, q));
     },
   });

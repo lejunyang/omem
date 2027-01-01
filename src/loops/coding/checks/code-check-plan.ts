@@ -45,7 +45,37 @@ export function allowedCheckCommand(full: string, proposed: string, scripts: Rec
   });
 }
 
-const documentation = (file: string) => /^(?:docs\/[^\n]+|README(?:\.[\w-]+)?)\.md$/i.test(file);
+/** How each package manager starts a program a script names, without fetching it when it is missing. */
+const STARTS: Record<string, string> = { pnpm: "pnpm exec ", npm: "npx --no-install ", yarn: "yarn run " };
+/** The check's own test runner over these test files only; null where the check names none that takes files. */
+export function checkOfTests(full: string, scripts: Record<string, unknown>, files: string[]): string | null {
+  const paths = files.filter(file => testPath.test(file) && !file.split("/").includes("..")).slice(0, 20).join(" ");
+  const find = (source: string, manager: string | null, depth: number): string | null => {
+    for (const raw of source.trim().split(/ *&& */)) {
+      const part = raw.trim().replace(/ +/g, " ");
+      if (!wordsOnly.test(part)) continue;
+      if (testRunner.test(part)) {
+        // Named in a script, it is only found the way the package manager looks for it.
+        const start = manager === null || /^(?:pnpm|npx|npm|node|pytest)\b/.test(part) ? "" : STARTS[manager];
+        if (start !== undefined) return `${start}${part} ${paths}`;
+      }
+      const [, pm, name] = /^(npm|pnpm|yarn|bun)(?: run)? ([\w:-]+)$/.exec(part) ?? [];
+      const inner = name && depth < 5 && typeof scripts[name] === "string" ? find(scripts[name], pm, depth + 1) : null;
+      if (inner) return inner;
+    }
+    return null;
+  };
+  return paths ? find(full, null, 0) : null;
+}
+
+export const documentation = (file: string) => /^(?:docs\/[^\n]+|README(?:\.[\w-]+)?)\.md$/i.test(file);
+
+export const isTest = (file: string) => /(?:^|\/)(?:test|tests|__tests__)(?:\/|$)|\.(?:spec|test)\./.test(file);
+export function packageScripts(dir: string, commit: string): Record<string, unknown> {
+  const manifest = git(dir, ["show", `${commit}:package.json`]);
+  // Without one that can be read, only the configured command itself counts.
+  try { return manifest.ok ? JSON.parse(manifest.stdout)?.scripts ?? {} : {}; } catch { return {}; }
+}
 
 async function facts(app: App, run: Run) {
   const root = await workRootOf(app, run.id);
@@ -68,10 +98,7 @@ async function facts(app: App, run: Run) {
     const diff = git(path, ["diff", "--name-only", "--no-renames", "-z", from, head]);
     const files = diff.ok ? diff.stdout.split("\0").filter(Boolean) : null;
     const failure = rows[0] && !rows[0].passed ? rows[0] : undefined;
-    const manifest = git(path, ["show", `${head}:package.json`]);
-    let scripts: Record<string, unknown> = {};
-    if (manifest.ok) try { scripts = JSON.parse(manifest.stdout)?.scripts ?? {}; } catch { /* Use only the configured command. */ }
-    return [{ tree, full, head, baseline, files, failure, scripts }];
+    return [{ tree, full, head, baseline, files, failure, scripts: packageScripts(path, head) }];
   });
 }
 
@@ -85,7 +112,7 @@ export async function reviewCheckFacts(app: App, run: Run) {
     ...repos.map(({ tree, full, baseline, files, failure }) => {
       const categories = new Map<string, string[]>();
       for (const file of files ?? []) {
-        const key = `${documentation(file) ? "文档" : /(?:^|\/)(?:test|tests|__tests__)(?:\/|$)|\.(?:spec|test)\./.test(file) ? "测试" : "代码或配置"} · ${file.includes("/") ? file.split("/")[0] : "仓库根目录"}`;
+        const key = `${documentation(file) ? "文档" : isTest(file) ? "测试" : "代码或配置"} · ${file.includes("/") ? file.split("/")[0] : "仓库根目录"}`;
         categories.set(key, [...(categories.get(key) ?? []), file]);
       }
       return [`- ${tree.space}：完整命令 ${JSON.stringify(full)}；${baseline ? `上次全量通过 ${baseline.head}，用时 ${baseline.checks.at(-1)!.ms}ms` : "没有同历史上的全量通过记录"}`,

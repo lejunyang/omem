@@ -76,16 +76,11 @@ it("独立验收不能回落、代点、跳过或由阶段汇报顶替。没有�
   } } });
   const [detail] = await readObjects({ app, spaces: ["team"], readers: ["wang", "lin"], via: { tool: "read_item" } },
     [{ kind: "flows", where: { ref: "item:" + id }, key: "accept", fields: ["acceptance", "reviewer", "deliverable"] }]);
-  const { previewTopic } = await import("../../../../src/context/topics/preview.ts");
-  const { sample } = await previewTopic({ app, viewer: "wang", readers: ["wang"], space: "team", private: true },
-    { scope: "space", space: "team", template: "delivery" });
-  const confirmed = sample?.rows.find(r => r.ref === "item:" + id);
-  expect(confirmed?.values).toEqual(expect.arrayContaining([
-    expect.objectContaining({ field: "flows.acceptance", key: "accept", confirmedBy: "lin", value: "passed" }),
-    expect.objectContaining({ field: "flows.reviewer", key: "accept", value: "lin" }),
-    expect.objectContaining({ field: "flows.deliverable", key: "accept", value: "第 2 版，按清单核对" }),
+  expect(detail.records[0].values).toEqual(expect.arrayContaining([
+    expect.objectContaining({ field: "acceptance", key: "accept", confirmedBy: "lin", value: "passed" }),
+    expect.objectContaining({ field: "reviewer", key: "accept", value: "lin" }),
+    expect.objectContaining({ field: "deliverable", key: "accept", value: "第 2 版，按清单核对" }),
   ]));
-  expect(detail.records[0].values).toContainEqual(expect.objectContaining({ field: "acceptance", confirmedBy: "lin", value: "passed", key: "accept" }));
   expect((await trackingOverview(app, "team", "wang")).rows[0].request?.reviews).toMatchObject([{ status: "passed", reviewer: { id: "lin" } }]);
   await noteAcceptance(app, await getItem(app, id), "accept", stage.control.acceptance!);
   const receipt = await card(app, "request-tell", "owner");
@@ -249,58 +244,4 @@ it("需要人选时才读同话题同阶段的验收决定。轮值和历史都�
   await saveTracking(app, "team", "owner", { pmo: { mode: "off", tickets: false } });
   expect((await get()).isError).toBe(true);
   expect((await overview())?.inspectionVersion).toBeUndefined();
-});
-
-it("查询显式选择的团队职责，标出期限和冲突。修订不符、角色不符或凭据撤回时不用旧值", async () => {
-  const item = await start();
-  const { signedIn } = await import("../../../../src/context/topics/access.ts");
-  const { previewTopic } = await import("../../../../src/context/topics/preview.ts");
-  const { proposeTopic } = await import("../../../../src/context/topics/proposal.ts");
-  const { previewFacts } = await import("../../../../src/context/topics/records/change.ts");
-  const { proposeFacts } = await import("../../../../src/context/topics/records/proposal.ts");
-  const { readTopic } = await import("../../../../src/context/topics/read.ts");
-  const { current } = await import("../../../../src/context/topics/store.ts");
-  const { decideProposal } = await import("../../../../src/kernel/proposals/service.ts");
-  const { upsertSource } = await import("../../../../src/context/sources/store.ts");
-  const { setVisibility } = await import("../../../../src/kernel/identity/visibility.ts");
-  const space = "team", view = signedIn(app, space, "owner");
-  const draft = { name: "分工", question: "谁来验收？", root: "records" as const,
-    model: { id: "module", identity: "code", label: "模块", fields: [
-      { id: "code", label: "标识", meaning: "模块编号", type: "text" as const },
-      { id: "review", label: "验收", meaning: "本月验收负责人", type: "person" as const, role: "reviewers" },
-      { id: "release", label: "发布", meaning: "本月发布负责人", type: "person" as const, role: "release" },
-    ] }, columns: ["code", "review", "release"].map(k => ({ field: "records." + k })) };
-  const change = { space, scope: "space" as const, draft };
-  const adopt = (p: { id: string; kind: string; version: string }) => decideProposal(app,
-    { userId: "owner", runId: null }, { id: p.id, kind: p.kind }, { version: p.version, action: "adopt" });
-  const { plan } = await previewTopic(view, change);
-  const saved = await adopt(await proposeTopic(view, { ...change, seal: plan.seal }, null));
-  const head = await current(view, saved.resultRefs[0].slice(6).split("@")[0]);
-  const doc = await upsertSource(app, { spaceId: space, uri: "note:roster", kind: "note", title: "业务分工", text: "export\n小林\nmember:owner" });
-  const fact = (field: string, n: number, quote: string, target?: string) =>
-    ({ field, source: { ref: `src:${doc.id}#L${n}`, quote, target } });
-  const input = { space, topic: head.id, revision: head.revision, from: "2024-01-01", changes: [
-    fact("code", 1, "export"), fact("review", 3, "member:owner", "member:owner"), fact("release", 3, "member:owner", "member:owner"),
-  ] };
-  await adopt(await proposeFacts(view, { ...input, seal: (await previewFacts(view, input)).seal }, null));
-  const [first] = (await readTopic(view, { space, topic: head.id })).rows;
-  const replace = { ...input, record: first.ref, base: first.origins[0].revision, from: "2025-01-01", until: "2099-01-01", changes: [
-    { ...fact("review", 2, "小林", "member:lin"), replaces: [first.values.find(v => v.field === "records.review")!.key!] },
-  ] };
-  await adopt(await proposeFacts(view, { ...replace, seal: (await previewFacts(view, replace)).seal }, null));
-  const [row] = (await readTopic(view, { space, topic: head.id })).rows;
-  const duty = { topic: head.id, ref: row.ref, base: head.revision, field: "review" };
-  const load = async (patch = {}, tools: ReadonlySet<string> | null = null) =>
-    reviewers({ app, readers: ["owner"], spaces: [space], tools }, { item, duty: { ...duty, ...patch } });
-  expect(await load()).toMatchObject({ current: { status: "assign" },
-    duty: { state: "recorded", person: { id: "lin" }, until: expect.any(String), confirmedBy: "owner", evidence: `src:${doc.id}#L2` } });
-  for (const other of [{ field: "release" }, { base: "old" }])
-    expect(await load(other)).toMatchObject({ duty: { state: "unverified" } });
-  expect(await load({}, new Set(["read_topic"]))).toMatchObject({ duty: { state: "unverified" } });
-  const conflict = { ...input, from: "2026-01-01", record: row.ref, base: row.origins[0].revision, changes: [fact("review", 3, "member:owner", "member:owner")] };
-  await adopt(await proposeFacts(view, { ...conflict, seal: (await previewFacts(view, conflict)).seal }, null));
-  expect(await load()).toMatchObject({ duty: { state: "conflict" }, next: expect.stringContaining("冲突") });
-  await setVisibility(app, doc.id, "restricted", []);
-  expect(await load()).toMatchObject({ duty: { state: "unverified" } });
-  expect((await getStage(app, item, "accept")).assignee).toBeNull();
 });

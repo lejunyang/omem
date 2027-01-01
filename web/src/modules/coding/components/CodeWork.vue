@@ -25,6 +25,7 @@ import QuoteDock from "../../runs/components/QuoteDock.vue";
 import ReviewRounds from "./ReviewRounds.vue";
 import ReviewSummary from "./ReviewSummary.vue";
 import RoundPhases from "./RoundPhases.vue";
+import TourView from "./tour/TourView.vue";
 import RunArtifacts from "../../runs/components/RunArtifacts.vue";
 import PreCheckCard from "./PreCheckCard.vue";
 import { ApiError } from "../../../api";
@@ -45,12 +46,12 @@ import { useRoute, useRouter } from "vue-router";
  * One delegation or branch review (编码 → 交办, docs/v2/loops/coding/coding-work.md): what it is for, where it
  * stands, what comes next and its branches at the top; then 概览 (tasks, the owner's questions, the
  * review), 需求点, 变更, 评审, 活动 (every round and what happened in it) and 分支, all available while
- * it still codes. A work based on a design has 方案 (DesignView) in place of 需求点 and 变更. `runId`
+ * it still codes; 导读 walks a reader through the code once it is written (TourView). A work based on a design has 方案 (DesignView) in place of 需求点 and 变更. `runId`
  * is any of its rounds: the one opened (活动 shows it; the rest follows the latest). In 需求点 a point
  * picked from the list shows its part of the change and the code. `loaded` tells the page the work's
  * first round and all its rounds; `missing` that there is no such work (not coding work, or not visible).
  */
-export type WorkTab = "overview" | "design" | "req" | "change" | "review" | "artifacts" | "activity" | "branch";
+export type WorkTab = "overview" | "tour" | "design" | "req" | "change" | "review" | "artifacts" | "activity" | "branch";
 const props = defineProps<{ runId: string; tab?: WorkTab }>();
 const emit = defineEmits<{ open: [runId: string]; loaded: [rootId: string, rounds: string[]]; missing: []; "update:tab": [tab: WorkTab] }>();
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
@@ -297,6 +298,8 @@ const design = computed(() => work.value?.design ?? null);
 const designWaits = computed(() => design.value?.origin === "own" && design.value.status === "review");
 const tabs = computed(() => [
   { id: "overview" as const, label: "概览" },
+  // Off and never written: no empty tab for it.
+  ...(work.value?.tour && (work.value.tour.mode !== "off" || work.value.tour.steps !== null) ? [{ id: "tour" as const, label: "导读" }] : []),
   ...(design.value && design.value.origin !== "derived"
     ? [{ id: "design" as const, label: designWaits.value ? "方案 · 等你确认" :`方案 ${design.value.counts.decisions || ""}`.trim() }]
     : [
@@ -483,6 +486,10 @@ const ctx = computed(() => detail.value?.context ?? null);
           <div class="row"><strong class="small">交办时的任务</strong><span class="spacer" /><button v-if="taskLong" class="btn ghost sm" @click="taskOpen = !taskOpen">{{ taskOpen ? "收起" : "展开全文" }}</button></div>
           <div class="pre small task" :class="{ clipped: taskLong && !taskOpen }">{{ work.task }}</div>
         </section>
+      </template>
+
+      <template v-else-if="tab === 'tour'">
+        <TourView :run-id="run.id" :root-id="work.rootId" :can-write="canEdit" :can-fix="canFix" :space-name="spaceName" @started="(id) => emit('open', id)" />
       </template>
 
       <template v-else-if="tab === 'design' && design">

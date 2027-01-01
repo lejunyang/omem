@@ -87,13 +87,13 @@ export async function prepareRepositories(ctx: Preparation) {
   }
 }
 
-/** A helper gets the lead's verified setup decision, never a different lockfile fallback. */
-export async function prepareHelper(app: App, run: Run, tree: WorktreeRef, helperId: string, signal: AbortSignal) {
+/** A helper (`who`), or a trial of the change, gets the lead's verified setup decision, never a different lockfile fallback. */
+export async function prepareHelper(app: App, run: Run, tree: WorktreeRef, helperId: string, signal: AbortSignal, who = "编码助手") {
   const project = await projectAt(app, tree);
   const lead = (run.output.environments as EnvironmentState[] | undefined)?.find(entry => entry.space === tree.space);
   // A resumed older round can have no preparation record. With no tools or setup there is nothing to repeat.
   if (!lead && !project.inspect && !project.tools.length && !project.fallback) return;
-  if (!lead || lead.key !== project.key || lead.status !== "ready") throw new Error("编码助手的项目依赖与本轮不一致，请先重新准备。");
+  if (!lead || lead.key !== project.key || lead.status !== "ready") throw new Error(`${who}的项目依赖与本轮不一致，请先重新准备。`);
   const plan = await savedPlan(app, run, tree.space, project);
   if (!plan) throw new Error("本轮缺少经过核对的安装方式。");
   if (!plan.command) return;
@@ -101,7 +101,7 @@ export async function prepareHelper(app: App, run: Run, tree: WorktreeRef, helpe
   const marker = setupKey(dir, setupIdentity(plan, lead.tools ?? []));
   if (!marker) return;
   const result = await prepareTree(app, run, tree, plan.command, signal, helperId);
-  if (result.code !== 0) throw new Error(`编码助手准备依赖失败，退出码 ${result.code}`);
+  if (result.code !== 0) throw new Error(`${who}准备依赖失败，退出码 ${result.code}`);
   setupDone(dir, marker);
 }
 

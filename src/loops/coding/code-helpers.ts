@@ -18,6 +18,7 @@ import { getSpace, type Space } from "../../core/spaces.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
 import { retireRecordedSession } from "../../kernel/agent/session/session-cleanup.ts";
 import type { WorktreeRef } from "./branch/worktree-index.ts";
+import { reasonsBrief } from "./tour/mode.ts";
 import { listWorkspaces, releaseWorkspace } from "./branch/workspaces.ts";
 
 /**
@@ -233,7 +234,7 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
       persistSession: true,
       onEvent: (e) => dbLater(() => addRunEvent(app, h.runId, e.type, e)),
     });
-    let res = await turn([HELPER_BRIEF, note.trim() ? `## 编码负责人的交代\n\n${note.trim()}` : "", `## 这几项\n\n${(await seqMap(tasks, (t) => taskText(app, t))).join("\n\n")}`, where].filter(Boolean).join("\n\n"), "helper/coding/0");
+    let res = await turn([HELPER_BRIEF, note.trim() ? `## 编码负责人的交代\n\n${note.trim()}` : "", `## 这几项\n\n${(await seqMap(tasks, (t) => taskText(app, t))).join("\n\n")}`, await reasonsBrief(app, await getRun(app, rootId)), where].filter(Boolean).join("\n\n"), "helper/coding/0");
     // A turn that ended with its items untouched (a plan and “shall I go ahead?”, seen 2026-12-03: the
     // items then waited a whole round) goes on in the same session while each turn gets something done.
     const progress = async () => JSON.stringify([await seqMap(h.tasks, async (s) => (await getTask(app, rootId, s)).state), h.worktrees.map((w) => git(w.slot ?? w.path, ["rev-parse", "HEAD"]).stdout + git(w.slot ?? w.path, ["status", "--porcelain"]).stdout)]);

@@ -55,6 +55,27 @@ export class Api {
   }
 }
 
+/** What omem sends as it happens, one JSON object at a time, until the stream ends or is stopped; nothing on a connection that carries no streams. */
+export async function followEvents<T>(api: Pick<Api, "response">, path: string, signal: AbortSignal, on: (event: T) => void) {
+  const res = await api.response(path, { signal });
+  if (!res.ok || !res.body || !res.headers.get("content-type")?.startsWith("text/event-stream")) return void await res.body?.cancel();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let rest = "";
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done || signal.aborted) return;
+      const lines = (rest + decoder.decode(value, { stream: true })).split("\n");
+      rest = lines.pop()!;
+      if (rest.length > 4_000_000) return;
+      for (const line of lines) if (line.startsWith("data:")) on(JSON.parse(line.slice(5)) as T);
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+
 // ---- shapes the extension reads -----------------------------------------------------------------
 
 export type Run = { id: string; kind: string; title: string; status: string; spaceId: string | null; createdAt: string; finishedAt?: string | null; input: Record<string, unknown>; output: Record<string, unknown> };

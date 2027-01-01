@@ -96,6 +96,8 @@ export type CodeInput = {
   maxRounds?: number;
   /** Whether to write a design before coding (designs/work.ts wantsDesign); default auto. */
   design?: "auto" | "always" | "never";
+  /** Whether the work has a code tour (tour/mode.ts tourMode); left out: its repositories' setting. */
+  tour?: import("../tour/mode.ts").TourMode;
   /** A branch review: the design it is reviewed against (the design keeps only the latest review as its work). */
   designId?: string;
   /** A task-driven later round: what the owner or the assistant said for it since the last one (code-steer.ts notesText). */
@@ -165,7 +167,7 @@ export type BranchReviewRequest = {
   fetch?: boolean;
   /** Spaces the reviewers may read besides the repositories (already checked against the caller's access). */
   readSpaces?: string[];
-} & Pick<CodeInput, "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips" | "othersWork">;
+} & Pick<CodeInput, "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "tour" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips" | "othersWork">;
 
 /** Queue a review of existing branches: a `code` run without the coding round (runCodeTask). */
 export async function createBranchReview(app: App, req: BranchReviewRequest, parentId: string | null | undefined, userId: string) {
@@ -192,6 +194,7 @@ export async function createBranchReview(app: App, req: BranchReviewRequest, par
       ...scoped,
       peerReviewer: req.peerReviewer,
       designId: req.designId,
+      ...(req.tour ? { tour: req.tour } : {}),
       rereviewOf: req.rereviewOf,
       rereviewNote: req.rereviewNote,
       rereviewInputs: req.rereviewInputs,

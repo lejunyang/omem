@@ -36,16 +36,18 @@ it("关闭编码阻止排队运行、旧卡、CI、工作区和续轮，保留�
     expect(consumerActive("coding.results")).toBe(false);
     expect(consumerActive("coding.environment")).toBe(false);
     expect(roleNames).not.toContain("coding-environment");
+    expect(consumerActive("coding.tour")).toBe(false);
+    expect(roleNames).not.toContain("coding-tour");
     expect(contextActive("requirements")).toBe(true);
     expect(roleNames).not.toContain("coder");
     expect(upkeepRoles.has("req-splitter")).toBe(false);
-    for (const kind of ["code", "review", "req-split", "coding-check"]) {
+    for (const kind of ["code", "review", "req-split", "coding-check", "coding-tour", "coding-trial"]) {
       expect(handlers.has(kind)).toBe(false);
       expect(await disabledRunModule({ kind, input: "{}" }, () => undefined)).toBe("coding");
     }
     expect(await disabledRunModule({ kind: "item-follow", input: "{}" }, () => undefined)).toBeUndefined();
     expect(tools()).not.toContain("delegate_code");
-    for (const tool of ["code_environment", "submit_environment", "request_install", "code_workspace", "continue_code_run", "split_requirements", "code_ci", "apply_code_run"])
+    for (const tool of ["code_environment", "submit_environment", "request_install", "submit_tour", "code_workspace", "continue_code_run", "split_requirements", "code_ci", "apply_code_run"])
       expect(tools()).not.toContain(tool);
     expect(tools()).toEqual(expect.arrayContaining(["read_source", "req_tree", "find_symbol", "wait_answer", "create_space"]));
     expect((await getRun(app, run.id)).title).toBe(run.title);

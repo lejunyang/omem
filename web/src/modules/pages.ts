@@ -14,7 +14,6 @@ export function pageOn(path: string, tab?: unknown) {
     case "graph": case "wiki": return featureOn("wiki", "pages");
     case "items": return featureOn("items") && (detail !== "flow" || featureOn("flows"));
     case "flows": case "board": return featureOn("flows");
-    case "topics": return featureOn("topics");
     case "memory": return featureOn("memory");
     case "learn": return moduleOn(section);
     case "listen": return moduleOn("intake");

@@ -85,9 +85,7 @@ it("原文变更后只停用相应字段，改别处不续确认。模板修订�
   const doc = await source("金额\n按到账时间核对");
   const body = `## 什么时候用\n到账统计看付款完成日。[原文](src:${doc.id}#L2-L2)\n\n## 注意\n不能用下单时间。`;
   await write(body);
-  const { previewTopic } = await import("../../../../src/context/topics/preview.ts");
-  const topic = () => previewTopic({ app, space, readers: [author], viewer: author, private: true }, { space, scope: "personal", template: "guide" });
-  const usage = async () => (await topic()).sample?.rows[0]?.values.find(v => v.field === "pages.usage");
+  const usage = async () => (await query()).records[0].values.find(v => v.field === "usage");
   expect(await usage()).toMatchObject({ state: "reported", evidence: "page:store/guide/amount#L1-L2" });
   const who = [author, "reader"], before = (await query(who)).records[0];
   expect(before.values).toMatchObject([
