@@ -77,7 +77,7 @@ describe("在对话里和网页上改检索方式", () => {
     const see = async (userId: string) => (await readProposalDetail(app, { userId, runId: null }, mine[0].ref)).diff;
     expect(await see("wang")).toEqual([
       { label: "聊天", before: null, after: "不查" }, { label: "为什么", before: null, after: "群里太吵" },
-      { label: "试过的结果", before: null, after: "提的人自己最近能拿来试的问题只有 0 个，样本不够，看不出好坏。" },
+      { label: "试过的结果", before: null, after: "提的人自己最近能拿来试的问题一个也没有，样本不够，看不出好坏。" },
     ]);
     await call("save_search_plan", { space: "shop", kinds: { chat: { max: 3 } } }, "lin");
     expect((await see("lin"))[0]).toEqual({ label: "聊天", before: "最多 3 条", after: "不查" });

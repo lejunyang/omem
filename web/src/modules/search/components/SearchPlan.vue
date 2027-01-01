@@ -41,6 +41,7 @@ function show(r: PlanView) {
   view.value = r;
   draft.value = draftOf(r);
   reason.value = failure.value = "";
+  forget();
   more.value ||= !!(Object.keys(draft.value.routes).length || draft.value.rerank !== undefined || draft.value.here !== undefined);
 }
 onMounted(load);
@@ -104,14 +105,20 @@ const result = ref<{ $el: HTMLElement }>();
 // 开始试和试完时，结果不在眼前就滚过去。
 watch(() => [!!shown.value, finished.value], ([now]) => void (now && nextTick(() => result.value?.$el.scrollIntoView({ block: "nearest" }))));
 let timer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => clearTimeout(timer));
+function forget() {
+  clearTimeout(timer);
+  trial.value = null;
+  tried.value = "";
+}
+onBeforeUnmount(forget);
+/** 中途又改了也接着问，改回来时结果还用得上。另起了一次、存了或放弃了就停。 */
 function follow(t: Trial, what: string) {
-  if (tried.value !== what || text.value !== what) return;
+  if (tried.value !== what) return;
   trial.value = t;
   if (t.result || t.error) return;
   timer = setTimeout(async () => {
     try { follow(await get<Trial>(`${path}/try/${t.id}`), what); } catch (e) {
-      if (tried.value === what) { trial.value = null; failure.value = (e as Error).message; }
+      if (tried.value === what) { forget(); failure.value = (e as Error).message; }
     }
   }, 1500);
 }
@@ -121,8 +128,7 @@ async function act(what: "try" | "save" | "revert", work: () => Promise<void>) {
   try { await work(); } catch (e) { failure.value = (e as Error).message; } finally { busy.value = ""; }
 }
 const attempt = () => act("try", async () => {
-  clearTimeout(timer);
-  trial.value = null;
+  forget();
   const what = tried.value = text.value;
   follow(await post<Trial>(`${path}/try`, { ...where.value, ...change.value }), what);
 });

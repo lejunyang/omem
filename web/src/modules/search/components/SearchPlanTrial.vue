@@ -29,7 +29,7 @@ const better = (m: Move) => (m.after ?? Infinity) < (m.before ?? Infinity);
   <section class="trial" aria-label="试的结果" aria-live="polite">
     <p v-if="trial.error" class="bad">没试成：{{ trial.error }}</p>
     <p v-else-if="!trial.result" class="row muted"><span class="spinner" />{{ waiting }}</p>
-    <p v-else-if="!trial.result.enough">{{ where }}、结果也用上了的问题只有 {{ trial.result.questions }} 个，样本不够，看不出好坏。照样可以存。</p>
+    <p v-else-if="!trial.result.enough">{{ where }}、结果也用上了的问题{{ trial.result.questions ? `只有 ${trial.result.questions} 个` : "一个也没有" }}，样本不够，看不出好坏。照样可以存。</p>
     <template v-else>
       <div v-for="p in parts" :key="p.key" class="part">
         <p>{{ p.what }}</p>
