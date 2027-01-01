@@ -8,6 +8,7 @@ import type { Level, ProposalKind } from "../../../kernel/proposals/types.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { deletePage, readPage, resolveSlug, writePage } from "../pages/storage.ts";
 import { applyCombination, undoCombination } from "../pages/combined.ts";
+import { archivedPair, currentArchivePair } from "../pages/merge-paths.ts";
 import { mergePage, restoreMergedPage } from "../pages/merge.ts";
 import { combinedVisible } from "./combined.ts";
 import { checkedCombined, isWikiMerge, mergeDescription, validateMerge } from "./merge.ts";
@@ -54,7 +55,7 @@ export const wikiPromotionProposalKind: ProposalKind = {
     !isWikiMerge(p.change) || await combinedVisible(app, userId, p.change)),
   decision: (_app, p) => isWikiMerge(p.change) ? { action: "space.manage", spaceId: p.change.spaceId } : promotionDecision(p.to),
   async validate(app, p, caller) {
-    if (isWikiMerge(p.change)) return validateMerge(app, p.change, p.to, p, caller.userId);
+    if (isWikiMerge(p.change)) { await validateMerge(app, p.change, p.to, p, caller.userId); return; }
     const { change } = await checkedPromotion(app, p);
     const { slug, meta, body } = change.body;
     const issues = [...await mermaidIssues(body), ...await checkKind(app, change.targetSpaceId, caller.userId, meta.kind,
@@ -64,7 +65,10 @@ export const wikiPromotionProposalKind: ProposalKind = {
   async preview(app, p, caller) {
     if (isWikiMerge(p.change)) {
       const c = p.change.combined;
-      if (!c) return [{ label: "仅归档并保留别名", before: null, after: mergeDescription(p.change) }];
+      if (!c) {
+        const pair = await currentArchivePair(app, p.ref.id, p.change);
+        return [{ label: "仅归档并保留别名", before: null, after: mergeDescription(pair ?? p.change) }];
+      }
       return [{ label: "合并理由与旧页去向", before: null, after: mergeDescription(p.change) },
         { label: "整合后的标题", before: null, after: c.title },
         { label: "摘要", before: null, after: c.summary },
@@ -75,13 +79,16 @@ export const wikiPromotionProposalKind: ProposalKind = {
   },
   async adopt(app, p, caller) {
     if (isWikiMerge(p.change)) {
-      const { spaceId, keep, merge } = p.change;
+      const { spaceId } = p.change;
+      let keep = p.change.keep;
       if (p.change.combined) {
         const prepared = await checkedCombined(app, p.change, p, caller.userId);
         await applyCombination(app, spaceId, prepared, p.ref.id);
       } else {
-        await validateMerge(app, p.change, p.to, p, caller.userId);
-        await mergePage(app, spaceId, keep, merge, p.ref.id);
+        const pair = await validateMerge(app, p.change, p.to, p, caller.userId);
+        if (!pair) throw new HttpError(409, "归档目标已变化");
+        keep = pair.keep;
+        await mergePage(app, spaceId, keep, pair.merge, p.ref.id);
       }
       return { ...p, resultRefs: [`page:${spaceId}/${keep}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
     }
@@ -93,9 +100,11 @@ export const wikiPromotionProposalKind: ProposalKind = {
   },
   async undo(app, p, caller) {
     if (isWikiMerge(p.change)) {
-      const { spaceId, keep, merge, mergeCreatedAt } = p.change;
       if (p.change.combined) await undoCombination(app, p.change, p.ref.id, caller.userId);
-      else await restoreMergedPage(app, spaceId, keep, merge, p.ref.id, mergeCreatedAt);
+      else {
+        const { spaceId, keep, merge, mergeCreatedAt } = await archivedPair(app, p.ref.id, p.change);
+        await restoreMergedPage(app, spaceId, keep, merge, p.ref.id, mergeCreatedAt);
+      }
       return { ...p, state: "withdrawn", resultRefs: [], undoUntil: null };
     }
     const { body, target, targetSpaceId } = wikiPromotionChange.parse(p.change);

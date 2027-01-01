@@ -5,6 +5,8 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { submitHostProposal } from "../../../kernel/proposals/service.ts";
 import type { Level, Proposal } from "../../../kernel/proposals/types.ts";
 import { isWikiKnowledgePage } from "../checks.ts";
+import { currentArchivePair } from "../pages/merge-paths.ts";
+import { resolveSlug } from "../pages/storage.ts";
 import { mergeAccess, prepareCombined, type Combined, type CombinedInput } from "./combined.ts";
 import { pageDuplicates } from "./duplicates.ts";
 
@@ -34,17 +36,18 @@ export function mergeDescription({ merge, keep, reason, headings, combined }: Me
 }
 
 export async function validateMerge(app: App, change: Merge, to: Level | null, proposal: Proposal, user: string) {
-  const { spaceId, keep, merge } = change;
+  const { spaceId } = change;
   if (to?.level === "library" || to?.spaceId !== spaceId) throw new HttpError(400, "只能合并同一空间的页面");
   if (change.combined) {
     await checkedCombined(app, change, proposal, user);
     return;
   }
-  if (await pendingCombination(app, spaceId, keep, merge))
+  // 既允许手工补充保留页，又不能把对旧两页的决定套到后来占用同名地址的页面上。
+  const pair = await currentArchivePair(app, proposal.ref.id, change);
+  if (!pair) throw new HttpError(409, "原来的两页已不再是独立的 Wiki 知识页");
+  if (await pendingCombination(app, spaceId, pair.keep, pair.merge))
     throw new HttpError(409, "已有整合正文的提议，请先处理该稿，不能只归档原页");
-  // 同一页可能在另一条提议中先被合并。保留页的正文可以在采纳前手工补充。
-  if (!await publicPair(app, spaceId, keep, merge))
-    throw new HttpError(409, "原来的两页已不再是独立的 Wiki 知识页");
+  return pair;
 }
 
 async function publicPair(app: App, space: string, keep: string, merge: string) {
@@ -117,6 +120,9 @@ export async function proposePageMerges(app: App) {
     const { spaceId, keep, merge } = change;
     if (row.created_at >= since) counts.set(spaceId, (counts.get(spaceId) ?? 0) + 1);
     seen.add(pairKey(spaceId, keep, merge));
+    // 拒绝和已过期的同一对页，换了目录也不反复提醒。这里不据此授权采纳。
+    const a = await resolveSlug(app, spaceId, keep), b = await resolveSlug(app, spaceId, merge);
+    if (a && b && a !== b) seen.add(pairKey(spaceId, a, b));
   }
   const duplicatePairs = await pageDuplicates(app, at);
   const spaces = await all<{ id: string; kind: string; owner_id: string }>(app.db,

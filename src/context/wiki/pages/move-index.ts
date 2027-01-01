@@ -5,6 +5,7 @@ import { textIndex } from "../../search/text-index.ts";
 import { forgetPageVectors } from "../../search/vectors/page-vectors.ts";
 import { aliasesOf, indexPageLinks, indexPageText, parsePage, serializePage } from "./storage.ts";
 import { pageConflict } from "./revision.ts";
+import { followPendingMerges } from "./merge-paths.ts";
 
 type Move = { from: string; to: string };
 export type EditedPage = Move & { space: string; hash: string; text: string };
@@ -52,6 +53,8 @@ export async function moveIndex(app: App, space: string, edits: EditedPage[], un
       if (await occupied.get(space, slug, space, slug, space, slug, space, slug, space, slug, space, slug, id, id, ref, ref))
         throw new HttpError(409, `目标路径仍有原页面的记录，请换一个位置：${slug}`);
     }
+    const moved = new Map(moves.map(m => [m.from, m.to]));
+    await followPendingMerges(app, space, moved);
     await (await textIndex(app)).remove("page", ids);
     // A→B、B→C 先把 B 寄存到事务内的临时编号，避免第二步再次带走 A 的问答或引用。
     const parked = new Map<string, string>();
@@ -68,7 +71,6 @@ export async function moveIndex(app: App, space: string, edits: EditedPage[], un
       }
     }
     for (const { from, to } of moves) await rename(app, space, parked.get(from) ?? from, to);
-    const moved = new Map(moves.map(m => [m.from, m.to]));
     for (const row of await all<{ id: string; result: string }>(app.db,
       "select id,result from distill_nominations where space_id = ? and result like '%page:%'", space)) {
       let changed = false;
