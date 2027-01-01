@@ -1,34 +1,25 @@
 /**
- * 页面属于哪个栏目：写在页面文件的 frontmatter（`section`）里，数据库没有这一列。读过的结果按 pages.hash 记在进程里，
- * 页面改了才重新读文件。规划和目录里的页数、复查周期都从这里来。
+ * 页面属于哪个栏目：写在页面文件的 frontmatter（`section`）里，写页面时记进 pages.section。
+ * 规划和目录里的页数、复查周期都从这里来。
  */
-import { existsSync, readFileSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { registerContextInjection, registerContextPredicate } from "../../../kernel/modules/context-registry.ts";
 import type { InjectionInput } from "../../../kernel/modules/context-types.ts";
-import { pageFile, parsePage } from "../pages/storage.ts";
+import { fileSection } from "../pages/search-rows.ts";
 import { sectionIndex } from "./browse.ts";
 import type { Section } from "./schema.ts";
 import { listSections } from "./sections.ts";
 
 const DAY = 86_400_000;
-const read = new WeakMap<App, Map<string, { hash: string; section: string | null }>>();
 
 export async function sectionPages(app: App, spaceId: string, sharedOnly = false) {
-  const known = read.get(app) ?? new Map<string, { hash: string; section: string | null }>();
-  read.set(app, known);
-  return (await all<{ id: string; slug: string; kind: string; title: string; hash: string; updated_at: string }>(app.db,
-    `select id, slug, kind, title, hash, updated_at from pages where space_id = ? and (? = 0 or (visibility <> 'private'
+  return (await all<{ id: string; slug: string; kind: string; title: string; hash: string; updated_at: string; section: string | null }>(app.db,
+    `select id, slug, kind, title, hash, updated_at, section from pages where space_id = ? and (? = 0 or (visibility <> 'private'
       and not exists (select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked','hidden'))))`,
-    spaceId, sharedOnly ? 1 : 0)).map(p => {
-    let r = known.get(p.id);
-    if (r?.hash !== p.hash) {
-      const file = pageFile(app, spaceId, p.slug), section = existsSync(file) ? parsePage(readFileSync(file, "utf8")).meta.section : null;
-      known.set(p.id, r = { hash: p.hash, section: typeof section === "string" ? section : null });
-    }
-    return { id: p.id, slug: p.slug, title: p.title, kind: p.kind, hash: p.hash, updatedAt: p.updated_at, section: r!.section };
-  });
+    spaceId, sharedOnly ? 1 : 0)).map(({ updated_at, section, ...p }) =>
+    // 升级前的旧页在对账补上之前先从文件里读。
+    ({ ...p, updatedAt: updated_at, section: (section ?? fileSection(app, spaceId, p.slug)) || null }));
 }
 
 /** 每个栏目有多少页。 */

@@ -1,6 +1,6 @@
 import { readPageFields } from "../outline/inspection.ts";
 import { selection } from "../../../kernel/modules/context-selection.ts";
-import { applies, mappingIssues } from "../outline/fields.ts";
+import { applies, fieldIssues } from "../outline/fields.ts";
 import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
@@ -66,7 +66,7 @@ export function registerPageReadTools() {
     description: "读取 Wiki 页面全文，以及反向链接、引用材料和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
     schema: z.object({ page: z.string().describe("页面路径（可写成 space/slug）、Wiki 的 omem:// 地址，或与 from_page 配合的相对 .md 链接"), space: z.string().optional(),
       from_page: z.string().optional().describe("相对链接所在页在这个空间的路径，例如 指南/首页。跨空间链接直接传 page。"),
-      pick: selection.optional().describe("按原路径只看指定字段。普通知识页的 title、question 和栏目映射的小节，例如 usage、warning。旧页或依据有变时留空") }),
+      pick: selection.optional().describe("按原路径只看指定字段。普通知识页的 title、question 和栏目写的字段名，例如 生效日期。没写或依据有变时留空") }),
     also: { slug: "page", path: "page" },
     handler: async (ctx, a) => {
       const larkHint = "page 填 omem Wiki 的路径（slug）。手里是飞书知识库节点 token 时，用 lark_doc_fetch 的 doc 参数传完整飞书链接；已收录的文档可用 search 找到材料 id，再用 read_source。";
@@ -303,8 +303,8 @@ export function registerPageWriteTools() {
       // Check the text that will be saved, including the owner's own section.
       const body = before !== null && ctx.actor === "agent" ? keepOwnerSection(before, checked.body) : checked.body;
       const ownerKept = body !== checked.body;
-      if (section?.mappings && applies(id, slug, kind)) {
-        const mapped = mappingIssues(section, body, previous?.meta.section === section.id ? before ?? undefined : undefined);
+      if (section?.fields && applies(id, slug, kind)) {
+        const mapped = fieldIssues(section, body, previous?.meta.section === section.id ? before ?? undefined : undefined);
         checked.notes.push(...mapped.notes);
         checked.errors.push(...mapped.errors.map(text => ({ kind: "section" as const, text })));
       }

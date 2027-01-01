@@ -303,7 +303,6 @@ export async function movePages(app: App, spaceId: string, input: PageMove[], op
           throw new HttpError(409, "移动目录导读必须保留原来的导读类型");
       } else if (placement && meta.section !== placement.section) {
         meta.section = placement.section;
-        delete meta.mappingRevision;
       }
       if (from !== to) {
         const owned = active.get(from);

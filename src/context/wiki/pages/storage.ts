@@ -33,8 +33,6 @@ export type PageMeta = {
   order?: number;
   /** 目录提纲里的栏目 id（wiki/outline/）。 */
   section?: string;
-  /** 所用栏目模板与小节映射的修订。确认事实另看独立核查。 */
-  mappingRevision?: string;
   tags?: string[];
   /** Questions a reader might ask; independent of former paths in aliases. */
   asks?: string[];
@@ -128,6 +126,9 @@ export function serializePage(meta: PageMeta, body: string) {
   return `---\n${YAML.stringify(clean).trim()}\n---\n\n${body.trim()}\n`;
 }
 
+/** 页面归哪个栏目，不归栏目是空串。 */
+export const sectionIn = (meta: PageMeta) => typeof meta.section === "string" ? meta.section : "";
+
 export { extractCites, extractLinks } from "./links.ts";
 
 /** What a page's text rests on, as references: the sources and memories it cites. */
@@ -199,9 +200,9 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
     const sameCites = prior && JSON.stringify(extractCites(prior.body)) === JSON.stringify(cites);
     await run(
       app.db,
-      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks,created_at,visibility,visibility_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks,created_at,visibility,visibility_by,section) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        on conflict(id) do update set title=excluded.title, summary=excluded.summary, kind=excluded.kind, body=excluded.body, hash=excluded.hash, updated_at=excluded.updated_at, asks=excluded.asks,
-         visibility=excluded.visibility, visibility_by=excluded.visibility_by`,
+         visibility=excluded.visibility, visibility_by=excluded.visibility_by, section=excluded.section`,
       id,
       spaceId,
       slug,
@@ -215,6 +216,7 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
       createdAt ?? null,
       meta.visibility === "private" ? "private" : "space",
       meta.visibility_by ?? null,
+      sectionIn(meta),
     );
     await indexPageText(app, id);
     await run(app.db, "delete from page_aliases where space_id = ? and slug = ?", spaceId, slug);
@@ -311,7 +313,6 @@ export async function writePage(
     const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
     const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
     const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
-    delete meta.mappingRevision;
     const outline = meta.section && opts.actor !== "peer" ? await import("../outline/inspection.ts") : undefined;
     mkdirSync(dirname(file), { recursive: true });
     let written: string | undefined;
@@ -323,15 +324,15 @@ export async function writePage(
         }
         if (receipt) await run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)",
           spaceId, slug, receipt.at, receipt.actor, opts.runId ?? null, receipt.origin);
+        let checked = false;
         if (outline && meta.section) {
           const oldBody = prior && before.section === meta.section ? await evidenceText(app, parsePage(prior.text).body) : undefined;
-          const stamp = await outline.checkSectionWrite(app, spaceId, slug, meta.kind, meta.section, evidence, oldBody, opts.userId);
-          if (stamp) meta.mappingRevision = stamp;
+          checked = await outline.checkSectionWrite(app, spaceId, slug, meta.kind, meta.section, evidence, oldBody, opts.userId);
         }
         const saved = installPage(file, id, prior, serializePage(meta, body));
         written = saved.revision;
         // 改别的小节不重新确认旧行段。换了引用会建新锚点，原行段仍要由 confirm_page 明确核对。
-        const keep = prior && meta.mappingRevision ? { fromId: id } : undefined;
+        const keep = prior && checked ? { fromId: id } : undefined;
         await indexPage(app, spaceId, slug, meta, body.trim() + "\n", now(), keep, createdAt);
         requireRevision(snapshot(file, id), written);
       });

@@ -1,4 +1,6 @@
-export { pageFields, type PageField } from "../context.ts";
+/** 栏目的字段写什么。日期读成 2026-12-31，数字取小节里的第一个数。 */
+export const fieldTypes = { text: "文字", date: "日期", number: "数字", choice: "选项" } as const;
+export type FieldType = keyof typeof fieldTypes;
 export const fieldKinds = ["page", "guide", "concept", "howto", "reference", "topic", "project"];
 export const checkModes = { hint: "缺项时提示", required: "要写明", evidence: "要写明并引用原文行段" } as const;
 

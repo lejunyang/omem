@@ -8,6 +8,7 @@ import { commitLibrary } from "../../../core/git.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { classify, closedClassOf } from "../../../kernel/modules/context-classes.ts";
+import { indexItems } from "../../search/rows/store.ts";
 import { isIndex } from "../pages/kind.ts";
 import { installPage, pageConflict, requireRevision, snapshot, type Snapshot } from "../pages/revision.ts";
 import { checkSlug, pageFile, parsePage, serializePage } from "../pages/storage.ts";
@@ -69,7 +70,6 @@ function withSection(text: string, section: string) {
   const doc = YAML.parseDocument(front[1]);
   if (doc.errors.length || !YAML.isMap(doc.contents)) throw new HttpError(409, "页面头部格式有误，请先修复");
   doc.set("section", section);
-  doc.delete("mappingRevision");
   return `---\n${doc.toString()}---${front[2]}${text.slice(front[0].length)}`;
 }
 
@@ -103,8 +103,9 @@ export async function filePages(app: App, space: string, user: string, change: z
         for (const { file, id, prior, text, hash } of files) {
           const installed = installPage(file, id, prior, text);
           saved.push({ file, id, prior, installed });
-          await run(app.db, "update pages set hash=? where id=? and space_id=?", hash, id, space);
+          await run(app.db, "update pages set hash=?,section=? where id=? and space_id=?", hash, target.id, id, space);
         }
+        await indexItems(app, "pages", files.map(f => f.id));
         await audit(app, user, "wiki.outline.file", space, { section: target.id, pages: files.map(f => f.id) });
         editableOutline(app, space, change.base);
         for (const { file, id, installed } of saved) requireRevision(snapshot(file, id), installed.revision);

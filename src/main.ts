@@ -166,6 +166,10 @@ async function start(app: App, opts: BootOptions) {
   const { loadPlugins } = await import("./kernel/modules/plugins/registry.ts");
   await loadPlugins(app);
   (await import("./kernel/modules/plugins/services/notifier.ts")).startNotifierOutlets(app);
+  {
+    const n = (await import("./context/wiki/outline/convert.ts")).convertSections(app);
+    if (n) console.log(`[omem] ${n} 个栏目文件改成了新的写法`);
+  }
   const server = await startServer(app, opts);
   // Browsers others work in go through it (remote/browser-guard.ts); runs are given its address as they start.
   void import("./adapters/remote/bridge/browser-guard.ts").then((m) => dbAfter(() => m.startBrowserGuard()));

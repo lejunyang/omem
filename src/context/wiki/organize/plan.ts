@@ -108,7 +108,7 @@ export async function resolvePlan(app: App, scan: Inspection, batch: Batch, plan
       if (planned.has(to)) invalid(`第 ${n} 与 ${planned.get(to)} 页目标相同，请分别取名或分子目录`);
       rememberParents(to, n);
       planned.set(to, n);
-      if (!p.guide && s.id !== p.section && s.mappings?.some(m => m.mode !== "hint")) {
+      if (!p.guide && s.id !== p.section && s.fields?.some(f => f.check !== "hint")) {
         const file = checkedPage(app, scan.space, p.slug, p.hash);
         await checkSectionWrite(app, scan.space, p.slug, p.kind, s.id, await evidenceText(app, file.body), undefined, userId);
       }

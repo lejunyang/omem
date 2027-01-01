@@ -15,7 +15,7 @@ import OutlineStart from "./OutlineStart.vue";
 import OutlineStep from "./OutlineStep.vue";
 import SectionCard from "./SectionCard.vue";
 import SectionForm from "./SectionForm.vue";
-import SectionMappings from "./SectionMappings.vue";
+import SectionFields from "./SectionFields.vue";
 
 /**
  * 目录提纲（docs/v2/context/wiki-outline.md）：有哪些栏目，各收什么、多少页、照哪页写；能写这个空间的人在这里改、加、删、排序。
@@ -135,7 +135,7 @@ async function move(i: number, by: 1 | -1) {
         <div v-for="{ s, i } in shown" :key="s.id" class="item">
           <form v-if="editing === s.id" class="editing" @submit.prevent="save">
             <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
-            <SectionMappings v-model="form" :space="space" :before="before" />
+            <SectionFields v-model="form" :space="space" :before="before" />
             <p v-if="form.folder !== s.folder && s.pages" class="small hint">保存后可在“按提纲整理已有页面”里检查这 {{ s.pages }} 页。开始整理前，页面位置不变。</p>
             <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">保存</button></div>
           </form>
@@ -152,7 +152,7 @@ async function move(i: number, by: 1 | -1) {
         <form v-if="editing === NEW" class="item editing" @submit.prevent="save">
           <h3>新加一个栏目</h3>
           <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
-          <SectionMappings v-model="form" :space="space" :before="null" />
+          <SectionFields v-model="form" :space="space" :before="null" />
           <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">加上</button></div>
         </form>
       </template>

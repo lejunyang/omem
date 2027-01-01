@@ -14,14 +14,13 @@ import { missingObject, type FieldValue, type ObjectAudience, type ObjectReader 
 import { anchoredAddress, original, pageAnchors } from "../../search/objects/evidence.ts";
 import { evidenceText } from "../pages/links.ts";
 import { readPage, serializePage, type Page } from "../pages/storage.ts";
-import { applies, inspectMappings, mappingIssues, mappingRevision, passages, type Match } from "./fields.ts";
+import { applies, fieldIssues, fieldsRevision, inspectFields, passages, type FieldState, type Match } from "./fields.ts";
 import { listSections, planSection, sectionBase } from "./sections.ts";
 import { sectionPages } from "./pages.ts";
 import type { Section, SectionPatch } from "./schema.ts";
 
 type Scope = ObjectAudience;
-type State = "current" | "extractable" | "missing" | "unproven" | "conflict";
-type Check = { match: Match; state: State };
+type Check = { match: Match; state: FieldState };
 
 async function permitted(scope: Scope, space: string) {
   const { app, readers, spaces } = scope;
@@ -46,18 +45,17 @@ async function visible(scope: Scope, space: string, id: string): Promise<Page | 
 }
 
 async function inspect(scope: Scope, page: Page, section: Section): Promise<Check[]> {
-  if (!section.mappings?.length || section.id !== page.meta.section) return [];
+  if (!section.fields?.length || section.id !== page.meta.section) return [];
   const { app, readers } = scope;
-  const current = page.meta.mappingRevision === mappingRevision(section);
   const checks: Check[] = [];
-  const matches = inspectMappings(section.mappings, passages(await evidenceText(app, page.body)));
+  const matches = inspectFields(section.fields, passages(await evidenceText(app, page.body)));
   const cited = matches.some(m => m.parts.some(p => p.cites.length));
   const anchors = cited ? await pageAnchors(app, page.id) : [];
   const canRead = cited ? await spacesWithCapabilityFor(app, readers, "sources.view") : [];
   const allowed = !canRead || canRead.includes(page.spaceId) ? [page.spaceId] : [];
   for (const match of matches) {
     const part = match.parts[0];
-    let state: State = match.state === "empty" ? "missing" : match.state === "filled" ? current ? "current" : "extractable" : match.state;
+    let { state } = match;
     if (match.state === "filled") for (const cite of part.cites) {
       const anchor = anchors.find(a => a.source_id === cite.id && a.line_start === cite.from && a.line_end === cite.to);
       const address = anchor && anchoredAddress(anchor);
@@ -71,18 +69,18 @@ async function inspect(scope: Scope, page: Page, section: Section): Promise<Chec
   return checks;
 }
 
-/** Final publication re-reads the active template, after write permission and base revision checks. */
+/** Final publication re-reads the active template, after write permission and base revision checks. True when the section asks for fields. */
 export async function checkSectionWrite(app: App, space: string, slug: string, kind: string | undefined, sectionId: string,
   body: string, before?: string, writer?: string) {
-  if (!applies(space, slug, kind)) return;
+  if (!applies(space, slug, kind)) return false;
   const section = listSections(app, space).find(s => s.id === sectionId);
-  if (!section?.mappings?.length) return;
-  const { errors } = mappingIssues(section, body, before);
+  if (!section?.fields?.length) return false;
+  const { errors } = fieldIssues(section, body, before);
   if (errors.length) throw new HttpError(400, errors.join("\n"));
-  const required = section.mappings.filter(m => m.mode === "evidence");
+  const required = section.fields.filter(f => f.check === "evidence");
   if (required.length) {
-    const old = before ? inspectMappings(required, passages(before)) : [];
-    for (const [i, m] of inspectMappings(required, passages(body)).entries()) {
+    const old = before ? inspectFields(required, passages(before)) : [];
+    for (const [i, m] of inspectFields(required, passages(body)).entries()) {
       if (m.state !== "filled") continue;
       const part = m.parts[0], was = old[i]?.parts[0];
       const same = was && was.text === part.text && JSON.stringify(was.cites) === JSON.stringify(part.cites);
@@ -90,17 +88,16 @@ export async function checkSectionWrite(app: App, space: string, slug: string, k
       const allowed = writer && await spacesWithCapabilityFor(app, [writer], "sources.view");
       for (const c of part.cites) {
         if (!writer || allowed && !allowed.includes(space) || !await original({ app, readers: [writer] }, [space], c))
-          throw new HttpError(400, `「${m.rule.heading}」需要本空间可核实的原文行段。请重读依据再提交。`);
+          throw new HttpError(400, `「${m.rule.heading ?? m.rule.name}」需要本空间可核实的原文行段。请重读依据再提交。`);
       }
     }
   }
-  const revision = mappingRevision(section);
   const current = listSections(app, space).find(s => s.id === sectionId);
-  if (!current || mappingRevision(current) !== revision) throw new HttpError(409, "保存时栏目已变化，请重新核对写法");
-  return revision;
+  if (!current || fieldsRevision(current) !== fieldsRevision(section)) throw new HttpError(409, "保存时栏目已变化，请重新核对写法");
+  return true;
 }
 
-/** The module supplies the ids. A section can bind headings but cannot create writable fields or approve a value. */
+/** A section names the fields and where they are written. It cannot create writable fields or approve a value. */
 export const pageReader: ObjectReader = {
   async read(scope) {
     const ref = scope.query.where.ref;
@@ -115,17 +112,17 @@ export const pageReader: ObjectReader = {
       ...(page.meta.asks ?? []).map(value => ({ field: "question", state: "reported" as const, value, evidence: ref })),
     ];
     if (section) for (const { match, state } of await inspect(scope, page, section)) {
-      const field = match.rule.field;
-      if (!scope.fields.includes(field)) continue;
-      const part = match.parts[0], evidence = part ? `${ref}#L${part.start}-L${part.end}` : ref;
-      if (state !== "current" || part.text.length > 2000) {
-        values.push({ field, evidence, state: state === "missing" ? "empty" : "unknown" });
+      const { rule, value, parts: [part] } = match, field = "field", key = rule.name;
+      if (!scope.fields.includes(field) || scope.query.key !== undefined && scope.query.key !== key) continue;
+      const evidence = part ? `${ref}#L${part.start}-L${part.end}` : ref, text = String(value ?? "");
+      if (state !== "filled" || text.length > 2000) {
+        values.push({ field, key, evidence, state: state === "empty" ? "empty" : "unknown" });
         continue;
       }
-      values.push({ field, value: part.text, evidence, state: "reported" });
+      values.push({ field, key, value: text, evidence, state: "reported" });
     }
     // A template change invalidates a saved view even when the page itself did not change.
-    const revision = sha256(JSON.stringify([id, page.revision, section && mappingRevision(section)]));
+    const revision = sha256(JSON.stringify([id, page.revision, section && fieldsRevision(section)]));
     return { status: "found", records: [{ ref, spaceId: space, revision, updatedAt: page.updatedAt, values }] };
   },
 };
@@ -136,8 +133,8 @@ export async function previewSection(scope: Scope, space: string, id: string, pa
   const { before, next } = planSection(scope.app, space, id, patch);
   const changes = Object.keys({ ...before, ...next }).filter(k => k !== "id" &&
     JSON.stringify(before?.[k as keyof Section]) !== JSON.stringify(next[k as keyof Section]));
-  const rows: { slug: string; title: string; fields: { field: string; state: State; from?: number; to?: number }[] }[] = [];
-  const counts: Record<State, number> = { current: 0, extractable: 0, missing: 0, unproven: 0, conflict: 0 };
+  const rows: { slug: string; title: string; fields: { name: string; state: FieldState; value?: string | number; from?: number; to?: number }[] }[] = [];
+  const counts: Record<FieldState, number> = { filled: 0, empty: 0, mistyped: 0, unproven: 0, conflict: 0 };
   const pages = before ? (await sectionPages(scope.app, space)).filter(p => p.section === id && (!after || p.slug > after))
     .sort((a, b) => a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0) : [];
   let more = false;
@@ -147,20 +144,31 @@ export async function previewSection(scope: Scope, space: string, id: string, pa
     if (rows.length === 30) { more = true; break; }
     const fields = (await inspect(scope, page, next)).map(({ match, state }) => {
       counts[state]++;
-      const part = match.parts[0];
-      return { field: match.rule.field, state, ...(part && { from: part.start, to: part.end }) };
+      const { rule, value, parts: [part] } = match;
+      return { name: rule.name, state, ...(rule.type !== "text" && value !== undefined && { value }), ...(part && { from: part.start, to: part.end }) };
     });
     rows.push({ slug: page.slug, title: page.meta.title, fields });
   }
-  return { base: sectionBase(before), changes, previous: before?.mappings ?? [], mappings: next.mappings ?? [], counts, rows,
+  return { base: sectionBase(before), changes, previous: before?.fields ?? [], fields: next.fields ?? [], counts, rows,
     ...(more && { next: rows.at(-1)!.slug }) };
 }
 
+const own = new Set(["title", "question", "field"]);
 export async function readPageFields(ctx: ToolContext, id: string, slug: string, pick: z.output<typeof selection>) {
   if (ctx.view) return JSON.stringify(missingObject("unknown-history"));
   const ref = `page:${id}/${slug}`;
+  // 栏目的字段按名字点名，读的时候是同一项的几个 key。
+  const named = pick.fields?.filter(f => !own.has(f)) ?? [];
+  const fields = named.length ? [...new Set([...pick.fields!.filter(f => own.has(f)), "field"])] : pick.fields;
   const [result] = await readObjects({ app: ctx.app, via: { tool: "read_page" }, spaces: [id], readers: readersFor(ctx) },
-    [{ ...pick, kind: "pages", where: { ref } }]);
+    [{ ...pick, fields, kind: "pages", where: { ref } }]);
+  if (named.length && !pick.fields!.includes("field")) for (const r of result.records) {
+    r.values = r.values.filter(v => v.field !== "field" || named.includes(v.key!));
+    const absent = named.filter(name => !r.values.some(v => v.key === name));
+    r.missing = [...(r.missing ?? []).filter(f => f !== "field"), ...absent];
+    if (absent.length) r.partial = result.partial = true;
+    if (!r.missing.length) delete r.missing;
+  }
   if (!ctx.shadow && result.records.some(r => r.values.some(v => v.value !== undefined))) {
     await recordSearchOpen(ctx.app, ctx.runId, ref);
     await markCarried(ctx.app, ctx.runId, [ref]);
