@@ -21,7 +21,7 @@ declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles extends Record<CodingRole, true> {}
 }
 declare module "../../kernel/agent/run/run-kinds.ts" {
-  interface ModuleRunKinds { code: true; "coding-check": true; review: true; "req-split": true; "coding-tour": true }
+  interface ModuleRunKinds { code: true; "coding-check": true; review: true; "req-split": true; "coding-tour": true; "coding-trial": true }
 }
 
 export const codingModule: ModuleManifest = {
@@ -62,6 +62,7 @@ export const codingModule: ModuleManifest = {
     review: async ctx => (await import("./review/review-chain.ts")).runCodeReview(ctx),
     "req-split": async ctx => (await import("./tasks/req-split.ts")).runReqSplit(ctx),
     "coding-tour": async ctx => (await import("./tour/tour.ts")).runTour(ctx),
+    "coding-trial": async ctx => (await import("./tour/trial.ts")).runTrial(ctx),
   },
   schedules: [{
     id: "review-thread-sync", kind: "review-thread-sync", cron: "4-59/5 * * * *",

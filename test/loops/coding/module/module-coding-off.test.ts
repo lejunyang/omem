@@ -41,7 +41,7 @@ it("关闭编码阻止排队运行、旧卡、CI、工作区和续轮，保留�
     expect(contextActive("requirements")).toBe(true);
     expect(roleNames).not.toContain("coder");
     expect(upkeepRoles.has("req-splitter")).toBe(false);
-    for (const kind of ["code", "review", "req-split", "coding-check", "coding-tour"]) {
+    for (const kind of ["code", "review", "req-split", "coding-check", "coding-tour", "coding-trial"]) {
       expect(handlers.has(kind)).toBe(false);
       expect(await disabledRunModule({ kind, input: "{}" }, () => undefined)).toBe("coding");
     }

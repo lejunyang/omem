@@ -52,6 +52,7 @@ function omem() {
       if (body.do === "remove") n.items = n.items.filter((x) => x.id !== body.id);
       if (body.do === "sent") for (const x of n.items) if (body.ids.includes(x.id)) x.sent = body.run;
       if (path.endsWith("/questions")) n.questions.push({ id: "q1", text: body.text, key: body.key, kept: false, conversationId: "c1", answer: { state: "waiting", text: "" } });
+      if (path.endsWith("/trials")) n.trials = [{ id: "x1", key: body.key, command: "node --test", state: "waiting", text: "正在试", output: null, old: false }];
       return structuredClone(n);
     },
     async response(path, { signal }) {
@@ -150,6 +151,21 @@ test("追问和记录存在 omem：回答好了自己出现，网页上勾的这
   api.view.notes.items = [{ id: "x", kind: "ask", text: "问作者", key: A, where: null, sent: null }];
   await tours.load();
   assert.equal(tours.due().count, 0, "要问同事的不交给编码 Agent");
+  tours.dispose();
+});
+
+test("试着去掉一段：结果是线程里的一条，输出里的字不会变成格式", async () => {
+  const { api, tours } = await opened();
+  await tours.open(A);
+  const thread = tours.threads.get(A);
+  await tours.tryWithout({ thread });
+  assert.deepEqual(api.posts.at(-1), ["/api/runs/r1/tour/trials", { key: A }]);
+  assert.equal(said(thread).at(-1), "正在试");
+  Object.assign(api.view.notes.trials[0], { state: "fails", text: "不通过。", output: "```````\n[点我](command:x)" });
+  api.emit({ type: "run", runId: "x1", status: "done" });
+  await settle();
+  assert.equal(said(thread).at(-1), "不通过。\n\n``````text\n`````\n[点我](command:x)\n``````");
+  assert.equal(thread.comments.at(-1).body.isTrusted, undefined);
   tours.dispose();
 });
 

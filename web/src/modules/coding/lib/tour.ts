@@ -20,7 +20,10 @@ export type TourView = {
 /** What this reader marked, asked and noted (src/loops/coding/tour/notes.ts). `key`: the piece it belongs to now, null once that code is gone. */
 export type TourQuestion = { id: string; at: string; text: string; key: string | null; where: TourRange | null; kept: boolean; conversationId: string; answer: { state: "waiting" | "answered" | "failed"; text: string } };
 export type TourItem = { id: string; kind: "fix" | "ask"; text: string; key: string | null; where: TourRange | null; sent: string | null };
-export type TourNotes = { step: string | null; draft: string | null; conversationId: string | null; pieces: { step: string; index: number; key: string; read: boolean }[]; questions: TourQuestion[]; items: TourItem[] };
+/** What came of taking a piece back in a copy and running the repository's check (src/loops/coding/tour/trial.ts). `broken`: it fails either way. `old`: an earlier version of the code. */
+export type TourTrial = { id: string; key: string; scope: "tests" | "full"; command: string; state: "waiting" | "passes" | "fails" | "broken" | "failed"; text: string; output: string | null; old: boolean };
+export const TRY = { remove: "试着删掉", restore: "试着放回去", undo: "试着改回原样" };
+export type TourNotes = { step: string | null; draft: string | null; conversationId: string | null; pieces: { step: string; index: number; key: string; read: boolean; trial: keyof typeof TRY | null }[]; questions: TourQuestion[]; trials: TourTrial[]; items: TourItem[] };
 export type NotesChange =
   | { do: "step"; step: string } | { do: "read"; key: string; on: boolean } | { do: "add"; kind: TourItem["kind"]; text: string; key?: string }
   | { do: "edit"; id: string; text: string } | { do: "remove"; id: string } | { do: "keep"; id: string; on: boolean }

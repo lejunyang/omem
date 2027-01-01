@@ -161,9 +161,9 @@ export async function repositorySandbox(app: App, runId: string) {
   const settings = app.config.agents.ownSandbox;
   if (settings.mode !== "require") return;
   const run = await getRun(app, runId);
-  // A coding helper prepares its round's dependencies. Other users of the shared
+  // A coding helper prepares its round's dependencies, and a trial of the change (tour/trial.ts) runs its checks. Other users of the shared
   // workspace pool, such as the prototype quick check, follow their own run kind.
-  if (sandboxExclusion(settings, run.input.helperOf ? "code" : run.kind)) return;
+  if (sandboxExclusion(settings, run.input.helperOf || run.kind === "coding-trial" ? "code" : run.kind)) return;
   const userId = await runUser(app, runId);
   if (userId === (await hostAccount(app)).userId) return { userId, member: false };
 }

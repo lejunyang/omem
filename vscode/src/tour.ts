@@ -4,7 +4,7 @@ import { followEvents, type Api } from "./api";
 import type { Current } from "./current";
 import { sectionOf } from "./design";
 import { patchFiles, type Tasks } from "./tasks";
-import { backgroundText, explain, newLine, rangeName, roundText, shortName, SKIM, type Change, type Note, type Notes, type Piece, type Range, type Segment, type Step, type TourView } from "./tour-data";
+import { backgroundText, explain, newLine, rangeName, roundText, shortName, SKIM, trialText, type Change, type Note, type Notes, type Piece, type Range, type Segment, type Step, type TourView } from "./tour-data";
 
 /**
  * The code tour of the current work in the editor (docs/v2/adapters/ide.md): the 导读 view lists its steps and
@@ -129,7 +129,7 @@ export class Tours implements vscode.TreeDataProvider<TourItem> {
     else if (this.waiting && ((e.type === "run" && ["done", "failed", "cancelled"].includes(e.status ?? "")) || (e.type === "conversation" && e.conversationId === this.data?.notes?.conversationId))) void this.again();
   }
   private get waiting() {
-    return !!this.data?.running || !!this.data?.notes?.questions.some((q) => q.answer.state === "waiting");
+    return !!this.data?.running || !!this.data?.notes?.questions.some((q) => q.answer.state === "waiting") || !!this.data?.notes?.trials?.some((t) => t.state === "waiting");
   }
   private again() {
     return this.data?.tour ? this.take(this.api.get<Notes>(`/api/runs/${this.root}/tour/notes`)).catch(() => {}) : undefined;
@@ -253,6 +253,7 @@ export class Tours implements vscode.TreeDataProvider<TourItem> {
         new Said(md(q.text), "我"),
         new Said(md(q.answer.state === "waiting" ? "思考中…" : q.answer.text || "没有答上来，可以再问一次"), "omem", q.kept ? "留在讲解里" : undefined, q.answer.state === "answered" ? (q.kept ? "answer-kept" : "answer") : undefined, q.id),
       ]),
+      ...(notes.trials ?? []).filter((t) => t.key === key).map((t) => new Said(md(trialText(t)), "omem", t.command)),
       ...notes.items.filter((x) => x.key === key).map((x) => new Said(md(x.text), "我", `${x.kind === "fix" ? "要改的" : `要问${author}的`}${x.sent ? "（已交出去）" : ""}`, x.sent ? undefined : "note", x.id)),
     ];
   }
@@ -266,6 +267,11 @@ export class Tours implements vscode.TreeDataProvider<TourItem> {
   async ask(key: string | null, text: string) {
     if (!key || !text.trim()) return;
     await this.take(this.api.post<Notes>(`/api/runs/${this.root}/tour/questions`, { text: text.trim(), key }));
+  }
+  /** Try the code without this piece: omem does it in a copy of its own, and refuses with the reason where it cannot. */
+  async tryWithout(arg: unknown) {
+    const key = this.keyOf(arg);
+    if (key) await this.take(this.api.post<Notes>(`/api/runs/${this.root}/tour/trials`, { key }));
   }
   offer(key: unknown, index: unknown) {
     const text = typeof key === "string" && typeof index === "number" ? this.find(key)?.seg.ask?.[index] : undefined;

@@ -77,6 +77,8 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [],
     files: ["tour/evidence.ts", "tour/tour.ts"],
   },
+  // tour/trial.ts：去掉一段代码跑仓库的检查，没有模型，也不读材料。
+  { id: "coding.trial", roles: [], runs: ["coding-trial"], reads: [], writes: [], files: ["tour/trial.ts"] },
   // tasks/stage-results.ts / code-chain.ts：宿主把交办结果接回事项和阶段，记录需求验证。
   {
     id: "coding.results",

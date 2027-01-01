@@ -44,7 +44,7 @@ it("逐条保留旧权限，操作随模块开关，历史和普通运行的权�
     "POST /api/runs/:id/tour/notes": { cap: "code.review.view", at: "run:p.id" }, "POST /api/runs/:id/tour/questions": { cap: "ask.send", at: "global" },
   };
   const keys = Object.keys(codingRouteRules);
-  expect(keys).toHaveLength(52);
+  expect(keys).toHaveLength(53);
   expect(keys).toEqual(expect.arrayContaining(Object.keys(exceptions)));
   const check = () => {
     for (const key of keys) expect(ROUTE_RULES[key], key).toEqual(exceptions[key] ?? { code: "run" });

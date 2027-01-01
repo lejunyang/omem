@@ -2,14 +2,15 @@
 import { computed, nextTick, ref } from "vue";
 import Icon from "../../../../ui/Icon.vue";
 import Markdown from "../../../../ui/Markdown.vue";
-import type { NotesChange, TourItem, TourQuestion } from "../../lib/tour";
+import { TRY, type NotesChange, type TourItem, type TourQuestion, type TourTrial } from "../../lib/tour";
 
 /**
  * Under one piece of code in the tour (or under the whole of it): what the reader asked here with the
- * answers, what they noted to change or to ask the author, and the one line to write the next of these.
+ * answers, what came of trying the change without it, what they noted to change or to ask the author, and the one
+ * line to write the next of these.
  */
-const props = defineProps<{ pieceKey?: string; read?: boolean; asks: string[]; questions: TourQuestion[]; items: TourItem[]; author: string; space?: string; busy: boolean; /** What the tour says could be written shorter here: ready to be noted. */ hint?: string }>();
-const emit = defineEmits<{ change: [NotesChange]; ask: [text: string, key?: string] }>();
+const props = defineProps<{ pieceKey?: string; read?: boolean; asks: string[]; questions: TourQuestion[]; trials: TourTrial[]; /** How it can be tried without this code, for who may. */ trial?: keyof typeof TRY | null; items: TourItem[]; author: string; space?: string; busy: boolean; /** What the tour says could be written shorter here: ready to be noted. */ hint?: string }>();
+const emit = defineEmits<{ change: [NotesChange]; ask: [text: string, key?: string]; try: [full: boolean]; stop: [runId: string] }>();
 type Mode = "question" | "fix" | "ask";
 const MODE: Record<Mode, { hint: string; go: string }> = {
   question: { hint: "想问什么？", go: "提问" }, fix: { hint: "这里要怎么改？", go: "记下" }, ask: { hint: "想问作者什么？", go: "记下" },
@@ -53,6 +54,19 @@ const toggle = (q: TourQuestion, i: number) => (open.value = { ...open.value, [q
         </div>
       </template>
     </div>
+    <div v-for="t in trials" :key="t.id" class="trial" :role="t.state === 'waiting' ? 'status' : undefined">
+      <p><Icon :name="t.state === 'waiting' ? 'clock' : t.state === 'fails' ? 'x' : t.state === 'passes' ? 'check' : 'alert'" :size="14" /><span>{{ t.text }}<span v-if="t.old" class="muted">试的是更早一版代码。</span></span></p>
+      <details v-if="t.output"><summary class="small">{{ t.state === "fails" ? "看哪里不过" : "看输出" }}</summary><pre class="mono small">{{ t.output }}</pre></details>
+      <div class="acts">
+        <button v-if="t.state === 'waiting'" class="btn ghost sm" :disabled="busy" @click="emit('stop', t.id)">停下</button>
+        <template v-else>
+          <button v-if="t.state === 'passes' && t.scope === 'tests' && trial && !trials.some((x) => x.scope === 'full')" class="btn ghost sm" :disabled="busy" @click="emit('try', true)">再跑完整检查</button>
+          <button v-if="t.state === 'passes'" class="btn ghost sm" @click="write('fix', hint ?? '')">记为修改点</button>
+          <button v-if="trial && (t.old || ['failed', 'broken'].includes(t.state))" class="btn ghost sm" :disabled="busy" @click="emit('try', t.scope === 'full')">再试一次</button>
+        </template>
+        <router-link :to="`/runs/${t.id}`" class="small" :title="t.command">看过程</router-link>
+      </div>
+    </div>
     <ul v-if="items.length" class="items">
       <li v-for="x in items" :key="x.id"><span class="badge" :class="x.kind === 'fix' ? 'warn' : 'danger'">{{ x.kind === "fix" ? "要改" : `问${author}` }}</span><span class="grow">{{ x.text }}</span><span v-if="x.sent" class="muted small">已交出去</span><button v-else class="btn ghost sm icon" :aria-label="`去掉：${x.text}`" @click="emit('change', { do: 'remove', id: x.id })"><Icon name="x" :size="13" /></button></li>
     </ul>
@@ -68,6 +82,7 @@ const toggle = (q: TourQuestion, i: number) => (open.value = { ...open.value, [q
       <button class="btn ghost sm" @click="write('question')">自己问</button>
       <button class="btn ghost sm" @click="write('fix', hint)">记修改点</button>
       <button class="btn ghost sm" @click="write('ask')">问{{ author }}</button>
+      <button v-if="trial && !trials.length" class="btn ghost sm" :disabled="busy" title="在临时的副本里去掉这段，跑仓库自己的检查。你的代码和分支不动，也不用模型" @click="emit('try', false)">{{ TRY[trial] }}</button>
     </div>
   </div>
 </template>
@@ -82,6 +97,12 @@ const toggle = (q: TourQuestion, i: number) => (open.value = { ...open.value, [q
 .q :deep(svg) { flex: none; margin-top: 4px; color: var(--muted); }
 .fail { color: var(--danger); }
 .acts, .bar, .asks { display: flex; flex-wrap: wrap; gap: 6px; }
+.trial { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--sunken); font-size: 14px; }
+.trial p { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+.trial p > span { min-width: 0; overflow-wrap: anywhere; }
+.trial p :deep(svg) { flex: none; margin-top: 4px; color: var(--muted); }
+.trial pre { max-height: 320px; margin: 6px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.trial .acts { align-items: center; }
 .items { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
 .items li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .items .badge { flex: none; margin-top: 1px; }

@@ -241,6 +241,7 @@ export async function activate(context: vscode.ExtensionContext) {
   cmd("omem.tour.previous", (arg) => tours.move(-1, arg));
   cmd("omem.tour.read", (arg) => tours.read(arg, true));
   cmd("omem.tour.unread", (arg) => tours.read(arg, false));
+  cmd("omem.tour.try", (arg) => tours.tryWithout(arg));
   cmd("omem.tour.offer", (key, index) => tours.offer(key, index));
   cmd("omem.tour.ask", (reply: vscode.CommentReply) => tours.ask(tours.keyOf(reply), reply.text));
   cmd("omem.tour.fix", (reply: vscode.CommentReply) => tours.note(tours.keyOf(reply), "fix", reply.text));

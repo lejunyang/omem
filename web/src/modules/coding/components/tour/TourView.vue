@@ -75,7 +75,7 @@ async function write() {
 
 // ---- what this reader makes of it -------------------------------------------------------------------
 const notes = computed(() => data.value?.notes ?? null);
-const waiting = computed(() => !!notes.value?.questions.some((q) => q.answer.state === "waiting"));
+const waiting = computed(() => !!notes.value?.questions.some((q) => q.answer.state === "waiting") || !!notes.value?.trials.some((t) => t.state === "waiting"));
 let notesSeq = 0;
 /** The newest answer wins: a change made here is not undone by a list asked for before it. */
 async function takeNotes(request: Promise<TourNotes>): Promise<boolean> {
@@ -98,11 +98,21 @@ async function question(text: string, key?: string) {
   await takeNotes(post<TourNotes>(`/api/runs/${props.runId}/tour/questions`, { text, ...(key ? { key } : {}) }));
   putting.value = false;
 }
+async function tryIt(key: string, full: boolean) {
+  if (putting.value) return;
+  putting.value = true;
+  await takeNotes(post<TourNotes>(`/api/runs/${props.runId}/tour/trials`, { key, full }));
+  putting.value = false;
+}
+async function stop(id: string) {
+  try { await post(`/api/runs/${id}/cancel`); } catch (e) { toast((e as Error).message, "error"); }
+  void loadNotes();
+}
 const author = computed(() => (data.value?.branchReview ? "作者" : "编码 Agent"));
 const pieceAt = (s: string, i: number) => notes.value?.pieces.find((p) => p.step === s && p.index === i);
 const readOf = (s: string) => { const list = notes.value?.pieces.filter((p) => p.step === s) ?? []; return list.length > 0 && list.every((p) => p.read); };
 const readCount = computed(() => notes.value?.pieces.filter((p) => p.read).length ?? 0);
-const about = (key: string | undefined) => ({ questions: notes.value?.questions.filter((q) => q.key === (key ?? null)) ?? [], items: notes.value?.items.filter((x) => !!key && x.key === key) ?? [] });
+const about = (key: string | undefined) => ({ questions: notes.value?.questions.filter((q) => q.key === (key ?? null)) ?? [], items: notes.value?.items.filter((x) => !!key && x.key === key) ?? [], trials: notes.value?.trials.filter((t) => !!key && t.key === key) ?? [] });
 const noted = computed(() => notes.value?.items.filter((x) => !x.sent).length ?? 0);
 
 const tour = computed(() => data.value?.tour ?? null);
@@ -194,7 +204,7 @@ const canWriteNow = computed(() => props.canWrite && !!data.value && !data.value
             <template v-else-if="step">
               <header class="sh"><h3>{{ stepAt + 1 }}. {{ step.title }}</h3><p v-if="step.about">{{ step.about }}</p><p v-if="step.tags.length" class="tags"><span v-for="t in step.tags" :key="t" class="badge">{{ t }}</span></p></header>
               <TourSegment v-for="(g, i) in step.segments" :key="`${step.id}-${i}`" :seg="g" :file="fileOf(g)" :run-id="runId" :id="`tour-${pieceAt(step.id, i)?.key ?? i}`" :read="pieceAt(step.id, i)?.read" :repo="multi ? spaceName(g.space) : undefined" :fresh="!data.stale" :ide="canWrite && pieceAt(step.id, i) ? ideTour(editor, rootId, pieceAt(step.id, i)!.key) : undefined">
-                <TourTalk v-if="pieceAt(step.id, i)" :piece-key="pieceAt(step.id, i)!.key" :read="pieceAt(step.id, i)!.read" :asks="g.ask ?? []" :author="author" :space="g.space" :busy="putting" :hint="g.shape && ['merge', 'remove'].includes(g.shape.verdict) ? g.shape.text : undefined" v-bind="about(pieceAt(step.id, i)!.key)" @change="change" @ask="question" />
+                <TourTalk v-if="pieceAt(step.id, i)" :piece-key="pieceAt(step.id, i)!.key" :trial="canWrite ? pieceAt(step.id, i)!.trial : null" :read="pieceAt(step.id, i)!.read" :asks="g.ask ?? []" :author="author" :space="g.space" :busy="putting" :hint="g.shape && ['merge', 'remove'].includes(g.shape.verdict) ? g.shape.text : undefined" v-bind="about(pieceAt(step.id, i)!.key)" @change="change" @ask="question" @try="(full) => tryIt(pieceAt(step!.id, i)!.key, full)" @stop="stop" />
               </TourSegment>
             </template>
 

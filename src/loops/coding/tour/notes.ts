@@ -46,7 +46,7 @@ export function changeNotes<T>(app: App, rootId: string, userId: string, change:
 // ---- finding a piece of code again ------------------------------------------------------------------
 
 const hash = (l: string) => sha256(l).slice(0, 10);
-const keyOf = (p: Place) => sha256(JSON.stringify([p.space, p.file, p.side ?? "", p.lines.length ? p.lines : [p.start, p.end]])).slice(0, 12);
+export const keyOf = (p: Place) => sha256(JSON.stringify([p.space, p.file, p.side ?? "", p.lines.length ? p.lines : [p.start, p.end]])).slice(0, 12);
 export function placeOf(files: FileChange[], r: Range): Place {
   const f = files.find((x) => x.space === r.space && x.path === r.file);
   const { space, file, start, end, side } = r;

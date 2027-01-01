@@ -83,13 +83,13 @@ exit 127
 export async function selectedTools(app: App, runId: string, person: string, trees: Tree[]): Promise<ToolView> {
   const job = await getRun(app, runId);
   const codeId = job.kind === "code" ? job.id : job.kind === "agent" ? job.input.helperOf ?? job.input.secondLookOf :
-    job.kind === "review" || job.kind === "coding-check" ? job.input.codeRunId : undefined;
+    ["review", "coding-check", "coding-trial"].includes(job.kind) ? job.input.codeRunId : undefined;
   if (!trees.length || typeof codeId !== "string" || await runUser(app, codeId) !== person || await runUser(app, job.id) !== person) return empty();
   const bindings: Binding[] = [];
   for (const tree of trees) {
     const row = await one<{ value: string }>(app.db, "select value from kv where key=?", key(codeId, tree.space));
     const saved = json<Selection | null>(row?.value, null);
-    if (!saved?.tools.length || saved.id !== project(tree) && job.kind !== "agent") {
+    if (!saved?.tools.length || saved.id !== project(tree) && !["agent", "coding-trial"].includes(job.kind)) {
       if (trees.length > 1) bindings.push({ dir: workDirOf(tree), tools: [] });
       continue;
     }

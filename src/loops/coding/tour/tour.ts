@@ -21,8 +21,9 @@ import { coverage, fileChanges, hostSkim, movedCode, rangeText, type FileChange,
 import { carriedText, carryOver } from "./carry.ts";
 import { collectEvidence, simplifyFindings, type Stretch } from "./evidence.ts";
 import { tourMode } from "./mode.ts";
-import { applyChange, changeNotes, notesOf, notesView, type NotesChange } from "./notes.ts";
+import { applyChange, changeNotes, notesOf, notesView, piecesOf, type NotesChange } from "./notes.ts";
 import { answersOf, askTour } from "./questions.ts";
+import { asksWithout, requestTrial, trialOf, trialsOf } from "./trial.ts";
 import { draftOf, draftRanges, savedTour, saveDraft, saveMaterial, saveTour, type Material, type Saved } from "./store.ts";
 import type { Tour } from "./format.ts";
 
@@ -134,7 +135,8 @@ async function openable(app: App, rootId: string, { tour, patches }: Saved) {
 }
 const notesFor = async (app: App, rootId: string, saved: Saved, userId: string) => {
   const notes = notesOf(app, rootId, userId), answers = await answersOf(app, notes), view = notesView(saved, notes);
-  return { ...view, questions: view.questions.map((q) => ({ ...q, answer: answers[q.id] })) };
+  const files = fileChanges(saved.patches), pieces = piecesOf(saved);
+  return { ...view, pieces: view.pieces.map((p, i) => ({ ...p, trial: trialOf(files, pieces[i].seg) })), trials: await trialsOf(app, rootId, saved, pieces), questions: view.questions.map((q) => ({ ...q, answer: answers[q.id] })) };
 };
 
 /** The tour as the page shows it, with what this reader marked, asked and noted. */
@@ -171,8 +173,19 @@ export async function changeTourNotes(app: App, runId: string, reader: Reader, c
   return notesFor(app, rootId, saved, reader.userId);
 }
 export async function questionTour(app: App, runId: string, reader: Reader, q: { text: string; key?: string }) {
-  const { rootId, saved } = await readerNotes(app, runId, reader);
-  await askTour(app, { root: await getRun(app, rootId), last: await lastRound(app, rootId), saved, userId: reader.userId, ...q, stale: await goneOn(app, rootId, saved) });
+  const { rootId, saved } = await readerNotes(app, runId, reader), piece = q.key ? piecesOf(saved).find((p) => p.key === q.key) : undefined;
+  const root = await getRun(app, rootId), last = await lastRound(app, rootId), { userId } = reader;
+  // Asked what happens without the code, it is tried as well, where this reader may and something can run.
+  if (piece && asksWithout(q.text)) await requestTrial(app, { root, last, saved, piece, userId }).catch((e) => { if (!(e instanceof HttpError)) throw e; });
+  await askTour(app, { root, last, saved, userId, ...q, stale: await goneOn(app, rootId, saved), trials: piece && (await trialsOf(app, rootId, saved, [piece])) });
+  await notesChanged(app, rootId);
+  return notesFor(app, rootId, saved, userId);
+}
+/** Try a piece of the change taken back, in a workspace of its own. */
+export async function tryTour(app: App, runId: string, reader: Reader, q: { key: string; full?: boolean }) {
+  const { rootId, saved } = await readerNotes(app, runId, reader), piece = piecesOf(saved).find((p) => p.key === q.key);
+  if (!piece) throw new HttpError(409, "导读已经重写，这段代码不在里面了，刷新后再试");
+  await requestTrial(app, { root: await getRun(app, rootId), last: await lastRound(app, rootId), saved, piece, full: q.full, userId: reader.userId });
   await notesChanged(app, rootId);
   return notesFor(app, rootId, saved, reader.userId);
 }

@@ -566,6 +566,12 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     const b = q(z.object({ text: z.string().trim().min(1).max(4000), key: z.string().max(40).optional() }), req.body);
     return (await tour()).questionTour(...await tourReader(app, req), b);
   });
+  // Try the change without one of its pieces: the repository's own check, in a workspace of its own.
+  server.post("/api/runs/:id/tour/trials", async (req) => {
+    await ownRun(app, req, (req.params as { id: string }).id);
+    const b = q(z.object({ key: z.string().min(1).max(40), full: z.boolean().optional() }), req.body);
+    return (await tour()).tryTour(...await tourReader(app, req), b);
+  });
   // Re-review a branch review (agents/rereview.ts): the branch moved, the author answered, the owner has more to say.
   server.post("/api/runs/:id/rereview", async (req) => {
     const id = (req.params as { id: string }).id;

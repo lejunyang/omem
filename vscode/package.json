@@ -135,6 +135,7 @@
       { "command": "omem.tour.previous", "title": "上一段", "category": "omem", "icon": "$(arrow-left)" },
       { "command": "omem.tour.read", "title": "看懂了", "category": "omem", "icon": "$(check)" },
       { "command": "omem.tour.unread", "title": "取消“看懂了”", "category": "omem", "icon": "$(circle-slash)" },
+      { "command": "omem.tour.try", "title": "试着去掉这段", "category": "omem", "icon": "$(beaker)" },
       { "command": "omem.tour.offer", "title": "问这一句", "category": "omem" },
       { "command": "omem.tour.ask", "title": "追问", "category": "omem" },
       { "command": "omem.tour.fix", "title": "记为要改的", "category": "omem" },
@@ -190,6 +191,7 @@
         { "command": "omem.tour.previous", "when": "omem.hasTour" },
         { "command": "omem.tour.read", "when": "false" },
         { "command": "omem.tour.unread", "when": "false" },
+        { "command": "omem.tour.try", "when": "false" },
         { "command": "omem.tour.offer", "when": "false" },
         { "command": "omem.tour.ask", "when": "false" },
         { "command": "omem.tour.fix", "when": "false" },
@@ -227,7 +229,8 @@
         { "command": "omem.tour.read", "when": "commentController == omem-tour && commentThread == tour", "group": "inline@1" },
         { "command": "omem.tour.unread", "when": "commentController == omem-tour && commentThread == tour-read", "group": "inline@1" },
         { "command": "omem.tour.previous", "when": "commentController == omem-tour", "group": "inline@2" },
-        { "command": "omem.tour.next", "when": "commentController == omem-tour", "group": "inline@3" }
+        { "command": "omem.tour.next", "when": "commentController == omem-tour", "group": "inline@3" },
+        { "command": "omem.tour.try", "when": "commentController == omem-tour", "group": "inline@4" }
       ],
       "comments/comment/title": [
         { "command": "omem.tour.keep", "when": "commentController == omem-tour && comment == answer", "group": "inline@1" },
@@ -268,6 +271,7 @@
         { "command": "omem.showRun", "when": "view == omem.runs && viewItem =~ /^run/", "group": "1@1" },
         { "command": "omem.work.changes", "when": "view == omem.runs && viewItem =~ /^run/", "group": "1@2" },
         { "command": "omem.tour.removeNote", "when": "view == omem.tour && viewItem == tour-note", "group": "inline@1" },
+        { "command": "omem.tour.try", "when": "view == omem.tour && viewItem == tour-piece", "group": "omem@1" },
         { "command": "omem.design.diff", "when": "view == omem.design && viewItem == decision-files", "group": "inline@1" },
         { "command": "omem.finding.fix", "when": "view == omem.review && viewItem =~ /^finding(-later|-wontfix)?$/", "group": "1@1" },
         { "command": "omem.finding.later", "when": "view == omem.review && viewItem =~ /^finding(-fix|-wontfix)?$/", "group": "1@2" },

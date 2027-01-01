@@ -14,8 +14,10 @@ export type Tour = { runId: string; at: string; early: boolean; background: Back
 export type Piece = { step: string; index: number; key: string; read: boolean };
 export type Question = { id: string; text: string; key: string | null; kept: boolean; conversationId: string; answer: { state: "waiting" | "answered" | "failed"; text: string } };
 export type Note = { id: string; kind: "fix" | "ask"; text: string; key: string | null; where: Range | null; sent: string | null };
+/** What came of taking a piece back in a copy and running the repository's check there. */
+export type Trial = { id: string; key: string; command: string; state: "waiting" | "passes" | "fails" | "broken" | "failed"; text: string; output: string | null; old: boolean };
 /** What this reader marked, asked and noted; the web page reads and writes the same. */
-export type Notes = { step: string | null; conversationId: string | null; pieces: Piece[]; questions: Question[]; items: Note[] };
+export type Notes = { step: string | null; conversationId: string | null; pieces: Piece[]; questions: Question[]; items: Note[]; trials?: Trial[] };
 export type Change = { do: "step"; step: string } | { do: "read"; key: string; on: boolean } | { do: "add"; kind: Note["kind"]; text: string; key?: string } | { do: "remove"; id: string } | { do: "keep"; id: string; on: boolean } | { do: "sent"; ids: string[]; run: string };
 export type TourPatch = { space: string; patch: string; from?: string; to?: string; at?: string };
 export type TourView = {
@@ -43,6 +45,9 @@ export const backgroundText = (b: Background) => [
   b.watch.length ? `**先看这几处**\n\n${b.watch.map((w) => `- ${w.text}`).join("\n")}` : "",
   b.missing.length ? `**要求了，代码里没有**\n\n${b.missing.map((m) => `- ${m}`).join("\n")}` : "",
 ].filter(Boolean).join("\n\n");
+
+/** A longer fence than any in the output, so that stays words. */
+export const trialText = (t: Trial) => `${t.text}${t.old ? "试的是更早一版代码。" : ""}${t.output ? `\n\n\`\`\`\`\`\`text\n${t.output.slice(-2500).replace(/`{6,}/g, "`````")}\n\`\`\`\`\`\`` : ""}`;
 
 /** What the reader noted, as the request of the next round. Questions are answered there, not turned into changes. */
 export function roundText(items: Note[], multi: boolean): string {
