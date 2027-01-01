@@ -46,6 +46,7 @@
 - “交办”标题栏的 ＋：在当前项目的临时 Markdown 文档里写任务（右键“引用到交办任务”把选中代码带进去），点文档顶部的“提交交办”。
 - “修改单”标题栏的“看全部改动”：从交办开始到工作区现在的全部改动，没提交的也算（交办列表里右键也有）；“和分支比较…”看整条分支和另一个分支的差别。工作区在另一台机器上也能看。
 - 交办有方案时侧栏多一个“方案”视图：点一个决定看它自己的改动，展开看没解决的意见和文件；确认方案在网页上做。
+- 交办有代码导读时侧栏多一个“导读”视图：点一段代码看它的改动，为什么这么写就在代码旁边；在那里追问、点“看懂了”、记修改点。进度和网页同步，网页每段代码上的“在编辑器里看”直接跳到这里。
 - 状态栏显示当前交办的轮次和状态，点开“omem 交办”输出看过程。
 
 ## 开发
@@ -54,4 +55,4 @@
 pnpm install && pnpm --filter omem-vscode run build   # 在仓库根目录：vscode/ 是 pnpm workspace 里的一个包
 ```
 
-`node test/run.mjs` 启动一个带演示数据的 omem（`test/seed.mts`），在真实 VS Code 里跑 `test/suite.cjs`；`VSCODE_PATH` 指向已安装的 Code 可执行文件可以不下载。用 `pnpm run test:webview` 检查侧栏输入、粘贴和回答显示（`CHROMIUM` 可以指定本机浏览器）。打包用 `pnpm run package`。
+`node --test test/*.test.cjs` 不用编辑器。`node test/run.mjs` 启动一个带演示数据的 omem（`test/seed.mts`），在真实 VS Code 里跑 `test/suite.cjs`；`VSCODE_PATH` 指向已安装的 Code 可执行文件可以不下载。用 `pnpm run test:webview` 检查侧栏输入、粘贴和回答显示（`CHROMIUM` 可以指定本机浏览器）。打包用 `pnpm run package`。

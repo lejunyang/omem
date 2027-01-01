@@ -1,6 +1,6 @@
 /**
  * An omem for the extension test: a repository space, a finished delegation whose worktree has a
- * change and whose review has findings, a task-driven delegation with a task done and one waiting
+ * change, whose review has findings and whose code tour is written, a task-driven delegation with a task done and one waiting
  * for the owner and a design it codes from, a delegation an outside Agent has not handed in, and the fake ACP agent (answers echo the question).
  * Prints `{ url, folder, runId }` on one line once the server listens. Run from the repository
  * root: node vscode/test/seed.mts <home>
@@ -15,6 +15,7 @@ import { createSpace } from "../../src/core/spaces.ts";
 import { createRun, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
 import { recordReview } from "../../src/loops/coding/review/review.ts";
 import { addTask, recordCheckpoint, setWorkState, updateTask } from "../../src/loops/coding/tasks/code-tasks.ts";
+import { saveTour } from "../../src/loops/coding/tour/store.ts";
 import { createDesign, submitRevision } from "../../src/loops/designs/store.ts";
 import { dbTurn, run as sql } from "../../src/core/db.ts";
 import { boot } from "../../src/main.ts";
@@ -49,7 +50,8 @@ const seeded = await dbTurn(async () => {
   writeFileSync(join(folder, "refund.ts"), "export function refund(amount: number) {\n  return Math.round(amount * 100) / 100;\n}\n");
   git(folder, "add", "-A");
   mkdirSync(join(app.runsDir, r.id, "patches"), { recursive: true });
-  writeFileSync(join(app.runsDir, r.id, "patches", "shop-web.patch"), git(folder, "diff", "--cached", "--no-color", "HEAD"));
+  const patch = git(folder, "diff", "--cached", "--no-color", "HEAD");
+  writeFileSync(join(app.runsDir, r.id, "patches", "shop-web.patch"), patch);
   await setRunOutput(app, r.id, { worktrees: [{ space: "shop-web", path: folder, branch: `omem/${r.id}`, base, targetBranch: "main" }], repos: [{ space: "shop-web", diffStat: "", diffBytes: 1, check: null }], verdict: "changes-requested" });
   await recordReview(app, {
     codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "四舍五入方式要和财务对齐",
@@ -58,6 +60,17 @@ const seeded = await dbTurn(async () => {
       { severity: "minor", title: "缺少单元测试", detail: "没有覆盖小数位的测试。", suggestion: "补一条测试。", evidence: [], confidence: "medium" },
     ],
   });
+  // Its code tour: the changed line, and the one it took out (not committed: the right side is the worktree's own file).
+  const why = { source: "record" as const, text: "财务只认到分", quote: "退款金额保留两位小数", label: "任务" };
+  saveTour(app, r.id, { patches: [{ space: "shop-web", patch }], tour: {
+    runId: r.id, codeRunId: r.id, round: 1, at: new Date().toISOString(), early: false, repos: [{ space: "shop-web", from: base, to: "worktree" }],
+    background: { problem: "退款金额会带很多位小数。", why: [why], compare: [], watch: [], missing: [] },
+    steps: [{ id: "S1", title: "金额四舍五入到分", tags: [], segments: [
+      { space: "shop-web", file: "refund.ts", start: 2, end: 2, what: "先乘 100 取整，再除回来", why: [why], ask: ["负数怎么舍入？"] },
+      { space: "shop-web", file: "refund.ts", start: 2, end: 2, side: "old", what: "原来直接返回传进来的金额", why: [{ source: "guess", text: "当时只有整数金额" }] },
+    ] }],
+    skim: [], missed: [], lines: 2, covered: 2,
+  } });
   await sql(app.db, "update runs set status = 'done', finished_at = ? where id = ?", new Date().toISOString(), r.id);
 
   // A task-driven delegation (docs/v2/loops/coding/coding-loop.md): T1 done in its own commit, T2 a question for the owner.

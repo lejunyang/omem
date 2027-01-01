@@ -21,6 +21,9 @@ export function ideUrl(editor: DesktopEditor, path: string, ssh?: string) {
   return ssh ? `${editor}://vscode-remote/ssh-remote+${encodeURIComponent(ssh)}${abs}` : `${editor}://file${abs}`;
 }
 
+/** A piece of a code tour in the omem extension (vscode/src/links.ts); VS Code in the browser takes no such links. */
+export const ideTour = (editor: Editor, work: string, key: string) => (editor === "web" ? undefined : `${editor}://omem.omem-vscode/tour?run=${encodeURIComponent(work)}&key=${encodeURIComponent(key)}`);
+
 function stored<T>(key: string, fallback: T) {
   const v = ref<T>((() => {
     try {

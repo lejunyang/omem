@@ -14,7 +14,7 @@ import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { reviewWorkspace } from "../branch/workspaces.ts";
 import { changeBase } from "../branch/code-branch.ts";
 import { roundStage } from "../code-steer.ts";
-import { gitDirOf, lastRound, listCheckpoints, workOwner, workPatches, workRootOf, WORKTREE } from "../tasks/code-tasks.ts";
+import { checkoutOf, gitDirOf, lastRound, listCheckpoints, workOwner, workPatches, workRootOf, WORKTREE } from "../tasks/code-tasks.ts";
 import { tipRef } from "../tasks/store.ts";
 import { roundsOf } from "../tasks/code-works.ts";
 import { coverage, fileChanges, hostSkim, movedCode, rangeText, type FileChange, type Patch } from "./changes.ts";
@@ -117,6 +117,14 @@ async function goneOn(app: App, rootId: string, { tour }: Saved) {
     return !!now && now !== then!.to;
   })).some(Boolean);
 }
+/** The change with both its ends and where its new side is checked out, so an editor can open each file beside what it was. */
+async function openable(app: App, rootId: string, { tour, patches }: Saved) {
+  const trees = await worktreesOf(app, rootId);
+  return seqMap(patches, async (p) => {
+    const r = tour.repos.find((x) => x.space === p.space), wt = trees.find((w) => w.space === p.space), dir = r && wt ? await gitDirOf(app, wt) : null;
+    return { ...p, from: r?.from, to: r?.to, at: dir ? checkoutOf(dir, wt!, r!.to) : undefined };
+  });
+}
 const notesFor = async (app: App, rootId: string, saved: Saved, userId: string) => {
   const notes = notesOf(app, rootId, userId), answers = await answersOf(app, notes), view = notesView(saved, notes);
   return { ...view, questions: view.questions.map((q) => ({ ...q, answer: answers[q.id] })) };
@@ -133,7 +141,7 @@ export async function readTour(app: App, runId: string, reader: Reader) {
     mode: await tourMode(app, root), why: await notNow(app, root, last), running: going ?? null,
     // Code said to be still under review: what it ends up as may differ.
     reviewing: roundStage(last) !== "ended", stale: !!saved && await goneOn(app, rootId, saved), branchReview: isBranchReview(root),
-    tour: saved?.tour ?? null, patches: saved?.patches ?? [], notes: saved && await notesFor(app, rootId, saved, reader.userId),
+    tour: saved?.tour ?? null, patches: saved ? await openable(app, rootId, saved) : [], notes: saved && await notesFor(app, rootId, saved, reader.userId),
   };
 }
 

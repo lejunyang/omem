@@ -256,9 +256,15 @@ describe("the code tour of a delegation", () => {
     expect(seen.tour!.steps[0].segments[0].why).toMatchObject([{ source: "self", label: "T1 编码时记下的原因" }]);
     // Written while the round was still under review, and says so.
     expect(seen).toMatchObject({ stale: false, reviewing: true, tour: { early: true } });
+    // An editor opens the files where they are checked out, beside what they were.
+    const head = git("rev-parse", "work/reasons").trim();
+    expect(seen.patches[0]).toMatchObject({ space: "shop-api", from: git("rev-parse", "main").trim(), to: head, at: expect.stringMatching(/reasons$/) });
 
     change("export const refundAmount = () => 1;\n", "评审后再改");
-    expect((await readTour(app, root.id, mine)).stale).toBe(true);
+    const gone = await readTour(app, root.id, mine);
+    expect(gone.stale).toBe(true);
+    // The code it was written for is checked out nowhere now.
+    expect(gone.patches[0]).toMatchObject({ to: head, at: undefined });
   });
 
   it("neither asks for reasons nor keeps them when it is off", async () => {

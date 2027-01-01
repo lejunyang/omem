@@ -4,6 +4,7 @@ import { get, onServerEvent, onServerResync, post } from "../../../../api";
 import Icon from "../../../../ui/Icon.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
 import { fmtTime, toast } from "../../../../store";
+import { editor, ideTour } from "../../lib/ide";
 import { filesOf, rangeName, SKIM, WHY, type NotesChange, type TourNotes, type TourRange, type TourSkim, type TourView } from "../../lib/tour";
 import TourFinish from "./TourFinish.vue";
 import TourSegment from "./TourSegment.vue";
@@ -183,7 +184,7 @@ const canWriteNow = computed(() => props.canWrite && !!data.value && !data.value
 
             <template v-else-if="step">
               <header class="sh"><h3>{{ stepAt + 1 }}. {{ step.title }}</h3><p v-if="step.about">{{ step.about }}</p><p v-if="step.tags.length" class="tags"><span v-for="t in step.tags" :key="t" class="badge">{{ t }}</span></p></header>
-              <TourSegment v-for="(g, i) in step.segments" :key="`${step.id}-${i}`" :seg="g" :file="fileOf(g)" :run-id="runId" :id="`tour-${pieceAt(step.id, i)?.key ?? i}`" :read="pieceAt(step.id, i)?.read" :repo="multi ? spaceName(g.space) : undefined" :fresh="!data.stale">
+              <TourSegment v-for="(g, i) in step.segments" :key="`${step.id}-${i}`" :seg="g" :file="fileOf(g)" :run-id="runId" :id="`tour-${pieceAt(step.id, i)?.key ?? i}`" :read="pieceAt(step.id, i)?.read" :repo="multi ? spaceName(g.space) : undefined" :fresh="!data.stale" :ide="canWrite && pieceAt(step.id, i) ? ideTour(editor, rootId, pieceAt(step.id, i)!.key) : undefined">
                 <TourTalk v-if="pieceAt(step.id, i)" :piece-key="pieceAt(step.id, i)!.key" :read="pieceAt(step.id, i)!.read" :asks="g.ask ?? []" :author="author" :space="g.space" :busy="putting" :hint="g.shape && ['merge', 'remove'].includes(g.shape.verdict) ? g.shape.text : undefined" v-bind="about(pieceAt(step.id, i)!.key)" @change="change" @ask="question" />
               </TourSegment>
             </template>

@@ -7,7 +7,7 @@ import type { DiffEntry } from "../../../../lib/patch";
 import { rangeName, SHAPE, slicePatch, WHY, type TourSegment, type TourWhy } from "../../lib/tour";
 
 /** One piece of code in the tour: what it does, why and where that was said, beside its lines of the diff. */
-const props = defineProps<{ seg: TourSegment; file?: DiffEntry; runId: string; repo?: string; fresh: boolean; read?: boolean }>();
+const props = defineProps<{ seg: TourSegment; file?: DiffEntry; runId: string; repo?: string; fresh: boolean; read?: boolean; /** Where the editor opens this piece. */ ide?: string }>();
 const lines = computed(() => (props.file ? slicePatch(props.file, props.seg) : []));
 const where = computed(() => `${props.repo ? `${props.repo} · ` : ""}${rangeName(props.seg)}`);
 /** Lines of the file as it is now: once the code has moved on they no longer say where this was. */
@@ -30,7 +30,7 @@ const source = (w: TourWhy) => {
       <p v-if="seg.shape" class="shape"><span class="badge" :class="SHAPE[seg.shape.verdict].cls">写法：{{ SHAPE[seg.shape.verdict].text }}</span> {{ seg.shape.text }}</p>
     </div>
     <div class="code">
-      <div class="fn"><span class="mono small">{{ where }}</span><span v-if="seg.side" class="badge">删掉的代码</span><button v-if="fresh && file?.status !== 'deleted'" class="btn ghost sm" @click="open">看整个文件</button></div>
+      <div class="fn"><span class="mono small">{{ where }}</span><span v-if="seg.side" class="badge">删掉的代码</span><button v-if="fresh && file?.status !== 'deleted'" class="btn ghost sm" @click="open">看整个文件</button><a v-if="ide" class="btn ghost sm ide" :href="ide" title="在装了 omem 插件的编辑器里打开，讲解和问答都在那边">在编辑器里看</a></div>
       <DiffFile v-if="lines.length" class="diff" :run-id="runId" :space="seg.space" :lines="lines" :expandable="false" />
       <p v-else class="muted small gone">这份导读没有存下这段代码。</p>
     </div>
@@ -54,6 +54,7 @@ cite { display: block; font-style: normal; }
 .fn .mono { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .diff { max-height: 560px; overflow: auto; }
 .gone { margin: 0; padding: 12px; }
+@media (max-width: 860px) { .ide { display: none; } }
 @media (max-width: 1080px) {
   .seg { grid-template-columns: minmax(0, 1fr); }
   .note { border-right: 0; border-bottom: 1px solid var(--line); }

@@ -42,8 +42,10 @@ const placed = (x: TourItem, name: (r: TourRange) => string) => (x.where ? `${na
 /** What the reader noted, as the request of the next round. Questions are answered there, not turned into changes. */
 export function roundText(items: TourItem[], name: (r: TourRange) => string): string {
   const fixes = items.filter((x) => x.kind === "fix"), asks = items.filter((x) => x.kind === "ask");
+  // The first line names the task this becomes.
+  const brief = fixes.slice(0, 3).map((x) => x.text.replace(/\s+/g, " ").slice(0, 30)).join("；");
   return [
-    fixes.length ? `本人读完代码导读后要改的：\n\n${fixes.map((x, i) => `[${i + 1}] ${placed(x, name)}${x.text}`).join("\n\n")}` : "",
+    fixes.length ? `读完代码导读后要改 ${fixes.length} 处（${brief}）：\n\n${fixes.map((x, i) => `[${i + 1}] ${placed(x, name)}${x.text}`).join("\n\n")}` : "",
     asks.length ? `下面几个问题在交结果的说明里逐条回答，不一定要改代码：\n\n${asks.map((x) => `- ${placed(x, name)}${x.text}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }
