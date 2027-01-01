@@ -9,7 +9,9 @@ import { ERASED } from "../../kernel/base/message-origins.ts";
 import { materialBlock, materialRef } from "../../kernel/identity/capture/blocks.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import type { Incoming } from "../../kernel/peers/pull.ts";
+import { isDefinitionPath } from "../metrics/definitions.ts";
 import { pageFile, parsePage, serializePage } from "../wiki/pages/storage.ts";
+import { definitionFile, definitionLocation, unbindDefinition } from "../wiki/records/files.ts";
 import { citedFrom, runsOnlyAbout } from "./cited.ts";
 import { Hold } from "./held.ts";
 import { incomingFiles, incomingPath } from "./incoming-files.ts";
@@ -132,6 +134,15 @@ type Cleaned = { e: Row; done: Hidden };
 /** The other side's data as if it were this one's, to carry out a deletion on it before it is merged. */
 const there = (app: App, from: Incoming): App => Object.create(app, { db: { value: from.db }, home: { value: from.dir }, libraryDir: { value: from.libraryDir }, filesDir: { value: from.filesDir }, emit: { value: () => {} } });
 
+/** 口径的正文另有一份在对方的知识库里，手改过还没同步的也不带进来。加密暂存没有目录，按存放路径去掉。 */
+async function dropDefinition(from: Incoming, other: App, id: string) {
+  const at = await one<{ space: string; uri: string }>(from.db, "select space_id space, uri from sources where id = ? and kind = 'work'", id);
+  if (!at || !isDefinitionPath(at.uri)) return;
+  if (from.assets) await from.assets.remove("library/" + definitionLocation(at));
+  else if (existsSync(from.libraryDir)) rmSync(definitionFile(other, at), { force: true });
+  await unbindDefinition(other, id);
+}
+
 async function clean(app: App, from: Incoming): Promise<Cleaned[]> {
   const late = await seqFilter(await all<Row>(app.db, "select * from erasures where status <> 'restored' order by hidden_at"), async (e) => ["restored", undefined].includes((await erasure(from, e.id))?.status));
   if (!late.length) return [];
@@ -147,7 +158,10 @@ async function clean(app: App, from: Incoming): Promise<Cleaned[]> {
     for (const id of await relatedRuns(other, plan)) related.add(id);
     const whose = await peopleOf(app, e.user_id, (await itemsOf(app, e.id)).flatMap((i) => (i.kind === "source" && i.class === "target" ? [i.space_id] : [])));
     if (whose) for (const p of whose) people.add(p); else anyone = true;
-    out.push({ e, done: await tx(from.db, async () => hide(other, e.user_id, e.id, plan, await Hold.open(other, e.id, true, true), said)) });
+    out.push({ e, done: await tx(from.db, async () => {
+      for (const [id, lines] of plan.targets) if (!lines) await dropDefinition(from, other, id);
+      return hide(other, e.user_id, e.id, plan, await Hold.open(other, e.id, true, true), said);
+    }) });
   }
   if (!out.length) return [];
   const c = { erasureId: out[0].e.id, hold: await Hold.open(other, out[0].e.id, true, true), all: Passages.join(out.map((x) => x.done.passages)), sole: Passages.join(out.map((x) => x.done.sole)), people: anyone ? null : people, sources, related };

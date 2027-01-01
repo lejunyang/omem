@@ -89,7 +89,7 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
     });
   wiki
     .command("definitions <space>")
-    .description("将已开启收录的空间里的旧口径纳入 Wiki，或核对手改的 Markdown。默认只预检")
+    .description("将已开启收录的空间里的旧口径纳入 Wiki，补上丢了的归属和文件，或核对手改的 Markdown。默认只预检")
     .option("--path <path>", "原口径路径，例如 数据/口径/结算/到账.md，可重复", (s: string, a: string[]) => [...a, s], [])
     .option("--sync", "校验并同步已纳入口径的磁盘修改，须指定 --path")
     .option("--apply <revision>", "传预检修订并按相同条件写入")
@@ -100,6 +100,7 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
       const result = await migrateDefinitions(app, { space, user: (await hostAccount(app)).userId, paths: o.path, sync: o.sync, apply: o.apply });
       if (o.json) return void console.log(JSON.stringify(result));
       console.log(`已检查 ${result.scanned} 份，已同步 ${result.ready} 份，${result.applied ? "本次已写" : "本次可写"} ${result.changed} 份，需核对 ${result.issues.length} 份。`);
+      if (result.bound || result.restored) console.log(`其中 ${result.bound} 份正文对得上，只补归属。${result.restored} 份文件丢了，按索引里的正文写回。`);
       for (const i of result.issues) console.log(`${i.path} · ${i.reason}`);
       if (!result.applied && result.changed) console.log(`确认后用相同选项，加 --apply ${result.revision}`);
     });

@@ -42,7 +42,7 @@ async function moveShelved(app: App, { from, into, dir }: Pair, map: Map<string,
   }
 }
 
-/** Keep citation hashes, visibility and vectors. Only paths, links and searchable text change. */
+/** Keep citation hashes, visibility and vectors. Only paths, links and searchable text change. Returns the same rewriting for bodies kept elsewhere. */
 export async function moveWiki(app: App, { from, into, dir }: Pair, files: ReturnType<typeof fileChanges>) {
   const pages = await all<{ space_id: string; slug: string; id: string }>(app.db,
     `select space_id,slug,id from pages where space_id = ? or id in
@@ -109,4 +109,5 @@ export async function moveWiki(app: App, { from, into, dir }: Pair, files: Retur
     });
     await run(app.db, "update distill_nominations set result = ? where id = ?", JSON.stringify(result), row.id);
   }
+  return (body: string) => evidence(rewriteLinks(body, "", { space: from, into, map }));
 }

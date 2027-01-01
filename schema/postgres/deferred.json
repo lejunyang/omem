@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 343,
+  "sqliteVersion": 345,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1045,6 +1045,11 @@
     },
     {
       "table": "decisions",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "definition_files",
       "column": "rowid",
       "references": []
     },

@@ -72,6 +72,8 @@ export const data: Partial<ModuleManifest> = {
       { name: "distill_nominations", key: ["id"], newer: "updated_at" },
       // Leads waiting for the lead check, and what it said of them.
       { name: "distill_leads", key: ["id"], newer: "max(created_at, coalesce(settled_at, ''))" },
+      // Where each data definition's file is. records/pulled.ts checks it against the library once both are merged.
+      { name: "definition_files", key: ["source_id"], newer: "updated_at" },
     ],
   },
 };

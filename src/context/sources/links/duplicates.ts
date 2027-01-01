@@ -63,9 +63,9 @@ export async function findDuplicateDocs(app: App, space?: string): Promise<Dupli
   return out;
 }
 
-/** Tables whose rows point at a source by `source_id` and are moved to the kept copy (the index is dropped instead). */
+/** Tables whose rows point at a source by `source_id` and are moved to the kept copy (the index is dropped instead). A definition's file is its own: the kept one has another. */
 export async function refTables(app: Pick<App, "db">) {
-  const skip = new Set(["sources", "chunks", "symbols", "code_refs", "source_notes", "source_aliases", "source_routes", "cite_anchors"]);
+  const skip = new Set(["sources", "chunks", "symbols", "code_refs", "source_notes", "source_aliases", "source_routes", "cite_anchors", "definition_files"]);
   return (await all<{ name: string }>(app.db, "select m.name from sqlite_master m join pragma_table_info(m.name) p on p.name = 'source_id' where m.type = 'table'"))
     .map((r) => r.name).filter((n) => !skip.has(n) && !n.includes("_fts"));
 }
