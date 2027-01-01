@@ -13,6 +13,7 @@ import { inspectReference, openEvidence, requireIndependentEvidence, type Eviden
 import { lookup } from "../evals/knowledge/probe.ts";
 import { saveDraft } from "../evals/knowledge/expectations.ts";
 import type { Lead } from "../evals/knowledge/leads.ts";
+import { shownText } from "../../../context/shared/addresses/visibility.ts";
 
 const role = "eval-author";
 const available = taskTool(role, role);
@@ -86,7 +87,8 @@ export function registerEvidenceTools() {
       }
       const ref = a.read!;
       return withinTx(ctx.app.db, async () => {
-        const { evidence, text } = await openEvidence(ctx.app, lead.user_id, spaces, ref);
+        const { evidence, text: body } = await openEvidence(ctx.app, lead.user_id, spaces, ref);
+        const text = body && ref.kind === "page" ? (await shownText(ctx.app, body, [lead.user_id], spaces, { holder: `page:${ref.id}` })).text : body;
         if (!text?.trim()) throw new HttpError(409, "没有读到内容");
         if (text.length > 20_000) throw new HttpError(409, "内容太长，请缩小行段或找能直接引用的原件");
         state.reads = [...state.reads.filter(r => r.address !== address(ref)), { address: address(ref), revision: evidence.revision }].slice(-80);

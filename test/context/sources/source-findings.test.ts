@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -12,7 +12,7 @@ import { addMember, createApiToken, createUser } from "../../../src/core/users.t
 import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
-import { listFindings } from "../../../src/context/sources/findings.ts";
+import { listFindings, readsOf } from "../../../src/context/sources/findings.ts";
 import { chatOpenItems, personKey, personOfPage, profileFacts, speakerProfiles } from "../../../src/context/sources/profiles.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 
@@ -142,7 +142,10 @@ describe("source findings and profiles", async () => {
     const refused = await callTool(follow, "revise_source_finding", { finding_id: target, kind: "ask", reason: "其实是在要文档" });
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/先用 read_source/);
-    expect((await callTool(follow, "read_source", { source: chat.id, from: 2, to: 3 })).isError).toBe(false);
+    expect((await callTool(follow, "read_source", { source: `src:${chat.id}#L2-L3` })).isError).toBe(false);
+    // The agent's own record of a call: the lines its citation names, not the first four hundred.
+    await addRunEvent(app, run2.id, "tool", { title: "read_source", input: { source: `src:${chat.id}#L450-L460` } });
+    expect(await readsOf(app, run2.id, "owner")).toMatchObject([{ sourceId: chat.id, from: 2, to: 3 }, { sourceId: chat.id, from: 450, to: 460 }]);
     // New references must have been read too.
     expect((await callTool(follow, "revise_source_finding", { finding_id: target, refs: [`src:${chat.id}#L4-L4`], reason: "x" })).text).toMatch(/新的引用要先用 read_source/);
     const ok = await callTool(follow, "revise_source_finding", { finding_id: target, kind: "ask", summary: "小王要周五前拿到接口文档", reason: "第 3 行是在要文档，不是卡住了" });

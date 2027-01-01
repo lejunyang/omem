@@ -774,7 +774,7 @@
       }
     },
     "json_each": {
-      "count": 324,
+      "count": 327,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -788,6 +788,7 @@
         "src/adapters/remote/watch/watches.ts": 1,
         "src/adapters/web-search/research.ts": 1,
         "src/app/tools/items.ts": 2,
+        "src/app/tools/search.ts": 1,
         "src/context/items/changes/changes.ts": 1,
         "src/context/items/changes/expiry.ts": 4,
         "src/context/items/changes/update-proposals.ts": 1,
@@ -823,6 +824,8 @@
         "src/context/search/vectors/finding-vectors.ts": 2,
         "src/context/search/vectors/page-vectors.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
+        "src/context/shared/addresses/resolve.ts": 1,
+        "src/context/shared/addresses/source.ts": 1,
         "src/context/sources/catalog.ts": 1,
         "src/context/sources/findings.ts": 2,
         "src/context/sources/intake/archive.ts": 1,
@@ -832,8 +835,8 @@
         "src/context/sources/intake/kb-home.ts": 1,
         "src/context/sources/jobs/ingest-meetings.ts": 1,
         "src/context/sources/jobs/ingest.ts": 3,
+        "src/context/sources/links/cite-anchors.ts": 1,
         "src/context/sources/links/cites.ts": 2,
-        "src/context/sources/links/duplicates.ts": 1,
         "src/context/sources/people-work.ts": 1,
         "src/context/sources/profiles.ts": 9,
         "src/context/sources/quality/audit.ts": 1,
