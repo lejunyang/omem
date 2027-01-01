@@ -36,7 +36,8 @@ describe("question writing tools", () => {
   it("adds only metadata, preserves reviewed memory and body vectors, and records write/change events", async () => {
     const ctx = await context();
     const m = await remember(ctx.app, { spaceId: "personal", kind: "experience", content: "核对协议版本" });
-    await run(ctx.app.db, "update memories set review_verdict='keep', reviewed_at='2026-12-01', embedding=? where id=?", new Uint8Array([1, 2]), m.id);
+    await run(ctx.app.db, "update memories set review_verdict='keep', reviewed_at='2026-12-01' where id=?", m.id);
+    await run(ctx.app.db, "update search_rows set embedding=? where item=?", new Uint8Array([1, 2]), m.id);
     const before = await getMemory(ctx.app, m.id);
     const events: unknown[] = [];
     ctx.app.emit = async e => { events.push(e); };
@@ -47,6 +48,7 @@ describe("question writing tools", () => {
     expect(await all(ctx.app.db, "select id from memories")).toHaveLength(1);
     const after = await getMemory(ctx.app, m.id);
     expect({ ...after, asks: before.asks, updatedAt: before.updatedAt }).toEqual(before);
+    expect(await all(ctx.app.db, "select part,hex(embedding) vector from search_rows where item=? order by id", m.id)).toEqual([{ part: "body", vector: "0102" }, { part: "ask", vector: "" }]);
     expect((await readPage(ctx.app, "personal", p.slug)).body).toBe(p.body);
     expect((await readPage(ctx.app, "personal", p.slug)).meta.aliases).toEqual(["old"]);
     expect(await all(ctx.app.db, "select * from run_events where run_id=? and type='tool-write'", ctx.runId!)).toHaveLength(2);

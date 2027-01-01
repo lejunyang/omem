@@ -65,7 +65,7 @@ it("进程内向量遵守批量、字符和空间范围；模型改变先暂停�
   expect(await embedPendingRows(app)).toBe(1);
   expect(embed.mock.calls.flatMap(c => c[0]).every(t => t.length <= 6 && !t.includes("personal"))).toBe(true);
   expect(await all(app.db, "select id from chunks where space_id='personal' and embedding is not null")).toHaveLength(0);
-  expect(await all(app.db, "select id from memories where space_id='personal' and embedding is not null")).toHaveLength(0);
+  expect(await all(app.db, "select id from search_rows where space_id='personal' and embedding is not null")).toHaveLength(0);
   expect(await embedQuery(app, "外部空间的问题", "query", ["personal"])).toBeNull();
   expect(await embedQuery(app, "问题", "query", ["allowed"])).toEqual(new Float32Array([0.6, 0.8]));
   const count = embed.mock.calls.length;
@@ -88,9 +88,11 @@ it("停用插件可调整批量和超时，未注册的提供者不能选用，�
   const undo: (() => void)[] = [];
   const unload = () => undo.splice(0).reverse().forEach(stop => stop());
   cleanup.push(unload);
-  const def = { id: "small", name: "示例", model: "first", dimensions: 2, async embed(texts: string[]) { return texts.map(() => [1, 0]); } };
+  const sent: number[] = [];
+  const def = { id: "small", name: "示例", model: "first", dimensions: 2, async embed(texts: string[]) { sent.push(texts.length); return texts.map(() => [1, 0]); } };
   registerProcessHooks(manifest, undo).embedder(def);
   expect(await embedPending(app)).toBe(2);
+  expect(sent).toEqual([2]);
   unload();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
@@ -104,14 +106,15 @@ it("停用插件可调整批量和超时，未注册的提供者不能选用，�
     expect(missing.body).toContain("不可用");
     expect((await vectorCounts(app)).clear).toBe(2);
     registerProcessHooks(manifest, undo).embedder(def);
-    expect(await embedPendingRows(app)).toBe(1);
+    expect(await embedPendingRows(app)).toBe(2);
+    expect(sent).toEqual([2, 1, 1]);
     expect(await state()).toMatchObject({ model: "first", lastError: null });
     expect(await modelChange(app, app.config)).toBeNull();
     expect(await all(app.db, "select id from notifications where title='插件向量已暂停'")).toHaveLength(0);
     registerProcessHooks(manifest, undo).embedder({ ...def, id: "other", model: "second" });
     const preview = await save({ provider: "plugin:vector:other" });
     expect(preview.statusCode).toBe(409);
-    expect(preview.json().clear).toBe(3);
+    expect(preview.json().clear).toBe(4);
   } finally {
     await server.close();
   }

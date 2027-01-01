@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { join } from "node:path";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { sqliteTestApp } from "../../../helpers.ts";
 import { all, exec, run, tx, type Db } from "../../../../src/core/db.ts";
@@ -19,7 +18,7 @@ vi.mock("../../../../src/core/util.ts", async importOriginal => ({
   newId: (prefix: string) => `${prefix}fixture${String(++sequence.value).padStart(6, "0")}`,
   now: () => "2026-01-02T00:00:00.000Z",
 }));
-const kinds = ["chunk", "page", "memory", "requirement"] as const;
+const kinds = ["chunk", "row"] as const;
 it("regenerates the independent PostgreSQL DDL byte for byte", () => {
   expect(Buffer.from(pgTextsearchSchema())).toEqual(readFileSync(new URL("../../../../schema/postgres/text-index-pg-textsearch.sql", import.meta.url)));
 });
@@ -32,7 +31,7 @@ let ids: Awaited<ReturnType<typeof seedTextFixture>>;
 async function rebuild(kind: TextKind, batch = 17) {
   let after = "";
   for (;;) {
-    const result = await reindexTextBatch(app, index, kind, { job: "full", after, limit: batch }, db);
+    const result = await reindexTextBatch(db, index, kind, { after, limit: batch });
     expect(result.scanned).toBeLessThanOrEqual(batch);
     if (result.done) break;
     after = result.nextCursor;
@@ -40,8 +39,7 @@ async function rebuild(kind: TextKind, batch = 17) {
 }
 async function members(kind: TextKind) {
   const pg = (await all<{ id: number | string }>(db, `select id from ${pgTextsearchTables[kind]} order by id`)).map(r => String(r.id)).sort();
-  const map = { page: ["pages_fts", "page_rowids", "page_id"], memory: ["memories_fts", "memory_rowids", "memory_id"], requirement: ["reqs_fts", "req_rowids", "node_id"] };
-  const sq = kind === "chunk" ? await all<{ id: number }>(app.db, "select rowid id from chunks_fts") : await all<{ id: string }>(app.db, `select r.${map[kind][2]} id from ${map[kind][0]} f join ${map[kind][1]} r on r.rowid=f.rowid`);
+  const sq = await all<{ id: number }>(app.db, `select rowid id from ${kind === "chunk" ? "chunks_fts" : "rows_fts"}`);
   expect(pg).toEqual(sq.map(r => String(r.id)).sort());
 }
 async function compare(kind: TextKind, args: TextQuery) {
@@ -75,75 +73,68 @@ describe.skipIf(!!reason)("pg_textsearch TextIndex", () => {
     app?.db.close(); if (app) rmSync(app.home, { recursive: true, force: true });
     expect(existsSync(pgDir)).toBe(false);
   }, 30000);
-  it("installs after the baseline, is idempotent, and rebuilds the four fixture memberships", async () => {
+  it("installs after the baseline, is idempotent, and rebuilds both fixture memberships", async () => {
     for (const kind of kinds) { await index.create(kind); await members(kind); }
-    expect(await all(db, "select indexname from pg_indexes where indexname like '%_pg_textsearch_idx'")).toHaveLength(4);
+    expect(await all(db, "select indexname from pg_indexes where indexname like '%_pg_textsearch_idx'")).toHaveLength(2);
     expect(await all(db, "select id from chunks_pg_textsearch")).toHaveLength(240);
-    for (const kind of kinds) for (const mapped of [false, true]) {
-      expect(await index.owners(kind, "", 17, mapped)).toEqual(await sqlite.owners(kind, "", 17, mapped));
-      const after = (await index.owners(kind, "", 17, mapped)).at(-1)!.id;
-      expect(await index.owners(kind, after, 17, mapped)).toEqual(await sqlite.owners(kind, after, 17, mapped));
+    // 120 pages of a summary, a section and a question; 120 memories with a question each; 120 requirements.
+    expect(await all(db, "select id from rows_pg_textsearch")).toHaveLength(720);
+    for (const kind of kinds) {
+      expect(await index.owners(kind, "", 17)).toEqual(await sqlite.owners(kind, "", 17));
+      const after = (await index.owners(kind, "", 17)).at(-1)!.id;
+      expect(await index.owners(kind, after, 17)).toEqual(await sqlite.owners(kind, after, 17));
     }
   });
   it("compares 11 queries × seven profiles before truncation and reports top10/top60 overlap", async () => {
     const profiles: { kinds: readonly TextKind[]; args: Partial<TextQuery> }[] = [
       { kinds, args: {} }, { kinds, args: { spaces: ["project-a"] } },
       { kinds: ["chunk"], args: { visibility: { sourceKinds: ["note"] } } },
-      { kinds: ["page"], args: {} }, { kinds: ["memory"], args: { visibility: { includeHistory: true } } },
-      { kinds: ["requirement"], args: {} }, { kinds: ["chunk", "memory"], args: { spaces: ["project-b"] } },
+      { kinds: ["row"], args: { visibility: { rowKinds: ["pages"] } } }, { kinds: ["row"], args: { visibility: { rowKinds: ["memory"], history: true } } },
+      { kinds: ["row"], args: { visibility: { rowKinds: ["requirements"] } } }, { kinds, args: { spaces: ["project-b"] } },
     ];
     for (const query of queries) {
       for (const profile of profiles) for (const kind of profile.kinds) await compare(kind, { terms: queryTerms(query), limit: 60, ...profile.args });
     }
   });
-  it("applies every visibility field before LIMIT including history/as-of and inherited ignore", async () => {
+  it("applies every visibility field before LIMIT including history and inherited ignore", async () => {
     const update = async (sql: string, ...params: (string | number)[]) => { await run(app.db, sql, ...params); await run(db, sql, ...params); };
     await update("update sources set attention='ignore' where id=?", ids.sources[0]);
     await update("update sources set node_level='ignore',node_level_by='owner',attention='focus',attention_by='agent' where id=?", ids.sources[5]);
     await update("update sources set deleted_at='2026-02-01' where id=?", ids.sources[10]);
-    await update("update memories set status='superseded',superseded_by=?,updated_at='2026-02-01' where id=?", ids.memories[1], ids.memories[0]);
-    await update("update memories set created_at='2026-02-01' where id=?", ids.memories[1]);
-    await update("update memories set status='retracted',valid_to='2026-02-01',updated_at='2026-02-01' where id=?", ids.memories[5]);
-    await update("update memories set created_at='2026-01-01',run_id='excluded-run' where id=?", ids.memories[10]);
-    await update("update pages set updated_at='2026-02-01' where id=?", "project-a/guide-0");
-    await update("update req_nodes set status='deleted' where id=?", ids.requirements[0]);
-    for (const kind of kinds) for (const visibility of [
+    await update("update search_rows set live=0 where item in (?,?)", ids.memories[0], ids.memories[5]);
+    await update("update search_rows set kind='people' where item=?", "project-a/guide-0");
+    for (const visibility of [
       {}, { excludeSpaces: ["project-a"] }, { sourceKinds: ["note"] }, { sourceIds: ids.sources.slice(0, 20) },
-      { sourceIds: [] }, { includeIgnored: true }, { includeHistory: true }, { excludeIds: ids.memories.slice(0, 20) },
-      { excludeIds: [] }, { ignoreRunId: "excluded-run" }, { ignoreRunId: "" }, { asOf: "2026-01-15" },
-      { asOf: "2026-03-01" }, { excludeSpaces: ["project-a"], includeHistory: true, ignoreRunId: "excluded-run" },
-    ]) await compare(kind, { terms: queryTerms("退款 refundPayment 事务"), visibility, limit: 3 });
+      { sourceIds: [] }, { includeIgnored: true }, { excludeSpaces: ["project-a"], includeIgnored: true },
+    ]) await compare("chunk", { terms: queryTerms("退款 refundPayment 事务"), visibility, limit: 3 });
+    const pages = { sql: "select id from pages where space_id = ?", params: ["project-b"] };
+    for (const visibility of [
+      {}, { excludeSpaces: ["project-a"] }, { history: true }, { rowKinds: ["pages"] }, { rowKinds: ["pages", "people"] }, { rowKinds: [] },
+      { rowParts: ["ask"] }, { rowParts: [] }, { among: pages }, { among: pages, rowParts: ["title"] },
+      { excludeSpaces: ["project-a"], rowKinds: ["memory"], rowParts: ["ask"], history: true },
+    ]) await compare("row", { terms: queryTerms("退款 refundPayment 事务"), visibility, limit: 3 });
     for (const kind of kinds) {
       await compare(kind, { terms: ["退款"], spaces: [], limit: 3 });
       await compare(kind, { terms: ["退款"], spaces: ["project-a"], visibility: { excludeSpaces: ["project-a"] }, limit: 3 });
     }
-    for (const kind of ["page", "memory", "requirement"] as const) {
-      const excludeIds = (await index.owners(kind, "", 20, false)).map(row => row.id);
-      await compare(kind, { terms: queryTerms("退款 refundPayment 事务"), visibility: { excludeIds }, limit: 3 });
-    }
-    // Force remaining memory creation times into the historical window.
-    await update("update memories set created_at='2026-01-01' where id<>?", ids.memories[1]);
-    await compare("memory", { terms: ["退款"], visibility: { asOf: "2026-01-15" }, limit: 3 });
   });
-  it("replaces, removes, adds and rolls back main tables and all four indexes together", async () => {
+  it("replaces, removes, adds and rolls back main tables and both indexes together", async () => {
     for (const kind of kinds) {
-      const owner = (await index.owners(kind, "", 1, false))[0];
+      const main = kind === "chunk" ? "chunks" : "search_rows";
+      const owner = (await index.owners(kind, "", 1))[0];
       const before = await all(db, `select id,space_id,content,title_chars from ${pgTextsearchTables[kind]} order by id`);
-      const original = await all(db, `select id from ${kind === "chunk" ? "chunks" : kind === "page" ? "pages" : kind === "memory" ? "memories" : "req_nodes"} order by id`);
+      const original = await all(db, `select id from ${main} order by id`);
       await expect(() => tx(db, async () => {
         await index.remove(kind, [owner.id]);
         await index.put(kind, [{ id: owner.id, spaceId: owner.spaceId, titleTerms: ["rollback"], bodyTerms: [] }]);
-        await run(db, `delete from ${kind === "chunk" ? "chunks" : kind === "page" ? "pages" : kind === "memory" ? "memories" : "req_nodes"} where id=?`, kind === "chunk" ? Number(owner.id) : owner.id);
+        await run(db, `delete from ${main} where id=?`, Number(owner.id));
         throw new Error("rollback");
       })).rejects.toThrow("rollback");
       expect(await all(db, `select id,space_id,content,title_chars from ${pgTextsearchTables[kind]} order by id`)).toEqual(before);
-      expect(await all(db, `select id from ${kind === "chunk" ? "chunks" : kind === "page" ? "pages" : kind === "memory" ? "memories" : "req_nodes"} order by id`)).toEqual(original);
-      const main = kind === "chunk" ? "chunks" : kind === "page" ? "pages" : kind === "memory" ? "memories" : "req_nodes";
-      const clone = (await all<Record<string, string | number | null>>(app.db, `select * from ${main} where id=?`, kind === "chunk" ? Number(owner.id) : owner.id))[0];
-      const newId = kind === "chunk" ? 9001 : `extra-${kind}`;
+      expect(await all(db, `select id from ${main} order by id`)).toEqual(original);
+      const clone = (await all<Record<string, string | number | null>>(app.db, `select * from ${main} where id=?`, Number(owner.id)))[0];
+      const newId = 9001;
       clone.id = newId;
-      if (kind === "page") clone.slug = String(newId);
-      if (kind === "memory" || kind === "requirement") clone.status = "active";
       const columns = Object.keys(clone);
       const added = { id: String(newId), spaceId: owner.spaceId, titleTerms: ["addedrecord"], bodyTerms: ["退款"] };
       for (const [database, backend] of [[app.db, sqlite], [db, index]] as const) await tx(database, async () => {
@@ -163,60 +154,46 @@ describe.skipIf(!!reason)("pg_textsearch TextIndex", () => {
       await index.put(kind, [record]); await sqlite.put(kind, [record]); await members(kind);
     }
   });
-  it("rebuilds after deletion and clears missing page files atomically on failure/retry", async () => {
-    rmSync(join(app.libraryDir, "project-a", "wiki", "guide-0.md"));
+  it("leaves out the rows words do not look through when rebuilding, and keeps the old batch when one fails", async () => {
+    for (const database of [app.db, db]) await run(database, "update search_rows set part='note' where item='project-a/guide-0' and part='title'");
     for (const kind of kinds) {
       let after = "";
       for (;;) {
-        const batch = await reindexTextBatch(app, sqlite, kind, { job: "full", after, limit: 17 });
+        const batch = await reindexTextBatch(app.db, sqlite, kind, { after, limit: 17 });
         if (batch.done) break; after = batch.nextCursor;
       }
       await rebuild(kind); await members(kind);
     }
-    const before = await all(db, "select id,space_id,content,title_chars from pages_pg_textsearch order by id"), pages = await all(db, "select id,asks from pages order by id");
+    expect((await sqlite.query("row", { terms: ["退款"], limit: 1000, visibility: { rowParts: ["note"] } }))).toEqual([]);
+    const before = await all(db, "select id,space_id,content,title_chars from rows_pg_textsearch order by id"), rows = await all(db, "select id,part from search_rows order by id");
     const originalPut = index.put;
     const put = vi.spyOn(index, "put").mockImplementation(async function(kind, records) {
       await originalPut.call(index, kind, records);
       throw new Error("batch failed");
     });
-    try { await expect(() => rebuild("page")).rejects.toThrow("batch failed"); } finally { put.mockRestore(); }
-    expect(await all(db, "select id,space_id,content,title_chars from pages_pg_textsearch order by id")).toEqual(before);
-    expect(await all(db, "select id,asks from pages order by id")).toEqual(pages);
-    await rebuild("page"); await members("page");
+    try { await expect(() => rebuild("row")).rejects.toThrow("batch failed"); } finally { put.mockRestore(); }
+    expect(await all(db, "select id,space_id,content,title_chars from rows_pg_textsearch order by id")).toEqual(before);
+    expect(await all(db, "select id,part from search_rows order by id")).toEqual(rows);
+    await rebuild("row"); await members("row");
   });
-  it("prepares bounded requirement ancestors and existing-only page/memory batches", async () => {
-    for (const database of [app.db, db]) {
-      await run(database, "insert into req_nodes(id,space_id,parent_id,kind,title,body,acceptance,status,created_at,updated_at) values('tree-root','project-a',null,'system','订单','','','active','2026-01-01','2026-01-01')");
-      await run(database, "insert into req_nodes(id,space_id,parent_id,kind,title,body,acceptance,status,created_at,updated_at) values('tree-child','project-a','tree-root','page','退款','正文','验收','active','2026-01-01','2026-01-01')");
-    }
-    const owners = await index.owners("requirement", "tree-", 1, false);
-    expect(owners).toEqual(await sqlite.owners("requirement", "tree-", 1, false));
-    expect(owners[0].title).toBe("订单 / 退款");
-    for (const kind of ["page", "memory"] as const) {
-      const owner = (await index.owners(kind, "", 1, false))[0];
-      await index.remove(kind, [owner.id]); await sqlite.remove(kind, [owner.id]);
-      expect(await index.owners(kind, "", 17, true)).toEqual(await sqlite.owners(kind, "", 17, true));
-      expect(await index.owners(kind, "", 17, false)).toEqual(await sqlite.owners(kind, "", 17, false));
-    }
-  });
-  it("uses weights, stable business-id ties and safe OR terms; documents Unicode folding", async () => {
+  it("uses weights, ties in the order written and safe OR terms; documents Unicode folding", async () => {
     const records = [
-      { id: "unicode-a", spaceId: "project-a", titleTerms: terms("退款 café refundPayment the"), bodyTerms: [] },
-      { id: "unicode-b", spaceId: "project-a", titleTerms: [], bodyTerms: terms("退款 café refundPayment the") },
+      { id: "9101", spaceId: "project-a", titleTerms: terms("退款 café refundPayment the"), bodyTerms: [] },
+      { id: "9102", spaceId: "project-a", titleTerms: [], bodyTerms: terms("退款 café refundPayment the") },
     ];
-    for (const record of records) await run(db, "insert into pages(id,space_id,slug,title,summary,body,asks,hash,updated_at) values(?,?,?,'','','','[]','','2026-01-01')", record.id, record.spaceId, record.id);
-    await index.put("page", records);
-    expect((await index.query("page", { terms: ["the"], weights: [4, 1], limit: 10 })).map(r => r.id)).toEqual(["unicode-a", "unicode-b"]);
-    expect((await index.query("page", { terms: ["the"], weights: [1, 4], limit: 10 })).map(r => r.id)).toEqual(["unicode-b", "unicode-a"]);
-    expect((await index.query("page", { terms: ["the"], weights: [1, 1], limit: 10 })).map(r => r.id)).toEqual(["unicode-a", "unicode-b"]);
-    expect((await index.query("page", { terms: ["the"], weights: [0, 0], limit: 10 })).map(r => [r.id, r.score])).toEqual([["unicode-a", 0], ["unicode-b", 0]]);
-    expect(await index.query("page", { terms: ["the"], weights: [0.4, 0.1], limit: 10 })).toEqual(await index.query("page", { terms: ["the"], weights: [4, 1], limit: 10 }));
-    expect(await index.query("page", { terms: ["cafe"], limit: 10 })).toEqual([]);
-    expect(await index.query("page", { terms: ["café"], limit: 10 })).toHaveLength(2);
+    for (const record of records) await run(db, "insert into search_rows(id,kind,item,part,space_id,at,title) values(?,'pages',?,'body',?,'2026-01-01','')", Number(record.id), `project-a/${record.id}`, record.spaceId);
+    await index.put("row", records);
+    expect((await index.query("row", { terms: ["the"], weights: [4, 1], limit: 10 })).map(r => r.id)).toEqual(["9101", "9102"]);
+    expect((await index.query("row", { terms: ["the"], weights: [1, 4], limit: 10 })).map(r => r.id)).toEqual(["9102", "9101"]);
+    expect((await index.query("row", { terms: ["the"], weights: [1, 1], limit: 10 })).map(r => r.id)).toEqual(["9101", "9102"]);
+    expect((await index.query("row", { terms: ["the"], weights: [0, 0], limit: 10 })).map(r => [r.id, r.score])).toEqual([["9101", 0], ["9102", 0]]);
+    expect(await index.query("row", { terms: ["the"], weights: [0.4, 0.1], limit: 10 })).toEqual(await index.query("row", { terms: ["the"], weights: [4, 1], limit: 10 }));
+    expect(await index.query("row", { terms: ["cafe"], limit: 10 })).toEqual([]);
+    expect(await index.query("row", { terms: ["café"], limit: 10 })).toHaveLength(2);
     for (const term of ["x'y", "x\\y", "a | !b:*", "(c&d)"]) {
-      expect(await index.query("page", { terms: [term], limit: 10 })).toEqual([]);
+      expect(await index.query("row", { terms: [term], limit: 10 })).toEqual([]);
     }
-    expect(await index.query("page", { terms: ["the", "definitelyabsent"], limit: 10 })).toHaveLength(2);
-    expect(await index.query("page", { terms: ["THE"], limit: 10 })).toHaveLength(2);
+    expect(await index.query("row", { terms: ["the", "definitelyabsent"], limit: 10 })).toHaveLength(2);
+    expect(await index.query("row", { terms: ["THE"], limit: 10 })).toHaveLength(2);
   });
 });

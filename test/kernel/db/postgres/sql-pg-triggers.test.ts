@@ -19,7 +19,7 @@ async function pgRows(pg: PgInstance, sql: string): Promise<ValueRow[]> {
   return parsePgRows(r.stdout.trim());
 }
 const identityKeys: Record<string, string[]> = {
-  ask_vectors: ['target_type', 'target_id', 'ask'], code_task_run_history: ['work_id', 'seq', 'run_id'],
+  code_task_run_history: ['work_id', 'seq', 'run_id'],
   mock_set_sites: ['set_id', 'host_pattern', 'path_prefix'], search_seen: ['ref'],
   change_log: [], situation_feedback: [], vector_log: [],
 };
@@ -118,7 +118,7 @@ it.skipIf(skip)('13 组契约同输入双库执行：主表、派生表、返回
     for (const file of ['compat', 'baseline', 'triggers']) await pg.psql(readFileSync(`schema/postgres/${file}.sql`, 'utf8'), true);
     const fresh = openDb(':memory:'); const schema = await inspectSchema(fresh); fresh.close();
     const cases = triggerCases(schema);
-    expect(new Set(cases.map(c => c.group)).size).toBe(13);
+    expect(new Set(cases.map(c => c.group)).size).toBe(12);
     for (const [index, c] of cases.entries()) {
       if (!index || cases[index-1].group !== c.group) console.log('开始契约组：' + c.group);
       const db = openDb(':memory:');

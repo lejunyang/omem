@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { run } from "../../../src/core/db.ts";
-import { remember } from "../../../src/context/memory/store.ts";
+import { reindexMemory, remember } from "../../../src/context/memory/store.ts";
 import { passiveRecall } from "../../../src/context/memory/passive.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
@@ -91,7 +91,7 @@ describe("memories for a turn", () => {
     // Every memory is as near as the others.
     setEmbedderForTests({ id: "test:same", async embed(texts) { return texts.map((t) => (/问/.test(t) ? new Float32Array([1, 0]) : new Float32Array([0.66, Math.sqrt(1 - 0.66 ** 2)]))); } });
     await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
-    const note = async (spaceId: string, content: string, days: number) => { const m = await remember(app, { spaceId, kind: "fact", content }); await run(app.db, "update memories set created_at = ? where id = ?", new Date(Date.now() - days * 86_400_000).toISOString(), m.id); return m.id; };
+    const note = async (spaceId: string, content: string, days: number) => { const m = await remember(app, { spaceId, kind: "fact", content }); await run(app.db, "update memories set created_at = ? where id = ?", new Date(Date.now() - days * 86_400_000).toISOString(), m.id); await reindexMemory(app, m.id); return m.id; };
     const fresh = await note("team", "项目 A 的网关这周换证书。", 0), week = await note("team", "项目 A 的发布窗口改到周四。", 7), old = await note("team", "项目 A 去年的值班表已经作废。", 300), other = await note("personal", "本人的差旅报销走新流程。", 0);
     await embedPendingRows(app);
     const ids = async (home?: string) => (await passiveRecall(app, { text: "问一下网关", spaces: null, userId: "owner", home })).map((h) => h.memory.id);

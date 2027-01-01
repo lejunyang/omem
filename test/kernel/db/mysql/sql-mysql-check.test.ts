@@ -90,7 +90,7 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
   const prefixes = rows(`select distinct concat(table_name,'.',column_name),sub_part from information_schema.statistics
     where table_schema=database() and sub_part is not null`);
   const allowed = [
-    "ask_vectors.ask", "audit_events.target", "browser_watches.url_key", "capture_settings.target",
+    "audit_events.target", "browser_watches.url_key", "capture_settings.target",
     "code_refs.from_qname", "code_refs.to_name", "code_refs.to_qname", "credential_access.resource", "eval_cohorts.name",
     "external_item_links.external_key", "external_item_links.subjects", "flow_objects.key",
     "git_commit_cursors.branch", "holiday_days.source_key", "holiday_fetches.source_key",
