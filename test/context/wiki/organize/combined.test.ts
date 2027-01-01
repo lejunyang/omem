@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { one, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { upsertSource } from "../../../src/context/sources/store.ts";
-import { proposeCombinedPage, proposePageMerges } from "../../../src/context/wiki/proposals/merge.ts";
-import { addQuestions, getQuestion } from "../../../src/context/wiki/questions.ts";
-import { pageContext, pageVersion, readPage, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { listProposals } from "../../../src/kernel/proposals/repository.ts";
-import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../src/kernel/proposals/service.ts";
-import type { Proposal, ProposalAction } from "../../../src/kernel/proposals/types.ts";
-import { testApp } from "../../helpers.ts";
+import { one, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { proposeCombinedPage, proposePageMerges } from "../../../../src/context/wiki/proposals/merge.ts";
+import { addQuestions, getQuestion } from "../../../../src/context/wiki/questions.ts";
+import { pageContext, pageVersion, readPage, syncWiki, writePage } from "../../../../src/context/wiki/store.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { listProposals } from "../../../../src/kernel/proposals/repository.ts";
+import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../../src/kernel/proposals/service.ts";
+import type { Proposal, ProposalAction } from "../../../../src/kernel/proposals/types.ts";
+import { testApp } from "../../../helpers.ts";
 
 const space = "project-a", keep = "guide/main", merge = "old/note", userId = "owner";
 const lead = { userId: "lead", runId: null };
