@@ -9,7 +9,7 @@ import { entryCite, entryCiteOpen } from "../../sources/shared/cites.ts";
 import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
 import { isDefinitionPath } from "../../metrics/definitions.ts";
 import { addressOf, hrefFor, sourceRange, type Address } from "./address.ts";
-import { sourceAddress, sourceAt } from "./source.ts";
+import { movedSource, sourceAddress, sourceAt } from "./source.ts";
 
 type Original = { id: string; space_id: string; kind: string; uri: string; visibility: string; deleted_at: string | null };
 
@@ -60,12 +60,16 @@ export async function resolveAddress(app: App, a: Address, readers: readonly str
     if (!range) return null;
     const ref = await sourceAt(app, a);
     if (!ref) return null;
-    const material = await sourceForReaders(app, ref, readers, [space]);
+    const material = await sourceForReaders(app, ref, readers, spaces);
     if (!material) return null;
+    if (material.space !== space) {
+      if (material.id !== material.original.id || await movedSource(app, a) !== material.id) return null;
+      for (const reader of readers) if (!await can(app, reader, "sources.view", space)) return null;
+    }
     const def = material.original.kind === "work" && isDefinitionPath(material.original.uri);
     if (material.id === material.original.id && def !== (a.kind === "definitions")) return null;
     // 历史引用可能已移动到较短的新版。范围在写入时校验，回看时交给原件锚点判断。
-    return { type: "source" as const, space, id: material.id, ...range };
+    return { type: "source" as const, space: material.space, id: material.id, ...range };
   }
   if (a.fragment) return null;
   const { visibleRecords } = await import("../../search/objects/records.ts");

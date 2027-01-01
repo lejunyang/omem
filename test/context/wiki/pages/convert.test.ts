@@ -3,7 +3,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { all, one } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../../src/core/users.ts";
+import { addMember, createUser, removeMember } from "../../../../src/core/users.ts";
+import { moveSource } from "../../../../src/context/sources/intake/archive.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { pageFile, indexPage, parsePage, readPage, writePage } from "../../../../src/context/wiki/pages/storage.ts";
 import { convertPageLinks } from "../../../../src/context/wiki/pages/convert.ts";
@@ -51,6 +52,8 @@ it("只转换能核对的目标，保留原页头、行段、版本、失效状�
     anchors: await all(app.db, "select * from cite_anchors where holder=?", "page:" + page.id),
   });
   const old = await before();
+  expect(await convertPageLinks(app, { user, space, pages: [slug], movedOnly: true }))
+    .toMatchObject({ changed: 0, pageLinks: 0, cites: 0, issues: [] });
   const preview = await convert(slug);
   expect(preview).toMatchObject({ scanned: 1, changed: 1, pageLinks: 1, cites: 1, applied: false });
   expect(preview.issues.map(i => i.reason)).toEqual(["page", "page", "source"]);
@@ -91,4 +94,45 @@ it("表格转义、标题中的制表符和全角空格都能消歧，不把改�
   const href = body.match(/\]\(([^)]+)\)/)?.[1];
   expect(href).toMatch(/~[a-f0-9]{12}\.md#L1/);
   expect(await sourceAt(app, addressOf(href!)!)).toBe(src.id);
+});
+
+it("原件归入另一个空间后可单独更新引用路径，不重置已变化的证据或替用户开权", async () => {
+  const slug = "规则/退款时限", name = "处理时限";
+  const destination = "after-sale";
+  await createSpace(app, { id: destination, name: "售后" });
+  await addMember(app, destination, user, "editor");
+  const s = await doc("doc/deadline", name, "申请\n两个工作日");
+  const address = "omem://spaces/team/sources/文档/处理时限.md#L2";
+  const page = await write(slug, `见[规则](${address})。\n\n示例 \`[说明](${address})\``);
+  await doc("doc/deadline", name, "申请\n改为五个工作日");
+  await moveSource(app, s.id, destination, "目录调整", "binding");
+  await doc("doc/reuse", name, "旧空间重名文档");
+  await upsertSource(app, { spaceId: destination, kind: "doc", uri: "doc/like", title: name, text: "目标空间重名文档" });
+  const evidence = async () => ({
+    cites: await all(app.db, "select * from page_cites where page_id=?", page.id),
+    anchors: await all(app.db, "select * from cite_anchors where holder=?", "page:" + page.id),
+  });
+  const previous = await evidence();
+  expect(previous.cites).toMatchObject([{ source_id: s.id, line_start: 2, line_end: 2 }]);
+  expect(previous.anchors).toMatchObject([{ state: "changed" }]);
+  expect(await convert(slug)).toMatchObject({ changed: 0, issues: [{ reason: "source" }] });
+  await addMember(app, destination, "reader", "reader");
+  const preview = await convert(slug);
+  expect(preview).toMatchObject({ changed: 1, cites: 1, issues: [] });
+  await removeMember(app, destination, "reader");
+  await expect(convert(slug, preview.revision)).rejects.toMatchObject({ status: 409 });
+  expect((await readPage(app, space, slug)).body).toBe(page.body);
+  await addMember(app, destination, "reader", "reader");
+  const selection = { space, user, pages: [slug], movedOnly: true };
+  const again = await convertPageLinks(app, selection);
+  expect(again.revision).not.toBe(preview.revision);
+  await expect(convert(slug, again.revision)).rejects.toMatchObject({ status: 409 });
+  expect(await convertPageLinks(app, { ...selection, apply: again.revision })).toMatchObject({ applied: true, changed: 1 });
+  const body = (await readPage(app, space, slug)).body;
+  const href = body.match(/\]\(([^)]+)\)/)![1];
+  expect(href).toMatch(/^omem:\/\/spaces\/after-sale\/sources\/文档\/处理时限~[a-f0-9]{12}\.md#L2$/);
+  expect(await sourceAt(app, addressOf(href)!)).toBe(s.id);
+  expect(body).toBe(page.body.replace(address, href));
+  expect(await evidence()).toEqual(previous);
+  expect(await convert(slug)).toMatchObject({ changed: 0, cites: 0, issues: [] });
 });

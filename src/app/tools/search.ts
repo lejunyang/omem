@@ -279,7 +279,8 @@ export function registerSourceSearchTools() {
         const target = address && (address.kind === "sources" || address.kind === "definitions") && !ctx.view &&
           (!a.space || a.space === "*" || a.space === address.space) &&
           await resolveAddress(ctx.app, address, readersFor(ctx), ctx.spaces);
-        if (!target || target.type !== "source") throw new HttpError(404, "找不到可读的材料地址，回放时请使用当时的原编号");
+        if (!target || target.type !== "source" || a.space && a.space !== "*" && target.space !== a.space)
+          throw new HttpError(404, "找不到可读的材料地址，回放时请使用当时的原编号");
         const range = a.from != null || a.to != null ? {} : { from: target.from, to: target.to };
         a = { ...a, source: a.pick ? "src:" + target.id : target.id, space: target.space, ...range };
       }

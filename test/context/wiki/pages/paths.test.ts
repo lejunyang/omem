@@ -9,6 +9,7 @@ import { callTool } from "../../../../src/agents/tools.ts";
 import { registerSearchRoutes } from "../../../../src/app/http/search.ts";
 import { registerWikiRoutes } from "../../../../src/context/wiki/http/pages.ts";
 import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
+import { moveSource } from "../../../../src/context/sources/intake/archive.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { findObjects } from "../../../../src/context/search/objects/lookup.ts";
 import { addressOf, hrefFor, hrefFrom, sourceRange } from "../../../../src/context/shared/addresses/address.ts";
@@ -156,6 +157,41 @@ it("同名不猜，改名和地址复用后仍认原件，撤权与删除都不�
   await deleteSource(app, old.id);
   expect(await resolve(oldLink)).toBeNull();
   expect((await findObjects(audience, { mode: "exact", query: oldLink })).entries).toEqual([]);
+});
+
+it("已绑定的旧地址跟随原件跨空间移动，仍须能读两边，不能换成同名材料", async () => {
+  const source = await doc("documents/moving", "交接办法");
+  const href = "omem://spaces/team/sources/文档/交接办法.md#L2-L3";
+  await put("移交/页", `[交接](${href})`);
+  await moveSource(app, source.id, "other", "移交归属", "binding");
+  const replacement = await doc("documents/replacement", "交接办法");
+  expect(await resolve(href)).toMatchObject({ type: "source", id: source.id, space: "other", from: 2, to: 3 });
+  expect(await resolve(href, ["writer", "reader"])).toBeNull();
+  expect((await where(href, "reader")).statusCode).toBe(404);
+  expect((await where(href)).json()).toMatchObject({ id: source.id, space: "other" });
+  expect(await findObjects(audience, { mode: "exact", query: href })).toMatchObject({ entries: [{ id: source.id }] });
+  expect((await callTool(ctx, "read_source", { source: href })).text).toContain("两天后到账");
+  for (const spaces of [["team"], ["other"]]) {
+    expect(await resolveAddress(app, addressOf(href)!, ["writer"], spaces)).toBeNull();
+    expect((await callTool({ ...ctx, spaces }, "read_source", { source: href })).isError).toBe(true);
+    expect((await callTool(ctx, "read_source", { source: href, space: spaces[0] })).isError).toBe(true);
+  }
+  await createUser(app, { id: "receiving", name: "小李" });
+  await addMember(app, "other", "receiving", "reader");
+  expect(await resolve(href, ["receiving"])).toBeNull();
+  expect(hrefFor((await sourceAddress(app, replacement.id))!)).not.toBe(href.split("#")[0]);
+  const another = await put("移交/新稿", `[交接](${href})`);
+  expect(another.body).toContain("omem://spaces/other/sources/文档/交接办法.md#L2-L3");
+  await setVisibility(app, source.id, "restricted", ["receiving"]);
+  expect(await resolve(href)).toBeNull();
+  expect((await where(href)).statusCode).toBe(404);
+});
+
+it("没有绑定过的地址不能跟着同名标题跨空间查找", async () => {
+  const source = await doc("documents/unbound", "还没引用的材料");
+  const href = hrefFor((await sourceAddress(app, source.id))!);
+  await moveSource(app, source.id, "other", "移交归属");
+  expect(await resolve(href)).toBeNull();
 });
 
 it("网页写入不接受越界行或其他空间同名兜底，口径和文件有不同的目录", async () => {

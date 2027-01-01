@@ -74,13 +74,14 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
   wiki
     .command("links <space>")
     .description("预检旧 Wiki 引用，核对后按相同条件和版本写成可读路径")
+    .option("--moved-only", "只更新已跨空间移动的材料路径，保留其他链接")
     .option("--page <slug>", "只检查选中的页面，可重复", (slug: string, pages: string[]) => [...pages, slug], [])
     .option("--apply <revision>", "传本次预检给出的版本，页面或权限变化时重新预检")
     .option("--json", "输出预检统计和需要核对的位置")
     .action(async (space, o) => {
       const { convertPageLinks } = await import("../../context/wiki/pages/convert.ts");
       const app = await open();
-      const r = await convertPageLinks(app, { space, user: (await hostAccount(app)).userId, pages: o.page, apply: o.apply });
+      const r = await convertPageLinks(app, { space, user: (await hostAccount(app)).userId, pages: o.page, movedOnly: o.movedOnly, apply: o.apply });
       if (o.json) return void console.log(JSON.stringify(r));
       console.log(`已检查 ${r.scanned} 页，${r.applied ? "已更新" : "可更新"} ${r.changed} 页，${r.pageLinks} 处页链，${r.cites} 处材料引用。${r.issues.length} 处保留原样。`);
       for (const item of r.issues.slice(0, 30)) console.log(`${item.slug}.md 第 ${item.line} 行 · ${item.reason}`);

@@ -33,6 +33,22 @@ async function reserved(app: App, address: Address) {
     addressKey(address), address.space))?.source_ref;
 }
 
+const originalAt = (app: App, id: string) => one<Row & { visibility: string }>(app.db,
+  "select id, space_id, kind, title, uri, deleted_at, visibility from sources where id=?", id);
+
+/** 只认原地址绑定和同一原件的迁出记录。共享入口和私有材料不能借旧地址转到别处。 */
+export async function movedSource(app: App, address: Address): Promise<string | null> {
+  if (!evidence(address)) return null;
+  const ref = await reserved(app, address);
+  const row = ref && await originalAt(app, ref);
+  if (!row || row.deleted_at || row.visibility !== "space" || row.space_id === address.space) return null;
+  const move = await one(app.db,
+    `select 1 from source_moves m join spaces origin on origin.id=m.from_space join spaces destination on destination.id=?
+      where m.source_id=? and m.from_space=? and origin.kind not in ('personal','worktree')
+        and destination.kind not in ('personal','worktree') limit 1`, row.space_id, row.id, address.space);
+  return move ? row.id : null;
+}
+
 export const disambiguatedAddress = (a: Address, id: string): Address => ({
   ...a, path: a.path.replace(/(\.[^./]+)?$/, (_, ext: string | undefined) => suffix(id) + (ext ?? "")),
 });
@@ -73,7 +89,7 @@ async function matches(app: App, address: Address) {
 /** 对已核权的原件或入口，生成可逆路径。只读查询和导出不占用地址。 */
 export async function sourceAddress(app: App, ref: string): Promise<Address | null> {
   const id = await canonicalSourceId(app, ref);
-  let row = await one<Row>(app.db, "select id, space_id, kind, title, uri, deleted_at from sources where id=?", id);
+  let row: Row | undefined = await originalAt(app, id);
   if (!row) {
     const entry = await entryCite(app, ref);
     if (entry?.state !== "active" || !entry.original) return null;

@@ -23,7 +23,7 @@ import { spacesWithCapabilityFor } from "../../../kernel/identity/visibility/rea
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { excerptText } from "../../shared/addresses/visibility.ts";
 import { addressOf } from "../../shared/addresses/address.ts";
-import { bindSourceAddress, sourceAt } from "../../shared/addresses/source.ts";
+import { bindSourceAddress, movedSource, sourceAt } from "../../shared/addresses/source.ts";
 import { evidenceText, extractCites, extractLinks, publishedText } from "./links.ts";
 import { installPage, pageConflict, requireRevision, snapshot } from "./revision.ts";
 
@@ -147,7 +147,10 @@ export async function resolveSourceRef(app: App, spaceId: string, ref: string, l
   if (!key) return null;
   const byId = await one<{ id: string; hash: string; space_id: string }>(app.db,
     "select id, hash, space_id from sources where id = ?", await canonicalSourceId(app, key));
-  if (byId) return !address || byId.space_id === address.space ? { id: byId.id, hash: byId.hash } : null;
+  if (byId) {
+    if (address && byId.space_id !== address.space && await movedSource(app, address) !== byId.id) return null;
+    return { id: byId.id, hash: byId.hash };
+  }
   const entry = await entryCite(app, key);
   if (entry) return entry.original && (!address || entry.entry.spaceId === address.space)
     ? { id: entry.original.id, hash: entry.original.hash, entryId: entry.entry.id } : null;
