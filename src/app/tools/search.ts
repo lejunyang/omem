@@ -455,6 +455,9 @@ export function registerSourceSearchTools() {
   });
 }
 
+/** Asked for more, `scan` gives this many: its first line says how many there are in all. */
+const SCAN_MAX = { limit: 400, context: 3 };
+
 export function registerSourceScanTools() {
   def({
     name: "scan",
@@ -467,8 +470,8 @@ export function registerSourceScanTools() {
       source_kind: z.string().optional(),
       since: z.string().optional().describe("只看此时间之后的材料（ISO 日期，按材料日期或保存时间）"),
       until: z.string().optional(),
-      context: z.number().int().min(0).max(3).optional().describe("每处命中前后各带几行，默认 0"),
-      limit: z.number().int().min(1).max(400).optional().describe("最多返回多少行，默认 150"),
+      context: z.number().int().min(0).optional().describe(`每处命中前后各带几行，默认 0，最多 ${SCAN_MAX.context}，超过按 ${SCAN_MAX.context} 算`),
+      limit: z.number().int().min(1).optional().describe(`最多返回多少行，默认 150，最多 ${SCAN_MAX.limit}，超过按 ${SCAN_MAX.limit} 算`),
     }),
     handler: async (ctx, a) => {
       const sp = await spacesFor(ctx, a.space);
@@ -499,8 +502,8 @@ export function registerSourceScanTools() {
       const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms, ...ownSources.params, ...closed.params];
       const view = ctx.view;
       const checkReadability = readers.length > 1 || ctx.userId !== OWNER;
-      const limit = a.limit ?? 150;
-      const ctxLines = a.context ?? 0;
+      const limit = Math.min(a.limit ?? 150, SCAN_MAX.limit);
+      const ctxLines = Math.min(a.context ?? 0, SCAN_MAX.context);
       let scanned: ScanLinesResult;
       try {
         // Matching runs in the read process (search/scan-lines.ts): only the matching lines come back,
