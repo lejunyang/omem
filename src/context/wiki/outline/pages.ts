@@ -8,6 +8,7 @@ import { registerContextInjection, registerContextPredicate } from "../../../ker
 import type { InjectionInput } from "../../../kernel/modules/context-types.ts";
 import { fileSection } from "../pages/search-rows.ts";
 import { sectionIndex } from "./browse.ts";
+import { contentsNote } from "./contents.ts";
 import type { Section } from "./schema.ts";
 import { listSections } from "./sections.ts";
 
@@ -40,7 +41,7 @@ export async function sectionRechecks(app: App, spaceId: string, checked: Record
   });
 }
 
-const line = (s: Section, pages: number) => `- ${s.name}（${s.folder}/，${pages} 页）：${s.when}${s.definitions ? "，收录数据口径" : ""}`;
+const line = (s: Section, pages: number) => `- ${s.name}（${s.folder}/，${pages} 页）：${s.when}${contentsNote(s)}`;
 
 /** 每次运行环境里的那几行：有哪些栏目、什么时候看、各多少页。 */
 export async function outlineDirectory(app: App, spaceId: string, canList = true) {

@@ -9,10 +9,7 @@ import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
-import { upsertItem } from "../../../../src/context/items/store.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { writeProfileFact } from "../../../../src/context/sources/profiles.ts";
-import { writeWorkFile } from "../../../../src/context/sources/work.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { deleteSection, listSections, parseSection, serializeSection, writeSections } from "../../../../src/context/wiki/outline/sections.ts";
 import { draftOutlineTask, planSections, plannerAI } from "../../../../src/context/wiki/outline/planning.ts";
@@ -20,9 +17,8 @@ import { outlineDirectory } from "../../../../src/context/wiki/outline/pages.ts"
 import { applyOutlineSet, outlineSets } from "../../../../src/context/wiki/outline/templates.ts";
 import { pagesToCheck } from "../../../../src/context/wiki/upkeep.ts";
 import { pageBase, readPage, writePage } from "../../../../src/context/wiki/store.ts";
-import { settleContextState } from "../../../../src/kernel/modules/context-state.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { enableDefinitions, testApp } from "../../../helpers.ts";
+import { testApp } from "../../../helpers.ts";
 
 const DAY = 86_400_000;
 const app = await testApp();
@@ -207,35 +203,6 @@ it("旧页归栏只改元数据，略过目录、个人卡和私密页，先核�
   expect((await action("editor", pages.slice(1))).statusCode).toBe(409);
   expect((await action("editor", [pages[0]], "cases")).statusCode).toBe(200);
   expect((await request("reader", "GET", path)).json()).toMatchObject({ total: 4, pending: 0, rows: [] });
-});
-
-it("目录只引用当前空间的口径、画像和工作线，按模块重新查权限、核实每份依据", async () => {
-  for (const space of ["old", "help"]) {
-    await enableDefinitions(app, space);
-    await writeWorkFile(app, { spaceId: space, path: `数据/口径/示例系统/orders-${space}.md`, text: `# 订单 ${space}\n- 别名：orders` });
-    await upsertItem(app, undefined, { spaceId: space, title: `工作线 ${space}`, userId: "owner", kind: "line" }, "user");
-  }
-  const source = await upsertSource(app, { spaceId: "old", kind: "chat", uri: "lark:oc_docs", title: "项目 A", text: "讨论退款对账\n确认负责人" });
-  await upsertSource(app, { spaceId: "help", kind: "chat", uri: "lark:oc_docs@copy", title: "空间外的名称", text: "其他讨论" });
-  const runId = (await createRun(app, { kind: "ingest", userId: "owner", spaceId: "old", title: "整理" })).id;
-  await writeProfileFact(app, { subject: "chat:oc_docs", aspect: "purpose", text: "讨论退款对账", refs: [`src:${source.id}#L1`] }, { userId: "owner", runId, by: "ingest" });
-  const directory = (kind: string) => server.inject({ method: "GET", url: `/api/wiki/old/directory/${kind}` });
-  expect((await directory("definitions")).json()).toMatchObject([{ title: expect.stringContaining("old") }]);
-  expect((await directory("lines")).json()).toMatchObject([{ title: "工作线 old" }]);
-  expect((await directory("people")).json()).toMatchObject([{ title: "项目 A", facts: [{ text: "讨论退款对账" }] }]);
-  try {
-    settleContextState({ modules: [], off: [], disabled: ["chats"] });
-    expect((await directory("people")).json()).toEqual([]);
-    settleContextState({ modules: [], off: [], disabled: ["definitions", "people", "lines"] });
-    for (const kind of ["definitions", "people", "lines"]) expect((await directory(kind)).statusCode).toBe(404);
-  } finally {
-    settleContextState({ modules: [], off: [], disabled: [] });
-  }
-  await run(app.db, "update sources set visibility='private' where id=?", source.id);
-  expect((await directory("people")).json()).toEqual([]);
-  for (const kind of ["definitions", "lines", "people"]) {
-    expect([403, 404]).toContain((await request("stranger", "GET", `old/directory/${kind}`)).statusCode);
-  }
 });
 
 it("一百二十栏照样保存。环境与规划只读简目，助手能按用途、路径、名称或翻页找到最后一栏", async () => {

@@ -6,7 +6,8 @@ skip: 单次报表、原始查询结果、口径条目的全文副本
 readers: [分析人员, 研发, 产品]
 when: 怎么取数、用哪张表、字段含义、指标定义、指标差异、为什么对不上
 kind: guide
-definitions: true
+contents:
+  - kind: definitions
 folder: analysis
 recheck: 60
 order: 3

@@ -14,7 +14,7 @@ import { isDefinitionPath } from "../../metrics/definitions.ts";
 import { validateItemRefs } from "../../items/work/evidence.ts";
 import { sourceForReaders } from "../../shared/addresses/resolve.ts";
 import { isPrivateChat } from "../../sources/intake/archive.ts";
-import { acceptsDefinitions } from "../outline/records.ts";
+import { acceptsDefinitions } from "../../metrics/accepts.ts";
 import type { Existing, NominationRow } from "./nominations.ts";
 
 export const DATA_REVIEW = "口径暂存为线索。请核实目标空间的口径栏目和可用依据";

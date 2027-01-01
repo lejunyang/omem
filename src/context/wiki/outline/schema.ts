@@ -45,11 +45,21 @@ const sectionFields = z.array(sectionField).min(1).max(20).superRefine((rows, ct
   }
 });
 
+/** 有哪些类别、各能按什么条件挑，由登记的各类说（contents.ts 的 contentProblem），这里只管形状。 */
+const sectionContent = z.strictObject({
+  kind: text(40).min(1).describe("哪一类"),
+  where: z.strictObject({
+    title: z.union([text(60).min(1), z.array(text(60).min(1)).min(1).max(10)]).optional().describe("标题含哪些字，给几个时有一个就列"),
+    status: text(20).min(1).optional().describe("什么状态，如“进行中”。不写就是没结束的"),
+    days: z.int().min(1).max(3650).optional().describe("多少天内改过"),
+    under: text(300).min(1).optional().describe("在哪个目录下，按目录挑的那几类才写"),
+  }).optional(),
+});
+export type SectionContent = z.output<typeof sectionContent>;
+
 /** 可以不写的规定。 */
 const rules = {
-  definitions: z.boolean().describe("本栏目收录数据口径。空间至少有一个栏目启用时才可写入口径，关闭后保留已有正文和引用"),
-  views: z.array(z.enum(["profiles", "lines"])).max(2).refine(v => new Set(v).size === v.length, "同一类记录只列一次")
-    .describe("本栏下展示的本空间实时记录。profiles 人物与群聊画像，lines 进行中的工作线。只影响目录位置"),
+  contents: z.array(sectionContent).min(1).max(12).describe("打开这一栏时现查出来的内容，和页面列在一起"),
   fields: sectionFields.describe("这一栏的页面要写明什么：每项是页面里的一个小节。写了才能按它的值筛页面"),
   recheck: z.int().min(1).max(3650).describe("多少天没核对就复查"),
   limits: z.object({ chars: z.int().min(200).optional() }).describe("篇幅上限（字，不计链接地址），比全局的上限更严时才起作用"),
@@ -62,10 +72,10 @@ export const sectionSchema = z.object({
 });
 /** 改一个栏目时给的字段：没给的保持原样，可以不写的规定填 null 就是去掉。 */
 export const sectionPatch = z.object({
-  ...fields, definitions: rules.definitions.nullable(), views: rules.views.nullable(),
+  ...fields, contents: rules.contents.nullable(),
   fields: sectionFields.nullable().describe("整组替换，没改的也要带上"), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
 }).partial();
-export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改字段、数据口径或实时记录设置时必填") });
+export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改字段或现查的内容时必填") });
 export type SectionPatch = z.output<typeof sectionPatch>;
 export type Section = z.output<typeof sectionSchema> & { id: string };
 

@@ -6,11 +6,18 @@ import { checkModes, fieldKinds, fieldTypes, sectionMatches as matchesFields, ty
 export { checkModes, fieldKinds, fieldTypes };
 /** 栏目自己起名的一项：页面要写明什么、写成什么样、写在哪个小节（不写就是同名小节）。 */
 export type SectionField = { name: string; type: FieldType; options?: string[]; check: keyof typeof checkModes; heading?: string };
-export const viewLabels = { profiles: "人物与群聊画像", lines: "工作线" };
-type SectionView = keyof typeof viewLabels;
-export const viewNames = (views?: SectionView[]) => views?.map(view => viewLabels[view]).join("、") ?? "";
+/** 打开这一栏时现查的一类内容和条件。`under` 是材料目录的编号。 */
+export type SectionContent = { kind: string; where?: { title?: string | string[]; status?: string; days?: number; under?: string } };
+/** 一类内容和它的条件，给人看的一句。`labels` 是各类的名字，还没取到时先写编号。 */
+export function contentText({ kind, where }: SectionContent, labels: { kind: string; label: string }[]) {
+  const title = where?.title === undefined ? [] : [where.title].flat();
+  const how = [title.length && `标题含${title.map(t => `“${t}”`).join("或")}`, where?.status, where?.days && `${where.days} 天内改过`, where?.under && "选定目录下的"].filter(Boolean).join("，");
+  return (labels.find(l => l.kind === kind)?.label ?? kind) + (how ? `（${how}）` : "");
+}
+/** 列了哪一类。列了口径的空间才收新的口径。 */
+export const listsKind = (s: Pick<Section, "contents">, kind: string) => !!s.contents?.some(c => c.kind === kind);
 export type Section = {
-  base?: string; fields?: SectionField[]; definitions?: boolean; views?: SectionView[];
+  base?: string; fields?: SectionField[]; contents?: SectionContent[];
   id: string; name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck?: number; limits?: { chars?: number }; sample?: string; order?: number; body: string;
 };
@@ -29,8 +36,8 @@ export function outlineSummary(o: Outline | OutlineSummary): OutlineSummary {
 export type OutlineSet = { key: string; name: string; plugin?: string; sections: (Section & { base: string })[] };
 
 export { templateSlots } from "../../../../../src/context/wiki/outline/field-list.ts";
-export function sectionMatches(section: Section, query: string, extra: string[] = []) {
-  return matchesFields(section, query, [...extra, section.definitions ? "收录数据口径" : "", viewNames(section.views)]);
+export function sectionMatches(section: Section, query: string, labels: { kind: string; label: string }[] = [], extra: string[] = []) {
+  return matchesFields(section, query, [...extra, ...(section.contents ?? []).map(c => contentText(c, labels))]);
 }
 export const OUTLINE_KIND = "wiki-outline";
 export const SAMPLES_ASK = "wiki-outline-samples";
@@ -39,14 +46,15 @@ export const SAMPLES_ASK = "wiki-outline-samples";
 
 /** `recheck` 是 null、`chars` 和 `sample` 空着，就是没有这项规定。 */
 export type SectionForm = {
-  fields: (SectionField & { options: string[]; heading: string })[]; definitions: boolean; views: SectionView[];
+  fields: (SectionField & { options: string[]; heading: string })[];
+  contents: { kind: string; title: string[]; status: string; days: number; under: string }[];
   name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck: number | null; chars: number | ""; sample: string; body: string;
 };
 const NEW_BODY = "（开头一两句：这一页的结论）\n\n## 小节名\n\n（这一节写什么）";
 export function toForm(s: Section | null): SectionForm {
   return {
-    definitions: s?.definitions ?? false, views: [...(s?.views ?? [])],
+    contents: (s?.contents ?? []).map(({ kind, where: w }) => ({ kind, title: w?.title === undefined ? [] : [w.title].flat(), status: w?.status ?? "", days: w?.days ?? 0, under: w?.under ?? "" })),
     fields: (s?.fields ?? []).map(f => ({ ...f, options: [...f.options ?? []], heading: f.heading ?? "" })),
     name: s?.name ?? "", answers: s?.answers ?? "", collect: s?.collect ?? "", skip: s?.skip ?? "", readers: [...(s?.readers ?? [])], when: s?.when ?? "",
     kind: s?.kind ?? "guide", folder: s?.folder ?? "", recheck: s?.recheck ?? null, chars: s?.limits?.chars ?? "", sample: s?.sample ?? "", body: s?.body ?? NEW_BODY,
@@ -55,6 +63,10 @@ export function toForm(s: Section | null): SectionForm {
 const cleanFields = (rows: SectionForm["fields"]): SectionField[] => rows.map(({ name, type, options, check, heading }) => ({
   name: name.trim(), type, ...(type === "choice" && { options: [...options] }), check, ...(heading.trim() && heading.trim() !== name.trim() && { heading: heading.trim() }),
 }));
+const cleanContents = (rows: SectionForm["contents"]): SectionContent[] => rows.map(({ kind, title, status, days, under }) => {
+  const where = { ...(title.length && { title: title.length === 1 ? title[0] : [...title] }), ...(status && { status }), ...(days && { days }), ...(under && { under }) };
+  return { kind, ...(Object.keys(where).length && { where }) };
+});
 /** 一项写成什么样，给人看的一句。 */
 export const fieldText = (f: SectionField) =>
   [f.options?.length ? f.options.join(" / ") : f.type === "text" ? "" : fieldTypes[f.type], checkModes[f.check], f.heading ? `写在「${f.heading}」` : ""].filter(Boolean).join("，");
@@ -75,7 +87,7 @@ function fields(f: SectionForm) {
   return {
     name: f.name.trim(), answers: f.answers.trim(), collect: f.collect.trim(), skip: f.skip.trim(), readers: f.readers, when: f.when.trim(),
     kind: f.kind, folder: cleanFolder(f.folder), body: f.body.trim(),
-    definitions: f.definitions, views: f.views.length ? [...f.views] : null,
+    contents: f.contents.length ? cleanContents(f.contents) : null,
     fields: f.fields.length ? cleanFields(f.fields) : null,
     recheck: f.recheck, limits: f.chars === "" ? null : { chars: f.chars }, sample: f.sample || null,
   };
@@ -83,7 +95,7 @@ function fields(f: SectionForm) {
 /** 存的时候只发改过的字段；去掉的规定发 null。`before` 为空是新加一个。 */
 export function sectionPatch(f: SectionForm, before: Section | null): Record<string, unknown> {
   const next = fields(f), was: Record<string, unknown> | null = before && fields(toForm(before));
-  return Object.fromEntries(Object.entries(next).filter(([k, v]) => (was ? JSON.stringify(v) !== JSON.stringify(was[k]) : v !== null && v !== false)));
+  return Object.fromEntries(Object.entries(next).filter(([k, v]) => (was ? JSON.stringify(v) !== JSON.stringify(was[k]) : v !== null)));
 }
 /** 还不能存的原因，一句话；能存就是空的。 */
 export function formProblem(f: SectionForm): string {
@@ -128,9 +140,9 @@ export const toDraft = (from: ProposedSection): Draft => ({ from, off: false, fo
 
 /** 改过的样子。目录换了，打算写的页跟着换。 */
 function edited({ from, form, pages }: Draft): ProposedSection {
-  const { recheck, limits, sample, fields: asked, definitions, views, ...rest } = fields(form);
+  const { recheck, limits, sample, fields: asked, contents, ...rest } = fields(form);
   return {
-    id: from.id, ...rest, ...(definitions && { definitions }), ...(views && { views }),
+    id: from.id, ...rest, ...(contents && { contents }),
     ...(asked && { fields: asked }), ...(recheck && { recheck }), ...(limits && { limits }), ...(sample && { sample }),
     pages: pages.map((p) => ({ ...p, title: p.title.trim(), who: p.who.trim(), slug: p.slug.startsWith(`${from.folder}/`) ? `${rest.folder}/${p.slug.slice(from.folder.length + 1)}` : p.slug })),
   };

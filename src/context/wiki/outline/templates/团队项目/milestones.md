@@ -7,7 +7,8 @@ readers: [项目成员, 协作方]
 when: 项目背景、为什么这样定、关键节点、交付结果、复盘
 kind: project
 folder: milestones
-views: [lines]
+contents:
+  - kind: lines
 recheck: 90
 order: 6
 ---

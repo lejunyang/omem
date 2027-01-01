@@ -12,7 +12,7 @@ import { convertSections } from "../../../../src/context/wiki/outline/convert.ts
 import { sectionPages } from "../../../../src/context/wiki/outline/pages.ts";
 import { listSections, readOutline, saveSection, sectionBase } from "../../../../src/context/wiki/outline/sections.ts";
 import type { Section, SectionField } from "../../../../src/context/wiki/outline/schema.ts";
-import { movePages, writePage } from "../../../../src/context/wiki/store.ts";
+import { movePages, pageBase, writePage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -26,7 +26,7 @@ const fields: SectionField[] = [
 const section: Omit<Section, "id"> = { name: "家电", folder: "appliances", kind: "page", when: "问家里电器的型号和保修", answers: "哪台电器还在保修",
   collect: "", skip: "", readers: [], body: "## 保修日期\n\n## 价格\n\n## 放在\n\n## 型号", fields, order: 1 };
 const page = (slug: string, title: string, body: string, meta: object = {}) =>
-  writePage(app, space, slug, { meta: { title, section: "appliances", ...meta }, body }, { commit: false, userId: "owner" });
+  writePage(app, space, slug, { meta: { title, section: "appliances", ...meta }, body }, { commit: false, userId: "owner", base: pageBase(app, space, slug) });
 const record = (date: string, price: string, room: string) => `## 保修日期\n${date}\n\n## 价格\n${price}\n\n## 放在\n${room}\n\n## 型号\nA-1 银色`;
 
 beforeEach(async () => {
@@ -88,7 +88,8 @@ it("别人看不到的页面不列，也不算进没写好的页数", async () =
   await createUser(app, { id: "reader", name: "小林" });
   await addMember(app, space, "reader", "reader");
   await page("appliances/fridge", "冰箱", record("2027-03-01", "3200", "厨房"));
-  await page("appliances/secret", "没写全的", "还没整理", { visibility: "private", visibility_by: "owner" });
+  await page("appliances/secret", "没写全的", "还没整理");
+  await run(app.db, "update pages set visibility='private' where id=?", space + "/appliances/secret");
   const filter = { fields: [{ name: "保修日期", from: "2027-01-01" }] };
   expect((await list(filter)).text).toContain("另有 1 页没写好这几项");
   const shown = (await list(filter, { userId: "reader" })).text;
@@ -134,6 +135,8 @@ mappings:
     heading: 含义
     mode: evidence
   - { field: usage, heading: 什么时候用 }
+definitions: true
+views: [profiles, lines]
 order: 2 # 排在后面
 ---
 
@@ -144,7 +147,7 @@ order: 2 # 排在后面
   writeFileSync(file, old);
   git(app.libraryDir, ["add", "-A"]);
   git(app.libraryDir, ["commit", "-q", "-m", "旧写法"]);
-  expect(readOutline(app, space).problems).toEqual([{ id: "metrics", message: expect.stringContaining("mappings 现在写成 fields") }]);
+  expect(readOutline(app, space).problems).toEqual([{ id: "metrics", message: expect.stringContaining("mappings 现在写成 fields，definitions 现在写成 contents") }]);
 
   expect(convertSections(app)).toBe(1);
   const text = readFileSync(file, "utf8");
@@ -153,11 +156,15 @@ order: 2 # 排在后面
   expect(text.split("\n").find(l => l.startsWith("answers:"))).toBe(old.split("\n").find(l => l.startsWith("answers:")));
   expect(text.endsWith("---\n\n## 含义\n\n写清这个数是什么。\n")).toBe(true);
   expect(readOutline(app, space).problems).toEqual([]);
-  expect(listSections(app, space).find(s => s.id === "metrics")!.fields).toEqual([
-    { name: "含义", type: "text", check: "evidence" },
-    { name: "适用场景", type: "text", check: "hint", heading: "什么时候用" },
-  ]);
+  expect(listSections(app, space).find(s => s.id === "metrics")).toMatchObject({
+    fields: [{ name: "含义", type: "text", check: "evidence" }, { name: "适用场景", type: "text", check: "hint", heading: "什么时候用" }],
+    contents: [{ kind: "definitions" }, { kind: "people" }, { kind: "lines" }],
+  });
   expect(git(app.libraryDir, ["log", "-1", "--format=%s"]).stdout.trim()).toBe("system: 栏目文件改成新的写法");
   expect(git(app.libraryDir, ["status", "--porcelain", "--", space + "/sections"]).stdout.trim()).toBe("");
   expect(convertSections(app)).toBe(0);
+  // 明写不收口径的，去掉这一项就是同一个意思。
+  writeFileSync(file, old.replace("definitions: true\nviews: [profiles, lines]", "definitions: false"));
+  expect(convertSections(app)).toBe(1);
+  expect(listSections(app, space).find(s => s.id === "metrics")!.contents).toBeUndefined();
 });

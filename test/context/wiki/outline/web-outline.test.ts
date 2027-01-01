@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { changesText, draftsChange, draftsProblem, entryNote, fieldChanges, formProblem, newSectionId, recheckOptions, sectionMatches, sectionPatch, stepText, toDraft, toForm,
+import { changesText, contentText, draftsChange, draftsProblem, entryNote, fieldChanges, formProblem, newSectionId, recheckOptions, sectionMatches, sectionPatch, stepText, toDraft, toForm,
   type Outline, type ProposedSection } from "../../../../web/src/modules/wiki/lib/outline.ts";
 
 const section: ProposedSection = { id: "cases", name: "排查案例", answers: "先查什么", collect: "处理完的问题", skip: "", readers: ["客服"], when: "报错、不生效", kind: "case", folder: "cases",
@@ -37,43 +37,32 @@ it("改栏目只发改过的字段，去掉的规定发 null；新加的不发�
   expect(recheckOptions(45).at(-1)).toEqual({ value: 45, label: "45 天" });
 });
 
-it("收录数据口径由各栏目独立选择，编辑和审批都保留选择", () => {
+it("现查的内容一类一行：条件空着就不写，全去掉发 null，提议原样保留", () => {
+  const labels = [{ kind: "definitions", label: "口径" }, { kind: "items", label: "事项" }];
   const form = toForm(null);
-  expect(sectionPatch(form, null)).not.toHaveProperty("definitions");
-  form.definitions = true;
-  expect(sectionPatch(form, null)).toMatchObject({ definitions: true });
-  const enabled = { ...section, definitions: true };
-  expect(sectionMatches(enabled, "收录数据口径")).toBe(true);
-  expect(sectionMatches(section, "收录数据口径")).toBe(false);
-  expect(sectionPatch(toForm(enabled), enabled)).toEqual({});
-  expect(sectionPatch(toForm(enabled), section)).toEqual({ definitions: true });
-  expect(sectionPatch(toForm(section), enabled)).toEqual({ definitions: false });
+  expect(sectionPatch(form, null)).not.toHaveProperty("contents");
+  const blank = { title: [], status: "", days: 0, under: "" };
+  form.contents.push({ kind: "definitions", ...blank }, { kind: "items", ...blank, title: ["退款"], status: "进行中", days: 30 });
+  const contents = [{ kind: "definitions" }, { kind: "items", where: { title: "退款", status: "进行中", days: 30 } }];
+  expect(sectionPatch(form, null)).toMatchObject({ contents });
+  expect(contents.map(c => contentText(c, labels))).toEqual(["口径", "事项（标题含“退款”，进行中，30 天内改过）"]);
+  // 名字还没取到时先写编号。
+  expect(contentText(contents[0], [])).toBe("definitions");
 
-  const drafts = [toDraft(enabled), toDraft({ ...section, id: "rules", name: "规则" })];
-  expect(draftsChange(drafts).sections[0]).toEqual(enabled);
-  drafts[0].form.definitions = false;
-  drafts[1].form.definitions = true;
-  expect(changesText(drafts)).toBe("改了“排查案例”、“规则”");
-  expect(draftsChange(drafts).sections.map(s => !!s.definitions)).toEqual([false, true]);
-});
-
-it("选择画像和工作线只改变显示位置，取消最后一项发 null，提议保留两项", () => {
-  const form = toForm(null);
-  expect(sectionPatch(form, null)).not.toHaveProperty("views");
-  form.views.push("profiles", "lines");
-  expect(sectionPatch(form, null)).toMatchObject({ views: ["profiles", "lines"] });
-  const placed: ProposedSection = { ...section, definitions: true, views: ["profiles", "lines"] };
-  expect(sectionMatches(placed, "群聊画像")).toBe(true);
-  expect(sectionMatches(placed, "工作线")).toBe(true);
-  const draft = toDraft(placed);
+  const placed: ProposedSection = { ...section, contents: [...contents, { kind: "sources", where: { under: "fs:项目甲/制度", title: ["退款", "退货"] } }] };
+  expect(sectionMatches(placed, "口径", labels)).toBe(true);
+  expect(sectionMatches(section, "口径", labels)).toBe(false);
+  const draft = toDraft(placed), plain = toDraft({ ...section, id: "rules", name: "规则" });
   expect(draftsChange([draft]).sections).toEqual([placed]);
   expect(sectionPatch(draft.form, placed)).toEqual({});
-  draft.form.views.pop();
-  expect(sectionPatch(draft.form, placed)).toEqual({ views: ["profiles"] });
-  draft.form.views.pop();
-  expect(sectionPatch(draft.form, placed)).toEqual({ views: null });
-  expect(draftsChange([draft]).sections).toEqual([{ ...section, definitions: true }]);
-  expect(placed.views).toEqual(["profiles", "lines"]);
+  draft.form.contents.pop();
+  expect(sectionPatch(draft.form, placed)).toEqual({ contents });
+  draft.form.contents = [];
+  expect(sectionPatch(draft.form, placed)).toEqual({ contents: null });
+  expect(draftsChange([draft]).sections).toEqual([section]);
+  plain.form.contents.push({ kind: "lines", ...blank });
+  expect(changesText([draft, plain])).toBe("改了“排查案例”、“规则”");
+  expect(placed.contents).toHaveLength(3);
 });
 
 it("新栏目的文件名照目录来，不和现有的、写坏的撞上", () => {

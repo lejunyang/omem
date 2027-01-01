@@ -8,6 +8,7 @@ import { submitProposal } from "../../../kernel/proposals/service.ts";
 import { visibleRefText } from "../../sources/tools/resolve.ts";
 import { materialCoverage } from "../reader.ts";
 import { sectionResults } from "../outline/browse.ts";
+import { contentKinds } from "../outline/contents.ts";
 import { outlineSets } from "../outline/templates.ts";
 import { takeGate } from "../outline/gate.ts";
 import { previewSection } from "../outline/inspection.ts";
@@ -21,7 +22,7 @@ const def = moduleDef("wiki");
 export function registerWikiOutlineTools() {
   def({
     name: "submit_outline",
-    description: "提交目录提纲的提议（只在任务要求交提纲的规划里使用）：首次起草填 sections，修改现有提纲只交 edits。由能管这个空间的人决定，采纳后才写进空间。",
+    description: "提交目录提纲的提议（只在任务要求交提纲的规划里使用）：首次起草填 sections，修改现有提纲只交 edits。由能管这个空间的人决定，采纳后才写进空间。contents 能列的有 " + contentKinds() + "。",
     write: true,
     schema: outlineSchema.omit({ space: true }),
     handler: async (ctx, a) => {
@@ -91,7 +92,7 @@ export function registerWikiOutlineTools() {
 
   def({
     name: "save_wiki_section",
-    description: "改目录提纲里的一个栏目，或者加一个。只写要改的字段，其余保持原样；对方在对话里说要改哪个栏目、加什么规定时用。已经写好的页面不会跟着改。",
+    description: "改目录提纲里的一个栏目，或者加一个。只写要改的字段，其余保持原样；对方在对话里说要改哪个栏目、加什么规定时用。已经写好的页面不会跟着改。contents 能列的有 " + contentKinds() + "。",
     write: true,
     schema: sectionEdit.extend({ space: z.string().optional(), id: sectionIdSchema.describe("栏目 id；没有这个 id 就是新加，要写全 name、answers、when、folder 和 body") }),
     handler: async (ctx, { space, id, base, ...patch }) => {

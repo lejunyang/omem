@@ -16,6 +16,7 @@ import { audit } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { installPage, requireRevision, snapshot, type Snapshot } from "../pages/revision.ts";
 import { checkSlug, pageExists } from "../pages/storage.ts";
+import { contentProblem } from "./contents.ts";
 import { fieldKinds } from "./field-list.ts";
 import { sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
 
@@ -27,7 +28,7 @@ export function issuesText(error: z.ZodError) {
 }
 
 /** 换了写法的几项和现在的名字，见 convert.ts。 */
-const renamed: Record<string, string> = { mappings: "fields" };
+const renamed: Record<string, string> = { mappings: "fields", definitions: "contents", views: "contents" };
 
 /** 一份栏目文件的内容。模板和空间里的栏目是同一种文件。 */
 export function parseSection(id: string, raw: string): Section {
@@ -81,9 +82,15 @@ export const listSections = (app: App, spaceId: string) => readOutline(app, spac
 
 /** 字段之外的规则：页面类型在这个空间登记过，目录写得合法。 */
 export function checkedSection(spaceId: string, s: Section): Section {
+  // 升级前起草、还等着人定的提议里是旧写法，照着写进去就成了读不出来的文件。
+  if (Object.keys(renamed).some(k => k in s)) throw new HttpError(409, `栏目「${s.name}」是按以前的写法起草的，请重新起草`);
   if (!knownKind(spaceId, s.kind)) throw new HttpError(400, `栏目「${s.name}」的页面类型没有登记：${s.kind}`);
   if (s.fields && !fieldKinds.includes(s.kind))
     throw new HttpError(400, "字段只适用于普通知识页，专用页面按各自的模板和检查写");
+  for (const c of s.contents ?? []) {
+    const problem = contentProblem(c);
+    if (problem) throw new HttpError(400, `栏目「${s.name}」的 contents：${problem}`);
+  }
   return { ...s, folder: checkSlug(s.folder) };
 }
 
@@ -201,7 +208,7 @@ export function planSection(app: App, spaceId: string, id: string, patch: Sectio
 
 export async function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string, base?: string | null): Promise<Section> {
   const { before, next } = planSection(app, spaceId, id, patch);
-  const rules = patch.fields !== undefined || patch.definitions !== undefined || patch.views !== undefined;
+  const rules = patch.fields !== undefined || patch.contents !== undefined;
   if ((base !== undefined || before && rules) && base !== sectionBase(before))
     throw new HttpError(409, "栏目已经变化或还没有核对修订。先看最新栏目，确认差异后再改。");
   await writeSections(app, spaceId, [next], userId, `${before ? "改" : "加"}栏目 ${id}`);

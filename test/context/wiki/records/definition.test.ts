@@ -17,7 +17,7 @@ import { addMember, createUser } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { enableDefinitions, testApp } from "../../../helpers.ts";
-import { acceptsDefinitions } from "../../../../src/context/wiki/outline/records.ts";
+import { acceptsDefinitions } from "../../../../src/context/metrics/accepts.ts";
 import { listSections, saveSection, sectionBase } from "../../../../src/context/wiki/outline/sections.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -126,14 +126,14 @@ it("栏目决定是否收录，个人和团队遵循相同规则，关闭仍能�
   for (const space of ["team", "personal"]) {
     const [column] = listSections(app, space);
     expect(acceptsDefinitions(app, space)).toBe(true);
-    await expect(saveSection(app, space, column.id, { definitions: false }, "owner")).rejects.toThrow(/修订/);
-    await saveSection(app, space, column.id, { definitions: false }, "owner", sectionBase(column));
+    await expect(saveSection(app, space, column.id, { contents: null }, "owner")).rejects.toThrow(/修订/);
+    await saveSection(app, space, column.id, { contents: null }, "owner", sectionBase(column));
     expect(acceptsDefinitions(app, space)).toBe(false);
     await expect(writeWorkFile(app, { spaceId: space, path: path + ".new", text: intro })).rejects.toThrow(/收录数据口径/);
   }
   expect(await wikiDocument(app, "owner", "personal", "definitions", tag)).toMatchObject({ editable: false, body: intro });
   const [column] = listSections(app, "personal");
-  await saveSection(app, "personal", column.id, { name: "费用", folder: "finance", definitions: true }, "owner", sectionBase(column));
+  await saveSection(app, "personal", column.id, { name: "费用", folder: "finance", contents: [{ kind: "definitions" }] }, "owner", sectionBase(column));
   expect(acceptsDefinitions(app, "personal")).toBe(true);
 });
 

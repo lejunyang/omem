@@ -110,10 +110,10 @@ it("新开或重开口径栏目后可让原线索继续写，普通页面仍等�
   await seqMap(ids, resume);
   expect(await distill.nextBatch(app)).toMatchObject({ group: "data", ids: expect.arrayContaining(ids) });
   const [section] = listSections(app, "shop");
-  const off = await saveSection(app, "shop", section.id, { definitions: false }, "owner", sectionBase(section));
+  const off = await saveSection(app, "shop", section.id, { contents: null }, "owner", sectionBase(section));
   expect(await distill.scheduleDistill(app)).toEqual([]);
   await expect(resume(ids[0])).rejects.toMatchObject({ status: 409 });
-  await saveSection(app, "shop", section.id, { definitions: true }, "owner", sectionBase(off));
+  await saveSection(app, "shop", section.id, { contents: [{ kind: "definitions" }] }, "owner", sectionBase(off));
   await seqMap(ids, resume);
   expect(await pagesWait(app, "shop")).toBe("samples");
   expect(await distill.scheduleDistill(app)).toMatchObject([{ kind: "distill", input: { group: "data", ids: expect.arrayContaining(ids) } }]);

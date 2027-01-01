@@ -6,7 +6,7 @@ import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { hiddenPrivateFor, readableSourceIdsFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { definitionFields } from "../../metrics/fields.ts";
 import { DEF_DIR, isCatalogPath, isDefinitionPath } from "../../metrics/definitions.ts";
-import { acceptsDefinitions } from "../../wiki/outline/records.ts";
+import { acceptsDefinitions } from "../../metrics/accepts.ts";
 import { bindingKey } from "../../wiki/records/indexed.ts";
 import { flagsFromMeta } from "../../sources/guard.ts";
 import { effectiveLevel, notesOf, notesOn, type SourceNote } from "../../sources/intake/attention.ts";

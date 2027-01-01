@@ -10,6 +10,7 @@ import { HARD_LENGTH, isWikiKnowledgePage, textLength, type Issue } from "../che
 import { isIndex } from "../pages/kind.ts";
 import { checkSlug, pageExists, readPage } from "../store.ts";
 import { sectionIndex } from "./browse.ts";
+import { contentsPlan } from "./contents.ts";
 import { fieldNote } from "./fields.ts";
 import { sectionCounts } from "./pages.ts";
 import type { PlannedPage, Section, Skipped } from "./schema.ts";
@@ -30,7 +31,7 @@ const limitText = (s: Section) => s.limits?.chars ? `不超过 ${Math.min(s.limi
 export function sectionText(s: Section, head: string, extra: string[] = []) {
   const headings = [...s.body.matchAll(/^##[ \t]+(.+)/gm)].map(m => m[1].trim()).join("、");
   return [`### ${s.id}「${s.name}」${head}`, field("回答", s.answers), field("收", s.collect), field("不收", s.skip), field("写给", s.readers.join("、")),
-    field("正文要点", headings.slice(0, 240)), s.definitions ? "- 收录数据口径，分析页引用对应条目" : "",
+    field("正文要点", headings.slice(0, 240)), contentsPlan(s),
     field("什么时候看", s.when), field("字段检查", fieldNote(s)), field("页面", [`类型 ${s.kind}`, `放在 ${s.folder}/ 下`, limitText(s)].filter(Boolean).join("，")), ...extra].filter(Boolean).join("\n");
 }
 

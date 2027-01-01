@@ -6,7 +6,7 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { spaceHome } from "../../../kernel/identity/context-ownership.ts";
 import { sourceForReaders } from "../../shared/addresses/resolve.ts";
-import { acceptsDefinitions } from "../outline/records.ts";
+import { acceptsDefinitions } from "../../metrics/accepts.ts";
 import type { Existing, NominationRow } from "./nominations.ts";
 import { dataWritable, sharedEvidence, holdData, FROM_EVIDENCE } from "./data.ts";
 

@@ -303,8 +303,8 @@ if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outlin
     ["parts", "部分发货退款", "## 什么时候用\n\n部分发货时只退未发的部分。"],
     ["cost", "退回运费", "## 注意事项\n\n已发货的包裹单独算运费。"],
   ]) await writePage(app, "shop", "refund/" + slug, { meta: { title, kind: "guide", section }, body }, { actor: "user" });
-  await saveSection(app, "shop", section, { ...opt, mappings: [
-    { field: "usage", heading: "什么时候用", mode: "required" }, { field: "warning", heading: "注意事项", mode: "hint" },
+  await saveSection(app, "shop", section, { ...opt, fields: [
+    { name: "适用场景", type: "text", check: "required", heading: "什么时候用" }, { name: "注意事项", type: "text", check: "hint" },
   ] }, "owner");
   await saveSection(app, "shop", "refund-cases", {
     name: "案例", folder: "refund/cases", kind: "case", answers: "退款金额异常时怎么核对原因", when: "多退、金额不符、优惠分摊为负",
@@ -314,7 +314,7 @@ if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outlin
 
 async function demoDefinitions(space: string, user: string) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
-  await saveSection(app, space, "reports", { name: "报表与指标", folder: "reports", kind: "guide", definitions: true,
+  await saveSection(app, space, "reports", { name: "报表与指标", folder: "reports", kind: "guide", contents: [{ kind: "definitions" }],
     answers: "每份报表适合回答什么问题，用什么时间范围和统计对象", when: "怎么看数、统计时间、去重方式",
     body: "## 适用场景\n\n说明对象、时间与统计粒度。\n\n## 口径选择\n\n链接对应的口径和原始依据。" }, user);
 }
@@ -3493,7 +3493,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".sec").filter({ hasText: "退款规则" }).getByRole("button", { name: "改", exact: true }).click();
     await p.getByRole("button", { name: "按现有页面预览" }).click();
     await p.getByText(/本批 3 页/).waitFor();
-    await p.locator(".mappings").evaluate(el => el.scrollIntoView({ block: "center" }));
+    await p.locator(".fields").evaluate(el => el.scrollIntoView({ block: "center" }));
     await p.mouse.move(4, 4);
     await p.waitForTimeout(420);
   } },

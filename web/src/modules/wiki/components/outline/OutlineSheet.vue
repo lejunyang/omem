@@ -7,13 +7,14 @@ import HelpText from "../../../../ui/HelpText.vue";
 import Icon from "../../../../ui/Icon.vue";
 import SideSheet from "../../../../ui/SideSheet.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
-import { formProblem, newSectionId, sectionMatches, sectionPatch, toForm, type Outline, type Section } from "../../lib/outline";
-import { usePageKinds } from "../../lib/outline-state";
+import { formProblem, listsKind, newSectionId, sectionMatches, sectionPatch, toForm, type Outline, type Section } from "../../lib/outline";
+import { useContentKinds, usePageKinds } from "../../lib/outline-state";
 import OutlineFiling from "./OutlineFiling.vue";
 import OutlineOrganization from "./OutlineOrganization.vue";
 import OutlineStart from "./OutlineStart.vue";
 import OutlineStep from "./OutlineStep.vue";
 import SectionCard from "./SectionCard.vue";
+import SectionContents from "./SectionContents.vue";
 import SectionForm from "./SectionForm.vue";
 import SectionFields from "./SectionFields.vue";
 
@@ -24,11 +25,12 @@ import SectionFields from "./SectionFields.vue";
 const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean; organizing?: boolean }>();
 const emit = defineEmits<{ close: []; changed: []; started: []; plan: []; review: [id: string] }>();
 const kinds = usePageKinds(() => props.space);
+const contentKinds = useContentKinds();
 const sections = computed(() => props.outline?.sections ?? []);
 const pageSize = 12;
 const search = ref("");
 const offset = ref(0);
-const matches = computed(() => sections.value.map((s, i) => ({ s, i })).filter(({ s }) => sectionMatches(s, search.value)));
+const matches = computed(() => sections.value.map((s, i) => ({ s, i })).filter(({ s }) => sectionMatches(s, search.value, contentKinds.value)));
 const shown = computed(() => matches.value.slice(offset.value, offset.value + pageSize));
 watch(search, () => { offset.value = 0; });
 watch(matches, rows => {
@@ -87,7 +89,7 @@ async function save() {
   if (await act(() => put(at(id), { ...sectionPatch(form.value, before), base: before ? before.base : null }), before ? "已保存，以后写的页照新的来" : `加上了“${form.value.name.trim()}”`)) editing.value = null;
 }
 async function remove(s: Section & { pages: number }) {
-  const stopsDefinitions = s.definitions && !sections.value.some(other => other.id !== s.id && other.definitions);
+  const stopsDefinitions = listsKind(s, "definitions") && !sections.value.some(other => other.id !== s.id && listsKind(other, "definitions"));
   const message = [s.pages ? `已有的 ${s.pages} 页留在原处，只是不再归在这个栏目下。` : "", "助理以后不往这里写新页。",
     stopsDefinitions ? "这个空间将停止收录数据口径，已有口径仍保留。" : "", sections.value.length === 1 ? "这是最后一个，删掉后这个空间就没有目录提纲了。" : ""].join("");
   if (await confirmDialog(`删除栏目“${s.name}”？`, { message, okText: "删除", danger: true })) await act(() => del(at(s.id)), "已删除");
@@ -136,6 +138,7 @@ async function move(i: number, by: 1 | -1) {
           <form v-if="editing === s.id" class="editing" @submit.prevent="save">
             <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
             <SectionFields v-model="form" :space="space" :before="before" />
+            <SectionContents v-model="form" :space="space" />
             <p v-if="form.folder !== s.folder && s.pages" class="small hint">保存后可在“按提纲整理已有页面”里检查这 {{ s.pages }} 页。开始整理前，页面位置不变。</p>
             <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">保存</button></div>
           </form>
@@ -153,6 +156,7 @@ async function move(i: number, by: 1 | -1) {
           <h3>新加一个栏目</h3>
           <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
           <SectionFields v-model="form" :space="space" :before="null" />
+          <SectionContents v-model="form" :space="space" />
           <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">加上</button></div>
         </form>
       </template>
