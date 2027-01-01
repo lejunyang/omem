@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
 import WordTags from "../../../../ui/WordTags.vue";
-import { recheckOptions, type SectionForm } from "../../lib/outline";
+import { recheckOptions, viewLabels, type SectionForm } from "../../lib/outline";
 import type { PageKind } from "../../lib/outline-state";
 
 /** 一个栏目的全部规定，字段写成人要回答的问题。`pages` 给了才能选照着写的那一页（提议里还没有页面，不给）。 */
@@ -39,6 +40,17 @@ const pageOptions = computed(() => {
     <div class="two">
       <label class="field"><span>收什么</span><textarea v-model="form.collect" class="textarea short" rows="3" maxlength="1000" placeholder="哪些材料、哪些事写进来" /></label>
       <label class="field"><span>不收什么</span><textarea v-model="form.skip" class="textarea short" rows="3" maxlength="1000" placeholder="如 没有结论的讨论" /></label>
+    </div>
+    <div class="field">
+      <UiCheckbox v-model="form.definitions" aria-label="收录数据口径">收录数据口径</UiCheckbox>
+      <span class="hint">只要有一个栏目勾选，助理就能在这个空间写入口径。全部取消后，已有口径仍保留。</span>
+    </div>
+    <div class="field">
+      <div class="row wrap" role="group" aria-label="栏目下显示">
+        <span>栏目下显示</span>
+        <UiCheckbox v-for="(label, view) in viewLabels" :key="view" v-model="form.views" :value="view" :aria-label="label">{{ label }}</UiCheckbox>
+      </div>
+      <span class="hint">只改目录位置。多个栏目勾选同一项时，按提纲顺序放在第一个栏目下。都不勾选时，放在顶层。</span>
     </div>
     <div class="field">
       <span>写给谁看</span>

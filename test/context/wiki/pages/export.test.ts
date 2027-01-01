@@ -18,7 +18,7 @@ import { writeWorkFile } from "../../../../src/context/sources/work.ts";
 import { exportWiki } from "../../../../src/context/wiki/store.ts";
 import { indexPage, pageFile, parsePage, serializePage, writePage, type PageMeta } from "../../../../src/context/wiki/pages/storage.ts";
 import { bundleFiles } from "../../../../src/context/wiki/pages/export-files.ts";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
@@ -112,6 +112,7 @@ it("显式选择才携带文档和口径，一份原件写一次，保留行号�
   const { app, out, legacy } = await fixture();
   const input = { spaceId: "alpha", kind: "doc" as const, uri: "docs/渠道.md", title: "渠道说明" };
   const source = await upsertSource(app, { ...input, text: "一\n二\n三\n[不带走](src:none)" });
+  await enableDefinitions(app, "alpha");
   const work = await writeWorkFile(app, { spaceId: "alpha", path: "数据/口径/示例/退款.md", text: "# 退款\n## 用途\n核对退款" });
   await legacy("entry", `[渠道](src:${source.id}#L1-L2)\n[补充](src:${source.id}#L3)`);
   await writePage(app, "alpha", "rules/current", { meta: { title: "口径" }, body: `[退款](src:${work.id}#L2)` }, { commit: false });

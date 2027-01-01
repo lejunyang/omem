@@ -13,8 +13,8 @@ export async function loadFindings(q: { chat?: string; item?: string; source?: s
   return (await get<{ findings: Finding[] }>(`/api/findings?${p}`)).findings;
 }
 
-export async function loadProfile(subject: string) {
-  return get<Profile>(`/api/profiles?subject=${encodeURIComponent(subject)}`);
+export async function loadProfile(subject: string, space?: string) {
+  return get<Profile>(`/api/profiles?${new URLSearchParams({ subject, ...(space ? { space } : {}) })}`);
 }
 
 /** The subject (`person:<键>`) of a person card page (`people/<名字>-<邮箱前缀>`), or null. */

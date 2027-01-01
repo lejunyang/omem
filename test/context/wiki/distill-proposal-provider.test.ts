@@ -11,7 +11,7 @@ import { distillNominationProposalKind as provider } from "../../../src/context/
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { findProposalKind, registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
 import { encodeProposalCursor } from "../../../src/kernel/proposals/repository.ts";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
@@ -19,11 +19,13 @@ const caller = { userId: "owner", runId: null };
 async function fixture() {
   const app = await testApp(); apps.push(app);
   await createSpace(app, { id: "project-a", name: "项目 A" });
+  await enableDefinitions(app, "project-a");
   return app;
 }
 async function nomination(app: Awaited<ReturnType<typeof testApp>>, id: string, status = "owner") {
+  const doc = await upsertSource(app, { spaceId: "project-a", kind: "doc", uri: "doc:plan", title: "统计说明", text: "按用户去重" });
   await run(app.db, `insert into distill_nominations(id,kind,conclusion,why,detail,target,space_id,origin_space,refs,status,created_at,updated_at)
-    values(?,'data','按用户去重统计','统一统计口径','先按用户去重，再按日期汇总',null,'project-a','project-a','[]',?,'2026-12-01T00:00:00.000Z','2026-12-01T00:00:00.000Z')`, id, status);
+    values(?,'data','按用户去重统计','统一统计口径','先按用户去重，再按日期汇总',null,'project-a','project-a',?,?,'2026-12-01T00:00:00.000Z','2026-12-01T00:00:00.000Z')`, id, JSON.stringify([`src:${doc.id}#L1`]), status);
 }
 function http(app: Awaited<ReturnType<typeof testApp>>) {
   const server = Fastify();
@@ -82,10 +84,12 @@ describe("知识更新建议原表 provider", () => {
     const app = await fixture(); await nomination(app, "n"); await nomination(app, "reject");
     const server = http(app);
     try {
-      const response = await server.inject({ method: "POST", url: "/api/distill/nominations/n", payload: { status: "pending", space: "personal", note: "先在个人空间写" } });
+      const privateWrite = await server.inject({ method: "POST", url: "/api/distill/nominations/n", payload: { status: "pending", space: "personal" } });
+      expect(privateWrite.statusCode).toBe(409);
+      const response = await server.inject({ method: "POST", url: "/api/distill/nominations/n", payload: { status: "pending", space: "project-a", note: "核对分母" } });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({ id: "n", status: "pending", space_id: "personal", note: "本人让写：先在个人空间写", tries: 0 });
-      expect((await provider.read(app, "n", caller)).proposal).toMatchObject({ state: "processing", to: { level: "space", spaceId: "personal" } });
+      expect(response.json()).toMatchObject({ id: "n", status: "pending", space_id: "project-a", note: "本人让写：核对分母", tries: 0 });
+      expect((await provider.read(app, "n", caller)).proposal).toMatchObject({ state: "processing", to: { level: "space", spaceId: "project-a" } });
       expect((await server.inject({ method: "POST", url: "/api/distill/nominations/n", payload: { status: "pending" } })).json().note).toBe("本人让写");
       const rejected = await provider.reject!(app, (await provider.read(app, "reject", caller)).proposal, caller, "已有口径覆盖");
       expect(rejected).toMatchObject({ state: "rejected", nativeState: "rejected" });

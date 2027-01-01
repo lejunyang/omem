@@ -12,7 +12,7 @@ import WikiTree from "../components/WikiTree.vue";
 import WikiChecks from "../components/WikiChecks.vue";
 import WikiQuestions from "../components/WikiQuestions.vue";
 import WikiNotices from "../components/WikiNotices.vue";
-import WikiDirectory from "../components/WikiDirectory.vue";
+import WikiRecord from "../components/WikiRecord.vue";
 import WikiCoverage from "../components/WikiCoverage.vue";
 import OutlineEntry from "../components/outline/OutlineEntry.vue";
 import OutlineHome from "../components/outline/OutlineHome.vue";
@@ -34,7 +34,7 @@ import { bilingual } from "../../../lib/bilingual";
 import { useWikiPage } from "../lib/wiki-page";
 
 const {
-  router, space, slug, canRead, canWrite, canReview, viewer, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
+  router, space, slug, canRead, canWrite, canReview, viewer, records, record, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
   draft, startEdit, saveEdit, editProblem, resumeEdit, priorDraft, savingEdit, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
   lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
   loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
@@ -171,10 +171,10 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       <div class="tree">
         <router-link v-if="hasHome" :to="`/wiki/${space}`" class="home" :class="{ on: currentSlug === 'index' }" @click="navOpen = false"><Icon name="home" :size="14" />首页</router-link>
         <OutlineEntry v-if="outline.note && (canWrite || outline.data?.count)" :note="outline.note" @click="navOpen = false; outline.open()" />
-        <WikiDirectory v-if="canRead" :key="viewer" :space="space" :name="spaceName" @navigate="navOpen = false" />
-        <WikiTree v-if="nav.length" ref="tree" :nodes="nav" :space="space" :current="currentSlug" :filter="filter" :total="pages.length" @navigate="navOpen = false" />
-        <Skeleton v-if="spaceLoading && !pages.length" :rows="8" variant="lines" />
-        <div v-else-if="!pages.length" class="muted small pad">还没有页面</div>
+        <WikiTree v-if="records.tree.length" ref="tree" :nodes="records.tree" :space="space" :current="currentSlug" :filter="filter" :total="pages.length + records.records.length" @navigate="navOpen = false" />
+        <Skeleton v-if="(spaceLoading || records.busy) && !records.tree.length" :rows="8" variant="lines" />
+        <button v-else-if="records.error" class="btn ghost sm" @click="records.refresh">重新读取业务目录</button>
+        <div v-else-if="!pages.length && !records.tree.length" class="muted small pad">还没有页面</div>
         <ShelfEntry v-if="canRead" :key="space" :space="space" :editable="canWrite" />
       </div>
       <div v-if="runs.length" class="running">
@@ -196,8 +196,9 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <button v-if="canReview" class="btn" @click="questionsOpen = true">{{ bilingual("查看未决问题和指正", "Review questions and corrections") }}</button>
         <p v-else>{{ bilingual("你没有这个空间的 Wiki 阅读权限。", "You cannot read the Wiki in this space.") }}</p>
       </div>
-      <div v-else-if="(spaceLoading && !pages.length) || pageLoading" class="page-loading"><Skeleton variant="text" :rows="12" /></div>
-      <OutlineHome v-else-if="!pages.length && !page" :space="space" :name="spaceName" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :running="runs.length" @changed="outline.load" @plan="planOpen = true" @open="outline.open" @review="proposalId = $event" />
+      <WikiRecord v-else-if="record" :key="viewer + slug" :space="space" :slug="slug" :rows="records.records" :busy="records.busy" :version="records.version" :error="records.error" @refresh="records.refresh" @rendered="onRendered" />
+      <div v-else-if="((spaceLoading || records.busy) && !pages.length && !records.tree.length) || pageLoading" class="page-loading"><Skeleton variant="text" :rows="12" /></div>
+      <OutlineHome v-else-if="!pages.length && !page && !records.tree.length" :space="space" :name="spaceName" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :running="runs.length" @changed="outline.load" @plan="planOpen = true" @open="outline.open" @review="proposalId = $event" />
       <div v-else-if="notFound" class="empty">
         <h3>页面不存在：{{ slug }}</h3>
         <p>可能还在写作中，或者链接指向了一个尚未创建的页面。</p>
@@ -294,7 +295,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           </div>
         </div>
         <Markdown :source="page.body" :space="space" :wiki-slug="page.slug" :fragment="$route.hash.slice(1)" :holder="`page:${space}/${page.slug}`" :existing-pages="slugs" :page-titles="titles" @rendered="onRendered" />
-        <PersonProfile v-if="personCard" :key="page.slug" :slug="page.slug" />
+        <PersonProfile v-if="personCard" :key="viewer + page.slug" :space="space" :slug="page.slug" />
         <footer v-if="page.context.backlinks.length" class="backlinks">
           <div class="section-title">链接到本页</div>
           <div class="row wrap">
@@ -304,11 +305,12 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       </article>
     </main>
 
-    <aside v-if="page && !editing" class="rail">
+    <aside v-if="(page && !editing) || (record && toc.length > 1)" class="rail">
       <div v-if="toc.length > 1" class="block">
         <div class="section-title">本页</div>
         <a v-for="t in toc" :key="t.id" href="#" class="toc" :class="`l${t.level}`" @click.prevent="jump(t.id)">{{ t.text }}</a>
       </div>
+      <template v-if="page">
       <div v-if="page.context.sources.length" class="block">
         <div class="section-title">引用的材料</div>
         <a v-for="s in page.context.sources" :key="s.sourceId" href="#" class="src" :class="{ stale: s.stale, deleted: s.deleted }" :title="s.stale ? '写作后这份材料已变化' : s.grew ? '写作后又有了新消息（引用的那几行没变）' : s.uri" @click.prevent="openCitation({ kind: 'source', id: s.sourceId }, true)">
@@ -334,6 +336,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           <span class="muted small ellipsis">{{ h.message.replace(/^\w+: (update|create) [^\s]+ ?(— )?/, "") || "更新" }}</span>
         </a>
       </div>
+      </template>
     </aside>
 
     <ProposalDetail v-if="canRead && proposalId" :target="{ kind: OUTLINE_KIND, id: proposalId }" @close="returnToOutline" @changed="returnToOutline" @list="router.push('/evolution')" />

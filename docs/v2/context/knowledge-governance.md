@@ -21,14 +21,15 @@
 | --- | --- | --- |
 | 普通 Wiki | [目录提纲](wiki-outline.md)的栏目定义用户、回答什么、收什么、何时看、复查周期和模板。已有页面的空间可以没有提纲 | [栏目](../../../src/context/wiki/outline/fields.ts)可选页面字段、指定小节与行段要求。旧页可只读预览，没有提纲时保留原写法 |
 | 专用页面 | [页面分类](../../../src/context/wiki/pages/kind.ts)区分普通知识、案例、人物、工作近况、插件页面等。[插件页面类型](../../../src/kernel/modules/plugins/catalog/formats.ts)可以提供模板、检查和维护条件 | 原维护者给出可检索的小节与检查结果。普通知识页的检查不能替代专用检查，也不能把专用页面重写成普通页 |
-| 数据口径 | [口径模板](../../../skills/library/data-sources/SKILL.md)按对象写工作文件。现有[写入校验](../../../src/context/metrics/definitions.ts)按[完整表名](definitions.md#表口径按完整表名识别)查重，禁止追加。短名只用于查找，问法在正文中 | [场景行](../../../src/context/metrics/definition/markdown.ts)按表头读取用途、问法和限制。[写入核对](../../../src/context/metrics/definition/review.ts)给出缺项建议，保留旧稿。新增依据须可核实 |
+| 数据口径 | [口径模板](../../../skills/library/data-sources/SKILL.md)按对象写 Wiki 正文。现有[写入校验](../../../src/context/metrics/definitions.ts)按[完整表名](definitions.md#表口径按完整表名识别)查重，禁止追加。短名只用于查找，问法在正文中 | [场景行](../../../src/context/metrics/definition/markdown.ts)按表头读取用途、问法和限制。[写入核对](../../../src/context/metrics/definition/review.ts)给出缺项建议，保留旧稿。新增依据须可核实 |
 | 工作文件 | [工作文件工具](../../../src/context/sources/work.ts)以空间和路径定位，保存正文、写入次数、最近写入运行、事项和规则关联、过程标记与期限 | [交付清单](../../../src/context/sources/products/manifest.ts)区分补批、更正和另存重算。重写保留首次产出和未修改的批次。原运行与原件分别验权 |
 | 回答后的沉淀 | [回扫](../../../src/loops/improve/roles/outcome-reviewer.md)能提名知识和记录查数。[旧文件核查](../../../src/context/wiki/distill.ts)把存量文件集中排入一次，未逐版持续核查 | 两条写入路径统一记核查结果。新修订的增量发现留给 P5，避免反复扫描所有文件 |
 
 ### Markdown 与数据库各保留什么
 
 - **栏目和页面。** 空间的 `library/<空间>/sections/<栏目>.md` 保存收录要求和文章样例。页面在 `library/<空间>/wiki/`，文件头保留类型、栏目和问法，正文写结论、例外与引用，版本跟随 Git。原有 [页面和记忆问法](asks.md) 继续生效。
-- **工作文件和口径。** `work/...` 是材料地址。正文是 [sources 中的 Markdown](../../../src/context/sources/store.ts)，无需另外维护一份 Wiki 文件。普通读取看最新版。[材料旧版](../../../src/context/sources/versions.ts)受留存和删除策略限制，回放前必须确认对应版本还在。工作文件也不同于[个人工作近况](../../../src/context/work/context.ts)。
+- **工作文件**保留在[材料](../../../src/context/sources/store.ts)里，文件名和 `work/...` 地址只表示归档位置。普通读取看最新版。[材料旧版](../../../src/context/sources/versions.ts)受留存和删除策略限制。
+- **口径**以 [Wiki 正文](definitions.md)为准，原编号、行号和索引文本继续服务旧引用、检索和核查。画像与工作线按当前用户有权看的事实和事项生成。
 - **核查记录。** 字段说明、适用范围、业务问法和证据随原内容维护。原模块另记所用模板修订、核查结论、产物关联与作者。索引从可见原文和这些记录重建，不能反向写回原文。专题只保存指向它们的映射。
 - **边界。** 账号授权、群可见范围、后台调度和审批由原有系统维护，不从 Markdown 推断。栏目里的用户描述只影响表达。模板既不能授予读取权限，也不能触发业务动作。
 
@@ -36,9 +37,9 @@
 
 例如维护者说“以后统计口径都写明业务时区、去重对象、何时不能用和核对方法”。先查[现有栏目](../../../src/context/wiki/tools/outline.ts)和[指标口径示例](../../../src/context/wiki/outline/templates/数据分析/metrics.md)。若只改写法，预览栏目模板的差异和一页样张。若还要求按时区查询，提供方须能按 P1 的约定独立提供业务时区，不能把发布日期当成统计时区。
 
-[栏目文件](wiki-outline.md#小节检查)保留原来的模板正文，按需在文件头加 `mappings`。口径工作文件则由口径提供方维护自己的映射。两个模块可以引用同一字段含义，改 Wiki 栏目不会顺带改写另一模块的全部条目。
+[栏目文件](wiki-outline.md#小节检查)保留原来的模板正文，按需在文件头加 `mappings`。口径提供方维护口径字段映射。两个模块可以引用同一字段含义，改 Wiki 栏目不会顺带改写另一模块的全部条目。
 
-口径条目已支持[写法盘点](../../../web/src/modules/insights/components/MetricFiles.vue)。按当前可见范围统计用途、问法和带原文行号的场景行，标出字段含义冲突。单独的问法里有链接不能代替业务依据。示例只展示少量问法和用途，隐藏引用地址和有风险标注的内容。
+口径条目已支持[写法盘点](../../../web/src/modules/wiki/components/WikiRecords.vue)。按当前可见范围统计用途、问法和带原文行号的场景行，标出字段含义冲突。单独的问法里有链接不能代替业务依据。示例只展示少量问法和用途，隐藏引用地址和有风险标注的内容。
 
 [栏目预览](../../../src/context/wiki/outline/inspection.ts)每批至多 30 页。按字段列出已按模板写、可提取、缺小节、缺依据和同名冲突，带小节行号，另给改前和改后的映射。保存栏目时核对修订，只管后续写入。未按当前模板写过的页仍可读，直到按新模板保存前，不把旧小节直接当作新字段使用。
 

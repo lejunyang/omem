@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { directoryKind, directoryRows } from "../outline/directory.ts";
+import { editDefinition, wikiDocument, wikiRecords } from "../records/catalog.ts";
 import { dbRead } from "../../../core/db.ts";
 import { filePages, filingChange, filingQuery, filingReview } from "../outline/filing.ts";
 import { q, who } from "../../../kernel/http/request.ts";
@@ -26,6 +27,20 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
   server.get("/api/wiki/:space/directory/:kind", async req => {
     const { space, kind } = q(z.object({ space: z.string(), kind: directoryKind }), req.params);
     return dbRead(() => directoryRows(app, who(req), space, kind));
+  });
+  server.get("/api/wiki/:space/records", async req => {
+    const { space } = q(z.object({ space: z.string() }), req.params);
+    return dbRead(() => wikiRecords(app, who(req), space));
+  });
+  const record = z.object({ space: z.string(), kind: z.enum(["definitions", "profiles", "lines"]), tag: z.string() });
+  server.get("/api/wiki/:space/records/:kind/:tag", async req => {
+    const { space, kind, tag } = q(record, req.params);
+    return dbRead(() => wikiDocument(app, who(req), space, kind, tag));
+  });
+  server.put("/api/wiki/:space/records/definitions/:tag", async req => {
+    const { space, tag } = q(record.omit({ kind: true }), req.params);
+    const edit = q(z.object({ base: z.string().min(1), revision: z.string().nullable(), body: z.string().refine(b => !!b.trim()) }).strict(), req.body);
+    return editDefinition(app, who(req), space, tag, edit);
   });
   server.get("/api/wiki/:space/sections", async (req) => {
     const { space } = req.params as { space: string };

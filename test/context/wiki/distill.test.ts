@@ -7,7 +7,7 @@ import type { RoleName } from "../../../src/core/config.ts";
  * The fake roles: each run's role and task are kept, and `act` decides which tools it calls (through the
  * real tool layer, under the run's token) before it answers.
  */
-type Call = { role: RoleName; runId: string; task: string; addTools?: string[]; denyTools?: string[]; tools?: Set<string>; system?: string; investigationTools?: string[] };
+type Call = { alsoRead?: string[]; role: RoleName; runId: string; task: string; addTools?: string[]; denyTools?: string[]; tools?: Set<string>; system?: string; investigationTools?: string[] };
 const calls: Call[] = [];
 let act: (app: App, call: Call, tool: (name: string, args: unknown) => Promise<string>) => Promise<void> = async () => {};
 vi.mock("../../../src/kernel/agent/run/runner.ts", async (orig) => ({
@@ -44,7 +44,7 @@ const { definitionKey, dataActive, findDefinition, listDefinitions } = await imp
 const distill = await import("../../../src/context/wiki/distill.ts");
 const { scheduleOutcomeReview } = await import("../../../src/loops/improve/outcome-review.ts");
 const { sceneWords, toolSections } = await import("../../../src/kernel/agent/prompt/instruction-sections.ts");
-const { testApp } = await import("../../helpers.ts");
+const { enableDefinitions, testApp } = await import("../../helpers.ts");
 const { readFileSync } = await import("node:fs");
 const { roleFile } = await import("../../../src/kernel/agent/role-catalog.ts");
 
@@ -52,7 +52,7 @@ const apps: App[] = [];
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
 afterEach(() => { act = async () => {}; calls.length = 0; for (const app of apps.splice(0)) app.db.close(); });
-const fresh = async () => {
+const fresh = async (data = true) => {
   const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   apps.push(app);
@@ -60,6 +60,7 @@ const fresh = async () => {
   app.config.agents.default = "strong";
   Object.assign(app.config.replies.outcome.review, { fromHour: 0, toHour: 24 });
   await createSpace(app, { id: "shop", name: "示例商城" });
+  if (data) await enableDefinitions(app, "shop");
   // 已经有页面的空间照常写；还没有页面的先等目录提纲（outline/distill-wait.test.ts）。
   for (const space of ["shop", "personal"]) await writePage(app, space, "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
   await run(app.db, "delete from page_writes");
@@ -559,8 +560,11 @@ describe("数据口径条目", () => {
     expect((await findDefinition(app, ["shop"], "DB.Refund_Orders", "owner"))?.id).toBe(d.id);
   });
 
-  it("只有查过数或建过目录的空间才有口径的说明；查数记录和整理读到的定义先进核查线索，核查后带草稿提名，写作复核", async () => {
-    const app = await fresh();
+  it("开启口径栏目或有查数记录的空间有口径说明，查数和整理线索先核查再提名", async () => {
+    const app = await fresh(false);
+    await createSpace(app, { id: "empty", name: "新项目" });
+    await enableDefinitions(app, "empty");
+    expect(await dataActive(app, ["empty"])).toBe(true);
     expect(await dataActive(app, ["shop"])).toBe(false);
     const common = readFileSync(roleFile("_common"), "utf8");
     const tools = new Set(["write_file", "search"]);
@@ -579,6 +583,7 @@ describe("数据口径条目", () => {
     await run(app.db, "insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, ?, 'shop', '上周退款申请 UV', '按 user_id 去重', '[\"埋点平台 refund_apply\"]', '1284', ?, ?)", answer.id, ago(30), ago(30));
     expect(await dataActive(app, ["shop"])).toBe(true);
     expect(await dataActive(app, ["personal"])).toBe(false);
+    await enableDefinitions(app, "shop");
     expect(toolSections(common, tools, true, sceneWords({ chat: true, data: true }, tools))).toContain("查数前看口径");
     // A lookup recorded before nominating first ran here waits for the owner's go.
     await run(app.db, "update data_queries set at = '2026-01-01T00:00:00.000Z' where id = 'dq1'");
@@ -649,6 +654,45 @@ describe("数据口径条目", () => {
     expect(await one(app.db, "select status from distill_nominations")).toEqual({ status: "written" });
     // An entry is a result: searched.
     expect((await search(app, "refund_apply", { userId: "owner", spaces: ["shop"] })).some((h) => h.title?.includes("refund_apply"))).toBe(true);
+  });
+
+  it("个人材料的核查只读个人原件，写作只读同版团队原件，不转发私人草稿", async () => {
+    const app = await fresh();
+    const { upsertSource } = await import("../../../src/context/sources/store.ts");
+    const doc = { kind: "doc" as const, title: "订单说明", uri: "doc:orders", text: "第一章\n退款按申请编号去重" };
+    const mine = await upsertSource(app, { ...doc, spaceId: "personal" });
+    const team = await upsertSource(app, { ...doc, spaceId: "shop" });
+    const ref = `src:${mine.id}#L2-L2`;
+    await run(app.db, `insert into source_findings(id,source_id,kind,summary,refs,"by",created_at,updated_at)
+      values('sf1',?,'definition','私人摘要',?,'ingest',?,?)`, mine.id, JSON.stringify([ref]), ago(1), ago(1));
+    await run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at) values('l1','finding','sf1','personal',?)", ago(1));
+    const [check] = await distill.scheduleDistill(app);
+    expect(check).toMatchObject({ kind: "distill-scout", spaceId: "personal" });
+    act = async (_app, call, tool) => {
+      expect(call.task).toContain(ref);
+      expect(call.alsoRead).toEqual(["personal"]);
+      expect(await tool("nominate_distill", { kind: "data", object: "私人叫法", conclusion: "私人结论",
+        detail: "私人草稿里的查询条件和其他信息不应进入团队写作任务", refs: [ref], leads: ["l1"] })).toContain("待写");
+    };
+    expect(await handle(app, "distill-scout", check.id)).toMatchObject({ nominated: 1 });
+    await run(app.db, "update runs set status='done' where id=?", check.id);
+    await run(app.db, "update distill_nominations set created_at=?", ago(72));
+    const [batch] = await distill.scheduleDistill(app);
+    expect(batch).toMatchObject({ spaceId: "shop", input: { group: "data" } });
+    act = async (_app, call, tool) => {
+      expect(call.role).toBe("wiki-writer");
+      expect(call.alsoRead).toEqual(["shop"]);
+      expect(call.task).not.toMatch(/私人|personal/);
+      expect(call.task).not.toContain(mine.id);
+      expect(call.task).toContain(`src:${team.id}#L2-L2`);
+      const saved = await tool("write_file", { path: "数据/口径/商城/退款.md",
+        content: `# 退款\n- 系统：商城\n- 种类：指标\n\n按申请编号去重。[依据](src:${team.id}#L2-L2)` });
+      const id = /src:(\S+?)（/.exec(saved)![1];
+      await tool("settle_nominations", { items: [{ id: (batch.input.ids as string[])[0], decision: "written", result: ["src:" + id] }] });
+    };
+    await handle(app, "distill", batch.id);
+    expect(await one(app.db, "select status,space_id from distill_nominations")).toEqual({ status: "written", space_id: "shop" });
+    expect(await listDefinitions(app, ["personal"], "owner")).toEqual([]);
   });
 
   it("核查没给结论的线索再等一次，两次都没有就放下", async () => {

@@ -183,7 +183,8 @@ export function planSection(app: App, spaceId: string, id: string, patch: Sectio
 
 export async function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string, base?: string | null): Promise<Section> {
   const { before, next } = planSection(app, spaceId, id, patch);
-  if ((base !== undefined || before && patch.mappings !== undefined) && base !== sectionBase(before))
+  const rules = patch.mappings !== undefined || patch.definitions !== undefined || patch.views !== undefined;
+  if ((base !== undefined || before && rules) && base !== sectionBase(before))
     throw new HttpError(409, "栏目已经变化或还没有核对修订。先看最新栏目，确认差异后再改。");
   await writeSections(app, spaceId, [next], userId, `${before ? "改" : "加"}栏目 ${id}`);
   return next;

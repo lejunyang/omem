@@ -9,10 +9,14 @@ import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
+import { sourceForReaders } from "../../shared/addresses/resolve.ts";
 import { tableName } from "../../metrics/identity.ts";
 import { findDefinition, readableDefinitions } from "../../metrics/definitions.ts";
 import { readShelved, SLUG_RULE, validSlug } from "../pages/storage.ts";
 import { pageExists } from "../store.ts";
+import { acceptsDefinitions } from "../outline/records.ts";
+import { routeData } from "./data-route.ts";
+import { DATA_REVIEW, FROM_EVIDENCE, dataWritable, privateChat, sharedEvidence } from "./data.ts";
 import { evidenceIn } from "./move.ts";
 import { listShelved } from "../pages/shelved.ts";
 import { matchesShelved } from "../pages/near.ts";
@@ -42,7 +46,7 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
  * which page, a new case page, or not at all) and written by `wiki-writer` through the usual checked
  * writing run; experiences become memories, methods go into skills, and data definitions become entries
  * under `数据/口径/`, all by `wiki-writer`. Each nomination ends written, merged into what was there, rejected
- * (with a reason) or short of material, and points at what it became. None waits for the owner: what would
+ * (with a reason) or short of material, and points at what it became. Data without a verified destination waits for review. Other material that would
  * reach more people than its material stays where they can already read it (`keptWithin`), and what two
  * sources disagree on is written with both sides (口径条目's 待确认, a page's open question) until later
  * evidence settles it.
@@ -56,11 +60,11 @@ export const NOMINATION_KINDS = ["case", "knowledge", "experience", "data", "met
 export type NominationKind = (typeof NOMINATION_KINDS)[number];
 export const KIND_LABELS: Record<NominationKind, string> = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径", method: "查法", file: "工作文件" };
 
-/** `owner`: set aside, no batch takes it. Only evaluations park other people's nominations there; the owner may send one back (`decideNomination`). */
+/** `owner`: set aside, no batch takes it. Evaluations and data candidates awaiting review use it; the owner may send one back (`decideNomination`). */
 export type NominationStatus = "pending" | "written" | "merged" | "rejected" | "owner" | "insufficient";
 export const STATUS_LABELS: Record<NominationStatus, string> = { pending: "待写", written: "已写", merged: "并进了已有的", rejected: "否了", owner: "搁着", insufficient: "材料不足" };
 type Origin = "sweep" | "backfill" | "item" | "queries" | "ingest" | "review" | "run" | "scout";
-export type Existing = { memories?: string[]; pages?: string[]; files?: string[] };
+export type Existing = { readers?: string[]; memories?: string[]; pages?: string[]; files?: string[] };
 
 export type NominationRow = {
   id: string; kind: NominationKind; conclusion: string; why: string; space_id: string; origin_space: string | null;
@@ -98,7 +102,7 @@ async function widens(app: App, origin: string, target: string, chatId: string |
   if (origin === target) return false;
   const o = await findSpace(app, origin);
   if (!o || o.kind === "personal") return true;
-  if (chatId && await one(app.db, "select 1 from lark_cursors where chat_id = ? and kind = 'p2p' limit 1", chatId)) return true;
+  if (await privateChat(app, chatId)) return true;
   // A business space's material may go to a space every reader of it can read too: the same people at least.
   const readers = async (space: string) => new Set(await seqFilter((await all<{ user_id: string }>(app.db, "select id user_id from users where disabled_at is null")).map((u) => u.user_id), async (u) => { const s = await accessibleSpaces(app, u); return s === null || s.includes(space); }));
   const from = await readers(origin), to = await readers(target);
@@ -191,6 +195,8 @@ async function reviewOrigin(app: App, runId: string | null | undefined) {
 }
 
 export type NominateInput = {
+  /** 工具宿主在调用时固定的共同读者，不接受模型传入。 */
+  readers?: readonly string[];
   kind: NominationKind; conclusion: string; why?: string; space?: string; refs?: string[]; wrong?: string; object?: string; topic?: string;
   /** What it changes (see checkTarget); none for something new. */
   target?: string;
@@ -260,11 +266,19 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
   const explicitRuns = explicit.map(evidenceRunId).filter((id): id is string => id !== null);
   if (input.kind === "method" && !explicitRuns.length) throw new HttpError(400, "查法的 refs 要写明实际执行查询的 run:<id>");
   const user = input.userId;
-  const scope = await scopeFor(app, user, input.readScope ?? null);
+  const data = input.kind === "data";
+  const readers = [...new Set([user, ...(data ? input.readers ?? [] : [])])];
+  const joint = readers.length > 1;
+  let scope = await scopeFor(app, user, input.readScope ?? null);
+  for (const reader of readers.slice(1)) scope = await scopeFor(app, reader, scope);
+  if (joint) {
+    for (const ref of explicit) if (ref.startsWith("src:") && !await sourceForReaders(app, ref.slice(4).split("#")[0], readers, scope))
+      throw new HttpError(404, "口径依据不存在或本次运行读不到");
+  }
   const locations = new Map<string, NonNullable<Awaited<ReturnType<typeof runLocation>>>>();
   const mayRead = async (id: string) => {
     const r = await runLocation(app, id);
-    if (!r || (r.space_id && scope && !scope.includes(r.space_id)) || !await canReadRun(app, user, id)) return false;
+    if (!r || (r.space_id && scope && !scope.includes(r.space_id)) || !await seqEvery(readers, reader => canReadRun(app, reader, id))) return false;
     locations.set(id, r);
     return true;
   };
@@ -283,6 +297,8 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
   if (readable && !readable.includes(space)) { note = `${space} 不是这份材料的人能读的空间，留在原空间`; space = origin; }
   // What it changes is where it is written.
   let target = input.target?.trim() ? await checkTarget(app, input.kind, input.target, space, scope, user) : null;
+  if (joint && target && !await sourceForReaders(app, target.ref.slice(4), readers, scope))
+    throw new HttpError(404, "口径目标不存在或本次运行读不到");
   if (target?.space && target.space !== space) {
     if (readable && !readable.includes(target.space)) throw new HttpError(403, `${target.ref} 在这份材料的人读不到的空间 ${target.space}`);
     space = target.space;
@@ -293,6 +309,7 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
   let draft = input.detail?.trim() ?? "";
   const from: Place[] = [{ space: origin, chat: task?.chat_id ?? null },
     ...[...locations.values()].flatMap((r) => r.space_id ? [{ space: r.space_id, chat: r.chat_id }] : [])];
+  const requestedSpace = space, requestedTarget = target;
   const wide = input.kind !== "method" && await seqSome(from, (p) => widens(app, p.space, space, p.chat)) ? space : null;
   if (wide) {
     space = await keptWithin(app, from, person);
@@ -315,21 +332,37 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
     if (current?.table?.name && current.table.name !== tableName(object))
       throw new HttpError(409, "指定的表与原引用的完整表名不同，请先核实目标");
   }
-  if (input.kind === "data" && !target && object && input.origin !== "queries" && input.origin !== "ingest") {
+  if (input.kind === "data" && !target && object && acceptsDefinitions(app, space) && !wide && input.origin !== "queries" && input.origin !== "ingest") {
     const had = await findDefinition(app, [space], object, user);
-    if (had && wide) target = { ref: `src:${had.id}`, space };
-    else if (had) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
+    if (had && await sourceForReaders(app, had.id, readers, scope)) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
   }
+  // 私人会话可以指出业务材料，但其草稿、问法、纠错和会话记录不能跟过去。
+  // 找不到唯一的业务归属时保留来处，等人核查。不能按表名猜一个空间。
+  const invalidDestination = !!(input.space?.trim() && requestedSpace !== input.space.trim() && !requestedTarget);
+  const local = data && acceptsDefinitions(app, origin);
+  const personal = data && (await findSpace(app, origin))?.kind === "personal";
+  const isolated = data && (wide || !local || !personal && (await privateChat(app, task?.chat_id ?? null)
+    || await seqSome([...locations.values()], r => privateChat(app, r.chat_id))) || runs.length !== citedRuns.length);
+  const cited = explicit.filter(ref => ref.startsWith("src:"));
+  const named = requestedTarget || (input.space?.trim() && requestedSpace !== origin) ? requestedSpace : null;
+  const routed = isolated && !invalidDestination && !input.queryId && !input.findingId
+    ? await routeData(app, { user, person, readers, scope, runId: input.runId, refs: cited, named, target: requestedTarget?.ref }) : undefined;
+  if (routed) {
+    space = routed.space;
+    target = requestedTarget;
+    note = "只按目标空间可读的原材料重新核实";
+  }
+  const rebuild = !!routed;
   const writer = (await spaceJobUser(app, space))!;
   const writerScope = await scopeFor(app, writer, null);
-  const evidence = [
+  const evidence = routed?.refs ?? [
     ...(review ? [`conv:${review.id}`] : []),
     ...(input.origin === "run" && input.runId ? [`run:${input.runId}`] : []),
     ...explicit, ...citedRuns.map(id => `run:${id}`),
     ...(item ? [`item:${item.id}`] : []),
   ];
   const refs = new Set(await readableRefs(app, writer, writerScope, evidence));
-  if (evidence.length && !refs.size) {
+  if (!data && evidence.length && !refs.size) {
     const text = `未提名，${UNREADABLE_NOTE}`;
     if (input.runId) await addRunEvent(app, input.runId, "status", { text });
     throw new HttpError(403, text);
@@ -340,23 +373,39 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
   const wrong = input.wrong?.trim() || (corrected && task ? await taskCorrection(app, task.id, refs, null) : null);
   const typeName = task?.type_id ? (await one<{ name: string }>(app.db, "select name from task_types where id = ?", task.type_id))?.name : null;
   const topic = input.topic?.trim() || (input.kind === "data" ? input.object?.trim() : null) || typeName || json<string[]>(task?.topics ?? "[]", [])[0] || "";
-  const status: NominationStatus = "pending";
+  const held = data && !rebuild && (isolated || invalidDestination || !!(scope && !scope.includes(space))
+    || joint && !await seqEvery(readers, reader => can(app, reader, "memory.write", space))
+    || !!(cited.length && !await sharedEvidence(app, cited, user, scope, space, readers))
+    || evidence.some(ref => !refs.has(ref)) || !await dataWritable(app, {
+      run_id: input.runId, space_id: space, origin_space: origin, refs: JSON.stringify([...refs]), target: target?.ref ?? null,
+      task_id: task?.id ?? null, item_id: item?.id ?? null, query_id: input.queryId ?? null,
+    }));
+  const status: NominationStatus = held ? "owner" : "pending";
+  if (held) note = DATA_REVIEW;
+  const hide = held || rebuild;
+  if (hide) draft = "";
   const at = now();
   // One waiting nomination per thing changed: a second from another run adds its draft and evidence to it.
-  type Same = { id: string; detail: string; refs: string; run_id: string | null; by: string | null };
-  const waiting = "select id, detail, refs, run_id, \"by\" from distill_nominations where status in ('pending','owner') and batch_run is null and kind = ?";
-  const same = input.queryId ? await one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where query_id = ?", input.queryId)
-    : input.findingId ? await one<Same>(app.db, "select id, detail, refs, run_id, \"by\" from distill_nominations where finding_id = ?", input.findingId)
-    : target ? await one<Same>(app.db, `${waiting} and target = ?`, input.kind, target.ref)
-    : input.kind === "data" && object ? await one<Same>(app.db, `${waiting} and target is null and space_id = ? and lower(object) = lower(?)`, input.kind, space, object)
-    : await one<Same>(app.db, `${waiting} and ((? is not null and task_id = ?) or (? is not null and item_id = ?))`, input.kind, task?.id ?? null, task?.id ?? null, item?.id ?? null, item?.id ?? null);
+  type Same = { id: string; detail: string; existing: string; refs: string; run_id: string | null; by: string | null };
+  let same = input.queryId ? await one<Same>(app.db, "select id, detail, existing, refs, run_id, \"by\" from distill_nominations where query_id = ?", input.queryId)
+    : input.findingId ? await one<Same>(app.db, "select id, detail, existing, refs, run_id, \"by\" from distill_nominations where finding_id = ?", input.findingId)
+    : hide || joint ? undefined
+    : target ? await one<Same>(app.db, `select id,detail,existing,refs,run_id,"by" from distill_nominations
+        where target=? and kind=? and batch_run is null and (status='pending' or (kind<>'data' and status='owner'))`, target.ref, input.kind)
+    : data && object ? await one<Same>(app.db, `select id,detail,existing,refs,run_id,"by" from distill_nominations
+        where kind='data' and status='pending' and batch_run is null and target is null and space_id=? and lower(object)=lower(?)`, space, object)
+    : await one<Same>(app.db, `select id,detail,existing,refs,run_id,"by" from distill_nominations
+        where kind=? and batch_run is null and (status='pending' or (kind<>'data' and status='owner')) and (task_id=? or item_id=?)`,
+        input.kind, task?.id ?? null, item?.id ?? null);
+  // 不把有额外读者限制的旧提名合进另一次单人提交。
+  if (same && data && !input.queryId && !input.findingId && json<Existing>(same.existing, {}).readers) same = undefined;
   // 整理 counts the data objects apart, so a document full of definitions leaves room for the rest.
-  const reading = input.origin === "run" && self!.kind === "ingest", data = input.kind === "data";
+  const reading = input.origin === "run" && self!.kind === "ingest";
   const cap = reading && data ? PER_RUN.scout : PER_RUN[input.origin];
   const made = input.runId ? (await one<{ n: number; data: number }>(app.db, "select count(*) n, coalesce(sum(case when kind = 'data' then 1 else 0 end), 0) data from distill_nominations where run_id = ?", input.runId))! : null;
   if (!same && cap && made && (!reading ? made.n : data ? made.data : made.n - made.data) >= cap)
     throw new HttpError(429, `这次运行已经提名了 ${cap} 条：只提最要紧的`);
-  if (same && same.run_id !== (input.runId ?? null)) {
+  if (!hide && same && same.run_id !== (input.runId ?? null)) {
     const previous = json<string[]>(same.refs, []);
     const kept = await readableRefs(app, writer, writerScope, previous);
     for (const ref of kept) refs.add(ref);
@@ -364,15 +413,17 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
       draft += `\n\n另一次提名${same.by ? `（${same.by}）` : ""}写的：${same.detail}`;
   }
   const detail = truncate(draft, 2000);
-  const allRefs = [...refs].slice(0, 30);
+  const allRefs = [...refs].filter(ref => !held || /^(src|item|run|conv|mem):[\w-]+(?:#L\d+(?:-L?\d+)?)?$/.test(ref)).slice(0, 30);
   const id = same?.id ?? newId("dn");
   await run(app.db, `insert into distill_nominations(id, kind, conclusion, why, space_id, origin_space, task_id, item_id, finding_id, query_id, topic, object, corrected, wrong, refs, existing, status, note, origin, "by", run_id, target, detail, created_at, updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     on conflict(id) do update set conclusion = excluded.conclusion, why = excluded.why, space_id = excluded.space_id, topic = excluded.topic, object = excluded.object, corrected = excluded.corrected,
       wrong = excluded.wrong, refs = excluded.refs, existing = excluded.existing, status = excluded.status, note = excluded.note, "by" = excluded."by", run_id = excluded.run_id,
       target = excluded.target, detail = excluded.detail, updated_at = excluded.updated_at`,
-    id, input.kind, truncate(conclusion, 240), truncate(input.why?.trim() ?? "", 300), space, origin, task?.id ?? null, item?.id ?? null, input.findingId ?? null, input.queryId ?? null,
-    truncate(topic, 60), object, corrected ? 1 : 0, wrong ? truncate(wrong, 240) : null, JSON.stringify(allRefs), JSON.stringify(existing), status, note,
+    id, input.kind, hide ? held ? "待核实的数据口径" : FROM_EVIDENCE : truncate(conclusion, 240), hide ? "" : truncate(input.why?.trim() ?? "", 300),
+    space, rebuild ? space : origin, rebuild ? null : task?.id ?? null, rebuild ? null : item?.id ?? null, input.findingId ?? null, input.queryId ?? null,
+    hide ? "" : truncate(topic, 60), hide ? null : object, !hide && corrected ? 1 : 0, !hide && wrong ? truncate(wrong, 240) : null,
+    JSON.stringify(allRefs), JSON.stringify({ ...(!hide && existing), ...(joint && { readers }) }), status, note,
     input.origin, input.by ?? null, input.runId ?? null, target?.ref ?? null, detail, at, at);
   if (leads.length) await run(app.db, "update distill_leads set outcome = 'nominated', nomination = coalesce(nomination, ?), settled_at = ? where id in (select value from json_each(?))", id, at, JSON.stringify(leads));
   return { id, status, note };
@@ -538,8 +589,24 @@ export async function decideNomination(app: App, id: string, b: { status: "pendi
   // What it was to change stays in its own space.
   const apart = n.target && !n.target.startsWith("skill:") && space !== n.space_id;
   const target = b.status === "pending" && page ? `page:${space}/${page}` : apart ? null : n.target;
+  const rebuild = n.kind === "data" && moved !== n;
+  if (n.kind === "data" && b.status === "pending") {
+    // 只移交已核实的公开材料，保留原始运行供本人追溯，不把原草稿交给写作。
+    if (rebuild) {
+      moved.detail = "";
+      const readers = json<Existing>(n.existing, {}).readers;
+      if (readers) moved.existing = JSON.stringify({ readers });
+      moved.refs = JSON.stringify(json<string[]>(moved.refs, []).filter(ref => ref.startsWith("src:")));
+    }
+    if (!await dataWritable(app, { ...n, ...moved, space_id: space, target, ...(rebuild && { task_id: null, item_id: null }) }))
+      throw new HttpError(409, DATA_REVIEW);
+  }
   const note = b.status === "pending" ? b.wait ? b.note ?? "" : [RELEASED, b.note].filter(Boolean).join("：") : b.note ?? { rejected: "本人否了", merged: "本人说已经在这页了" }[b.status];
-  await run(app.db, "update distill_nominations set status = ?, space_id = ?, origin_space = ?, note = ?, target = ?, refs = ?, existing = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, ready_since = null, tries = 0, updated_at = ? where id = ?",
+  const record = rebuild ? { conclusion: FROM_EVIDENCE, why: "", wrong: null, topic: "", object: null, task_id: null, item_id: null, corrected: 0 } : n;
+  await run(app.db, `update distill_nominations set conclusion=?,why=?,wrong=?,topic=?,object=?,task_id=?,item_id=?,corrected=?,
+    status=?,space_id=?,origin_space=?,note=?,target=?,refs=?,existing=?,detail=?,result=?,written_at=?,
+    batch_run=null,write_run=null,ready_since=null,tries=0,updated_at=? where id=?`,
+    record.conclusion, record.why, record.wrong, record.topic, record.object, record.task_id, record.item_id, record.corrected,
     b.status, space, moved.origin_space, note, target, moved.refs, moved.existing, moved === n ? apart ? truncate(apartFrom(n.detail, n.target!), 2000) : n.detail : truncate(moved.detail, 4000),
     b.status === "merged" ? JSON.stringify([`page:${space}/${page}`]) : "[]", b.status === "merged" ? at : null, at, id);
   return one<NominationRow>(app.db, "select * from distill_nominations where id = ?", id);

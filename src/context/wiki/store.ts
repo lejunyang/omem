@@ -13,7 +13,8 @@ import { HttpError, now } from "../../core/util.ts";
 import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { sectionsToFollow } from "./outline/sections.ts";
+import { listSections, sectionsToFollow } from "./outline/sections.ts";
+import type { Section } from "./outline/schema.ts";
 
 export { remapPageLines } from "./pages/pull-links.ts";
 export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, pageBase, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, openPage, pageExists, pageContext, pageAsOf, pagesWrittenAfter, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
@@ -24,6 +25,9 @@ export type NavNode = {
   title: string;
   /** Set on folders: the path. */
   folder?: string;
+  /** 可见目录对应的提纲栏目。实时记录仍由各模块按当前用户取。 */
+  section?: string;
+  views?: ("definitions" | "profiles" | "lines")[];
   /** Pages in the folder and below (folder index pages not counted). */
   count?: number;
   /** Of those, pages whose cited originals changed. */
@@ -33,16 +37,12 @@ export type NavNode = {
 
 export const folderOf = (slug: string) => (slug.includes("/") ? slug.slice(0, slug.lastIndexOf("/")) : "");
 
-/**
- * The folder tree of a space, from page paths: `a/b/c` is page `c` in folder `a/b`. A folder
- * takes its name from its own `index` page (`a/b/index`, which then opens when the folder is
- * clicked), from `FOLDER_NAMES` when it is one of the paths omem itself writes to, and from the
- * last path segment otherwise. The space's `index` page is the home and not in the tree. At each
- * level pages come first, then folders, both in path order.
- */
 /** Top-level folders omem's own roles and code write to by a fixed path: what they are called for a reader. */
 export const FOLDER_NAMES: Record<string, string> = { cases: "案例", people: "人物", state: "现状" };
-export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSources">[]): NavNode[] {
+type NavSection = Pick<Section, "id" | "name" | "folder" | "definitions" | "views">;
+
+/** 先按可见页面建树。目录提纲决定栏目名和顺序，目录首页仍按原路径打开。无提纲的目录沿用原名和路径顺序。 */
+export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSources">[], sections: readonly NavSection[] = [], includeViews = false): NavNode[] {
   const root: NavNode = { title: "", children: [] };
   const folders = new Map<string, NavNode>([["", root]]);
   const folder = (path: string): NavNode => {
@@ -69,10 +69,33 @@ export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSourc
       if (p.staleSources) f.stale = (f.stale ?? 0) + 1;
     }
   }
+  // 当前层没有独立栏目时，用第一个子栏目的顺序。重叠的栏目和实时记录各只显示一次。
+  const rank = new Map<string, number>(), used = new Set<string>();
+  if (includeViews) for (const s of sections) {
+    // 只有实时记录的栏目也要有位置。前端拿到按人核权的内容后，略去空目录。
+    if (s.definitions || s.views?.length) folder(s.folder.replace(/^\/+|\/+$/g, ""));
+  }
+  for (const [i, s] of sections.entries()) {
+    const path = s.folder.replace(/^\/+|\/+$/g, ""), node = folders.get(path);
+    if (!path || !node) continue;
+    if (!node.section) {
+      node.section = s.id;
+      node.title = s.name;
+      rank.set(path, i);
+    }
+    for (let p = folderOf(path); p; p = folderOf(p)) if (!rank.has(p)) rank.set(p, i);
+    for (const view of [...(s.definitions ? ["definitions" as const] : []), ...s.views ?? []]) {
+      if (used.has(view)) continue;
+      (node.views ??= []).push(view);
+      used.add(view);
+    }
+  }
+  const priority = (node: NavNode) => rank.get(node.folder ?? "") ?? sections.length;
   const order = (n: NavNode) => {
     const pagesFirst = n.children.filter((c) => c.folder === undefined);
-    const dirs = n.children.filter((c) => c.folder !== undefined).sort((a, b) => (a.folder! < b.folder! ? -1 : 1));
-    n.children = [...pagesFirst, ...dirs];
+    const dirs = n.children.filter((c) => c.folder !== undefined).sort((a, b) =>
+      priority(a) - priority(b) || (a.folder! < b.folder! ? -1 : a.folder! > b.folder! ? 1 : 0));
+    n.children = [...dirs.filter(d => rank.has(d.folder!)), ...pagesFirst, ...dirs.filter(d => !rank.has(d.folder!))];
     dirs.forEach(order);
   };
   order(root);
@@ -80,7 +103,7 @@ export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSourc
 }
 
 export async function wikiNav(app: App, spaceId: string, viewer?: string): Promise<NavNode[]> {
-  return buildNav(await listPages(app, spaceId, viewer));
+  return buildNav(await listPages(app, spaceId, viewer), listSections(app, spaceId), true);
 }
 
 /** How the folders are laid out (pages per folder), for agents that place or move pages. */
@@ -110,9 +133,9 @@ export function folderOverview(pages: Pick<PageSummary, "slug">[], maxLines = 60
 export const LOOSE_PAGES = 6;
 export const CROWDED_PAGES = 40;
 const CJK = /[\u3400-\u9fff]/;
-export function organizeNeeds(pages: (Pick<PageSummary, "slug"> & { title?: string })[]) {
+export function organizeNeeds(pages: (Pick<PageSummary, "slug"> & { title?: string })[], sections: Pick<Section, "folder">[] = []) {
   const direct = new Map<string, string[]>();
-  const titled = new Set<string>();
+  const titled = new Set(sections.map(s => s.folder.replace(/^\/+|\/+$/g, "")));
   /** Per folder (pages below it at any depth): how many there are, and how many are titled in Chinese. */
   const under = new Map<string, { n: number; cjk: number }>();
   for (const p of pages) {

@@ -1,4 +1,5 @@
 import type { App } from "../../../core/app.ts";
+import { spaceHome } from "../../../kernel/identity/context-ownership.ts";
 import { seqEvery } from "../../../core/seq.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
@@ -27,6 +28,7 @@ function inspector(app: App, scope: Check) {
     catch (e) { if (e instanceof HttpError && e.status === 404) return null; throw e; }
     const space = entry?.entrySpaceId ?? source.spaceId;
     if (source.id === scope.self || space !== scope.space || source.deletedAt || closedClassOf("sources", source)) return null;
+    if (source.meta.perReader && (await spaceHome(app, space))?.level !== "personal") return null;
     if (!scope.readers.length) {
       // Host-side copies have no implicit reader. A restricted original requires an explicit reader.
       if (entry || await keptHere(app, source.id)) return null;

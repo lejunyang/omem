@@ -12,7 +12,7 @@ import { deleteSource, getSource, sourceText } from "../../../src/context/source
 import { search } from "../../../src/context/search/search.ts";
 import { writeWorkFile, fileWorkRecords, undoWorkRecords, processByDefault, expireWorkFiles, expiryFrom, listWorkFiles, moveWorkFile } from "../../../src/context/sources/work.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 
 const agentCtx = async (app: Awaited<ReturnType<typeof testApp>>, runId: string | null = null) =>
   (await toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
@@ -185,6 +185,7 @@ describe("工作文件：成果和过程记录", () => {
   it("已有的工作文件归一次类：先看、再改、能整个退回；本人定过级别的不动，跑两次不重复", async () => {
     const app = await testApp();
     await createSpace(app, { id: "shop", name: "示例商城" });
+    await enableDefinitions(app, "shop");
     const ids = [
       (await writeWorkFile(app, { spaceId: "shop", path: "报告/a.md", text: "成果" })).id,
       (await writeWorkFile(app, { spaceId: "shop", path: "数据/口径/数仓/t.md", text: "# t\n" })).id,
@@ -243,6 +244,7 @@ describe("shortcomings", () => {
 it("按字段或用途找工作文件，包括过程记录，受空间限制，可从原文回到写入运行", async () => {
   const app = await testApp();
   await createSpace(app, { id: "proj", name: "项目 A" });
+  await enableDefinitions(app, "proj");
   const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查退款", input: {} });
   const ctx = await agentCtx(app, r.id);
   const note = idOf((await callTool(ctx, "write_file", { path: "数据/查数/分批结果", content: "refund_id 核对退款人数" })).text);

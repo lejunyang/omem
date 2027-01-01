@@ -88,6 +88,22 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
       if (!r.applied && r.changed) console.log(`尚未修改。确认后用相同的选项，加 --apply ${r.revision}`);
     });
   wiki
+    .command("definitions <space>")
+    .description("将已开启收录的空间里的旧口径纳入 Wiki，或核对手改的 Markdown。默认只预检")
+    .option("--path <path>", "原口径路径，例如 数据/口径/结算/到账.md，可重复", (s: string, a: string[]) => [...a, s], [])
+    .option("--sync", "校验并同步已纳入口径的磁盘修改，须指定 --path")
+    .option("--apply <revision>", "传预检修订并按相同条件写入")
+    .option("--json", "输出处理结果和需核对的路径")
+    .action(async (space, o) => {
+      const { migrateDefinitions } = await import("../../context/wiki/records/migrate.ts");
+      const app = await open();
+      const result = await migrateDefinitions(app, { space, user: (await hostAccount(app)).userId, paths: o.path, sync: o.sync, apply: o.apply });
+      if (o.json) return void console.log(JSON.stringify(result));
+      console.log(`已检查 ${result.scanned} 份，已同步 ${result.ready} 份，${result.applied ? "本次已写" : "本次可写"} ${result.changed} 份，需核对 ${result.issues.length} 份。`);
+      for (const i of result.issues) console.log(`${i.path} · ${i.reason}`);
+      if (!result.applied && result.changed) console.log(`确认后用相同选项，加 --apply ${result.revision}`);
+    });
+  wiki
     .command("export <space> <dir>")
     .description("导出有权读取的 Wiki 为 Markdown 目录，按最终路径改写页链，附带文件清单")
     .option("--include-space <space>", "一并导出的空间，可重复。多个空间各有自己的 wiki 目录", (id: string, ids: string[]) => [...ids, id], [])

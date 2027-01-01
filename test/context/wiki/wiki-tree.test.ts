@@ -8,7 +8,7 @@ import { spaceDir } from "../../../src/core/spaces.ts";
 import { moveWorkFile, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { pageBase, buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
-import { ancestors, defaultOpen, flattenNav } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
+import { ancestors, defaultOpen, flattenNav, navAncestors, withRecordFolders } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
 import { testApp } from "../../helpers.ts";
 
 const page = (app: Awaited<ReturnType<typeof testApp>>, slug: string, title: string, body = "正文", extra: Record<string, unknown> = {}) =>
@@ -33,6 +33,33 @@ describe("wiki folder tree", () => {
     expect(nav[2].slug).toBeUndefined();
   });
 
+  it("跟随本空间的提纲顺序和名称，目录首页仍能点开，未归栏的页面与无障碍路径保留", () => {
+    const nav = buildNav(["foo", "zz/index", "zz/guide", "bugs/one", "bugs/sub/index", "analysis/report", "other/a"]
+      .map(slug => ({ slug, title: slug, staleSources: 0 })), [
+      { id: "intro", name: "业务与产品", folder: "zz" },
+      { id: "data", name: "分析", folder: "analysis", definitions: true, views: ["lines"] },
+      { id: "cases", name: "排查", folder: "bugs", definitions: true },
+      { id: "support", name: "支持", folder: "bugs/sub" },
+      { id: "absent", name: "无可见内容", folder: "absent" },
+    ]);
+    expect(nav.map(n => n.title)).toEqual(["业务与产品", "分析", "排查", "foo", "other"]);
+    expect(nav[0].slug).toBe("zz/index");
+    expect(nav[2].children[0]).toMatchObject({ slug: "bugs/sub/index", title: "支持" });
+    expect(nav[2].views).toBeUndefined();
+    const current = "~definitions/事件/提交";
+    const full = withRecordFolders(nav, [
+      { title: "数据口径", folder: "~definitions", count: 1, children: [{ title: "事件", folder: "~definitions/事件",
+        children: [{ title: "提交", slug: current, children: [] }] }] },
+      { title: "人物与群聊画像", folder: "~profiles", count: 1, children: [] },
+    ]);
+    expect(full.at(-1)?.folder).toBe("~profiles");
+    expect(full[1].count).toBe(2);
+    expect(nav[1].count).toBe(1);
+    expect(navAncestors(full, current)).toEqual(["analysis", "~definitions", "~definitions/事件"]);
+    expect(defaultOpen(full, "index", 6).size).toBe(0);
+    expect(flattenNav(full, new Set(), "分析").some(r => r.node.slug === current)).toBe(true);
+  });
+
   it("describes the layout for agents and says what needs sorting", () => {
     const pages = [
       ...Array.from({ length: 7 }, (_, i) => ({ slug: `loose-${i}` })),
@@ -51,6 +78,16 @@ describe("wiki folder tree", () => {
     expect(organizeNeeds(pages.slice(0, 3)).loose).toEqual([]);
     // Without titles nothing is said about folder names.
     expect(needs.unnamed).toEqual([]);
+  });
+
+  it("只配置了口径的子栏目也按提纲定位，可见记录为空时不展示父目录", () => {
+    const rule = { id: "usage", folder: "book/data", name: "指标定义", definitions: true };
+    const slots = buildNav([], [rule], true);
+    expect(withRecordFolders(slots, [])).toEqual([]);
+    const full = withRecordFolders(slots, [{ folder: "~definitions", slug: "~definitions", title: "数据口径", count: 2, children: [] }]);
+    expect(full[0].children[0]).toMatchObject({ title: "指标定义", count: 2 });
+    expect(navAncestors(full, "~definitions")).toEqual(["book", "book/data"]);
+    expect(organizeNeeds([{ slug: "book/data/pay", title: "到账明细" }], [rule]).unnamed.map(x => x.folder)).not.toContain("book/data");
   });
 
   it("names the folders omem writes to itself, and lists folders a reader of the pages cannot tell by name", () => {

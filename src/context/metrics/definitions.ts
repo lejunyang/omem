@@ -6,13 +6,16 @@ import { readableSourceIds } from "../../kernel/identity/visibility.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { clashes, keysFor, matching, mention, nameIssues, tableName, tableOf, verifyIdentity, type Subject } from "./identity.ts";
 import { citeCounts } from "../sources/links/cites.ts";
+import { acceptsDefinitions } from "../wiki/outline/records.ts";
+import { publishedDefinition } from "../wiki/records/indexed.ts";
 
 export { definitionKey } from "./identity.ts";
 
 /**
- * Data definitions (口径条目): one work file per data object — an event, a table, a data set, a
- * dashboard, a metric, an interface — at `数据/口径/<系统>/<对象>.md` in the space the data is looked up
- * for. A file is an original like any other: searched, cited with `src:`, guarded by its work revision. The data-source catalog (`数据/数据源目录.md`) stays an overview of the systems and
+ * Data definitions (口径条目): one Wiki document per data object. The compatibility index
+ * keeps the original id, `数据/口径/<系统>/<对象>.md` key, line numbers and write revision.
+ * A published document remains readable after its outline stops accepting new definitions.
+ * The data-source catalog (`数据/数据源目录.md`) stays an overview of the systems and
  * points at these. The host knows only the generic shape (built-in skill data-sources): which system,
  * what the object is, fields and values, filters, when it was last confirmed. Names of platforms,
  * tables or events are the owner's data and never in code.
@@ -64,15 +67,24 @@ type EntryRow = { id: string; space_id: string; uri: string; title: string; text
 export type Definition = DefinitionHead & { id: string; spaceId: string; path: string; updatedAt: string; keys: string[]; restricted: boolean; item: string | null };
 
 type Bodies = Map<string, Pick<EntryRow, "text" | "meta">>;
-const entries = async (app: App, spaces: string[] | null, forWrite = false, bodies?: Bodies) =>
-  (await all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at, visibility, meta from sources where kind = 'work' and deleted_at is null and (? = 1 or visibility <> 'private') and uri like 'work/${DEF_DIR}/%'
+const entries = async (app: App, spaces: string[] | null, forWrite = false, bodies?: Bodies) => {
+  const enabled = new Map<string, boolean>();
+  return (await all<EntryRow & { published: number }>(app.db, `select id, space_id, uri, title, text, updated_at, visibility, meta,
+    ${forWrite ? "1" : publishedDefinition} as published from sources where kind = 'work' and deleted_at is null and (? = 1 or visibility <> 'private') and uri like 'work/${DEF_DIR}/%'
     ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri`, forWrite ? 1 : 0, ...(spaces ? [JSON.stringify(spaces)] : [])))
+    .filter(r => {
+      // 未接管的旧稿只在已收录的空间盘点。写前查重始终包括旧稿和受限原件。
+      if (forWrite || r.published) return true;
+      if (!enabled.has(r.space_id)) enabled.set(r.space_id, acceptsDefinitions(app, r.space_id));
+      return enabled.get(r.space_id);
+    })
     .map((r): Definition => {
       const path = r.uri.slice(5);
       const head = parseDefinition(path, r.text);
       bodies?.set(r.id, { text: r.text, meta: r.meta });
       return { ...head, id: r.id, spaceId: r.space_id, path, updatedAt: r.updated_at, keys: keysFor(head, path), item: json<{ links?: { item?: string } }>(r.meta, {}).links?.item ?? null, restricted: r.visibility !== "space" };
     });
+};
 
 /** Readers see neither names nor collisions from entries outside their current access. */
 async function accessible(app: App, spaces: string[] | null, user: string | readonly string[], bodies?: Bodies) {
@@ -88,7 +100,7 @@ async function accessible(app: App, spaces: string[] | null, user: string | read
 export const readableDefinitions = (app: App, spaces: string[] | null, user: string | readonly string[]) =>
   accessible(app, spaces, user);
 
-export async function listDefinitions(app: App, spaces: string[] | null, user: string) {
+export async function listDefinitions(app: App, spaces: string[] | null, user: string, texts?: Map<string, string>) {
   const bodies: Bodies = new Map();
   const list = await accessible(app, spaces, user, bodies);
   const ids = list.map(d => d.id);
@@ -99,6 +111,8 @@ export async function listDefinitions(app: App, spaces: string[] | null, user: s
   const notes = await notesOf(app, ids);
   return list.map(d => {
     const body = bodies.get(d.id)!;
+    // 正文与清单出自同一版查询，只交出经过逐条核权的部分。
+    texts?.set(d.id, body.text);
     const held = flagsFromMeta(body.meta).length || notes.get(d.id)?.some(n => ["wrong", "exclude", "outdated"].includes(n.kind));
     return { ...d, uses: uses.get(d.id) ?? 0, nameIssues: issues.get(d.id) ?? [],
       layout: held ? null : preview(d.path, body.text) };
@@ -155,14 +169,14 @@ export async function checkDefinitionWrite(app: App, spaceId: string, path: stri
 }
 
 /**
- * Whether a space has data work to keep definitions for: data looked up there (the sweep's records), or
- * a data-source catalog or entries filed there. Without it nothing about definitions is asked or shown.
+ * 检索提示也服务有查数记录、旧稿或数据源目录的空间。写入资格另按提纲判断。
  */
 export async function dataActive(app: App, spaces: string[]): Promise<boolean> {
   if (!spaces.length) return false;
   const list = JSON.stringify([...new Set(spaces)]);
   return !!await one(app.db, "select 1 from data_queries where space_id in (select value from json_each(?)) limit 1", list)
-    || !!await one(app.db, `select 1 from sources where kind = 'work' and deleted_at is null and space_id in (select value from json_each(?)) and (uri = 'work/${CATALOG_PATH}' or uri like 'work/${DEF_DIR}/%') limit 1`, list);
+    || !!await one(app.db, `select 1 from sources where kind = 'work' and deleted_at is null and space_id in (select value from json_each(?)) and (uri = 'work/${CATALOG_PATH}' or uri like 'work/${DEF_DIR}/%') limit 1`, list)
+    || spaces.some(space => acceptsDefinitions(app, space));
 }
 
 /** Sections of the catalog that are dated additions (“11 月 27 日取数核验补充”): to be folded into entries and removed. */

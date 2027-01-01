@@ -24,7 +24,9 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
     const address = addressOf(href);
     const result = address && await resolveAddress(app, address, [who(req)]);
     if (!address || !result) throw new HttpError(404, "引用不存在或当前不可见");
-    return address.space === result.space ? result : { ...result, fromSpace: address.space };
+    const wikiSlug = address.kind !== "sources" && address.kind !== "wiki"
+      ? await (await import("../../context/wiki/records/catalog.ts")).recordSlug(app, who(req), result) : undefined;
+    return { ...result, ...(wikiSlug && { wikiSlug }), ...(address.space !== result.space && { fromSpace: address.space }) };
   }));
   // ------------------------------------------------------------------- search
   server.get("/api/browser/context", async req => dbRead(async () => browserContext(app, who(req), q(browserContextSchema, req.query))));

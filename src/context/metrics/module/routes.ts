@@ -95,12 +95,14 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
   // files under 数据/报表/, or any work file with a ```chart block (drawn on the page). `item`: the files
   // linked to that item or to one under it.
   server.get("/api/metrics/files", async (req) => {
-    const q = z.object({ item: z.string().optional() }).parse(req.query ?? {});
+    const q = z.object({ item: z.string().optional(), space: z.string().min(1).optional() }).parse(req.query ?? {});
     const spaces = await readable(req);
     const under = q.item ? new Set(await visibleBranch(q.item, req)) : null;
     const filter = await restrictedSourceFilter(app, who(req));
     const sources = await spacesWithCapability(app, who(req), "sources.view");
-    const allowed = spaces ? spaces.filter(id => !sources || sources.includes(id)) : sources;
+    const shared = spaces ? spaces.filter(id => !sources || sources.includes(id)) : sources;
+    const allowed = q.space ? [q.space].filter(id => !shared || shared.includes(id)) : shared;
+    if (allowed?.length === 0) return [];
     const rows = await all<{ id: string; title: string; uri: string; space_id: string; meta: string; updated_at: string; charts: number }>(
       app.db,
       `select id, title, uri, space_id, meta, updated_at, instr(text, '\`\`\`chart') > 0 charts from sources
@@ -119,6 +121,7 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     const entries = definitions.map(d => ({
       id: d.id, title: d.object, path: d.path, kind: "definition", charts: false, spaceId: d.spaceId, itemId: d.item, updatedAt: d.updatedAt,
       ...(d.table && { tableName: d.table.name, nameIssues: d.nameIssues }), aliases: d.aliases,
+      ...(d.restricted && { restricted: true }),
       system: d.system || "其他", layout: d.layout, lastConfirmed: d.lastConfirmed, unsettled: d.unsettled.length, uses: d.uses,
     }));
     return [...files, ...entries].filter(f => !under || (f.itemId !== null && under.has(f.itemId)));

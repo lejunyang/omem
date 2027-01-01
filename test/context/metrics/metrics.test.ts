@@ -14,7 +14,7 @@ import { trialThreshold } from "../../../src/context/metrics/trial.ts";
 import { defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../../../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 
 const tool = async (app: Awaited<ReturnType<typeof testApp>>, runId: string | null = null) => (await toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
 const day = (n: number) => new Date(Date.now() - n * 86400_000).toISOString().slice(0, 10);
@@ -417,6 +417,20 @@ describe("where metrics come from and what the owner decides", () => {
       expect(forLine).toHaveLength(2);
       const forReq = (await server.inject({ method: "GET", url: `/api/metrics/files?item=${req.id}` })).json() as { path: string }[];
       expect(forReq.map((f) => f.path)).toEqual(["数据/报表/退款构成.md"]);
+
+      await createSpace(app, { id: "shop", name: "商城" });
+      await createSpace(app, { id: "orders", name: "订单" });
+      await enableDefinitions(app, "shop", "orders");
+      for (const spaceId of ["shop", "orders"]) {
+        await writeWorkFile(app, { spaceId, path: "数据/口径/支付/到账.md", text: "# 到账" });
+      }
+      const inSpace = async (query: string) => (await server.inject({ method: "GET", url: "/api/metrics/files" + query })).json() as { kind: string; spaceId: string }[];
+      expect((await inSpace("")).filter(f => f.kind === "definition")).toHaveLength(2);
+      expect(await inSpace("?space=shop")).toMatchObject([{ spaceId: "shop", kind: "definition" }]);
+      expect(await inSpace("?space=orders")).toMatchObject([{ spaceId: "orders", kind: "definition" }]);
+      expect(await inSpace("?space=personal")).toHaveLength(2);
+      expect(await inSpace(`?space=shop&item=${line.id}`)).toEqual([]);
+      expect(await inSpace(`?space=personal&item=${line.id}`)).toHaveLength(2);
     } finally {
       await server.close();
     }

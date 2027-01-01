@@ -70,8 +70,8 @@ const proposal = async () => (await listVisibleProposals(app, manager, { kind: "
 const writes = async () => (await listRuns(app, { kind: "wiki-write", limit: 50 } as never)).filter(r => r.status === "queued").reverse();
 const writeOne = async () => {
   act = async (app, _role, runId, tool) => {
-    const { slug, title } = ((await getRun(app, runId)).input as { brief: { slug: string; title: string } }).brief;
-    expect(await tool("write_page", { page: slug, title, kind: "guide", summary: "多久到账", body: `签收七天内可以自己申请退款，${title}照这条判断。[退款说明](src:${source}#L1-L2)` })).not.toMatchObject({ isError: true });
+    const { slug, title, kind } = ((await getRun(app, runId)).input as { brief: { slug: string; title: string; kind: string } }).brief;
+    expect(await tool("write_page", { page: slug, title, kind, summary: "多久到账", body: `签收七天内可以自己申请退款，${title}照这条判断。[退款说明](src:${source}#L1-L2)` })).not.toMatchObject({ isError: true });
   };
   await work((await writes())[0].id);
 };
@@ -116,7 +116,7 @@ describe("一个空间的提纲走到哪一步", () => {
 
   it("从模板开始的空间没有提议，样张照样看得出写到哪、等谁看", async () => {
     await applyOutlineSet(app, "shop", "团队项目", "manager");
-    const brief = (slug: string, title: string, id?: string) => ({ slug, title, kind: id ? "guide" : "index", question: `${title}怎么查`, outline: "照模板", entry_points: [`src:${source}#L1-L2`], section: id, who: "值班的人" });
+    const brief = (slug: string, title: string, id?: string) => ({ slug, title, kind: id ? listSections(app, "shop").find(s => s.id === id)!.kind : "index", question: `${title}怎么查`, outline: "照模板", entry_points: [`src:${source}#L1-L2`], section: id, who: "值班的人" });
     act = async (_app, _role, _run, tool) => { expect(await tool("submit_plan", { pages: [brief("index", "首页"), brief("cases/first", "没到账", "cases"), brief("cases/second", "重复退款", "cases"), brief("rules/first", "几天内能退", "rules")] })).not.toMatchObject({ isError: true }); };
     await work(await plan());
     const names = new Map(listSections(app, "shop").map(s => [s.id, s.name]));

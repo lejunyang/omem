@@ -76,6 +76,9 @@ omem wiki lint shop                                     # 材料变化后检查�
 omem wiki organize shop                                 # 把顶层散落或过满目录里的页面整理进子目录
 omem wiki move shop cases/ kb/cases/                    # 移动页面或目录（旧路径自动保留为别名）
 omem wiki export shop .repo-review/wiki                 # 导出为仓库内可直接阅读的 Markdown
+omem wiki definitions shop                             # 预检当前空间可接管的口径
+omem wiki definitions shop --apply <revision>          # 用预检返回的修订写入 Wiki
+omem wiki definitions shop --sync --path 数据/口径/报表/订单.md  # 预检本地改稿，同步时追加 --apply <revision>
 
 # 事项与记忆
 omem items [-a]                                         # 列出当前事项（-a 含已完成的）

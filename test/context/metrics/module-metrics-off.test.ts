@@ -27,7 +27,7 @@ import { mergeLibrary } from "../../../src/kernel/peers/pull.ts";
 import { ensureDefaultSchedules, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import * as assist from "../../../src/loops/intake/listen-assist.ts";
 import "../../../src/main.ts";
-import { sqliteOnly, testApp, testHome, writeHomeConfig } from "../../helpers.ts";
+import { enableDefinitions, sqliteOnly, testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["metrics"] } };
 const metricNames = ["metric_define", "metric_record", "metric_read"];
@@ -113,6 +113,7 @@ it("关闭指标后仍可写、读、查重和晋升口径", async () => {
   const http = await serve(app);
   try {
     await createSpace(app, { id: "project-a", name: "项目 A" });
+    await enableDefinitions(app, "personal", "project-a");
     const path = "数据/口径/示例系统/订单.md";
     const content = "# 订单\n\n- 系统：示例系统\n- 别名：database.orders\n\n订单号只统计已提交的记录。";
     const write = await callTool(tool(app), "write_file", { space: "personal", path, content });

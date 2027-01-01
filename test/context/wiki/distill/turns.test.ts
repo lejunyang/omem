@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { addMember, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { nominate, scheduleDistill, scheduleScout } from "../../../../src/context/wiki/distill.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -105,13 +105,16 @@ it("一个账号手上的页面够写一轮了就不再开，剩得不够了接�
 });
 
 it("最早的线索归一个没有 AI 可用的账号，先核查别人的", async () => {
-  for (const [i, space] of [mine, lin, mine].entries())
+  for (const id of ["project-a", "project-b"]) await createSpace(app, { id, name: id });
+  await addMember(app, "project-b", "lin", "reader");
+  await run(app.db, "update spaces set owner_id='lin' where id='project-b'");
+  for (const [i, space] of ["project-a", "project-b", "project-a", mine].entries())
     await run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,object,created_at) values(?,'finding',?,?,'退款申请',?)", `l${i}`, `f${i}`, space, `2026-01-0${i + 1}T00:00:00.000Z`);
   spent.add("owner");
   const check = async () => (await scheduleScout(app, Date.now(), { only: "distill-scout" })).map(r => [r.spaceId, r.input.leads]);
-  expect(await check()).toEqual([[lin, ["l1"]]]);
+  expect(await check()).toEqual([["project-b", ["l1"]]]);
   spent.clear();
-  expect(await check()).toEqual([[mine, ["l0", "l2"]]]);
+  expect(await check()).toEqual([["project-a", ["l0", "l2"]], [mine, ["l3"]]]);
 });
 
 it("每天的批数按花谁的额度分开算", async () => {

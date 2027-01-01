@@ -7,6 +7,7 @@ readers: [协作方, 新同事]
 when: 谁负责、找谁、去哪个群、怎样反馈、怎么升级
 kind: reference
 folder: collaboration
+views: [profiles]
 recheck: 30
 order: 5
 ---

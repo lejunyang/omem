@@ -4,7 +4,7 @@ import { get, post } from "../../../../api";
 import { toast } from "../../../../store";
 import Skeleton from "../../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../../ui/UiCheckbox.vue";
-import { templateSlots, sectionMatches, type OutlineSet, type Section } from "../../lib/outline";
+import { templateSlots, sectionMatches, viewNames, type OutlineSet, type Section } from "../../lib/outline";
 
 const props = defineProps<{ space: string; current: Section[]; disabled: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -100,7 +100,9 @@ async function add() {
             <strong>{{ row.section.name }}</strong>
           </UiCheckbox>
           <div class="small">
+            <span v-if="row.section.definitions" class="badge">收录数据口径</span>
             <p>{{ row.section.answers }}</p>
+            <p v-if="row.section.views?.length" class="muted">栏目下显示　{{ viewNames(row.section.views) }}</p>
             <span v-if="blocked(row)" class="muted">{{ blocked(row) }}</span>
             <details v-else class="more">
               <summary>查看写法</summary>
@@ -114,7 +116,7 @@ async function add() {
       </div>
     </details>
     <div v-if="sets" class="submit">
-      <span class="small muted" role="status">已选 {{ selected.length }} 栏</span>
+      <span class="small muted" role="status">已选 {{ selected.length }} 栏<template v-if="selected.some(r => r.section.definitions) && !props.current.some(s => s.definitions)">，添加后本空间将收录数据口径</template></span>
       <button type="button" class="btn primary sm" :disabled="busy || disabled || !selected.length || invalid" @click="add">{{ busy ? "正在添加…" : "添加所选栏目" }}</button>
     </div>
   </section>

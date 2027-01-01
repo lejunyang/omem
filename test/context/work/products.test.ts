@@ -10,7 +10,7 @@ import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { deleteSource, getSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { workBase, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { filesForRun, readProduct } from "../../../src/context/sources/products/read.ts";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 const spaceId = "shop";
@@ -32,6 +32,7 @@ const metric = "数据/口径/订单系统/退款.md", detail = "数据/查数/�
 const initial = async () => {
   const runId = await job();
   const file = await writeWorkFile(app, { spaceId, path: detail, text: "单号和金额", process: true, runId });
+  await enableDefinitions(app, spaceId);
   const definition = await writeWorkFile(app, { spaceId, path: metric, text: "# 退款申请\n## 是什么\n每笔申请" });
   const product = {
     mode: "start" as const, question: "有几笔退款已到账？", scope: "按退款单号去重", as_of: "2026-12-01", definitions: [ref(definition)],

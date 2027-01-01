@@ -18,7 +18,8 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { syncLintPages } from "../upkeep.ts";
 import { draftOutlineTask, OUTLINE_TOOLS, plannerAI, planSections, samplePages, skippedText } from "../outline/planning.ts";
 import type { PlannedPage, Skipped } from "../outline/schema.ts";
-import { editableOutline } from "../outline/sections.ts";
+import { editableOutline, listSections } from "../outline/sections.ts";
+import { sectionIndex } from "../outline/browse.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
 
 // --------------------------------------------------------------------- wiki
@@ -157,12 +158,14 @@ export async function organizeWiki(ctx: RunContext) {
   const input = ctx.run.input as { round?: number };
   await syncWiki(ctx.app, spaceId);
   const before = await listPages(ctx.app, spaceId);
-  const needs = organizeNeeds(before);
+  const sections = listSections(ctx.app, spaceId);
+  const needs = organizeNeeds(before, sections);
   if (!needs.loose.length && !needs.crowded.length && !needs.unnamed.length) return { quiet: true, moved: 0, summary: "目录已经整齐" };
   const titles = new Map(before.map((p) => [p.slug, p.title]));
   const line = (slug: string) => `- ${slug}「${titles.get(slug)}」`;
   const task = [
     `这个空间的 Wiki 现有目录：\n${folderOverview(before)}`,
+    sections.length ? `按目录提纲归入现有栏目，保留栏目路径，在栏目下组织子目录。\n${sectionIndex(sections, s => `- ${s.name}（${s.folder}/，${s.kind}）${s.collect || s.answers}`, 3200, false)}` : "",
     needs.loose.length ? `顶层有 ${needs.loose.length} 页没放进目录（index 不算）：\n${needs.loose.slice(0, 80).map(line).join("\n")}${needs.loose.length > 80 ? `\n…另有 ${needs.loose.length - 80} 页` : ""}` : "",
     needs.crowded.length
       ? `直接放了很多页的目录：${needs.crowded.map((c) => `${c.folder}/（${c.count}）`).join("、")}。先处理 ${needs.crowded[0].folder}/：用 list_pages(folder="${needs.crowded[0].folder}", direct=true, limit=${ORGANIZE_PAGES}) 读标题和摘要，按主题拆成子目录。这一轮最多处理 ${ORGANIZE_PAGES} 页，没处理完的留给下一轮。`
@@ -177,8 +180,8 @@ export async function organizeWiki(ctx: RunContext) {
   const after = await listPages(ctx.app, spaceId);
   const now = new Set(after.map((p) => p.slug));
   // Pages that left their path, and folders that got a title of their own.
-  const moved = before.filter((p) => !now.has(p.slug)).length + Math.max(0, needs.unnamed.length - organizeNeeds(after).unnamed.length);
-  const again = organizeNeeds(after);
+  const again = organizeNeeds(after, listSections(ctx.app, spaceId));
+  const moved = before.filter((p) => !now.has(p.slug)).length + Math.max(0, needs.unnamed.length - again.unnamed.length);
   const round = input.round ?? 1;
   if (moved > 0 && (again.loose.length || again.crowded.length || again.unnamed.length) && round < ORGANIZE_ROUNDS && await can(ctx.app, userId, "wiki.write", spaceId))
     await createRun(ctx.app, { kind: "wiki-organize", spaceId, userId, title: "整理 Wiki 目录（续）", input: { round: round + 1, auto: (ctx.run.input as { auto?: boolean }).auto }, parentId: ctx.run.parentId ?? undefined });

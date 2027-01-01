@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
@@ -253,6 +253,7 @@ it("网页写入不接受越界行或其他空间同名兜底，口径和文件�
   expect((await send("bad", href + "#L0")).statusCode).toBe(400);
   expect((await send("outside", "../目录/规则.md")).statusCode).toBe(400);
   expect((await send("valid", href + "#L1")).statusCode).toBe(200);
+  await enableDefinitions(app, "team");
   const def = await upsertSource(app, { spaceId: "team", kind: "work", title: "出款", uri: "work/数据/口径/结算/出款.md", text: "# 出款\n种类：指标\n## 问法\n未支付金额怎么核实" });
   const work = await upsertSource(app, { spaceId: "team", kind: "work", title: "检查", uri: "work/每周/检查清单.md", text: "检查说明" });
   const definition = "omem://spaces/team/definitions/结算/出款.md";

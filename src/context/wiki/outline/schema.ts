@@ -30,6 +30,9 @@ export type Mapping = z.output<typeof mapping>;
 
 /** 可以不写的规定。 */
 const rules = {
+  definitions: z.boolean().describe("本栏目收录数据口径。空间至少有一个栏目启用时才可写入口径，关闭后保留已有正文和引用"),
+  views: z.array(z.enum(["profiles", "lines"])).max(2).refine(v => new Set(v).size === v.length, "同一类记录只列一次")
+    .describe("本栏下展示的本空间实时记录。profiles 人物与群聊画像，lines 进行中的工作线。只影响目录位置"),
   mappings,
   recheck: z.int().min(1).max(3650).describe("多少天没核对就复查"),
   limits: z.object({ chars: z.int().min(200).optional() }).describe("篇幅上限（字，不计链接地址），比全局的上限更严时才起作用"),
@@ -41,8 +44,11 @@ export const sectionSchema = z.object({
   collect: fields.collect.default(""), skip: fields.skip.default(""), readers: fields.readers.default([]), kind: fields.kind.default("guide"),
 });
 /** 改一个栏目时给的字段：没给的保持原样，可以不写的规定填 null 就是去掉。 */
-export const sectionPatch = z.object({ ...fields, mappings: mappings.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable() }).partial();
-export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改小节映射时必填") });
+export const sectionPatch = z.object({
+  ...fields, definitions: rules.definitions.nullable(), views: rules.views.nullable(),
+  mappings: mappings.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
+}).partial();
+export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改小节映射、数据口径或实时记录设置时必填") });
 export type SectionPatch = z.output<typeof sectionPatch>;
 export type Section = z.output<typeof sectionSchema> & { id: string };
 

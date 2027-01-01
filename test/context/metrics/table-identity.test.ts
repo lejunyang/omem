@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import Fastify from "fastify";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
@@ -15,6 +15,7 @@ beforeEach(async () => {
   app = await testApp();
   await createSpace(app, { id: spaceId, name: "店铺" });
   await createSpace(app, { id: "branch", name: "分店" });
+  await enableDefinitions(app, spaceId, "branch");
   await createUser(app, { id: "reader", name: "小林" });
   await addMember(app, spaceId, "reader", "reader");
 });
@@ -108,6 +109,7 @@ it("盘点只返回有权看的条目和少量示例，隐去其他出处和链�
     "## 用途和适用场景", "按天核对入账", "## 字段和取值", "- paid_at：到账日",
     "## 依据", "- src:other#L2-L3",
   ].join("\n"))).id;
+  await write("其他店订单", entry("sales.orders"), "branch");
   const secret = await legacy("隐藏", "# 另一种统计\n## 问法\n- 哪位员工发起？");
   await setVisibility(app, secret.id, "restricted", []);
   const server = Fastify();
@@ -115,6 +117,8 @@ it("盘点只返回有权看的条目和少量示例，隐去其他出处和链�
   try {
     const response = await server.inject({ method: "GET", url: "/api/metrics/files" });
     expect(response.statusCode).toBe(200);
+    expect((await server.inject({ method: "GET", url: "/api/metrics/files?space=branch" })).json()).toEqual([]);
+    expect((await server.inject({ method: "GET", url: "/api/metrics/files?space=shop" })).json()).toEqual(response.json());
     const [record] = response.json();
     expect(record).toMatchObject({ id, layout: { fields: 1, questions: 2, uses: 1, anchored: 1, gaps: [] } });
     expect(record.layout.examples[0]).toContain("昨天到账多少");

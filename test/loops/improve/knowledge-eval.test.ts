@@ -7,7 +7,7 @@ import { listCohorts, saveCohort } from "../../../src/loops/improve/evals/knowle
 import { compare, criteria, score, totals, type Outcome, type Reference } from "../../../src/loops/improve/evals/knowledge/score.ts";
 import { readReport, reportHistory, runKnowledge } from "../../../src/loops/improve/evals/knowledge/reports.ts";
 import { freezeWorld } from "../../../src/loops/improve/worlds/freeze.ts";
-import { sqliteOnly } from "../../helpers.ts";
+import { enableDefinitions, sqliteOnly } from "../../helpers.ts";
 import { oldSource, pastAsk, testApp } from "./eval-fixture.ts";
 
 const user = "owner";
@@ -117,6 +117,7 @@ it("改材料、换权限、删证据后重读旧报告，不能继续显示旧�
 it.skipIf(sqliteOnly("用本机 SQLite 副本验证固定题组"))("同一题目可以在隔离的冻结索引上直接比对行段", async () => {
   const { app, c, request } = await question();
   const d = await saveDraft(app, user, c.id, request);
+  await enableDefinitions(app, "personal");
   await upsertSource(app, { spaceId: "personal", kind: "work", title: "支付状态", uri: "work/数据/口径/示例/支付状态.md",
     text: "# 支付状态\n种类：指标\n## 问法\n- 到账终态怎么核实" });
   const w = await freezeWorld({ home: app.home }, evalsDir(app), { spaces: ["personal"], user, name: "结算" });

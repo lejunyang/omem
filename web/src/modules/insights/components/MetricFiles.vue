@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /**
  * The work files behind the metrics (GET /api/metrics/files) as one line of small links — 数据源目录 ·
- * 口径条目 12 · 观测计划 5 · 采集记录 5 · 报表 1 — each opening a drawer that lists them; data definitions
- * grouped by system, with the day each was last confirmed and how often it was cited; a report opens in
+ * 数据口径 · 观测计划 · 采集记录 · 报表. Definitions open in the current Wiki. Item subsets and files
+ * outside the Wiki stay grouped by space and system here. A report opens in
  * the drawer, its ```chart blocks drawn. `item`: the files of that item and those under it.
  * Esc (or the backdrop) closes the report first, then the drawer; the focus goes back to the link.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { capAnywhere, capIn, featureOn } from "../../../lib/caps";
+import { accessKey, capAnywhere, capIn, featureOn, kindOn } from "../../../lib/caps";
 import { get } from "../../../api";
 import { state } from "../../../store";
 import { fmt } from "../../../lib/time";
@@ -23,31 +23,47 @@ const emit = defineEmits<{ count: [n: number] }>();
 const files = ref<DataFile[]>([]);
 let seq = 0;
 async function load() {
-  const n = ++seq;
+  const n = ++seq, space = state.space, item = props.item;
   files.value = [];
   close();
   if (!featureOn("metrics") || !capAnywhere("metrics.view") || !capAnywhere("sources.view")) return;
-  const r = await get<DataFile[]>(`/api/metrics/files${props.item ? `?item=${encodeURIComponent(props.item)}` : ""}`).catch(() => [] as DataFile[]);
+  if (!item && (!space || !capIn("metrics.view", space) || !capIn("sources.view", space))) return;
+  const params: Record<string, string> = item ? { item } : { space };
+  const r = await get<DataFile[]>(`/api/metrics/files?${new URLSearchParams(params)}`).catch(() => [] as DataFile[]);
   if (n !== seq) return;
-  files.value = r.filter(f => capIn("metrics.view", f.spaceId) && capIn("sources.view", f.spaceId));
+  files.value = r.filter(f => (!!item || f.spaceId === space) && capIn("metrics.view", f.spaceId) && capIn("sources.view", f.spaceId));
   emit("count", files.value.length);
 }
-onMounted(load);
-watch(() => props.item, load);
 
 type Kind = "definition" | "plan" | "note" | "report";
 const catalog = computed(() => (props.item ? null : files.value.find((f) => f.kind === "catalog") ?? null));
 const of = (k: Kind) => files.value.filter((f) => f.kind === k);
 const KIND: Record<Kind, string> = { definition: "口径条目", plan: "观测计划", note: "采集记录", report: "报表" };
-const links = computed(() => (["definition", "plan", "note", "report"] as Kind[]).filter((k) => of(k).length).map((k) => ({ kind: k, label: KIND[k], n: of(k).length })));
+const canOpenWiki = (space: string) => featureOn("wiki", "pages") && kindOn("sources") && featureOn("metrics", "definitions") && capIn("wiki.view", space);
+const directory = (space: string) => `#/wiki/${encodeURIComponent(space)}/~definitions`;
+const definitionHref = (f: DataFile) => !f.restricted && canOpenWiki(f.spaceId)
+  ? `${directory(f.spaceId)}?source=${encodeURIComponent(f.id)}` : `#/sources/${encodeURIComponent(f.id)}`;
+const wikiCount = computed(() => !props.item && canOpenWiki(state.space) ? of("definition").filter(f => !f.restricted).length : 0);
+const bySpace = computed(() => {
+  const groups = new Map<string, DataFile[]>();
+  for (const f of of("definition")) {
+    if (wikiCount.value && !f.restricted) continue;
+    if (!groups.has(f.spaceId)) groups.set(f.spaceId, []);
+    groups.get(f.spaceId)!.push(f);
+  }
+  return groups;
+});
+const selectedSpace = ref("");
+const records = computed(() => bySpace.value.get(selectedSpace.value) ?? []);
+const links = computed(() => (["plan", "note", "report"] as Kind[]).filter((k) => of(k).length).map((k) => ({ kind: k, label: KIND[k], n: of(k).length })));
 const query = ref(""), pendingOnly = ref(false);
 const gap = ref<DefinitionGap | "">("");
 const gapOptions = computed(() => {
-  const records = of("definition");
+  const list = records.value;
   const options = (Object.keys(gaps) as DefinitionGap[]).map(value => ({
-    value, label: gaps[value] + " " + records.filter(f => f.layout?.gaps.includes(value)).length,
+    value, label: gaps[value] + " " + list.filter(f => f.layout?.gaps.includes(value)).length,
   }));
-  return [{ value: "" as const, label: "全部写法 " + records.length }, ...options];
+  return [{ value: "" as const, label: "全部写法 " + list.length }, ...options];
 });
 const textGap = (file: DataFile) => file.layout?.gaps.map(k => gaps[k]).join(" · ");
 const counts = (file: DataFile) => {
@@ -59,12 +75,11 @@ const counts = (file: DataFile) => {
 const issues = { short: "缺少完整表名", multiple: "可能写了多张表", duplicate: "完整表名重复", shared: "短名或别名重合" };
 const pending = (f: DataFile) => f.nameIssues?.some(issue => issue !== "shared");
 const spaceName = (id: string) => state.spaces.find(s => s.id === id)?.name ?? id;
-const multipleSpaces = computed(() => new Set(of("definition").map(f => f.spaceId)).size > 1);
-const pendingCount = computed(() => of("definition").filter(pending).length);
+const pendingCount = computed(() => records.value.filter(pending).length);
 const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》\s]/g, "");
 const definitions = computed(() => {
   const term = normalize(query.value);
-  const list = of("definition").filter(f => (!pendingOnly.value || pending(f)) &&
+  const list = records.value.filter(f => (!pendingOnly.value || pending(f)) &&
     (!gap.value || f.layout?.gaps.includes(gap.value)) && (!term || [
       f.title, f.path, f.tableName, f.system, spaceName(f.spaceId), ...(f.aliases ?? []), ...(f.layout?.examples ?? []),
     ].some(n => n && normalize(n).includes(term))));
@@ -85,7 +100,8 @@ const day = (iso: string) => fmt(iso, { month: "numeric", day: "numeric" });
 const open = ref<Kind | null>(null);
 const panel = ref<HTMLElement>();
 let opener: HTMLElement | null = null;
-function show(k: Kind) {
+function show(k: Kind, space = "") {
+  selectedSpace.value = space;
   opener = document.activeElement as HTMLElement | null;
   query.value = "";
   pendingOnly.value = false;
@@ -99,6 +115,7 @@ function close() {
   open.value = null;
   report.value = null;
   opener?.focus?.();
+  opener = null;
 }
 
 // ---- a report: a work file whose ```chart blocks the Markdown draws
@@ -122,13 +139,18 @@ function onKey(e: KeyboardEvent) {
   if (report.value && !(open.value === "report" && of("report").length === 1)) report.value = null;
   else close();
 }
+watch([() => props.item, () => state.space, accessKey], load, { immediate: true, flush: "sync" });
 onMounted(() => window.addEventListener("keydown", onKey));
 onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown", onKey); });
 </script>
 
 <template>
-  <nav v-if="catalog || links.length" class="files" aria-label="指标背后的资料">
+  <nav v-if="catalog || wikiCount || bySpace.size || links.length" class="files" aria-label="指标背后的资料">
     <a v-if="catalog" :href="`#/sources/${catalog.id}`" :title="`哪个系统有哪类数据、怎么查 · ${day(catalog.updatedAt)} 更新`">数据源目录</a>
+    <a v-if="wikiCount" :href="directory(state.space)">{{ spaceName(state.space) }} · 数据口径 <span class="n">{{ wikiCount }}</span></a>
+    <button v-for="[space, group] in bySpace" :key="space" type="button" class="link" :aria-expanded="open === 'definition' && selectedSpace === space" @click="show('definition', space)">
+      {{ spaceName(space) }} · {{ wikiCount ? "受限口径" : "数据口径" }} <span class="n">{{ group.length }}</span>
+    </button>
     <button v-for="l in links" :key="l.kind" type="button" class="link" :aria-expanded="open === l.kind" @click="show(l.kind)">{{ l.label }} <span class="n">{{ l.n }}</span></button>
   </nav>
   <Teleport to="body">
@@ -137,7 +159,7 @@ onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown"
       <aside ref="panel" class="sheet" :class="{ wide: !!report }" role="dialog" :aria-label="report ? `报表：${report.title}` : KIND[open]" tabindex="-1">
         <header>
           <button v-if="report && !(open === 'report' && of('report').length === 1)" type="button" class="btn ghost sm" @click="back"><Icon name="left" :size="14" />{{ KIND[open] }}</button>
-          <strong v-else>{{ report ? report.title : KIND[open] }}</strong>
+          <strong v-else>{{ report ? report.title : open === 'definition' ? spaceName(selectedSpace) + ' · 数据口径' : KIND[open] }}</strong>
           <span class="grow" />
           <a v-if="report" class="btn ghost sm" :href="`#/sources/${report.id}`" @click="close">打开材料</a>
           <button type="button" class="btn ghost sm icon" aria-label="关闭" @click="close"><Icon name="x" :size="16" /></button>
@@ -162,12 +184,12 @@ onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown"
             <VirtualList v-else :key="JSON.stringify([query, pendingOnly, gap])" :items="definitions" :item-key="d => d.file.id" :estimate="128" class="group">
               <template #default="{ item: { file: f, system, count, example } }">
                 <h3 v-if="system">{{ system }} <span class="n">{{ count }}</span></h3>
-                <a class="entry" :href="`#/sources/${f.id}`" @click="close">
+                <a class="entry" :href="definitionHref(f)" @click="close">
                   <strong>{{ f.title }}<template v-if="f.tableName && normalize(f.title) !== f.tableName"> · {{ f.tableName }}</template></strong>
                   <span v-if="example" class="example">{{ example }}</span>
                   <span v-if="counts(f)" class="small muted">{{ counts(f) }}</span>
                   <span v-else-if="f.layout === null" class="small muted">有需核对的标注，暂不展示问法</span>
-                  <span class="muted small mono" :title="f.path"><template v-if="multipleSpaces">{{ spaceName(f.spaceId) }} · </template>{{ f.path }}</span>
+                  <span class="muted small mono" :title="f.path">{{ f.path }}</span>
                   <span class="muted small">{{ f.lastConfirmed ? `${day(f.lastConfirmed)} 确认` : "没写确认日期" }}<template v-if="f.unsettled"> · {{ f.unsettled }} 处待确认</template><template v-if="f.uses"> · 引用 {{ f.uses }} 次</template><template v-if="f.aliases?.length"> · 别名 {{ f.aliases.join("、") }}</template></span>
                   <span v-if="textGap(f)" class="small gaps">{{ textGap(f) }}</span>
                   <span v-if="f.nameIssues?.length" class="small" :class="pending(f) ? 'pending' : 'muted'">{{ f.nameIssues.map(i => issues[i]).join(" · ") }}</span>
@@ -192,7 +214,7 @@ onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown"
 <style scoped>
 .files { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0; font-size: 13px; color: var(--muted); min-width: 0; }
 .files > * + *::before { content: "·" / ""; margin: 0 8px; color: var(--muted); }
-.files a, .link { color: var(--ink-2); text-decoration: none; }
+.files a, .link { min-width: 0; overflow-wrap: anywhere; color: var(--ink-2); text-decoration: none; }
 .link { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 .files a:hover, .link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .files a:focus-visible, .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }

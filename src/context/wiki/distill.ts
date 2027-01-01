@@ -1,4 +1,5 @@
 import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../core/seq.ts";
+import { isDefinitionPath } from "../metrics/definitions.ts";
 import { terms } from "../search/tokenize.ts";
 import { missScoutBudget } from "./miss-scout.ts";
 import { queueMissLeads, missReadAccess, skipUnreadableMissLeads } from "./miss-leads.ts";
@@ -25,6 +26,8 @@ import { plannerAI } from "./outline/planning.ts";
 import { pagesWait } from "./outline/state.ts";
 import { noAITook } from "../../kernel/agent/prompt/ai-policy.ts";
 import { DEMAND_DAYS, matchedQueryWords, type Question } from "./distill/demand.ts";
+import { scoutDestinations, reviewDataQueue } from "./distill/data-route.ts";
+import { dataEnabled, dataWritable, holdData } from "./distill/data.ts";
 import { due, eligibleGroups, isPages, observeReady, waitingGroups, writingQueue } from "./distill/queue.ts";
 import { namedPage, putOff, readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 export { WAIT_MS } from "./distill/queue.ts";
@@ -160,7 +163,8 @@ export async function queueLeads(app: App, misses = false) {
   if (!await kv(app, FILES_KEY)) {
     await tx(app.db, async () => {
       await run(app.db, "insert or ignore into kv(key, value) values(?, ?)", FILES_KEY, at);
-      for (const f of await all<{ id: string; space_id: string; uri: string }>(app.db, "select id, space_id, uri from sources where kind = 'work' and deleted_at is null")) n += await add("file", f.id, f.space_id, f.uri.replace(/^work\//, ""));
+      for (const f of await all<{ id: string; space_id: string; uri: string }>(app.db, "select id, space_id, uri from sources where kind = 'work' and deleted_at is null"))
+        if (!isDefinitionPath(f.uri)) n += await add("file", f.id, f.space_id, f.uri.replace(/^work\//, ""));
     });
   }
   if (misses) n += (await queueMissLeads(app)).length;
@@ -191,6 +195,7 @@ export async function scheduleScout(app: App, at = Date.now(), opts: { only?: st
   let left = opts.limit ?? Infinity;
   for (const s of SCOUTS) {
     if (opts.only && opts.only !== s.kind) continue;
+    if (s.kind === "distill-scout" && !dataEnabled()) continue;
     const miss = s.kind === "miss-scout" ? await missScoutBudget(app, new Date(at).toISOString()) : null;
     if (miss && !miss.enabled && !opts.force) continue;
     // Batch size, parallel runs and the day's share come from the settings (`wiki.distill.scouts`); the
@@ -207,7 +212,7 @@ export async function scheduleScout(app: App, at = Date.now(), opts: { only?: st
         (select scope from runs where id=ref_id) scope from distill_leads indexed by distill_leads_open
         where outcome is null and run_id is null and kind in (select value from json_each(?)) and (? = 'null' or id in (select value from json_each(?)))
           and exists(select 1 from spaces sp join users u on u.id=sp.owner_id
-            where sp.id=distill_leads.space_id and u.status='active' and u.disabled_at is null and u.id not in (select value from json_each(?)))
+            where sp.id=distill_leads.space_id and sp.kind <> 'worktree' and u.status='active' and u.disabled_at is null and u.id not in (select value from json_each(?)))
         order by created_at, ref_id limit 1`, kinds, selected, selected, JSON.stringify(blocked));
       let first = await next();
       while (first && miss && !(await missReadAccess(app, first.userId!, first.space_id, first.scope)).readable) {
@@ -223,12 +228,17 @@ export async function scheduleScout(app: App, at = Date.now(), opts: { only?: st
         continue;
       }
       if (await spaceJobUser(app, first.space_id) !== userId || !await can(app, userId, "space.read", first.space_id)) continue;
-      const ids = (await all<{ id: string }>(app.db, `select id from distill_leads where outcome is null and run_id is null and space_id = ?
+      const leads = await all<{ id: string; source: string | null }>(app.db, `select id,
+        case when kind='file' then ref_id when kind='finding' then (select source_id from source_findings where id=ref_id) end source
+        from distill_leads where outcome is null and run_id is null and space_id = ?
         and kind in (select value from json_each(?)) and (? = 'null' or id in (select value from json_each(?)))
         and (? <> 'miss-scout' or (json_extract(miss,'$.userId') = ? and (select scope from runs where id=ref_id) is ?))
-        order by case when kind <> 'miss' then object end, created_at, ref_id limit ?`, first.space_id, kinds, selected, selected, s.kind, first.userId, first.scope, Math.min(lim.batch, left))).map((r) => r.id);
+        order by case when kind <> 'miss' then object end, created_at, ref_id limit ?`, first.space_id, kinds, selected, selected, s.kind, first.userId, first.scope, Math.min(lim.batch, left));
+      const ids = leads.map(l => l.id);
       const spaces = miss ? (await missReadAccess(app, first.userId!, first.space_id, first.scope)).readScope : [first.space_id];
       if (!ids.length || (spaces && !spaces.includes(first.space_id))) continue;
+      const sources = leads.flatMap(l => l.source ? [l.source] : []);
+      if (sources.length && spaces && dataEnabled()) spaces.push(...await scoutDestinations(app, userId, first.space_id, sources));
       const r = await createRun(app, { kind: s.kind, spaceId: first.space_id, userId, title: s.title(ids.length), input: { leads: ids, ...(spaces ? { spaces } : {}) } });
       await run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
       made.push(r);
@@ -266,6 +276,10 @@ export async function scout(ctx: RunContext) {
     json_extract(miss,'$.userId') userId,(select scope from runs where id=ref_id) scope from distill_leads
     where id in (select value from json_each(?)) and run_id = ? and outcome is null order by object, created_at`, JSON.stringify(ids), ctx.run.id);
   if (!leads.length) return { quiet: true, summary: "这些线索都已经有结论了" };
+  if (ctx.run.kind === "distill-scout" && !dataEnabled()) {
+    await run(app.db, "update distill_leads set run_id=null where run_id=? and outcome is null", ctx.run.id);
+    return { quiet: true, summary: "口径线索留待核查" };
+  }
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const { role, leads: kinds } = SCOUTS.find((s) => s.kind === ctx.run.kind)!;
   const first = leads[0];
@@ -437,6 +451,11 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
     const ai = await roleAccount(app, "wiki-writer", userId);
     if ("problem" in ai || (ahead.get(ai.payer) ?? 0) >= ai.pages || (today.get(ai.payer) ?? 0) >= runsPerDay) { skip.users.add(userId); continue; }
     if (userId !== await spaceJobUser(app, space) || !await can(app, userId, "space.read", space)) continue;
+    if (next.group === "data") {
+      const rows = (await rowsOf(app, next.ids)).filter(n => n.status === "pending" && n.space_id === space && !n.batch_run);
+      next.ids = (await writableData(app, rows)).map(n => n.id);
+      if (!next.ids.length) continue;
+    }
     started.push(await startBatch(app, next, userId));
     add(ai.payer, toCome(next));
     today.set(ai.payer, (today.get(ai.payer) ?? 0) + 1);
@@ -452,17 +471,26 @@ export async function startBatch(app: App, next: { space: string; group: string;
   return r;
 }
 
+/** 只检查本次要写的一批，避免每次巡检都逐条查全部积压提名的权限。 */
+async function writableData(app: App, rows: NominationRow[]) {
+  const blocked = await seqFilter(rows, async n => !dataEnabled() || !await dataWritable(app, n));
+  for (const n of blocked) await holdData(app, n);
+  return rows.filter(n => !blocked.includes(n));
+}
+
 /** Run kind `distill`, registered by the wiki module (module/data.ts). */
 export async function runDistill(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const { ids = [], group } = ctx.run.input as { ids?: string[]; group?: string };
-  const pending = (await rowsOf(app, ids)).filter((n) => n.status === "pending");
+  let pending = (await rowsOf(app, ids)).filter((n) => n.status === "pending");
+  if (pending.some(n => (n.kind === "data") !== (group === "data"))) throw new HttpError(403, "口径提名与写作批次不匹配");
+  if (pending.some(n => n.space_id !== space || (n.batch_run && n.batch_run !== ctx.run.id)))
+    throw new HttpError(403, "提名已换空间或不属于本批");
+  if (group === "data") pending = await writableData(app, pending);
   if (!pending.length) return { quiet: true, summary: "这批提名都已经有结论了" };
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const { userId } = await requireSpaceJob(app, ctx.run);
-  if (pending.some(n => n.space_id !== space || (n.batch_run && n.batch_run !== ctx.run.id)))
-    throw new HttpError(403, "提名已换空间或不属于本批");
   const readable = async (material: NominationRow[]) => {
     if ((await requireSpaceJob(app, ctx.run)).userId !== userId) throw new HttpError(403, "提名写作账号已变化");
     if (group === "page") await requirePerm(app, userId, "wiki.write", space);
@@ -496,7 +524,7 @@ export async function runDistill(ctx: RunContext) {
     return n.status === "pending";
   });
   const skipped = pending.length - list.length;
-  const readSpaces = await along(await readable(list));
+  const readSpaces = group === "data" ? await readable(list) : await along(await readable(list));
   for (const n of changed)
     await run(app.db, "update distill_nominations set refs = ?, wrong = ?, status = ?, note = ?, updated_at = ? where id = ?", n.refs, n.wrong, n.status, n.note, now(), n.id);
   const on = (e: { type: string }) => ctx.event(e.type, e);
@@ -598,6 +626,7 @@ export async function settleWriteRun(app: App, r: Run) {
 
 /** Writing runs that ended while nobody was listening (a restart): settled on the next tick. */
 export async function settleWrites(app: App) {
+  if (dataEnabled()) await reviewDataQueue(app);
   // Planned again only when a material the nomination names changed. One that names none stays as it is:
   // any new material in the space would send it round again, and the writer would stop for the same reason.
   for (const n of await all<NominationRow>(app.db, "select * from distill_nominations where status = 'insufficient'")) {

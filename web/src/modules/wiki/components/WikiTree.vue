@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { ancestors, defaultOpen, flattenNav, type NavNode, type NavRow } from "../lib/wikiTree";
+import { navAncestors, defaultOpen, flattenNav, type NavNode, type NavRow } from "../lib/wikiTree";
 import VirtualList from "../../../ui/VirtualList.vue";
 import WikiTreeRow from "./WikiTreeRow.vue";
 
@@ -41,12 +41,12 @@ watch(
   { immediate: true },
 );
 function reveal() {
-  const need = ancestors(props.current).filter((a) => !open.value.has(a));
+  const need = navAncestors(props.nodes, props.current).filter((a) => !open.value.has(a));
   if (!need.length) return;
   open.value = new Set([...open.value, ...need]);
   save();
 }
-watch(() => props.current, reveal);
+watch(() => [props.current, ...navAncestors(props.nodes, props.current)].join("\n"), reveal);
 
 function toggle(folder: string) {
   const next = new Set(open.value);
@@ -59,7 +59,7 @@ function setAll(value: boolean) {
   const all = new Set<string>();
   const walk = (ns: NavNode[]) => ns.forEach((n) => (n.folder !== undefined && all.add(n.folder), walk(n.children)));
   walk(props.nodes);
-  open.value = value ? all : new Set(ancestors(props.current));
+  open.value = value ? all : new Set(navAncestors(props.nodes, props.current));
   save();
 }
 const folderCount = computed(() => {
@@ -71,7 +71,7 @@ const folderCount = computed(() => {
 
 /** Open a folder and the ones above it (the overview's "在目录里展开"). */
 function openFolder(path: string) {
-  open.value = new Set([...open.value, path, ...ancestors(path + "/x")]);
+  open.value = new Set([...open.value, path, ...navAncestors(props.nodes, path + "/x")]);
   save();
 }
 defineExpose({ openFolder });
@@ -84,13 +84,16 @@ const list = ref<{ scrollToIndex: (index: number, align?: "start" | "center") =>
 const root = ref<HTMLElement>();
 async function showCurrent() {
   await nextTick();
-  const i = rows.value.findIndex((r) => !r.isFolder && r.node.slug === props.current);
+  const i = rows.value.findIndex((r) => r.node.slug === props.current);
   if (i < 0) return;
   if (rows.value.length > 150) list.value?.scrollToIndex(i, "center");
   else root.value?.querySelector<HTMLElement>(".node.on")?.scrollIntoView({ block: "nearest" });
 }
 onMounted(showCurrent);
 watch(() => props.current, showCurrent);
+watch(() => rows.value.findIndex(r => r.node.slug === props.current), (i, before) => {
+  if (i >= 0 && before < 0 && !props.filter) void showCurrent();
+});
 </script>
 
 <template>

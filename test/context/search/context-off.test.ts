@@ -23,7 +23,7 @@ import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { registerProcessHooks } from "../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { manifestSchema } from "../../../src/kernel/modules/plugins/registry.ts";
 import type { Reranker, Retriever } from "../../../src/kernel/modules/plugins/types.ts";
-import { fakeEmbedder, testApp } from "../../helpers.ts";
+import { enableDefinitions, fakeEmbedder, testApp } from "../../helpers.ts";
 
 type App = Awaited<ReturnType<typeof testApp>>;
 const apps: App[] = [];
@@ -42,6 +42,7 @@ const off = (...kinds: string[]) => syncModules({ context: { disabled: kinds } }
 
 /** 70 data definitions that outrank 5 ordinary notes for “refund”: more than the 60 candidates a route reads. */
 async function crowded(app: App) {
+  await enableDefinitions(app, "personal");
   const defs = await seqMap(Array.from({ length: 70 }), async (_, i) => (await upsertSource(app, {
     spaceId: "personal", kind: "work", uri: `work/数据/口径/示例系统/退款${i}.md`, title: `refund 口径 ${i}`, text: `refund refund refund rule ${i}`,
   })).id);
@@ -144,6 +145,7 @@ describe("检索在候选前过滤", () => {
 describe("显式 id 和读写工具", () => {
   it("read_source 按 id、路径、按引用读都拒绝关着的口径，说清是哪个种类；记忆关着时 mem: 也拒绝", async () => {
     const app = await open();
+    await enableDefinitions(app, "personal");
     const write = await callTool(tool(app), "write_file", { space: "personal", path: "数据/口径/示例系统/订单.md", content: "# 订单\n\n- 系统：示例系统\n\n只统计已提交的。" });
     expect(write.isError, write.text).toBe(false);
     const id = /src:([\w-]+)/.exec(write.text)![1];
@@ -172,6 +174,7 @@ describe("显式 id 和读写工具", () => {
 
   it("口径关着：write_file 写不了、挪进挪出都不行，列表、扫描和按种类筛选都看不到；普通工作文件照常", async () => {
     const app = await open();
+    await enableDefinitions(app, "personal");
     const def = (await upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/订单.md", title: "订单", text: "订单口径：只统计 refund 之外的" })).id;
     const plain = await callTool(tool(app), "write_file", { space: "personal", path: "报告/本周", content: "本周 refund 的情况" });
     const plainId = /src:([\w-]+)/.exec(plain.text)![1];
@@ -238,6 +241,7 @@ describe("向插件发送候选", () => {
   it("插件召回不再问关着的种类，回读时排掉关着的子类；交给插件重排的候选里也没有", async () => {
     const app = await open();
     const api = registerProcessHooks(manifestSchema.parse({ id: "demo", name: "示例", permissions: { retriever: true, reranker: true } }), undo);
+    await enableDefinitions(app, "personal");
     const def = (await upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/退款.md", title: "退款口径", text: "退款口径 refund" })).id;
     const doc = (await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "退款说明", title: "退款说明", text: "退款说明 refund" })).id;
     await writePage(app, "personal", "people/小王", { meta: { title: "小王" }, body: "小王 refund" });

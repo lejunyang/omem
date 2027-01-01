@@ -3,6 +3,7 @@ import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { isOwner } from "../../../kernel/identity/permissions.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { actingMember } from "../acting.ts";
 import { runThread, space } from "../../../kernel/tools/scope.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
@@ -50,7 +51,7 @@ export function registerNominateDistillTool() {
         }
       }
       const by = [ctx.agentProfile, await modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || ctx.role || "agent";
-      const r = await nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, target: a.target, detail: a.detail, leads: a.leads, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId, userId: ctx.userId, readScope: ctx.spaces });
+      const r = await nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, target: a.target, detail: a.detail, leads: a.leads, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId, userId: ctx.userId, readScope: ctx.spaces, readers: readersFor(ctx) });
       const receipt = `已提名 ${r.id}（${STATUS_LABELS[r.status]}）${r.note ? `：${r.note}` : ""}`;
       return !a.target && (a.kind === "knowledge" || a.kind === "case") && await isOwner(ctx.app, ctx.userId)
         ? `${receipt}。可在「数据 → 知识 → 留下了什么」查看提名进度。` : receipt;

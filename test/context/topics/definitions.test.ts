@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 import { proposalUsers } from "../../kernel/proposals/fixtures.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { removeMember } from "../../../src/core/users.ts";
@@ -129,6 +129,7 @@ it("首次采用可以撤销，定义保留为停用。个人草稿和结果对�
 it("按同一字段筛选口径，不能把到账的字段和下单的用途拼起来。条件及字段类型不符拒绝", async () => {
   const text = ["# sales.orders", "- 种类：表", "## 字段和取值", "| 字段 | 含义 | 用途 |", "| --- | --- | --- |",
     "| paid_at | 到账时间 | 财务对账 |", "| created_at | 下单时间 | 按下单时间统计 |"].join("\n");
+  await enableDefinitions(app, space);
   await writeWorkFile(app, { spaceId: space, path: "数据/口径/示例系统/sales.orders.md", text });
   const check = (where: Definition["where"]) => previewTopic(view(), { space, scope: "personal", draft: { ...examples.dictionary, where } });
   const paid = { field: "definitions.column", op: "eq", value: "paid_at" } as const;

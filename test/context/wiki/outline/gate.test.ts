@@ -85,7 +85,7 @@ describe("新写的页先判该不该单独成页", () => {
   it("不该有的不核对、不发布，理由进这批汇报；点“还是发布”后核对并发布", async () => {
     await applyOutlineSet(app, "shop", "团队项目", "owner");
     gate = tool => tool("submit_page_gate", { verdict: "drop", reason: "记的是一次沟通，栏目说明里写明不收", quote: "周三和仓库电话沟通了一次" });
-    const { plan, write } = await planned(page("cases/call", "周三的沟通", { section: "cases", who: "值班的人" }));
+    const { plan, write } = await planned(page("cases/call", "周三的沟通", { kind: "case", section: "cases", who: "值班的人" }));
     expect(roles()).toEqual(["wiki-planner", "wiki-writer", "wiki-gate"]);
     const asked = calls.at(-1)!;
     expect(asked).toMatchObject({ profileId: "small", ownAI: true });

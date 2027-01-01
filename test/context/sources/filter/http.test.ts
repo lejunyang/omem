@@ -1,6 +1,10 @@
 import { mkdirSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { run } from "../../../../src/core/db.ts";
+import { writeWorkFile } from "../../../../src/context/sources/work.ts";
+import { listSources, upsertSource } from "../../../../src/context/sources/store.ts";
+import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import type { App } from "../../../../src/core/app.ts";
 import * as spaces from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
@@ -12,7 +16,7 @@ import { fileSource } from "../../../../src/context/sources/filter/share.ts";
 import { sourceShareProposalKind } from "../../../../src/context/sources/shared/provider.ts";
 import { submitProposal } from "../../../../src/kernel/proposals/service.ts";
 import "../../../../src/app/proposal-code.ts";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 import { addFilter } from "./fixture.ts";
 
 let app: App;
@@ -112,7 +116,7 @@ it("重新处理：自己的个人空间和自己管的空间才行", async () =
   await redone();
 });
 
-it("按标签找得到，助手的 list_sources 也一样", async () => {
+it("材料按标签查找，浏览时按权限去掉 Wiki 口径，工具和旧引用仍能读取", async () => {
   await bringText(app, "team", { text: "登录密码：Zx9!kkQ2", title: "环境说明" }, { userId: "lin" });
   await bringText(app, "team", { text: "周会纪要", title: "周会" }, { userId: "lin" });
   for (const invalid of ["limit=-1", "offset=-1", "limit=0.5", "offset=0.5"])
@@ -122,6 +126,41 @@ it("按标签找得到，助手的 list_sources 也一样", async () => {
   expect((await ask("lin", "GET", `/api/sources?space=team&label=${label}`)).body.sources.map((s: { title: string }) => s.title)).toEqual(["环境说明"]);
   const listed = await callTool({ app, userId: "lin", spaceId: "team", runId: null, spaces: null, tools: null, actor: "agent" }, "list_sources", { space: "team", label: "含账号或密钥" });
   expect(listed.text).toContain("共 1 个材料");
+
+  const work = (spaceId: string, path: string) => upsertSource(app, { spaceId, kind: "work", uri: "work/" + path, title: path.split("/").at(-1)!, text: "按已付款订单统计" });
+  await enableDefinitions(app, "team");
+  const shared = await writeWorkFile(app, { spaceId: "team", path: "数据/口径/订单/付款量.md", text: "# 付款量\n按已付款订单统计" });
+  const note = await work("team", "进展/周报.md");
+  const report = await work("team", "验收/报告.md");
+  const get = async (url: string, user = "lin") => {
+    const result = await ask(user, "GET", "/api/sources" + url);
+    expect(result.status).toBe(200);
+    return result.body;
+  };
+  const list = "?space=team&kind=work";
+  expect(await get(list + "&limit=1")).toMatchObject({ total: 2, sources: [{ id: note.id }] });
+  expect(await get(list + "&limit=1&offset=1")).toMatchObject({ total: 2, sources: [{ id: report.id }] });
+  expect(await get("/paths" + list)).toMatchObject([{ id: note.id }, { id: report.id }]);
+  expect(await get("/tree" + list + "&fold=1")).toMatchObject({ total: 2, nodes: [{ count: 2 }] });
+  const folder = "/tree?space=team&node=" + encodeURIComponent("work-dir:数据/口径/订单");
+  expect(await get(folder)).toMatchObject({ path: [], nodes: [] });
+  expect((await get("/" + shared.id)).text).toContain("按已付款订单统计");
+  expect((await listSources(app, { spaceId: "team", userId: "lin", kind: "work" })).total).toBe(3);
+  const byTitle = "q=" + encodeURIComponent("付款量");
+  expect((await get(list + "&" + byTitle)).total).toBe(0);
+  expect((await get("?" + byTitle, "owner")).sources).toMatchObject([{ id: shared.id }]);
+
+  await run(app.db, `insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by)
+    values('zhou','wiki.view','space','team','deny',?,'owner')`, new Date().toISOString());
+  expect((await get(list, "zhou")).total).toBe(3);
+  expect((await get(folder, "zhou")).nodes).toMatchObject([{ sourceId: shared.id }]);
+  expect((await get(folder)).nodes).toEqual([]);
+  await setVisibility(app, shared.id, "restricted", ["lin"]);
+  expect((await get(list)).total).toBe(3);
+  expect((await get(folder)).nodes).toMatchObject([{ sourceId: shared.id }]);
+  expect((await get(list, "zhou")).total).toBe(2);
+  const draft = await work("personal", "数据/口径/订单/付款量.md");
+  expect((await get("?space=personal&kind=work", "owner")).sources).toMatchObject([{ id: draft.id }]);
 });
 
 it("往这个空间去的要打码时，不给原件的分享条目；没有处理的照旧", async () => {

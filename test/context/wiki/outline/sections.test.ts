@@ -22,7 +22,7 @@ import { pagesToCheck } from "../../../../src/context/wiki/upkeep.ts";
 import { pageBase, readPage, writePage } from "../../../../src/context/wiki/store.ts";
 import { settleContextState } from "../../../../src/kernel/modules/context-state.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 
 const DAY = 86_400_000;
 const app = await testApp();
@@ -211,6 +211,7 @@ it("旧页归栏只改元数据，略过目录、个人卡和私密页，先核�
 
 it("目录只引用当前空间的口径、画像和工作线，按模块重新查权限、核实每份依据", async () => {
   for (const space of ["old", "help"]) {
+    await enableDefinitions(app, space);
     await writeWorkFile(app, { spaceId: space, path: `数据/口径/示例系统/orders-${space}.md`, text: `# 订单 ${space}\n- 别名：orders` });
     await upsertItem(app, undefined, { spaceId: space, title: `工作线 ${space}`, userId: "owner", kind: "line" }, "user");
   }

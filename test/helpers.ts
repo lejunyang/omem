@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { larkConfig, type LarkConfig } from "../src/adapters/channels/lark/module/config.ts";
 import { App } from "../src/core/app.ts";
-import { ensurePersonalSpace } from "../src/core/spaces.ts";
+import { ensurePersonalSpace, spaceDir } from "../src/core/spaces.ts";
 import { dbTurn, one, run } from "../src/core/db.ts";
 import { turnsIdle } from "../src/kernel/db/turn.ts";
 import { testBackend, useDatabaseHome } from "./test-database.ts";
@@ -23,6 +23,15 @@ export type TestLarkConfig = LarkConfig;
 export const testLarkConfig = (app: Pick<App, "config">): TestLarkConfig => larkConfig(app);
 
 export async function testApp(at?: string) { return openTestApp(at, testBackend); }
+
+/** 只在需要写数据口径的空间启用内置栏目。 */
+export async function enableDefinitions(app: App, ...spaces: string[]) {
+  for (const space of spaces) {
+    const dir = join(spaceDir(app, space), "sections");
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(new URL("../src/context/wiki/outline/templates/团队项目/analysis.md", import.meta.url), join(dir, "definition-guide.md"));
+  }
+}
 /** A SQLite app also on PostgreSQL or MySQL: for tests that compare the two backends or test the SQLite file itself. */
 export async function sqliteTestApp(at?: string) { return openTestApp(at, "sqlite"); }
 

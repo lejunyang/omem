@@ -46,7 +46,7 @@ import { publishDraft } from "./pages/publish.ts";
 import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
 import { editTask, reviseTask } from "./local-edit.ts";
-import { writeSection, type gateAI } from "./outline/planning.ts";
+import { reviewSection, writeSection, type gateAI } from "./outline/planning.ts";
 import { gateDraft, heldPage } from "./outline/gate.ts";
 import { askToContinue, type SampleSource } from "./outline/samples.ts";
 import { addExam, EXAM_NOTICE, examines, examLine, examPage, type ExamTotals, type PageExam } from "./outline/exam.ts";
@@ -283,6 +283,7 @@ async function checkerTask(ctx: RunContext, userId: string, spaceId: string, bri
       ? `抽检空间 ${spaceId} 已发布的页面 ${draft.slug}「${draft.title}」（类型 ${draft.kind}）。下面说的“草稿”就是这一页现在的正文；照核对草稿的标准逐条看，结论照常用 submit_page_check 交，没有人会当场改，所以每条写清原句和依据。`
       : `核对空间 ${spaceId} 的页面草稿 ${draft.slug}「${draft.title}」（类型 ${draft.kind}，第 ${round} 轮核对）。它还没有发布。`,
     `这页要回答：${brief.question}`,
+    await reviewSection(app, spaceId, brief, draft),
     await correctionLessons(app, spaceId),
     `## 草稿全文\n\n${draft.body}`,
     `## 草稿引用的材料行（宿主按引用摘出）\n\n${await citedExcerpts(app, draft.body, userId, readSpaces, undefined, ctx.run.id) || "（草稿没有可读的引用材料）"}`,

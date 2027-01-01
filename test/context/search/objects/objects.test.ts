@@ -6,13 +6,16 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
-import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { listSources, upsertSource } from "../../../../src/context/sources/store.ts";
+import { writeWorkFile } from "../../../../src/context/sources/work.ts";
+import { listSections, saveSection, sectionBase } from "../../../../src/context/wiki/outline/sections.ts";
+import { definitionTag, wikiDocument, wikiRecords } from "../../../../src/context/wiki/records/catalog.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { findObjects } from "../../../../src/context/search/objects/lookup.ts";
 import { rank } from "../../../../src/context/search/objects/rank.ts";
 import { catalog } from "../../../../src/context/search/objects/catalog.ts";
 import { closeReadProcess } from "../../../../src/context/search/read-process.ts";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 
 type App = Awaited<ReturnType<typeof testApp>>;
 const apps: App[] = [];
@@ -24,6 +27,7 @@ async function library() {
   const app = await testApp();
   apps.push(app);
   await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  await enableDefinitions(app, "team");
   await createUser(app, { id: "lin", name: "小林", email: "lin@example.com" });
   await addMember(app, "team", "lin", "reader");
   const audience = { app, readers: ["owner", "lin"], spaces: ["team"] };
@@ -32,6 +36,44 @@ async function library() {
   });
   return { app, audience, add };
 }
+
+it("个人空间按栏目收录口径，关闭后保留已发布的正文和检索入口，未接管的旧稿留在材料里", async () => {
+  const app = await testApp();
+  apps.push(app);
+  const spaceId = "personal", userId = "owner";
+  const files = async () => (await listSources(app, { spaceId, userId, browse: true, kind: "work" })).sources.map(s => s.id);
+  const lookup = async (query: string) => (await findObjects({ app, readers: [userId], spaces: [spaceId] },
+    { query, mode: "definitions" })).entries.map(r => r.id);
+  const records = async () => (await wikiRecords(app, userId, spaceId)).filter(r => r.kind === "definitions").map(r => r.sourceId);
+  const draft = await upsertSource(app, { spaceId, kind: "work", uri: "work/数据/口径/示例/退单.md", title: "退单", text: "# 退单\n- 别名：legacy_refund" });
+  const input = { spaceId, path: "数据/口径/示例/入账.md", text: "# 入账\n- 别名：daily_payment\n\n按支付日统计。" };
+  await expect(writeWorkFile(app, input)).rejects.toThrow(/栏目/);
+  expect(await records()).toEqual([]);
+  expect(await lookup("legacy_refund")).toEqual([]);
+  expect(await files()).toEqual([draft.id]);
+
+  await enableDefinitions(app, spaceId);
+  const first = await writeWorkFile(app, input);
+  const open = () => wikiDocument(app, userId, spaceId, "definitions", definitionTag(spaceId, first.id));
+  expect((await open()).body).toBe(input.text);
+  expect(await lookup("daily_payment")).toEqual([first.id]);
+  expect(await lookup("legacy_refund")).toEqual([draft.id]);
+  expect(await files()).toEqual([draft.id]);
+  const corrected = input.text.replace("支付日", "到账日");
+  const updated = await writeWorkFile(app, { ...input, text: corrected, base: first.revision });
+  expect(updated.id).toBe(first.id);
+  expect((await open()).body).toBe(corrected);
+
+  const section = listSections(app, spaceId).find(s => s.definitions)!;
+  await saveSection(app, spaceId, section.id, { definitions: false }, userId, sectionBase(section));
+  await expect(writeWorkFile(app, { ...input, base: updated.revision })).rejects.toThrow(/栏目/);
+  await expect(writeWorkFile(app, { spaceId, path: "数据/口径/示例/手续费.md", text: "# 手续费" })).rejects.toThrow(/栏目/);
+  expect((await open()).body).toBe(corrected);
+  expect(await records()).toEqual([first.id]);
+  expect(await lookup("daily_payment")).toEqual([first.id]);
+  expect(await lookup("legacy_refund")).toEqual([]);
+  expect(await files()).toEqual([draft.id]);
+});
 
 it("精确对象按完整表名，短名或字段给候选，别名和限定名不串表，代码示例不当声明", async () => {
   const { add, audience } = await library();

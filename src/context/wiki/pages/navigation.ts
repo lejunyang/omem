@@ -9,6 +9,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { space } from "../../../kernel/tools/scope.ts";
 import { sectionPages } from "../outline/pages.ts";
 import { sectionIdSchema } from "../outline/schema.ts";
+import { listSections } from "../outline/sections.ts";
 import { buildNav, folderOf, type NavNode } from "../store.ts";
 import { listPages, pagesWrittenAfter, type PageSummary } from "./storage.ts";
 
@@ -29,8 +30,8 @@ const summaryLength = { compact: 0, brief: 30, full: 100 };
 const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** 目录与页面各自分页。只在已核权的页面上计算标题、层级和数量。 */
-function overview(pages: PageSummary[], offset = 0) {
-  const children = buildNav(pages);
+function overview(pages: PageSummary[], sections: ReturnType<typeof listSections>, offset = 0) {
+  const children = buildNav(pages, sections);
   const dirs: NavNode[] = [];
   function collect(nodes: NavNode[]) {
     for (const n of nodes) if (n.folder) {
@@ -39,12 +40,12 @@ function overview(pages: PageSummary[], offset = 0) {
     }
   }
   collect(children);
-  dirs.sort((a, b) => a.folder! < b.folder! ? -1 : a.folder! > b.folder! ? 1 : 0);
+  if (!sections.length) dirs.sort((a, b) => a.folder! < b.folder! ? -1 : a.folder! > b.folder! ? 1 : 0);
   const lines = [`顶层 ${children.filter(n => !n.folder).length} 页（不含 index），共 ${dirs.length} 个目录`];
   const shown = dirs.slice(offset, offset + 60);
   for (const d of shown) {
     const path = d.folder!, direct = d.children.filter(n => !n.folder).length;
-    const name = d.slug && d.title && d.title !== path.split("/").at(-1) ? `「${truncate(singleLine(d.title), 40)}」` : "";
+    const name = (d.slug || d.section) && d.title && d.title !== path.split("/").at(-1) ? `「${truncate(singleLine(d.title), 40)}」` : "";
     lines.push(`${"  ".repeat(path.split("/").length - 1)}${path}/${name} 共 ${d.count} 页${d.count === direct ? "" : `（直接 ${direct}）`}`);
   }
   const next = offset + shown.length;
@@ -101,10 +102,11 @@ export async function listWikiPages(ctx: ToolContext, q: Query) {
     asOf && p.updatedAt > asOf ? { ...p, title: "", summary: "", staleSources: 0 } : p);
   if (!pages.length) return "（这个空间还没有页面）";
 
-  if (q.folder_offset !== undefined) return overview(pages, q.folder_offset);
+  const sections = () => ctx.view ? [] : listSections(app, id);
+  if (q.folder_offset !== undefined) return overview(pages, sections(), q.folder_offset);
   if (!scoped && pages.length > 80) {
     const top = pages.filter(p => !p.slug.includes("/"));
-    return `共 ${pages.length} 页，先看目录：\n${overview(pages)}\n\n顶层页面：\n${rows(top, q, asOf, true)}\n\n用 folder=<目录> 列某个目录的页面（direct 只看直属页），或用 query 在全库找页面。`;
+    return `共 ${pages.length} 页，先看目录：\n${overview(pages, sections())}\n\n顶层页面：\n${rows(top, q, asOf, true)}\n\n用 folder=<目录> 列某个目录的页面（direct 只看直属页），或用 query 在全库找页面。`;
   }
   const folder = q.folder?.replace(/^\/+|\/+$/g, "");
   let list = pages.filter(p => q.direct ? folderOf(p.slug) === (folder ?? "") : !folder || p.slug.startsWith(folder + "/"));
@@ -127,8 +129,8 @@ export async function listWikiPages(ctx: ToolContext, q: Query) {
   }
   if (!list.length) {
     if (q.query || q.section) return "没有匹配的页面。" + (q.section ? "旧页可能还未归栏，可去掉 section 再查。" : "");
-    return `${folder ? `目录 ${folder}` : "这里"}没有页面。\n${overview(pages)}`;
+    return `${folder ? `目录 ${folder}` : "这里"}没有页面。\n${overview(pages, sections())}`;
   }
-  const head = !scoped && pages.length > 20 ? `目录概况：\n${overview(pages)}\n\n` : "";
+  const head = !scoped && pages.length > 20 ? `目录概况：\n${overview(pages, sections())}\n\n` : "";
   return head + rows(list, q, asOf);
 }

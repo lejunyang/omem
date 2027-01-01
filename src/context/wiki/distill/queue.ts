@@ -6,6 +6,8 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { wikiWritesItself } from "../auto-writing.ts";
 import { PAGE_WAITS, pagesWait } from "../outline/state.ts";
 import { questionsAsked } from "./demand.ts";
+import { acceptsDefinitions } from "../outline/records.ts";
+import { dataEnabled, DATA_REVIEW } from "./data.ts";
 import { heldNominations } from "./held.ts";
 import type { NominationKind, NominationRow } from "./nominations.ts";
 import { slowNominations } from "./page-sources.ts";
@@ -55,6 +57,10 @@ export async function eligibleGroups(app: App, at: number, waiting: Awaited<Retu
   const ready: { key: string; rs: NominationRow[]; userId: string }[] = [];
   for (const [key, group] of groups) {
     const space = group[0].space_id, pages = isPages(group);
+    if (group[0].kind === "data" && (!dataEnabled() || !acceptsDefinitions(app, space))) {
+      for (const n of group) mark(n, "held", !dataEnabled() ? "口径未启用" : DATA_REVIEW);
+      continue;
+    }
     if (pages && (report || due(group, at))) {
       const wait = await pagesWait(app, space);
       if (wait) {

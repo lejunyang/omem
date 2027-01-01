@@ -1,5 +1,8 @@
 /** The Wiki folder tree as the navigation shows it (src/context/wiki/store.ts buildNav makes the nodes). */
-export type NavNode = { slug?: string; title: string; folder?: string; count?: number; stale?: number; children: NavNode[] };
+export type NavNode = {
+  slug?: string; title: string; folder?: string; count?: number; stale?: number; keywords?: string; children: NavNode[];
+  section?: string; views?: ("definitions" | "profiles" | "lines")[];
+};
 export type NavRow = { key: string; depth: number; node: NavNode; open: boolean; isFolder: boolean };
 
 /** Folder paths above a page: `a/b/c` → `a`, `a/b`. */
@@ -8,10 +11,51 @@ export function ancestors(slug: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
-/** Folders open the first time a space is seen: all top-level ones in a small wiki, otherwise only the way to the current page. */
+/** 记录地址不随栏目移动。显示时沿提纲找到它的实际父目录。 */
+export function navAncestors(nodes: NavNode[], current: string): string[] {
+  const route = ancestors(current);
+  if (!current.startsWith("~")) return route;
+  const root = current.split("/")[0];
+  function find(list: NavNode[]): string[] | undefined {
+    for (const node of list) {
+      if (!node.folder) continue;
+      if (node.folder === root) return [];
+      if (node.folder.startsWith("~")) continue;
+      const nested = find(node.children);
+      if (nested) return [node.folder, ...nested];
+    }
+  }
+  return [...find(nodes) ?? [], ...route];
+}
+
+/** 按提纲指定的位置插入记录，同一条只出现一次。没有对应的可见栏目时保留在顶层。 */
+export function withRecordFolders(nodes: NavNode[], records: NavNode[]): NavNode[] {
+  const available = new Map(records.map(n => [n.folder!, n]));
+  const present = (node: NavNode) => !!node.slug || !!node.children.length;
+  function place(node: NavNode): NavNode {
+    if (!node.folder) return node;
+    const shown: NavNode[] = [];
+    for (const view of node.views ?? []) {
+      const r = available.get("~" + view);
+      if (!r) continue;
+      shown.push(view === "lines" ? { ...r, title: "进行中的工作线" } : view === "profiles" ? { ...r, title: "实时画像" } : r);
+      available.delete("~" + view);
+    }
+    let extra = shown.reduce((n, row) => n + (row.count ?? 0), 0);
+    const children = node.children.map(child => {
+      const r = place(child);
+      extra += (r.count ?? 0) - (child.count ?? 0);
+      return r;
+    });
+    return { ...node, count: (node.count ?? 0) + extra, children: [...shown, ...children.filter(present)] };
+  }
+  return [...nodes.map(place).filter(present), ...available.values()];
+}
+
+/** 小型目录没有提纲时展开顶层。有提纲的空间先展示完整的栏目顺序。 */
 export function defaultOpen(nodes: NavNode[], current: string, total: number): Set<string> {
-  const out = new Set(ancestors(current));
-  if (total <= 60) for (const n of nodes) if (n.folder) out.add(n.folder);
+  const out = new Set(navAncestors(nodes, current));
+  if (total <= 60 && !nodes.some(n => n.section)) for (const n of nodes) if (n.folder && !n.folder.startsWith("~")) out.add(n.folder);
   return out;
 }
 
@@ -21,7 +65,8 @@ export function defaultOpen(nodes: NavNode[], current: string, total: number): S
  */
 export function flattenNav(nodes: NavNode[], open: Set<string>, filter = ""): NavRow[] {
   const f = filter.trim().toLowerCase();
-  const matches = (n: NavNode) => n.title.toLowerCase().includes(f) || (n.slug ?? "").toLowerCase().includes(f) || (n.folder ?? "").toLowerCase().includes(f);
+  const matches = (n: NavNode) => n.title.toLowerCase().includes(f) || (n.slug ?? "").toLowerCase().includes(f) ||
+    (n.folder ?? "").toLowerCase().includes(f) || !!n.keywords?.includes(f);
   // Whether the node or anything below it matches; a folder that matches itself keeps all its pages.
   const keep = new Map<NavNode, boolean>();
   const mark = (n: NavNode): boolean => {
@@ -39,7 +84,7 @@ export function flattenNav(nodes: NavNode[], open: Set<string>, filter = ""): Na
       const self = !f || matches(n);
       const isOpen = isFolder && (f ? true : open.has(n.folder!));
       rows.push({ key: isFolder ? `d:${n.folder}` : `p:${n.slug}`, depth, node: n, open: isOpen, isFolder });
-      if (isOpen) walk(n.children, depth + 1, !!f && self && isFolder);
+      if (isOpen) walk(n.children, depth + 1, parentMatches || (!!f && self && isFolder));
     }
   };
   walk(nodes, 0, false);

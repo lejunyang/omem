@@ -11,6 +11,7 @@ import { queueLeads } from "../../../../src/context/wiki/distill.ts";
 import { nominate } from "../../../../src/context/wiki/distill/nominations.ts";
 import { configSchema } from "../../../../src/core/config.ts";
 import { all, one, run, dbLater } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { insights } from "../../../../src/loops/insights/insights.ts";
 import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
@@ -19,7 +20,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { batchChats } from "../../../../src/kernel/asks/plans/layers.ts";
 import { noteVerdict } from "../../../../src/kernel/runs/handling.ts";
-import { rested, testApp } from "../../../helpers.ts";
+import { enableDefinitions, rested, testApp } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
 import { openBatch } from "./results/opened.ts";
 
@@ -318,10 +319,12 @@ it("别的入口看过的行，把结论附在材料后面，只取替这个人�
 });
 
 it("读到的口径当场提名，不进线索队列，任务里列出已有的条目", async () => {
-  const entry = await writeWorkFile(app, { spaceId: "personal", path: "数据/口径/埋点/refund_apply.md", text: "# refund_apply\n\n- 系统：埋点\n- 种类：事件\n" });
-  await writeWorkFile(app, { spaceId: "personal", path: "数据/口径/埋点/pay_done.md", text: "# pay_done\n\n- 系统：埋点\n- 种类：事件\n" });
-  const source = await append("chat:a", ["refund_apply 点申请退款时上报"]);
-  const { id } = (await scheduleIngest(app, "personal", [source]))!;
+  await createSpace(app, { id: "team", kind: "project", name: "项目 A" });
+  await enableDefinitions(app, "team");
+  const entry = await writeWorkFile(app, { spaceId: "team", path: "数据/口径/埋点/refund_apply.md", text: "# refund_apply\n\n- 系统：埋点\n- 种类：事件\n" });
+  await writeWorkFile(app, { spaceId: "team", path: "数据/口径/埋点/pay_done.md", text: "# pay_done\n\n- 系统：埋点\n- 种类：事件\n" });
+  const source = await append("chat:a", ["refund_apply 点申请退款时上报"], "normal", "team");
+  const { id } = (await scheduleIngest(app, "team", [source]))!;
   await read(id);
   const { task } = agent.mock.calls[0][1];
   expect(task).toContain(`src:${entry.id} 数据/口径/埋点/refund_apply.md`);

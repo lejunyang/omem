@@ -223,7 +223,7 @@ export function registerPageWriteTools() {
       asks: z.array(z.string()).optional().describe("用户会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
       replace_asks: z.boolean().optional().describe("true 替换已有问法（asks=[] 清空）；默认合并保留"),
       summary: z.string().optional().describe("一两句话：用户读完能得到什么；写整页必填，用 edits 时不改就不填"),
-      kind: z.string().min(1).optional().describe("可用 index、guide、concept、howto、reference、topic、person、project、log、case 或本空间已注册的插件类型。case：一个解决过的问题（现象、判断、原因、解法、适用条件），放在 cases/ 下"),
+      kind: z.string().min(1).optional().describe("可用 index、guide、concept、howto、reference、topic、person、project、log、case 或本空间已注册的插件类型。case：一个解决过的问题（现象、判断、原因、解法、适用条件），按栏目归档，没提纲放 cases/ 下"),
       body: z.string().optional().describe("整页正文 Markdown，不要再写一级标题；和 edits 只用一个"),
       edits: z.array(z.object({ old: z.string().min(1).describe("页面现在的原文，照样抄，要只对得上一处"), new: z.string().describe("改后的文字；删掉就传空") })).min(1).max(40).optional().describe("只改几处时用，不用再交 title、summary、body"),
       space: z.string().optional(),
@@ -288,7 +288,7 @@ export function registerPageWriteTools() {
       if (!existed && !draft && !forSomeone) await requireEditable(ctx.app, ctx.userId, id, slug);
       if (!existed && !forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
         await refuse(["nomination-required"], "后台运行里只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
-      const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, existed, run: job });
+      const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, beforeKind: previous?.meta.kind, existed, run: job });
       const check = async (body: string) => wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body, before, readable: ctx.spaces, restoreLost: await wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       const checked = await check(only ? a.body : a.body.replace(/^#\s+.+\n+/, ""));
       if (!existed && forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && matchesShelved(await listShelved(ctx.app, ctx.userId, id), slug, a.title))

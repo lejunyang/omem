@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { changesText, draftsChange, draftsProblem, entryNote, formProblem, newSectionId, recheckOptions, sectionPatch, stepText, toDraft, toForm,
+import { changesText, draftsChange, draftsProblem, entryNote, formProblem, newSectionId, recheckOptions, sectionMatches, sectionPatch, stepText, toDraft, toForm,
   type Outline, type ProposedSection } from "../../../../web/src/modules/wiki/lib/outline.ts";
 
 const section: ProposedSection = { id: "cases", name: "排查案例", answers: "先查什么", collect: "处理完的问题", skip: "", readers: ["客服"], when: "报错、不生效", kind: "case", folder: "cases",
@@ -25,6 +25,45 @@ it("改栏目只发改过的字段，去掉的规定发 null；新加的不发�
   expect(formProblem({ ...fresh, chars: 20 })).toContain("200");
   // 不是现成档位的天数也留着。
   expect(recheckOptions(45).at(-1)).toEqual({ value: 45, label: "45 天" });
+});
+
+it("收录数据口径由各栏目独立选择，编辑和审批都保留选择", () => {
+  const form = toForm(null);
+  expect(sectionPatch(form, null)).not.toHaveProperty("definitions");
+  form.definitions = true;
+  expect(sectionPatch(form, null)).toMatchObject({ definitions: true });
+  const enabled = { ...section, definitions: true };
+  expect(sectionMatches(enabled, "收录数据口径")).toBe(true);
+  expect(sectionMatches(section, "收录数据口径")).toBe(false);
+  expect(sectionPatch(toForm(enabled), enabled)).toEqual({});
+  expect(sectionPatch(toForm(enabled), section)).toEqual({ definitions: true });
+  expect(sectionPatch(toForm(section), enabled)).toEqual({ definitions: false });
+
+  const drafts = [toDraft(enabled), toDraft({ ...section, id: "rules", name: "规则" })];
+  expect(draftsChange(drafts).sections[0]).toEqual(enabled);
+  drafts[0].form.definitions = false;
+  drafts[1].form.definitions = true;
+  expect(changesText(drafts)).toBe("改了“排查案例”、“规则”");
+  expect(draftsChange(drafts).sections.map(s => !!s.definitions)).toEqual([false, true]);
+});
+
+it("选择画像和工作线只改变显示位置，取消最后一项发 null，提议保留两项", () => {
+  const form = toForm(null);
+  expect(sectionPatch(form, null)).not.toHaveProperty("views");
+  form.views.push("profiles", "lines");
+  expect(sectionPatch(form, null)).toMatchObject({ views: ["profiles", "lines"] });
+  const placed: ProposedSection = { ...section, definitions: true, views: ["profiles", "lines"] };
+  expect(sectionMatches(placed, "群聊画像")).toBe(true);
+  expect(sectionMatches(placed, "工作线")).toBe(true);
+  const draft = toDraft(placed);
+  expect(draftsChange([draft]).sections).toEqual([placed]);
+  expect(sectionPatch(draft.form, placed)).toEqual({});
+  draft.form.views.pop();
+  expect(sectionPatch(draft.form, placed)).toEqual({ views: ["profiles"] });
+  draft.form.views.pop();
+  expect(sectionPatch(draft.form, placed)).toEqual({ views: null });
+  expect(draftsChange([draft]).sections).toEqual([{ ...section, definitions: true }]);
+  expect(placed.views).toEqual(["profiles", "lines"]);
 });
 
 it("新栏目的文件名照目录来，不和现有的、写坏的撞上", () => {

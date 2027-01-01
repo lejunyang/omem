@@ -2,6 +2,8 @@
 import { chromium, type Browser, type Page, type Route } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { checkWikiRecords, openProfile, recordReply } from "./wiki-records.ts";
+
 const origin = "http://fixture.invalid";
 describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回", () => {
   let browser: Browser, page: Page;
@@ -206,6 +208,8 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.locator(".evidence").waitFor({ state: "hidden" });
   });
 
+  it("业务目录在 Wiki 内打开完整正文，切换空间不串页", () => checkWikiRecords(page, origin));
+
   it("Wiki 正文和预览按各自页面解析路径，跨空间页链保留小节", async () => {
     const body = [
       "[到账规则](../rules/time.md#例外) [另一空间](omem://spaces/other/wiki/rules/time.md#例外) [[rules/time|旧写法]]",
@@ -226,10 +230,8 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
       if (path === "/api/me") return reply({ id: "demo", role: "owner", perms: [], spaces: null, wiki: ["shop"], manages: null });
       if (path === "/api/modules") return reply([{ id: "wiki" }]);
       if (path === "/api/modules/context") return reply({ activeContextIds: ["pages", "sources", "people"] });
-      if (path === "/api/wiki/other/directory/people") return reply([
-        { type: "person", id: "example", title: "示例", facts: [], href: "omem://spaces/other/profiles/人物/示例" },
-        { type: "chat", id: "other", title: "缺少地址", facts: [] },
-      ]);
+      const record = recordReply(path, route);
+      if (record) return record;
       if (path === "/api/spaces") return reply(["shop", "other"].map(id => ({ id, name: id, kind: "project" })));
       if (path === "/api/plugins" || path === "/api/wiki/kinds" || path.endsWith("/shelved")) return reply([]);
       if (path === "/api/events") return route.fulfill({ status: 204 });
@@ -317,10 +319,7 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     expect(await copied()).toBe("omem://spaces/other/wiki/rules/time.md#例外");
     expect(await article.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await page.getByRole("button", { name: "目录", exact: true }).click();
-    await page.getByRole("button", { name: "画像", exact: true }).click();
-    await page.getByRole("button", { name: "复制引用 · 示例" }).click();
-    expect(await copied()).toBe("omem://spaces/other/profiles/人物/示例");
-    expect(await page.getByRole("button", { name: "复制引用 · 缺少地址" }).count()).toBe(0);
+    await openProfile(page);
     await page.goto(origin + "/#/wiki/retired/archive?ref=archive#例外");
     await article.getByText("shop 的例外").waitFor();
     expect(decodeURIComponent(page.url())).toContain("/#/wiki/shop/rules/time?ref=archive#例外");

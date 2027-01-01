@@ -4,6 +4,8 @@ import { prepareArchive, finishArchive, movable, moveSource } from "./intake/arc
 import { applyAttentionRules, effectiveLevel, relocateNotes } from "./intake/attention.ts";
 import { levelSql } from "./intake/level-sql.ts";
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
+import { wikiDefinitions } from "./catalog/wiki-definitions.ts";
+import { definitionBinding, removeDefinition } from "../wiki/records/files.ts";
 import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./links/duplicates.ts";
 import { forgetVersions, keepVersion } from "./versions.ts";
@@ -149,7 +151,7 @@ export class WrittenElsewhere extends Error {
  * Store the latest version of a source and rebuild its chunks/index. This table has the newest
  * original only (what a document said before is in versions.ts); conversation sources append.
  */
-export async function upsertSource(app: App, input: UpsertInput, opts?: { forgetOnTextChange: boolean }): Promise<UpsertResult> {
+export async function upsertSource(app: App, input: UpsertInput, opts?: { forgetOnTextChange?: boolean; definitionIndex?: boolean }): Promise<UpsertResult> {
   watchCatalog(app);
   const prepared = await prepareArchive(app, input);
   if (prepared) {
@@ -169,6 +171,8 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
     input.uri,
   );
   if (input.goesOn !== undefined && existing && !existing.deleted_at && existing.id !== input.goesOn) throw new WrittenElsewhere(existing.id);
+  if (existing?.kind === "work" && !opts?.definitionIndex && await definitionBinding(app, existing.id))
+    throw new HttpError(409, "这份口径已由 Wiki 维护，请打开数据口径编辑正文。");
   // Deleted on purpose (kernel/identity/capture/blocks.ts): what collects by itself does not bring it back; someone adding it by hand does.
   const collected = input.archive || input.kind === "chat" || input.kind === "conversation" || !!input.meta?.originKey;
   const blocked = collected && (!existing || !!existing.deleted_at)
@@ -336,6 +340,7 @@ export async function deleteSource(app: App, id: string) {
 
 /** The same tombstone inside the caller's transaction; the caller emits the change once it commits. */
 export async function deleteSourceInTransaction(app: App, id: string) {
+  await removeDefinition(app, id);
   await clearIndex(app, id);
   await run(app.db, "delete from work_products where source_id=?", id);
   await run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
@@ -346,6 +351,7 @@ export async function deleteSourceInTransaction(app: App, id: string) {
 /** Remove an original and its index without a tombstone (temporary copies nothing cites for long). */
 export async function purgeSource(app: App, id: string) {
   await tx(app.db, async () => {
+    await removeDefinition(app, id);
     await clearIndex(app, id);
     await run(app.db, "delete from sources where id = ?", id);
     await forgetVersions(app, id);
@@ -364,6 +370,7 @@ export async function purgeSources(app: App, ids: string[], budgetMs = Infinity)
   let n = 0;
   await tx(app.db, async () => {
     for (const id of ids) {
+      await removeDefinition(app, id);
       await clearIndex(app, id);
       await run(app.db, "delete from sources where id = ?", id);
       await forgetVersions(app, id);
@@ -442,7 +449,7 @@ export async function readSource(app: App, id: string, from?: number, to?: numbe
   return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
 }
 
-export async function listSources(app: App, opts: { userId?: string; readers?: readonly string[]; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; workBody?: boolean; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
+export async function listSources(app: App, opts: { browse?: boolean; userId?: string; readers?: readonly string[]; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; workBody?: boolean; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.readers && opts.readers.length > 1) {
@@ -467,6 +474,10 @@ export async function listSources(app: App, opts: { userId?: string; readers?: r
   if (opts.level) {
     where.push(opts.level === "normal" ? `${levelSql("sources")} is null` : `${levelSql("sources")} = ?`);
     if (opts.level !== "normal") params.push(opts.level);
+  }
+  if (opts.browse && opts.userId) {
+    const omit = await wikiDefinitions(app, opts.userId, opts.spaceId, opts.kind);
+    if (omit) { where.push(`not (${omit.sql})`); params.push(...omit.params); }
   }
   if (opts.kind) {
     where.push("kind = ?");
@@ -511,13 +522,17 @@ export async function listSources(app: App, opts: { userId?: string; readers?: r
  * page is wrong (folder counts, missing folders), and paging a collapsed tree never scrolls.
  * Only what the tree shows, no line counts (those scan every text).
  */
-export async function listSourcePaths(app: App, opts: { userId?: string; spaceId: string; kind?: string; q?: string }) {
+export async function listSourcePaths(app: App, opts: { browse?: boolean; userId?: string; spaceId: string; kind?: string; q?: string }) {
   const where = ["space_id = ?", "deleted_at is null"];
   const params: string[] = [opts.spaceId];
   if (opts.userId) {
     const filter = await restrictedSourceFilter(app, opts.userId);
     where.push(filter.sql);
     params.push(...filter.params);
+  }
+  if (opts.browse && opts.userId) {
+    const omit = await wikiDefinitions(app, opts.userId, opts.spaceId, opts.kind);
+    if (omit) { where.push(`not (${omit.sql})`); params.push(...omit.params); }
   }
   if (opts.kind) where.push("kind = ?"), params.push(opts.kind);
   if (opts.q) where.push("(title like ? or uri like ?)"), params.push(`%${opts.q}%`, `%${opts.q}%`);

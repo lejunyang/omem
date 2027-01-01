@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 import { one } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { accessibleSpaces, addMember, createUser, personalSpaceId, setUserRole } from "../../../../src/core/users.ts";
@@ -138,6 +138,7 @@ it("Wiki 页：团队空间到全库，没配全库 409；只有能管理设置�
 
 it("口径：团队空间到全库，没配全库 409；受限的源不能提；只有能管理设置的人能采纳，新口径在全库空间", async () => {
   const app = await setup(false);
+  await enableDefinitions(app, "mall", LIB);
   const path = "数据/口径/示例系统/订单.md";
   const body = "# 订单\n\n- 系统：示例系统\n- 种类：表\n- 完整表名：sales.orders\n- 别名：orders\n- 最近确认：2026-12-13\n\n## 字段和取值\norder_id：订单号。";
   const source = await writeWorkFile(app, { spaceId: "mall", path, text: body });

@@ -62,7 +62,7 @@ export const definitionGaps: Record<DefinitionGap, string> = {
 };
 export type DefinitionLayout = { fields: number; uses: number; questions: number; anchored: number;
   rows: number; mapped: number; gaps: DefinitionGap[]; examples: string[] };
-export type DataFile = { layout?: DefinitionLayout | null; id: string; title: string; path: string; kind: "catalog" | "plan" | "note" | "report" | "definition"; itemId: string | null; spaceId: string; updatedAt: string; process?: boolean; system?: string; aliases?: string[]; tableName?: string | null; nameIssues?: ("short" | "multiple" | "duplicate" | "shared")[]; lastConfirmed?: string | null; unsettled?: number; uses?: number };
+export type DataFile = { restricted?: boolean; layout?: DefinitionLayout | null; id: string; title: string; path: string; kind: "catalog" | "plan" | "note" | "report" | "definition"; itemId: string | null; spaceId: string; updatedAt: string; process?: boolean; system?: string; aliases?: string[]; tableName?: string | null; nameIssues?: ("short" | "multiple" | "duplicate" | "shared")[]; lastConfirmed?: string | null; unsettled?: number; uses?: number };
 
 export const SCHEDULE: Record<string, string> = { none: "按需取", hourly: "每小时", daily: "每天", weekly: "每周" };
 export const SCHEDULES = [{ value: "none", label: "按需取（用到时才取）" }, { value: "hourly", label: "每小时" }, { value: "daily", label: "每天" }, { value: "weekly", label: "每周" }];

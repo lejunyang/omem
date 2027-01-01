@@ -21,7 +21,7 @@ export async function resolveReference(href: string) {
   const link = knowledgeTarget(href);
   if (!link) throw new Error(unavailable);
   const query = new URLSearchParams({ href: link.href });
-  const result = await get<Reference & { fromSpace?: string }>(`/api/references/resolve?${query}`);
+  const result = await get<Reference & { fromSpace?: string; wikiSlug?: string }>(`/api/references/resolve?${query}`);
   const expected = { wiki: "page", sources: "source", definitions: "source", profiles: "profile", lines: "line" };
   const moved = (result.type === "source" || result.type === "page") && result.fromSpace === link.target.space;
   if (result.type !== expected[link.target.kind] || (result.space !== link.target.space && !moved)) throw new Error(unavailable);
@@ -42,7 +42,7 @@ async function follow(a: HTMLAnchorElement, href: string, opts: Options, inDrawe
   const link = knowledgeTarget(href);
   if (!link) return toast("引用路径无效。", "error");
   const drawer = inDrawer || opts.preview;
-  if (link.target.kind === "profiles" || (drawer && link.target.kind === "lines")) {
+  if (drawer && (link.target.kind === "profiles" || link.target.kind === "lines")) {
     return openCitation({ kind: "record", href }, !inDrawer);
   }
   const turn = sequence, viewer = accessKey(), url = location.href, top = state.trail.at(-1);
@@ -50,7 +50,11 @@ async function follow(a: HTMLAnchorElement, href: string, opts: Options, inDrawe
   try {
     const ref = await resolveReference(href);
     if (!active()) return;
-    if (ref.type === "source") {
+    if (!drawer && ref.wikiSlug?.startsWith("~" + link.target.kind + "/")) {
+      opts.go(pageRoute(ref.space, ref.wikiSlug));
+    } else if (ref.type === "profile") {
+      openCitation({ kind: "record", href }, !inDrawer);
+    } else if (ref.type === "source") {
       openCitation({ kind: "source", id: ref.id, from: ref.from, to: ref.to, holder: opts.holder, label: a.textContent ?? "" }, !inDrawer);
     } else if (ref.type === "page") {
       if (drawer) openCitation({ kind: "page", space: ref.space, slug: ref.slug, fragment: ref.fragment }, !inDrawer);

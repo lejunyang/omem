@@ -292,7 +292,7 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
-if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions"].includes(name))) {
+if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
     body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
@@ -305,6 +305,19 @@ if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outlin
   await saveSection(app, "shop", section, { ...opt, mappings: [
     { field: "usage", heading: "什么时候用", mode: "required" }, { field: "warning", heading: "注意事项", mode: "hint" },
   ] }, "owner");
+}
+
+async function demoDefinitions(space: string, user: string) {
+  const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
+  await saveSection(app, space, "reports", { name: "报表与指标", folder: "reports", kind: "guide", definitions: true,
+    answers: "每份报表适合回答什么问题，用什么时间范围和统计对象", when: "怎么看数、统计时间、去重方式",
+    body: "## 适用场景\n\n说明对象、时间与统计粒度。\n\n## 口径选择\n\n链接对应的口径和原始依据。" }, user);
+}
+
+if (serveOnly || !only || only.some(name => ["wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names", "source-product", "wiki-outline"].includes(name))) {
+  await demoDefinitions("shop", "owner");
+  await writePage(app, "shop", "reports/index", { meta: { title: "怎样选择统计时间", kind: "index" },
+    body: "新增订单按下单日统计，核对实际入账用到账日。各字段的含义见数据口径。" }, { actor: "user" });
 }
 
 // ---- Wiki: one page drawing on several kinds of material ----------------------------------------
@@ -1973,8 +1986,8 @@ const rewriteThread = await seedPairRewrite(app);
       const detail = name === "sales.orders" ? [
         "## 字段和取值", "- created_at：下单日期", "- paid_at：到账日期",
         "## 用途和适用场景", "字段 | 用途 | 问法 | 不适用 | 依据", "---|---|---|---|---",
-        `paid_at | 核对入账 | 上周实际到账的订单有几笔？ | 不能按下单日统计 | src:${terms.id}#L2-L2`,
-        `created_at | 跟踪新订单 | 昨天一共下了多少单？ | 不能代替到账时间 | src:${terms.id}#L1-L1`,
+        `paid_at | 核对入账 | 上周实际到账的订单有几笔？ | 不能按下单日统计 | [到账日](src:${terms.id}#L2-L2)`,
+        `created_at | 跟踪新订单 | 昨天一共下了多少单？ | 不能代替到账时间 | [下单日](src:${terms.id}#L1-L1)`,
       ] : name ? ["## 是什么", "包含上个月以前的订单。", "## 问法", "- 怎么查上个季度的历史订单？",
         "## 字段和取值", "要查什么 | 字段和条件", "---|---", "历史入账 | paid_at 有值"]
         : ["## 用途和适用场景", "核对每笔退款的支付状态。", "## 字段和取值", "- refunded_at：实际退款时间"];
@@ -2900,6 +2913,7 @@ async function seedScenarioB() {
   await addMember(app, team, wang, "editor");
   await addMember(app, team, chen, "manager");
   await addMember(app, team, zhao, "editor");
+  await demoDefinitions(team, chen);
   app.config.members.librarySpace = library;
   await grantLibraryReaders(app);
   app.config.members.assist.people[wang] = { ...app.config.members.assist.people[wang], skills: true };
@@ -2922,6 +2936,7 @@ async function seedScenarioB() {
   const page = await writePage(app, personal, "notes/weekly-format", { meta: { title: "周报格式", kind: "guide" }, body: "周报分三段：做完的、卡住的、下周的。\n" }, { actor: "user" });
   const metricPath = "数据/口径/示例系统/周报条目.md";
   const metricText = "# 周报条目\n\n- 系统：示例系统\n- 种类：表\n- 完整表名：reports.weekly_items\n- 别名：weekly_items\n- 最近确认：2026-12-13\n\n## 字段和取值\nitem_id：条目号。";
+  await demoDefinitions(personal, wang);
   const metric = await writeWorkFile(app, { spaceId: personal, path: metricPath, text: metricText });
   const material = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-plan", title: "下周排期草稿", text: "第一行：先定范围\n第二行：再排人" });
   const wide = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-glossary", title: "周报用词表", text: "进展：本周做完的\n风险：可能延期的" });
@@ -3389,8 +3404,8 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   // The proposals to decide, by line; one opened: its chart by device, why it exists, where it came from, 保留 / 改 / 不要.
   { name: "insights-table-names", path: "/insights?tab=work", space: "shop", prepare: async (p) => {
-    await p.getByRole("button", { name: /口径条目/ }).first().click();
-    await p.locator(".sheet .entry").filter({ hasText: "缺少完整表名" }).waitFor();
+    await p.locator('.files a[href="#/wiki/shop/~definitions"]').click();
+    await p.locator(".wiki-records .entry").filter({ hasText: "缺少完整表名" }).first().waitFor();
     await p.mouse.move(4, 4);
   } },
   { name: "insights-work", path: "/insights?tab=work", space: "shop", prepare: async (p) => {
@@ -3458,9 +3473,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("navigation", { name: "问题清单翻页" }).waitFor();
     await p.mouse.move(4, 4);
   } },
-  { name: "wiki-directory", path: "/wiki/shop/refund/amount", prepare: async p => {
-    await p.getByRole("button", { name: /数据口径 · 画像/ }).click();
-    await p.locator(".directory article").first().waitFor();
+  { name: "wiki-directory", path: "/wiki/shop/~definitions", space: "shop", prepare: async p => {
+    await p.locator(".wiki-records .entry").filter({ hasText: "sales.orders" }).getByRole("link", { name: "订单", exact: true }).click();
+    await p.locator(".record-page").getByText("字段和取值").first().waitFor();
     await p.mouse.move(4, 4);
   } },
   { name: "wiki-section-fields", path: "/wiki/shop/refund/receipts?outline=1", space: "shop", prepare: async p => {

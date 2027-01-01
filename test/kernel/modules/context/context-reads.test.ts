@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../../src/core/users.ts";
 import { run } from "../../../../src/core/db.ts";
@@ -30,6 +30,7 @@ const text = [
 beforeEach(async () => {
   app = await testApp();
   await createSpace(app, { id: spaceId, name: "项目 A" });
+  await enableDefinitions(app, spaceId);
   await createUser(app, { id: "reader", name: "小林" });
   await addMember(app, spaceId, "reader", "editor");
 });

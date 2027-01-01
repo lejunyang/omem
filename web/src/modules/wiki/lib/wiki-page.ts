@@ -1,4 +1,5 @@
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { recordPath, useRecordTree } from "./record-tree";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError, get, onServerEvent, post, put, type Run } from "../../../api";
 import type { StalePage, Upkeep } from "../components/WikiAttention.vue";
@@ -53,6 +54,8 @@ export function useWikiPage() {
     return Array.isArray(s) ? s.join("/") : s || "";
   });
   const nav = ref<NavNode[]>([]);
+  const records = reactive(useRecordTree(space, viewer, computed(() => canRead.value && listed.value), nav));
+  const record = computed(() => recordPath(slug.value));
   const pages = ref<PageSummary[]>([]);
   const aliases = ref<string[]>([]);
   const stalePageList = ref<StalePage[]>([]);
@@ -202,6 +205,12 @@ export function useWikiPage() {
     editing.value = false;
     version.value = null;
     notFound.value = false;
+    if (record.value) {
+      page.value = null;
+      pageLoading.value = false;
+      toc.value = [];
+      return;
+    }
     const target = slug.value || (pages.value.some((p) => p.slug === "index") ? "index" : "");
     if (!target) { page.value = null; pageLoading.value = false; return; }
     if (!page.value || page.value.slug !== target) pageLoading.value = true;
@@ -268,7 +277,7 @@ export function useWikiPage() {
       reloadSpace();
       if (page.value && e.id === page.value.id && !editing.value) void loadPage();
     }
-    if (e.type === "run") reloadSpace();
+    if (e.type === "run" || e.type === "changed" && e.entity === "space" && e.id === space.value) reloadSpace();
   });
   onBeforeUnmount(() => {
     disposed = true;
@@ -286,7 +295,7 @@ export function useWikiPage() {
 
   // Old paths of moved pages count as existing, so a link to one is not shown as missing.
   const slugs = computed(() => [...pages.value.map((p) => p.slug), ...aliases.value]);
-  const currentSlug = computed(() => page.value?.slug ?? "");
+  const currentSlug = computed(() => record.value ? slug.value : page.value?.slug ?? "");
   const hasHome = computed(() => pages.value.some((p) => p.slug === "index"));
   const staleSources = computed(() => page.value?.context.sources.filter((s) => s.stale || s.deleted) ?? []);
   const titles = computed(() => Object.fromEntries(pages.value.map((p) => [p.slug, p.title])));
@@ -313,7 +322,7 @@ export function useWikiPage() {
       return { title: f?.title ?? parts[i], slug: f?.slug };
     });
   });
-  const topFolders = computed(() => nav.value.filter((n) => n.folder !== undefined));
+  const topFolders = computed(() => records.tree.filter((n) => n.folder !== undefined));
   const topPages = computed(() => nav.value.filter((n) => n.folder === undefined && n.slug));
   const tree = ref<InstanceType<typeof WikiTree>>();
   function showFolder(path: string) {
@@ -358,6 +367,6 @@ export function useWikiPage() {
     draft, startEdit, saveEdit, editProblem, resumeEdit, priorDraft, savingEdit, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
     lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
     loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
-    topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,
+    topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate, records, record,
   };
 }

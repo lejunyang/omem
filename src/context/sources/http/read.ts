@@ -2,6 +2,7 @@ import { seqEvery, seqMap } from "../../../core/seq.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { wikiDefinitions } from "../catalog/wiki-definitions.ts";
 import { workRevision } from "../work.ts";
 import { LEVELS, setNodeLevel, sourceNotes } from "../intake/attention.ts";
 import { lastIngest } from "../intake/ingest-result.ts";
@@ -36,7 +37,9 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
       hidden = new Set(hidden);
       for (const r of (await catalog(app, o.space)).rows.values()) if (closedClassOf("sources", r)) hidden.add(r.id);
     }
-    return treeChildren(app, o.space, o.node, { hiddenSources: hidden, kind: o.kind, level: o.level, q: o.q, fold: o.fold === "1" });
+    const omit = await wikiDefinitions(app, who(req), o.space, o.kind);
+    const omittedSources = omit && new Set((await all<{ id: string }>(app.db, `select id from sources where ${omit.sql}`, ...omit.params)).map(r => r.id));
+    return treeChildren(app, o.space, o.node, { omittedSources, hiddenSources: hidden, kind: o.kind, level: o.level, q: o.q, fold: o.fold === "1" });
   }));
   // A level for a whole folder of the catalog (and what arrives there later).
   server.put("/api/sources/node-level", async (req) => {
@@ -58,7 +61,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   server.get("/api/sources/versions", async () => ({ ...await versionUsage(app), days: app.config.materials.versions.days }));
   server.get("/api/sources/paths", async (req) => {
     const o = q(z.object({ space: z.string(), kind: z.string().optional(), q: z.string().optional() }), req.query);
-    return listSourcePaths(app, { userId: who(req), spaceId: o.space, kind: o.kind, q: o.q });
+    return listSourcePaths(app, { browse: true, userId: who(req), spaceId: o.space, kind: o.kind, q: o.q });
   });
   server.get("/api/sources/resolve", async (req) => dbRead(async () => {
     const o = q(z.object({ uri: z.string().min(1), space: z.string().optional() }), req.query);
@@ -160,11 +163,12 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     return { ok: true };
   });
   server.get("/api/profiles", async (req) => {
-    const o = q(z.object({ subject: z.string().min(1) }), req.query);
+    const o = q(z.object({ subject: z.string().min(1), space: z.string().min(1).optional() }), req.query);
     const { readProfile } = await import("../profiles.ts");
     const user = who(req);
     const writable = retractableBy(user);
-    const p = await readProfile(app, user, o.subject, { includeStale: true });
+    if (o.space && !await can(app, user, "sources.view", o.space)) throw new HttpError(404, "找不到这个空间的画像");
+    const p = await readProfile(app, user, o.subject, { includeStale: !o.space, scope: o.space ? [o.space] : null });
     return { ...p, facts: await seqMap(p.facts, async (f) => ({ ...f, canRetract: await writable(f.refs.map((r) => /^src:([A-Za-z0-9_-]+)/.exec(r)?.[1] ?? "")) })) };
   });
   server.get("/api/profiles/person-of-page", async (req) => {

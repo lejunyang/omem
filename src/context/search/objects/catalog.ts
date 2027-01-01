@@ -6,6 +6,8 @@ import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { hiddenPrivateFor, readableSourceIdsFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { definitionFields } from "../../metrics/fields.ts";
 import { DEF_DIR, isCatalogPath, isDefinitionPath } from "../../metrics/definitions.ts";
+import { acceptsDefinitions } from "../../wiki/outline/records.ts";
+import { bindingKey } from "../../wiki/records/indexed.ts";
 import { flagsFromMeta } from "../../sources/guard.ts";
 import { effectiveLevel, notesOf, notesOn, type SourceNote } from "../../sources/intake/attention.ts";
 
@@ -38,11 +40,14 @@ export async function permitted({ app, readers, spaces }: Audience, cap: "source
 
 async function workIn({ app, readers }: Audience, space: string, focus?: Focus) {
   // Excluded files are not candidates, even for a literal name.
-  const rows = (await all<Source & { body: string }>(app.db, `select id,space_id,kind,uri,title,hash,meta,
-      attention,attention_by,node_level,node_level_by,case when uri like ? then text else '' end as body
+  let enabled: boolean | undefined;
+  const rows = (await all<Source & { body: string; published: number }>(app.db, `select id,space_id,kind,uri,title,hash,meta,
+      attention,attention_by,node_level,node_level_by,case when uri like ? then text else '' end as body,
+      case when uri like ? and exists (select 1 from kv where key=concat(?,sources.id)) then 1 else 0 end as published
       from sources where space_id=? and kind='work' and deleted_at is null and visibility <> 'private' order by id`,
-    `work/${DEF_DIR}/%`, space))
+    `work/${DEF_DIR}/%`, `work/${DEF_DIR}/%`, bindingKey(""), space))
     .filter(r => !closedClassOf("sources", r) && effectiveLevel(r).level !== "ignore" &&
+      (!isDefinitionPath(r.uri) || r.published || (enabled ??= acceptsDefinitions(app, space))) &&
       (!focus || isDefinitionPath(r.uri) === (focus === "definitions")));
   if (!rows.length) return [];
   const visible = await readableSourceIdsFor(app, readers, rows.map(r => r.id), space);

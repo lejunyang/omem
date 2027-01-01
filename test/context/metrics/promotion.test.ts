@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 import Fastify from "fastify";
 import { all, run } from "../../../src/core/db.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
@@ -28,6 +28,7 @@ const body = "# 订单\n\n- 系统：示例系统\n- 种类：数据集\n- 别�
 async function workSetup() {
   const app = await testApp(); apps.push(app);
   await createSpace(app, { id: "project-a", name: "项目 A" });
+  await enableDefinitions(app, "project-a");
   return app;
 }
 
@@ -82,6 +83,7 @@ async function setup(content = body) {
   await addMember(app, "project-a", "writer", "reader");
   await addMember(app, "project-a", "lead", "manager");
   await addMember(app, "project-a", "reader", "reader");
+  await enableDefinitions(app, personalSpaceId("writer"));
   const source = await writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${content}\n\n## 私人查询过程\n私稿：个人安排和私有事项。`,
     expires: "30d", links: { item: "private-item", rule: "private-rule" }, runId: "private-run" });
   const input = { source: `src:${source.id}`, to: { level: "space" as const, spaceId: "project-a" },

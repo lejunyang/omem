@@ -12,7 +12,7 @@ import { capAnywhere } from "../../../lib/caps";
  * a key person — each with the lines it rests on and “有误”. Shows nothing on a page that is no card
  * or whose person is not known.
  */
-const props = defineProps<{ slug: string }>();
+const props = defineProps<{ slug: string; space: string }>();
 
 const subject = ref<string | null>(null);
 const facts = ref<ProfileFact[]>([]);
@@ -28,7 +28,7 @@ async function load() {
     if (n !== seq) return;
     subject.value = s;
     if (!s) return;
-    const p = await loadProfile(s).catch(() => null);
+    const p = await loadProfile(s, props.space).catch(() => null);
     if (n === seq) facts.value = p?.facts ?? [];
   } finally {
     if (n === seq) loading.value = false;

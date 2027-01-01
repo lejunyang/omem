@@ -138,6 +138,10 @@ export async function readSpacesFor(app: App, space: string, list: NominationRow
   for (const n of list) {
     if (n.origin_space) spaces.add(n.origin_space);
     for (const ref of json<string[]>(n.refs, [])) {
+      if (n.kind === "data" && ref.startsWith("src:")) {
+        const source = await one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", ref.slice(4).split("#")[0]);
+        if (source) spaces.add(source.space_id);
+      }
       const id = evidenceRunId(ref);
       const r = id && await runLocation(app, id);
       if (r && r.space_id) spaces.add(r.space_id);

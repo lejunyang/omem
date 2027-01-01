@@ -10,7 +10,7 @@ import { workBase, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { insertEntry, markRevoked } from "../../../src/context/sources/shared/entries.ts";
 import { coverage } from "../../../src/context/metrics/definition/quality.ts";
 import { evidenceState, type CheckedDefinition } from "../../../src/context/metrics/definition/review.ts";
-import { testApp } from "../../helpers.ts";
+import { enableDefinitions, testApp } from "../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 const spaceId = "team";
@@ -30,6 +30,7 @@ const select = async (id: string, readers = ["owner"], revision?: string) =>
 beforeEach(async () => {
   app = await testApp();
   for (const id of ["team", "other"]) await createSpace(app, { id, name: "空间 " + id });
+  await enableDefinitions(app, spaceId);
   await createUser(app, { id: "lin", name: "小林" });
   await addMember(app, spaceId, "lin", "reader");
 });
@@ -40,7 +41,7 @@ it("旧格式允许保存。写入回执列缺项，缺少用途和行段时不�
   const ctx: ToolContext = { app, spaceId, spaces: [spaceId], userId: "owner", runId: null, actor: "agent", tools: null };
   const result = await callTool(ctx, "write_file", { space: spaceId, path, content: text });
   expect(result.isError, result.text).toBe(false);
-  expect(result.text).toMatch(/已新建工作文件.*\n工作文件修订 w\w+\n口径写法建议/);
+  expect(result.text).toMatch(/已新建Wiki 数据口径.*\nWiki 数据口径修订 w\w+\n口径写法建议/);
   expect(result.text).toContain("适用场景");
   expect(coverage(path, text)).toMatchObject({ gaps: ["usage", "question", "anchor"], rows: 0, mapped: 0 });
   expect(coverage(path, text + "\n## 问法\n- 哪笔已到账？ src:report#L2")).toMatchObject({ anchored: 0, gaps: ["usage", "anchor"] });
@@ -84,6 +85,12 @@ it("新引用越界、倒序、已删、跨空间、自指或者联合读者无�
   await setVisibility(app, id, "restricted", []);
   expect((await select(first.id, ["owner", "lin"])).records[0].values).toEqual([]);
   expect((await select(first.id)).records[0].values.length).toBeGreaterThan(0);
+});
+
+it("个人账号展开的嵌入内容不作团队口径的新增依据", async () => {
+  const doc = await upsertSource(app, { spaceId, kind: "doc", title: "嵌入记录", text: original, uri: "doc:summary", meta: { perReader: true } });
+  await expect(write(body(doc.id))).rejects.toThrow(/口径依据无法核实/);
+  expect(await workBase(app, spaceId, path)).toBeNull();
 });
 
 it("共享入口按当前授权核对。原文无关追加不影响读取，引用段变化、撤回入口后不再提供原结论", async () => {

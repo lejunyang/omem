@@ -26,6 +26,7 @@ import { awaitsRewrite } from "../shared/erased.ts";
 import { wikiWritesItself } from "./auto-writing.ts";
 import { isWikiKnowledgePage } from "./checks.ts";
 import { sectionRechecks } from "./outline/pages.ts";
+import { listSections } from "./outline/sections.ts";
 import { APPEND_ONLY, changedPages, organizeNeeds, staleDetail, type Page } from "./store.ts";
 
 /** The periodic check waits for the changed original to settle. */
@@ -202,7 +203,7 @@ export async function runWikiUpkeep(app: App, at = Date.now(), onlySpace?: strin
       const last = await lastRun(app, "wiki-organize", spaceId);
       const idle = last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
       if (!last || at - Date.parse(last.at) >= (idle ? ORGANIZE_IDLE_GAP_MS : ORGANIZE_GAP_MS)) {
-        const needs = organizeNeeds(await all<{ slug: string; title: string }>(app.db, "select slug,title from pages where space_id = ? order by slug", spaceId));
+        const needs = organizeNeeds(await all<{ slug: string; title: string }>(app.db, "select slug,title from pages where space_id = ? order by slug", spaceId), listSections(app, spaceId));
         if (needs.loose.length || needs.crowded.length) {
           const r = await createRun(app, { kind: "wiki-organize", spaceId, userId, title: needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`, input: { auto: true } });
           made.push({ kind: "wiki-organize", spaceId, runId: r.id });

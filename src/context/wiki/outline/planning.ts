@@ -8,7 +8,7 @@ import { groupPick, policyScope } from "../../../kernel/agent/prompt/ai-policy.t
 import type { Run } from "../../../kernel/agent/run/runs.ts";
 import { HARD_LENGTH, isWikiKnowledgePage, textLength, type Issue } from "../checks.ts";
 import { isIndex } from "../pages/kind.ts";
-import { pageExists, readPage } from "../store.ts";
+import { checkSlug, pageExists, readPage } from "../store.ts";
 import { sectionIndex } from "./browse.ts";
 import { mappingNote } from "./fields.ts";
 import { sectionCounts } from "./pages.ts";
@@ -28,11 +28,15 @@ const field = (label: string, value: string) => value ? `- ${label}：${value}` 
 const limitText = (s: Section) => s.limits?.chars ? `不超过 ${Math.min(s.limits.chars, HARD_LENGTH)} 字` : "";
 
 export function sectionText(s: Section, head: string, extra: string[] = []) {
+  const headings = [...s.body.matchAll(/^##[ \t]+(.+)/gm)].map(m => m[1].trim()).join("、");
   return [`### ${s.id}「${s.name}」${head}`, field("回答", s.answers), field("收", s.collect), field("不收", s.skip), field("写给", s.readers.join("、")),
+    field("正文要点", headings.slice(0, 240)), s.definitions ? "- 收录数据口径，分析页引用对应条目" : "",
     field("什么时候看", s.when), field("字段检查", mappingNote(s)), field("页面", [`类型 ${s.kind}`, `放在 ${s.folder}/ 下`, limitText(s)].filter(Boolean).join("，")), ...extra].filter(Boolean).join("\n");
 }
 
 const RULES = [
+  "规划全库时先对照各栏收录范围、原始目录和已有正文，找出缺少的概览、核心概念和正常流程。子目录按主题安排，已有子栏目用它自己的编号。按提纲顺序组织首页和栏目导读。",
+  "把用户的不同问法放进 asks。介绍、原理和流程页用主题命名，讲清对象之间的关系。只有排查类页面从症状入手。补写指定材料或单个主题时只处理相关栏目。",
   "每一页先过四问：",
   "1. 归哪个栏目：`section` 写栏目 id，类型和目录按栏目说明。",
   "2. 谁会带着什么问题来找它：写进 `who`，一句话。说不出来的不写。",
@@ -63,13 +67,26 @@ export function samplePages<T extends { slug: string; kind?: string; section?: s
 
 const available = (sections: Section[]) => `这个空间的栏目：${sectionIndex(sections, s => `${s.id}（${s.name}）`, 1600, true, "、")}。`;
 
+/** 新页和主动改栏都以最具体的目录为准。旧页可以原地订正，目录迁移另走移动与归栏。 */
+export function placementIssue(sections: Section[], s: Section, slug: string, kind: string) {
+  const dir = (value: Section) => value.folder.replace(/^\/+|\/+$/g, "") + "/";
+  if (!slug.startsWith(dir(s))) return `栏目「${s.name}」的页面要放在目录 ${dir(s)} 下`;
+  const child = sections.filter(a => dir(a).length > dir(s).length && slug.startsWith(dir(a)))
+    .sort((a, b) => dir(b).length - dir(a).length)[0];
+  if (child) return `${dir(child)} 已有子栏目「${child.name}」，请用 section=${child.id}、kind=${child.kind}`;
+  if (kind !== s.kind) return `栏目「${s.name}」要求 kind=${s.kind}，当前是 ${kind}`;
+  return "";
+}
+
 /** 有提纲的空间交来的计划：每页归到一个栏目，并写明谁会来找它。目录说明页不算。 */
 export function checkPlan(app: App, spaceId: string, pages: { slug: string; title: string; kind: string; section?: string; who?: string }[]) {
   const sections = listSections(app, spaceId);
   if (!sections.length) return;
-  const wrong = pages.filter(p => p.kind !== "index").flatMap(p => {
+  const wrong = pages.filter(p => !isIndex(p.slug, p.kind)).flatMap(p => {
+    const s = sections.find(s => s.id === p.section), slug = checkSlug(p.slug);
     const missing = [
-      !p.section ? "没有写 section（归哪个栏目，写栏目 id）" : !sections.some(s => s.id === p.section) ? `没有栏目 ${p.section}` : "",
+      !p.section ? "没有写 section（归哪个栏目，写栏目 id）" : !s ? `没有栏目 ${p.section}` :
+        pageExists(app, spaceId, slug) ? "" : placementIssue(sections, s, slug, p.kind),
       !p.who?.trim() ? "没有写 who（谁会带着什么问题来找这一页，一句话）" : "",
     ].filter(Boolean);
     return missing.length ? [`- ${p.slug}「${p.title}」：${missing.join("；")}`] : [];
@@ -153,7 +170,7 @@ export async function writeSection(app: App, spaceId: string, brief: Brief, samp
   if (!s) return "";
   return [
     `## 栏目「${s.name}」（section: ${s.id}）`,
-    [field("这个栏目回答", s.answers), field("谁会来找这一页", brief.who ?? ""), field("写给", s.readers.length ? `${s.readers.join("、")}，用词以他们看得懂为准` : ""),
+    [field("这个栏目回答", s.answers), field("收", s.collect), field("谁会来找这一页", brief.who ?? ""), field("写给", s.readers.length ? `${s.readers.join("、")}，用词以他们看得懂为准` : ""),
       field("不收", s.skip), field("篇幅", s.limits?.chars ? `${limitText(s)}（不计链接地址），超过会被退回` : ""),
       field("小节检查", mappingNote(s)),
       s.sample && s.sample !== brief.slug ? `- 样张：先用 read_page 读 [[${s.sample}]]，结构、详略和语气照它写` : "",
@@ -165,7 +182,7 @@ export async function writeSection(app: App, spaceId: string, brief: Brief, samp
 /**
  * 一页存进哪个栏目：写页时给的，其次是写作计划里的，再次是它原来的。有提纲的空间，Agent 新建的知识页一定要归到一个栏目。
  */
-export function sectionOf(app: App, page: { spaceId: string; slug: string; kind: string; asked?: string; before?: unknown; existed: boolean; run: Run | null }) {
+export function sectionOf(app: App, page: { spaceId: string; slug: string; kind: string; asked?: string; before?: unknown; beforeKind?: string; existed: boolean; run: Run | null }) {
   const sections = listSections(app, page.spaceId), known = (id: unknown) => sections.find(s => s.id === id);
   if (page.asked !== undefined && !known(page.asked))
     throw new HttpError(400, sections.length ? `没有栏目 ${page.asked}。${available(sections)}` : "这个空间没有目录提纲，去掉 section 再提交");
@@ -173,9 +190,19 @@ export function sectionOf(app: App, page: { spaceId: string; slug: string; kind:
   // 写作运行拆出来的页，和它要写的那一页同一个栏目。
   const planned = page.run?.kind === "wiki-write" ? (page.run.input.brief as Brief).section : undefined;
   const found = known(page.asked) ?? known(planned) ?? known(page.before);
+  if (found && (!page.existed || page.before !== found.id || page.beforeKind && page.beforeKind !== page.kind)) {
+    const issue = placementIssue(sections, found, page.slug, page.kind);
+    if (issue) throw new HttpError(400, issue);
+  }
   if (!found && sections.length && !page.existed && isWikiKnowledgePage(page.spaceId, page.slug, page.kind))
     throw new HttpError(400, `这个空间按目录提纲收页面，新页要用 section 写明归哪个栏目。${available(sections)}都不合适时先问要这一页的人：换个写法归进去，还是加一个栏目。`);
   return found;
+}
+
+/** 核对者和作者看同一份栏目要求。用原有的缺项检查区分缺失内容与仅仅标题不同。 */
+export async function reviewSection(app: App, space: string, brief: Brief, draft: Brief) {
+  const text = await writeSection(app, space, { ...brief, slug: draft.slug, section: draft.section ?? brief.section });
+  return text && `${text}\n\n核对栏目要回答的问题和正文要点。缺失会影响理解的核心内容，用 other 说明缺了什么、依据在哪。允许换小节名，缺依据的内容不要求补写。`;
 }
 
 /** 栏目定的篇幅，比全局上限更严时才由它退回。 */

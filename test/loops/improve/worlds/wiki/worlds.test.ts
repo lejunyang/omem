@@ -43,9 +43,9 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a Wiki in 
     expect(pages.flatMap(p => p.error ?? [])).toEqual([]);
     expect(pages.map(p => [p.slug, p.sample, p.status, p.published])).toEqual([["cases/first", true, "done", true], ["rules/first", true, "done", true], ["steps/first", true, "done", true],
       ["cases/second", false, "done", true], ["rules/second", false, "done", true], ["steps/second", false, "cancelled", false]]);
-    // 目录整理过，搬走的页在新路径下。
-    expect(wiki.pages.map(p => p.slug)).toEqual(["cases/first", "cases/second", "steps/first", "规则/first", "规则/second"]);
-    expect(readFileSync(join(out, "products", "pages", "project", "规则", "second.md"), "utf8")).toContain("例外由主管批准，期限见 [first](./first.md)");
+    // 提纲已指定中文栏目名，整理目录时保留它原来的路径和相对页链。
+    expect(wiki.pages.map(p => p.slug)).toEqual(["cases/first", "cases/second", "rules/first", "rules/second", "steps/first"]);
+    expect(readFileSync(join(out, "products", "pages", "project", "rules", "second.md"), "utf8")).toContain("例外由主管批准，期限见 [first](./first.md)");
     const run = readRun({ config: "现在的", zero: out });
     expect(run.unfinished).toEqual([]);
     expect(reportWiki([run]).configs[0].figures).toMatchObject({ pages: { mean: 5 }, facts: { mean: 0 } });

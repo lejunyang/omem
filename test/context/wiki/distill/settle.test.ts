@@ -10,7 +10,7 @@ import { dataTask, rowsOf } from "../../../../src/context/wiki/distill/tasks.ts"
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { noMemberAI } from "../../../../src/kernel/agent/prompt/ai-policy.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { testApp } from "../../../helpers.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 
 const apps: App[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
@@ -18,6 +18,7 @@ const fresh = async () => {
   const app = await testApp();
   apps.push(app);
   await createSpace(app, { id: "shop", name: "示例商城" });
+  await enableDefinitions(app, "shop");
   await writePage(app, "shop", "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
   return app;
 };

@@ -9,9 +9,10 @@ import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import { entryCite } from "../../sources/shared/cites.ts";
 import { liveId } from "../../../kernel/peers/live-citations.ts";
 import { citeIssues } from "../checks.ts";
+import { sectionOf } from "../outline/planning.ts";
 import type { Draft } from "../verify.ts";
 import { pageConflict } from "./revision.ts";
-import { extractCites, resolveSourceRef, writePage } from "./storage.ts";
+import { extractCites, readPage, resolveSourceRef, writePage } from "./storage.ts";
 
 /** Nothing from the writer or checker grants the right to publish several turns later. */
 export async function publishDraft(app: App, input: {
@@ -33,6 +34,8 @@ export async function publishDraft(app: App, input: {
       throw new HttpError(409, "草稿的依据已不可读或不能在这个空间共享，请重读材料");
   }
   const existed = draft.base !== null;
+  const previous = existed ? (await readPage(app, spaceId, slug)).meta : undefined;
+  sectionOf(app, { spaceId, slug, kind: draft.kind, asked: draft.section, before: previous?.section, beforeKind: previous?.kind, existed, run: null });
   const page = await writePage(app, spaceId, slug, {
     meta: { title: draft.title, summary: draft.summary, kind: draft.kind, section: draft.section, asks: draft.asks }, body: draft.body,
   }, {

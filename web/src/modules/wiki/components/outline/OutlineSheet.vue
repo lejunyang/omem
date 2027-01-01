@@ -86,7 +86,9 @@ async function save() {
   if (await act(() => put(at(id), { ...sectionPatch(form.value, before), base: before ? before.base : null }), before ? "已保存，以后写的页照新的来" : `加上了“${form.value.name.trim()}”`)) editing.value = null;
 }
 async function remove(s: Section & { pages: number }) {
-  const message = [s.pages ? `已有的 ${s.pages} 页留在原处，只是不再归在这个栏目下。` : "", "助理以后不往这里写新页。", sections.value.length === 1 ? "这是最后一个，删掉后这个空间就没有目录提纲了。" : ""].join("");
+  const stopsDefinitions = s.definitions && !sections.value.some(other => other.id !== s.id && other.definitions);
+  const message = [s.pages ? `已有的 ${s.pages} 页留在原处，只是不再归在这个栏目下。` : "", "助理以后不往这里写新页。",
+    stopsDefinitions ? "这个空间将停止收录数据口径，已有口径仍保留。" : "", sections.value.length === 1 ? "这是最后一个，删掉后这个空间就没有目录提纲了。" : ""].join("");
   if (await confirmDialog(`删除栏目“${s.name}”？`, { message, okText: "删除", danger: true })) await act(() => del(at(s.id)), "已删除");
 }
 async function removeFile(id: string) {

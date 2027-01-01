@@ -9,6 +9,8 @@ import { HttpError, json, now, sameJson, sha256 } from "../../core/util.ts";
 import { catalogSourceChanged } from "./catalog.ts";
 import { deleteSource, findSourceByUri, getSource, purgeSource, sourceText, upsertSource, type Source } from "./store.ts";
 import { checkDefinitionWrite, isCatalogPath, isDefinitionPath } from "../metrics/definitions.ts";
+import * as definitionWiki from "../wiki/records/definitions.ts";
+import { removeDefinition } from "../wiki/records/files.ts";
 import { requireOpenClass } from "../../kernel/modules/context-classes.ts";
 
 /**
@@ -110,6 +112,8 @@ type WorkInput = {
   base?: string | null;
   /** Authenticated readers of the writing turn. Not provided by the model. */
   readers?: readonly string[];
+  /** 本机同步时由宿主核对的 Markdown 修订，不是工具参数。 */
+  definitionDiskBase?: string;
   product?: import("./products/manifest.ts").ProductInput;
 };
 
@@ -142,7 +146,7 @@ export function checkWorkBase(s: Source | null, mode?: "replace" | "append", bas
 
 /** Serialize the comparison and the write, including first creation, appends and metadata-only edits. */
 export async function writeWorkFile(app: App, input: WorkInput) {
-  return withinTx(app.db, () => writeCurrent(app, input));
+  return isDefinitionPath(input.path) ? tx(app.db, () => writeCurrent(app, input)) : withinTx(app.db, () => writeCurrent(app, input));
 }
 
 /** A retried background export may recover its own completed insert. A different file, including a tombstone, wins. */
@@ -163,7 +167,12 @@ async function writeCurrent(app: App, input: WorkInput) {
   const meta = (alive?.meta ?? {}) as WorkMeta;
   const before = (input.mode === "append" || isDefinitionPath(uri)) && alive ? await sourceText(app, alive.id) : "";
   const body = input.text.replace(/\r\n?/g, "\n").trimEnd();
-  const text = input.mode === "append" && before ? `${before.trimEnd()}\n\n${body}` : body;
+  let text = input.mode === "append" && before ? `${before.trimEnd()}\n\n${body}` : body;
+  const wiki = isDefinitionPath(uri) ? definitionWiki : null;
+  if (wiki) {
+    await wiki.checkDefinitionHome(app, input.spaceId);
+    text = await wiki.definitionEvidence(app, input.spaceId, text, input.readers ?? []);
+  }
   if (text.length > MAX) throw new HttpError(400, `工作文件太长（${text.length} 字，上限 ${MAX}）：整理精简，或按时间拆成几个文件`);
   await checkDefinitionWrite(app, input.spaceId, uri.slice(5), text, input.mode);
   const review = isDefinitionPath(uri) ? await (await import("../metrics/definition/review.ts")).prepareDefinition(app, {
@@ -176,12 +185,12 @@ async function writeCurrent(app: App, input: WorkInput) {
   const { prepareProduct, saveProduct } = await import("./products/store.ts");
   const report = await prepareProduct(app, { uri, space: input.spaceId, before: alive, readers: input.readers,
     value: input.product, process, base: input.base });
-  const keep = input.expires === null || input.expires === "never" || input.expires === 0 ? true : input.expires !== undefined ? false : !!meta.keep;
+  const keep = !!wiki || (input.expires === null || input.expires === "never" || input.expires === 0 ? true : input.expires !== undefined ? false : !!meta.keep);
   // A process record expires PROCESS_DAYS after its last write unless its writer said otherwise.
   const given = expiryFrom(input.expires);
   const autoExpiry = process && given === undefined && !keep && (!meta.expiresAt || !!meta.autoExpiry);
   const defaulted = autoExpiry ? new Date(Math.max(Date.now() + PROCESS_DAYS * DAY, Date.parse(meta.expiresAt ?? "") || 0)).toISOString() : undefined;
-  const expiresAt = given !== undefined ? given : defaulted !== undefined ? defaulted : (meta.expiresAt ?? null);
+  const expiresAt = wiki ? null : given !== undefined ? given : defaulted !== undefined ? defaulted : (meta.expiresAt ?? null);
   const links = { ...(meta.links ?? {}), ...Object.fromEntries(Object.entries(input.links ?? {}).filter(([, v]) => v)) };
   const title = input.title?.trim() || alive?.title || uri.split("/").pop()!;
   // A tombstone may keep the same source id. Do not reuse a revision or restore any of its other metadata.
@@ -196,7 +205,7 @@ async function writeCurrent(app: App, input: WorkInput) {
     mime: "text/markdown",
     text,
     meta: next,
-  });
+  }, wiki ? { definitionIndex: true } : undefined);
   // upsertSource skips a matching body/title. Explicit changes to expiry, links or classification still count.
   const metadataChanged = report.changed || !sameJson([meta.expiresAt ?? null, meta.links ?? {}, !!meta.process, !!meta.keep], [expiresAt, links, process, keep]);
   if (r.status === "unchanged" && alive && metadataChanged) {
@@ -204,6 +213,10 @@ async function writeCurrent(app: App, input: WorkInput) {
   }
   await fileAsProcess(app, r.id, process);
   const saved = await getSource(app, r.id);
+  if (wiki && saved.visibility === "space") {
+    const publish = await wiki.definitionPublisher(app, input.spaceId);
+    await wiki.saveDefinition(app, { source: saved, priorHash: alive?.hash, publication: await publish(text), diskBase: input.definitionDiskBase });
+  }
   if (!alive || r.status !== "unchanged" || metadataChanged) await saveProduct(app, saved, report, !alive, input.runId ?? null);
   const revision = workRevision(saved);
   return { ...r, revision, productChanged: report.changed, uri, created: !alive, expiresAt, lines: text.split("\n").length, process, ...(review && { coverage: review.coverage }) };
@@ -288,11 +301,23 @@ export async function moveWorkFile(app: App, id: string, target: string, reason:
     if (current.deletedAt || workRevision(current) !== workRevision(s)) throw new HttpError(409, "原文件已变化，请重新核实");
     const there = await one<{ id: string; deleted_at: string | null }>(app.db, "select id, deleted_at from sources where space_id = ? and uri = ? and id != ?", target, uri, id);
     if (there && !there.deleted_at) throw new HttpError(409, `目标空间已有同路径的工作文件：${uri}`);
-    if (isDefinitionPath(uri)) await checkDefinitionWrite(app, target, uri, await sourceText(app, id), "replace", current);
+    const fromDefinition = isDefinitionPath(s.uri), targetDefinition = isDefinitionPath(uri);
+    if (fromDefinition && target !== s.spaceId && (await getSpace(app, s.spaceId)).kind === "personal"
+        && (await getSpace(app, target)).kind !== "personal")
+      throw new HttpError(409, "原文包含个人空间的工作记录。请用口径晋升核对团队能读的依据和公开范围。");
+    if (targetDefinition) {
+      await definitionWiki.checkDefinitionHome(app, target);
+      await checkDefinitionWrite(app, target, uri, await sourceText(app, id), "replace", current);
+    }
     // The destination tombstone makes way only after all checks pass.
     if (there) await purgeSource(app, there.id);
     await run(app.db, "update sources set space_id = ?, uri = ?, title = case when title = ? then ? else title end where id = ?", target, uri, oldName, uri.split("/").pop() ?? oldName, id);
     await run(app.db, "update chunks set space_id = ? where source_id = ?", target, id);
+    if (fromDefinition) await removeDefinition(app, id);
+    if (targetDefinition && current.visibility === "space") {
+      const publish = await definitionWiki.definitionPublisher(app, target);
+      await definitionWiki.saveDefinition(app, { source: await getSource(app, id), publication: await publish(await sourceText(app, id)) });
+    }
     await run(app.db, "insert into source_moves(source_id, from_space, to_space, reason, at, mode) values(?,?,?,?,?,?)", id, s.spaceId, target, uri === s.uri ? reason : `${reason}（${s.uri.slice(5)} → ${uri.slice(5)}）`, now(), mode);
   });
   vectorIndex().evict([s.spaceId, target]);

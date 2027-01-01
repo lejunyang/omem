@@ -5,6 +5,8 @@
 
 - `correct_page(space?, page, wrong, right)`：本人在对话里指出某页有错时用，`wrong` 保留本人说的哪里不对，`right` 写应该是什么；不用于 Agent 自己的疑问。马上安排这页的写作与核对，再排查同空间、同类运行近 90 天写的页面和搜索命中，同目录优先，默认最多 15 页。有同样问题的交回修改，结束后发一条不急的汇总。返回指正 id、写作运行和排查运行；排队不代表已经改完。这条指正也会进入本空间以后每次核对的材料（最近 20 条）。
 
+- 空间目录中也有数据口径、人物与群聊画像、工作线。分别用 `search(objects="definitions" | "profiles" | "lines", query=…)` 检索，再把返回的可读地址交给 `read_source`、`read_profile`、`read_item`。画像和工作线按当前权限实时读取，不复制到普通页面。
+- 口径用 `write_file` 写入启用 `definitions: true` 栏目的空间 Wiki。材料所在空间没开启也可以提名。明确归属的团队口径用团队能复查的原文，个人版保留在原空间。
 - `list_pages(space?, folder?, direct?, limit?, offset?, folder_offset?, detail?, query?, section?)` / `read_page`：列出、阅读 Wiki 页面。页面还有没查清的点（未决问题）时，`read_page` 在最后列出来：那几点页面没有结论，用到时明说还没确认。页面按路径分目录（`a/b/c` 是目录 `a/b` 里的页面 `c`）；页面多时 `list_pages` 先给目录概况，再用 `folder` 看某个目录（`direct` 只看直接放在里面的）。页面提示“引用材料已变化”时以较新的材料为准。用旧路径读页面也能读到（它移到了新位置）。
 - 大库用 `folder_offset` 继续列目录，用 `direct=true, offset=…` 继续列顶层页。传 `folder=""` 平铺。`detail` 可选 `compact`（路径和标题）、`brief`（30 字摘要）、`full`（默认 100 字摘要），保留同名与过期提示。`section` 按栏目编号筛，`query` 查标题、路径、摘要或问法。正文用 `search` 查。
 - `read_page(page="omem://spaces/项目甲/wiki/规则/到账.md")` 按完整地址读。相对地址要给起点，如 `read_page(space="项目甲", from_page="指南/出款", page="../规则/到账.md#例外")`。核对章节和适用版本。地址不明确时先查目录。
@@ -15,7 +17,7 @@
 - `write_page` 新建页面或改已有的。修改前先 `read_page`。整页改写时把返回的页面修订传给 `write_page(base=修订)`。原页在核对期间改过时，保留当前页，重读并合并。不要换路径绕开冲突。只改几处用 `edits: [{old, new}]`：`old` 照页面原文抄，要只对得上一处，别的字不动，不用再给 `title`、`summary`、`body`；新页和改动大的才用 `body` 交整页，保留仍然成立的内容。同空间写 `[到账](../规则/到账.md)`，跨空间用 `read_page` 给的页链。原文用 `read_source` 返回的 Wiki 引用，放在支撑的句末，例如 `[依据](omem://spaces/项目甲/sources/文档/说明.md#L1-L5)`。旧 `[[slug]]`、`wiki:`、`src:` 仍可读。
   - 新建 Wiki 知识页：有人在对话里明说要这一页时，回答他的那一轮和它交办出去的运行可以直接建；后台运行里只有 `wiki-writer` 可以建。其他情况缺少知识页时用 `nominate_distill(kind="knowledge")` 提名，省略 `target`，在草稿里建议路径。
   - 形态检查只用于知识页。去掉页头、标题和纯链接后至少 4 个字。新知识页要有 `src:`、`mem:` 或代码位置，和本空间已有知识页高度相似时按返回路径改原页。正文写结论和依据，删去流水账、调查过程和免责话。
-  - 规划角色直接写首页，目录整理角色直接写目录说明页。工作近况、人物卡、案例页和插件登记的页面照原有规则写入。解决过的问题写成案例页，用 `kind: "case"` 和 `page: "cases/<主题>"`，写现象、判断方法、原因、解法和适用条件。
+  - 规划角色直接写首页，目录整理角色直接写目录说明页。工作近况、人物卡、案例页和插件登记的页面照原有规则写入。解决过的问题写成案例页，用 `kind: "case"`，按目录提纲选栏目与路径，没提纲放在 `cases/` 下，写现象、判断方法、原因、解法和适用条件。
   - 写入前宿主会检查，不通过的退回并说明怎么改：首页和目录页改写后丢了仍然存在的页面入口（同一次运行第二次提交仍缺会补在页尾“其他页面”）；引用的材料不存在、已删除或行号超出；共享空间的页面引用个人空间、交办临时分支或部分用户没权限的空间里的材料（会给出业务空间里的同一份）；能对上索引的 `路径:行号` 和只在一个文件定义的 `符号` 写成了纯文本（会给出 `src:` 写法）；正文超过 12000 字。新页面和相关空间的页面标题相近时，返回里会提示链接过去。
   - 跨服务的“检索＋引用”用 `search` 查订阅空间，`read_source` 读返回的 `fed_` 编号。用 `[依据](src:<返回的编号>#L起-L止)` 引用对方的材料、页面或记忆。写进共享页时，每位用户都要能查看这份内容。每次打开都核对权限，不能回看旧版。只写结论，不搬运原文。
   - 别人分享到团队空间的材料用条目 id 引用：`[文字](src:<条目id>#L1-L5)`，行号就是原件的行号，不要换成原件 id。你要能经这个条目读到它；共享空间的页面，空间里每个人也要能经条目读到（条目在本空间或他们都能读的空间，原件不是受限材料），否则退回。条目被收回时退回“分享条目已撤销”，原件被删时退回“原材料已删除”。`read_page` 的引用提示同样分开说。
@@ -23,10 +25,10 @@
   - mermaid 图在写入时用 mermaid 的解析器检查，画不出来的拒写（返回第几张图、正文第几行）；节点或连线文字里有括号、以 `/` 开头的，用双引号包起来。
   - 拿不准的内容不写进页面，也不写“待确认”小节：放进 `questions`，每条可以是一句话，或 `{question, why, refs}`（为什么拿不准、相关引用）。它们记成这页的未决问题，不在正文里；之后由 Agent 再查，材料里查不到的留在这页上，不会拿去问本人，以后有人用到这页时再确认（见下面的 `answer_wiki_question`）。
 - `write_page` 可传 `asks`（每条 4–80 字，最多 8 条）：默认合并旧问法，`replace_asks: true` 替换，配合 `asks: []` 清空。规划的 `submit_plan.pages[].asks` 交给写作者核对后写入。
-- `write_page` 可传 `section`：空间有目录提纲时，页面归哪个栏目（栏目 id，用 `list_wiki_sections` 看）。新知识页必填，写作运行按计划写的那一页不用填；改已有的页不填就保持原来的栏目。首页和目录页不归栏目。栏目定的篇幅比全局更严时按栏目的退回。
+- `write_page` 用 `section` 说明栏目。有提纲的新知识页填栏目 id 或跟随计划。路径要在该栏目录下，子栏目优先，类型用该栏的 kind。旧页可以保留原归属订正。首页和目录说明页不归栏。
 - **目录提纲**：空间收哪几类内容、每一类写成什么样，按栏目分别定，文件在 `library/<空间>/sections/<id>.md`。有提纲的空间，运行环境里带栏目名、什么时候看它、多少页；问题对得上就先看那个目录里的页。
   - `list_wiki_sections(space?, query?, after?, section?, template?)` 按栏目名、目录、用户、用途和问法筛选。保持查询条件，按返回的 `after` 取下一批。传 `section` 看单栏全文和修订。用 `template="*"` 查可选模板，再传确切的模板键和 `section` 看写法。简目没列全时先查再判断。
-  - `save_wiki_section(id, space?, …)`：对方在对话里说要改哪个栏目、多收或少收什么、页面照什么写时用，先看原文再改。只写要改的字段：`name`、`answers`、`collect`、`skip`、`readers`、`when`、`kind`、`folder`、`recheck`、`limits.chars`、`sample`、`order`、`body`（页面模板）；`recheck`、`limits`、`sample` 填 null 是去掉。没有这个 id 就是新加，要写全 `name`、`answers`、`when`、`folder`、`body`，栏目总数不限。须有写这个空间 Wiki 的权限。已经写好的页面不会跟着改，要改页面用 `generate_wiki` 的 `pages`。
+  - `save_wiki_section(id, space?, …)` 只改指定字段。先用 `list_wiki_sections(section)` 看正文和修订。已有栏目改小节映射、`definitions` 或 `views` 时把修订传给 `base`。至少一个栏目启用 `definitions` 才能写入口径。`views` 可含 `profiles` 和 `lines`，只控制本空间的画像和工作线在哪个栏目下展示。
   - 普通知识页的小节映射改之前用 `list_wiki_sections(section, preview: {mappings: [{field:"usage", heading:"什么时候用", mode:"evidence"}]})` 看影响。按每批返回的 `next` 传 `after` 继续。用 `save_wiki_section` 提交同一份 `mappings` 和预览的 `base`。数组整体替换，保留没改的规则，传 `null` 撤掉。不要连带改旧页。
   - 字段可选 `usage`、`scope`、`warning`、`meaning`、`grain`、`timezone`、`filter`、`join`、`verification`。`hint` 只提示，`required` 要正文，`evidence` 还要本节能核实的本空间材料行段。原文没写就说明缺口，不猜值。改别处不算重新核对过这一节。
   - `submit_outline(sections?, edits?, questions?)` 由 Wiki 规划角色在提纲任务中提交，管理者采纳后才写栏目。首次用 `sections`，一般先列三到六个，按需求增减。空 Wiki 每栏附一到三页计划，先写第一页样张。已有提纲的调整只传 `edits`，每条写 `id` 和 `action`。新增用 `add` 加完整 `patch`，修改用 `update` 加部分 `patch`，对方明确要求删除时用 `remove` 且不传 `patch`。未列的栏目和已有页面不动。

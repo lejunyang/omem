@@ -370,7 +370,7 @@ async function build(app: App, spaceId: string): Promise<Catalog> {
  * - knowledge bases showing one captured page and nothing beside it are gathered under `LOOSE`,
  *   each as that page, instead of a top-level folder per page.
  */
-export type TreeFilter = { hiddenSources?: Set<string>; kind?: string; level?: string; q?: string; fold?: boolean };
+export type TreeFilter = { omittedSources?: Set<string>; hiddenSources?: Set<string>; kind?: string; level?: string; q?: string; fold?: boolean };
 /** The folder of pages that are alone in their knowledge base (only in a folded tree; not a catalog node). */
 export const LOOSE = "~loose";
 const LOOSE_TITLE = "零散的知识库文档";
@@ -421,8 +421,10 @@ export async function treeChildren(app: App, spaceId: string, key: string, f: Tr
     if (f.hiddenSources?.has(r.id)) continue;
     const eff = effectiveLevel(r).level;
     if (f.kind && r.kind !== f.kind) continue;
-    if (aside && eff === "ignore") {
-      ignored++;
+    // 浏览时已在 Wiki 显示的条目不计入任何一档。只去掉因此变空的目录，保留别处未采集的节点。
+    const omitted = f.omittedSources?.has(r.id);
+    if (omitted || aside && eff === "ignore") {
+      if (!omitted) ignored++;
       for (let k = cat.nodeOf.get(r.id); k; k = cat.nodes.get(k)?.parent) emptied.add(k);
       continue;
     }
@@ -442,7 +444,7 @@ export async function treeChildren(app: App, spaceId: string, key: string, f: Tr
   const levels = new Map((await nodeLevels(app, spaceId, { all: true })).map((l) => [l.key, l]));
   const visible = (k: string) => (filtering ? (stats.get(k)?.count ?? 0) > 0 : !emptied.has(k) || (stats.get(k)?.count ?? 0) > 0);
   const homes = new Map((await all<{ token: string; space_id: string }>(app.db, "select token, space_id from wiki_node_homes")).map((h) => [`wn:${h.token}`, h.space_id]));
-  if (f.hiddenSources?.size && key !== LOOSE && !visible(key)) return { path: [], nodes: [], total: 0 };
+  if ((f.hiddenSources?.size || emptied.has(key) && f.omittedSources?.size) && key !== LOOSE && !visible(key)) return { path: [], nodes: [], total: 0 };
   const entry = (k: string): TreeEntry => {
     const n = cat.nodes.get(k)!;
     const s = stats.get(k) ?? { count: 0, levels: emptyLevels(), notes: 0 };

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { NavRow } from "../lib/wikiTree";
+import { pageRoute } from "../../../lib/wiki-references";
 import Icon from "../../../ui/Icon.vue";
 
 defineProps<{ row: NavRow; space: string; current: string }>();
@@ -10,14 +11,14 @@ const emit = defineEmits<{ toggle: [folder: string]; navigate: [] }>();
   <div class="row" :style="{ paddingLeft: `${6 + row.depth * 14}px` }" role="treeitem" :aria-expanded="row.isFolder ? row.open : undefined">
     <template v-if="row.isFolder">
       <button type="button" class="chev" :aria-label="row.open ? '折叠' : '展开'" @click="emit('toggle', row.node.folder!)"><Icon :name="row.open ? 'down' : 'right'" :size="13" /></button>
-      <router-link v-if="row.node.slug" :to="`/wiki/${space}/${row.node.slug}`" class="node folder" :class="{ on: row.node.slug === current }" @click="emit('navigate')">{{ row.node.title }}</router-link>
+      <router-link v-if="row.node.slug" :to="pageRoute(space, row.node.slug!)" class="node folder" :class="{ on: row.node.slug === current }" @click="emit('navigate')">{{ row.node.title }}</router-link>
       <button v-else type="button" class="node folder" @click="emit('toggle', row.node.folder!)">{{ row.node.title }}</button>
       <span v-if="row.node.stale" class="dot" :title="`${row.node.stale} 页引用的材料已变化`" />
       <span class="count">{{ row.node.count }}</span>
     </template>
     <template v-else>
       <span class="chev" />
-      <router-link :to="`/wiki/${space}/${row.node.slug}`" class="node" :class="{ on: row.node.slug === current }" @click="emit('navigate')">{{ row.node.title }}</router-link>
+      <router-link :to="pageRoute(space, row.node.slug!)" class="node" :class="{ on: row.node.slug === current }" @click="emit('navigate')">{{ row.node.title }}</router-link>
       <span v-if="row.node.stale" class="dot" title="引用的材料已变化" />
     </template>
   </div>

@@ -412,7 +412,7 @@ export function registerSourceSearchTools() {
       } else if (view?.asOf && s.updatedAt > view.asOf) replayNote = `\n注意：这份材料在提问之后更新过（${localStamp(s.updatedAt, ctx.app.config.timezone)}），这里只有最新版，内容可能包含提问之后的信息。`;
       const more = r.lineEnd < (s.lines ?? 0) ? `\n……还有 ${(s.lines ?? 0) - r.lineEnd} 行，继续用 from=${r.lineEnd + 1}` : "";
       const revision = s.kind === "work" && !view && ctx.role !== "guest" && !ctx.shadow
-        ? `\n工作文件修订 ${workRevision(s)}。整份替换时传给 write_file 的 base，先读完需保留的内容。` : "";
+        ? `\n${isDefinitionPath(s.uri) ? "口径" : "工作文件"}修订 ${workRevision(s)}。整份替换时传给 write_file 的 base，先读完需保留的内容。` : "";
       let evidenceNote = "";
       if (s.kind === "work" && isDefinitionPath(s.uri) && !view && !ctx.shadow && ctx.role !== "guest" && !asReader) {
         const { evidenceState } = await import("../../context/metrics/definition/review.ts");
