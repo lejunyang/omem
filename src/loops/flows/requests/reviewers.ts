@@ -11,7 +11,7 @@ import { roleHolder } from "../../../context/items/tracking/roles.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { readObjects } from "../../../kernel/modules/context-reads.ts";
-import { consumerActive, contextActive } from "../../../kernel/modules/context-state.ts";
+import { consumerActive } from "../../../kernel/modules/context-state.ts";
 import type { FlowStage } from "../definitions.ts";
 import { independent, snapshot } from "../engine/acceptance-check.ts";
 import { displayName } from "../people.ts";
@@ -21,11 +21,10 @@ import { requesterOf } from "./draft.ts";
 const id = z.string().regex(/^[\w-]{1,140}$/);
 export const reviewerQuery = z.strictObject({
   item: id, stage: id.optional(), history: z.boolean().optional(),
-  duty: z.strictObject({ topic: id, base: id, ref: z.string().regex(/^record:[\w-]{1,140}$/), field: id }).optional(),
 });
 type Query = z.infer<typeof reviewerQuery>;
 type Scope = {
-  app: App; readers: readonly string[]; spaces: readonly string[] | null; tools?: ReadonlySet<string> | null;
+  app: App; readers: readonly string[]; spaces: readonly string[] | null;
   turn?: { space?: string; conversation: string; group: boolean };
 };
 type Target = { item: Item; conversation: string; flow: ItemFlow; stage: FlowStage };
@@ -86,36 +85,6 @@ async function recent(scope: Scope, t: Target, eligible: Eligible, at: string) {
   return leads;
 }
 
-/** Only an explicitly selected shared record with the exact action can speak for a duty. */
-async function dutyOf(scope: Scope, t: Target, q: NonNullable<Query["duty"]>, eligible: Eligible) {
-  const { app, readers, tools } = scope, space = t.item.spaceId;
-  const role = t.stage.acceptance?.role;
-  const missing = { state: "unverified" as const };
-  if (!role || !contextActive("topics") || tools && (!tools.has("read_topic") || !tools.has("read_source"))) return missing;
-  try {
-    const { readTopic } = await import("../../../context/topics/read.ts");
-    const { head, rows } = await readTopic({ app, space, readers, viewer: readers[0], private: false, tools },
-      { topic: q.topic, base: q.base, space, refs: [q.ref] });
-    const spec = head.draft.model?.fields.find(f => f.id === q.field);
-    const row = rows[0];
-    if (head.scope !== "space" || !spec || spec.type !== "person" || spec.many || spec.role !== role || !row ||
-        head.draft.link && !row.values.some(v => v.field === "records." + head.draft.link && v.state === "recorded" &&
-          v.value === "item:" + t.item.id)) return missing;
-    const facts = row.values.filter(v => v.field === "records." + q.field);
-    if (facts.some(v => v.state === "conflict"))
-      return { state: "conflict" as const, evidence: facts.map(v => v.evidence) };
-    const fact = facts[0];
-    if (row.partial || !fact || fact.state !== "recorded" || typeof fact.value !== "string" || !fact.value.startsWith("member:")) return missing;
-    const person = await eligible(fact.value.slice(7));
-    if (!person) return missing;
-    return { state: "recorded" as const, topic: head.draft.name, ref: row.ref, label: spec.label, person,
-      evidence: fact.evidence, from: fact.asOf, until: fact.until, confirmedBy: fact.confirmedBy };
-  } catch (e) {
-    if (e instanceof HttpError) return missing;
-    throw e;
-  }
-}
-
 export async function reviewers(scope: Scope, q: Query) {
   return dbTurn(async () => {
     const { app } = scope, at = now();
@@ -143,13 +112,11 @@ export async function reviewers(scope: Scope, q: Query) {
     const role = stage.acceptance!.role;
     const holder = role ? await roleHolder(app, item.spaceId, role, new Date(at)) : undefined;
     const rotation = holder && { role, label: holder.label, person: holder.userId ? await eligible(holder.userId) : undefined };
-    const duty = q.duty ? await dutyOf(scope, t, q.duty, eligible) : undefined;
     const history = q.history ? await recent(scope, t, eligible, at) : undefined;
     const next = current.person ? "沿用本轮指派。排班或代班变化不会转交这件事。"
-      : duty && duty.state !== "recorded" ? "所选分工有冲突或无法核实。先请事项主人核对，不能用其他线索填补。"
-      : duty?.person || rotation?.person ? "请事项主人核对本次人选和交付版本，未指派前无人能代为验收。"
+      : rotation?.person ? "请事项主人核对本次人选和交付版本，未指派前无人能代为验收。"
       : history?.length ? "仅有以往验收记录，请事项主人确认本次是否仍由其中一人验收。"
       : "还没有可核实的人选，请事项主人指定独立验收人和交付版本。";
-    return { ...base, duty, rotation, history, next };
+    return { ...base, rotation, history, next };
   });
 }

@@ -13,9 +13,9 @@ import { syncModules } from "../../src/kernel/modules/host.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../../src/kernel/modules/context-types.ts";
 
 const loops = ["chat", "intake", "coding", "flows", "rules", "situations", "mentions", "supervise", "studies", "designs", "uidesign", "mocks", "learn", "insights", "improve"];
-const context = ["sources", "wiki", "memory", "skills", "work", "search", "profiles", "items", "metrics", "topics"];
+const context = ["sources", "wiki", "memory", "skills", "work", "search", "profiles", "items", "metrics"];
 const directories = [...loops.map(name => `loops/${name}`), ...context.map(name => `context/${name}`), "adapters/channels/lark"];
-const kinds = ["sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search", "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers", "topics"];
+const kinds = ["sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search", "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons", "answers"];
 // 流程和界面设计按目录大小拆开；飞书消费者和定时、运行清单放一起。
 const subdirectory: Record<string, string> = { "loops/flows": "context/", "loops/uidesign": "module/", "adapters/channels/lark": "module/" };
 const root = new URL("../../", import.meta.url);

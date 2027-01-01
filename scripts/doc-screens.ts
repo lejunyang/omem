@@ -2995,7 +2995,7 @@ if (!scenarioB && (serveOnly || !only || only.includes("team-tracking-receipt"))
   await seedReceipt(app, "receipt-team");
 }
 let acceptance: Awaited<ReturnType<typeof seedAcceptance>> | undefined;
-if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-review", "team-tracking-trial", "flow-acceptance", "topic-records", "topic-preview", "topic-watch"].includes(s))) {
+if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-review", "team-tracking-trial", "flow-acceptance"].includes(s))) {
   const spaceId = "shipping";
   await createSpace(app, { id: spaceId, name: "履约小组", kind: "project" });
   for (const [title, step] of [["对账单增加到账时间", "核对字段"], ["退款明细补导出入口", "复核交互"], ["节假日发货提醒", ""]]) {
@@ -3035,8 +3035,6 @@ if (serveOnly || !only || only.some(s => ["team-tracking-local", "team-tracking-
   }
   acceptance = await seedAcceptance(app, spaceId, trialThread);
 }
-if (!scenarioB && (serveOnly || !only || only.some(s => ["topic-records", "topic-preview", "topic-watch"].includes(s))))
-  await (await import("./doc-screens-topics.ts")).seedTopics(app);
 const flowDecision = serveOnly || !only || only.includes("flow-stage-action") ? await seedFlowDecision(app, "shop") : null;
 const environmentDemo = {
   status: "ready", at: new Date().toISOString(), space: "shop", command: "workkit install", origin: "agent", evidence: ["AGENTS.md", "package.json"],
@@ -4222,22 +4220,6 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "situation-rounds", path: `/rules?id=situation:${DRILL}&tab=rounds`, before: seedFastLane },
   // 团队跟踪: the board by the team's columns, and the settings with a stage no column holds yet.
-  { name: "topic-watch", path: "/topics", space: "personal", prepare: async p => {
-    await p.getByRole("button", { name: "待复查 1" }).click();
-    await p.getByRole("dialog", { name: "个人订阅" }).getByText("停止订阅").waitFor();
-    await p.mouse.move(4, 4);
-  } },
-  { name: "topic-records", path: "/topics", space: "personal", prepare: async p => {
-    await p.getByRole("heading", { name: /PJ-2041/ }).first().waitFor();
-    await p.mouse.move(4, 4);
-  } },
-  { name: "topic-preview", path: "/topics", space: "shipping", prepare: async p => {
-    await p.getByRole("button", { name: "修改", exact: true }).click();
-    await p.getByLabel("专题名称").fill("交付版本与验收分工");
-    await p.getByRole("button", { name: "预览影响" }).click();
-    await p.getByRole("button", { name: "提出并查看" }).waitFor();
-    await p.mouse.move(4, 4);
-  } },
   { name: "team-tracking-trial", path: "/tracking/shipping?tab=settings", space: "shipping", prepare: async p => {
     await p.getByRole("button", { name: "复核试点" }).click();
     const sheet = p.getByRole("dialog", { name: "交付试点复核" });

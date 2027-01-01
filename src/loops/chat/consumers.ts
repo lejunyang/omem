@@ -16,7 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "asks", required: false }, { kind: "flows", required: false }, { kind: "skills", required: false },
       { kind: "agents", required: false }, { kind: "repo-lessons", required: false }, { kind: "metrics", required: false },
-      { kind: "answers", required: false }, { kind: "topics", required: false },
+      { kind: "answers", required: false },
     ],
     writes: [
       { kind: "sources", required: false }, { kind: "definitions", required: false }, { kind: "people", required: false },
@@ -24,7 +24,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "asks", required: false }, { kind: "flows", required: false }, { kind: "requirements", required: false },
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
       { kind: "repo-lessons", required: false }, { kind: "metrics", required: false }, { kind: "chats", required: false }, { kind: "search", required: false },
-      { kind: "topics", required: false },
     ],
     files: ["say.ts"],
   },
