@@ -237,7 +237,7 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 ### 从 SQLite 搬入
 
-1. `import-sqlite.ts` 负责读源库、分批、核对和报告。`import-mysql.ts` 在空库先建表和索引，逐列检查 UTF-8、字符数和 JSON。错误一次列出表、列和行号。已用 `--init` 建好的空库会先卸下 omem 的触发器。
+1. `import-sqlite.ts` 负责读源库、分批、核对和报告。`import-mysql.ts` 在空库先建表和索引，逐列检查 UTF-8、字符数和 JSON。错误一次列出表、列和行号。已用 `--init` 建好的空库会先卸下 omem 的触发器。建库时写入的模块结构版本（`omem_module_versions`）留着，不从源库搬，两边版本不同就拒绝。
 2. 搬入会话设置 `foreign_key_checks=0`。每批数据和 `omem_import_progress` 的游标一起提交。自增值接着源库的计数走。补齐模拟数据的修订键后恢复外键检查，逐表数行、抽样比对，逐个外键查孤行。
 3. 核对通过后建触发器，最后按片段、页面、记忆、需求分批建全文索引。索引也能按游标续跑。全部完成后写结构版本，清空搬入进度。报告在数据目录的 `mysql-import-report.json`。
 

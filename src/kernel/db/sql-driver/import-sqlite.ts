@@ -6,6 +6,8 @@ import { openSqliteFile, sqliteAll, sqliteOne, type Db, type SqlRow } from "../s
 import { BASELINE_VERSION, SCHEMA_VERSION, sqliteUpgradeMessage } from "../../../core/db.ts";
 import type { Config } from "../../../core/config.ts";
 import { App } from "../../../core/app.ts";
+import { modules } from "../../modules/host.ts";
+import { MODULE_VERSIONS_TABLE } from "../../modules/migrations.ts";
 import { postgresTarget } from "./import-postgres.ts";
 import { mysqlTarget } from "./import-mysql.ts";
 import { rebuildImportedText } from "../../../context/search/sql/import-text.ts";
@@ -235,6 +237,8 @@ function readStructure(src: Db, nameOfTarget: string, targetColumns: Map<string,
     if (type === "view") continue;
     if (name.startsWith("sqlite_")) { skipped.source.push({ table: name, reason: "SQLite 自己的表" }); continue; }
     if (type === "virtual" || type === "shadow") { skipped.source.push({ table: name, reason: type === "virtual" ? `SQLite 全文索引（虚拟表），${nameOfTarget} 另建全文索引` : "全文索引的影子表" }); continue; }
+    // What structure the target has, written when it was made: kept, like its own version row.
+    if (name === MODULE_VERSIONS_TABLE) { seen.add(name); skipped.source.push({ table: name, reason: `模块的结构版本，${nameOfTarget} 建库时已经记下` }); continue; }
     const target = targetColumns.get(name);
     if (!target) {
       const rows = Number(sqliteOne<{ n: number }>(src, `select count(*) as n from ${q(name)}`)!.n);
@@ -342,6 +346,17 @@ export function mentions(expr: string, column: string): boolean {
   return new RegExp(`(?<![\\w"'$.])"?${name}"?(?![\\w"'])`).test(expr);
 }
 
+/** The file's modules have the structure this omem gives them: their versions are not copied, so they have to agree. */
+function checkSourceModules(src: Db) {
+  const versions = new Map(sqliteAll<{ module: string; version: number }>(src, "select module, version from omem_module_versions").map(r => [r.module, Number(r.version)]));
+  for (const m of modules()) {
+    const current = versions.get(m.id) ?? 0, required = m.migrations?.length ?? 0;
+    if (current === required) continue;
+    throw new ImportError(`SQLite 文件里模块 ${m.id} 的结构版本是 ${current}，这一版 omem 是 ${required}：${current < required
+      ? "先用这一版 omem 打开一次 SQLite，让它自己升级，再搬" : "先升级 omem"}`);
+  }
+}
+
 const sourceIdentity = (file: string) => {
   const main = statSync(file), wal = statSync(`${file}-wal`, { throwIfNoEntry: false });
   return { bytes: main.size, mtimeMs: Math.round(main.mtimeMs), walBytes: wal?.size ?? 0 };
@@ -373,6 +388,7 @@ export async function importSqlite(options: ImportOptions): Promise<ImportReport
       ? sqliteUpgradeMessage(report.source.version) : report.source.version < wanted
       ? `SQLite 文件的结构版本是 ${report.source.version}，这一版 omem 是 ${wanted}：先用这一版 omem 打开一次 SQLite（比如 SQLite 后端下 omem serve 启动后停掉），让它自己升级，再搬`
       : `SQLite 文件的结构版本是 ${report.source.version}，比这一版 omem（${wanted}）新：先升级 omem`);
+    if (options.sourceVersion === undefined) checkSourceModules(src);
     const dataVersion = Number(sqliteOne<{ data_version: number }>(src, "pragma data_version")!.data_version);
     const saved = await client.open();
     const shape = await phase("structure", () => client.shape());
