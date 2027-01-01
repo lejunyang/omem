@@ -46,10 +46,10 @@ describe("page vectors", () => {
     await writePage(app, "personal", "other", { meta: { title: "报销", summary: "怎么报销。" }, body: filler("报销") }, { commit: false });
     // The title with the summary, and every stretch.
     expect(await count(app, `item = '${page.id}'`)).toBe(3);
-    expect(await pendingRows(app)).toBe(await count(app));
+    expect(await pendingRows(app, "pages")).toBe(await count(app));
     expect((await vectorCounts(app)).pending).toBe(await count(app));
     await embedAll(app);
-    expect(await pendingRows(app)).toBe(0);
+    expect(await pendingRows(app, "pages")).toBe(0);
     const [hit] = await search(app, "为什么连不上网关", { userId: "owner", only: ["pages"] });
     expect(hit).toMatchObject({ id: page.id, section: "排查" });
     expect(hit.via).toContain("页面语义");
@@ -66,7 +66,7 @@ describe("page vectors", () => {
     const first = seen.length;
     expect(first).toBe(3);
     await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("网关证书过期时先换证书。") }, { base: pageBase(app, "personal", "gateway"), commit: false });
-    expect(await pendingRows(app)).toBe(1);
+    expect(await pendingRows(app, "pages")).toBe(1);
     // Until it is made the page is still found by the stretches that stayed as they were.
     expect(await count(app, "embedding is not null")).toBe(first - 1);
     await embedAll(app);
@@ -90,17 +90,17 @@ describe("page vectors", () => {
     const move = () => movePages(app, "personal", [{ from: "guide", to: "details" }, { from: "details", to: "docs/gateway" }]);
     await expect(tx(app.db, async () => { await move(); throw Error("回滚换址"); })).rejects.toThrow("回滚换址");
     expect(await vectors()).toEqual(original);
-    expect(await pendingRows(app)).toBe(0);
+    expect(await pendingRows(app, "pages")).toBe(0);
     await move();
     expect(await vectors()).toEqual([
       ["personal/details", "title", guide], ["personal/details", "body", ""],
       ["personal/docs/gateway", "title", title], ["personal/docs/gateway", "body", gateway],
     ]);
-    expect(await pendingRows(app)).toBe(1);
+    expect(await pendingRows(app, "pages")).toBe(1);
     seen.length = 0;
     await embedAll(app);
     expect(seen).toEqual([expect.stringContaining("docs/gateway.md")]);
-    expect(await pendingRows(app)).toBe(0);
+    expect(await pendingRows(app, "pages")).toBe(0);
     app.db.close();
   });
 
@@ -115,7 +115,7 @@ describe("page vectors", () => {
     expect(await found(["personal"])).toEqual(["personal/notes"]);
     const before = seen.length;
     await movePages(app, "personal", [{ from: "notes", to: "notes/gateway" }]);
-    expect(await pendingRows(app)).toBe(0);
+    expect(await pendingRows(app, "pages")).toBe(0);
     expect(seen).toHaveLength(before);
     expect(await found()).toEqual(["elsewhere/gateway", "personal/notes/gateway"]);
     await embedAll(app);

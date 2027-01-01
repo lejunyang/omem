@@ -51,7 +51,7 @@
 | 64 字符的列 | 写入依据 |
 | --- | --- |
 | `status`、`state`、`visibility`、`outcome`、`area` | 流程状态、可见范围、模型调用结果和故障分类。登录的 `auth_states.state` 用 24 个随机字节编码 |
-| `scope_kind`、`target_kind`、`target_type`、`source_kind` | 权限范围、采集和复盘目标、问法向量目标、持续跟进来源 |
+| `scope_kind`、`target_kind`、`source_kind` | 权限范围、采集和复盘目标、持续跟进来源 |
 | 以下表的 `kind` 字段 | `distill_leads`、`distill_nominations`、`erasure_items`、`item_materials`、`learned_command_troubles`、`owner_choices`、`peer_grants`、`run_scope`、`runs`、`situation_marks`、`sources` 都有固定取值或登记清单 |
 | `decision_plan_layers.scope`、`item_changes.type`、`material_decisions.result`、`uidesign_findings.level`、`card_interactions.purpose` | 决策范围、事项变化类型、采集结果、问题级别、卡片用途 |
 | `model_sends.site`、`model_sends.lane`、`injection_renders.slot`、`outlet_deliveries.op` | 模型调用入口和优先级、注入位置、通知操作 |
@@ -167,14 +167,14 @@ MySQL 9.7.4 在 `longtext` 表达式默认值生效前计算 JSON 索引，空�
 
 ### 同值更新与返回列
 
-15 个 `update of` 触发器分三组。按列名触发的 5 个由生成器写入 `columns.json` 的 `updateOf`。计划的 `setup` 设置会话变量 `@omem_update_of`，`cleanup` 清空它。
+13 个 `update of` 触发器分三组。按列名触发的 5 个由生成器写入 `columns.json` 的 `updateOf`。计划的 `setup` 设置会话变量 `@omem_update_of`，`cleanup` 清空它。
 
 | 显式写回原值时 | 触发器 |
 | --- | --- |
 | 仍要写变更日志 | `change_memory_update`、`change_page_update`、`change_source_update` |
 | 仍要写向量日志或回收授权 | `vector_log_update`、`credential_grant_end` |
 | 自身条件要求值发生变化 | `code_task_reassigned`、`situation_item_change_added`、`sources_attention_timestamp` |
-| 重建相同引用或关联，保留原结果 | `asks_memories_update`、`asks_pages_update`、`file_refs_lark_messages_update`、`file_refs_messages_update`、`file_refs_run_events_update`、`file_refs_sources_update`、`mock_sites_update` |
+| 重建相同引用或关联，保留原结果 | `file_refs_lark_messages_update`、`file_refs_messages_update`、`file_refs_run_events_update`、`file_refs_sources_update`、`mock_sites_update` |
 
 SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后的值。受影响的列是同步表的 `sync_key`、`sync_updated_at`、`pages.created_at` 和 `sources.attention_at`。现有 7 处业务返回列都避开了这些列。6 处是更新，另 1 处按冲突目标读回提供方的 ID。
 
@@ -239,7 +239,7 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 1. `import-sqlite.ts` 负责读源库、分批、核对和报告。`import-mysql.ts` 在空库先建表和索引，逐列检查 UTF-8、字符数和 JSON。错误一次列出表、列和行号。已用 `--init` 建好的空库会先卸下 omem 的触发器。建库时写入的模块结构版本（`omem_module_versions`）留着，不从源库搬，两边版本不同就拒绝。
 2. 搬入会话设置 `foreign_key_checks=0`。每批数据和 `omem_import_progress` 的游标一起提交。自增值接着源库的计数走。补齐模拟数据的修订键后恢复外键检查，逐表数行、抽样比对，逐个外键查孤行。
-3. 核对通过后建触发器，最后按片段、页面、记忆、需求分批建全文索引。索引也能按游标续跑。全部完成后写结构版本，清空搬入进度。报告在数据目录的 `mysql-import-report.json`。
+3. 核对通过后建触发器，最后按材料片段、检索行分批建全文索引。索引也能按游标续跑。全部完成后写结构版本，清空搬入进度。报告在数据目录的 `mysql-import-report.json`。
 
 ### 全文和向量检索
 
