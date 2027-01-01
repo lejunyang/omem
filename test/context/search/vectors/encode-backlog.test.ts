@@ -49,8 +49,8 @@ it("片段积压几千条时，一页和一条记忆头几批就算完，算着�
   await vi.waitFor(() => expect(saw("报销要附发票") && saw("报销时限是三十天")).toBe(true), { timeout: 20_000 });
   expect(await waiting(app)).toBeGreaterThan(500);
 
-  const batches = sent.length;
   close();
+  const batches = sent.length;
   await sleep(300);
   expect(sent).toHaveLength(batches);
   expect(warn.mock.calls.flat().join("\n")).not.toContain("没有算成");

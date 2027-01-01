@@ -1,11 +1,11 @@
-import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
+import { EventBus } from "../../../../src/core/event-bus.ts";
 import { encodeAll, encodeInTurn, encodeLeft, encodingPaused, pauseEncoding, startEncoding } from "../../../../src/context/search/vectors/encode-turns.ts";
 
 /** 每条队还有几批活；`done` 是算成的那些批，按先后。 */
 let left: Record<string, number>, done: string[], asked: string[], off: Set<string>, app: App;
-const close = () => app.events.emit("close");
+const close = () => app.events.emitNow("close");
 const queue = (id: string, step?: () => Promise<number>) => encodeInTurn({
   id, label: `第 ${id} 类`, on: () => id in left && !off.has(id),
   async step() {
@@ -24,7 +24,7 @@ beforeEach(() => {
   done = [];
   asked = [];
   off = new Set();
-  app = { events: new EventEmitter() } as unknown as App;
+  app = { events: new EventBus() } as unknown as App;
   for (const id of ["a", "b", "c"]) queue(id);
 });
 afterEach(() => { close(); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -96,7 +96,7 @@ it("关库以后停下来：在等的马上醒，在算的算完也不接着算"
   await vi.advanceTimersByTimeAsync(60_000);
   expect(done).toEqual(["a"]);
 
-  app = { events: new EventEmitter() } as unknown as App;
+  app = { events: new EventBus() } as unknown as App;
   let fail = (_: Error) => {};
   queue("a", () => new Promise((_, no) => { fail = no; }));
   startEncoding(app);
