@@ -42,7 +42,7 @@ it("逐条保留旧权限，操作随模块开关，历史和普通运行的权�
     "GET /api/code-runs/at": { code: "any" }, "POST /api/delegate": { code: "any" }, "POST /api/review-branch": { code: "any" },
   };
   const keys = Object.keys(codingRouteRules);
-  expect(keys).toHaveLength(49);
+  expect(keys).toHaveLength(50);
   expect(keys).toEqual(expect.arrayContaining(Object.keys(exceptions)));
   const check = () => {
     for (const key of keys) expect(ROUTE_RULES[key], key).toEqual(exceptions[key] ?? { code: "run" });

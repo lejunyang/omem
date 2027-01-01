@@ -1,0 +1,206 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import type { App } from "../../../../src/core/app.ts";
+
+/** What the fake writer of the tour does with its task and a way to hand in; every task it was given is kept. */
+type Role = { role: string; runId: string; task: string; cwd?: string; addTools?: string[]; spaces?: string[] };
+let write: (input: Role, hand: (args: Record<string, unknown>) => Promise<string>) => Promise<void> = async () => {};
+const asked: Role[] = [];
+vi.mock("../../../../src/kernel/agent/run/runner.ts", async (orig) => ({
+  ...(await orig<typeof import("../../../../src/kernel/agent/run/runner.ts")>()),
+  runRole: async (app: App, input: Role) => {
+    asked.push(input);
+    const { callTool } = await import("../../../../src/agents/tools.ts");
+    await write(input, async (args) => (await callTool({ app, userId: "owner", runId: input.runId, spaceId: "shop-api", spaces: input.spaces ?? null, tools: new Set(input.addTools), actor: "agent", role: input.role }, "submit_tour", args)).text);
+    return { text: "写完了", profileId: "fake", agent: "fake", ai: { profile: "fake" } };
+  },
+}));
+
+await import("../../../../src/kernel/agent/jobs.ts");
+const { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } = await import("../../../../src/kernel/agent/run/runs.ts");
+const { createBranchReview } = await import("../../../../src/loops/coding/code.ts");
+const { checkoutBranch } = await import("../../../../src/loops/coding/run/worktrees.ts");
+const { addTask, listTasks, updateTask } = await import("../../../../src/loops/coding/tasks/code-tasks.ts");
+const { readTour, requestTour } = await import("../../../../src/loops/coding/tour/tour.ts");
+const { reasonsBrief, tourMode } = await import("../../../../src/loops/coding/tour/mode.ts");
+const { callTool } = await import("../../../../src/agents/tools.ts");
+const { dbLater, run: sql } = await import("../../../../src/core/db.ts");
+const { createSpace, getSpace, updateSpace } = await import("../../../../src/core/spaces.ts");
+const { testApp } = await import("../../../helpers.ts");
+
+const app = await testApp();
+afterAll(() => app.db.close());
+
+const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+const dir = mkdtempSync(join(tmpdir(), "omem-tour-"));
+const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env });
+const commit = (files: Record<string, string>, message: string) => {
+  for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+  git("add", "-A");
+  git("commit", "-q", "-m", message);
+};
+git("init", "-q", "-b", "main");
+commit({ "refund.ts": "export function refundAmount() {\n  return 0;\n}\n" }, "init");
+git("checkout", "-q", "-b", "feature/refund");
+commit({
+  "refund.ts": "// 已发货的走售后，不在这里退\nexport function refundAmount(lines: Line[]) {\n  return openOnly(lines).length;\n}\n",
+  "lines.ts": "export function openOnly(lines: Line[]) {\n  return lines.filter((l) => !l.shipped);\n}\n",
+}, "只退未发货的行\n\n客服反馈整单退款会多退已经发出的货。");
+git("checkout", "-q", "main");
+await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+
+/** A branch review as it stands once its reviewers are done: checked out, nothing running. */
+async function reviewed(extra: { tour?: "off" | "manual" } = {}) {
+  const r = await createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false, ...extra }, undefined, "owner");
+  const wt = await checkoutBranch(app, await getSpace(app, "shop-api"), r.id, { branch: "feature/refund" }, join(app.runsDir, r.id, "shop-api"), false, () => {});
+  await setRunOutput(app, r.id, { worktrees: [wt], coderSummary: "分支的提交" });
+  await sql(app.db, "update runs set status = 'done' where id = ?", r.id);
+  return r;
+}
+/** Run a queued run's handler the way the worker does, and mark it finished. */
+async function work(id: string) {
+  await sql(app.db, "update runs set status = 'running' where id = ?", id);
+  const r = await getRun(app, id);
+  const out = await __testHandlers.get(r.kind)!({
+    app, run: r, signal: new AbortController().signal,
+    event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)),
+    output: (data) => setRunOutput(app, id, data),
+  }) as Record<string, unknown>;
+  await setRunOutput(app, id, out ?? {});
+  await sql(app.db, "update runs set status = 'done' where id = ?", id);
+}
+/** The number the host gave a piece of evidence, read off the task as the role reads it. */
+const numbered = (task: string, label: string) => new RegExp(`### (E\\d+) ${label}`).exec(task)![1];
+
+describe("the code tour of a colleague's branch", () => {
+  it("is written when asked for, checks every quotation and every changed line, and keeps the change it explains", async () => {
+    const r = await reviewed();
+    expect(await readTour(app, r.id, null)).toMatchObject({ mode: "manual", why: null, running: null, tour: null, patches: [] });
+    const t = await requestTour(app, r.id, { userId: "owner" });
+    expect(t).toMatchObject({ kind: "coding-tour", parentId: r.id });
+    // Asked again while one waits: the same one.
+    expect((await requestTour(app, r.id, { userId: "owner" })).id).toBe(t.id);
+
+    const answers: string[] = [];
+    write = async ({ task, cwd }, hand) => {
+      expect(readFileSync(join(cwd!, "refund.ts"), "utf8")).toContain("openOnly(lines)");
+      answers.push(await hand({
+        background: { problem: "整单退款会把已经发出的货也退掉。", why: [{ source: "record", text: "客服反馈多退了", quote: "客服反馈整单退款会多退已经发出的货", ref: numbered(task, "提交") }], compare: [{ what: "整单退款", before: "全退", after: "只退没发货的行" }], watch: [{ text: "没发货怎么算", step: "S2" }] },
+        steps: [{ id: "S1", title: "金额只算没发货的行", segments: [{ file: "refund.ts", start: 1, end: 4, what: "按没发货的行数算", why: [
+          { source: "record", text: "发了货的走售后", quote: "已发货的走售后，不在这里退", ref: "refund.ts" },
+          { source: "record", text: "要求里写了税费也退", quote: "税费一起退回", ref: "E1" },
+        ] }] }],
+        skim: [{ file: "lines.ts", reason: "moved" }, { file: "lines.ts", start: 90, reason: "wiring" }],
+      }));
+      answers.push(await hand({
+        steps: [{ id: "S2", title: "哪些行算没发货", segments: [{ file: "lines.ts", what: "去掉发过货的行", why: [{ source: "guess", text: "可能是为了别处也能用" }, { source: "none", text: "部分发货的行要不要算？" }], shape: { verdict: "merge", text: "只有一处用，可以写在一起" } }] }],
+        skim: [],
+      }));
+    };
+    await work(t.id);
+
+    expect(answers[0]).toContain("E1 里没有这句话；先记成推测");
+    expect(answers[0]).toContain("不是原样搬动的");
+    expect(answers[0]).toContain("lines.ts:90 没有改动");
+    expect(answers[0]).toContain("S2 还没有交");
+    expect(answers[0]).toMatch(/还有 3 行改动没讲到[^]*lines\.ts/);
+    expect(answers[1]).toContain("导读写完了");
+
+    const seen = await readTour(app, r.id, null);
+    expect(seen).toMatchObject({ why: null, running: null, stale: false, reviewing: false, tour: { early: false, covered: 8, lines: 8, missed: [], skim: [] } });
+    expect(seen.patches[0].patch).toContain("openOnly");
+    const [s1, s2] = seen.tour!.steps;
+    // Found in a comment beside the code; not found anywhere: a guess, without its quotation.
+    expect(s1.segments[0].why).toEqual([
+      { source: "record", text: "发了货的走售后", quote: "已发货的走售后，不在这里退", label: expect.any(String), ref: expect.stringContaining("refund.ts") },
+      { source: "guess", text: "要求里写了税费也退" },
+    ]);
+    expect(s2.segments[0]).toMatchObject({ space: "shop-api", file: "lines.ts", shape: { verdict: "merge" }, why: [{ source: "guess" }, { source: "none" }] });
+    expect(seen.tour!.background.why[0]).toMatchObject({ source: "record", label: expect.stringContaining("提交") });
+    expect((await getRun(app, r.id)).output.tour).toMatchObject({ runId: t.id, steps: 2 });
+    // Someone who may not read the repository gets none of its code.
+    expect(await readTour(app, r.id, ["personal"])).toMatchObject({ patches: [], tour: { steps: [], missed: [] } });
+  });
+
+  it("is not kept when it ends without a background or steps, and the one before stays", async () => {
+    const r = await reviewed();
+    const t = await requestTour(app, r.id, { userId: "owner" });
+    write = async () => {};
+    await expect(work(t.id)).rejects.toThrow(/导读没有写完/);
+    await sql(app.db, "update runs set status = 'failed' where id = ?", t.id);
+    expect(await readTour(app, r.id, null)).toMatchObject({ tour: null, running: null, why: null });
+  });
+
+  it("is off where the instance, the repository or the delegation says so", async () => {
+    const r = await reviewed();
+    await updateSpace(app, "shop-api", { settings: { tour: "off" } });
+    expect(await tourMode(app, r)).toBe("off");
+    await expect(requestTour(app, r.id, { userId: "owner" })).rejects.toThrow(/代码导读关着/);
+    // Said for this one: that decides.
+    expect(await tourMode(app, await reviewed({ tour: "manual" }))).toBe("manual");
+    await updateSpace(app, "shop-api", { settings: { tour: null } });
+    expect(await tourMode(app, r)).toBe("manual");
+    app.config.agents.tour.mode = "off";
+    try {
+      expect(await tourMode(app, r)).toBe("off");
+      await updateSpace(app, "shop-api", { settings: { tour: "manual" } });
+      expect(await tourMode(app, r)).toBe("manual");
+    } finally {
+      app.config.agents.tour.mode = "manual";
+      await updateSpace(app, "shop-api", { settings: { tour: null } });
+    }
+  });
+});
+
+describe("the code tour of a delegation", () => {
+  /** A delegation in the middle of its coding round, with one task being coded. */
+  async function coding(name: string, tour?: "off") {
+    const path = join(app.runsDir, `tree-${name}`);
+    git("worktree", "add", "-q", "-b", `work/${name}`, path, "main");
+    const base = git("rev-parse", "main").trim();
+    const root = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款金额", input: { taskMode: true, task: "退款只算没发货的行", repos: ["shop-api"], ...(tour ? { tour } : {}) } });
+    await sql(app.db, "update runs set status = 'running' where id = ?", root.id);
+    await setRunOutput(app, root.id, { worktrees: [{ path, space: "shop-api", base, start: base, branch: `work/${name}`, commits: true }] });
+    const task = await addTask(app, root.id, { title: "金额按行算", kind: "build" }, "coder");
+    await updateTask(app, root.id, task.seq, { state: "coding", coderRun: root.id });
+    const inTree = (...args: string[]) => execFileSync("git", args, { cwd: path, encoding: "utf8", env });
+    const change = (text: string, message: string) => { writeFileSync(join(path, "refund.ts"), text); inTree("add", "-A"); inTree("commit", "-q", "-m", message); };
+    change("export function refundAmount(lines: Line[]) {\n  return lines.filter((l) => !l.shipped).length;\n}\n", "金额按行算\n\nOmem-Task: T1");
+    const finished = await callTool({ app, userId: "owner", runId: root.id, spaceId: "shop-api", spaces: ["shop-api"], tools: new Set(["finish_task"]), actor: "agent", role: "coder" },
+      "finish_task", { task: "T1", summary: "改了金额", reasons: ["没有新建函数，只有这一处用"] });
+    expect(finished.isError, finished.text).toBeFalsy();
+    return { root: await getRun(app, root.id), change };
+  }
+
+  it("quotes what the coder recorded as it finished each item, and says when the code went on", async () => {
+    const { root, change } = await coding("reasons");
+    expect(await reasonsBrief(app, root)).toContain("reasons");
+    expect((await listTasks(app, root.id))[0].notes).toContainEqual(expect.objectContaining({ kind: "reason", text: "没有新建函数，只有这一处用" }));
+    await expect(requestTour(app, root.id, { userId: "owner" })).rejects.toThrow(/还在编码/);
+
+    await setRunOutput(app, root.id, { coderSummary: "改完了" });
+    const t = await requestTour(app, root.id, { userId: "owner" });
+    write = async ({ task }, hand) => {
+      const ref = numbered(task, "T1 编码时记下的原因");
+      // Called a record by the writer; it is the coder's own account, and is shown as that.
+      await hand({ background: { problem: "已经发出的货也退了。" }, steps: [{ id: "S1", title: "金额按行算", segments: [{ file: "refund.ts", what: "只数没发货的行", why: [{ source: "record", text: "只有一处用，没有抽函数", quote: "只有这一处用", ref }] }] }] });
+    };
+    await work(t.id);
+    const seen = await readTour(app, root.id, null);
+    expect(seen.tour!.steps[0].segments[0].why).toMatchObject([{ source: "self", label: "T1 编码时记下的原因" }]);
+    // Written while the round was still under review, and says so.
+    expect(seen).toMatchObject({ stale: false, reviewing: true, tour: { early: true } });
+
+    change("export const refundAmount = () => 1;\n", "评审后再改");
+    expect((await readTour(app, root.id, null)).stale).toBe(true);
+  });
+
+  it("neither asks for reasons nor keeps them when it is off", async () => {
+    const { root } = await coding("off", "off");
+    expect(await reasonsBrief(app, root)).toBe("");
+    expect((await listTasks(app, root.id))[0].notes.filter((n) => n.kind === "reason")).toEqual([]);
+  });
+});

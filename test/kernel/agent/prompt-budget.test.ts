@@ -132,6 +132,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "kb-scout": ["kb-scout", 4834, 4781, 2781, 2728],
 "req-splitter": ["req-split", 6056, 6003, 3482, 3429],
 "coding-environment": ["code", 3085, 3032, 2055, 2002],
+  // 实测 2027-01-01：新角色，写代码导读。
+"coding-tour": ["coding-tour", 5234, 5181, 2660, 2607],
 "business-analyst": ["code", 5394, 5341, 2820, 2767],
 "tech-designer": ["design", 5943, 5890, 3253, 3200],
   // 实测 2026-12-02：本人刚在这个会话里说过话（“N 分钟前”）不选 handle、草稿多半没用上的同类不选 handle 之后。

@@ -30,6 +30,7 @@ export const codingRouteRules: Record<string, RouteRule> = {
   "POST /api/runs/:id/rereview": CODE_RUN,
   "PUT /api/runs/:id/findings-fixed": CODE_RUN,
   "POST /api/runs/:id/change-points": CODE_RUN,
+  "POST /api/runs/:id/tour": CODE_RUN,
   "POST /api/runs/:id/fix": CODE_RUN,
   "POST /api/runs/:id/notes": CODE_RUN,
   "PUT /api/runs/:id/round-review": CODE_RUN,

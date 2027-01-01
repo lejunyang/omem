@@ -47,6 +47,7 @@ export function registerDelegateCodeTool() {
       pre_check: z.boolean().optional().describe("编码前检查（默认做：查改动会碰到什么、以前出过的问题、要回归的）。改文案、样式这类一眼看得清影响的小改动填 false"),
       parallel: z.boolean().optional().describe("本人明确要求在同一个分支上另开一次交办时才传 true；默认同一分支已有没应用的交办时拒绝，应续在那次交办上"),
       design: z.enum(["auto", "always", "never"]).optional().describe("编码前要不要先写方案交本人确认：auto（默认，按仓库和设置，再看编码前检查的判断）；本人说“先出方案”传 always，“不用方案，直接改”传 never"),
+      tour: z.enum(["off", "manual"]).optional().describe("这次要不要代码导读，默认按仓库和设置：manual 编码时记下原因，本人在网页上点了才生成；本人说这次不用才传 off"),
       design_id: z.string().optional().describe("以一份已有的方案为基线编码，不再写方案：本人确认过的自己的方案，或评估完的别人的方案（现在由 omem 来实现）"),
     }),
     handler: async (ctx, a) => {
@@ -90,7 +91,7 @@ export function registerDelegateCodeTool() {
       const r = await queueCodeWork(ctx.app, {
         spaceId: home,
         title: truncate(a.title?.trim() || a.task.split("\n")[0], 80),
-        input: { task: [a.task.trim(), conditionsText(a.conditions, await theirWords(ctx, "conversation"))].filter(Boolean).join("\n\n"), ...(supervised ? { goal } : {}), execution, reviewExecution, reviewExecutions: await reviewAIsOf(ctx, a.review_executions), ...(a.design && a.design !== "auto" ? { design: a.design } : {}), ...(ctx.peer ? { peerCoder: { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } } : {}), ...(!ctx.peer && !a.sync_only && ctx.app.config.agents.autoAdvance.taskLoop ? { taskMode: true, ...(a.max_rounds ? { maxRounds: a.max_rounds } : {}) } : {}), ...(a.pre_check === false ? { preCheck: false } : {}), checkCommand: a.check_command, repos: ids, checks: a.check_commands, reviewChecks: a.review_checks, itemId, contextItemId: scoped.contextItemId, ...(a.from_branch ? { fromBranches: Object.fromEntries(ids.map((id) => [id, a.from_branch!])) } : {}), ...(a.branch ? { branchNames: Object.fromEntries(ids.map((id) => [id, a.branch!])) } : {}), ...(a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, syncOnly: !!a.sync_only } : {}) },
+        input: { task: [a.task.trim(), conditionsText(a.conditions, await theirWords(ctx, "conversation"))].filter(Boolean).join("\n\n"), ...(supervised ? { goal } : {}), execution, reviewExecution, reviewExecutions: await reviewAIsOf(ctx, a.review_executions), ...(a.design && a.design !== "auto" ? { design: a.design } : {}), ...(a.tour ? { tour: a.tour } : {}), ...(ctx.peer ? { peerCoder: { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } } : {}), ...(!ctx.peer && !a.sync_only && ctx.app.config.agents.autoAdvance.taskLoop ? { taskMode: true, ...(a.max_rounds ? { maxRounds: a.max_rounds } : {}) } : {}), ...(a.pre_check === false ? { preCheck: false } : {}), checkCommand: a.check_command, repos: ids, checks: a.check_commands, reviewChecks: a.review_checks, itemId, contextItemId: scoped.contextItemId, ...(a.from_branch ? { fromBranches: Object.fromEntries(ids.map((id) => [id, a.from_branch!])) } : {}), ...(a.branch ? { branchNames: Object.fromEntries(ids.map((id) => [id, a.branch!])) } : {}), ...(a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, syncOnly: !!a.sync_only } : {}) },
         parentId: ctx.runId,
         userId,
       });
@@ -139,6 +140,7 @@ export function registerReviewBranchTool() {
       review_executions: reviewAIsSchema,
       read_spaces: z.array(z.string()).optional().describe("评审者还要读的空间：需求文档所在的空间、迁移需求的源仓库、相关案例所在的项目空间"),
       item_id: z.string().optional().describe("这次评审所属的事项（需求）：评审者会读到事项的材料，评审和分支记到事项上，结论写进事项时间线。大型需求先用 upsert_item 建事项、挂好材料再评审。评审的仓库不在这件事以前的交办和仓库材料里时，事项只作背景"),
+      tour: z.enum(["off", "manual"]).optional().describe("这次要不要代码导读，默认按仓库和设置：manual 本人在网页上点了才生成；本人说这次不用才传 off"),
       design_id: z.string().optional().describe("对照的方案（别人的技术方案评估后的、或自己的）：拆分把分支改到的文件归到各个决定上，评审按决定看。不传时取事项上最新的方案；都没有就由拆分写一份变更说明"),
     }),
     handler: async (ctx, a) => {
@@ -175,7 +177,7 @@ export function registerReviewBranchTool() {
       const { createBranchReview } = await import("../../../loops/coding/code.ts");
       const r = await createBranchReview(ctx.app, {
         space: a.space ? await space(ctx, a.space) : undefined, repos: ids, branch, branches: a.branches, base: a.base, task: a.task, title: a.title, fetch: a.fetch,
-        reviewChecks: a.review_checks, reviewExecution, reviewExecutions, readSpaces, itemId, peerReviewer, designId: against?.id,
+        reviewChecks: a.review_checks, reviewExecution, reviewExecutions, readSpaces, itemId, peerReviewer, designId: against?.id, tour: a.tour,
         ...(a.author ? { othersWork: a.author === "others" } : {}),
       }, ctx.runId, userId);
       // Someone else's design may be reviewed against several branches in turn: the latest review is its work.

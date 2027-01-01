@@ -155,6 +155,14 @@ async function saveTeamNum(key: "stallDays" | "repeatDays" | "perPersonDay", raw
       </SetRow>
     </SetCard>
 
+    <SetCard v-if="moduleOn('coding')" id="set-tour" title="代码导读" :keys="['agents.tour']">
+      <template #help>给没参与的人讲一次改动：先讲背景，再按步骤讲每段代码做什么、为什么这么写。开着时，编码 Agent 每做完一项会记下从代码看不出来的选择；导读本身等你在交办或分支评审的“导读”里点了才写，写一份用一次模型。仓库空间的设置里可以单独开关；你对助手说“这次不用导读”时只影响那一次。</template>
+      <SetRow label="要不要代码导读">
+        <template #hint>{{ (config.agents?.tour?.mode ?? 'manual') === 'off' ? "不记原因，也不生成" : "编码时记原因，你点了才生成" }}</template>
+        <UiSegmented :model-value="config.agents?.tour?.mode ?? 'manual'" size="sm" aria-label="要不要代码导读" :options="[{ value: 'off', label: '关闭' }, { value: 'manual', label: '手动' }]" @change="(v) => saveConfig({ agents: { ...config.agents, tour: { mode: v } } }, v === 'off' ? '已关闭代码导读' : '代码导读改为手动生成')" />
+      </SetRow>
+    </SetCard>
+
     <SetCard v-if="moduleOn('coding')" id="set-code-ci" title="推送后盯 CI" :keys="['agents.codeCi']">
       <template #help>交办的分支推上去以后，omem 隔一会儿查一次这个提交的 CI（要有认得这个仓库的插件，比如 GitHub，并且你连接过）。没过就把失败的检查和日志交回那次交办接着修；看起来不是代码的问题、同一处修了还失败、或到了轮数上限时先问你。</template>
       <SetRow label="推送后盯 CI">

@@ -206,6 +206,7 @@ export async function startRereview(app: App, prevId: string, opts: { note?: str
     readSpaces: await seqMap(input.readSpaces ?? [], async (s) => await opts.spaces?.(s) ?? s),
     itemId: input.itemId ? (await opts.itemFor?.(input.itemId) ?? input.itemId) : undefined,
     designId: input.designId,
+    tour: input.tour,
     peerReviewer: opts.peerReviewer,
     rereviewOf: prev.id,
     // Whose branch it is does not change between a review and its re-review.
@@ -224,7 +225,7 @@ export async function startRereview(app: App, prevId: string, opts: { note?: str
 /** What a re-review of `prevId` is created with: the same branches, items and design; the tips it saw. */
 export async function rereviewRequest(app: App, prevId: string) {
   const prev = await getRun(app, prevId);
-  const input = prev.input as { branches?: Record<string, { branch: string; base?: string }>; repos?: string[]; task?: string; readSpaces?: string[]; itemId?: string; designId?: string; reviewChecks?: string[]; reviewExecution?: unknown; fetch?: boolean; peerReviewer?: unknown } & RereviewInput;
+  const input = prev.input as { branches?: Record<string, { branch: string; base?: string }>; repos?: string[]; task?: string; readSpaces?: string[]; itemId?: string; designId?: string; tour?: import("../tour/mode.ts").TourMode; reviewChecks?: string[]; reviewExecution?: unknown; fetch?: boolean; peerReviewer?: unknown } & RereviewInput;
   if (!input.branches) throw new HttpError(400, `运行 ${prevId} 不是分支评审：交办的修改用“按评审修改”继续`);
   if (prev.status === "queued" || prev.status === "running") throw new HttpError(409, `运行 ${prevId} 还没评审完`);
   const tips = Object.fromEntries(((prev.output as { worktrees?: { space: string; tip?: string }[] }).worktrees ?? []).filter((w) => w.tip).map((w) => [w.space, w.tip!]));

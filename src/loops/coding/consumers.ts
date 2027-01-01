@@ -63,6 +63,20 @@ export const consumers: readonly ConsumerDeclaration[] = [
       "review/review-sync.ts", "review/review.ts", "run/request.ts",
     ],
   },
+  // tour/：代码写完后只读地讲解改动，引文按能读的材料核对，结果存在运行目录。
+  {
+    id: "coding.tour",
+    roles: ["coding-tour"],
+    runs: ["coding-tour"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
+    ],
+    writes: [],
+    files: ["tour/evidence.ts", "tour/tour.ts"],
+  },
   // tasks/stage-results.ts / code-chain.ts：宿主把交办结果接回事项和阶段，记录需求验证。
   {
     id: "coding.results",

@@ -47,7 +47,7 @@ export type PreCheck = {
 };
 /** The design the work is based on (docs/v2/loops/coding/coding-plan.md §6.4). */
 export type WorkDesign = { id: string; origin: DesignOrigin; status: DesignStatus; revision: number; counts: DesignCounts };
-export type CodeWorkDetail = CodeWork & { task: string; roundList: WorkRound[]; points: { id: string; title: string; status: string | null; at: string | null }[]; artifacts?: number; preCheck?: PreCheck | null; design?: WorkDesign | null };
+export type CodeWorkDetail = CodeWork & { task: string; roundList: WorkRound[]; points: { id: string; title: string; status: string | null; at: string | null }[]; artifacts?: number; preCheck?: PreCheck | null; design?: WorkDesign | null; tour?: { mode: "off" | "manual"; steps: number | null } };
 
 export const GROUPS: { id: WorkGroup; label: string }[] = [
   { id: "owner", label: "等你" },
