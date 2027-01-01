@@ -298,7 +298,7 @@ export function registerReadItemTool() {
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),
     handler: async (ctx, a) => {
       const readers = readersFor(ctx), member = readers[1];
-      const { recordTarget, recordGuest, visibleRecords } = await import("../../context/search/objects/records.ts");
+      const { recordTarget, recordGuest, visibleRecords } = await import("../../context/shared/addresses/records.ts");
       const target = await recordTarget(ctx, a.item_id, "lines");
       const item = await requireItem(ctx.app, target?.type === "line" ? target.id : a.item_id, ctx.userId, "read");
       if (target && (item.kind !== "line" || target.space !== item.spaceId)) throw new HttpError(404, "工作线不可读");
@@ -315,7 +315,7 @@ export function registerReadItemTool() {
         const line = lines.find(r => r.key === item.id);
         if (!line) throw new HttpError(404, "工作线不可读");
         return JSON.stringify({ item: { id: line.key, kind: "line", title: line.title, spaceId: line.space,
-          detail: line.keywords.find(k => k.field === "usage")?.text, status: item.status, updatedAt: item.updatedAt } });
+          detail: line.about, status: item.status, updatedAt: item.updatedAt } });
       }
       if (a.pick) {
         if (a.events_before) throw new HttpError(400, "按字段查证和翻时间线请分开调用");

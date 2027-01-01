@@ -6,11 +6,11 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { visibleBranchIds } from "../../items/members/member-work.ts";
-import { findItem, type Item } from "../../items/store.ts";
+import { findItem, type Item, ITEM_STATUS } from "../../items/store.ts";
 import { descendantIds } from "../../items/tree.ts";
 import { nextOf } from "../../items/work/lines.ts";
 import { itemMaterials } from "../../items/work/materials.ts";
-import { visibleRecords } from "../../search/objects/records.ts";
+import { visibleRecords } from "../../shared/addresses/records.ts";
 import { hrefFor, sourceRange, withRange } from "../../shared/addresses/address.ts";
 import { recordHref, recordTag } from "../../shared/addresses/record.ts";
 import { sourceForReaders } from "../../shared/addresses/resolve.ts";
@@ -19,7 +19,6 @@ import { sourceFlags } from "../../sources/guard.ts";
 import { notesOf, notesOn } from "../../sources/intake/attention.ts";
 import { readSource } from "../../sources/store.ts";
 
-const status = { open: "进行中", waiting: "等待中", snoozed: "暂缓", done: "已完成", cancelled: "已取消", expired: "已过期", candidate: "候选" };
 const plain = (s: string) => clean(s).replace(/[\\`*_{}[\]<>|#~$&]/g, "\\$&");
 
 async function evidence(app: App, user: string, space: string, ref: string) {
@@ -129,7 +128,7 @@ export async function lineDocument(app: App, user: string, space: string, tag: s
     const day = (at: string) => /^\d{4}-\d\d-\d\d/.exec(localStamp(at, app.config.timezone))?.[0] ?? "";
     let updatedAt = line.updatedAt;
     const touch = (at: string) => { if (at > updatedAt) updatedAt = at; };
-    const sections = [`**${status[line.status]}** · ${day(line.createdAt)} 建立` +
+    const sections = [`**${ITEM_STATUS[line.status]}** · ${day(line.createdAt)} 建立` +
       (line.dueAt ? " · " + day(line.dueAt) + " 截止" : "") + (line.phase === "watching" ? " · 观察中" : "")];
     function section(name: string, rows: string[]) {
       if (rows.length) sections.push("## " + name + "\n\n" + rows.join("\n"));
@@ -141,7 +140,7 @@ export async function lineDocument(app: App, user: string, space: string, tag: s
       if (child.id === id) continue;
       touch(child.updatedAt);
       const parent = child.parentId && child.parentId !== id ? plain(items.get(child.parentId)!.title) + " / " : "";
-      tasks.push("- " + [status[child.status], parent + plain(child.title), child.dueAt && day(child.dueAt) + " 截止",
+      tasks.push("- " + [ITEM_STATUS[child.status], parent + plain(child.title), child.dueAt && day(child.dueAt) + " 截止",
         child.waitingOn && "等待 " + plain(child.waitingOn), refs.get(child.id)].filter(Boolean).join(" · "));
     }
     const ids = [...items.keys()];

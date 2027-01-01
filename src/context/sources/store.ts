@@ -15,6 +15,7 @@ import { all, one, run, tx, withinTx, stmt } from "../../core/db.ts";
 import { HttpError, json, newId, now, sameJson, sha256, sliceLines } from "../../core/util.ts";
 import { terms } from "../search/tokenize.ts";
 import { textIndex, type TextRecord } from "../search/text-index.ts";
+import { dropSourceRows, indexSourceRows } from "../search/rows/materials.ts";
 import { readProcess } from "../search/read-process.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
 import { sourceDisplaySchema } from "../../kernel/modules/plugins/catalog/formats.ts";
@@ -256,7 +257,7 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
   return { id, status: existing ? "updated" : "created" };
 }
 
-/** Chunks, full-text rows, symbols and references for one source (caller holds the transaction). */
+/** Chunks, full-text rows, symbols and references for one source, and the rows it is found by when it is (caller holds the transaction). */
 async function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri: string, title: string, text: string, meta?: Record<string, unknown>) {
   const display = meta?.parser && meta.display ? sourceDisplaySchema.safeParse(meta.display).data : undefined;
   const { chunks, outline } = chunkSource(kind, uri, title, text, display);
@@ -273,6 +274,7 @@ async function writeIndex(app: App, id: string, spaceId: string, kind: SourceKin
     const insRef = stmt(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
     for (const r of outline.refs) await insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
   }
+  await indexSourceRows(app, id, { kind, uri });
 }
 
 /**
@@ -344,6 +346,7 @@ export async function deleteSource(app: App, id: string) {
 export async function deleteSourceInTransaction(app: App, id: string) {
   await removeDefinition(app, id);
   await clearIndex(app, id);
+  await dropSourceRows(app, id);
   await run(app.db, "delete from work_products where source_id=?", id);
   await run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
   await forgetVersions(app, id);
@@ -356,6 +359,7 @@ export async function purgeSource(app: App, id: string) {
   await tx(app.db, async () => {
     await removeDefinition(app, id);
     await clearIndex(app, id);
+    await dropSourceRows(app, id);
     await run(app.db, "delete from sources where id = ?", id);
     await forgetVersions(app, id);
     await forgetDirectLines(app.db, id);
@@ -376,6 +380,7 @@ export async function purgeSources(app: App, ids: string[], budgetMs = Infinity)
     for (const id of ids) {
       await removeDefinition(app, id);
       await clearIndex(app, id);
+      await dropSourceRows(app, id);
       await run(app.db, "delete from sources where id = ?", id);
       await forgetVersions(app, id);
       await forgetDirectLines(app.db, id);

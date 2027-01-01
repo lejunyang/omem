@@ -7,6 +7,7 @@ import { git } from "../../../core/git.ts";
 import { json, now } from "../../../core/util.ts";
 import { addressOf } from "../../shared/addresses/address.ts";
 import { citationOf, markdownLinks } from "../../shared/addresses/markdown.ts";
+import { indexItems } from "../../search/rows/store.ts";
 import { awaitsRewrite } from "../../shared/erased.ts";
 import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 
@@ -435,8 +436,9 @@ function place(r: Placed, text: string) {
  * them). Wiki pages and memories are followed up elsewhere (wiki/upkeep.ts, the memory review).
  */
 async function staleFacts(app: App, holders: Iterable<string>, at: string) {
-  for (const h of new Set(holders))
-    if (h.startsWith("pf:")) await run(app.db, "update profile_facts set stale_at = ? where id = ? and stale_at is null and superseded_at is null", at, h.slice(3));
+  const facts = [...new Set(holders)].flatMap(h => h.startsWith("pf:") ? [h.slice(3)] : []);
+  for (const id of facts) await run(app.db, "update profile_facts set stale_at = ? where id = ? and stale_at is null and superseded_at is null", at, id);
+  await indexItems(app, "profiles", facts);
 }
 
 /** A source's text changed (or it came back): each anchor looks for its passage in the new text. */

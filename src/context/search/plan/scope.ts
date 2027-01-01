@@ -9,9 +9,15 @@ const DAY = 86_400_000;
 
 /** 一条内容叫什么，从小类到大类。材料按它的种类叫（doc、chat、code…），其余按 context 种类叫，`sources` 是全部材料。 */
 const materialNames = (kind: string, uri?: string) => [...classify("sources", { kind, uri }), kind, "sources"];
-const rowNames = (kind: string) => [...new Set([kind, ...searchKinds().filter(d => writtenKinds(d).includes(kind)).map(d => d.kind)])];
+export const rowNames = (kind: string): string[] => {
+  const def = searchKinds().find(d => writtenKinds(d).includes(kind));
+  return [...def?.names ?? new Set([kind, def?.kind ?? kind])];
+};
 export const namesOf = (h: Pick<Hit, "type" | "kind" | "sourceKind" | "uri">) =>
   h.type === "symbol" ? materialNames("code", h.uri) : h.type === "chunk" ? materialNames(h.sourceKind!, h.uri) : rowNames(h.kind!);
+
+/** 说的是不是材料里的一种。 */
+export const isMaterial = (name: string) => name === "sources" || (SOURCE_KINDS as readonly string[]).includes(name) || contextClassPorts("sources").some(p => p.kind === name);
 
 export type ScopeInput = Pick<PlanPatch, "kinds" | "here"> & {
   /** 只查这几类。 */
@@ -74,14 +80,13 @@ export function searchScope(o: ScopeInput, at = Date.now()) {
       const age = halfLife && h.at ? Math.max(0, at - Date.parse(h.at)) / DAY : 0;
       return weight * (halfLife ? 0.5 + 0.5 * 0.5 ** (age / halfLife) : 1) * (o.home && h.spaceId === o.home ? o.here ?? 1 : 1);
     },
-    /** 每类最多几条，问一条算一条。点名要查的不受限。`spread`：先多留几倍，最后再收紧。 */
+    /** 每类最多几条，问一条算一条。点名要查的不受限。`spread`：先多留几倍，最后再收紧。平常的条数按小类各算各的，另设的按设的那一类算。 */
     room(spread = 1) {
       const left = new Map<string, number>();
       return (h: Hit) => {
-        const caps = namesOf(h).flatMap(name => {
-          const max = (o.kinds?.[name] || undefined)?.max ?? usual.get(name)?.max;
-          return max === undefined || only?.has(name) ? [] : [{ name, left: left.get(name) ?? max * spread }];
-        });
+        const names = namesOf(h), set = names.flatMap(name => { const { max } = o.kinds?.[name] || {}; return max === undefined || only?.has(name) ? [] : [{ name, max }]; });
+        const most = set.length || names.some(name => only?.has(name)) ? undefined : names.map(name => usual.get(name)?.max).find(max => max !== undefined);
+        const caps = [...set, ...(most === undefined ? [] : [{ name: names[0], max: most }])].map(c => ({ name: c.name, left: left.get(c.name) ?? c.max * spread }));
         if (caps.some(c => c.left <= 0)) return false;
         for (const c of caps) left.set(c.name, c.left - 1);
         return true;

@@ -31,7 +31,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
         "uidesign_proto_promote", "uidesign_proto_snapshot", "uidesign_proto_start", "uidesign_proto_status", "update_situation",
         "work_status",
       ],
-      search: false,
+      search: true,
       injections: [{
         id: "items.focus",
         slots: ["turn"],
@@ -77,7 +77,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       tables: ["item_next", "item_people", "item_milestones"],
       subsetOf: [{ kind: "items", tables: ["items", "item_events", "item_changes", "item_materials"], where: ["kind = 'line'"] }],
     },
-    read: { tools: ["list_items", "read_item", "preview_request", "propose_item_commitment", "list_item_proposals", "line_people", "read_line_overview"], search: false, injections: [] },
+    read: { tools: ["list_items", "read_item", "preview_request", "propose_item_commitment", "list_item_proposals", "line_people", "read_line_overview"], search: true, injections: [] },
     write: {
       // 通用事项工具同样能写 line；propose_lines 还会把普通事项挂在线下，submit_line_state 也接受顶层事项。
       tools: [

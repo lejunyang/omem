@@ -43,8 +43,11 @@ export const LANES: RetrievalConfig[] = ([
   ["page", "知识页", ["pages"], "text"],
   ["memory", "记忆", ["memory"], "text"],
   ["requirement", "需求点", ["requirements"], "text"],
-  ["said", "内容语义", ["pages", "memory", "requirements"], "vector"],
-  ["asks", "问法语义", ["pages", "memory"], "asks"],
+  ["definition", "口径", ["definitions"], "text"],
+  ["item", "事项", ["items"], "text"],
+  ["said", "内容语义", ["definitions", "pages", "memory", "requirements", "items"], "vector"],
+  ["asks", "问法语义", ["sources", "pages", "memory"], "asks"],
+  ["names", "原名", ["definitions"], "names"],
   ["findings", "整理结果", ["sources"], "findings"],
   ["plugins", "插件", ["sources", "pages", "memory"], "plugins"],
 ] as const).map(([key, label, only_, route]) => ({ key, label, search: { only: [...only_], routes: only(route), rerank: false, perSource: 0 } }));

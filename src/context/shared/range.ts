@@ -5,6 +5,7 @@ import { HttpError, json, now } from "../../core/util.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { namedIn, privatelyHeld, type PrivateKind } from "../../kernel/identity/visibility/private.ts";
 import { commitLibrary } from "../../core/git.ts";
+import { reindexItems } from "../items/store.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { evidenceText } from "../wiki/pages/links.ts";
 import { pageRefs, readPage, savePageEdit } from "../wiki/pages/storage.ts";
@@ -68,6 +69,7 @@ export async function setRange(app: App, userId: string, kind: PrivateKind, want
 
 async function mark(app: App, table: "sources" | "memories" | "items", id: string, range: Range, by: string | null) {
   await run(app.db, `update ${table} set visibility = ?, visibility_by = ?, visibility_at = ? where id = ?`, stored(range), by, now(), id);
+  if (table === "items") await reindexItems(app, id);
   // What syncs this space with another server (kernel/peers/federation.ts) takes it down there, or brings it back.
   if (table !== "items") await run(app.db, `insert into change_log(entity, entity_id, space_id, op, at) select ?, id, space_id, 'upsert', ? from ${table} where id = ?`, table === "sources" ? "source" : "memory", now(), id);
 }

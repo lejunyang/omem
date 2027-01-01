@@ -47,7 +47,7 @@ registerSearchKind({
   kind: "pages",
   classes: () => contextClassPorts("pages").map(p => p.kind),
   versions: "select id, '1:' || hash version from pages",
-  type: "page", label: "知识页", meaning: "页面语义",
+  type: "page", label: "知识页", meaning: "页面语义", lead: true,
   // 摘要后面跟着最贴近问题的那一段。
   open: async (app, found, { query, keepWholeRefs }) => new Map((await searchRows<PageRow>(app, "pages.open",
     "select id,space_id,slug,title,summary,kind,body,asks,updated_at from pages where id in (select value from json_each(?))", JSON.stringify([...found.keys()])))

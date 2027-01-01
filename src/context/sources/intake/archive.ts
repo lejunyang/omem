@@ -14,6 +14,8 @@ import { personalSpaceOwner, spaceJobUser } from "../../../kernel/identity/space
 import { can } from "../../../kernel/identity/permissions.ts";
 import { conditionHolds, OPS } from "../../../kernel/base/conditions.ts";
 import { getSource, originKeyOf, purgeSource, sourceText, type UpsertInput } from "../store.ts";
+import { reindexSourceRows } from "../../search/rows/materials.ts";
+import { indexItems } from "../../search/rows/store.ts";
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
 import { judgedForTeam, memberOfSpace } from "./member-homing.ts";
@@ -422,6 +424,8 @@ export async function moveSource(app: App, id: string, target: string, reason: s
       on conflict(source_id) do update set mode=excluded.mode,reason=excluded.reason,rule_id=excluded.rule_id,decision_hash=excluded.decision_hash,pending=0,verdict=null,suggested='[]'`, id, s.spaceId, mode, reason, ruleId ?? null, s.hash);
     await run(app.db, "insert into source_moves(source_id,from_space,to_space,reason,at,mode,detail) values(?,?,?,?,?,?,?)", id, s.spaceId, target, reason, now(), mode, JSON.stringify(detail ?? {}));
     await run(app.db, "delete from archive_recheck where source_id=?", id);
+    await reindexSourceRows(app, id);
+    await indexItems(app, "profiles", (await all<{ holder: string }>(app.db, "select distinct holder from cite_anchors where source_id=? and holder like 'pf:%'", id)).map(a => a.holder.slice(3)));
   });
   vectorIndex().evict([s.spaceId, target]);
   await app.emit({ type: "changed", entity: "source", id, spaceId: target });

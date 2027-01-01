@@ -6,9 +6,15 @@
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
-import type { Hit } from "./search.ts";
+import { classify } from "../../kernel/modules/context-classes.ts";
+import type { Hit, HitType } from "./search.ts";
 import { terms } from "./tokenize.ts";
 import { NOTED } from "./vectors/finding-vectors.ts";
+
+const LABELS: Record<HitType, string> = { chunk: "材料", symbol: "材料", page: "页面", memory: "记忆", requirement: "需求点", item: "事项", profile: "画像" };
+/** 一条结果是什么。口径是材料的一种、工作线是事项的一种，读它们要看的不一样，单独说。 */
+export const hitLabel = (h: Pick<Hit, "type" | "kind" | "sourceKind" | "uri">) =>
+  h.kind === "lines" ? "工作线" : h.type === "chunk" && classify("sources", { kind: h.sourceKind, uri: h.uri }).includes("definitions") ? "口径" : LABELS[h.type];
 
 /** [start, end) offsets into a string. */
 export type Range = [number, number];
@@ -193,8 +199,8 @@ export async function presentHits(app: App, hits: Hit[], query: string): Promise
       title = h.title || "记忆";
     } else if (h.type === "symbol") {
       place = h.path;
-    } else if (h.type === "requirement") {
-      place = "需求点";
+    } else if (h.type === "requirement" || h.type === "item" || h.type === "profile") {
+      place = hitLabel(h);
     }
     const e = excerpt(raw, needles);
     const plainTitle = plainText(title);

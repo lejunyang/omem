@@ -11,7 +11,7 @@ import { all, one } from "../../../core/db.ts";
 import { sha256, HttpError } from "../../../core/util.ts";
 import { hiddenPrivateFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { missingObject, type FieldValue, type ObjectAudience, type ObjectReader } from "../../../kernel/modules/context-objects.ts";
-import { anchoredAddress, original, pageAnchors } from "../../search/objects/evidence.ts";
+import { anchoredAddress, original, pageAnchors } from "../../sources/links/originals.ts";
 import { evidenceText } from "../pages/links.ts";
 import { readPage, serializePage, type Page } from "../pages/storage.ts";
 import { applies, inspectMappings, mappingIssues, mappingRevision, passages, type Match } from "./fields.ts";

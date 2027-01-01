@@ -7,6 +7,7 @@ import { upsertItem } from "../../../context/items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../../learn/cards.ts";
 import { canWrite, OWNER, personalSpaceId, scopeFor, turnSpaceFor } from "../../../core/users.ts";
 import { remember } from "../../../context/memory/store.ts";
+import { hitLabel } from "../../../context/search/present.ts";
 import { search } from "../../../context/search/search.ts";
 import { entryResolver } from "../../../context/sources/shared/access.ts";
 import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
@@ -82,7 +83,7 @@ export const knowledgeCommands: Record<string, Command> = {
       // A share entry: its target space and src:<entry id>; one whose Feishu access is not known yet, its title and the hint only.
       const where = async (h: (typeof hits)[number]) => h.type === "chunk" && h.sourceId && await entryOf(h.sourceId)
         ? `[${h.spaceId}] src:${h.sourceId}${h.access !== "check" && h.lineStart ? `:${h.lineStart}` : ""}「${h.title}」`
-        : `${h.spaceId !== space && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.type === "memory" ? `记忆 ${h.id}` : `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}`}`;
+        : `${h.spaceId !== space && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.sourceId ? `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}` : `${hitLabel(h)}${h.type === "memory" ? ` ${h.id}` : `「${h.title}」`}`}`;
       return hits.length
         ? (await seqMap(hits, async (h, i) => `${i + 1}. ${await where(h)}\n   ${truncate(h.snippet.replace(/\s+/g, " "), 120)}`)).join("\n")
         : "没有命中。";

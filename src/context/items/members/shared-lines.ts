@@ -10,7 +10,7 @@ import { itemAccess } from "../access.ts";
 import { choiceOn, recordChoice } from "../choices.ts";
 import { hang } from "../parent.ts";
 import { addPerson, focusMatches, focusText, isSharedSpace, linePeople, mayFollow, personOn, removePerson, sharedLine, sharedRootOf, type LinePerson } from "./people.ts";
-import { addItemEvent, getItem, isClosed, type Item } from "../store.ts";
+import { addItemEvent, getItem, isClosed, type Item, reindexItems } from "../store.ts";
 import { descendantIds } from "../tree.ts";
 import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
 import { entryCite, entryCiteClosed, entryCiteOpen, entryIn } from "../../sources/shared/cites.ts";
@@ -158,6 +158,7 @@ async function moveInto(app: App, ids: string[], spaceId: string, why: string) {
     const it = await one<{ source_refs: string }>(app.db, "select source_refs from items where id = ?", id);
     const refs = await seqMap(json<string[]>(it?.source_refs, []), (r) => refIn(app, r, spaceId));
     await run(app.db, "update items set space_id = ?, source_refs = ?, updated_at = ? where id = ?", spaceId, JSON.stringify(refs), now(), id);
+    await reindexItems(app, id);
     for (const m of await all<{ id: number; ref: string; meta: string }>(app.db, "select id, ref, meta from item_materials where item_id = ? and kind = 'source'", id)) {
       const copy = await citableIn(app, m.ref, spaceId);
       if (!copy || copy === m.ref) continue;
