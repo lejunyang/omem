@@ -52,7 +52,7 @@ describe("search log", () => {
     await begin(app);
     for (const slug of ["first", "other"]) await writePage(app, "personal", slug,
       { meta: { title: "差旅指南" }, body: "报销流程和住宿凭证" }, { actor: "agent", commit: false });
-    const find = (limit = 2) => search(app, "报销流程", { userId: "owner", types: ["page"], limit });
+    const find = (limit = 2) => search(app, "报销流程", { userId: "owner", only: ["pages"], limit });
     const answer = (limit = 2) => searchRun.run("turn", () => find(limit));
     const show = (hits: Hit[]) => searchRun.run("turn", () => recordSearch(app, "报销流程", ["personal"], hits));
     const baseline = await find();
@@ -85,7 +85,7 @@ describe("search log", () => {
     await begin(app);
     await writePage(app, "personal", "guide", { meta: { title: "差旅指南", aliases: ["报销规定"] }, body: "报销规定和住宿凭证" }, { actor: "agent", commit: false });
     await writePage(app, "personal", "other", { meta: { title: "差旅费用" }, body: "报销规定和住宿凭证" }, { actor: "agent", commit: false });
-    const find = (q: string) => search(app, q, { userId: "owner", types: ["page"] });
+    const find = (q: string) => search(app, q, { userId: "owner", only: ["pages"] });
     const answer = (q: string) => searchRun.run("turn", () => find(q));
     const guide = hit("page", "personal/guide", { path: "guide" });
     for (let i = 0; i < 10; i++) await searchRun.run("turn", () => recordSearch(app, "住宿凭证", ["personal"], [guide]));

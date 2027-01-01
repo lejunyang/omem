@@ -35,10 +35,10 @@ describe("question vectors", () => {
     expect(await pendingRows(app)).toBe(6);
     expect(await embedPendingRows(app, 2)).toBe(2);
     expect(await embedPendingRows(app)).toBe(4);
-    const hits = await search(app, "点击没动静", { userId: "owner", types: ["page", "memory"] });
+    const hits = await search(app, "点击没动静", { userId: "owner", only: ["pages", "memory"] });
     expect(hits.map(h => h.id).sort()).toEqual([p.id, m.id].sort());
     expect(hits.every(h => h.matchedAsk === ask && h.via.includes("问法语义"))).toBe(true);
-    const lexical = await search(app, ask, { userId: "owner", types: ["page", "memory"] });
+    const lexical = await search(app, ask, { userId: "owner", only: ["pages", "memory"] });
     expect(lexical).toHaveLength(2);
     expect(lexical.every(h => h.matchedAsk === ask)).toBe(true);
     app.db.close();
@@ -49,7 +49,7 @@ describe("question vectors", () => {
     const asked = await writePage(app, "personal", "asked", { meta: { title: "服务声明", asks: [ask] }, body: "核对协议版本" }, { commit: false });
     const said = await writePage(app, "personal", "said", { meta: { title: "按钮手册" }, body: "按钮的接线" }, { commit: false });
     await embedAll(app);
-    const find = async (routes = {}) => (await search(app, "点击没动静", { userId: "owner", types: ["page"], routes })).map(h => [h.id, h.score, h.via]);
+    const find = async (routes = {}) => (await search(app, "点击没动静", { userId: "owner", only: ["pages"], routes })).map(h => [h.id, h.score, h.via]);
     // By meaning, the one that says it is first and the other second; by questions there is only the one that has one.
     expect(await find()).toEqual([[asked.id, 1 / 62 + 0.5 / 61, ["页面语义", "问法语义"]], [said.id, 1 / 61, ["页面语义"]]]);
     expect(await find({ asks: 0 })).toEqual([[said.id, 1 / 61, ["页面语义"]], [asked.id, 1 / 62, ["页面语义"]]]);
@@ -86,8 +86,8 @@ describe("question vectors", () => {
     await remember(app, { spaceId: "personal", kind: "fact", content: "其他成员结论", asks: [ask], userId: "someone" });
     await embedAll(app);
     expect(await nearMemories(app, { text: "点击没动静", spaces: ["personal"], threshold: 0.55, limit: 8, spec: null, userId: "owner", vettedLessons: true })).toEqual([]);
-    expect(await search(app, "点击没动静", { userId: "owner", types: ["page", "memory"], spaces: [] })).toEqual([]);
-    const mine = await search(app, "点击没动静", { userId: "owner", types: ["memory"], spaces: ["personal"] });
+    expect(await search(app, "点击没动静", { userId: "owner", only: ["pages", "memory"], spaces: [] })).toEqual([]);
+    const mine = await search(app, "点击没动静", { userId: "owner", only: ["memory"], spaces: ["personal"] });
     expect(mine.length).toBeGreaterThan(0);
     expect(mine.every(h => h.spaceId === "personal")).toBe(true);
     app.db.close();
@@ -106,8 +106,8 @@ describe("question vectors", () => {
     await embedAll(app);
     const next = await supersede(app, m.id, { content: "新结论" });
     await embedAll(app);
-    expect((await search(app, "点击没动静", { userId: "owner", types: ["memory"] })).map(h => h.id)).toEqual([next.id]);
-    expect((await search(app, "点击没动静", { userId: "owner", types: ["memory"], includeHistory: true }))).toHaveLength(2);
+    expect((await search(app, "点击没动静", { userId: "owner", only: ["memory"] })).map(h => h.id)).toEqual([next.id]);
+    expect((await search(app, "点击没动静", { userId: "owner", only: ["memory"], includeHistory: true }))).toHaveLength(2);
     app.db.close();
   });
 
@@ -124,7 +124,7 @@ describe("question vectors", () => {
     resetEmbedder();
     expect(await pendingRows(app)).toBe(1);
     expect(await embedPendingRows(app)).toBe(0);
-    expect((await search(app, ask, { userId: "owner", types: ["memory"] }))[0].matchedAsk).toBe(ask);
+    expect((await search(app, ask, { userId: "owner", only: ["memory"] }))[0].matchedAsk).toBe(ask);
     app.db.close();
   });
 
@@ -134,7 +134,7 @@ describe("question vectors", () => {
       await writePage(app, "personal", `p${i}`, { meta: { title: `服务协议${i}` }, body: `校验版本${i}` }, { commit: false });
       await remember(app, { spaceId: "personal", kind: "fact", subject: `服务协议${i}`, content: `校验版本${i}` });
     }
-    const find = () => search(app, "服务协议 校验版本", { userId: "owner", types: ["page", "memory"] });
+    const find = () => search(app, "服务协议 校验版本", { userId: "owner", only: ["pages", "memory"] });
     const words = await find();
     // One list of pages and one of memories, with the same weight by rank.
     expect(words.map(h => h.score)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4].map(rank => 1 / (61 + rank)));

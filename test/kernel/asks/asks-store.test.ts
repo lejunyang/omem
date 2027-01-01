@@ -76,9 +76,9 @@ describe("retrieval questions in storage", () => {
     app.config.embeddings.provider = "none";
     const p = await writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: ["界面为何一片空白"] }, body: "检查服务声明" }, opts);
     const m = await remember(app, { spaceId: "personal", kind: "fact", subject: "请求转发", content: "检查头部版本", asks: ["按钮按下毫无反应"], tags: ["旧版客户端"] });
-    expect((await search(app, "一片空白", { userId: "owner", types: ["page"] }))[0].id).toBe(p.id);
-    expect((await search(app, "毫无反应", { userId: "owner", types: ["memory"] }))[0].id).toBe(m.id);
-    expect((await search(app, "旧版客户端", { userId: "owner", types: ["memory"] }))[0].id).toBe(m.id);
+    expect((await search(app, "一片空白", { userId: "owner", only: ["pages"] }))[0].id).toBe(p.id);
+    expect((await search(app, "毫无反应", { userId: "owner", only: ["memory"] }))[0].id).toBe(m.id);
+    expect((await search(app, "旧版客户端", { userId: "owner", only: ["memory"] }))[0].id).toBe(m.id);
     app.db.close();
   });
 
@@ -94,13 +94,13 @@ describe("retrieval questions in storage", () => {
     // Full text that lost the questions and the tags: the same words in every row.
     const index = await textIndex(app);
     await index.put("row", (await all<{ id: number; space_id: string }>(app.db, "select id, space_id from search_rows")).map(r => ({ id: String(r.id), spaceId: r.space_id, titleTerms: [], bodyTerms: terms("检查请求版本") })));
-    expect(await search(app, "一片空白", { userId: "owner", types: ["page"] })).toEqual([]);
-    expect(await search(app, "旧版客户端", { userId: "owner", types: ["memory"] })).toEqual([]);
+    expect(await search(app, "一片空白", { userId: "owner", only: ["pages"] })).toEqual([]);
+    expect(await search(app, "旧版客户端", { userId: "owner", only: ["memory"] })).toEqual([]);
     await index.rebuild("row");
     expect(await all(app.db, "select id,updated_at from pages order by id")).toEqual(dates);
     expect(await all(app.db, "select id,updated_at from memories order by id")).toEqual(memoryDates);
-    expect((await search(app, "一片空白", { userId: "owner", types: ["page"] }))[0].id).toBe("personal/p0");
-    expect(await search(app, "旧版客户端", { userId: "owner", types: ["memory"] })).toHaveLength(3);
+    expect((await search(app, "一片空白", { userId: "owner", only: ["pages"] }))[0].id).toBe("personal/p0");
+    expect(await search(app, "旧版客户端", { userId: "owner", only: ["memory"] })).toHaveLength(3);
     app.db.close();
   });
 });

@@ -40,7 +40,7 @@ async function setup() {
 }
 const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingRows(app)) {} while (await embedPendingFindings(app)) {} };
 const found = async (app: App, userId: string, query: string, extra: object = {}) =>
-  (await search(app, query, { userId, visible: await hitFilter(app, userId), types: ["chunk"], ...extra })).filter((h) => h.via.includes("整理结果"));
+  (await search(app, query, { userId, visible: await hitFilter(app, userId), only: ["sources"], ...extra })).filter((h) => h.via.includes("整理结果"));
 afterEach(resetEmbedder);
 
 describe("materials by what was noted when they were read", () => {
@@ -58,7 +58,7 @@ describe("materials by what was noted when they were read", () => {
     expect(hits[0]).not.toHaveProperty("said");
     expect((await presentHits(app, hits, "付款回调超时怎么处理"))[0].display.text).toContain("回滚后恢复");
     // Turned off; another kind of material; another space.
-    for (const extra of [{ routes: { findings: false } }, { sourceKinds: ["doc"] }, { spaces: ["personal"] }]) expect(await found(app, "lin", "付款回调超时怎么处理", extra)).toEqual([]);
+    for (const extra of [{ routes: { findings: false } }, { only: ["doc"] }, { spaces: ["personal"] }]) expect(await found(app, "lin", "付款回调超时怎么处理", extra)).toEqual([]);
     app.db.close();
   });
 

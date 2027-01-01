@@ -91,11 +91,11 @@ describe("主动删除", () => {
         let sql = `select * from "${t.name}"`;
         // 各库建的全文索引和安装记录表按实际列名读取。
         if (t.name === "search_rows") {
-          // 重建的行换了编号和版本，向量要重新算，其余一字不差。
-          sql = "select kind,item,part,space_id,section,live,title,also,text,place from search_rows";
+          // 重建的行换了编号、版本和页面的改动时间，向量要重新算，其余一字不差。
+          sql = "select kind,item,part,space_id,section,live,case kind when 'memory' then at end at,title,also,text,place from search_rows";
         } else if (/^(chunks|rows)_bm25_df$/.test(t.name)) {
           // 分片由编号决定，重建后按词核对各分片合计的文档数。
-          sql = `select term,sum(documents) documents from ${t.name} group by term having sum(documents) > 0`;
+          sql = `select term,sum(documents) documents from ${t.name} group by term`;
         } else if (/^(chunks|rows)_bm25_stats$/.test(t.name)) {
           sql = `select count(*) shards,sum(documents) documents,sum(total_length) total_length from ${t.name}`;
         } else if (t.name.endsWith("_text") || t.name.includes("_bm25") || t.name === "text_index_state" || t.name.startsWith("omem_")) {

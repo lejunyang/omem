@@ -50,7 +50,7 @@ describe("page vectors", () => {
     expect((await vectorCounts(app)).pending).toBe(await count(app));
     await embedAll(app);
     expect(await pendingRows(app)).toBe(0);
-    const [hit] = await search(app, "为什么连不上网关", { userId: "owner", types: ["page"] });
+    const [hit] = await search(app, "为什么连不上网关", { userId: "owner", only: ["pages"] });
     expect(hit).toMatchObject({ id: page.id, section: "排查" });
     expect(hit.via).toContain("页面语义");
     expect(hit.snippet).toContain("部署和排查。");
@@ -110,7 +110,7 @@ describe("page vectors", () => {
     await writePage(app, "elsewhere", "gateway", { meta: { title: "网关手册" }, body: "网关证书过期时先换证书。" }, { commit: false });
     await writePage(app, "personal", "notes", { meta: { title: "随手记" }, body: "网关证书过期时先换证书。" }, { commit: false });
     await embedAll(app);
-    const found = async (spaces?: string[]) => (await search(app, "为什么连不上网关", { userId: "owner", types: ["page"], spaces })).filter((h) => h.via.includes("页面语义")).map((h) => h.id).sort();
+    const found = async (spaces?: string[]) => (await search(app, "为什么连不上网关", { userId: "owner", only: ["pages"], spaces })).filter((h) => h.via.includes("页面语义")).map((h) => h.id).sort();
     expect(await found()).toEqual(["elsewhere/gateway", "personal/notes"]);
     expect(await found(["personal"])).toEqual(["personal/notes"]);
     const before = seen.length;

@@ -200,7 +200,7 @@ it("搜索和被动记忆使用选中的重排，数量、非有限分数或超�
   api.reranker({ id: "rank", label: "示例排序", score });
   app.config.memory.passive.rerank = true;
   Object.assign(app.config.rerank, { enabled: true, provider: "plugin:demo:rank", pluginPassiveThreshold: 0.5, timeoutMs: 50 });
-  const opts = { userId: "owner", types: ["memory" as const] };
+  const opts = { userId: "owner", only: ["memory"] };
   expect((await search(app, "项目资料", opts)).map(h => h.id)).toEqual([b, a]);
   expect(rerankStatus(app).provider).toBe("plugin:demo:rank");
   expect((await passiveRecall(app, { text: "项目资料", spaces: ["personal"], userId: "owner", threshold: 0 })).map(h => h.memory.id)).toEqual([b]);
@@ -214,7 +214,7 @@ it("本地回退保持三位小数的同分顺序，插件成功时使用原分"
   const { app, api } = await setup();
   for (const content of ["项目资料每周更新。", "项目资料包括计划。"])
     await remember(app, { kind: "fact", spaceId: "personal", content });
-  const opts = { userId: "owner", types: ["memory" as const] };
+  const opts = { userId: "owner", only: ["memory"] };
   const score = vi.fn(async () => [0.8001, 0.8004]);
   api.reranker({ id: "rank", label: "排序", score });
   app.config.rerank.enabled = true;

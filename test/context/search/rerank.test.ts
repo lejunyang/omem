@@ -24,35 +24,35 @@ async function library() {
 describe("rerank", () => {
   it("reorders the head of the fused list by the reranker and keeps the order when off or failing", async () => {
     const app = await library();
-    const fused = (await search(app, "报销", { userId: "owner", types: ["chunk"] })).map((h) => h.uri);
+    const fused = (await search(app, "报销", { userId: "owner", only: ["sources"] })).map((h) => h.uri);
     expect(fused).toHaveLength(3);
 
     app.config.rerank.enabled = true;
     setRerankerForTests((_q, passages) => passages.map((p) => (p.includes("600 元") ? 0.9 : p.includes("审批") ? 0.5 : 0.1)));
-    const hits = await search(app, "报销", { userId: "owner", types: ["chunk"] });
+    const hits = await search(app, "报销", { userId: "owner", only: ["sources"] });
     expect(hits.map((h) => h.uri)).toEqual(["b.md", "a.md", "c.md"]);
     expect(hits[0].rerank).toBe(0.9);
     // The reranker reads the whole chunk with its heading, not the snippet.
     let seen: string[] = [];
     setRerankerForTests((_q, passages) => ((seen = passages), passages.map(() => 0.5)));
-    await search(app, "报销", { userId: "owner", types: ["chunk"] });
+    await search(app, "报销", { userId: "owner", only: ["sources"] });
     expect(seen.some((p) => p.startsWith("差旅\n") && p.includes("附发票"))).toBe(true);
 
-    expect((await search(app, "报销", { userId: "owner", types: ["chunk"], rerank: false })).map((h) => h.uri)).toEqual(fused);
+    expect((await search(app, "报销", { userId: "owner", only: ["sources"], rerank: false })).map((h) => h.uri)).toEqual(fused);
     setRerankerForTests(() => {
       throw new Error("boom");
     });
-    const kept = await search(app, "报销", { userId: "owner", types: ["chunk"] });
+    const kept = await search(app, "报销", { userId: "owner", only: ["sources"] });
     expect(kept.map((h) => h.uri)).toEqual(fused);
     expect(kept[0].rerank).toBeUndefined();
   });
 
   it("puts the ones scored first when there was time for only some, and leaves the others as they were", async () => {
     const app = await library();
-    const fused = (await search(app, "报销", { userId: "owner", types: ["chunk"] })).map((h) => h.uri);
+    const fused = (await search(app, "报销", { userId: "owner", only: ["sources"] })).map((h) => h.uri);
     app.config.rerank.enabled = true;
     setRerankerForTests(() => [0.2, 0.7]);
-    const hits = await search(app, "报销", { userId: "owner", types: ["chunk"] });
+    const hits = await search(app, "报销", { userId: "owner", only: ["sources"] });
     expect(hits.map((h) => h.uri)).toEqual([fused[1], fused[0], fused[2]]);
     expect(hits.map((h) => h.rerank)).toEqual([0.7, 0.2, undefined]);
   });
@@ -61,7 +61,7 @@ describe("rerank", () => {
     const app = await library();
     app.config.rerank = { ...app.config.rerank, enabled: true, top: 5 };
     setRerankerForTests((_q, passages) => passages.map((p) => (p.includes("周报") ? 0.99 : 0.2)));
-    const hits = await search(app, "报销", { userId: "owner", types: ["chunk"], limit: 1 });
+    const hits = await search(app, "报销", { userId: "owner", only: ["sources"], limit: 1 });
     expect(hits.map((h) => h.uri)).toEqual(["c.md"]);
   });
 
