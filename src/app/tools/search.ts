@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.ts";
-import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
+import { type HitType, type SearchOptions, search, snippet } from "../../context/search/search.ts";
 import { findObjects, modes, type ObjectResults } from "../../context/search/objects/lookup.ts";
 import { forAssistant } from "../../context/search/objects/present.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
@@ -194,12 +194,12 @@ export function registerSourceSearchTools() {
                 const visible = access.lines;
                 // A piece that also holds earlier talk: shown by the lines they may see only.
                 const shown = (await sourceText(ctx.app, h.sourceId!)).split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => x.n >= h.lineStart! && x.n <= (h.lineEnd ?? h.lineStart!) && visible.has(x.n));
-                const snippet = shown.map((x) => x.l).join("\n");
+                const visibleText = shown.map((x) => x.l).join("\n");
                 // With earlier lines left out, or found only by a sentence that may be about some (vectors/finding-vectors.ts), the hit stays
                 // only if what they may see matches too: that the hidden part matched is not theirs to learn.
                 const whole = shown.length === (h.lineEnd ?? h.lineStart) - h.lineStart + 1 && h.via.some((v) => v !== "整理结果");
-                const seen = new Set(terms(snippet));
-                return shown.length && (whole || terms(a.query).some((t) => seen.has(t))) ? [{ ...h, lineStart: shown[0]!.n, lineEnd: shown.at(-1)!.n, snippet }] : [];
+                const seen = new Set(terms(visibleText));
+                return shown.length && (whole || terms(a.query).some((t) => seen.has(t))) ? [{ ...h, lineStart: shown[0]!.n, lineEnd: shown.at(-1)!.n, snippet: snippet(visibleText, a.query, 360, false, true) }] : [];
               }
               return [h];
             });

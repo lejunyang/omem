@@ -12,6 +12,7 @@ import { upsertItem } from "../../../src/context/items/store.ts";
 import { remember, supersede } from "../../../src/context/memory/store.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { appendToSource, upsertSource } from "../../../src/context/sources/store.ts";
+import { CHAT_CUT } from "../../../src/context/sources/chunk.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 
@@ -36,7 +37,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     await upsertSource(remote, { spaceId: "personal", kind: "doc", uri: "plan.md", title: "计划", text: "预算 120" });
     // A chat that only grew on the remote.
     await appendToSource(local, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["a"] });
-    await appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["a", "b", "c"] });
+    await appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["a", "b", "[2026-12-30 10:03] 小王: c"] });
     // Remote-only things.
     await createSpace(remote, { id: "proj", name: "项目", kind: "repo", rootPath: mkdtempSync(join(tmpdir(), "omem-repo-")) });
     // The repository sits under a business space made after it: the pull has to place that one first.
@@ -68,6 +69,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const text = async (uri: string) => (await one<{ text: string }>(local.db, "select text from sources where uri = ?", uri))!.text;
     expect(await text("plan.md")).toBe("预算 120");
     expect((await text("lark:oc_1")).split("\n")).toHaveLength(3);
+    // Its segments are made here, the present way, with the time of what was said last.
+    expect(await all(local.db, "select c.line_end, c.at, s.chat_cut from chunks c join sources s on s.id = c.source_id where s.uri = 'lark:oc_1'")).toEqual([{ line_end: 3, at: "2026-12-30T10:03:00.000Z", chat_cut: CHAT_CUT }]);
     // Indexes were rebuilt: the merged text is searchable.
     expect((await search(local, "预算 120", { userId: "owner" })).some((h) => h.snippet.includes("120"))).toBe(true);
     // Memories: the supersede chain and the local-only one.
@@ -153,6 +156,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const remote = await testApp();
     await createRun(remote, { userId: "owner", kind: "dream", spaceId: "personal", title: "整理" });
     await remember(remote, { spaceId: "personal", kind: "fact", content: "来自服务器" });
+    await appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "lark:oc_1", title: "群", lines: ["[2026-12-30 10:03] 小王: 能退吗"] });
     const local = await testApp();
     await remember(local, { spaceId: "personal", kind: "fact", content: "本地旧数据" });
     writeFileSync(join(local.home, "config.json"), JSON.stringify({ port: 5555 }));
@@ -170,6 +174,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     await ensurePersonalSpace(after);
     expect((await all<{ content: string }>(after.db, "select content from memories")).map((m) => m.content)).toEqual(["来自服务器"]);
     expect((await one<{ status: string }>(after.db, "select status from runs"))!.status).toBe("cancelled");
+    // Segments come along as they are there, and the way they were cut with them.
+    expect(await all(after.db, "select c.at, s.chat_cut from chunks c join sources s on s.id = c.source_id where s.uri = 'lark:oc_1'")).toEqual([{ at: "2026-12-30T10:03:00.000Z", chat_cut: CHAT_CUT }]);
     expect(after.config.port).toBe(5555);
     const original = await App.open(backup);
     try { expect(await one(original.db, "select content from memories")).toMatchObject({ content: "本地旧数据" }); }

@@ -1,9 +1,10 @@
-import { seqEach } from "../../../core/seq.ts";
+import { seqEach, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, type Db, iterate, one, run, tx } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { type ClassRule, matchesClassRule } from "../../../kernel/modules/context-classes.ts";
 import { readProcess } from "../read-process.ts";
+import { terms } from "../tokenize.ts";
 import { pack, storedScore } from "./vector-codec.ts";
 
 /**
@@ -80,14 +81,18 @@ export async function scanFindings(db: Db, q: Float32Array, o: FindingOptions): 
   const placed = new Map((await all<{ holder: string; source_id: string; line_start: number; line_end: number; cur_start: number | null; cur_end: number | null; state: string }>(db,
     "select holder, source_id, line_start, line_end, cur_start, cur_end, state from cite_anchors where holder in (select 'sf:' || value from json_each(?))", ids)).map((a) => [`${a.holder.slice(3)} ${a.source_id} ${a.line_start}-${a.line_end}`, a]));
   const passages = new Map<string, { id: number; line_start: number; line_end: number }[]>();
-  const holding = async (source: string, at: Lines) => {
-    if (!passages.has(source)) passages.set(source, await all(db, "select id, line_start, line_end from chunks where source_id = ? order by ord", source));
-    let best: { id: number; lines: number } | null = null;
+  const holding = async (source: string, at: Lines, said: string) => {
+    if (!passages.has(source)) passages.set(source, await all(db, "select id, line_start, line_end from chunks where source_id = ? order by ord, id", source));
+    let best: number[] = [], most = 0;
     for (const c of passages.get(source)!) {
       const lines = Math.min(at.to, c.line_end) - Math.max(at.from, c.line_start) + 1;
-      if (lines > 0 && (!best || lines > best.lines)) best = { id: c.id, lines };
+      if (lines > most) { best = [c.id]; most = lines; } else if (lines > 0 && lines === most) best.push(c.id);
     }
-    return best?.id;
+    if (best.length < 2) return best[0];
+    // Two that overlap, or the pieces of one long message: the one with the words of the sentence.
+    const words = new Set(terms(said));
+    const shared = await seqMap(best, async (id) => new Set(terms((await one<{ text: string }>(db, "select text from chunks where id = ?", id))?.text ?? "").filter((t) => words.has(t))).size);
+    return best[shared.indexOf(Math.max(...shared))];
   };
   const found = new Map<number, FindingHit>();
   for (const n of near) {
@@ -97,7 +102,7 @@ export async function scanFindings(db: Db, q: Float32Array, o: FindingOptions): 
     if (!own) continue;
     const at = placed.get(`${n.id} ${own.source} ${own.from}-${own.to}`);
     if (at?.state === "changed" || at?.state === "gone") continue;
-    const chunkId = await holding(n.source, at?.state === "moved" && at.cur_start && at.cur_end ? { from: at.cur_start, to: at.cur_end } : own);
+    const chunkId = await holding(n.source, at?.state === "moved" && at.cur_start && at.cur_end ? { from: at.cur_start, to: at.cur_end } : own, row.summary);
     if (chunkId !== undefined && !found.has(chunkId))
       found.set(chunkId, { chunkId, score: n.score, ...(refs.every((r) => r.source === n.source) ? { said: `${NOTED}${row.created_at.slice(5, 10)}）：${row.summary.replace(/\s+/g, " ").trim()}` } : {}) });
   }

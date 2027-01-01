@@ -6,6 +6,7 @@ import { embeddingId, storedModel, recordModel, checkIndexDimensions, pendingVec
 import { apiEmbedder, encodeBatch, type EmbeddingProvider, type Kind } from "./embedding-provider.ts";
 import { vectorIndex } from "./vectors.ts";
 import { pack, toFloats } from "./vector-codec.ts";
+import { EMBED_CHARS } from "./embed-limit.ts";
 import { all, one, run, tx, stmt } from "../../../core/db.ts";
 import { readProcess } from "../read-process.ts";
 import { searchStage } from "../trace.ts";
@@ -19,6 +20,7 @@ import { chunkSkip } from "../context-off.ts";
 import { embedFindings } from "./finding-vectors.ts";
 import { embedPages } from "./page-vectors.ts";
 import { embedUses } from "../uses/uses.ts";
+import { chatsToRecut } from "../../sources/chunk-index.ts";
 import { untilAbort } from "../../../core/util.ts";
 
 /**
@@ -196,7 +198,7 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
     if (t?.embedding) known.set(r.id, toFloats(t.embedding));
   }
   // Within the batch too: identical inputs are embedded once.
-  const input = (r: (typeof rows)[number]) => `${r.path || r.title}\n${r.text}`.slice(0, 2000);
+  const input = (r: (typeof rows)[number]) => `${r.path || r.title}\n${r.text}`.slice(0, EMBED_CHARS);
   const fresh = [...new Set(rows.filter((r) => !known.has(r.id)).map(input))];
   const made = fresh.length ? await encode(app, e, fresh, "passage", true) : [];
   if (!made || !await stillSelected(app, e)) return 0;
@@ -218,7 +220,7 @@ export async function embedPendingMemories(app: App, batch = 32): Promise<number
   const scope = e.spaces ? ` and space_id in (${e.spaces.map(() => "?").join(",")})` : "";
   const rows = await all<{ id: string; subject: string; content: string }>(app.db, "select id, subject, content from memories indexed by memories_unembedded where status = 'active' and embedding is null" + scope + " limit ?", ...(e.spaces ?? []), batch);
   if (!rows.length) return 0;
-  const vecs = await encode(app, e, rows.map((r) => (r.subject ? `${r.subject}：${r.content}` : r.content).slice(0, 2000)), "passage", true);
+  const vecs = await encode(app, e, rows.map((r) => (r.subject ? `${r.subject}：${r.content}` : r.content).slice(0, EMBED_CHARS)), "passage", true);
   if (!vecs || !await stillSelected(app, e)) return 0;
   const upd = stmt(app.db, "update memories set embedding = ? where id = ?");
   await tx(app.db, () => seqEach(rows, (r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id)));
@@ -254,7 +256,7 @@ async function embedWith(app: App, batch: number, step: typeof embedPages): Prom
   return step(app, e.spaces, batch, async (texts) => {
     const out: Float32Array[] = [];
     for (let i = 0; i < texts.length; i += size) {
-      const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, 2000)), "passage", true);
+      const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, EMBED_CHARS)), "passage", true);
       if (!rows || !await stillSelected(app, e)) return null;
       out.push(...rows);
     }
@@ -302,6 +304,14 @@ export function embeddingSpaces(app: App, requested: readonly string[] | null) {
   return entry.spaces.filter(s => !requested || requested.includes(s));
 }
 
+/** Whether segments stored in this space get a vector, sooner or later: a provider that is away or paused comes back. */
+export function embedsSpace(app: App, spaceId: string) {
+  const { provider } = app.config.embeddings;
+  if (provider === "none" || spaceId.startsWith("wt-")) return false;
+  const plugin = provider.startsWith("plugin:") ? embedders.get(provider.slice(7)) : undefined;
+  return !plugin?.spaces.length || plugin.spaces.includes(spaceId);
+}
+
 export async function embeddingStatus(app: App) {
   const cfg = app.config.embeddings;
   const isPlugin = cfg.provider.startsWith("plugin:");
@@ -319,6 +329,7 @@ export async function embeddingStatus(app: App) {
       (Number((await one<{value: string}>(app.db, "select value from kv where key='embedding_dimensions'"))?.value) || null),
     plugin: plugin?.plugin ?? null, name: plugin?.def.name ?? null, ...health,
     pending: await pendingVectorCount(app, scoped), embedded: await embeddedVectorCounts(app), excludedSpaces, excludedReason: unavailable ? "插件向量提供者不可用" : excludedSpaces.length ? "插件未获授权，这些空间没有向量" : null,
+    recut: await chatsToRecut(app),
     state: cfg.provider === "none" ? "off" : unavailable ? "unavailable" : changed ? "model-changed" : health.writeError ? "paused" : health.lastError ? "failed" : health.lastMs ? "ready" : "idle" };
 }
 
@@ -354,7 +365,7 @@ export async function embedQuery(app: App, text: string, kind: Kind = "query", s
   if (!e || !await stillSelected(app, e)) return null;
   if (e.spaces && (sourceSpaces === null || sourceSpaces?.some(id => !e.spaces!.includes(id)))) return null;
   if (e.spaces && spaces && !spaces.some(s => e.spaces!.includes(s))) return null;
-  const input = text.slice(0, 2000);
+  const input = text.slice(0, EMBED_CHARS);
   return askedOnce(`${e.id}\n${kind}\n${input}`, async () => (await encode(app, e, [input], kind))?.[0] ?? null);
 }
 
@@ -371,7 +382,7 @@ export async function embedTexts(app: App, texts: string[], kind: Kind, sourceSp
   const size = Math.max(1, Math.min(e.maxBatch ?? app.config.embeddings.batch, app.config.embeddings.batch));
   const out: Float32Array[] = [];
   for (let i = 0; i < texts.length; i += size) {
-    const rows = await encode(app, e, texts.slice(i, i + size).map(t => t.slice(0, 2000)), kind);
+    const rows = await encode(app, e, texts.slice(i, i + size).map(t => t.slice(0, EMBED_CHARS)), kind);
     if (!rows) return null;
     out.push(...rows);
   }
@@ -383,7 +394,7 @@ export async function embedLocally(app: App, texts: string[], kind: "query" | "p
   const e = await getEmbedder(app, true);
   if (!e) throw new Error("向量模型不可用");
   if (kind === "passage" || texts.length !== 1) return encodeBatch(e, texts, kind, 120_000);
-  const input = texts[0].slice(0, 2000);
+  const input = texts[0].slice(0, EMBED_CHARS);
   return [(await askedOnce(`${e.id}\n${kind}\n${input}`, async () => (await encodeBatch(e, [input], kind, 120_000))[0]))!];
 }
 
