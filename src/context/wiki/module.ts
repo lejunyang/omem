@@ -73,8 +73,9 @@ export const wikiModule: ModuleManifest = {
   roles: wikiRoles,
   toolGroups: [
     { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question", "submit_outline", "list_wiki_sections", "save_wiki_section", "submit_page_gate"] },
+    { id: "wiki-organize", capability: "wiki.write", label: "Wiki 目录整理", doc: "wiki", tools: ["submit_organization", "propose_page_merge"] },
   ],
-  toolMarks: { handIn: ["submit_plan", "submit_outline", "submit_page_check", "submit_page_gate", "settle_wiki_question", "settle_leads", "settle_nominations"] },
+  toolMarks: { handIn: ["submit_organization", "submit_plan", "submit_outline", "submit_page_check", "submit_page_gate", "settle_wiki_question", "settle_leads", "settle_nominations"] },
   askHandlers: ["wiki-outline-samples"],
   consumers: consumers.filter(c => !core.has(c.id)),
   ...data, ...http, ...hooks,

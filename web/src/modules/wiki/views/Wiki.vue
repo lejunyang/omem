@@ -93,15 +93,6 @@ async function lint(slugs: string[] = []) {
   toast(slugs.length === 1 ? "已安排检查这一页" : "已安排检查受影响的页面", "ok");
   void loadSpace();
 }
-async function organize() {
-  try {
-    await post(`/api/wiki/${space.value}/organize`);
-    toast("助理开始整理目录：把散落的页面放进合适的目录", "ok");
-    void loadSpace();
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
 async function movePage() {
   if (!page.value) return;
   const before = page.value;
@@ -162,7 +153,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           <template v-if="canWrite">
           <button class="btn ghost sm icon" title="写一页新文章" @click="newOpen = true"><Icon name="plus" :size="16" /></button>
           <button class="btn ghost sm icon" title="规划/更新目录" @click="outline.start()"><Icon name="sparkles" :size="16" /></button>
-          <button class="btn ghost sm icon" title="整理目录：把散落在顶层、挤在一起的页面放进合适的目录" aria-label="整理目录" @click="organize"><Icon name="folder" :size="16" /></button>
+          <button v-if="pages.length" class="btn ghost sm icon" title="检查已有页面，再整理目录" aria-label="整理目录" @click="navOpen = false; outline.organize()"><Icon name="folder" :size="16" /></button>
           </template>
         </div>
         <input v-model="filter" class="input filter" placeholder="筛选页面" aria-label="筛选页面" />
@@ -340,7 +331,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     </aside>
 
     <ProposalDetail v-if="canRead && proposalId" :target="{ kind: OUTLINE_KIND, id: proposalId }" @close="returnToOutline" @changed="returnToOutline" @list="router.push('/evolution')" />
-    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="space" :space="space" :outline="outline.full" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
+    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="viewer" :space="space" :outline="outline.full" :organizing="outline.sheet === 'organize'" @started="loadSpace" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
     <GateSheet v-if="gateOpen" :key="space" :space="space" :pages="pages" @close="gateOpen = false" />
     <WikiAttention v-if="staleOpen" :editable="canWrite" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
     <WikiQuestions v-if="canReview && questionsOpen" :key="viewer" :space="space" :editable="canWrite" :can-read="canRead" @close="closeQuestions" @open="openQuestionPage" />

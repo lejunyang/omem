@@ -5,7 +5,11 @@ import { all, one } from "../../../core/db.ts";
 import { relatedIds } from "../../../core/spaces.ts";
 import { HttpError, json, localStamp, truncate } from "../../../core/util.ts";
 import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from "../../metrics/definitions.ts";
-import { listPages } from "../store.ts";
+import { folderOf } from "../store.ts";
+import { sectionPages } from "../outline/pages.ts";
+import { listSections } from "../outline/sections.ts";
+import { isIndex } from "../pages/kind.ts";
+import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { planSections } from "../outline/planning.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { type NominationKind, KIND_LABELS, type Existing, type NominationRow, existingWrites, evidenceRunId, namedPage, runLocation } from "./nominations.ts";
@@ -84,8 +88,23 @@ export async function nominationText(app: App, n: NominationRow) {
 export const rowsOf = (app: App, ids: string[]) => all<NominationRow>(app.db, "select * from distill_nominations where id in (select value from json_each(?)) order by topic, created_at", JSON.stringify(ids));
 
 export async function pageTask(app: App, space: string, list: NominationRow[]) {
-  const pages = await listPages(app, space);
-  const cases = pages.filter((p) => p.kind === "case" || p.slug.startsWith("cases/"));
+  const pages = (await sectionPages(app, space, true)).filter(p => !isIndex(p.slug, p.kind) && !closedClassOf("pages", p));
+  const labels = new Map(listSections(app, space).map(s => [s.id, s.name]));
+  const bySection = new Map<string, typeof pages>();
+  for (const page of pages.sort((a, b) => a.slug.localeCompare(b.slug))) {
+    const name = labels.get(page.section ?? "") ?? (folderOf(page.slug) || "顶层");
+    if (!bySection.has(name)) bySection.set(name, []);
+    bySection.get(name)!.push(page);
+  }
+  // 一次只从每个栏目取一项，避免数量多的栏目挤掉其他栏目。
+  const examples: string[] = [];
+  for (let i = 0; examples.length < Math.min(pages.length, 80); i++) {
+    for (const [name, group] of bySection) {
+      const p = group[i];
+      if (p) examples.push(truncate(`- ${name}（${group.length} 页） [[${p.slug}]] ${p.title}`, 130));
+      if (examples.length === 80) break;
+    }
+  }
   const sections = await planSections(app, space);
   return [
     `有 ${list.length} 件值得留下的事（排查案例或知识点）被提名，都在空间 ${space}。${DRAFT}`,
@@ -95,7 +114,7 @@ export async function pageTask(app: App, space: string, list: NominationRow[]) {
     "## 提名",
     ...await seqMap(list, (n) => nominationText(app, n)),
     "",
-    cases.length ? `## 这个空间已有的案例页\n${cases.slice(0, 80).map((p) => `- [[${p.slug}]] ${p.title}`).join("\n")}` : "这个空间还没有案例页。",
+    examples.length ? `## 各栏目已有的主题（标题只作线索）\n${examples.join("\n")}` : "这个空间还没有可用的知识页。",
     pages.length ? `\n这个空间共有 ${pages.length} 页，用 list_pages 看目录，用 search 找同主题的页。` : "",
     ...(sections ? ["", sections] : []),
   ].filter((s) => s !== undefined).join("\n");

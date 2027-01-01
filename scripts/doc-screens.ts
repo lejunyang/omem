@@ -3468,6 +3468,12 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".templates .group").first().evaluate(el => el.scrollIntoView({ block: "start" }));
     await p.mouse.move(4, 4);
   } },
+  { name: "wiki-organization", path: "/wiki/shop/refund/amount?outline=organize", space: "shop", prepare: async p => {
+    await p.locator(".organization .record .link").first().waitFor();
+    await p.getByLabel("整理要求").fill("把退款规则按申请、审核和到账分目录。各渠道的失败案例按原因整理，保留现有导读。");
+    await p.locator(".organization").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.mouse.move(4, 4);
+  } },
   { name: "wiki-filing", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
     await p.getByText("检查旧页归属", { exact: true }).click();
     await p.locator(".filing .record").first().waitFor();

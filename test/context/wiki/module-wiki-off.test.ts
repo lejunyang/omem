@@ -37,8 +37,8 @@ const roles = ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "
 const adopted = (name: string) => name !== "wiki-gate";
 const sharedRoles = ["wiki-checker", "distiller", "asks-writer"];
 const kinds = ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-sweep", "wiki-gate", "distill", "distill-scout", "file-scout", "miss-scout"];
-const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_outline", "list_wiki_sections", "save_wiki_section", "submit_page_gate"];
-const handIn = ["submit_plan", "submit_outline", "submit_page_check", "submit_page_gate", "settle_wiki_question", "settle_leads", "settle_nominations"];
+const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_organization", "propose_page_merge", "submit_outline", "list_wiki_sections", "save_wiki_section", "submit_page_gate"];
+const handIn = ["submit_organization", "submit_plan", "submit_outline", "submit_page_check", "submit_page_gate", "settle_wiki_question", "settle_leads", "settle_nominations"];
 const tables = ["wiki_questions", "wiki_coverage_tries", "page_corrections", "distill_nominations", "distill_leads"];
 const schedules = {
   "wiki-coverage": { cron: "10 4 * * *", enabled: true },
@@ -74,7 +74,8 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
     for (const key of directory) expect(wikiModule.routes!.rules[key]).toEqual({ cap: "wiki.view", at: "p.space" });
     expect(wikiModule.routes!.rules["POST /api/wiki/:space/sections/filing"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     expect(wikiModule.routes!.rules["PUT /api/wiki/:space/records/definitions/:tag"]).toEqual(wikiModule.routes!.rules["PUT /api/wiki/:space/sections/:id"]);
-    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(33 + shelf.length + directory.length + 2 + legacy.length);
+    expect(wikiModule.routes!.rules["GET /api/wiki/:space/organization"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
+    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(33 + shelf.length + directory.length + 3 + legacy.length);
     expect(ROUTE_RULES["GET /api/graph"]).toEqual({ cap: "search.use", at: "q.space" });
     expect(ROUTE_RULES["PUT /api/wiki/:space/asks/*"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     for (const key of Object.keys(wikiModule.routes!.rules)) {
@@ -90,6 +91,7 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
       expect(roleFile(role).pathname).toMatch(new RegExp(`context/wiki/roles/${role}\\.md$`));
     }
     expect(TOOL_GROUPS.find(g => g.id === "wiki")).toMatchObject({ capability: "wiki.write", doc: "wiki", tools: wikiModule.toolGroups![0].tools });
+    expect(TOOL_GROUPS.find(g => g.id === "wiki-organize")).toMatchObject({ capability: "wiki.write", doc: "wiki", tools: ["submit_organization", "propose_page_merge"] });
     const list = toolList();
     expect(list.filter(t => t.module === "wiki").map(t => t.name)).toEqual(tools);
     expect(list.find(t => t.name === "add_asks")?.module).toBeUndefined();

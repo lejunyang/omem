@@ -14,6 +14,7 @@ import { audit, can, isOwner } from "../../../kernel/identity/permissions.ts";
 import { canWrite } from "../../../core/users.ts";
 import { kindList, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, openPage, replacePageAsks, staleDetailFor, syncWiki, wikiNav, writePage } from "../store.ts";
+import { inspectOrganization, organizationInput, organizationQuery, organizationReview, organizing } from "../organize/inspect.ts";
 import { checkOnUse, upkeepStatus } from "../upkeep.ts";
 import { q, who, formatScope } from "../../../kernel/http/request.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
@@ -200,12 +201,16 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const r = await movePages(app, space, b.moves, { actor: "user", userId: who(req) });
     return { moved: r.moved, linksFixed: r.linksFixed, sections: r.sections };
   });
+  server.get("/api/wiki/:space/organization", async req => dbRead(() =>
+    organizationReview(app, (req.params as { space: string }).space, who(req), q(organizationQuery, req.query))));
   // Sort pages into folders: a run of the wiki-organizer role.
   server.post("/api/wiki/:space/organize", async (req) => {
     const space = (req.params as { space: string }).space;
     if (!await canWrite(app, who(req), space)) throw new HttpError(403, `不能修改空间 ${space} 的 Wiki`);
-    if (await one(app.db, "select 1 from runs where kind = 'wiki-organize' and space_id = ? and status in ('queued','running')", space)) throw new HttpError(409, "已有整理目录的运行在进行");
-    return createRun(app, { kind: "wiki-organize", spaceId: space, title: "整理 Wiki 目录", userId: who(req) });
+    const { base, focus } = q(organizationInput, req.body ?? {});
+    if (base && (await inspectOrganization(app, space)).base !== base) throw new HttpError(409, "提纲或页面有变化，请按最新预览整理");
+    if (await organizing(app, space)) throw new HttpError(409, "已有整理目录的运行在进行");
+    return createRun(app, { kind: "wiki-organize", spaceId: space, title: "整理 Wiki 目录", userId: who(req), input: { base, focus } });
   });
   server.get("/api/graph", async (req) => {
     const o = q(z.object({ space: z.string().optional() }), req.query);
