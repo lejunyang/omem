@@ -117,6 +117,9 @@ async function seedDemo(app: App, branch: Branch) {
   setEmbedderForTests(vectors ? { id: "local:prompt-baseline", embed: async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0, 0])) } : null);
   if (vectors) {
     await embedPendingRows(app);
+    // Only the memories keep theirs: a page that has one is offered with the message if it is found within four seconds
+    // (kernel/agent/session/leads.ts), and the sample would depend on how busy the machine is.
+    await run(app.db, "update search_rows set embedding=null where kind<>'memory'");
     await prepareSkillVectors(app);
   }
   return item;

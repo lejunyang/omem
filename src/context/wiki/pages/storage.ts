@@ -278,6 +278,8 @@ type WritePageOptions = {
   actor?: string; message?: string; commit?: boolean; replaceAsks?: boolean; runId?: string | null;
   /** Omitted only for creation. A version is not a permission grant. */
   base?: string | null; userId?: string; readers?: readonly string[]; spaces?: string[] | null;
+  /** 在文件现在这一版上改了几处：没动过的链接和页头照原样留着。整页重写时都换成现在的写法。 */
+  edited?: boolean;
 };
 
 export async function writePage(
@@ -289,7 +291,7 @@ export async function writePage(
     requireRevision(prior, opts.base);
     if (!prior && (existsSync(shelvedFile(app, spaceId, slug)) || await resolveSlug(app, spaceId, slug) ||
       await mergedPage(app, spaceId, slug) || await one(app.db, "select 1 from pages where id=?", id))) throw pageConflict();
-    const before: PageMeta = prior ? parsePage(prior.text).meta : { title: input.meta.title };
+    const was = prior && parsePage(prior.text), before: PageMeta = was ? was.meta : { title: input.meta.title };
     let receipt: { at: string; actor: string; origin: string | null } | undefined;
     // Who wrote this version: an agent's run or the owner (a page mirrored from another node is neither).
     let createdAt: string | undefined;
@@ -304,13 +306,13 @@ export async function writePage(
     }
     const audience = opts.userId ? { readers: opts.readers ?? [opts.userId], spaces: opts.spaces } : undefined;
     const evidence = await evidenceText(app, input.body, audience);
-    const body = audience ? await publishedText(app, { space: spaceId, slug }, evidence, audience) : input.body;
+    const body = audience ? await publishedText(app, { space: spaceId, slug }, evidence, audience, opts.edited ? was?.body : undefined) : input.body;
     // Its range too: the person's own choice, else 仅私下 while any of what it cites is.
     const range = before.visibility_by ? { visibility: before.visibility, visibility_by: before.visibility_by }
       : { visibility: await writtenPrivate(app, spaceId, pageRefs(evidence), opts.runId) ? "private" as const : undefined };
     const asks = cleanAsks([...(opts.replaceAsks ? [] : before.asks ?? []), ...(input.meta.asks ?? [])], input.meta.title, 8);
     const aliases = [...new Set([...aliasesOf(before), ...aliasesOf(input.meta)])].filter((a) => a !== slug);
-    const meta = { ...input.meta, ...(asks.length || input.meta.asks !== undefined || before.asks !== undefined ? { asks } : {}), ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
+    const meta = { ...(opts.edited ? before : {}), ...input.meta, asks: asks.length || before.asks || (input.meta.asks && !opts.edited) ? asks : undefined, ...(aliases.length ? { aliases } : {}), section: input.meta.section ?? before.section, ...range, updated: now().slice(0, 10) };
     delete meta.mappingRevision;
     const outline = meta.section && opts.actor !== "peer" ? await import("../outline/inspection.ts") : undefined;
     mkdirSync(dirname(file), { recursive: true });
@@ -324,7 +326,7 @@ export async function writePage(
         if (receipt) await run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)",
           spaceId, slug, receipt.at, receipt.actor, opts.runId ?? null, receipt.origin);
         if (outline && meta.section) {
-          const oldBody = prior && before.section === meta.section ? await evidenceText(app, parsePage(prior.text).body) : undefined;
+          const oldBody = was && before.section === meta.section ? await evidenceText(app, was.body) : undefined;
           const stamp = await outline.checkSectionWrite(app, spaceId, slug, meta.kind, meta.section, evidence, oldBody, opts.userId);
           if (stamp) meta.mappingRevision = stamp;
         }

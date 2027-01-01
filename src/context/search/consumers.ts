@@ -42,7 +42,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "search", required: true }],
     files: [
       "rows/embed.ts", "rows/kinds.ts", "rows/near.ts", "rows/store.ts", "rows/words.ts", "sql/page-move.ts", "sql/text-read.ts", "search-log.ts", "sqlite-text-index.ts", "text-index.ts", "text-query.ts", "text-reindex.ts", "uses/uses.ts",
-      "vectors/embedding-index.ts", "vectors/embedding-provider.ts", "vectors/embeddings.ts", "vectors/near-passages.ts", "vectors/vector-codec.ts", "vectors/vector-graph-build.ts",
+      "vectors/chunk-backlog.ts", "vectors/embedding-index.ts", "vectors/embedding-provider.ts", "vectors/embeddings.ts", "vectors/encode-refused.ts", "vectors/encode-turns.ts", "vectors/near-passages.ts", "vectors/vector-codec.ts", "vectors/vector-graph-build.ts",
       "vectors/vector-graph-worker.ts", "vectors/vector-graph.ts", "vectors/vectors.ts",
     ],
   },

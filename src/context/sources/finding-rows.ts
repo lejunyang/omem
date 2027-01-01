@@ -6,6 +6,7 @@ import { searchRows } from "../search/read-process.ts";
 import { registerRowKind, type RowPlace } from "../search/rows/kinds.ts";
 import { nearRows } from "../search/rows/near.ts";
 import { indexItems } from "../search/rows/store.ts";
+import { terms } from "../search/tokenize.ts";
 
 /**
  * 凭整理时写下的一句话找材料（docs/v2/context/recall.md 第 5 节）。群聊的原文很少用得上提问的词，写它的那句整理结果
@@ -32,6 +33,7 @@ function placeOf({ source_id: source, refs }: FindingRow): RowPlace {
 
 registerRowKind({
   kind: KIND,
+  label: "整理结果",
   get versions() {
     return `select f.id, '1:' || f.source_id || ':' || s.space_id || ':' || f.updated_at version from source_findings f join sources s on s.id = f.source_id
       where f.superseded_at is null and f.retracted = 0 and s.deleted_at is null and f.created_at >= '${since().slice(0, 10)}'`;
@@ -80,28 +82,30 @@ export async function findingMatches(app: App, vector: Float32Array, o: FindingO
     if (!source || !from || !to) return [];
     const now = cited.get(`sf:${item} ${source} ${from}-${to}`);
     if (now?.state === "changed" || now?.state === "gone") return [];
-    return [{ source, ...(now?.state === "moved" && now.cur_start && now.cur_end ? { from: now.cur_start, to: now.cur_end } : { from, to }),
+    return [{ source, ...(now?.state === "moved" && now.cur_start && now.cur_end ? { from: now.cur_start, to: now.cur_end } : { from, to }), text,
       said: others ? undefined : `${NOTED}${at.slice(5, 10)}）：${text.replace(/\s+/g, " ").trim()}` }];
   });
   const found = new Map<number, FindingHit>();
   for (let i = 0; i < standing.length && found.size < o.limit; i += o.limit) {
     const some = standing.slice(i, i + o.limit);
     const passages = await searchRows<Passage>(app, "findings.passages",
-      `select id, source_id, line_start, line_end from chunks where source_id ${inJson} order by source_id, ord`, JSON.stringify([...new Set(some.map((n) => n.source))]));
-    for (const n of some) {
-      const chunkId = covering(passages, n);
-      if (chunkId !== undefined && !found.has(chunkId) && found.size < o.limit) found.set(chunkId, { chunkId, ...(n.said && { said: n.said }) });
+      `select id, source_id, line_start, line_end from chunks where source_id ${inJson} order by source_id, ord, id`, JSON.stringify([...new Set(some.map((n) => n.source))]));
+    const held = some.map((n) => ({ ...n, ids: covering(passages, n) }));
+    // 一条长消息拆成的几片、搭着边的前后两片，盖住的行一样多：取用词和这句话重合最多的。
+    const alike = held.flatMap((n) => (n.ids.length > 1 ? n.ids : []));
+    const words = new Map(alike.length ? (await searchRows<{ id: number; text: string }>(app, "findings.words", `select id, text from chunks where id ${inJson}`, JSON.stringify(alike))).map((c) => [c.id, new Set(terms(c.text))]) : []);
+    for (const { ids, text, said } of held) {
+      const asked = [...new Set(terms(text))], shared = ids.map((id) => asked.filter((t) => words.get(id)?.has(t)).length);
+      const chunkId = ids[shared.indexOf(Math.max(...shared))];
+      if (chunkId !== undefined && !found.has(chunkId) && found.size < o.limit) found.set(chunkId, { chunkId, ...(said && { said }) });
     }
   }
   return [...found.values()];
 }
 
-/** 盖住这几行最多的一片，一样多取前面的。 */
-function covering(passages: readonly Passage[], { source, from, to }: { source: string; from: number; to: number }): number | undefined {
-  let best: { id: number; lines: number } | undefined;
-  for (const p of passages) {
-    const lines = p.source_id === source ? Math.min(to, p.line_end) - Math.max(from, p.line_start) + 1 : 0;
-    if (lines > 0 && (!best || lines > best.lines)) best = { id: p.id, lines };
-  }
-  return best?.id;
+/** 盖住这几行最多的一片，一样多的都给。 */
+function covering(passages: readonly Passage[], { source, from, to }: { source: string; from: number; to: number }): number[] {
+  const held = passages.map((p) => ({ id: p.id, lines: p.source_id === source ? Math.min(to, p.line_end) - Math.max(from, p.line_start) + 1 : 0 }));
+  const most = Math.max(1, ...held.map((p) => p.lines));
+  return held.flatMap((p) => (p.lines === most ? [p.id] : []));
 }

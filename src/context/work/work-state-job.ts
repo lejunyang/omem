@@ -1,4 +1,4 @@
-import { seqFilter, seqMap } from "../../core/seq.ts";
+import { maybe, seqFilter, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
@@ -15,7 +15,7 @@ import type { RunContext } from "../../kernel/agent/run/runs.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
-import { mergePersonCards, OWNER_SECTION, personSlug, sectionOf, WORK_STATE_PAGE, WORK_STATE_SPACE } from "./work-state.ts";
+import { mergePersonCards, OWNER_SECTION, personSlug, sectionOf, toldText, WORK_STATE_PAGE, WORK_STATE_SPACE } from "./work-state.ts";
 import { chatProfile, mistakeLine, personKey, profileFacts, profileMistakes, type ProfileFact } from "../sources/profiles.ts";
 import { noteOwnerId } from "../sources/people-work.ts";
 
@@ -301,7 +301,7 @@ const MISSING_WORDS: Record<string, string> = { purpose: "用途", kind: "类型
 export async function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[], owner: { id: string | null } = { id: null }): Promise<string> {
   const { userId } = await hostAccount(app);
   const page = await pageOrNull(app, WORK_STATE_PAGE);
-  const mine = page ? sectionOf(page.body, OWNER_SECTION) : null;
+  const mine = await maybe(page && sectionOf(page.body, OWNER_SECTION), (s) => toldText(app, s.text.replace(/^##[^\n]*\n/, "").trim()));
   const ownerSubject = owner.id ? `person:${await personKey(app, owner.id)}` : null;
   const ownerFacts = ownerSubject ? (await profileFacts(app, userId, ownerSubject)).map(factLine) : [];
   const chats = await chatsToProfile(app, facts, userId);
@@ -309,7 +309,7 @@ export async function workStateTask(app: App, facts: WorkFacts, people: PersonFa
     `# 整理本人的工作近况（${localDay(app, Date.now())}）`,
     "",
     `页面：personal 空间的 ${WORK_STATE_PAGE}（${page ? `已有，上次整理于 ${String(page.meta.updated ?? "")}；先 read_page 读全文，在它的基础上改` : "还没有，这次新建"}）。下面是宿主列出的事实，时间范围从 ${facts.since.slice(0, 10)} 起（${app.config.workState.days} 天）。`,
-    mine ? `\n## 本人补充（本人手写，原样保留；里面提到要追踪的对象，按“要追踪的对象”一节查它们的状态）\n\n${truncate(mine.text.replace(/^##[^\n]*\n/, "").trim(), 4000)}` : "",
+    mine !== undefined ? `\n## 本人补充（本人手写，原样保留；里面提到要追踪的对象，按“要追踪的对象”一节查它们的状态）\n\n${truncate(mine, 4000)}` : "",
     "",
     "# 事实",
     "",

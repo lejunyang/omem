@@ -9,6 +9,7 @@ import { findItem } from "../items/store.ts";
 import { canWrite } from "../../core/users.ts";
 import { anchorHolder } from "./links/cite-anchors.ts";
 import { reindexFindings } from "./finding-rows.ts";
+import { linesAsked } from "../shared/addresses/address.ts";
 
 /**
  * 整理结果 (docs/v2/context/source-findings.md): what a few lines of one source said, written once by the
@@ -355,8 +356,7 @@ function readArgs(input: unknown): ReadRange | null {
   if (o.tool === "read_source" && o.args && typeof o.args === "object") return readArgs(o.args);
   const source = typeof o.source === "string" ? o.source.replace(/^src:/, "").replace(/#.*$/, "") : null;
   if (!source) return null;
-  const from = typeof o.from === "number" ? o.from : 1;
-  const to = typeof o.to === "number" ? o.to : from + 399;
+  const { from = 1, to = from + 399 } = linesAsked({ source: String(o.source), from: o.from, to: o.to });
   return { sourceId: source, from, to: Math.min(to, from + 399) };
 }
 

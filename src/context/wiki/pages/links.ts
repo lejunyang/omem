@@ -3,9 +3,12 @@ import { HttpError } from "../../../core/util.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { addressOf, hrefFor, hrefFrom, sourceRange, type Address, type PageBase } from "../../shared/addresses/address.ts";
-import { changeHref, markdownLinks, proseMask, replaceLinks, evidence, withoutLines, citationOf, type Citation } from "../../shared/addresses/markdown.ts";
-import { sourceAddress, sourceAt } from "../../shared/addresses/source.ts";
-import { resolveAddress, sourceForReaders } from "../../shared/addresses/resolve.ts";
+import {
+  changed, changeHref, citeById, markdownLinks, proseMask, replaceLinks, evidence, withoutLines, citationOf, type Citation, type MarkdownLink,
+} from "../../shared/addresses/markdown.ts";
+import { sourceAddress, sourcesAt } from "../../shared/addresses/source.ts";
+import { evidenceFor, resolveAddress, sourceForReaders } from "../../shared/addresses/resolve.ts";
+import { aliasTargets } from "../../sources/links/cite-anchors.ts";
 import { liveId } from "../../../kernel/peers/live-citations.ts";
 
 type Readers = { readers: readonly string[]; spaces?: readonly string[] | null };
@@ -38,39 +41,41 @@ export function extractCites(body: string): Citation[] {
 /** 新地址在检查、草稿和权限判断时引用确定的原件。由外部同步的原文无法解析时保留原样。 */
 export async function evidenceText(app: App, body: string, audience?: Readers) {
   if (!body.includes("omem:")) return body;
-  const links = markdownLinks(body), ids = new Map<string, string>();
+  const links = markdownLinks(body), cited: Address[] = [];
   for (const { href, target } of links) {
     if (!href.startsWith("omem:")) continue;
-    if (!target || !addressOf(href)) {
-      if (audience) throw unavailable();
-      continue;
-    }
-    if (!evidence(target)) {
-      if (target.kind !== "wiki" && audience && !await resolveAddress(app, target, audience.readers, audience.spaces)) throw unavailable();
-      continue;
-    }
-    if (!sourceRange(target.fragment)) { if (audience) throw unavailable(); continue; }
-    const key = withoutLines(target);
-    if (ids.has(key)) continue;
-    if (audience) {
-      const item = await resolveAddress(app, target, audience.readers, audience.spaces);
-      if (!item || item.type !== "source") throw unavailable();
-      ids.set(key, item.id);
-    } else {
-      const ref = await sourceAt(app, target);
-      if (ref) ids.set(key, ref);
-    }
+    if (target && addressOf(href) && (!evidence(target) || sourceRange(target.fragment))) {
+      if (evidence(target)) cited.push(target);
+      else if (target.kind !== "wiki" && audience && !await resolveAddress(app, target, audience.readers, audience.spaces)) throw unavailable();
+    } else if (audience) throw unavailable();
   }
-  return replaceLinks(body, links, l => {
-    if (!l.target || !evidence(l.target)) return;
-    const id = ids.get(withoutLines(l.target));
-    if (id) return changeHref(l, "src:" + id + (l.target.fragment ? "#" + l.target.fragment : ""));
-  });
+  const ids = audience ? new Map([...await evidenceFor(app, cited, audience.readers, audience.spaces)].map(([key, m]) => [key, m.id]))
+    : await sourcesAt(app, cited);
+  if (audience && cited.some(a => !ids.has(withoutLines(a)))) throw unavailable();
+  // 并掉的旧编号换成留下的那份，没给受众时也一样，前后两版才比得上。
+  const kept = audience ? undefined : await aliasTargets(app, [...ids.values()]);
+  return changed(body, links.flatMap(l => {
+    const id = l.target && ids.get(withoutLines(l.target));
+    return id ? citeById(l, kept?.get(id) ?? id) : [];
+  }));
 }
 
-/** 写作时允许用原有编号交稿。落盘前对每个引用核权并转换一次，未发布的草稿继续持有稳定身份。 */
-export async function publishedText(app: App, base: PageBase, body: string, audience: Readers) {
-  const links = markdownLinks(body, base);
+/**
+ * 局部修改时，没动过的链接照文件里原来的写法存：先认整行没变的，再认同一处引用。
+ * 不然改一个字，别处的旧编号、双括号和改过名的路径都会跟着换一遍。
+ */
+async function asWritten(app: App, was: string) {
+  const raw = markdownLinks(was), text = await evidenceText(app, was), written = new Map<string, string>();
+  for (const [i, link] of markdownLinks(text).entries()) for (const key of [inLine(text, link), link.raw])
+    if (!written.has(key)) written.set(key, raw[i].raw);
+  return (body: string, link: MarkdownLink) => written.get(inLine(body, link)) ?? written.get(link.raw);
+}
+const inLine = (text: string, { start, raw }: MarkdownLink) =>
+  raw + "\n" + text.slice(text.lastIndexOf("\n", start - 1) + 1).split("\n", 1)[0];
+
+/** 写作时允许用原有编号交稿。落盘前对每个引用核权并转换一次，未发布的草稿继续持有稳定身份。`was`：只改几处时，文件里的上一版。 */
+export async function publishedText(app: App, base: PageBase, body: string, audience: Readers, was?: string) {
+  const links = markdownLinks(body, base), written = was === undefined ? undefined : await asWritten(app, was);
   const paths = new Map<string, Address | null>();
   const spaces = new Set<string>([base.space]);
   const absent = new Set<string>();
@@ -104,6 +109,8 @@ export async function publishedText(app: App, base: PageBase, body: string, audi
     paths.set(c.ref, await sourceAddress(app, allowed.id));
   }
   return replaceLinks(body, links, link => {
+    const same = written?.(body, link);
+    if (same !== undefined) return same;
     if (link.target?.kind === "wiki") return changeHref(link, hrefFrom(link.target, base));
     const c = citationOf(link), a = c && paths.get(c.ref);
     if (!c || !a) return;

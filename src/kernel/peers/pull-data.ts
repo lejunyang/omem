@@ -375,6 +375,9 @@ export async function* preparedSources(remote: DatabaseSync, prepared: Prepared,
   for await (const row of paged(remote, "sources", "*")) {
     const source = await prepared.joinedChats.get(String(row.id)) ?? row as Source;
     source.meta = JSON.stringify(await rewrite(JSON.parse(String(source.meta))));
+    // Written by omem itself: its citations follow the sources' ids here, as the pages' do.
+    const text = source.kind === "work" ? relocate(await rewriteRefs(source.text, prepared), paths) : source.text;
+    if (text !== source.text) Object.assign(source, { text, hash: sha256(text) });
     yield source;
   }
 }

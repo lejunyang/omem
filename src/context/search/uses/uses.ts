@@ -31,6 +31,7 @@ const inJson = "in (select value from json_each(?))";
 // In no space: a question may be about any, and a provider kept to some of them is given none.
 registerRowKind({
   kind: "uses",
+  label: "以往用过",
   versions: "select run_id id, '1' version from search_uses",
   items: async (app, ids) => {
     const turns = new Map<string, { at: string; texts: string[] }>();

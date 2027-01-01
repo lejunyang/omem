@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import type { KindPlan } from "../plan/plan.ts";
+import { encodeInTurn } from "../vectors/encode-turns.ts";
 import type { Hit, HitType } from "../search.ts";
 
 /** 一条内容凭哪几种文字被找到（docs/v2/context/retrieval-index.md 第 3.1 节）。`name` 只按原名对，不切词也不算向量。 */
@@ -67,13 +68,18 @@ export type SearchKind = {
 };
 
 /** 只写行的一类，不能单独拿来查：它是找别的东西的一路，如凭整理结果和旧问题找材料。 */
-export type RowKind = Pick<SearchKind, "kind" | "classes" | "items" | "versions">;
+export type RowKind = Pick<SearchKind, "kind" | "classes" | "items" | "versions" | "label">;
 
 const written = new Map<string, RowKind>(), kinds = new Map<string, SearchKind>();
 
-/** 提供方在自己写库的文件里登记一次。 */
+/** 提供方在自己写库的文件里登记一次。后台补向量时，这一类和别的类轮流（vectors/encode-turns.ts）。 */
 export function registerRowKind(def: RowKind) {
   written.set(def.kind, def);
+  encodeInTurn({
+    id: def.kind, label: def.label, on: () => contextActive(def.kind),
+    step: async (app, size) => (await import("../vectors/embeddings.ts")).embedPendingRows(app, size, [def.kind]),
+    left: async (app, spaces) => (await import("./embed.ts")).pendingRows(app, def.kind, spaces),
+  });
 }
 export function registerSearchKind(def: SearchKind) {
   registerRowKind(def);
@@ -91,4 +97,4 @@ export const searchKind = (kind: string): SearchKind => registered(kinds, kind);
 /** 一个提供方写进行里的全部种类。 */
 export const writtenKinds = (def: RowKind): string[] => [def.kind, ...(def.classes?.() ?? [])];
 /** 其中现在开着的。父种类关着时全关。 */
-export const openKinds = (kind: string): string[] => (contextActive(kind) ? writtenKinds(searchKind(kind)).filter(contextActive) : []);
+export const openKinds = (kind: string): string[] => (contextActive(kind) ? writtenKinds(rowKind(kind)).filter(contextActive) : []);

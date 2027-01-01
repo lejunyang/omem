@@ -101,7 +101,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 868,
+      "count": 870,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -201,10 +201,11 @@
         "src/context/search/sql/text-read.ts": 2,
         "src/context/search/sqlite-text-index.ts": 17,
         "src/context/search/uses/uses.ts": 1,
+        "src/context/search/vectors/chunk-backlog.ts": 2,
         "src/context/search/vectors/embedding-index.ts": 8,
-        "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/search/vectors/embeddings.ts": 2,
         "src/context/search/vectors/finding-vectors.ts": 6,
-        "src/context/search/vectors/page-vectors.ts": 1,
+        "src/context/search/vectors/page-vectors.ts": 2,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/shared/range.ts": 4,
         "src/context/sources/catalog.ts": 4,
@@ -449,7 +450,7 @@
       }
     },
     "json_extract": {
-      "count": 695,
+      "count": 696,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -616,6 +617,7 @@
         "src/kernel/db/migrations/0322-0346/0325.ts": 1,
         "src/kernel/db/migrations/0322-0346/0327.ts": 1,
         "src/kernel/db/migrations/0322-0346/0330.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0345.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 5,
@@ -774,7 +776,7 @@
       }
     },
     "json_each": {
-      "count": 324,
+      "count": 325,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -788,6 +790,7 @@
         "src/adapters/remote/watch/watches.ts": 1,
         "src/adapters/web-search/research.ts": 1,
         "src/app/tools/items.ts": 2,
+        "src/app/tools/search.ts": 1,
         "src/context/items/changes/changes.ts": 1,
         "src/context/items/changes/expiry.ts": 4,
         "src/context/items/changes/update-proposals.ts": 1,
@@ -812,7 +815,7 @@
         "src/context/metrics/definitions.ts": 3,
         "src/context/metrics/metrics.ts": 1,
         "src/context/metrics/module/routes.ts": 3,
-        "src/context/search/asks/ask-vectors.ts": 4,
+        "src/context/search/asks/ask-vectors.ts": 2,
         "src/context/search/asks/asks-backfill.ts": 3,
         "src/context/search/browser/browser-context-query.ts": 2,
         "src/context/search/candidates.ts": 2,
@@ -823,6 +826,8 @@
         "src/context/search/vectors/finding-vectors.ts": 2,
         "src/context/search/vectors/page-vectors.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
+        "src/context/shared/addresses/resolve.ts": 1,
+        "src/context/shared/addresses/source.ts": 1,
         "src/context/sources/catalog.ts": 1,
         "src/context/sources/findings.ts": 2,
         "src/context/sources/intake/archive.ts": 1,
@@ -832,8 +837,8 @@
         "src/context/sources/intake/kb-home.ts": 1,
         "src/context/sources/jobs/ingest-meetings.ts": 1,
         "src/context/sources/jobs/ingest.ts": 3,
+        "src/context/sources/links/cite-anchors.ts": 1,
         "src/context/sources/links/cites.ts": 2,
-        "src/context/sources/links/duplicates.ts": 1,
         "src/context/sources/people-work.ts": 1,
         "src/context/sources/profiles.ts": 9,
         "src/context/sources/quality/audit.ts": 1,
@@ -1717,15 +1722,17 @@
       }
     },
     "indexed by": {
-      "count": 70,
+      "count": 73,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/memory/passive.ts": 1,
         "src/context/metrics/omem-usage.ts": 1,
         "src/context/search/browser/browser-context-query.ts": 3,
+        "src/context/search/vectors/chunk-backlog.ts": 3,
         "src/context/search/vectors/embedding-index.ts": 12,
-        "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/search/vectors/embeddings.ts": 2,
         "src/context/search/vectors/near.ts": 1,
+        "src/context/sources/chunk-index.ts": 1,
         "src/context/sources/store.ts": 1,
         "src/context/wiki/distill.ts": 1,
         "src/context/wiki/distill/nominations.ts": 1,
@@ -1764,7 +1771,7 @@
       }
     },
     "partial-index": {
-      "count": 8,
+      "count": 9,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
@@ -1773,6 +1780,7 @@
         "src/kernel/db/migrations/0322-0346/0329.ts": 1,
         "src/kernel/db/migrations/0322-0346/0330.ts": 1,
         "src/kernel/db/migrations/0322-0346/0332.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0343.ts": 1,
         "src/kernel/peers/pull-data.ts": 1
       }
     },

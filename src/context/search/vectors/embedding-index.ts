@@ -5,7 +5,8 @@ import { HttpError } from "../../../core/util.ts";
 import { one, run, tx } from "../../../core/db.ts";
 import { searchBase } from "../api.ts";
 import { vectorIndex } from "./vectors.ts";
-import { embeddedRows, pendingRows } from "../rows/embed.ts";
+import { encodeLeft } from "./encode-turns.ts";
+import { embeddedRows } from "../rows/embed.ts";
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 
 export function embeddingId(config: Config) {
@@ -42,10 +43,11 @@ async function count(app: App, sql: string, spaces?: readonly string[]) {
   if (spaces?.length === 0) return 0;
   return (await one<{ n: number }>(app.db, "select count(*) n from " + sql, ...(spaces ?? [])))!.n;
 }
+export const pendingChunks = (app: App, spaces?: readonly string[]) => count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + spaceFilter(spaces), spaces);
+/** Of every kind that is embedded now. They are named as embeddings.ts loads, which imports this file. */
 export async function pendingVectorCount(app: App, spaces?: readonly string[]) {
-  const scope = spaceFilter(spaces);
-  return await count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + scope, spaces)
-    + await pendingRows(app, spaces);
+  await import("./embeddings.ts");
+  return (await encodeLeft(app, spaces)).reduce((n, q) => n + q.pending, 0);
 }
 /** Stored vectors in the knowledge library, independent of whether the provider is enabled. */
 export async function embeddedVectorCounts(app: App) {

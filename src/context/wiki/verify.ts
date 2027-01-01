@@ -27,6 +27,7 @@ import { all, one, run, withinTx } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
+import { shownText } from "../shared/addresses/visibility.ts";
 import { refsVisible } from "../sources/findings.ts";
 import { entryCite } from "../sources/shared/cites.ts";
 import { entryExcerpt, entryLines, quoted } from "./entry-lines.ts";
@@ -64,7 +65,7 @@ export const isWrong = (f: Finding) => FACT_KINDS.has(f.kind) && (f.impact ?? "w
 
 export type PageBrief = { slug: string; title: string; kind: string; question: string; asks?: string[]; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 export type Finding = { quote: string; kind: string; impact?: "wrong" | "ref" | "gap"; problem: string; basis: string; fix?: string; question?: string };
-export type Draft = { base?: string | null; slug: string; title: string; summary: string; kind: string; section?: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
+export type Draft = { base?: string | null; slug: string; title: string; summary: string; kind: string; section?: string; body: string; /** 在已发布的那一版上改了几处，不是重写。 */ edited?: boolean; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
 export type CheckRecord = {
   runId: string;
   at: string;
@@ -226,7 +227,8 @@ export async function checkPublished(ctx: RunContext, spaceId: string, page: { s
   readSpaces = await runReadScope(ctx.app, ctx.run.id, readSpaces);
   return stageResult(ctx, slot, `《${page.title}》核对`, async () => {
     const app = ctx.app;
-    const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body: page.body };
+    const { text: body } = await shownText(app, page.body, [userId], readSpaces, { holder: `page:${spaceId}/${page.slug}` });
+    const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body };
     const brief: PageBrief = { slug: page.slug, title: page.title, kind: page.kind, question: page.summary || page.title, outline: "", entry_points: [] };
     const r = await check(ctx, spaceId, [await checkerTask(ctx, userId, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces, slot);
     if (!r.got && r.error) throw new Error(r.error);
@@ -364,7 +366,7 @@ export async function writeAndVerify(ctx: RunContext) {
     return { text: saved.result.text, skipped: missing ? { quiet: true, published: false, summary: missing } : null };
   };
   if (input.draftFrom && !await draftOf(app, ctx.run.id)) await setRunOutput(app, ctx.run.id, { draft: await draftOf(app, input.draftFrom) });
-  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(kept ? editTask({ slug: kept.slug, kind: brief.kind, title: kept.meta.title, summary: kept.meta.summary ?? "", body: kept.body }, instructions ?? "") : task, "wiki/initial");
+  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(kept ? editTask({ slug: kept.slug, kind: brief.kind, title: kept.meta.title, summary: kept.meta.summary ?? "", body: (await shownText(app, kept.body, [userId], readSpaces, { holder: `page:${kept.id}` })).text }, instructions ?? "") : task, "wiki/initial");
   if (verify && !reply.skipped && !await draftOf(app, ctx.run.id)) reply = await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit");
   if (reply.skipped) return reply.skipped;
   if (!verify) {

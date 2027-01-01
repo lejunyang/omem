@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import type { Hit } from "../../context/search/search.ts";
 import { pagesWrittenAfter } from "../../context/wiki/pages/storage.ts";
+import { sentAt } from "../../context/sources/chunk.ts";
 import type { Level } from "../../context/sources/intake/attention.ts";
 import { levelSql } from "../../context/sources/intake/level-sql.ts";
 import type { FrozenPack } from "./evals/frozen.ts";
@@ -125,7 +126,6 @@ export async function sourceRows(app: App, ids: string[]): Promise<Map<string, S
 
 const LARK_ID = /\((om_[\w-]+)\)\s*$/;
 const MSG_ID = /msg:(msg[0-9a-z]{6,})/;
-const MINUTE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})|^\*\*[^*]{1,20}\*\*（(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/;
 
 /**
  * Which lines of a chat or conversation existed at as-of. A line's time comes from its Feishu message
@@ -157,8 +157,8 @@ export async function visibleLines(app: App, view: RunView, sourceId: string, te
     if ((lid && view.hideMessages?.has(lid)) || (mid && view.hideMessages?.has(mid))) state = false;
     else if (typeof exact === "number") state = exact < asOf;
     else {
-      const m = MINUTE.exec(l);
-      if (m) state = Date.parse(`${(m[1] ?? m[2]).replace(" ", "T")}:00Z`) + 60_000 <= asOf;
+      const at = sentAt(l);
+      if (at) state = Date.parse(at) + 60_000 <= asOf;
     }
     return state;
   });

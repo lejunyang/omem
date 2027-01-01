@@ -4,7 +4,7 @@ import { ApiError, get, post, put } from "../../../api";
 import { settingsCard, settingsSections } from "../../../lib/caps";
 import { confirmDialog } from "../../../lib/dialog";
 import {
-  embeddingDraft, embeddingPatch, embeddingProblem, embeddingStatusLine, isModelChange, modelChangeMessage, sameValue, spacesLine,
+  embeddingBacklog, embeddingDraft, embeddingPatch, embeddingProblem, embeddingStatusLine, isModelChange, modelChangeMessage, sameValue, spacesLine,
   type EmbedderInfo, type EmbeddingDraft, type EmbeddingSource, type EmbeddingStatus,
 } from "../lib/search-settings";
 import { saveRefusal } from "../../settings/lib/settings-access";
@@ -63,6 +63,7 @@ const keyOptions = computed(() => [{ value: "", label: "环境变量", hint: "�
 const urlPlaceholder = computed(() => providers.value.find((p) => p.id === draft.value.key)?.baseUrl ?? "https://api.example.com/v1");
 
 const line = computed(() => (dirty.value ? { text: "", bad: false } : embeddingStatusLine(status.value?.embeddings)));
+const backlog = computed(() => embeddingBacklog(dirty.value ? null : status.value?.embeddings));
 const excluded = computed(() => {
   const s = status.value?.embeddings;
   if (dirty.value || !s?.excludedSpaces.length || s.state === "unavailable") return "";
@@ -124,6 +125,12 @@ async function save() {
     <SetRow label="来源">
       <template v-if="line.text" #hint><span :class="{ 'sr-bad': line.bad }" :title="line.title">{{ line.text }}</span></template>
       <UiSegmented v-model="draft.source" size="sm" aria-label="向量从哪来" :options="sourceOptions" />
+    </SetRow>
+    <SetRow v-if="backlog.left.length" label="还没算的" hint="在后台一类一批轮着补，新改的先算" block>
+      <ul class="sr-left">
+        <li v-for="q in backlog.left" :key="q.id">{{ q.text }}</li>
+      </ul>
+      <p v-for="text in backlog.refused" :key="text" class="sr-note">{{ text }}</p>
     </SetRow>
     <p v-if="excluded" class="set-pad sr-note">{{ excluded }}</p>
 

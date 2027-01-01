@@ -1,12 +1,15 @@
-import { seqEach } from "../../../core/seq.ts";
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { embeddingId, storedModel, recordModel, checkIndexDimensions, pendingVectorCount, embeddedVectorCounts } from "./embedding-index.ts";
-import { apiEmbedder, encodeBatch, type EmbeddingProvider, type Kind } from "./embedding-provider.ts";
+import { embeddingId, storedModel, recordModel, checkIndexDimensions, embeddedVectorCounts, pendingChunks } from "./embedding-index.ts";
+import { apiEmbedder, encodeBatch, encodeEach, type EmbeddingProvider, type Kind } from "./embedding-provider.ts";
+import { nextChunks } from "./chunk-backlog.ts";
+import { encodeInTurn, encodeLeft, encodingPaused, pauseEncoding, resumeEncoding } from "./encode-turns.ts";
+import { type Encode, forgetRefused, type Refused, refusedBy, refusedNow, storeBatch } from "./encode-refused.ts";
 import { vectorIndex } from "./vectors.ts";
 import { pack, toFloats } from "./vector-codec.ts";
-import { all, one, run, tx, stmt } from "../../../core/db.ts";
+import { EMBED_CHARS } from "./embed-limit.ts";
+import { all, one, run, stmt } from "../../../core/db.ts";
 import { readProcess } from "../read-process.ts";
 import { searchStage } from "../trace.ts";
 import { modelSource, onnxThreads, osdkModelDir, prepareLocalModel } from "../local-models.ts";
@@ -16,6 +19,8 @@ import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
 import { chunkSkip, type SkipRule } from "../context-off.ts";
 import { embedRows } from "../rows/embed.ts";
+import { rowKinds } from "../rows/kinds.ts";
+import { chatsToRecut } from "../../sources/chunk-index.ts";
 import { untilAbort } from "../../../core/util.ts";
 
 /**
@@ -29,8 +34,11 @@ type Embedder = { id: string; embed(texts: string[], kind: "query" | "passage"):
 let embedder: Embedder | null | undefined;
 let testEmbedder = false;
 let localKey = "";
-const recent = new WeakMap<App, { lastMs: number; lastError: string | null; writeError?: string; pausedUntil?: number }>();
+const recent = new WeakMap<App, { lastMs: number; lastError: string | null; writeError?: string }>();
 export const embeddingHealth = (app: App) => recent.get(app) ?? { lastMs: 0, lastError: null };
+/** How many texts the service has refused in a row, those tried again left out: it refused them before. From `HARDLY` on it is hardly about the texts. */
+const refusals = new WeakMap<App, number>();
+const HARDLY = 8;
 
 
 export function resetEmbedder() {
@@ -171,51 +179,51 @@ export function invalidateVectors() {
  * of chunks, and embedding them took the CPU the reviewers' own tool calls needed.
  */
 export async function embedPending(app: App, batch = 32): Promise<number> {
-  const e = await writer(app);
+  const e = await writer(app, "chunks");
   if (!e) return 0;
   batch = Math.min(batch, e.maxBatch ?? batch);
-  const scope = e.spaces ? ` and space_id in (${e.spaces.map(() => "?").join(",")})` : "";
-  const rows = await all<{ id: number; space_id: string; title: string; path: string; text: string }>(
-    app.db,
-    // Through the index of chunks without a vector (`chunks_unembedded`): usually there are none, and
-    // finding that out by reading the table took half a second on a large library, every half minute.
-    "select id, space_id, title, path, text from chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + scope + " limit ?",
-    ...(e.spaces ?? []), batch,
-  );
+  const rows = await nextChunks(app, batch, e.refused, e.spaces);
   if (!rows.length) return 0;
   // Text already embedded elsewhere (another copy of the same chat or document, docs/v2/kernel/multi-user.md):
   // its vector is copied instead of asking the model again.
   const twin = stmt(app.db, "select embedding from chunks where length(text) = ? and substr(text, 1, 80) = ? and embedding is not null and text = ? and (case when path != '' then path else title end) = ? and id != ? limit 1");
-  const known = new Map<number, Float32Array>();
+  const known = new Map<number, Float32Array | Error>();
   for (const r of rows) {
     const t = await twin.get(r.text.length, r.text.slice(0, 80), r.text, r.path || r.title, r.id) as { embedding: Uint8Array } | undefined;
     // The twin's stored vector, packed or the older float32 form (vector-codec.ts).
     if (t?.embedding) known.set(r.id, toFloats(t.embedding));
   }
   // Within the batch too: identical inputs are embedded once.
-  const input = (r: (typeof rows)[number]) => `${r.path || r.title}\n${r.text}`.slice(0, 2000);
+  const input = (r: (typeof rows)[number]) => `${r.path || r.title}\n${r.text}`.slice(0, EMBED_CHARS);
   const fresh = [...new Set(rows.filter((r) => !known.has(r.id)).map(input))];
   const made = fresh.length ? await encode(app, e, fresh, "passage", true) : [];
   if (!made || !await stillSelected(app, e)) return 0;
   const byInput = new Map(fresh.map((t, i) => [t, made[i]]));
   for (const r of rows) if (!known.has(r.id)) known.set(r.id, byInput.get(input(r))!);
-  const upd = stmt(app.db, "update chunks set embedding = ? where id = ?");
-  await tx(app.db, async () => {
-    for (const r of rows) await upd.run(pack(known.get(r.id)!), r.id);
+  // A passage is never changed in place, but SQLite gives the number of one that was deleted to the next.
+  const upd = stmt(app.db, "update chunks set embedding = ? where id = ? and title = ? and path = ? and text = ?");
+  const stored: Parameters<ReturnType<typeof vectorIndex>["add"]>[1] = [];
+  await storeBatch(app, e.refused, rows, (r) => String(r.id), rows.map((r) => known.get(r.id)!), async (r, vec) => {
+    if ((await upd.run(pack(vec), r.id, r.title, r.path, r.text)).changes) stored.push({ id: r.id, spaceId: r.space_id, vec });
   });
-  vectorIndex().add(app, rows.map((r) => ({ id: r.id, spaceId: r.space_id, vec: known.get(r.id)! })));
+  vectorIndex().add(app, stored);
   return rows.length;
 }
 
-/** Rows (rows/), with the same provider and model gate as passages. Up to `batch` of them. */
-export async function embedPendingRows(app: App, batch = 32): Promise<number> {
-  const e = await writer(app);
+/** The rows pages, memories and the rest are found by (rows/), one kind after the other; each has a queue of its own (rows/kinds.ts). */
+export async function embedPendingRows(app: App, batch = 32, kinds: readonly string[] = rowKinds().map((k) => k.kind)): Promise<number> {
+  let n = 0;
+  for (const kind of kinds) n += await embedKind(app, kind, batch);
+  return n;
+}
+async function embedKind(app: App, kind: string, batch: number): Promise<number> {
+  const e = await writer(app, kind);
   if (!e) return 0;
   const size = Math.max(1, Math.min(app.config.embeddings.batch, e.maxBatch ?? Infinity));
-  return embedRows(app, e.spaces, batch, async (texts) => {
-    const out: Float32Array[] = [];
+  return embedRows(kind, app, e.spaces, batch, e.refused, async (texts) => {
+    const out: (Float32Array | Error)[] = [];
     for (let i = 0; i < texts.length; i += size) {
-      const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, 2000)), "passage", true);
+      const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, EMBED_CHARS)), "passage", true);
       if (!rows || !await stillSelected(app, e)) return null;
       out.push(...rows);
     }
@@ -228,31 +236,50 @@ async function stillSelected(app: App, e: EmbeddingProvider) {
   return (testEmbedder || embeddingId(app.config) === e.id) && (!current || current === e.id);
 }
 
-async function writer(app: App) {
-  if ((recent.get(app)?.pausedUntil ?? 0) > Date.now()) return null;
+/** The provider for what is stored, with those of this queue it would not take. */
+type Writer = EmbeddingProvider & { refused: Refused };
+async function writer(app: App, queue: string): Promise<Writer | null> {
+  if (encodingPaused(app)) return null;
   const e = await getEmbedder(app);
   if (!e) return null;
   if (!await storedModel(app)) await recordModel(app, e.id);
-  return await stillSelected(app, e) ? e : null;
+  return await stillSelected(app, e) ? { ...e, refused: refusedBy(app, e.id, queue) } : null;
 }
 
-async function encode(app: App, e: EmbeddingProvider, texts: string[], kind: Kind, write = false) {
+/** Null when the whole call came to nothing. To be stored (`write`), a text the service alone will not take is an Error in its place. */
+async function encode(app: App, e: Writer, texts: string[], kind: Kind, write: true): Promise<(Float32Array | Error)[] | null>;
+async function encode(app: App, e: EmbeddingProvider, texts: string[], kind: Kind): Promise<Float32Array[] | null>;
+async function encode(app: App, e: EmbeddingProvider & Partial<Writer>, texts: string[], kind: Kind, write = false) {
   const at = Date.now();
+  let changed = false;
+  const send = async (part: string[]) => {
+    const rows = await encodeBatch(e, part, kind, app.config.embeddings.timeoutMs);
+    changed = !await stillSelected(app, e);
+    if (!changed && e.maxBatch) await checkIndexDimensions(app, e.id, rows[0].length, write);
+    return rows;
+  };
+  const failed = (error: string) => {
+    recent.set(app, { ...recent.get(app), lastMs: Date.now() - at, lastError: error, ...(write && { writeError: error }) });
+    if (write) pauseEncoding(app);
+  };
   try {
-    const rows = await encodeBatch(e, texts, kind, app.config.embeddings.timeoutMs);
-    if (!await stillSelected(app, e)) return null;
-    if (e.maxBatch) await checkIndexDimensions(app, e.id, rows[0].length, write);
+    const rows = write ? await encodeEach(texts, EMBEDDING_TEST_TEXT, send) : await send(texts);
+    if (changed) return null;
     recent.set(app, { ...(write ? {} : recent.get(app)), lastMs: Date.now() - at, lastError: null });
+    if (write) {
+      const none = rows.every((r) => r instanceof Error), inRow = none ? (refusals.get(app) ?? 0) + (e.refused?.retrying ? 0 : rows.length) : 0;
+      refusals.set(app, inRow);
+      if (inRow >= HARDLY) failed((rows[0] as Error).message);
+    }
     return rows;
   } catch (err) {
-    const error = (err as Error).message;
-    recent.set(app, { ...recent.get(app), lastMs: Date.now() - at, lastError: error,
-      ...(write && { writeError: error, pausedUntil: Date.now() + 30_000 }) });
+    failed((err as Error).message);
     return null;
   }
 }
 
-export function resumeEmbedding(app: App) { recent.delete(app); }
+/** The settings were saved: what stood in the way may be gone. */
+export function resumeEmbedding(app: App) { recent.delete(app); resumeEncoding(app); forgetRefused(app); }
 
 /** Scope every use of the shared vector index, including vectors left from an earlier grant. */
 export function embeddingSpaces(app: App, requested: readonly string[] | null) {
@@ -261,6 +288,14 @@ export function embeddingSpaces(app: App, requested: readonly string[] | null) {
   if (!entry) return [];
   if (!entry.spaces.length) return requested;
   return entry.spaces.filter(s => !requested || requested.includes(s));
+}
+
+/** Whether segments stored in this space get a vector, sooner or later: a provider that is away or paused comes back. */
+export function embedsSpace(app: App, spaceId: string) {
+  const { provider } = app.config.embeddings;
+  if (provider === "none" || spaceId.startsWith("wt-")) return false;
+  const plugin = provider.startsWith("plugin:") ? embedders.get(provider.slice(7)) : undefined;
+  return !plugin?.spaces.length || plugin.spaces.includes(spaceId);
 }
 
 export async function embeddingStatus(app: App) {
@@ -279,8 +314,18 @@ export async function embeddingStatus(app: App) {
     model: isPlugin ? plugin?.def.model ?? null : cfg.model, dimensions: isPlugin ? plugin?.def.dimensions ?? null : cfg.dimensions ??
       (Number((await one<{value: string}>(app.db, "select value from kv where key='embedding_dimensions'"))?.value) || null),
     plugin: plugin?.plugin ?? null, name: plugin?.def.name ?? null, ...health,
-    pending: await pendingVectorCount(app, scoped), embedded: await embeddedVectorCounts(app), excludedSpaces, excludedReason: unavailable ? "插件向量提供者不可用" : excludedSpaces.length ? "插件未获授权，这些空间没有向量" : null,
+    ...await waiting(app, scoped), embedded: await embeddedVectorCounts(app), excludedSpaces, excludedReason: unavailable ? "插件向量提供者不可用" : excludedSpaces.length ? "插件未获授权，这些空间没有向量" : null,
+    recut: await chatsToRecut(app),
     state: cfg.provider === "none" ? "off" : unavailable ? "unavailable" : changed ? "model-changed" : health.writeError ? "paused" : health.lastError ? "failed" : health.lastMs ? "ready" : "idle" };
+}
+
+/** What each kind still lacks, and how many of those the service would not take (encode-refused.ts). */
+async function waiting(app: App, spaces?: readonly string[]) {
+  const queues = (await encodeLeft(app, spaces)).map((q) => {
+    const held = refusedNow(app, q.id);
+    return { ...q, ...(held?.size && q.pending ? { refused: Math.min(held.size, q.pending), reason: held.reason } : {}) };
+  });
+  return { pending: queues.reduce((n, q) => n + q.pending, 0), queues };
 }
 
 /** Connectivity probes send only this fixture, even for unsaved configurations. */
@@ -315,7 +360,7 @@ export async function embedQuery(app: App, text: string, kind: Kind = "query", s
   if (!e || !await stillSelected(app, e)) return null;
   if (e.spaces && (sourceSpaces === null || sourceSpaces?.some(id => !e.spaces!.includes(id)))) return null;
   if (e.spaces && spaces && !spaces.some(s => e.spaces!.includes(s))) return null;
-  const input = text.slice(0, 2000);
+  const input = text.slice(0, EMBED_CHARS);
   return askedOnce(`${e.id}\n${kind}\n${input}`, async () => (await encode(app, e, [input], kind))?.[0] ?? null);
 }
 
@@ -332,7 +377,7 @@ export async function embedTexts(app: App, texts: string[], kind: Kind, sourceSp
   const size = Math.max(1, Math.min(e.maxBatch ?? app.config.embeddings.batch, app.config.embeddings.batch));
   const out: Float32Array[] = [];
   for (let i = 0; i < texts.length; i += size) {
-    const rows = await encode(app, e, texts.slice(i, i + size).map(t => t.slice(0, 2000)), kind);
+    const rows = await encode(app, e, texts.slice(i, i + size).map(t => t.slice(0, EMBED_CHARS)), kind);
     if (!rows) return null;
     out.push(...rows);
   }
@@ -344,7 +389,7 @@ export async function embedLocally(app: App, texts: string[], kind: "query" | "p
   const e = await getEmbedder(app, true);
   if (!e) throw new Error("向量模型不可用");
   if (kind === "passage" || texts.length !== 1) return encodeBatch(e, texts, kind, 120_000);
-  const input = texts[0].slice(0, 2000);
+  const input = texts[0].slice(0, EMBED_CHARS);
   return [(await askedOnce(`${e.id}\n${kind}\n${input}`, async () => (await encodeBatch(e, [input], kind, 120_000))[0]))!];
 }
 
@@ -385,3 +430,8 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
   await vectorIndex().prepare(app, spaces);
   return await vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, chunkSkip(app.db, skip));
 }
+
+// The rest register theirs with the kind (rows/kinds.ts).
+encodeInTurn({ id: "chunks", label: "材料片段", step: embedPending, left: pendingChunks });
+// Taken from here, so that whoever runs them has the queues as well.
+export { encodeAll, startEncoding } from "./encode-turns.ts";
