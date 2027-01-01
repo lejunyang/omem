@@ -8,6 +8,8 @@ import { classExclusion, type ClassRule } from "../../../kernel/modules/context-
 export type AskVectorHit = { type: "page" | "memory"; id: string; score: number; matchedAsk?: string };
 export type AskVectorOptions = {
   spaces?: readonly string[]; types?: string[]; ids?: string[]; includeHistory?: boolean; limit: number;
+  /** Every memory by its own text too, with questions or without: a hit that names no `matchedAsk` was found by it. */
+  memoryText?: boolean;
   /** Pages of a closed subclass are not scored (search/context-off.ts). */
   excludePageClasses?: readonly ClassRule[];
 };
@@ -23,27 +25,30 @@ export function memoryScore(blob: Uint8Array | null, q: Float32Array): number {
   return score;
 }
 
-/** Called in the read process: only question owners become new semantic candidates. */
+/** Called in the read process, one pass over all of them: the pages and memories nearest by a question of theirs, each once. */
 export async function scanAskVectors(db: Db, q: Float32Array, opts: AskVectorOptions): Promise<AskVectorHit[]> {
   if (opts.spaces?.length === 0 || opts.ids?.length === 0) return [];
-  const where = ["a.embedding is not null", "(a.target_type='page' or m.id is not null)"];
   const params: SQLInputValue[] = [];
-  if (!opts.includeHistory) where.push("(a.target_type='page' or m.status='active')");
-  if (opts.spaces) { where.push("a.space_id in (select value from json_each(?))"); params.push(JSON.stringify(opts.spaces)); }
-  if (opts.types) { where.push("a.target_type in (select value from json_each(?))"); params.push(JSON.stringify(opts.types)); }
-  if (opts.ids) { where.push("a.target_id in (select value from json_each(?))"); params.push(JSON.stringify(opts.ids)); }
+  const among = (column: string, values?: readonly string[]) => {
+    if (!values) return "";
+    params.push(JSON.stringify(values));
+    return ` and ${column} in (select value from json_each(?))`;
+  };
   const closed = opts.excludePageClasses && classExclusion(opts.excludePageClasses, { kind: "p.kind", slug: "p.slug" });
-  if (closed) { where.push(`(a.target_type != 'page' or (p.id is not null and ${closed.sql}))`); params.push(...closed.params); }
+  // In the order the statement takes its parameters.
+  const asked = among("a.space_id", opts.spaces) + among("a.target_type", opts.types) + among("a.target_id", opts.ids);
+  if (closed) params.push(...closed.params);
+  const own = opts.memoryText ? ` union all select 'memory',m.id,null,m.embedding from memories m
+    where m.embedding is not null${opts.includeHistory ? "" : " and m.status='active'"}` + among("m.space_id", opts.spaces) + among("m.id", opts.ids) : "";
   const best = new Map<string, AskVectorHit>();
-  const rows = iterate(db, `select a.target_type,a.target_id,a.ask,a.embedding,m.embedding body_embedding
+  const rows = iterate<{ target_type: "page" | "memory"; target_id: string; ask: string | null; embedding: Uint8Array }>(db, `select a.target_type,a.target_id,a.ask,a.embedding
     from ask_vectors a left join memories m on a.target_type='memory' and m.id=a.target_id${closed ? " left join pages p on a.target_type='page' and p.id=a.target_id" : ""}
-    where ${where.join(" and ")}`, ...params);
-  for await (const row of rows) {
-    const r = row as { target_type: "page" | "memory"; target_id: string; ask: string; embedding: Uint8Array; body_embedding: Uint8Array | null };
-    const key = r.target_type + ":" + r.target_id;
-    const own = memoryScore(r.body_embedding, q), ask = memoryScore(r.embedding, q);
-    const score = Math.max(own, ask);
-    if (!best.has(key) || best.get(key)!.score < score) best.set(key, { type: r.target_type, id: r.target_id, score, ...(ask > own ? { matchedAsk: r.ask } : {}) });
+    where a.embedding is not null and (a.target_type='page' or m.id is not null)${opts.includeHistory ? "" : " and (a.target_type='page' or m.status='active')"}${asked}${closed ? ` and (a.target_type != 'page' or (p.id is not null and ${closed.sql}))` : ""}${own}`, ...params);
+  for await (const r of rows) {
+    const key = r.target_type + ":" + r.target_id, had = best.get(key), score = memoryScore(r.embedding, q);
+    // As near by both, its own text is what found it.
+    if (score === -Infinity || had && (had.score > score || had.score === score && r.ask !== null)) continue;
+    best.set(key, { type: r.target_type, id: r.target_id, score, ...(r.ask === null ? {} : { matchedAsk: r.ask }) });
   }
   return [...best.values()].sort((a, b) => b.score - a.score).slice(0, opts.limit);
 }

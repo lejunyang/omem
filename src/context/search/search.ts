@@ -499,8 +499,8 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     if (vec.length) lists.push(await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
-  // Pages by their questions and their own text, memories by their questions (vectors/near.ts), what questions put
-  // like this one came to rest on before (uses/uses.ts), and passages by what was noted when they were read
+  // Pages and memories by their questions and their own text (vectors/near.ts), what questions put like this one
+  // came to rest on before (uses/uses.ts), and passages by what was noted when they were read
   // (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
   if ((route.vector || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
