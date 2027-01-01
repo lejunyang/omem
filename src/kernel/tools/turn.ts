@@ -50,6 +50,11 @@ export async function wikiSpace(ctx: ToolContext, requested?: string | null) {
 }
 
 /** The current space and the related ones this caller may read. */
+/** 即使工具能写入其他空间，也只按本轮实际授权的材料范围校验证据。 */
+export function materialReadScope(ctx: ToolContext) {
+  return ctx.sourceSpaces ? ctx.sourceSpaces.filter(space => !ctx.spaces || ctx.spaces.includes(space)) : ctx.spaces;
+}
+
 async function homeSpaces(ctx: ToolContext) {
   return [ctx.spaceId, ...await relatedIds(ctx.app, ctx.spaceId)].filter(id => !ctx.spaces || ctx.spaces.includes(id));
 }

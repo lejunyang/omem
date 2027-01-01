@@ -8,6 +8,8 @@ import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { keptHere } from "../../../kernel/identity/visibility.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
+import { usableDefinitionRange } from "../../metrics/definition/review.ts";
+import { relatedEvidence } from "../../metrics/definition/scope.ts";
 import { isDefinitionPath } from "../../metrics/definitions.ts";
 import { validateItemRefs } from "../../items/work/evidence.ts";
 import { sourceForReaders } from "../../shared/addresses/resolve.ts";
@@ -31,6 +33,7 @@ async function reaches(app: App, from: string, to: string) {
 
 export async function sharedEvidence(app: App, refs: string[], user: string, scope: string[] | null, target?: string, readers: readonly string[] = [user]) {
   const spaces = new Set<string>();
+  const related = target && relatedEvidence(app, target, readers, scope, true);
   for (const ref of refs) {
     const id = /^src:([\w-]+)(?:#L[1-9]\d*(?:-L[1-9]\d*)?)?$/.exec(ref)?.[1];
     if (!id) return null;
@@ -41,11 +44,12 @@ export async function sharedEvidence(app: App, refs: string[], user: string, sco
       if (target !== s.space || home.userId !== user || readers.length !== 1) return null;
     } else {
       if (!home || s.original.visibility !== "space" || await keptHere(app, s.original.id)) return null;
-      // 文档里按采集账号展开的嵌入内容不能给团队当共同依据。
+      // 只允许能逐行比回同版原件的段落。内嵌表格、同步块和整篇引用留待核实。
       const source = await one<{ meta: string }>(app.db, "select meta from sources where id=? and deleted_at is null", s.original.id);
-      if (!source || json<{ perReader?: unknown }>(source.meta, {}).perReader) return null;
+      if (!source || json<{ perReader?: unknown }>(source.meta, {}).perReader &&
+        !await usableDefinitionRange(app, { space: target ?? s.space, readers, spaces: scope }, ref)) return null;
     }
-    if (target && !spaces.has(s.space) && !await reaches(app, s.space, target)) return null;
+    if (related && s.space !== target && (s.id !== s.original.id || !await related(s.id, s.space))) return null;
     spaces.add(s.space);
   }
   try { for (const reader of readers) await validateItemRefs(app, refs, reader, scope); }

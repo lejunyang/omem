@@ -106,7 +106,7 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
     await requirePerm(app, who(req), "sources.edit", b.space);
     if (source.kind === "work") {
       if (source.hash !== b.hash) throw new HttpError(409, "材料已更新，请重新预览");
-      return (await import("../work.ts")).moveWorkFile(app, id, b.space, b.reason, "manual", b.path);
+      return (await import("../work.ts")).moveWorkFile(app, id, b.space, b.reason, "manual", b.path, { readers: [who(req)] });
     }
     return (await import("../filter/share.ts")).fileSource(app, id, b.space, b.reason, "manual", undefined, b.hash);
   });

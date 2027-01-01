@@ -1,4 +1,5 @@
 import { HttpError, sha256 } from "../../../core/util.ts";
+import { proseMask } from "../../shared/addresses/markdown.ts";
 import { definitionFields } from "../fields.ts";
 import { parseDefinition } from "../definitions.ts";
 import { entryLines, filled, rowKey } from "./markdown.ts";
@@ -16,18 +17,20 @@ export type Issue = keyof typeof checks;
 export type Coverage = {
   fields: number; questions: number; uses: number; anchored: number; rows: number; mapped: number; gaps: Issue[];
 };
-export type Citation = { id: string; line: number; from?: number; to?: number; malformed: boolean };
+export type Citation = { id: string; line: number; from?: number; to?: number; malformed: boolean; prose?: boolean };
 const references = /\bsrc:([\w-]+)(#[\w-]*)?/g;
 export function citations(text: string) {
   const refs: Citation[] = [];
-  for (const { index, text: body, section } of entryLines(text)) {
+  if (!text.includes("src:")) return refs;
+  const lines = proseMask(text).split(/\r?\n/);
+  for (const { index, section } of entryLines(text, { includeProse: true })) {
     if (section === "pending") continue;
-    for (const m of body.matchAll(references)) {
+    for (const m of lines[index].matchAll(references)) {
       const pos = /^#L([1-9]\d*)(?:-L?([1-9]\d*))?$/.exec(m[2] ?? "");
       const from = pos ? Number(pos[1]) : undefined;
       const to = pos ? Number(pos[2] ?? pos[1]) : undefined;
       const malformed = !!m[2] && (!pos || to! < from! || !Number.isSafeInteger(to));
-      refs.push({ id: m[1], line: index + 1, from, to, malformed });
+      refs.push({ id: m[1], line: index + 1, from, to, malformed, ...(!section && { prose: true }) });
     }
   }
   return refs;
@@ -53,7 +56,7 @@ export function coverage(path: string, text: string): Coverage {
   const values = definitionFields("local", path, text, true);
   const count = (field: string) => new Set(values.filter(v => v.field === field && v.value).map(v => v.value)).size;
   const fields = count("column"), questions = count("question"), uses = count("usage");
-  const entries = [...entryLines(text)];
+  const entries = [...entryLines(text, { includeProse: true })];
   const facts = new Set(entries.filter(r => r.section !== "question").map(r => r.index + 1));
   const anchored = citations(text).filter(c => c.from && !c.malformed && facts.has(c.line));
   const locations = new Set(anchored.map(c => c.line));

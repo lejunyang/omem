@@ -11,7 +11,8 @@ import { all, one, run } from "../../../../../src/core/db.ts";
 import { listNotifications } from "../../../../../src/kernel/asks/notify.ts";
 import { addMember, createUser, personalSpaceId } from "../../../../../src/core/users.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
-import { upsertSource } from "../../../../../src/context/sources/store.ts";
+import { getSource, upsertSource } from "../../../../../src/context/sources/store.ts";
+import { directLines } from "../../../../../src/context/sources/intake/direct-lines.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -59,6 +60,7 @@ describe("feishu docs as originals", () => {
       Main: {
         title: "项目 A 方案",
         content: [
+          "按申请单统计，退款另列。",
           `![架构图](${ORIGIN}/file/IMG1)`,
           `<img name="1.jpg" alt="截图：报销流程" mime="image/jpeg" src="IMG2"/>`,
           `<whiteboard token="WB1"></whiteboard>`,
@@ -95,6 +97,13 @@ describe("feishu docs as originals", () => {
     expect(src.text).toContain('title="讲解.mp4"');
     expect(src.text).toContain(`<a href="${ORIGIN}/docx/Main">视频：长录屏.mov（110 MB，未下载，在飞书中查看）</a>`);
     expect(src.text).toContain("| 梨,大 | 5 |");
+    const direct = await directLines(app, await getSource(app, r.id), src.text);
+    const at = (name: string) => src.text.split("\n").findIndex(l => l.includes(name)) + 1;
+    expect(direct?.(at("按申请单统计"))).toBe(true);
+    for (const inline of ["梨,大", "同步块正文"]) {
+      expect(at(inline)).toBeGreaterThan(0);
+      expect(direct?.(at(inline))).toBe(false);
+    }
     expect(src.text).toContain(`<a href="${ORIGIN}/base/BT1?table=tbl1">多维表格</a>`);
     expect(src.text).toContain("同步块正文");
     expect(src.text).toContain("@小王");
