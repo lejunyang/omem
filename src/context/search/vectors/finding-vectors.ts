@@ -42,8 +42,8 @@ export async function embedFindings(app: App, spaces: readonly string[] | undefi
 
 export type FindingOptions = {
   limit: number; spaces?: readonly string[];
-  /** Only these materials, and these kinds of them; not of a subclass that is off (search/context-off.ts). */
-  sourceIds?: readonly string[]; kinds?: readonly string[]; closed?: readonly ClassRule[];
+  /** Only these materials; none of these kinds (search/context-off.ts). */
+  sourceIds?: readonly string[]; closed?: readonly ClassRule[];
 };
 /** The passage with the lines it cites. `said`: the sentence, unless it cites another material too: whoever asks may not be allowed to read that one. */
 export type FindingHit = { chunkId: number; score: number; said?: string };
@@ -57,7 +57,7 @@ export async function scanFindings(db: Db, q: Float32Array, o: FindingOptions): 
     let ok = asked.get(id);
     if (ok === undefined) {
       const s = await one<{ space_id: string; kind: string; uri: string }>(db, "select space_id, kind, uri from sources where id = ? and deleted_at is null", id);
-      ok = !!s && (!only || only.has(id)) && (!o.spaces || o.spaces.includes(s.space_id)) && (!o.kinds || o.kinds.includes(s.kind)) && !o.closed?.some((r) => matchesClassRule(r, s));
+      ok = !!s && (!only || only.has(id)) && (!o.spaces || o.spaces.includes(s.space_id)) && !o.closed?.some((r) => matchesClassRule(r, s));
       asked.set(id, ok);
     }
     return ok;

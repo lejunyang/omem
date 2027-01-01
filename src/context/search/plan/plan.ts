@@ -1,6 +1,6 @@
 /**
- * 一次检索怎么查（docs/v2/context/retrieval-index.md 第 4 节）。每一路各排各的名次，按份数加起来：
- * 份数越大，这一路说了越算，0 或 false 是不用它。
+ * 一次检索怎么查（docs/v2/context/retrieval-index.md 第 4 节）。每一路各排各的名次，按份数加起来：份数越大，这一路说了越算，
+ * 0 或 false 是不用它。全局、空间、栏目和这一次各写一份 `PlanPatch`，只写和上一层不同的。
  */
 export const ROUTES = {
   fts: "材料按词", text: "页面、记忆等按词", vector: "按意思", asks: "问法", symbol: "代码符号",
@@ -14,11 +14,40 @@ export type Route = keyof typeof ROUTES;
  */
 export const DEFAULT_ROUTES: Record<Route, number> = { fts: 0.5, text: 1, vector: 1, asks: 0.5, symbol: 1, findings: 1, uses: 1, plugins: 1 };
 
-/** 一层检索方式，只写和默认不同的。 */
-export type PlanPatch = { routes?: Partial<Record<Route, number | boolean>> };
+/**
+ * 一类内容怎么查：算几份，一次最多几条，只要最近多少天的。`halfLife`：份量有一半看新旧，过这么多天这一半就减半，
+ * 所以再旧也还有一半。
+ */
+export type KindPlan = { weight?: number; max?: number; days?: number; halfLife?: number };
+export type PlanPatch = {
+  routes?: Partial<Record<Route, number | boolean>>;
+  /** 按种类的名字（scope.ts）。小类写了的以小类为准，没写的用大类的。false 是不查。 */
+  kinds?: Readonly<Record<string, KindPlan | false>>;
+  /** 重排读几条，false 不重排。 */
+  rerank?: number | false;
+  /** 发起的那个空间自己的内容乘几。 */
+  here?: number;
+};
 
 export function routeWeights(patch: PlanPatch["routes"] = {}): Record<Route, number> {
   const out = { ...DEFAULT_ROUTES };
   for (const [route, w] of Object.entries(patch) as [Route, number | boolean | undefined][]) if (w !== undefined && w !== true) out[route] = Number(w);
+  return out;
+}
+
+/** 后面的盖前面的，逐项盖。 */
+export function mergePlans(...layers: (PlanPatch | undefined)[]): PlanPatch {
+  const out: PlanPatch = {};
+  for (const layer of layers) {
+    if (!layer) continue;
+    if (layer.routes) out.routes = { ...out.routes, ...layer.routes };
+    if (layer.kinds) {
+      const kinds: Record<string, KindPlan | false> = { ...out.kinds };
+      for (const [name, k] of Object.entries(layer.kinds)) kinds[name] = k && kinds[name] ? { ...(kinds[name] as KindPlan), ...k } : k;
+      out.kinds = kinds;
+    }
+    if (layer.rerank !== undefined) out.rerank = layer.rerank;
+    if (layer.here !== undefined) out.here = layer.here;
+  }
   return out;
 }

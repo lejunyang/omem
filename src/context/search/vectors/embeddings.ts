@@ -14,8 +14,7 @@ import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.t
 import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
-import type { ClassRule } from "../../../kernel/modules/context-classes.ts";
-import { chunkSkip } from "../context-off.ts";
+import { chunkSkip, type SkipRule } from "../context-off.ts";
 import { embedFindings } from "./finding-vectors.ts";
 import { embedRows } from "../rows/embed.ts";
 import { embedUses } from "../uses/uses.ts";
@@ -360,11 +359,11 @@ export async function embedLocally(app: App, texts: string[], kind: "query" | "p
  * their space does not.
  */
 export async function vectorSearch(app: App, query: string, spaces: string[] | undefined, limit: number, sourceSpaces?: readonly string[] | null,
-  entrySources?: readonly (EntrySource & { originalSpaceId: string })[], excludeSources?: readonly ClassRule[]) {
+  entrySources?: readonly (EntrySource & { originalSpaceId: string })[], skip?: readonly SkipRule[]) {
   if (app.config.embeddings.provider === "none") return [];
   let originals = entrySources?.length ? [...new Set(entrySources.map(s => s.originalId))] : [];
-  // Chunks of a closed subclass are skipped inside the scan, so they take none of the `limit` places (search/context-off.ts).
-  const opened = () => ({ ...(originals.length ? { entryOriginals: originals } : {}), ...(excludeSources?.length ? { excludeSources: [...excludeSources] } : {}) });
+  // Left out inside the scan, so they take none of the `limit` places (search/context-off.ts).
+  const opened = () => ({ ...(originals.length ? { entryOriginals: originals } : {}), ...(skip?.length ? { skip: [...skip] } : {}) });
   if (app.config.embeddings.provider !== "local" && !testEmbedder) {
     const e = await getEmbedder(app);
     if (!e) return [];
@@ -389,5 +388,5 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
   const q = await embedQuery(app, query, "query", spaces, sourceSpaces);
   if (!q) return [];
   await vectorIndex().prepare(app, spaces);
-  return await vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, chunkSkip(app.db, excludeSources));
+  return await vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, chunkSkip(app.db, skip));
 }

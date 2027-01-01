@@ -186,8 +186,8 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
           else {
             const { vectorIndex } = await vectorEngine();
             await measure("vector.load", () => vectorIndex().prepare(app, job.spaces));
-            // Closed subclasses (search/context-off.ts): skipped in the scan, looked up only for rows good enough for the top.
-            const skip = job.excludeSources?.length ? (await import("./context-off.ts")).chunkSkip(db, job.excludeSources) : undefined;
+            // Looked up only for rows good enough for the top.
+            const skip = job.skip?.length ? (await import("./context-off.ts")).chunkSkip(db, job.skip) : undefined;
             result = await measure("vector.scan", async () => await vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals, skip));
           }
         }

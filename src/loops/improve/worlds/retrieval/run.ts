@@ -16,7 +16,7 @@ import type { Query } from "./queries.ts";
 export type RetrievalConfig = {
   key: string;
   label: string;
-  search?: Pick<SearchOptions, "routes" | "types" | "perSource" | "rerank">;
+  search?: Pick<SearchOptions, "routes" | "only" | "perSource" | "rerank">;
   rerank?: Partial<Config["rerank"]>;
 };
 export type Answer = { found: Found[]; ms: number; /** Parts of this search that did not finish (its order is not what the configuration gives). */ late: string[] };
@@ -37,17 +37,17 @@ export const CONFIGS: RetrievalConfig[] = [
 
 /** One recall route by itself, its results neither capped per source nor reranked. */
 export const LANES: RetrievalConfig[] = ([
-  ["fts", "全文", ["chunk"], "fts"],
-  ["vector", "语义", ["chunk"], "vector"],
-  ["symbol", "符号", ["symbol"], "symbol"],
-  ["page", "知识页", ["page"], "text"],
+  ["fts", "全文", ["sources"], "fts"],
+  ["vector", "语义", ["sources"], "vector"],
+  ["symbol", "符号", ["code"], "symbol"],
+  ["page", "知识页", ["pages"], "text"],
   ["memory", "记忆", ["memory"], "text"],
-  ["requirement", "需求点", ["requirement"], "text"],
-  ["said", "内容语义", ["page", "memory", "requirement"], "vector"],
-  ["asks", "问法语义", ["page", "memory"], "asks"],
-  ["findings", "整理结果", ["chunk"], "findings"],
-  ["plugins", "插件", ["chunk", "page", "memory"], "plugins"],
-] as const).map(([key, label, types, route]) => ({ key, label, search: { types: [...types], routes: only(route), rerank: false, perSource: 0 } }));
+  ["requirement", "需求点", ["requirements"], "text"],
+  ["said", "内容语义", ["pages", "memory", "requirements"], "vector"],
+  ["asks", "问法语义", ["pages", "memory"], "asks"],
+  ["findings", "整理结果", ["sources"], "findings"],
+  ["plugins", "插件", ["sources", "pages", "memory"], "plugins"],
+] as const).map(([key, label, only_, route]) => ({ key, label, search: { only: [...only_], routes: only(route), rerank: false, perSource: 0 } }));
 
 /** The spaces a query is asked in, as far as this person may read them; undefined is every space. */
 export const spacesOf = async (app: App, userId: string, spaces: string[] | null) => await scopeFor(app, userId, spaces) ?? undefined;

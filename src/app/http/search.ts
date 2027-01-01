@@ -38,7 +38,7 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
     return { hits: await lookupId(app, o.id, who(req)) };
   });
   server.get("/api/search", async (req) => dbRead(async () => {
-    const o = q(z.object({ q: z.string().min(1), space: z.string().optional(), types: z.string().optional(), limit: z.coerce.number().optional(),
+    const o = q(z.object({ q: z.string().min(1), space: z.string().optional(), kinds: z.string().optional(), limit: z.coerce.number().optional(),
       objects: z.enum(modes).optional(), object_cursor: z.string().min(1).max(128).optional(), branch: z.string().optional() }), req.query);
     // A business space covers its descendants and repositories, unless a branch of one repository is asked for.
     const requested = o.space && o.space !== "*" ? (o.branch ? o.space.split(",") : [...new Set(await seqFlatMap(o.space.split(","), (id) => knowledgeFamily(app, id)))]) : null;
@@ -54,9 +54,9 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
     // Share entries the signed-in person may read (docs/v2/restructure/proposals.md §2.5): search works them out for them,
     // nothing in the request turns them on or names them; their hits are checked through the entry's space.
     const entryOf = entryResolver(app);
-    const found = await visibleHits(app, who(req), await search(app, o.q, { userId: who(req), spaces, types: o.types ? (o.types.split(",") as never) : undefined, limit: o.limit ?? 30, perSource: 2, visible: await hitFilter(app, who(req), entryOf), entries: true }), entryOf);
+    const found = await visibleHits(app, who(req), await search(app, o.q, { userId: who(req), spaces, only: o.kinds?.split(","), limit: o.limit ?? 30, perSource: 2, visible: await hitFilter(app, who(req), entryOf), entries: true }), entryOf);
     let objects, partial = false;
-    const scope = o.types === "page" ? "pages" : o.types === "chunk" ? "sources" : !o.types ? "all" : undefined;
+    const scope = o.kinds === "pages" || o.kinds === "sources" ? o.kinds : !o.kinds ? "all" : undefined;
     if (o.objects && scope && !branch) {
       try {
         objects = forWeb(await findObjects({ app, readers: [who(req)], spaces },

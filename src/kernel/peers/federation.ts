@@ -155,7 +155,7 @@ export async function fedSearch(app: App, userId: string, input: { query: string
       };
     },
   };
-  const hits = await search(app, input.query, { userId, shared, spaces: shared.spaces, types: ["chunk", "page", "memory"], limit: Math.min(input.limit ?? 10, 30) * 2 });
+  const hits = await search(app, input.query, { userId, shared, spaces: shared.spaces, only: ["sources", "pages", "memory"], routes: { symbol: false }, limit: Math.min(input.limit ?? 10, 30) * 2 });
   const out: FedHit[] = [];
   // Asked from another server, there is no telling who hears the answer: 仅私下 stays here, their own included.
   const kept = new Set(await seqFlatMap(["page", "memory"] as const, async kind => [...await privatelyHeld(app, kind, hits.flatMap(h => h.type === kind ? [h.id] : []))]));

@@ -1,5 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
+import type { KindPlan } from "../plan/plan.ts";
 import type { Hit, HitType } from "../search.ts";
 
 /** 一条内容凭哪几种文字被找到（docs/v2/context/retrieval-index.md 第 3.1 节）。`name` 只按原名对，不切词也不算向量。 */
@@ -48,6 +49,8 @@ export type SearchKind = {
   type: HitType;
   label: string;
   meaning: string;
+  /** 不另设时怎么查它，如新加的一类先每次最多一条。 */
+  usual?: KindPlan;
   /** 读回成搜索结果。已经没有的、这次不该出现的不返回；谁能看由搜索那边统一核对。 */
   open(app: App, found: ReadonlyMap<string, Found | undefined>, ctx: OpenContext): Promise<OpenHit[]>;
 };

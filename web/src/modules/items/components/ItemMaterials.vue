@@ -79,7 +79,7 @@ watch([query, kind], ([v, k]) => {
   clearTimeout(reqTimer);
   if (!v.trim()) return void (reqHits.value = []);
   reqTimer = setTimeout(async () => {
-    reqHits.value = (await get<{ hits: typeof reqHits.value }>(`/api/search?q=${encodeURIComponent(v.trim())}&space=*&types=requirement&limit=10`).catch(() => ({ hits: [] }))).hits;
+    reqHits.value = (await get<{ hits: typeof reqHits.value }>(`/api/search?q=${encodeURIComponent(v.trim())}&space=*&kinds=requirements&limit=10`).catch(() => ({ hits: [] }))).hits;
   }, 250);
 });
 let timer: ReturnType<typeof setTimeout> | undefined;

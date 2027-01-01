@@ -3,13 +3,13 @@ import { all } from "../../../core/db.ts";
 import { levelSql } from "../../sources/intake/level-sql.ts";
 import type { TextKind, TextQuery, TextData, TextMatch, TextOwner } from "../text-index.ts";
 import { wordedPart } from "../rows/kinds.ts";
-import { classExclusion } from "../../../kernel/modules/context-classes.ts";
+import { andNot, PASSAGE } from "../context-off.ts";
 
 /** The table a kind's ids belong to, and how much its title counts next to its body. */
 export const textDefinitions = {
   chunk: { main: "chunks", alias: "c", weight: 4, join: "chunks c join sources s on s.id = c.source_id",
-    columns: `c.id,c.space_id,c.title,c.path,c.source_id,s.uri,s.kind,s.title stitle,c.line_start,c.line_end,c.text,${levelSql()} attention,s.hash` },
-  row: { main: "search_rows", alias: "r", weight: 4, join: "search_rows r", columns: "r.id,r.kind,r.item,r.part,r.space_id,r.place" },
+    columns: `c.id,c.space_id,c.title,c.path,c.source_id,s.uri,s.kind,s.title stitle,c.line_start,c.line_end,c.text,${levelSql()} attention,s.hash,${PASSAGE.at} at` },
+  row: { main: "search_rows", alias: "r", weight: 4, join: "search_rows r", columns: "r.id,r.kind,r.item,r.part,r.space_id,r.at,r.place" },
 } as const;
 
 /** What a rebuild writes, a batch by id. Independent of the index's scoring and storage. */
@@ -59,14 +59,15 @@ export function textRead(kind: TextKind, args: TextQuery, idSet: string) {
     if (v.sourceKinds?.length) { filter += ` and s.kind in (${v.sourceKinds.map(() => "?").join(",")})`; params.push(...v.sourceKinds); }
     if (v.sourceIds) { filter += ` and c.source_id in ${idSet}`; params.push(JSON.stringify(v.sourceIds)); }
     filter += ` and s.deleted_at is null ${v.includeIgnored ? "" : `and coalesce(${levelSql()}, '') != 'ignore'`}`;
-    const closed = v.excludeClasses && classExclusion(v.excludeClasses, { kind: "s.kind", uri: "s.uri" });
-    if (closed) { filter += ` and ${closed.sql}`; params.push(...closed.params); }
   } else {
     if (v.rowKinds) { filter += ` and r.kind in (${v.rowKinds.map(() => "?").join(",") || "null"})`; params.push(...v.rowKinds); }
     if (v.rowParts) { filter += ` and r.part in (${v.rowParts.map(() => "?").join(",") || "null"})`; params.push(...v.rowParts); }
     if (!v.history) filter += " and r.live = 1";
     if (v.among) { filter += ` and r.item in (${v.among.sql})`; params.push(...v.among.params); }
   }
+  const skip = andNot(v.skip ?? [], kind === "chunk" ? PASSAGE : { kind: "r.kind", at: "r.at" });
+  filter += skip.sql;
+  params.push(...skip.params);
   return { columns: d.columns, join: d.join, filter, params, weights: args.weights ?? [d.weight, 1] };
 }
 

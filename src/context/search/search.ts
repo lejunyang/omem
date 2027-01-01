@@ -2,7 +2,7 @@ import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, dbTurn } from "../../core/db.ts";
 import { queryTerms } from "./tokenize.ts";
-import { type Found, openKinds, type RowPart, type SearchKind, searchKinds, writtenKinds } from "./rows/kinds.ts";
+import { type Found, type RowPart, type SearchKind, searchKinds, writtenKinds } from "./rows/kinds.ts";
 import { nearRows } from "./rows/near.ts";
 import { anyRows } from "./rows/store.ts";
 import { ROWS_PER_ITEM, wordItems } from "./rows/words.ts";
@@ -10,6 +10,7 @@ import { anyUses, useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
 import { anyFindings, findingMatches } from "./vectors/finding-vectors.ts";
 import { type PlanPatch, type Route, routeWeights } from "./plan/plan.ts";
+import { type Scope, type ScopeInput, searchScope } from "./plan/scope.ts";
 import { snippet } from "./snippet.ts";
 import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
 import { rerankScores } from "./rerank.ts";
@@ -18,7 +19,6 @@ import { levelSql } from "../sources/intake/level-sql.ts";
 import { citeBoost, citeCounts } from "../sources/links/cites.ts";
 import { inlinePrefix } from "../sources/links/inline.ts";
 import { catalog, sourcesUnder } from "../sources/catalog.ts";
-import { SOURCE_KINDS } from "../sources/store.ts";
 import { queryText } from "./text-query.ts";
 import { searchRows } from "./read-process.ts";
 import { recordSelection, searchStage, traceSearch, type TraceOptions } from "./trace.ts";
@@ -29,7 +29,7 @@ import { entryResolver } from "../sources/shared/access.ts";
 import { type Candidate } from "./candidates.ts";
 import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
-import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
+import { andNot, PASSAGE } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { now } from "../../core/util.ts";
 
@@ -77,9 +77,13 @@ export type Hit = {
   section?: string;
   /** A share entry's hit whose Feishu access is not known yet: title and hint only, no text (entry-hits.ts). */
   access?: "check";
+  /** What kind of thing it is, for one found by its rows (rows/kinds.ts): a page that is a case says so. */
+  kind?: string;
+  /** When it was said or last changed. */
+  at?: string;
 };
 
-export type SearchOptions = PlanPatch & {
+export type SearchOptions = PlanPatch & ScopeInput & {
   userId: string;
   /** A delegated tool call must satisfy both readers before deduplication, reranking and truncation. */
   readers?: readonly string[];
@@ -88,12 +92,10 @@ export type SearchOptions = PlanPatch & {
   /** Origins of the query material, independent of the spaces searched. Null means an unknown origin. */
   sourceSpaces?: readonly string[] | null;
   spaces?: string[];
-  types?: HitType[];
   limit?: number;
   /** Max hits from one source (keeps result lists diverse). 0 = unlimited. */
   perSource?: number;
   includeHistory?: boolean;
-  sourceKinds?: string[];
   /** Also return sources marked “ignore” (looking for one on purpose). */
   includeIgnored?: boolean;
   /** false: do not retain query diagnostics or attach them to a run (browser context). */
@@ -112,8 +114,6 @@ export type SearchOptions = PlanPatch & {
   under?: { space: string; node: string };
   /** Only these sources (pages and memories left out), like `under`: what a member reads of their groups (auth/chat-readers.ts). */
   sourceIds?: string[];
-  /** false: keep the fused order even when reranking is on (settings → 检索). */
-  rerank?: boolean;
   /**
    * Sources the reader may see (auth/visibility.ts `hitFilter`): the others are left out before copies
    * of one chat or document are merged, so the copy they can read is the one shown.
@@ -243,7 +243,7 @@ async function correction(app: App, n: SourceNote, spaces: string[] | undefined,
 
 type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string };
 
-type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string };
+type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string; at: string };
 function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["hit"] {
   return {
     type: "chunk",
@@ -259,10 +259,11 @@ function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["h
     snippet: snippet(r.text, query, 360, keepWholeRefs),
     ...(r.attention ? { attention: r.attention } : {}),
     hash: r.hash,
+    at: r.at,
   };
 }
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
-async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null, off: SearchOff) {
+async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null, scope: Scope) {
   const keepWholeRefs = (opts.readers?.length ?? 0) > 1;
   const refs = route.refs.filter(r => route.kinds.includes(r.type === "source" ? "chunk" : r.type));
   const ids = (type: string) => refs.filter(r => r.type === type).map(r => r.id);
@@ -279,17 +280,16 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
   };
   const chunkIds = [...ids("chunk"), ...ids("source").flatMap(id => chunks.get(id) ?? [])];
   if (chunkIds.length) {
-    // A plugin's refs into a closed subclass are not read (search/context-off.ts).
-    const closed = andNot(off.sources, sourceColumns("s"));
+    const closed = andNot(scope.skip, PASSAGE);
     const rows = await searchRows<ChunkRow>(app, "plugin.chunks",
-      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash
+      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash, ${PASSAGE.at} at
        from chunks c join sources s on s.id=c.source_id where c.id in (select value from json_each(?)) and s.deleted_at is null${closed.sql}`, JSON.stringify(chunkIds), ...closed.params);
-    for (const r of rows) if ((!under || under.has(r.source_id)) && (!opts.sourceKinds || opts.sourceKinds.includes(r.kind)) &&
+    for (const r of rows) if ((!under || under.has(r.source_id)) &&
       (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query, keepWholeRefs));
   }
   for (const def of searchKinds()) {
     const wanted = ids(def.type);
-    if (wanted.length && openKinds(def.kind).length) for (const h of await def.open(app, new Map(wanted.map(id => [id, undefined])), { query, keepWholeRefs, history: opts.includeHistory })) add(h);
+    if (wanted.length && scope.rows(def).length) for (const h of await def.open(app, new Map(wanted.map(id => [id, undefined])), { query, keepWholeRefs, history: opts.includeHistory })) add({ ...h, kind: def.kind });
   }
   const ranked: Ranked[] = [];
   const readable = await pluginHitFilter(app, byKey.values(), opts.userId, opts.shared);
@@ -324,11 +324,8 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const entry = await entryScope(app, opts, targets ? targets.filter(id => !opts.spaces || opts.spaces.includes(id)) : opts.spaces);
   const limit = opts.limit ?? 20;
   const pool = Math.max(60, limit * 4);
-  const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
-  // Kinds that are off are not searched, and their subclasses in sources and pages are left out of every
-  // route below before candidates are read (search/context-off.ts). With everything on, nothing changes.
-  const off = searchOff();
-  for (const t of off.types) types.delete(t);
+  // What is off, not asked for or too old is left out of every route below before candidates are read.
+  const scope = searchScope(opts);
   const lists: { route: Route; items: Ranked[] }[] = [];
   const rank = (by: Route, items: Ranked[]) => { if (items.length) lists.push({ route: by, items }); };
   const searchTerms = queryTerms(query);
@@ -337,26 +334,26 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const route = routeWeights(opts.routes);
   // A folder of the catalog: its sources only.
   const underIds = opts.under ? sourcesUnder(await catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
-  if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
-  const plugins = route.plugins && app.config.search.retrievers.length ? dbTurn(() => retrieve(app, query, opts, types, excluded)) : null;
+  const defs = underIds ? [] : searchKinds().filter(d => scope.rows(d).length), kinds = defs.flatMap(scope.rows);
+  const plugins = route.plugins && app.config.search.retrievers.length ? dbTurn(() => retrieve(app, query, opts, new Set([...(scope.materials ? ["chunk" as const] : []), ...defs.flatMap(d => d.type === "page" || d.type === "memory" ? [d.type] : [])]), excluded)) : null;
   const inUnder = underIds ? new Set(underIds) : null;
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
   const opened = entry ? [...entry.values()].filter(s => !inUnder || inUnder.has(s.originalId)) : undefined;
   // Passages by their words take the longest: asked for while the rest is, one after the other, and put in front of it below.
-  const byWords = match && types.has("chunk") && route.fts ? queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}), ...(off.sources.length ? { excludeClasses: off.sources } : {}) } }).then((rows) =>
+  const byWords = match && scope.materials && route.fts ? queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceIds: underIds ?? undefined, skip: scope.skip, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } }).then((rows) =>
     rows.map(({ data: r }, i): Ranked => ({ key: `chunk:${r.id}`, rank: i, via: "全文", hit: chunkHit(r, query, keepWholeRefs) }))) : null;
   // What goes wrong there is thrown where it is awaited.
   byWords?.catch(() => {});
 
-  if ((types.has("chunk") || types.has("symbol")) && route.symbol) {
+  if (scope.code && route.symbol) {
     const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
     if (idents.length) {
       const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude);
-      const closed = andNot(off.sources, sourceColumns("s"));
-      const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string }>(
+      const closed = andNot(scope.skip, PASSAGE);
+      const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string; at: string }>(
         app, "symbol",
-        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri
+        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri, ${PASSAGE.at} at
          from symbols y join sources s on s.id = y.source_id
          where lower(y.name) in (${idents.map(() => "?").join(",")}) ${sf.sql}${underIds ? " and y.source_id in (select value from json_each(?))" : ""} and s.deleted_at is null${closed.sql}
          order by y.exported desc, (y.line_end - y.line_start) desc limit 30`,
@@ -382,6 +379,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
             lineStart: r.line_start,
             lineEnd: r.line_end,
             snippet: `${r.kind} ${r.signature}`,
+            at: r.at,
           },
         })),
       );
@@ -390,14 +388,13 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
 
   // Pages, memories, requirement points and the like, by the rows they are found by (rows/): a ranking of each kind by
   // the words, one of all of them by meaning. An item counts once, by its best row.
-  const defs = searchKinds().filter(k => types.has(k.type) && openKinds(k.kind).length), kinds = defs.flatMap(k => openKinds(k.kind));
   const opening = { query, keepWholeRefs, history: opts.includeHistory };
-  const readBack = async (def: SearchKind, found: readonly (Found & { kind: string; item: string })[]) => {
+  const readBack = async (def: SearchKind, found: readonly (Found & { kind: string; item: string; at: string })[]) => {
     const mine = new Set(writtenKinds(def)), asked = new Map(found.filter(h => mine.has(h.kind)).map(h => [h.item, h]));
-    return new Map(asked.size ? (await def.open(app, asked, opening)).filter(h => !excluded.has(h.spaceId)).map(h => [h.id, h]) : []);
+    return new Map(asked.size ? (await def.open(app, asked, opening)).filter(h => !excluded.has(h.spaceId)).map(h => [h.id, { ...h, kind: asked.get(h.id)?.kind, at: asked.get(h.id)?.at }]) : []);
   };
   if (match && defs.length && route.text) {
-    const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: kinds, history: opts.includeHistory } }));
+    const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: kinds, skip: scope.rowSkip, history: opts.includeHistory } }));
     for (const def of defs) {
       const mine = new Set(writtenKinds(def)), top = found.filter(h => mine.has(h.kind)).slice(0, pool), hits = await readBack(def, top);
       rank("text", top.flatMap(({ item }, i) => hits.has(item) ? [{ key: `${def.type}:${item}`, rank: i, via: def.label, hit: hits.get(item)! }] : []));
@@ -406,25 +403,22 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
 
   /** Ranked passages of the vector routes, read back with what this search covers. */
   const passages = async (stage: string, ids: number[], via: string): Promise<Ranked[]> => {
-    const closed = andNot(off.sources, sourceColumns("s"));
+    const closed = andNot(scope.skip, PASSAGE);
     const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
       app, stage,
-      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash
+      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash, ${PASSAGE.at} at
          from chunks c join sources s on s.id = c.source_id where c.id in (${ids.map(() => "?").join(",")})${closed.sql}`,
       ...ids,
       ...closed.params,
     );
     const byId = new Map(rows.map((r) => [r.id, r]));
-    const kinds = opts.sourceKinds ? new Set(opts.sourceKinds) : null;
     return ids
       .map((id) => byId.get(id))
-      .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
+      .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
       .map((r, i) => ({ key: `chunk:${r.id}`, rank: i, via, hit: chunkHit(r, query, keepWholeRefs) }));
   };
-  if (types.has("chunk") && route.vector) {
-    // Kinds not asked for are skipped in the scan: dropped afterwards they would have taken the places of the ones that were.
-    const skip = opts.sourceKinds ? [...off.sources, ...SOURCE_KINDS.filter((k) => !opts.sourceKinds!.includes(k)).map((kind) => ({ kind }))] : off.sources;
-    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, skip).catch(() => []);
+  if (scope.materials && route.vector) {
+    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, scope.skip).catch(() => []);
     if (vec.length) rank("vector", await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
@@ -437,7 +431,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const lanes = MEANT.filter(l => route[l.route]);
     if (lanes.length && defs.length && await anyRows(app, kinds, lanes.flatMap(l => l.parts))) {
       const q = await vector();
-      const found = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: lanes.map(({ parts }) => ({ kinds, parts, limit: pool })), spaces: near ?? undefined, history: opts.includeHistory })).catch(() => []) : [];
+      const found = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: lanes.map(({ parts }) => ({ kinds, parts, limit: pool })), spaces: near ?? undefined, skip: scope.rowSkip, history: opts.includeHistory })).catch(() => []) : [];
       for (const [i, lane] of found.entries()) {
         const list: Ranked[] = [];
         for (const def of defs) {
@@ -447,7 +441,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         rank(lanes[i].route, list);
       }
     }
-    if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && await anyUses(app)) {
+    if (route.uses && app.config.search.uses && scope.materials && !opts.shared && !kept && await anyUses(app)) {
       const q = await vector();
       const used = q ? await searchStage("uses.lookup", () => useMatches(app, q, {
         limit: 24, at: opts.experienceBefore ?? now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
@@ -455,9 +449,9 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
       })).catch(() => []) : [];
       if (used.length) rank("uses", await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
-    if (route.findings && types.has("chunk") && !opts.shared && await anyFindings(app)) {
+    if (route.findings && scope.materials && !opts.shared && await anyFindings(app)) {
       const q = await vector();
-      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, kinds: opts.sourceKinds, closed: off.sources })).catch(() => []) : [];
+      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, closed: scope.skip.filter(rule => !rule.before) })).catch(() => []) : [];
       const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
       if (read.length) rank("findings", (await passages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
         said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
@@ -470,7 +464,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const existing = lists.flatMap(l => l.items).filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
     const best = new Map<string, string>();
     for (const { hit } of existing) if (!best.has(hit.sourceId!)) best.set(hit.sourceId!, hit.id);
-    for (const found of await plugins) rank("plugins", await hydrateRoute(app, query, opts, found, best, inUnder, off));
+    for (const found of await plugins) rank("plugins", await hydrateRoute(app, query, opts, found, best, inUnder, scope));
   }
 
   // Reciprocal rank fusion: robust, parameter-light, explains itself ("via"). Each route by its weight (plan/plan.ts);
@@ -496,7 +490,8 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const visibleHits = opts.shared ? poolHits.filter(await opts.shared.filter(poolHits)) : poolHits;
   const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces, opts.readers);
   const unopened = await unopenedWikiPages(app, Date.now(), { hits: weighed, query });
-  for (const h of weighed) if (h.type === "page" && unopened.has(h.id)) h.score *= UNOPENED_PAGE_WEIGHT;
+  const lean = (h: Hit) => scope.lean(h) * (h.type === "page" && unopened.has(h.id) ? UNOPENED_PAGE_WEIGHT : 1);
+  for (const h of weighed) h.score *= lean(h);
   weighed.sort((a, b) => b.score - a.score);
   // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
   const { hits, projected } = entry ? await projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
@@ -507,8 +502,10 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
   const cap = opts.perSource ?? 3;
-  const reranking = app.config.rerank.enabled && opts.rerank !== false;
-  const want = reranking ? Math.max(limit, app.config.rerank.top) : limit;
+  const readOver = app.config.rerank.enabled && opts.rerank !== false ? opts.rerank ?? app.config.rerank.top : 0;
+  const want = Math.max(limit, readOver);
+  // Which of a kind that may only have a few come back is for the reranker to say: it is given some more of them.
+  const some = scope.room(readOver ? 4 : 1);
   // Different documents with identical text (copies, templates filled the same way): one is shown, the others are named on it.
   const same = new Map<string, Hit>();
   // The same chat or document captured into several spaces (each person's copy, per-reader ones too):
@@ -553,12 +550,17 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
       if (cap && n >= cap) { capped++; continue; }
       perSource.set(h.sourceId!, n + 1);
     }
+    if (!some(h)) { capped++; continue; }
     out.push(h);
     if (twin) same.set(twin, h);
     if (origin && !sameThing.has(origin)) sameThing.set(origin, h);
     if (out.length >= want) break;
   }
-  if (reranking) await rerankHits(app, query, out, opts, unopened);
+  if (readOver) {
+    await rerankHits(app, query, out, opts, readOver, lean);
+    const few = scope.room();
+    out.splice(0, out.length, ...out.filter(few));
+  }
   chosenFrom?.(out.map((h) => ({ ref: searchResultRef(h), line: h.lineStart, score: h.score, rerank: h.rerank, lanes: h.places ?? {} })));
   recordSelection({ inspected, merged, capped, beforeLimit: out.length, returned: Math.min(limit, out.length), windowFull: out.length >= want });
   out.splice(limit);
@@ -574,12 +576,12 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
 }
 
 /**
- * Reorder the first `rerank.top` hits by the reranker's relevance (in place). A chunk is read
+ * Reorder the first `top` hits by the reranker's relevance, each as much as it counts for (in place). A chunk is read
  * whole, as the agent would read it; other hits by title and snippet. Without scores (off,
  * timed out, failed) the fused order stays; with too much waiting only the first of them are scored, and go before the rest.
  */
-async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions, unopened: ReadonlyMap<string, number>) {
-  const head = hits.slice(0, app.config.rerank.top);
+async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions, top: number, lean: (h: Hit) => number) {
+  const head = hits.slice(0, top);
   if (head.length < 2) return;
   const chunkIds = head.filter((h) => h.type === "chunk").map((h) => Number(h.id));
   const chunks = new Map(
@@ -598,8 +600,7 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
   // Preserve the provider's raw relevance. External rerankers can also return negative scores.
   const relevance = (h: Hit) => {
     const score = h.rerank!;
-    if (h.type !== "page" || !unopened.has(h.id)) return score;
-    return score < 0 ? score / UNOPENED_PAGE_WEIGHT : score * UNOPENED_PAGE_WEIGHT;
+    return score < 0 ? score / lean(h) : score * lean(h);
   };
   head.sort((a, b) => relevance(b) - relevance(a));
   hits.splice(0, head.length, ...head);
