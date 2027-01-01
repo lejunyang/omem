@@ -79,7 +79,7 @@ describe("recall search accounting", () => {
   it("records ten of the final twenty returned memories and attributes opens to the recall rather than the preceding search", async () => {
     const { app, ctx } = await setup();
     for (let i = 0; i < 24; i++) await memory(app, `报销制度约定 ${i}`);
-    await searchRun.run(ctx.runId!, () => callTool(ctx, "search", { query: "不存在的材料", scope: "pages" }));
+    await searchRun.run(ctx.runId!, () => callTool(ctx, "search", { query: "不存在的材料", kinds: ["pages"] }));
     const expected = await search(app, "报销制度", { userId: "owner", only: ["memory"], limit: 100 });
     const text = await recall(ctx, { query: "报销制度", subject: "" });
     expect(await rows(app)).toHaveLength(2);

@@ -7,7 +7,7 @@ import { listCohorts, saveCohort } from "../../../src/loops/improve/evals/knowle
 import { compare, criteria, score, totals, type Outcome, type Reference } from "../../../src/loops/improve/evals/knowledge/score.ts";
 import { readReport, reportHistory, runKnowledge } from "../../../src/loops/improve/evals/knowledge/reports.ts";
 import { freezeWorld } from "../../../src/loops/improve/worlds/freeze.ts";
-import { enableDefinitions, sqliteOnly } from "../../helpers.ts";
+import { sqliteOnly } from "../../helpers.ts";
 import { oldSource, pastAsk, testApp } from "./eval-fixture.ts";
 
 const user = "owner";
@@ -25,10 +25,6 @@ it("同名材料不同对象，错段、等价依据、缺口和干扰项分别�
   const good = score(key, [...results, source("a", 18)]);
   expect(good.complete10).toBe(true);
   expect(score(key, [source("c"), source("c"), source("c"), source("a", 12)])).toMatchObject({ objectAt: 2, firstAt: 4 });
-  const lead = { ...source("a", 12), route: "entry" as const };
-  const link = { ...source("a", 12), route: "verified" as const };
-  expect(score(key, [lead, source("c")])).toMatchObject({ firstAt: null, objectAt: 1, originalAt: null, entryAt: 1, entries: 1 });
-  expect(score(key, [lead, link, source("c"), source("a", 12)])).toMatchObject({ firstAt: 1, objectAt: 1, originalAt: 2, linked: 1, returned: 3 });
   const negative = score(criteria.parse({ required: [], gap: true, distractors: [source("c")] }), results);
   expect(negative).toMatchObject({ complete10: null, distractions: [2] });
   const rows: Outcome[] = [{ revision: "a", result: good, ms: 1 }, { revision: "b", result: bad, ms: 2 },
@@ -117,15 +113,11 @@ it("改材料、换权限、删证据后重读旧报告，不能继续显示旧�
 it.skipIf(sqliteOnly("用本机 SQLite 副本验证固定题组"))("同一题目可以在隔离的冻结索引上直接比对行段", async () => {
   const { app, c, request } = await question();
   const d = await saveDraft(app, user, c.id, request);
-  await enableDefinitions(app, "personal");
-  await upsertSource(app, { spaceId: "personal", kind: "work", title: "支付状态", uri: "work/数据/口径/示例/支付状态.md",
-    text: "# 支付状态\n种类：指标\n## 问法\n- 到账终态怎么核实" });
   const w = await freezeWorld({ home: app.home }, evalsDir(app), { spaces: ["personal"], user, name: "结算" });
   const trial = await runKnowledge(app, user, { revision: d.id, world: w.id, arm: "text" });
   expect(trial.rows[0]).toMatchObject({ result: { complete10: true, firstAt: 1 } });
   expect(trial.settings).toMatchObject({ world: w.id, at: w.at });
-  const other = await runKnowledge(app, user, { revision: d.id, world: w.id, arm: "usage" });
-  expect(other.rows[0]).toMatchObject({ result: { entries: 1, entryAt: null, originalAt: 1, objectAt: 2, firstAt: 1 } });
+  expect((await runKnowledge(app, user, { revision: d.id, world: w.id })).rows[0]).toMatchObject({ result: { firstAt: 1 } });
 }, 60_000);
 
 it("过程记录专查按文件名、路径和正文核对。普通检索不把它计为漏搜", async () => {

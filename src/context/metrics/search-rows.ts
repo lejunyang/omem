@@ -62,9 +62,9 @@ registerSearchKind({
       if (shown) out.set(f.id, shown);
       else lines.set(f.id, at?.part === "name" ? at.place.from ?? 1 : at?.part === "ask" ? 1 : closest(f.text, at?.place ?? {}, words));
     }
-    const chunks = Map.groupBy(lines.size ? await searchRows<{ id: number; source_id: string; line_end: number }>(app, "definitions.chunks",
-      `select id,source_id,line_end from chunks where source_id ${inJson} order by source_id,ord`, JSON.stringify([...lines.keys()])) : [], c => c.source_id);
-    const of = new Map([...lines].flatMap(([id, line]) => { const list = chunks.get(id) ?? [], c = list.find(c => c.line_end >= line) ?? list[0]; return c ? [[id, c.id] as const] : []; }));
+    const chunks = lines.size ? await searchRows<{ id: number; source_id: string; line_end: number }>(app, "definitions.chunks",
+      `select id,source_id,line_end from chunks where source_id ${inJson} order by source_id,ord`, JSON.stringify([...lines.keys()])) : [];
+    const of = new Map([...lines].flatMap(([id, line]) => { const own = chunks.filter(c => c.source_id === id), c = own.find(c => c.line_end >= line) ?? own[0]; return c ? [[id, c.id] as const] : []; }));
     const passages = await ctx.passages([...of.values()]);
     for (const [id, chunk] of of) {
       const hit = passages.get(chunk), warn = found.get(id)?.place.warn;

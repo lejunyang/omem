@@ -56,7 +56,7 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
     const call = async (name: string, args: Record<string, unknown>) => ((await client.callTool(names.includes(name) ? { name, arguments: args } : { name: "omem_call", arguments: { tool: name, args } })).content as { text?: string }[]).map(c => c.text ?? "").join("");
     if (prompt.includes("# 考题\n\n")) {
       const wiki = names.includes("read_page"), question = prompt.slice(prompt.lastIndexOf("# 考题\n\n") + 6);
-      const text = [wiki ? `${await call("search", { query: "退款", scope: "pages" })}\n${await call("read_page", { page: "cases/first" })}` : await call("read_source", { source: "README.md", space: "materials" }), names.includes("recall") ? await call("recall", { query: question }) : ""].join("\n");
+      const text = [wiki ? `${await call("search", { query: "退款", kinds: ["pages"] })}\n${await call("read_page", { page: "cases/first" })}` : await call("read_source", { source: "README.md", space: "materials" }), names.includes("recall") ? await call("recall", { query: question }) : ""].join("\n");
       const days = /(\d+) 天/.exec(text)?.[1];
       await say(`${question.includes("几天") && days ? `签收后 ${days} 天内` : "资料里没有写到"}\n\n工具：${names.toSorted().join("、")}`);
       return end;

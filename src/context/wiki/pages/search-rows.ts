@@ -21,8 +21,8 @@ const plain = (text: string) => excerptText(text)
   .trim();
 
 /** 正文按标题和长度切成几段，带着小节名和行号（从 1 开始）。整篇一个向量，等于什么都没讲。 */
-export function pageSections(body: string): (Required<RowPlace> & { text: string })[] {
-  const out: (Required<RowPlace> & { text: string })[] = [], lines = body.split("\n");
+export function pageSections(body: string) {
+  const out: (Required<Omit<RowPlace, "warn">> & { text: string })[] = [], lines = body.split("\n");
   let from = 0, size = 0, heading = "", fence = false;
   const close = (end: number) => {
     const text = plain(lines.slice(from, end).join("\n"));

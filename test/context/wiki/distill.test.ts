@@ -576,8 +576,8 @@ describe("数据口径条目", () => {
     expect(directions).not.toContain("## 补充数据口径");
     expect(directions).not.toContain("## 更新排查案例");
     const restricted = toolSections(common, new Set(["search"]), true, ["chat"]);
-    expect(restricted).not.toContain('objects="profiles"');
-    expect(restricted).not.toContain('objects="lines"');
+    expect(restricted).not.toContain("profiles");
+    expect(restricted).not.toContain("lines");
     expect(restricted).not.toContain("## 查数前看口径");
     const answer = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款申请 UV" });
     await run(app.db, "insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq1', null, ?, 'shop', '上周退款申请 UV', '按 user_id 去重', '[\"埋点平台 refund_apply\"]', '1284', ?, ?)", answer.id, ago(30), ago(30));

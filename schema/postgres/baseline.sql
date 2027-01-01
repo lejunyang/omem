@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 346；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 347；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -1941,11 +1941,14 @@ CREATE INDEX search_log_at on search_log(at);
 -- index: search_log_run
 CREATE INDEX search_log_run on search_log(run_id);
 
+-- index: search_rows_pending
+CREATE INDEX search_rows_pending on search_rows(kind, id) where embedding is null and live = 1 and part <> 'name';
+
+-- index: search_rows_name
+CREATE INDEX search_rows_name on search_rows(text) where part = 'name';
+
 -- index: search_rows_embedded
 CREATE INDEX search_rows_embedded on search_rows(space_id) where embedding is not null;
-
--- index: search_rows_pending
-CREATE INDEX search_rows_pending on search_rows(kind, id) where embedding is null and live = 1;
 
 -- index: search_rows_space
 CREATE INDEX search_rows_space on search_rows(space_id, kind);

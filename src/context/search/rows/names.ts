@@ -60,7 +60,8 @@ export async function namedRows(app: App, query: string, o: { kinds: readonly st
  * 条数越多越靠后，并列。
  */
 export function namePlaces<T extends NamedRow>(rows: readonly T[]): (T & { rank: number })[] {
-  const same = Map.groupBy(rows, r => r.text), seen = new Set<string>(), out: (T & { rank: number })[] = [];
+  const same = new Map<string, T[]>(), seen = new Set<string>(), out: (T & { rank: number })[] = [];
+  for (const r of rows) { const all = same.get(r.text); if (all) all.push(r); else same.set(r.text, [r]); }
   for (const [, all] of [...same].sort(([a], [b]) => Buffer.byteLength(b) - Buffer.byteLength(a) || (a < b ? -1 : 1))) {
     const formal = all.filter(r => !r.place.heading), called = formal.length ? formal : all, rank = seen.size + called.length ** 2 - 1;
     for (const r of called) {
