@@ -5,8 +5,8 @@ import { HttpError } from "../../../core/util.ts";
 import { one, run, tx } from "../../../core/db.ts";
 import { searchBase } from "../api.ts";
 import { vectorIndex } from "./vectors.ts";
-import { embeddedFindings, pendingFindings } from "./finding-vectors.ts";
-import { pendingPages } from "./page-vectors.ts";
+import { encodeLeft } from "./encode-turns.ts";
+import { embeddedFindings } from "./finding-vectors.ts";
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 
 export function embeddingId(config: Config) {
@@ -43,12 +43,14 @@ async function count(app: App, sql: string, spaces?: readonly string[]) {
   if (spaces?.length === 0) return 0;
   return (await one<{ n: number }>(app.db, "select count(*) n from " + sql, ...(spaces ?? [])))!.n;
 }
+export const pendingChunks = (app: App, spaces?: readonly string[]) => count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + spaceFilter(spaces), spaces);
+export const pendingMemories = (app: App, spaces?: readonly string[]) => count(app, "memories indexed by memories_unembedded where status='active' and embedding is null" + spaceFilter(spaces), spaces);
+export const pendingAsks = (app: App, spaces?: readonly string[]) =>
+  count(app, "ask_vectors indexed by ask_vectors_pending where embedding is null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + spaceFilter(spaces), spaces);
+/** Of every kind that is embedded now. They are named as embeddings.ts loads, which imports this file. */
 export async function pendingVectorCount(app: App, spaces?: readonly string[]) {
-  const scope = spaceFilter(spaces);
-  return await count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + scope, spaces)
-    + await count(app, "memories indexed by memories_unembedded where status='active' and embedding is null" + scope, spaces)
-    + await count(app, "ask_vectors indexed by ask_vectors_pending where embedding is null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces)
-    + await pendingPages(app, spaces) + await pendingFindings(app, spaces) + (spaces ? 0 : await count(app, "search_uses where embedding is null"));
+  await import("./embeddings.ts");
+  return (await encodeLeft(app, spaces)).reduce((n, q) => n + q.pending, 0);
 }
 /** Stored vectors in the knowledge library, independent of whether the provider is enabled. */
 export async function embeddedVectorCounts(app: App) {
