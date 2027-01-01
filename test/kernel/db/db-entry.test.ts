@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { all, exec, inTx, one, openSqliteFile, run, sqliteAll, sqliteExec, sqliteFunction, sqliteOne, sqliteRun, tx, withinTx, type Db } from "../../../src/core/db.ts";
+import { all, exec, inTx, one, onTxEnd, openSqliteFile, run, sqliteAll, sqliteExec, sqliteFunction, sqliteOne, sqliteRun, tx, withinTx, type Db } from "../../../src/core/db.ts";
 import * as sync from "../../../src/kernel/db/sync.ts";
 import { loopStats, resetLoopStats } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
 
@@ -143,6 +143,69 @@ describe("SQL 入口", () => {
     await expect(() => tx(db, async () => { await tx(db, () => add(6)); throw new Error("外层"); })).rejects.toThrow("外层");
     expect(await ids()).toEqual([1, 5]);
   });
+  it("事务收尾只跟随本库，内层成功等外层提交，内层失败只逆序撤回该保存点的操作", async () => {
+    const db = memory(), other = memory(), calls: string[] = [];
+    const note = (key: string) => onTxEnd(db, {
+      rollback: () => calls.push("-" + key),
+      committed: () => { expect(inTx(db)).toBe(false); calls.push("+" + key); },
+    });
+    expect(() => note("outside")).toThrow(/打开的事务/);
+    await tx(db, async () => {
+      expect(() => onTxEnd(other, { rollback: () => {} })).toThrow(/打开的事务/);
+      note("a");
+      await expect(tx(db, async () => {
+        note("b");
+        await tx(db, () => note("c"));
+        throw new Error("内层");
+      })).rejects.toThrow("内层");
+      expect(calls).toEqual(["-c", "-b"]);
+      await tx(db, () => note("d"));
+      await withinTx(db, () => note("e"));
+      expect(calls).toEqual(["-c", "-b"]);
+    });
+    expect(calls).toEqual(["-c", "-b", "+a", "+d", "+e"]);
+  });
+
+  it("外层回滚会撤销已释放的保存点，恢复失败仍继续并保留原错误", async () => {
+    const db = memory(), calls: string[] = [], original = new Error("外层"), failure = new Error("恢复失败");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(tx(db, async () => {
+      onTxEnd(db, { rollback: () => calls.push("a") });
+      await tx(db, () => onTxEnd(db, { rollback: () => { calls.push("b"); throw failure; }, committed: () => calls.push("错误提交") }));
+      await withinTx(db, () => onTxEnd(db, { rollback: () => calls.push("c") }));
+      throw original;
+    })).rejects.toBe(original);
+    expect(calls).toEqual(["c", "b", "a"]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("回滚"), [failure]);
+  });
+
+  it("数据库提交后收尾失败仍执行其余回调，不回滚已提交的记录", async () => {
+    const db = memory(), rollback = vi.fn(), done = vi.fn(), failure = new Error("收尾失败");
+    await exec(db, "create table things(id integer)");
+    const execute = vi.spyOn(db, "exec");
+    await expect(withinTx(db, async () => {
+      await run(db, "insert into things values(?)", 1);
+      onTxEnd(db, { rollback, committed: () => { throw failure; } });
+      onTxEnd(db, { rollback, committed: done });
+    })).rejects.toMatchObject({ message: expect.stringContaining("已提交"), errors: [failure] });
+    expect(done).toHaveBeenCalledOnce();
+    expect(rollback).not.toHaveBeenCalled();
+    expect(execute.mock.calls.map(([sql]) => sql)).toEqual(["begin immediate", "commit"]);
+    expect(await all(db, "select * from things")).toEqual([{ id: 1 }]);
+  });
+
+  it("事务收尾只允许同步回调，不能从中再开事务或查询数据库", async () => {
+    const db = memory(), rollback = vi.fn();
+    await tx(db, () => {
+      expect(() => onTxEnd(db, { rollback: async () => {} })).toThrow(/必须同步/);
+      onTxEnd(db, { rollback, committed: () => {
+        expect(() => tx(db, () => {})).toThrow(/事务收尾/);
+        expect(() => one(db, "select 1")).toThrow(/事务收尾/);
+      } });
+    });
+    expect(rollback).not.toHaveBeenCalled();
+  });
+
   it("入口与句柄执行计时，迭代不计消费者停留时间", async () => {
     const db = memory(); await exec(db, "create table things(id integer); insert into things values(1),(2)");
     sqliteFunction(db, "identity_value", { deterministic: true }, v => v);

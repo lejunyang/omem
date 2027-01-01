@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { all, exec, inTx, run, sqlDriverDb, stmt, tx } from "../../../src/core/db.ts";
+import { all, exec, inTx, onTxEnd, run, sqlDriverDb, stmt, tx } from "../../../src/core/db.ts";
 
 describe("independent driver SQL entries", () => {
   it("routes statements and transaction control through the asynchronous engine", async () => {
@@ -18,5 +18,16 @@ describe("independent driver SQL entries", () => {
     expect(write).toHaveBeenLastCalledWith("exec", "rollback", [], "tx");
     await exec(db, "create table example(id integer)");
     expect(write).toHaveBeenLastCalledWith("exec", "create table example(id integer)", [], "alone");
+  });
+
+  it("驱动提交失败只触发回滚回调，保留提交错误", async () => {
+    const failure = new Error("提交失败"), calls: string[] = [];
+    const db = sqlDriverDb({ read: vi.fn(), scan: vi.fn(), queued: vi.fn(), close: vi.fn(),
+      write: async (_, sql) => { calls.push(sql); if (sql === "commit") throw failure; },
+    });
+    await expect(tx(db, () => onTxEnd(db, {
+      rollback: () => calls.push("恢复"), committed: () => calls.push("已提交"),
+    }))).rejects.toBe(failure);
+    expect(calls).toEqual(["begin immediate", "commit", "rollback", "恢复"]);
   });
 });

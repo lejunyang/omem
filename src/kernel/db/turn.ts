@@ -20,7 +20,8 @@ import { tokenize } from "./sql-dialect/lexer.ts";
  * - A write outside any turn is a turn of its own; a read outside waits for nobody.
  * - What only shows something (dbRead) is outside; should it come to a write after all, it starts over in a turn.
  */
-export type OpenTx = { db: Db; id: number; parts: number };
+export type TxEnd = { rollback: () => void; committed?: () => void };
+export type OpenTx = { db: Db; id: number; parts: number; effects?: TxEnd[] };
 export class Turn {
   parent: Turn | null;
   held = false;

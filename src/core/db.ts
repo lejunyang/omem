@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { setImmediate as drainNative } from "node:timers/promises";
+import { isAsyncFunction } from "node:util/types";
 import * as sync from "../kernel/db/sync.ts";
 import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
 import type { MysqlDriver } from "../kernel/db/sql-driver/mysql-driver.ts";
@@ -7,7 +8,7 @@ import type { WireValue } from "../kernel/db/sql-driver/types.ts";
 import { externalEngine, requireSqlite, type DbEngine, type How } from "../kernel/db/engine.ts";
 import { DbThreads } from "../kernel/db/threads.ts";
 import { SQL_RECORDING, SQL_RESULT_RECORDING, recordSql, recordCall } from "../kernel/db/sql-record.ts";
-import { currentTurn, inTurn, mayWrite, openTxOf, dbTurn } from "../kernel/db/turn.ts";
+import { currentTurn, inTurn, mayWrite, openTxOf, dbTurn, type OpenTx, type TxEnd } from "../kernel/db/turn.ts";
 import { migrateModules, requireCurrentModules } from "../kernel/modules/migrations.ts";
 import { v297 } from "../kernel/db/migrations/0297.ts";
 import { v298 } from "../kernel/db/migrations/0298.ts";
@@ -185,6 +186,7 @@ async function send(db: Db, how: How, sql: string, params: SqlParams, writes: bo
   );
 }
 function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown> {
+  checkTxHook();
   const writes = how === "run" || how === "exec" || WRITES.test(sql), t = currentTurn();
   if (t) return inTurn(t, sql, () => send(db, how, sql, params, writes, true));
   if (writes) mayWrite(sql);
@@ -193,12 +195,14 @@ function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown>
 
 /** 只读的 MySQL 原生查询，不占“这一轮”。在事务里走写连接，和 all 一样看得到这笔事务写的行。 */
 export async function mysqlRead<T = SqlRow>(db: Db, sql: string, values: WireValue[]): Promise<T[]> {
+  checkTxHook();
   const driver = externalEngine(db) as MysqlDriver, t = currentTurn();
   const read = () => openTxOf(db) ? driver.native(sql, values) : driver.nativeRead(sql, values, !!t);
   return (t ? inTurn(t, sql, read) : read()) as Promise<T[]>;
 }
 /** MySQL 全文和搬入的写入用驱动原生语句，和普通写入共用当前事务及写连接。 */
 export async function mysqlRows<T = SqlRow>(db: Db, sql: string, values?: WireValue[]): Promise<T[]> {
+  checkTxHook();
   const driver = externalEngine(db) as MysqlDriver;
   return dbTurn(() => inTurn(currentTurn()!, sql, () => driver.native(sql, values) as Promise<T[]>));
 }
@@ -225,6 +229,7 @@ export function stmt(db: Db, sql: string): SqlStatement {
 }
 /** Row by row, for what is too much to hold at once: `for await (const row of iterate(…))`. */
 export async function* iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): AsyncGenerator<T> {
+  checkTxHook();
   const c = connOf(db);
   if (openTxOf(db) && c.engine) { yield* await all<T>(db, sql, ...params); return; }
   if (!c.engine) {
@@ -263,6 +268,41 @@ export async function sqliteRun(db: Db, sql: string, ...params: SqlParams): Prom
 export async function sqliteExec(db: Db, sql: string): Promise<void> { requireSqlite(db, "SQLite 文件操作"); return exec(db, sql); }
 
 export const inTx = (db: Db): boolean => !!openTxOf(db);
+// 回调全程同步，没有别的任务能在这段时间进入。
+let runningTxHook = false;
+function checkTxHook() {
+  if (runningTxHook) throw new Error("事务收尾时不能查询数据库、开启事务或登记回调");
+}
+
+/** 同步文件操作跟随当前事务。提交后按登记顺序收尾，回滚时反向恢复。回调里不能查库。 */
+export function onTxEnd(db: Db, handlers: TxEnd): void {
+  checkTxHook();
+  const active = openTxOf(db);
+  if (!active) throw new Error("onTxEnd 需要当前数据库有打开的事务");
+  if (isAsyncFunction(handlers.rollback) || isAsyncFunction(handlers.committed)) throw new Error("事务收尾回调必须同步");
+  (active.effects ??= []).push(handlers);
+}
+
+function finishEffects(effects: TxEnd[], action: "rollback" | "committed", from = 0) {
+  const errors: unknown[] = [];
+  const pending = action === "rollback" ? effects.splice(from).reverse() : effects;
+  runningTxHook = true;
+  try {
+    for (const handlers of pending) {
+      try {
+        const result: unknown = handlers[action]?.();
+        if (result instanceof Promise) {
+          result.catch(() => {});
+          throw new Error("事务收尾回调必须同步");
+        }
+      } catch (error) { errors.push(error); }
+    }
+  } finally { runningTxHook = false; pending.length = 0; }
+  if (!errors.length) return;
+  if (action === "committed") throw new AggregateError(errors, "数据库已提交，事务收尾失败");
+  try { console.error("[omem] 事务回滚时恢复失败", errors); } catch { /* 日志也不能盖过事务原来的错误。 */ }
+}
+
 /** Join the caller's transaction when composing store operations. */
 export async function withinTx<T>(db: Db, fn: () => T | Promise<T>): Promise<T> { return inTx(db) ? fn() : tx(db, fn); }
 
@@ -272,12 +312,14 @@ export async function withinTx<T>(db: Db, fn: () => T | Promise<T>): Promise<T> 
  * with the rest (`withinTx` leaves them in). Nothing but queries is waited for in here: others' writes wait for its end.
  */
 export function tx<T>(db: Db, fn: () => T | Promise<T>, options: { mode?: "deferred" | "immediate" } = {}): Promise<T> {
+  checkTxHook();
   if (options.mode !== "deferred") mayWrite("transaction");
   return dbTurn(async () => {
     const t = currentTurn()!, c = connOf(db), outer = openTxOf(db);
     if (outer) {
       const part = `part_${++outer.parts}`;
       await exec(db, `savepoint ${part}`);
+      const mark = outer.effects?.length ?? 0;
       try {
         const result = await fn();
         await exec(db, `release savepoint ${part}`);
@@ -285,6 +327,7 @@ export function tx<T>(db: Db, fn: () => T | Promise<T>, options: { mode?: "defer
       } catch (error) {
         // A full disk ends the whole transaction by itself: there is nothing left to go back to.
         await exec(db, `rollback to savepoint ${part}`).then(() => exec(db, `release savepoint ${part}`)).catch(() => {});
+        if (outer.effects) finishEffects(outer.effects, "rollback", mark);
         throw error;
       }
     }
@@ -296,15 +339,21 @@ export function tx<T>(db: Db, fn: () => T | Promise<T>, options: { mode?: "defer
     c.txOpen = true;
     try {
       await say("begin");
-      t.tx = { db, id: ++txs, parts: 0 };
+      const active: OpenTx = { db, id: ++txs, parts: 0 };
+      t.tx = active;
+      let result: T;
       try {
-        const result = await fn();
+        result = await fn();
         await say("commit");
-        return result;
       } catch (error) {
         await say("rollback").catch(() => {});
+        t.tx = null;
+        if (active.effects) finishEffects(active.effects, "rollback");
         throw error;
       }
+      t.tx = null;
+      if (active.effects) finishEffects(active.effects, "committed");
+      return result;
     } finally { t.tx = null; closeTx(c); }
   });
 }

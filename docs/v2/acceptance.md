@@ -378,6 +378,10 @@ Wiki 目录提纲（`test/context/wiki/outline/`）：
 3. `test/kernel/db/coverage/sql-dynamic-coverage.test.ts` 直接调用当前 itemRuns，覆盖无关联材料、共享、会话和群聊材料，重复范围只返回一行且 item 优先。合并前的 3 个旧完整 SQL 退出当前录制检查；源 SQL 改前改后等价测试继续通过。
 4. 类型检查、指定 SQL/入口测试及共同回归通过；完整命令和批次结果见 kernel/db/sql-pg-diff-report.md“验收记录”。初始三类测试缺口精确数未重建，当前所有未覆盖点的原因保留在 kernel/db/sql-pg-uncovered.md。写差分、同步驱动代价与 MySQL 独立检查见 kernel/db/external-services.md。
 
+## 文件操作与事务
+
+- `test/kernel/db/db-entry.test.ts` 与 `db-entry-driver.test.ts` 覆盖外层提交、嵌套保存点回退以及驱动提交失败。回滚逆序恢复文件，提交后回调报错仍执行后续回调。没有事务时拒绝登记，收尾时不能再查库。
+
 ## SQLite 基线与升级（2026-12-20）
 
 1. 合并前后各建一个空库，执行 `select type, name, tbl_name, sql from sqlite_schema where name not like 'sqlite_%' order by type, name`。结果逐行相同，包括 FTS5 自动创建的影子表。
