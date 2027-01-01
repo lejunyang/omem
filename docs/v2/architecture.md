@@ -99,12 +99,14 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 
 普通检索用 RRF 合并下面几路候选。后台怎样轮流补算向量、怎样让本地和远端承担同一条路线，见[统一检索](context/retrieval-index.md)。
 
-1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/context/search/sqlite-text-index.ts` 维护；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，和其余几路同时查；切片先只按索引排名，再从最好的往下读回，直到范围内的够数；点名的空间一共不到 80 万段时，只给这几个空间的切片排名。游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
+1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入和查询由 `src/context/search/sqlite-text-index.ts` 维护，材料的片段一张表，其余内容的检索行一张表；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，和其余几路同时查；切片先只按索引排名，再从最好的往下读回，直到范围内的够数；点名的空间一共不到 80 万段时，只给这几个空间的切片排名。游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
 2. 向量（可选）：本地 bge 中文模型（bge-small-zh / bge-base-zh / bge-m3，transformers.js，经 osdk 下载）或内置云端接口、插件向量提供者；SQLite 存 int8 量化后的向量；检索进程里小空间按空间存 int8 矩阵逐条比对（17 万片段常驻约 0.4GB），一万片段以上的空间有 usearch 的 HNSW 图索引，图和向量都在 `cache/vectors` 的文件里按需映射，图给出候选后按同一种打分重排（`src/context/search/vectors/vector-graph.ts`，见 evaluation.md 的“向量图索引对照”）。
 3. 符号名精确匹配（代码）。
-4. 页面和记忆（可选，跟着向量）：问法的向量（`src/context/search/asks/`），和页面正文按标题分段的向量（`src/context/search/vectors/page-vectors.ts`），两样取最近的合成一路。
+4. 页面、记忆、需求点：都写成检索行（`search_rows`，`src/context/search/rows/`），一行是能找到它的一段文字：标题和摘要、正文的一段、一条问法。按词时每类各排一路；有向量时正文排一路，问法另排一路。一条内容在一路里只算最靠前的一行。
 5. 以往用过的材料（可选，跟着向量）：相近的问题那时引用或打开过的（`src/context/search/uses/uses.ts`）。
-6. 整理结果（可选，跟着向量）：问题和精读时写下的那句话比，命中的是它引用的那几行原文（`src/context/search/vectors/finding-vectors.ts`）。后三路的做法和对照见 [context/recall.md](context/recall.md)。
+6. 整理结果（可选，跟着向量）：问题和精读时写下的那句话比，命中的是它引用的那几行原文（`src/context/search/vectors/finding-vectors.ts`）。第 4 到 6 项的做法和对照见 [context/recall.md](context/recall.md)。
+
+每一路算几份、哪几类不查、每类最多几条、只看多久以内，都写在一份检索方式里（`src/context/search/plan/`），全局的默认值等于以前写在代码里的数。
 
 融合后可选重排（`src/context/search/rerank.ts`，默认关）：本地交叉编码器 bge-reranker-v2-m3（ONNX q8，transformers.js，经 osdk 别名 `rerank-m3` 下载）把问题和前 `rerank.top`（默认 20）条逐条打分重新排序，片段读整块（标题路径 + 正文，截到 `maxTokens`）。调用一个接一个排队，超过 `timeoutMs`（含排队）就在下一批前停下、保持融合顺序；模型在服务启动时装进 `rerank.processes`（默认 2）个子进程，`rerank.keepLoaded`（默认开）时一直留着，进程死了一分钟内补上，接连出错时等 1 到 30 分钟再补；关掉就按需加载、闲置五分钟释放。一次检索来时有几个进程闲着，就把候选按长短交错分给它们一起算，每个至少 8 条；有一份没算完，整次保持融合顺序。改模型、线程、长度或进程数马上重新安排，不用重启。T2Retrieval 子集 nDCG@10 86.61 → 91.58（evaluation.md）。对话前带上记忆默认不经重排（[context/recall.md](context/recall.md) 第 3 节）；开着重排又打开 `memory.passive.rerank` 时改为：余弦 ≥ 0.4 的最近 20 条交给重排，打分过 `rerank.passiveThreshold`（默认 0.5）的才带上。这一轮最多等重排 3 秒：从最像的开始打分，到点没排到的不带；一条都没排到时按余弦门槛，而且至少 0.7。每次怎么定的记在运行事件 `memories` 里，次数在 设置 → 检索与记忆。重排进程超时后不杀，让它把模型装完，十分钟还没回应才停掉。
 

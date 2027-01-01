@@ -28,7 +28,7 @@ Agent 写的节点（拆需求、助手按本人的话改）标为“待本人�
 
 ## 检索
 
-功能、页面、模块、系统进全文检索（`reqs_fts`，标题是树里的路径，正文是需求和验收），`search` 的 `scope: "requirements"` 只查它们；测试点不进检索。检索结果的类型是 `requirement`。
+功能、页面、模块、系统写成检索行，按关键词和按意思都能找到（`src/context/items/work/search-rows.ts`，标题是树里的路径，正文是需求和验收），`search` 的 `scope: "requirements"` 只查它们；测试点不进检索。检索结果的类型是 `requirement`。
 
 ## 和交办、评审接起来
 

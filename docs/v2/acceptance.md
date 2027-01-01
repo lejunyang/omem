@@ -6423,7 +6423,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/kernel/agent/role-tools.test.ts、test/kernel/agent/prompt-budget.test.ts |
 | 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/kernel/agent/prompt-budget.test.ts；人工核对两份“写法”一致 |
 | 按技能直接写口径条目 | data-sources 模板含“用途和适用场景”“问法”小节，问法包括不带表名的业务问题，别名和适用问题改写成用户会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、src/context/wiki/roles/distill-scout.md、src/context/wiki/roles/file-scout.md 与 src/context/wiki/distill.ts |
-| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/kernel/asks/asks-search.test.ts |
+| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算；没有问法时，页面的顺序和分数不变，记忆只多出凭自己正文的一份 | test/kernel/asks/asks-search.test.ts |
 | 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/kernel/asks/asks-backfill.test.ts |
 | 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/kernel/asks/asks-backfill.test.ts |
 | 补写等待与停机恢复 | strict 范围唯一后端满载时，真实 runRole 连续两次抛 ResumeRunAt，取消后页面和记忆仍可入选；开始处理后重排、启动前等空位超时均不计次；stopWorker 后会话断开且 signal 未取消也不计次 | test/kernel/asks/asks-backfill-lifecycle.test.ts、test/kernel/asks/asks-backfill.test.ts |
@@ -7133,7 +7133,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 ## 回答前带上什么、检索多的三路（2026-12-26，docs/v2/context/recall.md）
 
-自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/context/search/findings test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
+自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/context/search/vectors test/context/search/findings test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
 
 | 编号 | 做法 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -7142,6 +7142,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-3 | 用访客、和看不到某份材料的成员各问一次 | 访客没有这一段；成员的列表和检索结果里都没有那份材料 | 测试覆盖 |
 | cr-4 | 一个人问过并引用了一份材料，另一个人换个说法问同一件事 | 检索结果里那份材料排得靠前，命中方式写着“以往用过”；关掉设置里的“检索时参考以往用上的材料”后恢复原来的排序 | 测试覆盖，真实库待验 |
 | cr-5 | 只记得页面正文里某一节讲的事，换个说法搜 | 命中那一页，标题后面写着是哪一节，摘要后面是那一节的原文 | 测试覆盖，真实库待验 |
+| cr-5a | 一条没写过问法的记忆，换成没有相同字词的说法去搜；再搜一条写过问法、问法更像的 | 第一条找得到，命中方式写着“记忆语义”；第二条还排在前面，写着“问法语义”和对上的那条问法。没选的空间、被更正的、别人设成仅私下的搜不到，关掉记忆以后都不出现 | 测试覆盖（`test/context/search/vectors/memories.test.ts`），真实库待验 |
 | cr-6 | 从旧库升级 | 近三个月检索过、又引用或打开过材料的记录进了 `search_uses`；页面和这些问法的向量在后台补，补的时候新材料照常先算 | 测试覆盖迁移，真实库的耗时待看 |
 | cr-7 | 让主助手把一件调查交给某个档案办，打开那次运行 | 任务正文后面有“可能用得上的材料和页面”，正文里已经写了编号的不重复列；编码交办没有这一段 | 测试覆盖，真实库待验 |
 | cr-8 | 过两周看数据页的“知识用上了没有” | 线索和自动带的记忆各有一行，写着带了几条、用上几条；打开过的材料和页面、回答里引用过的都算用上 | 测试覆盖（`test/kernel/agent/injection-uses.test.ts`），真实比例上线后看 |
