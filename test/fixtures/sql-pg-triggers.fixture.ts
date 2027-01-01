@@ -110,17 +110,6 @@ export function triggerCases(schema: CheckSchema): TriggerCase[] {
     add('变更记录', `${table}：回滚`, [ins, 'begin', `update ${table} set ${table === 'memories' ? "status='retracted'" : "title='回滚'"} where id='target-a'`, 'rollback'], [table, 'change_log']);
   }
   add('变更记录', '原件墓碑与跨空间双事件', [row('sources', { id: 'target-a', space_id: 'space-a', uri: 'fixture:target', kind: 'note' }), "update sources set deleted_at='2026-01-03',space_id='space-b' where id='target-a'"], ['sources', 'change_log']);
-  for (const table of ['memories', 'pages']) {
-    const type = table === 'memories' ? 'memory' : 'page';
-    const ins = row(table, { id: 'asks-a', space_id: 'space-a', ...(table === 'pages' ? { slug: 'asks-a' } : { kind: 'fact' }), asks: '["保留","移除"]' });
-    const vector = `update ask_vectors set embedding=x'01020304' where target_type='${type}' and ask='保留'`;
-    const tables = [table, 'ask_vectors'];
-    add('问法向量', `${table}：增删、换空间、保留向量`, [ins, vector, `update ${table} set asks='["保留","新增"]',space_id='space-b' where id='asks-a'`], tables);
-    add('问法向量', `${table}：空列表`, [ins, `update ${table} set asks='[]' where id='asks-a'`], tables);
-    add('问法向量', `${table}：目标删除`, [ins, `delete from ${table} where id='asks-a'`], tables);
-    add('问法向量', `${table}：重复问法沿用唯一约束错误`, [ins, `update ${table} set asks='["新增","新增"]' where id='asks-a'`], tables, { error: 'unique' });
-    add('问法向量', `${table}：回滚`, [ins, vector, 'begin', `update ${table} set asks='[]' where id='asks-a'`, 'rollback'], tables);
-  }
   const task = row('code_tasks', { work_id: 'root', seq: 1, kind: 'change', state: 'pending' });
   for (const [name, writes] of [
     ['首次赋值', ["update code_tasks set coder_run='child'"]], ['同值', ["update code_tasks set coder_run='child'", "update code_tasks set coder_run='child'"]],

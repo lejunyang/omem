@@ -1,5 +1,6 @@
 import type { SourceDisplay } from "../../kernel/modules/plugins/types.ts";
 import { extname } from "node:path";
+import { EMBED_CHARS } from "../search/vectors/embed-limit.ts";
 import { parseCode, type CodeOutline } from "./code/code.ts";
 
 export type Chunk = {
@@ -9,6 +10,8 @@ export type Chunk = {
   lineStart: number;
   lineEnd: number;
   text: string;
+  /** Chats: when the latest message in it was sent, if a line says so (`sentAt`). */
+  at?: string;
 };
 
 const MAX_CHUNK = 2400;
@@ -69,28 +72,82 @@ export function chunkPlain(text: string, title: string): Chunk[] {
   return windows(lines, 0, lines.length - 1, { kind: "window", title, path: "" });
 }
 
-/** Chat transcripts: one line per message, "[time] speaker: text". Windows keep turns together. */
-export function chunkChat(text: string, title: string): Chunk[] {
-  const lines = text.split("\n");
-  return chatWindows(lines).map(([a, b]) => ({ kind: "message" as const, title, path: "", lineStart: a, lineEnd: b, text: lines.slice(a - 1, b).join("\n") }));
+const MINUTE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})|^\*\*[^*]{1,20}\*\*（(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/;
+/** When a message was sent, from the minute its line begins with (UTC): `[2026-12-30 10:03] 小王: …`, or `**本人**（2026-12-30 10:03）：…` in the sessions of other agents (app/hooks.ts). */
+export function sentAt(line: string): string | undefined {
+  const m = MINUTE.exec(line);
+  return m ? `${(m[1] ?? m[2]).replace(" ", "T")}:00.000Z` : undefined;
 }
 
+/** Which way `cutChat` cuts: raised when it cuts another way. Chats of an earlier number are cut again in the background (jobs/recut.ts); the queries for them name each (chunk-index.ts). */
+export const CHAT_CUT = 1;
+/** First and last line of a segment, counted from 1. */
+export type LineRange = readonly [from: number, to: number];
+
 /**
- * The 1-based line ranges chunkChat makes of these lines: windows of 24 lines every 20, those with only
- * blank lines left out. They depend on nothing but the line count and which windows are blank, so a
- * chat that grew keeps every window that was full before (store.ts reindexes only the rest).
+ * Chat transcripts: one line per message, "[time] speaker: text". A segment ends with a message, is embedded whole, and
+ * begins with the last messages of the one before (a fifth of it at most), so that an answer stays with its question.
+ * A message too long for one is cut into pieces, all on its line: their text is not the line's.
+ *
+ * Cut from the front: a segment depends on nothing after it, but for the last, which takes what is left. So a chat that
+ * grew is cut on from the segment before its last (`after`), and some lines in the middle from the one before them, up to `to`.
  */
-export function chatWindows(lines: string[]): [number, number][] {
-  const out: [number, number][] = [];
-  const PER = 24;
-  for (let i = 0; i < lines.length; i += PER - 4) {
-    const end = Math.min(lines.length - 1, i + PER - 1);
-    let blank = true;
-    for (let k = i; k <= end && blank; k++) if (lines[k].trim()) blank = false;
-    if (!blank) out.push([i + 1, end + 1]);
-    if (end === lines.length - 1) break;
+export function cutChat(lines: readonly string[], title: string, after: LineRange | null = null, to = lines.length): Chunk[] {
+  const room = Math.max(EMBED_CHARS / 4, EMBED_CHARS - title.length - 1), aim = Math.min(TARGET, Math.floor((room * 3) / 4));
+  const size = (a: number, b: number) => { let n = b - a; for (let i = a; i <= b; i++) n += lines[i - 1].length; return n; };
+  const out: Chunk[] = [];
+  const add = (from: number, end: number, text: string) => {
+    // Not the time of the last line: older messages that were captured later come after newer ones.
+    const at = lines.slice(from - 1, end).flatMap((l) => sentAt(l) ?? []).sort().at(-1);
+    out.push({ kind: "message", title, path: "", lineStart: from, lineEnd: end, text, ...(at && { at }) });
+  };
+  let prev = after, next = after ? after[1] + 1 : 1;
+  for (;;) {
+    while (next <= to && !lines[next - 1].trim()) next++;
+    if (next > to) return out;
+    if (lines[next - 1].length > room) {
+      for (const piece of pieces(lines[next - 1], aim)) add(next, next, piece);
+      prev = [next, next];
+      next++;
+      continue;
+    }
+    let from = next;
+    const most = prev ? Math.min(size(...prev), aim) / 5 : 0;
+    while (prev && from > prev[0] && size(from - 1, next - 1) <= most && size(from - 1, next) <= room) from--;
+    while (!lines[from - 1].trim()) from++;
+    let end = next, n = next, held = size(from, next), all = held;
+    while (n < to && all + 1 + lines[n].length <= room) all += 1 + lines[n++].length;
+    if (n === to) end = to;
+    else while (held < aim && held + 1 + lines[end].length <= room) held += 1 + lines[end++].length;
+    while (!lines[end - 1].trim()) end--;
+    add(from, end, lines.slice(from - 1, end).join("\n"));
+    prev = [from, end];
+    next = end + 1;
   }
-  return out;
+}
+
+/** Where a piece of a message may end, the better places first: a line of it (kept as ` ⏎ `), a sentence, a word. */
+const BREAKS = [/ ⏎ /g, /[。！？；]|[.!?;] /g, /[\s，、,：:]/g];
+/** A line in even pieces of `size`, at most a fifth more, each ending where something in it ends if that is near. */
+export function pieces(line: string, size: number): string[] {
+  const out: string[] = [], count = Math.ceil(line.length / size), near = Math.floor(size / 10);
+  let from = 0;
+  for (let k = 1; k < count; k++) {
+    const at = Math.round((line.length * k) / count), around = line.slice(at - near, at + near);
+    let end = 0;
+    for (const re of BREAKS) {
+      for (const m of around.matchAll(re)) {
+        const here = at - near + m.index + m[0].length;
+        if (!end || Math.abs(here - at) < Math.abs(end - at)) end = here;
+      }
+      if (end) break;
+    }
+    // Not through the middle of an emoji.
+    if (!end) end = /[\uDC00-\uDFFF]/.test(line[at]) ? at + 1 : at;
+    out.push(line.slice(from, end));
+    from = end;
+  }
+  return [...out, line.slice(from)];
 }
 
 export function chunkCode(path: string, text: string): { chunks: Chunk[]; outline: CodeOutline } {
@@ -156,7 +213,7 @@ export function chunkSource(kind: string, uri: string, title: string, text: stri
     if (kindOf === "code") return chunkCode(uri, text);
     return { chunks: chunkPlain(text, title).map((c) => ({ ...c, kind: "file", path: uri })) };
   }
-  if (kind === "chat") return { chunks: chunkChat(text, title) };
+  if (kind === "chat") return { chunks: cutChat(text.split("\n"), title) };
   if (/\.(md|markdown|mdx)$/i.test(uri) || /^#{1,6}\s/m.test(text)) return { chunks: chunkMarkdown(text, title) };
   return { chunks: chunkPlain(text, title) };
 }

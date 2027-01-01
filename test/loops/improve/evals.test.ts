@@ -139,6 +139,15 @@ describe("the recording: what is kept and how a call is matched", () => {
     // Only the end of the output survived: that is not what the command returned.
     expect(replay.command("acmectl", ["logs", "svc-a"]).code).toBe(1);
   });
+
+  it("freezes the lines a call named in the citation itself", async () => {
+    const app = await testApp();
+    const id = await oldSource(app, "stock.md", "库存约定", "一\n二\n三\n四\n五");
+    const asked = await pastAsk(app, "库存怎么约定的", "按第四条。");
+    recordTool(app, asked.runId, "read_source", { source: `src:${id}#L3-L4` }, { text: "三\n四", isError: false }, 1, false);
+    const c = await collectCase(app, asked.runId, { userId: "owner", by: "owner" });
+    expect(JSON.parse(readFileSync(join(caseDir(app, c.id), "sources", `${id}.json`), "utf8"))).toMatchObject({ role: "read", ranges: [[3, 4]] });
+  });
 });
 
 function statMode(file: string) {

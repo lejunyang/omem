@@ -64,7 +64,7 @@ describe.skipIf(sqliteOnly("占用扫描按 SQLite 文件统计（dbstat、空�
     expect(mediaType("x.MOV")).toBe("video");
     expect(mediaType("x.opus")).toBe("audio");
     expect(mediaType("x.bin")).toBe("other");
-    expect(dbModule("memories_fts_idx")).toBe("fts");
+    expect(dbModule("rows_fts_idx")).toBe("fts");
     expect(dbModule("lark_meeting_lines")).toBe("lark");
     expect(dbModule("run_events")).toBe("runs");
   });

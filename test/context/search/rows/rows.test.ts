@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run, tx } from "../../../../src/core/db.ts";
+import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember, retract, supersede, updateMemoryText } from "../../../../src/context/memory/store.ts";
 import { embedRows, pendingRows } from "../../../../src/context/search/rows/embed.ts";
 import { reconcileRows, ROW_CHARS } from "../../../../src/context/search/rows/store.ts";
@@ -26,7 +27,7 @@ afterEach(resetEmbedder);
 const embedAll = async (app: App) => { while (await embedRows(app, undefined, 16, encode)) { /* 一批一批 */ } };
 const rows = (app: App, item: string) => all<{ kind: string; part: string; live: number; title: string; text: string; ready: number }>(app.db,
   "select kind, part, live, title, text, embedding is not null ready from search_rows where item = ? order by id", item);
-const ids = async (app: App, q: string, more = {}) => (await search(app, q, { userId: "owner", types: ["page", "memory"], ...more })).map(h => h.id);
+const ids = async (app: App, q: string, more = {}) => (await search(app, q, { userId: "owner", only: ["pages", "memory"], ...more })).map(h => h.id);
 const page = (app: App, slug: string, title: string, body: string, asks: string[] = []) => writePage(app, "personal", slug, { meta: { title, summary: "一句话摘要。", asks }, body }, { commit: false });
 
 describe("一份索引：内容的行", () => {
@@ -44,7 +45,7 @@ describe("一份索引：内容的行", () => {
     expect(seen).toContain("网关手册\n网关证书过期时先换证书。");
     expect(seen).toContain("网关怎么换证书");
     expect(seen.some(t => t.includes("运维"))).toBe(false);
-    const hits = await search(app, "为什么总是连不上网关", { userId: "owner", types: ["page", "memory"] });
+    const hits = await search(app, "为什么总是连不上网关", { userId: "owner", only: ["pages", "memory"] });
     expect(hits.find(h => h.id === p.id)?.via).toContain("页面语义");
     expect(hits.find(h => h.id === m.id)?.via).toContain("记忆语义");
     app.db.close();
@@ -83,6 +84,28 @@ describe("一份索引：内容的行", () => {
     await deletePage(app, "personal", "people/gateway");
     expect(await all(app.db, "select id from search_rows")).toEqual([]);
     expect(await ids(app, "证书")).toEqual([]);
+    app.db.close();
+  });
+
+  it("需求点也按意思搜得到，标题是树里的路径，上级改名跟着变；测试点不收", async () => {
+    const app = await setup();
+    const save = (ops: Parameters<typeof saveReqs>[1]) => saveReqs(app, ops, { by: "user", label: "本人" }, { canRead: () => {}, canWrite: () => {}, defaultSpace: "personal" });
+    const { keys } = await save([
+      { op: "add", key: "root", kind: "system", title: "接入层" },
+      { op: "add", key: "cert", parent: "$root", kind: "feature", title: "换证书", body: "证书过期时先换新的。" },
+      { op: "add", key: "case", parent: "$cert", kind: "test", title: "过期前一天", body: "证书过期前提醒。" },
+    ]);
+    expect(await rows(app, keys.cert)).toMatchObject([{ kind: "requirements", part: "body", title: "接入层 / 换证书", text: "证书过期时先换新的。", ready: 0 }]);
+    expect(await rows(app, keys.case)).toEqual([]);
+    const find = async (q: string) => (await search(app, q, { userId: "owner", only: ["requirements"] })).map(h => [h.id, h.via]);
+    expect(await find("怎么连不上网关")).toEqual([]);
+    await embedAll(app);
+    expect((await find("怎么连不上网关"))[0]).toEqual([keys.cert, ["需求点语义"]]);
+    await save([{ op: "edit", id: keys.root, change: "correct", title: "网络入口" }]);
+    expect(await rows(app, keys.cert)).toMatchObject([{ title: "网络入口 / 换证书", ready: 0 }]);
+    expect((await find("网络入口")).map(h => h[0]).sort()).toEqual([keys.root, keys.cert].sort());
+    await save([{ op: "delete", id: keys.cert, change: "correct" }]);
+    expect(await rows(app, keys.cert)).toEqual([]);
     app.db.close();
   });
 

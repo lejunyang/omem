@@ -48,7 +48,7 @@ async function turn(app: App, userId: string, query: string, use: { cites?: stri
 }
 const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingUses(app)) {} };
 const found = async (app: App, userId: string, query: string, extra: object = {}) =>
-  (await search(app, query, { userId, visible: await hitFilter(app, userId), types: ["chunk"], ...extra })).filter((h) => h.via.includes("以往用过")).map((h) => h.sourceId);
+  (await search(app, query, { userId, visible: await hitFilter(app, userId), only: ["sources"], ...extra })).filter((h) => h.via.includes("以往用过")).map((h) => h.sourceId);
 afterEach(() => { resetEmbedder(); setRerankerForTests(null); });
 
 describe("materials past questions came to rest on", () => {
@@ -98,7 +98,7 @@ describe("materials past questions came to rest on", () => {
     await ready(app);
     const read = async (experienceBefore?: string) => {
       const r = await askAs(app, "lin", "页面打不开", ["team"], {
-        experienceBefore, conversationId: "original", types: ["chunk"], routes: { vector: false, fts: false, uses: true },
+        experienceBefore, conversationId: "original", only: ["sources"], routes: { vector: false, fts: false, uses: true },
       });
       expect(r.late).toEqual([]);
       return r.hits.map(h => h.sourceId);
@@ -117,7 +117,7 @@ describe("materials past questions came to rest on", () => {
     const ask = async (userId: string, kind: RunKind = "ask") => {
       const r = await createRun(app, { kind, title: "问证书", spaceId: "team", userId, input: {} });
       await beginSearchLog(app, { id: r.id, kind, input: {}, userId, spaceId: "team" });
-      await searchRun.run(r.id, async () => search(app, "证书 解析 密钥", { userId, visible: await hitFilter(app, userId), types: ["chunk"], limit: 1 }));
+      await searchRun.run(r.id, async () => search(app, "证书 解析 密钥", { userId, visible: await hitFilter(app, userId), only: ["sources"], limit: 1 }));
       return r.id;
     };
     const rows = (runId: string) => all<{ kind: string; shown: number; list: string; used: string | null }>(app.db, "select kind, shown, list, used from search_candidates where run_id = ?", runId);

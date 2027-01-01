@@ -86,7 +86,7 @@
 存下来的正文里的 `#L50-L104` 不动，读的时候按引用锚翻译：
 
 - **网页**：`CitationDrawer` 打开引用时带上 `holder`，接口返回现在的行号、状态，记录类还返回引用时的内容。
-- **Agent**：读材料的工具（`read_page`、`read_design`、`read_item`、`read_findings`、`read_profile`，以及检索和回忆结果里带出的记忆）输出前，把正文里的引用换成现在的行号；`changed` / `gone` 的在引用后注明“材料已改 / 材料已删”。`read_source` 加一个 `as_cited: "<holder>"` 参数，读这处引用当时的内容。
+- **Agent**：读材料的工具（`read_page`、`read_design`、`read_item`、`read_findings`、`read_profile`，检索和回忆结果里带出的记忆，以及检索结果里的页面摘录）输出前，把正文里的引用换成现在的行号；`changed` / `gone` 的在引用后注明“材料已改 / 材料已删”。页面里这两种标记被原样交回来时，保存前去掉。`read_source` 加一个 `as_cited: "<holder>"` 参数，读这处引用当时的内容。
 
 不改正文，是因为方案、评审意见、记忆都有版本链或要保持原样，改写会让“这是当时写下的”不成立；Wiki 页面在复查改写时自然会写上新行号。
 

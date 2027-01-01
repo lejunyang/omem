@@ -8,13 +8,15 @@ import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { studyBrief } from "../../../src/loops/studies/study-brief.ts";
 import { CATCH_UP_WITHIN_MS, catchUpSchedules, ensureDefaultSchedules, listSchedules, registerScheduleKind, upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { digestExperienceCount, digestMergeGroups, digestMergeText } from "../../../src/context/memory/digest-merge.ts";
+import { reindexMemory } from "../../../src/context/memory/store.ts";
+import { pack } from "../../../src/context/search/vectors/vector-codec.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const vec = (...xs: number[]) => {
   const v = new Float32Array(xs);
   const n = Math.hypot(...xs) || 1;
-  return new Uint8Array(v.map((x) => x / n).buffer);
+  return pack(v.map((x) => x / n));
 };
 
 describe("daily brief study rounds", () => {
@@ -115,12 +117,16 @@ describe("nightly dream", () => {
     const digest = await createRun(app, { userId: "owner", kind: "digest", spaceId: "personal", title: "整理存量" });
     const ingest = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料" });
     let n = 0;
-    const mem = (src: string, runId: string, embedding: Uint8Array | null, kind = "experience") =>
-      run(
+    const mem = async (src: string, runId: string, embedding: Uint8Array, kind = "experience") => {
+      const id = `m_${++n}`;
+      await run(
         app.db,
-        "insert into memories(id, space_id, kind, content, source_refs, created_at, updated_at, run_id, embedding) values(?,?,?,?,?,?,?,?,?)",
-        `m_${++n}`, "personal", kind, `经验 ${n}`, JSON.stringify([`src:${src}#L1`]), new Date(Date.now() + n).toISOString(), new Date().toISOString(), runId, embedding,
+        "insert into memories(id, space_id, kind, content, source_refs, created_at, updated_at, run_id) values(?,?,?,?,?,?,?,?)",
+        id, "personal", kind, `经验 ${n}`, JSON.stringify([`src:${src}#L1`]), new Date(Date.now() + n).toISOString(), new Date().toISOString(), runId,
       );
+      await reindexMemory(app, id);
+      await run(app.db, "update search_rows set embedding = ? where item = ?", embedding, id);
+    };
     // Original a: three close, one far; original b: two close; an ingest one and a fact are left alone.
     await mem(a.id, digest.id, vec(1, 0, 0));
     await mem(a.id, digest.id, vec(0.98, 0.1, 0));
@@ -144,7 +150,7 @@ describe("nightly dream", () => {
     expect(text).toMatch(/第 1 组（材料：src:.*「退款流程」、src:.*「退款 FAQ」）/);
     // Merged ones drop out; without vectors the same original is enough.
     await run(app.db, "update memories set status = 'superseded' where id in ('m_2','m_3','m_6','m_9')");
-    await run(app.db, "update memories set embedding = null");
+    await run(app.db, "update search_rows set embedding = null");
     expect((await digestMergeGroups(app)).map((g) => g.memories.map((m) => m.id))).toEqual([["m_1", "m_4"]]);
   });
 

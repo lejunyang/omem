@@ -4,7 +4,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { headCommit } from "../../../src/core/git.ts";
 import { addMember, createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { search } from "../../../src/context/search/search.ts";
-import { embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../../../src/agents/tools.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -145,15 +145,15 @@ it("预览给出反链，收起后只按路径读，恢复时保留原文、页�
   await writePage(app, spaceId, "travel/info", { meta: { title: "乘车须知" }, body: `[[${slug}|改签]] [[${slug}]] [[missing]]` });
   const root = "/api/wiki/personal";
   const count = async () => (await server.inject("/api/spaces")).json().find((s: { id: string }) => s.id === spaceId).pages;
-  const hits = async () => (await search(app, title, { userId: "owner", types: ["page"] })).map(p => p.id);
-  const vector = () => one(app.db, "select 1 from page_vectors where page_id = ?", saved.id);
+  const hits = async () => (await search(app, title, { userId: "owner", only: ["pages"] })).map(p => p.id);
+  const vector = () => one(app.db, "select 1 from search_rows where item = ? and embedding is not null", saved.id);
   const cites = () => one(app.db, "select 1 from page_cites where page_id = ?", saved.id);
   await server.inject(root);
   const before = await count();
   const provider = app.config.embeddings.provider;
   app.config.embeddings.provider = "local";
   setEmbedderForTests({ id: "test:shelve", async embed(texts) { return texts.map(() => new Float32Array([1, 0])); } });
-  try { while (await embedPendingPages(app)) {} }
+  try { while (await embedPendingRows(app)) {} }
   finally { resetEmbedder(); app.config.embeddings.provider = provider; }
   expect(await vector()).toBeTruthy();
   const shelve = (dryRun: boolean) => server.inject({ method: "POST", url: root + "/shelve", payload: { slugs: [slug], why, dryRun } });

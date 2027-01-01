@@ -23,6 +23,16 @@ it("只换指出的那几个字，别的一字不动；对不上或对上好几�
   expect(() => applyEdits(body, [{ old: "提交", new: "x" }, { old: "。", new: "x" }])).toThrow(/第 2 处的原文在页面里有 2 处/);
 });
 
+it("读到的引用和文件里写法不同时，两种写法都找得到，只换对上的那一段", () => {
+  const page = "先查渠道[依据](omem://a#L1)，两天后到账[依据](omem://a#L2)。";
+  const shown = [1, 2].map(n => { const at = page.indexOf(`omem://a#L${n}`); return { at, end: at + 8, text: "src:x" }; });
+  expect(applyEdits(page, [{ old: "两天后到账[依据](src:x#L2)", new: "三天后到账[依据](src:x#L2)" }, { old: "渠道[依据](omem://a", new: "单号[依据](omem://a" }], shown))
+    .toBe("先查单号[依据](omem://a#L1)，三天后到账[依据](src:x#L2)。");
+  // 一头落在引用中间，剩下的半截接着读到的写法。第二处接着改第一处改过的地方。
+  expect(applyEdits(page, [{ old: "渠道[依据](sr", new: "单号[依据](sr" }, { old: "单号[依据](src:x#L1)", new: "单号[依据](src:y#L1)" }], shown))
+    .toBe("先查单号[依据](src:y#L1)，两天后到账[依据](omem://a#L2)。");
+});
+
 it("交回去改几处的写作不收整页，改完只让核对看改过的那几段", async () => {
   const id = await writer(true);
   await expect(() => pageSent(app, id, "refund", now, { title: "退款", summary: "s", body: "整页重写" })).rejects.toThrow("只改指出的几处");

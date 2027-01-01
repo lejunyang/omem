@@ -34,7 +34,7 @@ export async function entriesFixture() {
 /** What an entry point does: the person's spaces, their usual source check, entries on. */
 export const find = async (app: App, userId: string, opts: Partial<SearchOptions> = {}, query = "退款审核") => {
   await warm(app);
-  return search(app, query, { userId, spaces: ["shop"], types: ["chunk"], record: false, visible: await hitFilter(app, userId), entries: true, ...opts });
+  return search(app, query, { userId, spaces: ["shop"], only: ["sources"], record: false, visible: await hitFilter(app, userId), entries: true, ...opts });
 };
 /** 检索的子进程先起好：每个用例的库都是新的，机器忙时起进程就用掉检索的五秒，搜到的成了空的。两个一起要，进程池里的都起来。 */
 const started = new WeakSet<App>();

@@ -17,7 +17,7 @@ import { useProcessZone } from "./core/util.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { consumerActive, contextActive } from "./kernel/modules/context-state.ts";
-import { embedPending, embedPendingFindings, embedPendingRows, embedPendingUses } from "./context/search/vectors/embeddings.ts";
+import { startEncoding } from "./context/search/vectors/embeddings.ts";
 import { reconcileRows } from "./context/search/rows/store.ts";
 import { readProcess } from "./context/search/read-process.ts";
 import { fitRerankProcesses } from "./context/search/rerank.ts";
@@ -286,6 +286,8 @@ async function start(app: App, opts: BootOptions) {
         .then((m) => dbAfter(async () => { if (await m.resumeCiteBackfill(app)) console.log("[omem] 开始（或继续）为已有材料补建引用锚"); }))
         .catch((e) => console.warn("[omem] 补建引用锚失败：", e.message));
     }, 60_000).unref();
+    // Chats cut an earlier way are cut again, a stretch at a time.
+    void import("./context/sources/jobs/recut.ts").then((m) => m.startRecut(app)).catch((e) => console.warn("[omem] 启动重切群聊失败：", (e as Error).message));
     // Compressing attachments: a job cut off by the restart carries on; media.auto picks up new files.
     void import("./kernel/base/media/media.ts").then((m) => dbAfter(async () => {
       try {
@@ -316,20 +318,7 @@ async function start(app: App, opts: BootOptions) {
       void import("./context/search/vectors/vectors.ts").then((m) => dbAfter(() => m.pruneVectorLog(app))).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
     }, 3600_000).unref();
     {
-      const loop = async () => {
-        try {
-          while ((await embedPending(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while ((await embedPendingRows(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          // A first pass over reading results, past questions and every page takes hours: a minute of it at a time, so that new materials come first.
-          const until = Date.now() + 60_000;
-          while (Date.now() < until && (await embedPendingFindings(app)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while (Date.now() < until && (await embedPendingUses(app)) > 0) await new Promise((r) => setTimeout(r, 10));
-        } catch (e) {
-          console.warn("[omem] 向量化失败：", (e as Error).message);
-        }
-        setTimeout(() => dbEvent(() => loop()), 30_000).unref();
-      };
-      setTimeout(() => dbEvent(() => loop()), 3000).unref();
+      startEncoding(app);
       // The processes that answer full-text queries: started now, the first search does not wait for them.
       const warming = setTimeout(() => readProcess(app).warm(), 500).unref();
       app.events.once("close", () => clearTimeout(warming));

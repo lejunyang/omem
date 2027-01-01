@@ -27,8 +27,8 @@ export async function withTextPostgres<T>(fn: (index: PostgresTextIndex, db: Db,
 }
 /** Public/fictional experiment data only; bounded keyset copy, never a service database. */
 export async function copyTextMainTables(from: Db, to: Db): Promise<void> {
-  for (const table of ["spaces", "sources", "chunks", "pages", "memories", "req_nodes"]) {
-    let after: string | number = table === "chunks" ? 0 : "";
+  for (const table of ["spaces", "sources", "chunks", "pages", "memories", "req_nodes", "search_rows"]) {
+    let after: string | number = table === "chunks" || table === "search_rows" ? 0 : "";
     for (;;) {
       const rows = await all<Record<string, string | number | null>>(from, `select * from ${table} where id > ? order by id limit 200`, after);
       if (!rows.length) break;

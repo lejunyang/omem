@@ -89,7 +89,7 @@ it("a shared chat and the reader's own capture of it fold into one hit, the othe
 it("with entries off the results are what search returned before, hit for hit", async () => {
   const { app, own, team, share } = await setup();
   await share();
-  const base = { userId: "lin", spaces: ["shop"], types: ["chunk" as const], record: false, visible: await hitFilter(app, "lin") };
+  const base = { userId: "lin", spaces: ["shop"], only: ["sources"], record: false, visible: await hitFilter(app, "lin") };
   const before = await search(app, "退款审核", base);
   expect(before.map(h => h.sourceId)).toEqual([team.id]);
   expect(await search(app, "退款审核", { ...base, entries: false })).toEqual(before);

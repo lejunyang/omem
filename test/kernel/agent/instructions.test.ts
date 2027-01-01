@@ -10,7 +10,7 @@ import { run as runSql } from "../../../src/core/db.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema, roleNames } from "../../../src/core/config.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 const cleanups: (() => Promise<unknown>)[] = [];
@@ -231,7 +231,7 @@ describe("what the instructions carry", () => {
       for (const c of unrelated) await remember(app, { spaceId: "personal", kind: "preference", content: `本人${c}。`, createdBy: "user", userId: "owner" });
       await remember(app, { spaceId: "personal", kind: "preference", content: "实现退款按钮时先弹窗确认退款金额。", createdBy: "user", userId: "owner" });
       await embedPending(app);
-      while (await embedPendingMemories(app)) {}
+      while (await embedPendingRows(app)) {}
       // The stand-in vectors count characters, so the floor is set where the related one clears it.
       app.config.memory.lessonFloor = 0.3;
       const first = await turn("实现退款按钮");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testApp } from "../../helpers.ts";
 import { all, one } from "../../../src/core/db.ts";
@@ -71,36 +71,36 @@ describe("retrieval questions in storage", () => {
     app.db.close();
   });
 
-  it("indexes page/memory questions and memory tags in their title columns", async () => {
+  it("finds a page or a memory by a question it answers, and a memory by its tags", async () => {
     const app = await testApp();
     app.config.embeddings.provider = "none";
     const p = await writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: ["界面为何一片空白"] }, body: "检查服务声明" }, opts);
     const m = await remember(app, { spaceId: "personal", kind: "fact", subject: "请求转发", content: "检查头部版本", asks: ["按钮按下毫无反应"], tags: ["旧版客户端"] });
-    expect((await search(app, "一片空白", { userId: "owner", types: ["page"] }))[0].id).toBe(p.id);
-    expect((await search(app, "毫无反应", { userId: "owner", types: ["memory"] }))[0].id).toBe(m.id);
-    expect((await search(app, "旧版客户端", { userId: "owner", types: ["memory"] }))[0].id).toBe(m.id);
+    expect((await search(app, "一片空白", { userId: "owner", only: ["pages"] }))[0].id).toBe(p.id);
+    expect((await search(app, "毫无反应", { userId: "owner", only: ["memory"] }))[0].id).toBe(m.id);
+    expect((await search(app, "旧版客户端", { userId: "owner", only: ["memory"] }))[0].id).toBe(m.id);
     app.db.close();
   });
 
-  it("rebuilds page and memory indexes without rewriting bodies or dates", async () => {
+  it("rebuilds the full text from the stored rows without rewriting bodies or dates", async () => {
     const app = await testApp();
     app.config.embeddings.provider = "none";
     for (let i = 0; i < 3; i++) {
-      await writePage(app, "personal", `p${i}`, { meta: { title: `主题${i}` }, body: "检查服务声明" }, opts);
+      await writePage(app, "personal", `p${i}`, { meta: { title: `主题${i}`, asks: i ? [] : ["界面为何一片空白"] }, body: "检查服务声明" }, opts);
       await remember(app, { spaceId: "personal", kind: "fact", content: "检查请求版本", tags: ["旧版客户端"] });
     }
-    const file = join(app.libraryDir, "personal/wiki/p0.md");
-    writeFileSync(file, readFileSync(file, "utf8").replace("title: 主题0", "title: 主题0\nasks: [界面为何一片空白]"));
     const dates = await all(app.db, "select id,updated_at from pages order by id");
     const memoryDates = await all(app.db, "select id,updated_at from memories order by id");
-    // Index rows from before questions and tags were indexed: the content alone.
-    await (await textIndex(app)).put("memory", (await all<{ id: string; space_id: string }>(app.db, "select id, space_id from memories")).map(m => ({ id: m.id, spaceId: m.space_id, titleTerms: [], bodyTerms: terms("检查请求版本") })));
-    await (await textIndex(app)).rebuild("page");
-    await (await textIndex(app)).rebuild("memory");
+    // Full text that lost the questions and the tags: the same words in every row.
+    const index = await textIndex(app);
+    await index.put("row", (await all<{ id: number; space_id: string }>(app.db, "select id, space_id from search_rows")).map(r => ({ id: String(r.id), spaceId: r.space_id, titleTerms: [], bodyTerms: terms("检查请求版本") })));
+    expect(await search(app, "一片空白", { userId: "owner", only: ["pages"] })).toEqual([]);
+    expect(await search(app, "旧版客户端", { userId: "owner", only: ["memory"] })).toEqual([]);
+    await index.rebuild("row");
     expect(await all(app.db, "select id,updated_at from pages order by id")).toEqual(dates);
     expect(await all(app.db, "select id,updated_at from memories order by id")).toEqual(memoryDates);
-    expect((await search(app, "一片空白", { userId: "owner", types: ["page"] }))[0].id).toBe("personal/p0");
-    expect(await search(app, "旧版客户端", { userId: "owner", types: ["memory"] })).toHaveLength(3);
+    expect((await search(app, "一片空白", { userId: "owner", only: ["pages"] }))[0].id).toBe("personal/p0");
+    expect(await search(app, "旧版客户端", { userId: "owner", only: ["memory"] })).toHaveLength(3);
     app.db.close();
   });
 });

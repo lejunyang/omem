@@ -1,73 +1,135 @@
 import { describe, expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
-import { all, one } from "../../../../src/core/db.ts";
-import { chunkSource } from "../../../../src/context/sources/chunk.ts";
+import { one, run } from "../../../../src/core/db.ts";
+import { CHAT_CUT, chunkSource } from "../../../../src/context/sources/chunk.ts";
 import { sourceText, upsertSource } from "../../../../src/context/sources/store.ts";
 import { textIndex } from "../../../../src/context/search/text-index.ts";
 import { terms } from "../../../../src/context/search/tokenize.ts";
+import { EMBED_CHARS } from "../../../../src/context/search/vectors/embed-limit.ts";
+import { pack } from "../../../../src/context/search/vectors/vector-codec.ts";
 import { persistChatMessages, type LarkMessage } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import type { App } from "../../../../src/core/app.ts";
+import { cutAsBefore, cutOf, line, segments, tag, talk, uncovered, type Segment } from "./chat-lines.ts";
 
-type ChunkRow = { id: number; ord: number; kind: string; title: string; path: string; line_start: number; line_end: number; text: string };
-const chunks = (app: App, id: string) => all<ChunkRow>(app.db, "select id, ord, kind, title, path, line_start, line_end, text from chunks where source_id = ? order by ord", id);
 const shape = (rows: { kind: string; title: string; path: string; lineStart: number; lineEnd: number; text: string }[]) => rows.map((c) => [c.kind, c.title, c.path, c.lineStart, c.lineEnd, c.text]);
-const asChunks = (rows: ChunkRow[]) => shape(rows.map((r) => ({ ...r, lineStart: r.line_start, lineEnd: r.line_end })));
+const asChunks = (rows: Segment[]) => shape(rows.map((r) => ({ ...r, lineStart: r.line_start, lineEnd: r.line_end })));
+const VECTOR = pack(new Float32Array([1, 0]));
+const embed = (app: App, id: string) => run(app.db, "update chunks set embedding = ? where source_id = ?", VECTOR, id);
+const found = async (app: App, word: string) => (await (await textIndex(app)).query("chunk", { terms: terms(word), limit: 20 })).map((h) => Number(h.id)).sort((a, b) => a - b);
+/** In the order of the lines, none longer than what is embedded, no line left out; what is there says what the chat says. */
+function sound(rows: Segment[], lines: string[], longest = EMBED_CHARS) {
+  for (const [i, c] of rows.entries()) {
+    expect(`${c.title}\n${c.text}`.length).toBeLessThanOrEqual(longest);
+    if (i) expect(c.line_start).toBeGreaterThanOrEqual(rows[i - 1].line_start);
+    if (c.line_end > c.line_start) expect(c.text).toBe(lines.slice(c.line_start - 1, c.line_end).join("\n"));
+    else expect(lines[c.line_start - 1]).toContain(c.text);
+  }
+  expect(uncovered(lines, rows)).toEqual([]);
+}
 
 describe("a chat's index after it grows", () => {
-  // Letters only: the tokenizer splits digits off a word.
-  const tag = (i: number) => "wq" + [...String(i)].map((d) => "abcdefghij"[Number(d)]).join("");
-  const line = (i: number, word = tag(i)) => `[2026-11-01 10:00] 小王: ${word} (om_${i})`;
   const store = (app: App, lines: string[], extra: Partial<Parameters<typeof upsertSource>[1]> = {}) =>
     upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_grow", title: "成长群", text: lines.join("\n"), meta: { chatId: "oc_grow" }, ...extra });
   const full = (lines: string[], title = "成长群") => shape(chunkSource("chat", "lark:oc_grow", title, lines.join("\n")).chunks);
 
-  it("keeps the windows that did not change and ends with what a full rebuild makes", async () => {
+  it("cuts the last segment again and keeps the others with their vectors, as a full rebuild would have them", async () => {
     const app = await testApp();
-    let lines = Array.from({ length: 57 }, (_, i) => line(i));
+    let lines = talk(60);
     const { id } = await store(app, lines);
-    const first = await chunks(app, id);
-    expect(asChunks(first)).toEqual(full(lines));
-    // Appends, one at a time and a batch, as messages arrive.
-    for (const n of [1, 1, 3, 17, 40]) {
-      const before = await chunks(app, id);
-      lines = [...lines, ...Array.from({ length: n }, (_, k) => line(lines.length + k))];
+    expect(asChunks(await segments(app, id))).toEqual(full(lines));
+    expect(await cutOf(app, id)).toBe(CHAT_CUT);
+    // One at a time and in batches, as messages arrive.
+    for (const n of [1, 1, 3, 40, 1]) {
+      await embed(app, id);
+      const before = await segments(app, id);
+      lines = [...lines, ...talk(n, lines.length)];
       await store(app, lines);
-      const after = await chunks(app, id);
+      const after = await segments(app, id);
       expect(asChunks(after)).toEqual(full(lines));
-      // Every window that was full before is the same row (its vector and full-text entry kept).
-      const kept = before.filter((c) => c.line_end - c.line_start === 23);
-      for (const c of kept) expect(after.find((a) => a.ord === c.ord)?.id).toBe(c.id);
+      expect(after.slice(0, before.length - 1)).toEqual(before.slice(0, -1));
+      expect(await found(app, tag(lines.length - 1))).toEqual(after.filter((c) => c.text.includes(tag(lines.length - 1))).map((c) => c.id).sort((a, b) => a - b));
     }
-    // A line rewritten in the middle (an edited message, a reaction): only the windows holding it change.
-    const before = await chunks(app, id);
-    lines[30] = line(30, "zzedited");
-    await store(app, lines, { previousText: await sourceText(app, id) });
-    const after = await chunks(app, id);
-    expect(asChunks(after)).toEqual(full(lines));
-    const touched = after.filter((c) => c.line_start <= 31 && c.line_end >= 31).map((c) => c.ord);
-    expect(touched.length).toBeGreaterThan(0);
-    for (const c of after) if (!touched.includes(c.ord)) expect(c.id).toBe(before.find((b) => b.ord === c.ord)?.id);
-    // The full-text index follows: the old word is gone, the new one finds a chunk that exists.
-    expect(await (await textIndex(app)).query("chunk", { terms: terms(tag(30)), limit: 10 })).toEqual([]);
-    const hits = (await (await textIndex(app)).query("chunk", { terms: terms("zzedited"), limit: 10 })).map((h) => Number(h.id)).sort();
-    expect(hits).toEqual(after.filter((c) => touched.includes(c.ord)).map((c) => c.id).sort());
-    expect((await (await textIndex(app)).query("chunk", { terms: terms(tag(lines.length - 1)), limit: 10 })).length).toBeGreaterThan(0);
+    expect(await cutOf(app, id)).toBe(CHAT_CUT);
   });
 
-  it("handles blank windows, a wrong hint, a shrink and a new title by matching the full rebuild", async () => {
+  it("cuts only the segments an edited message is in", async () => {
     const app = await testApp();
-    let lines = [...Array.from({ length: 22 }, (_, i) => line(i)), ...Array(30).fill(""), line(99)];
+    const lines = talk(200), { id } = await store(app, lines);
+    for (const [at, words] of [[77, "，改成先查订单再退款。"], [77, "，这一句说的是退款流程。".repeat(40)], [77, "，这一句说的是退款流程。".repeat(400)], [77, "已删除"], [0, "，开头这一句"], [199, "，最后这一句"]] as const) {
+      await embed(app, id);
+      const before = await segments(app, id), was = lines[at];
+      lines[at] = `${line(at)}${words}`;
+      await store(app, lines, { previousText: await sourceText(app, id) });
+      const after = await segments(app, id), touched = before.filter((c) => c.line_start <= at + 1 && c.line_end >= at + 1);
+      sound(after, lines);
+      for (const c of before) if (!touched.includes(c)) expect(after.find((a) => a.id === c.id)).toEqual(c);
+      for (const c of after) if (!before.some((b) => b.id === c.id)) expect([c.line_start >= touched[0].line_start, c.line_end <= touched.at(-1)!.line_end]).toEqual([true, true]);
+      // Nowhere what it said before.
+      if (!lines[at].includes(was)) expect(after.some((c) => c.text.includes(was))).toBe(false);
+      expect(await found(app, tag(at))).toEqual(after.filter((c) => c.text.includes(tag(at))).map((c) => c.id).sort((a, b) => a - b));
+    }
+    expect(await cutOf(app, id)).toBe(CHAT_CUT);
+  });
+
+  it("follows edits and new messages that come together", async () => {
+    const app = await testApp();
+    let lines = talk(60);
     const { id } = await store(app, lines);
-    expect(asChunks(await chunks(app, id))).toEqual(full(lines));
+    for (let round = 1; round <= 8; round++) {
+      const edits = [round * 31 % lines.length, round * 53 % lines.length, lines.length - 1];
+      lines = lines.map((l, i) => (edits.includes(i) ? line(i, `，第 ${round} 次改。`.repeat((round * 17) % 60)) : l)).concat(talk(round % 4, lines.length));
+      await store(app, lines);
+      sound(await segments(app, id), lines);
+    }
+  });
+
+  it("handles blank stretches, a wrong hint, a shrink and a new title by matching the full rebuild", async () => {
+    const app = await testApp();
+    let lines = [...talk(22), ...Array(30).fill(""), line(99)];
+    const { id } = await store(app, lines);
+    expect(asChunks(await segments(app, id))).toEqual(full(lines));
     lines = [...lines, ...Array(5).fill(""), line(100)];
     await store(app, lines, { previousText: "not what is stored" });
-    expect(asChunks(await chunks(app, id))).toEqual(full(lines));
-    lines = lines.slice(0, 30);
+    expect(asChunks(await segments(app, id))).toEqual(full(lines));
+    // Words where there were none.
+    lines[30] = line(30);
     await store(app, lines);
-    expect(asChunks(await chunks(app, id))).toEqual(full(lines));
+    expect(asChunks(await segments(app, id))).toEqual(full(lines));
+    // A file that ends with an empty line, and goes on from there.
+    lines = [...lines, ""];
+    await store(app, lines);
+    lines = [...lines.slice(0, -1), line(101), ""];
+    await store(app, lines);
+    expect(asChunks(await segments(app, id))).toEqual(full(lines));
+    lines = lines.slice(0, 20);
+    await store(app, lines);
+    expect(asChunks(await segments(app, id))).toEqual(full(lines));
     lines = [...lines, line(200)];
     await store(app, lines, { title: "改名后的群" });
-    expect(asChunks(await chunks(app, id))).toEqual(full(lines, "改名后的群"));
+    expect(asChunks(await segments(app, id))).toEqual(full(lines, "改名后的群"));
+  });
+
+  it("leaves one of an earlier cut as it was but for what changed, for the background to cut again", async () => {
+    const app = await testApp();
+    let lines = talk(130);
+    const { id } = await store(app, lines);
+    await cutAsBefore(app, id, VECTOR);
+    const before = await segments(app, id);
+    expect(before.map((c) => c.line_start)).toEqual([1, 21, 41, 61, 81, 101, 121]);
+    lines = [...lines, line(130)];
+    await store(app, lines);
+    const grown = await segments(app, id);
+    expect(grown.slice(0, 6)).toEqual(before.slice(0, 6));
+    expect(uncovered(lines, grown)).toEqual([]);
+    for (const c of grown.slice(6)) expect([c.title.length + 1 + c.text.length <= EMBED_CHARS, c.line_end > before[5].line_end]).toEqual([true, true]);
+    lines[50] = line(50, "，改过的这一句");
+    await store(app, lines);
+    const edited = await segments(app, id);
+    expect(uncovered(lines, edited)).toEqual([]);
+    expect(edited.map((c) => c.line_start)).toEqual(edited.map((c) => c.line_start).sort((a, b) => a - b));
+    for (const c of [0, 1, 3, 4, 5]) expect(edited.find((e) => e.id === before[c].id)).toMatchObject({ text: before[c].text, embedded: 1 });
+    expect(edited.some((e) => e.id === before[2].id)).toBe(false);
+    expect(await cutOf(app, id)).toBe(0);
   });
 });
 
@@ -79,23 +141,26 @@ describe("captured messages placed without reading the chat whole", () => {
 
   it("rewrites a replayed message at its line, appends new ones, and keeps the chunks around them", async () => {
     const app = await testApp();
-    const id = (await save(Array.from({ length: 60 }, (_, i) => msg(`om_${i}`, T + i * 1000)), app)).id!;
-    const full = async () => shape(chunkSource("chat", "lark:oc_place", "放置群", await sourceText(app, id)).chunks);
-    const before = await chunks(app, id);
+    const id = (await save(Array.from({ length: 160 }, (_, i) => msg(`om_${i}`, T + i * 1000)), app)).id!;
+    const before = await segments(app, id);
+    expect(before.length).toBeGreaterThan(3);
     await save([msg("om_5", T + 5000, "改过的第六条")], app);
     const lines = (await sourceText(app, id)).split("\n");
-    expect(lines).toHaveLength(60);
+    expect(lines).toHaveLength(160);
     expect(lines[5]).toContain("改过的第六条");
     expect(await lineOf(app, "om_5")).toEqual({ source_id: id, line: 6 });
-    expect(asChunks(await chunks(app, id))).toEqual(await full());
-    expect((await chunks(app, id)).at(-1)!.id).toBe(before.at(-1)!.id);
-    const r = await save([msg("om_new", T + 99_000)], app);
+    const edited = await segments(app, id);
+    sound(edited, lines);
+    expect(edited.slice(1)).toEqual(before.slice(1));
+    const r = await save([msg("om_new", T + 999_000)], app);
     expect(r).toMatchObject({ id, status: "updated" });
-    expect(await lineOf(app, "om_new")).toEqual({ source_id: id, line: 61 });
-    expect((await sourceText(app, id)).split("\n")).toHaveLength(61);
-    expect(asChunks(await chunks(app, id))).toEqual(await full());
+    expect(await lineOf(app, "om_new")).toEqual({ source_id: id, line: 161 });
+    expect((await sourceText(app, id)).split("\n")).toHaveLength(161);
+    const grown = await segments(app, id);
+    sound(grown, (await sourceText(app, id)).split("\n"));
+    expect(grown.slice(0, before.length - 1)).toEqual(edited.slice(0, -1));
     // The same messages again change nothing.
-    expect((await save([msg("om_new", T + 99_000)], app)).status).toBe("unchanged");
+    expect((await save([msg("om_new", T + 999_000)], app)).status).toBe("unchanged");
   });
 
   it("finds a line written as text only, older than the stored rows, and reuses it", async () => {

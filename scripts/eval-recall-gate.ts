@@ -12,6 +12,8 @@
  * For each threshold it reports, on positive queries, how often something is added and how
  * often that includes a relevant memory, the precision of what is added, and on negative
  * queries how often anything is added at all (all of it noise).
+ * It also says how well ordinary search ranks the same memories, none of which has a question written for it:
+ * by their words alone, and with their vectors.
  *
  * --rerank: the gate is the reranker's relevance instead (candidates: cosine ≥ RERANK_PREFILTER,
  * as passiveRecall does); MODEL is a model id or directory (default rerank.model).
@@ -20,9 +22,11 @@ process.removeAllListeners("warning");
 const { existsSync, readFileSync } = await import("node:fs");
 const { join } = await import("node:path");
 const { App } = await import("../src/core/app.ts");
+const { all } = await import("../src/core/db.ts");
 const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
 const { remember } = await import("../src/context/memory/store.ts");
 const { passiveRecall, RERANK_PREFILTER } = await import("../src/context/memory/passive.ts");
+const { search } = await import("../src/context/search/search.ts");
 const { embedPending, embedPendingRows } = await import("../src/context/search/vectors/embeddings.ts");
 
 const args = process.argv.slice(2);
@@ -74,14 +78,24 @@ for (const q of read(posPath) as Q[]) pos.push({ q, hits: await top(q) });
 const neg: typeof pos = [];
 for (const q of read(negPath) as Q[]) neg.push({ q, hits: await top(q) });
 
-// Ranking quality of the memory vectors themselves (no gate).
 const dcg = (g: number[]) => g.reduce((s, x, i) => s + (2 ** x - 1) / Math.log2(i + 2), 0);
-let ndcg = 0;
-for (const { q, hits } of pos) {
-  const ideal = Object.values(q.rels).sort((a, b) => b - a).slice(0, 10);
-  ndcg += dcg(hits.map((h) => q.rels[h.doc] ?? 0)) / (dcg(ideal) || 1);
+type Found = { q: Q; hits: { doc: string }[] };
+const ndcg = (found: Found[]) => {
+  const one = ({ q, hits }: Found) => dcg(hits.map((h) => q.rels[h.doc] ?? 0)) / (dcg(Object.values(q.rels).sort((a, b) => b - a).slice(0, 10)) || 1);
+  return ((100 * found.reduce((s, f) => s + one(f), 0)) / found.length).toFixed(2);
+};
+// Ranking quality of the memory vectors themselves (no gate).
+console.log(JSON.stringify({ memories: chars ? `first ${chars} chars` : "whole document", gate: rerank ? `rerank ${app.config.rerank.model}` : "cosine", pos: pos.length, neg: neg.length, "nDCG@10": ndcg(pos) }));
+const docs = new Map((await all<{ id: string; tags: string }>(app.db, "select id, tags from memories")).map((m) => [m.id, docOf(JSON.parse(m.tags))]));
+for (const vector of [false, true]) {
+  const found: Found[] = [];
+  for (const { q } of pos) {
+    const hits = await search(app, q.text, { userId: "owner", only: ["memory"], limit: 10, rerank: false, routes: { vector, asks: vector } });
+    found.push({ q, hits: hits.map((h) => ({ doc: docs.get(h.id) ?? "" })) });
+  }
+  const answered = found.filter(({ q, hits }) => hits.some((h) => q.rels[h.doc])).length;
+  console.log(JSON.stringify({ search: vector ? "words and vectors" : "words", "nDCG@10": ndcg(found), "answer in the first 10": `${((100 * answered) / found.length).toFixed(1)}%` }));
 }
-console.log(JSON.stringify({ memories: chars ? `first ${chars} chars` : "whole document", gate: rerank ? `rerank ${app.config.rerank.model}` : "cosine", pos: pos.length, neg: neg.length, "nDCG@10": ((100 * ndcg) / pos.length).toFixed(2) }));
 
 const pct = (x: number, d: number) => (d ? ((100 * x) / d).toFixed(1) : "-");
 console.log("threshold | pos: any added | pos: relevant added | precision of added | avg added | neg: any added | neg avg added");

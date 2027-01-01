@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.stubEnv("OMEM_POSTGRES_URL", ""); vi.stubEnv("OMEM_POSTGRES_PASSWORD", "fixture"); vi.stubEnv("OMEM_DATABASE_BACKEND", "");
 });
 afterEach(() => vi.unstubAllEnvs());
-const kinds=["chunk","page","memory","requirement"] as const;
+const kinds=["chunk","row"] as const;
 const reason=textPostgresSkipReason();
 it("regenerates local PostgreSQL index state independently of the baseline",()=>{
   expect(readFileSync(new URL("../../../../schema/postgres/text-index-state.sql",import.meta.url),"utf8")).toBe(postgresTextStateDdl);
@@ -42,10 +42,10 @@ it.skipIf(!!reason)("keeps the old index, dual writes, resumes after server rest
   const app=await sqliteTestApp();app.config.embeddings.provider="none";await seedTextFixture(app);
   try {await withTextPostgres(async(rank,db,pg)=>{
     await copyTextMainTables(app.db,db);
-    for(const kind of kinds) {let after="";for(;;){const b=await reindexTextBatch(app,rank,kind,{job:"full",after,limit:100},db);if(b.done)break;after=b.nextCursor;}}
+    for(const kind of kinds) {let after="";for(;;){const b=await reindexTextBatch(db,rank,kind,{after,limit:100});if(b.done)break;after=b.nextCursor;}}
     const original=(await rank.query("chunk",{terms:["退款"],limit:1000})).map(h=>h.id);
     const index=await PostgresTextSwitch.open(app,db);
-    // This fixture has just completed all four ts_rank rebuilds.
+    // This fixture has just completed both ts_rank rebuilds.
     await run(db,"insert into text_index_state(singleton,active,building,kind,cursor) values(1,'ts_rank',null,'chunk','')");
     await index.select("bm25");
     expect(await index.state()).toMatchObject({active:"ts_rank",building:"bm25",kind:"chunk",cursor:""});
@@ -143,7 +143,7 @@ it.skipIf(!!reason)("prints the selected ranking in setup --check and only reads
   });} finally {app.db.close();rmSync(app.home,{recursive:true,force:true});}
 },60000);
 
-it.skipIf(!!reason)("fully builds an unrecorded index even when all four ts_rank tables already exist",async()=>{
+it.skipIf(!!reason)("fully builds an unrecorded index even when both ts_rank tables already exist",async()=>{
   const app=await sqliteTestApp();app.config.embeddings.provider="none";await seedTextFixture(app);
   try {await withTextPostgres(async(rank,db)=>{
     await copyTextMainTables(app.db,db);const index=await PostgresTextSwitch.open(app,db);await index.select("ts_rank");
@@ -153,18 +153,18 @@ it.skipIf(!!reason)("fully builds an unrecorded index even when all four ts_rank
     expect(await rank.query("chunk",{terms:["退款"],limit:5})).toHaveLength(5);
   });} finally{app.db.close();rmSync(app.home,{recursive:true,force:true});}
 },60000);
-it.skipIf(!!reason)("rebuilds pages while an owner writer holds the main row without reversing lock order",async()=>{
+it.skipIf(!!reason)("rebuilds rows while a writer holds the main row without reversing lock order",async()=>{
   const app=await sqliteTestApp();app.config.embeddings.provider="none";await seedTextFixture(app);
   try {await withTextPostgres(async(rank,db,pg)=>{
     await copyTextMainTables(app.db,db);const index=await PostgresTextSwitch.open(app,db);await index.select("ts_rank");await index.rebuild();
-    await index.select("bm25");while((await index.state())!.kind!=="page") await index.step();
-    const record=(await prepareTextBatch(app,rank,"page",{job:"full",after:"",limit:1})).records[0];
+    await index.select("bm25");while((await index.state())!.kind!=="row") await index.step();
+    const record=(await prepareTextBatch(rank,"row",{after:"",limit:1})).records[0];
     const parentPid=(await one<{pid:number}>(db,"select pg_backend_pid() pid"))!.pid;
     let ready!:()=>void,failed!:(e:unknown)=>void,done!:()=>void,doneFailed!:(e:unknown)=>void;
     const locked=new Promise<void>((resolve,reject)=>{ready=resolve;failed=reject;});
     const completed=new Promise<void>((resolve,reject)=>{done=resolve;doneFailed=reject;});
     void completed.catch(()=>{});
-    const worker=new Worker(new URL("./text-index-page-writer.ts",import.meta.url),{workerData:{dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:pg.connection,parentPid,record}});
+    const worker=new Worker(new URL("./text-index-row-writer.ts",import.meta.url),{workerData:{dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:pg.connection,parentPid,record}});
     worker.on("message",message=>{if(message==="locked")ready();else if(message==="done")done();else if(message.error){failed(new Error(message.error));doneFailed(new Error(message.error));}});
     worker.on("error",error=>{failed(error);doneFailed(error);});
     try {await locked;await expect((()=>index.step())()).resolves.not.toThrow();await completed;await index.rebuild();expect(await index.state()).toMatchObject({active:"bm25",building:null});}

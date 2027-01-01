@@ -57,6 +57,8 @@ describe("dedicated question replacement APIs", async () => {
   afterAll(async () => { await server.close(); stopWorker(); app.db.close(); });
   const ask = "按钮点了没有反应";
   const nextAsk = "页面打开以后一直空白";
+  const questions = (item: string) => all(app.db, "select text from search_rows where item=? and part='ask' order by id", item);
+  const worded = async (item: string) => (await (await textIndex(app)).query("row", { terms: ["空白"], limit: 10 })).filter(r => r.data.item === item);
 
   it("replaces and clears page questions without writing or certifying the page again", async () => {
     const source = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "guide", title: "协议", text: "旧协议" });
@@ -82,12 +84,12 @@ describe("dedicated question replacement APIs", async () => {
     expect(await all(app.db, "select id from runs")).toEqual(runs);
     expect(Number(git(app.libraryDir, ["rev-list", "--count", "HEAD"]).stdout)).toBe(commits + 1);
     expect(git(app.libraryDir, ["log", "-1", "--format=%s"]).stdout).toContain("改问法");
-    expect(await all(app.db, "select ask from ask_vectors where target_id=?", p.id)).toEqual([{ ask: nextAsk }]);
-    expect(await (await textIndex(app)).query("page", { terms: ["空白"], limit: 10 })).toHaveLength(1);
+    expect(await questions(p.id)).toEqual([{ text: nextAsk }]);
+    expect(await worded(p.id)).toHaveLength(1);
     expect((await server.inject({ method: "PUT", url, payload: { asks: [] } })).json()).toEqual({ asks: [] });
     expect((await readPage(app, "personal", p.slug)).meta.asks).toEqual([]);
-    expect(await all(app.db, "select ask from ask_vectors where target_id=?", p.id)).toHaveLength(0);
-    expect(await (await textIndex(app)).query("page", { terms: ["空白"], limit: 10 })).toHaveLength(0);
+    expect(await questions(p.id)).toEqual([]);
+    expect(await worded(p.id)).toEqual([]);
     const audit = await all<{ actor: string; detail: string }>(app.db, "select actor,detail from audit_events where action='wiki.asks' and target=? order by id", p.id);
     expect(audit.map(a => [a.actor, JSON.parse(a.detail)])).toEqual([["owner", { before: 1, after: 1 }], ["owner", { before: 1, after: 0 }]]);
   });
@@ -95,7 +97,10 @@ describe("dedicated question replacement APIs", async () => {
   it("replaces and clears memory questions preserving author, review, vector and version chain", async () => {
     const original = await remember(app, { spaceId: "personal", kind: "experience", subject: "协议校验", content: "核对协议版本" });
     const m = await supersede(app, original.id, { content: "核对版本再检查声明", asks: [ask] });
-    await run(app.db, "update memories set reviewed_at='2026-12-01',review_verdict='rewrite',reviewed_by='reviewer',review_note='原结论',embedding=? where id=?", new Uint8Array([1, 2, 3]), m.id);
+    await run(app.db, "update memories set reviewed_at='2026-12-01',review_verdict='rewrite',reviewed_by='reviewer',review_note='原结论' where id=?", m.id);
+    await run(app.db, "update search_rows set embedding=? where item=? and part='body'", new Uint8Array([1, 2, 3]), m.id);
+    const body = () => all(app.db, "select id,text,version,hex(embedding) vector from search_rows where item=? and part='body'", m.id);
+    const [{ version: _, ...indexed }] = await body();
     const before = (await one<Record<string, unknown>>(app.db, "select * from memories where id=?", m.id))!;
     const history = await memoryHistory(app, m.id);
     const count = await one(app.db, "select count(*) n from memories");
@@ -106,10 +111,12 @@ describe("dedicated question replacement APIs", async () => {
     expect({ ...after, asks: before.asks, updated_at: before.updated_at }).toEqual(before);
     expect((await memoryHistory(app, m.id)).map(x => x.id)).toEqual(history.map(x => x.id));
     expect(await one(app.db, "select count(*) n from memories")).toEqual(count);
-    expect(await (await textIndex(app)).query("memory", { terms: ["空白"], limit: 10 })).toHaveLength(1);
+    expect(await body()).toMatchObject([{ ...indexed, vector: "010203" }]);
+    expect(await questions(m.id)).toEqual([{ text: nextAsk }]);
+    expect(await worded(m.id)).toHaveLength(1);
     expect((await server.inject({ method: "PUT", url, payload: { asks: [] } })).json()).toEqual({ asks: [] });
-    expect(await all(app.db, "select ask from ask_vectors where target_id=?", m.id)).toHaveLength(0);
-    expect(await (await textIndex(app)).query("memory", { terms: ["空白"], limit: 10 })).toHaveLength(0);
+    expect(await questions(m.id)).toEqual([]);
+    expect(await worded(m.id)).toEqual([]);
     const audit = await all<{ actor: string; detail: string }>(app.db, "select actor,detail from audit_events where action='memory.asks' and target=? order by id", m.id);
     expect(audit.map(a => [a.actor, JSON.parse(a.detail)])).toEqual([["owner", { before: 1, after: 1 }], ["owner", { before: 1, after: 0 }]]);
   });

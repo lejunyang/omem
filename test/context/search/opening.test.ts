@@ -7,7 +7,7 @@ import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { openingLeads } from "../../../src/context/search/opening/opening.ts";
-import { embedPending, embedPendingPages, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-inputs.ts";
 import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
 import { unpackCandidates } from "../../../src/context/search/candidates.ts";
@@ -39,7 +39,7 @@ async function setup() {
   };
   return { app, add };
 }
-const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingPages(app)) {} };
+const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingRows(app)) {} };
 const ask = (app: App, over: Partial<TurnLeadsInput> = {}) => openingLeads(app, { runId: null, about: "为什么连不上网关", problem: "为什么连不上网关", origin: null, continuing: false, spaceId: "team", readable: null, userId: "owner", materials: true, pages: true, exclude: new Set(), conversationId: null, limit: 8, ...over });
 afterEach(resetEmbedder);
 

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { syncChatMembers } from "../../../src/adapters/channels/lark/auth/lark-readers-sync.ts";
+import { idleMemoriesAside } from "../../../src/context/memory/idle.ts";
 import { recordRecalls } from "../../../src/context/memory/recall-stats.ts";
 import { remember } from "../../../src/context/memory/store.ts";
-import { idleMemoriesAside } from "../../../src/context/search/asks/ask-vectors.ts";
 import { backgroundRows, closeReadProcess, readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
 import { peopleDue } from "../../../src/context/work/work-state-job.ts";
 import * as db from "../../../src/core/db.ts";

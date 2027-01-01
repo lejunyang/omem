@@ -6,16 +6,19 @@ import type { App } from "../../../../src/core/app.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, personalSpaceId } from "../../../../src/core/users.ts";
+import { planRecut, recutSome } from "../../../../src/context/sources/chunk-index.ts";
 import { recordFinding, reviseFinding, type FindingInput } from "../../../../src/context/sources/findings.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { openingLeads } from "../../../../src/context/search/opening/opening.ts";
 import { presentHits } from "../../../../src/context/search/present.ts";
 import { search } from "../../../../src/context/search/search.ts";
-import { embedPending, embedPendingFindings, embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingFindings, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { embeddedVectorCounts, pendingVectorCount } from "../../../../src/context/search/vectors/embedding-index.ts";
 import { pendingFindings } from "../../../../src/context/search/vectors/finding-vectors.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
 import { hitFilter } from "../../../../src/kernel/identity/visibility.ts";
 import { testApp } from "../../../helpers.ts";
+import { cutAsBefore } from "../../sources/chat/chat-lines.ts";
 
 // What was said in the chat is far from the question; what was noted of it is near.
 const NEAR: [RegExp, number][] = [[/付款回调超时/, 1], [/网关证书/, 0.8], [/排班/, 0.1]];
@@ -38,9 +41,9 @@ async function setup() {
   const note = (input: Partial<FindingInput> & { summary: string; refs: string[] }) => recordFinding(app, { kind: "result", ...input }, { userId: "owner", runId: null, by: "ingest" });
   return { app, chat, secret, note };
 }
-const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingPages(app)) {} while (await embedPendingFindings(app)) {} };
+const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingRows(app)) {} while (await embedPendingFindings(app)) {} };
 const found = async (app: App, userId: string, query: string, extra: object = {}) =>
-  (await search(app, query, { userId, visible: await hitFilter(app, userId), types: ["chunk"], ...extra })).filter((h) => h.via.includes("整理结果"));
+  (await search(app, query, { userId, visible: await hitFilter(app, userId), only: ["sources"], ...extra })).filter((h) => h.via.includes("整理结果"));
 afterEach(resetEmbedder);
 
 describe("materials by what was noted when they were read", () => {
@@ -58,7 +61,7 @@ describe("materials by what was noted when they were read", () => {
     expect(hits[0]).not.toHaveProperty("said");
     expect((await presentHits(app, hits, "付款回调超时怎么处理"))[0].display.text).toContain("回滚后恢复");
     // Turned off; another kind of material; another space.
-    for (const extra of [{ routes: { findings: false } }, { sourceKinds: ["doc"] }, { spaces: ["personal"] }]) expect(await found(app, "lin", "付款回调超时怎么处理", extra)).toEqual([]);
+    for (const extra of [{ routes: { findings: false } }, { only: ["doc"] }, { spaces: ["personal"] }]) expect(await found(app, "lin", "付款回调超时怎么处理", extra)).toEqual([]);
     app.db.close();
   });
 
@@ -128,6 +131,39 @@ describe("materials by what was noted when they were read", () => {
     // Its vector goes, and is not made again.
     expect(await embedPendingFindings(app)).toBe(0);
     expect([(await one<{ n: number }>(app.db, "select count(*) n from source_findings where embedding is not null"))!.n, await pendingFindings(app)]).toEqual([0, 0]);
+    app.db.close();
+  });
+
+  it("brings back the piece of a long message the sentence is about", async () => {
+    const { app, note } = await setup();
+    const log = `[12-06 09:00] 小王：${"日志里都是别的内容。".repeat(400)}最后一行是网关返回五百。${"再往后又是别的内容。".repeat(300)}`;
+    const chat = (await upsertSource(app, { spaceId: "team", kind: "chat", uri: "lark:oc_3", title: "日志群", text: ["[12-06 08:59] 小林：发一下日志", log, "[12-06 09:10] 小林：好了"].join("\n") })).id;
+    await note({ summary: "付款回调超时的日志里，最后一行是网关返回五百。", refs: [`src:${chat}#L2`] });
+    await ready(app);
+    const [hit] = await found(app, "lin", "付款回调超时怎么处理");
+    expect([hit.sourceId, hit.lineStart, hit.lineEnd]).toEqual([chat, 2, 2]);
+    expect((await one<{ text: string }>(app.db, "select text from chunks where id = ?", Number(hit.id)))!.text).toContain("最后一行是网关返回五百。");
+    app.db.close();
+  });
+
+  it("brings them back from a chat that was cut another way since, and a page's citation stays on its line", async () => {
+    const { app, chat, note } = await setup();
+    await cutAsBefore(app, chat);
+    await note({ summary: "付款回调超时是网关升级引起的，回滚后恢复。", refs: [`src:${chat}#L1-L3`] });
+    await note({ summary: "网关证书已经换好。", refs: [`src:${chat}#L64`], topic: "证书" });
+    await writePage(app, "team", "cases/证书", { meta: { title: "证书过期" }, body: `证书已经换好。[依据](src:${chat}#L64)` });
+    const look = async () => {
+      await ready(app);
+      const hits = await found(app, "lin", "付款回调超时怎么处理");
+      const [cite] = await all<{ line: number; fresh: number }>(app.db, "select c.line_start line, c.hash = s.hash fresh from page_cites c join sources s on s.id = c.source_id where c.source_id = ?", chat);
+      const held = await all<{ text: string }>(app.db, "select text from chunks where source_id = ? and line_start <= ? and line_end >= ?", chat, cite.line, cite.line);
+      expect([cite, held.every((c) => c.text.includes("证书换好了")), held.length > 0]).toEqual([{ line: 64, fresh: 1 }, true, true]);
+      return hits.map((h) => [h.lineStart, h.lineEnd]);
+    };
+    expect(await look()).toEqual([[1, 24], [41, 64]]);
+    expect((await recutSome(app, (await planRecut(app, chat))!, 100))!.done).toBe(true);
+    const [first, last] = await look();
+    expect([first[0], first[1]! >= 3, first[1] !== 24, last[1]]).toEqual([1, true, true, 64]);
     app.db.close();
   });
 

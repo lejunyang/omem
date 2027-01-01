@@ -8,7 +8,7 @@ import { MemoryIndex, pruneVectorLog, vectorIndex, type GraphOptions } from "../
 import { buildGraph } from "../../../src/context/search/vectors/vector-graph-build.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
-import { mysqlPlan, postgresPlan, queryPlan, sqlitePlan } from "../../db-backends.ts";
+import { mysqlPlan, postgresPlan, queryPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 
 const vec = (i: number) => {
@@ -329,33 +329,28 @@ describe("vectors stored packed", () => {
     }
   });
 
-  it("finds the chunks waiting for a vector through their index, not by reading the table", async () => {
+  it("finds the chunks waiting for a vector through their index, the latest and the oldest of a space, and sorts none", async () => {
     const app = await testApp();
     const { embedPending, setEmbedderForTests } = await import("../../../src/context/search/vectors/embeddings.ts");
     await fill(app, "personal", 300, spread);
     await createSpace(app, { id: "wt-review", name: "评审用的工作区" });
     await fill(app, "wt-review", 5, spread);
-    await tx(app.db, async () => {
-      const rows = await all<{ id: number }>(app.db, "select id from chunks where space_id = 'personal' order by id limit 3");
-      await run(app.db, "update chunks set embedding = null where space_id = 'wt-review' or id in (?,?,?)", ...rows.map(row => row.id));
-    });
-    const sql = "select id, space_id, title, path, text from chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%' limit ?";
-    const plan = await sqlitePlan(app.db, sql, 32);
-    if (plan) expect(plan.join(" ")).toMatch(/USING INDEX chunks_unembedded/);
-    else if (db.dbBackend(app.db) === "mysql") {
-      const mysql = (await mysqlPlan(app.db, sql, [32]))!.rows;
-      expect(mysql[0].key).toBe("chunks_unembedded");
-      expect(mysql[0].type).not.toBe("ALL");
-    }
-    else {
-      // `not like` cannot be an index condition: the partial index (embedding is null) is walked, the table is not.
-      const pg = (await postgresPlan(app.db, "select id, space_id, title, path, text from chunks where embedding is null and space_id not like 'wt-%' limit ?", [32], ["chunks_unembedded"]))!;
-      expect(pg).toContain("chunks_unembedded"); expect(pg).not.toMatch(/Seq Scan on chunks\b/);
-    }
+    await run(app.db, "update chunks set embedding = null where space_id = 'wt-review' or ord < 40");
     setEmbedderForTests({ id: "t", embed: async (texts) => texts.map((_, i) => spread(i)) });
+    const asked = [vi.spyOn(db, "one"), vi.spyOn(db, "all")];
     try {
       await run(app.db, "insert into kv(key, value) values('embedding_model', 't') on conflict(key) do update set value = excluded.value");
-      expect(await embedPending(app)).toBe(3);
+      expect(await embedPending(app)).toBe(32);
+      const lookups = asked.flatMap((s) => s.mock.calls as [unknown, string, ...db.SqlParams][]).filter(([, sql]) => sql.includes("chunks_unembedded"));
+      for (const s of asked) s.mockRestore();
+      expect(lookups).toHaveLength(3);
+      for (const [, sql, ...params] of lookups) {
+        const plan = await sqlitePlan(app.db, sql, ...params), mysql = await mysqlPlan(app.db, sql, params), pg = await postgresPlan(app.db, sql, params, ["chunks_unembedded"]);
+        if (plan) { expect(plan.join("\n")).toMatch(/SEARCH .*INDEX chunks_unembedded \(space_id/); expect(plan.join("\n")).not.toContain("TEMP B-TREE"); }
+        if (mysql) { expect(mysql.rows.map((r) => r.key)).toContain("chunks_unembedded"); expect(mysql.rows.map((r) => r.Extra).join("\n")).not.toContain("filesort"); }
+        if (pg) { expect(usesIndex(pg, "chunks_unembedded"), pg).toBe(true); expect(pg).not.toMatch(/Sort|Seq Scan on chunks\b/); }
+      }
+      expect(await embedPending(app)).toBe(8);
       expect(await embedPending(app)).toBe(0);
       // A review's worktree index stays without vectors.
       expect((await one<{ n: number }>(app.db, "select count(*) n from chunks where embedding is null"))!.n).toBe(5);
