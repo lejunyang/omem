@@ -21,7 +21,7 @@ function scope(e:SqlEntry) {
   if (!e.static) return "动态";
   if (SQLITE_FILE_MODULES.some(m=>m.file===e.file)) {
     const dml=["select","insert","update","delete"].includes(e.kind) || /^(begin|commit|rollback)$/i.test(e.sql);
-    if(!dml || /\b(?:pull_entry_\w+|pull_(?:source_keys|assets|bytes|mappings|pairs|moves)|connections|dbstat|sqlite_sequence)\b|\b(?:from|join|into|update)\s+(?:r|main|entry_pull|src)\./i.test(e.sql)) return "SQLite 文件";
+    if(!dml || /\b(?:pull_entry_\w+|pull_(?:source_keys|assets|bytes|mappings|pairs|moves)|connections|dbstat|sqlite_sequence|sqlite_schema|pragma_table_list)\b|\b(?:from|join|into|update)\s+(?:r|main|entry_pull|src)\./i.test(e.sql)) return "SQLite 文件";
   }
   if (e.origin==="migration" || e.file==="src/core/db.ts" && e.function==="openDb") return "历史迁移";
   if (e.file.includes("search/postgres/") || /json_array_elements_text\(/.test(e.sql)) return "PostgreSQL 检索";
