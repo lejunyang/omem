@@ -305,6 +305,10 @@ if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outlin
   await saveSection(app, "shop", section, { ...opt, mappings: [
     { field: "usage", heading: "什么时候用", mode: "required" }, { field: "warning", heading: "注意事项", mode: "hint" },
   ] }, "owner");
+  await saveSection(app, "shop", "refund-cases", {
+    name: "案例", folder: "refund/cases", kind: "case", answers: "退款金额异常时怎么核对原因", when: "多退、金额不符、优惠分摊为负",
+    body: "## 现象和范围\n\n说明哪些订单受影响。\n\n## 检查步骤\n\n写明核对方法和处理结果。",
+  }, "owner");
 }
 
 async function demoDefinitions(space: string, user: string) {
@@ -349,13 +353,14 @@ const coupon = (await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "do
 await writePage(app, "shop", "index", { meta: { title: "示例商城 Wiki", summary: "退款改造相关的规则、流程和排查案例", kind: "index" }, body: "从 [[refund/index|退款改造]] 开始读；线上问题先看 [[refund/cases/partial-shipment-over-refund|排查案例]]。\n" }, { actor: "wiki-writer" });
 await writePage(app, "shop", "overview", { meta: { title: "项目概览", summary: "示例商城的模块和阅读路线", kind: "guide" }, body: "示例商城分订单、支付、退款三个模块；退款改造见 [[refund/amount]]。\n" }, { actor: "wiki-writer" });
 await writePage(app, "shop", "refund/index", { meta: { title: "退款改造", summary: "规则、上线和排查案例", kind: "index" }, body: "退款改造的规则在 [[refund/amount]]，上线步骤在 [[refund/release]]，历史问题按 [[refund/cases/partial-shipment-over-refund|案例]] 查。\n" }, { actor: "wiki-writer" });
-await writePage(app, "shop", "refund/cases/partial-shipment-over-refund", { meta: { title: "部分发货多退了钱", summary: "旧算法按整单金额退款，部分发货的订单会多退", kind: "case", asks: ["用户只收到一件却退了全款", "部分发货多退款怎么排查"] }, body: "现象：部分发货的订单退款金额大于已发货金额。原因见 [[refund/amount]]（[群聊](src:" + chat + "#L1-L1)）。\n" }, { actor: "wiki-writer" });
-await writePage(app, "shop", "refund/cases/coupon-negative", { meta: { title: "满减分摊出现负数", summary: "尾差处理不当会让某一行分摊成负数", kind: "case" }, body: "满减分摊时最后一行承担尾差，优惠大于实付时会出现负数（[群聊](src:" + chat + "#L6-L6)）。\n" }, { actor: "wiki-writer" });
+await writePage(app, "shop", "refund/cases/partial-shipment-over-refund", { meta: { title: "部分发货多退了钱", summary: "旧算法按整单金额退款，部分发货的订单会多退", kind: "case", section: "refund-cases", asks: ["用户只收到一件却退了全款", "部分发货多退款怎么排查"] }, body: "现象：部分发货的订单退款金额大于已发货金额。原因见 [[refund/amount]]（[群聊](src:" + chat + "#L1-L1)）。\n" }, { actor: "wiki-writer" });
+await writePage(app, "shop", "refund/cases/coupon-negative", { meta: { title: "满减分摊出现负数", summary: "尾差处理不当会让某一行分摊成负数", kind: "case", section: "refund-cases" }, body: "满减分摊时最后一行承担尾差，优惠大于实付时会出现负数（[群聊](src:" + chat + "#L6-L6)）。\n" }, { actor: "wiki-writer" });
 // 收起的三页：两页没人用过，一页并进了别的页。
 for (const [slug, title, body] of [["refund/weekly-1102", "退款改造周报（11 月第一周）", "本周完成金额分摊的联调。"], ["refund/old-flow", "旧退款流程", "人工审批后由财务打款。"], ["ops/sale-notes", "大促值班记录", "大促当天的值班安排和问题记录。"]])
   await writePage(app, "shop", slug, { meta: { title, kind: "guide" }, body }, { actor: "user" });
 await changeShelf(app, "owner", "shop", { slugs: ["refund/weekly-1102", "ops/sale-notes"], why: "写好以后没人用过" });
 await changeShelf(app, "owner", "shop", { slugs: ["refund/old-flow"], why: "已并进“退款改造”" });
+await writePage(app, "shop", "ops/index", { meta: { title: "运营规则", summary: "活动规则和优惠范围", kind: "index" }, body: "先看优惠券的适用范围和叠加条件。" }, { actor: "wiki-writer" });
 await writePage(app, "shop", "ops/coupon-stacking", { meta: { title: "优惠券叠加限制", summary: "同一订单最多叠加几张券", kind: "reference" }, body: "同一订单最多叠加两张券（[规则文档](src:" + coupon + "#L3-L3)）。\n" }, { actor: "wiki-writer" });
 await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "docs/优惠券叠加规则.md", title: "优惠券叠加规则", text: "# 优惠券叠加规则\n\n同一订单最多叠加三张券，其中满减券最多一张。\n" });
 await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "https://tenant.larkoffice.com/docx/DemoRefundPlan", title: "退款改造排期与分工（飞书文档）", meta: { wikiSpaceName: "示例商城", wikiPath: "项目文档 / 退款改造" }, text: [
@@ -3453,7 +3458,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
   { name: "wiki-outline", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
-    await p.getByLabel("让助理调整栏目").fill("保留退款规则，补一个问题排查栏目。写明怎么验证问题已修复，标出不再适用的旧做法。");
+    await p.getByLabel("让助理调整栏目").fill("把“案例”改叫“退款排查”，原来页面的链接不变。补上修复后怎么验证、哪些旧做法已经不再适用。");
     await p.mouse.move(4, 4);
   } },
   { name: "wiki-templates", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {

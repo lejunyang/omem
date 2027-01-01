@@ -90,6 +90,19 @@ describe("wiki folder tree", () => {
     expect(organizeNeeds([{ slug: "book/data/pay", title: "到账明细" }], [rule]).unnamed.map(x => x.folder)).not.toContain("book/data");
   });
 
+  it("子目录优先显示栏目名，其次看目录首页标题，保留原路径", () => {
+    const pages = ["refund/cases/index", "refund/cases/one", "constructor/one"].map(slug =>
+      ({ slug, title: slug.endsWith("/index") ? "退款排查" : "部分退款", staleSources: 0 }));
+    const parent = { id: "refund", folder: "refund", name: "退款规则" };
+    const child = { id: "trouble", folder: "refund/cases", name: "案例" };
+    for (const [sections, title] of [[[parent], "退款排查"], [[parent, child], "案例"]] as const) {
+      const [refund, other] = buildNav(pages, sections);
+      expect(refund.children[0]).toMatchObject({ title, folder: "refund/cases", slug: "refund/cases/index" });
+      expect(other.title).toBe("constructor");
+      expect(organizeNeeds(pages, [...sections]).unnamed).toEqual([{ folder: "constructor", count: 1 }]);
+    }
+  });
+
   it("names the folders omem writes to itself, and lists folders a reader of the pages cannot tell by name", () => {
     const nav = buildNav([
       { slug: "cases/login-loop", title: "登录后反复跳回登录页", staleSources: 0 },

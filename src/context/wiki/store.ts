@@ -48,7 +48,7 @@ export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSourc
   const folder = (path: string): NavNode => {
     const have = folders.get(path);
     if (have) return have;
-    const node: NavNode = { title: FOLDER_NAMES[path] ?? path.slice(path.lastIndexOf("/") + 1), folder: path, count: 0, stale: 0, children: [] };
+    const node: NavNode = { title: Object.hasOwn(FOLDER_NAMES, path) ? FOLDER_NAMES[path] : path.slice(path.lastIndexOf("/") + 1), folder: path, count: 0, stale: 0, children: [] };
     folders.set(path, node);
     folder(folderOf(path)).children.push(node);
     return node;
@@ -159,7 +159,7 @@ export function organizeNeeds(pages: (Pick<PageSummary, "slug"> & { title?: stri
     .map(([folder, l]) => ({ folder, count: l.length }))
     .sort((a, b) => b.count - a.count);
   const unnamed = [...under]
-    .filter(([f, u]) => !titled.has(f) && !FOLDER_NAMES[f] && !CJK.test(f.slice(f.lastIndexOf("/") + 1)) && u.cjk * 2 > u.n)
+    .filter(([f, u]) => !titled.has(f) && !Object.hasOwn(FOLDER_NAMES, f) && !CJK.test(f.slice(f.lastIndexOf("/") + 1)) && u.cjk * 2 > u.n)
     .map(([folder, u]) => ({ folder, count: u.n }))
     .sort((a, b) => (a.folder < b.folder ? -1 : 1));
   return { loose: loose.length >= LOOSE_PAGES ? loose : [], crowded, unnamed };

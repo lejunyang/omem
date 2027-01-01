@@ -28,6 +28,7 @@ const pageOptions = computed(() => {
       <label class="field"><span>栏目叫什么</span><input v-model="form.name" class="input" maxlength="40" placeholder="如 排查案例" /></label>
       <div class="field"><span>写成哪种页面</span><UiSelect v-model="form.kind" aria-label="写成哪种页面" :options="kindOptions" /></div>
     </div>
+    <span class="hint">目录树显示栏目名。只改名字时，保留下方的目录路径，原有链接仍能打开。</span>
     <label class="field">
       <span>用户会问什么</span>
       <textarea v-model="form.answers" class="textarea short" rows="2" maxlength="500" placeholder="如 出现某个现象时，先查什么、多半是什么原因、怎么处理" />
