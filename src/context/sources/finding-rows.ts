@@ -3,9 +3,9 @@ import { all, run } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
 import { andNot, type SkipRule, sourceColumns } from "../search/context-off.ts";
 import { searchRows } from "../search/read-process.ts";
-import { registerRowKind, type RowPlace } from "../search/rows/kinds.ts";
+import { registerRowKind, rowKind, type RowPlace } from "../search/rows/kinds.ts";
 import { nearRows } from "../search/rows/near.ts";
-import { indexItems } from "../search/rows/store.ts";
+import { indexItems, reconcileRows } from "../search/rows/store.ts";
 import { terms } from "../search/tokenize.ts";
 
 /**
@@ -48,6 +48,9 @@ export const reindexFindings = (app: App, ...ids: string[]) => indexItems(app, K
 /** 材料换了空间，说它的几条跟着换。别的由对账补上。 */
 export const moveFindings = (app: Pick<App, "db">, sourceId: string, spaceId: string) =>
   run(app.db, "update search_rows set space_id = ? where kind = 'findings' and item in (select id from source_findings where source_id = ?)", spaceId, sourceId);
+
+/** 别处的库合过来以后整张对一遍：新来的、换了空间的、被擦成空的都跟上。 */
+export const recheckFindings = (app: App) => reconcileRows(app, Infinity, [rowKind(KIND)]);
 
 export type FindingOptions = {
   limit: number; spaces?: readonly string[];
