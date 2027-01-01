@@ -191,20 +191,26 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     } finally { worker.stop(); }
   }, 60000);
   // 放在最后：前面的表和数据都改掉了。
-  it("页面、记忆、需求点并成一份索引的那一版：向量都搬过来，搬到一半断了接着搬，不搬成两份", async () => {
+  it("并成一份索引的那两版：向量都搬过来，搬到一半断了接着搬，不搬成两份", async () => {
     for (const table of ["memories", "pages", "req_nodes"]) await driver.native(`delete from ${table}`);
-    const installed = await structure(driver), dir = join(server.dir, "migrations"), name = "346-search-rows.sql";
+    const installed = await structure(driver), dir = join(server.dir, "migrations");
     for (const sql of [...mysqlBefore, ...oldLibrary("x'0000803f00000000'"), "update omem_schema_version set version=345"]) await driver.native(sql);
-    const script = readFileSync(join(schemaDir("mysql"), "migrations", name), "utf8"), write = (sql: string) => writeFileSync(join(dir, name), sql);
+    const write = (name: string, sql: string) => writeFileSync(join(dir, name), sql);
+    // 每版建了几样、搬完数据以后做什么。
+    const versions = [["346-search-rows.sql", 1, 'create table "rows_text"'], ["347-findings-and-uses.sql", 0, "alter table"]] as const;
+    const script = (name: string) => readFileSync(join(schemaDir("mysql"), "migrations", name), "utf8");
     mkdirSync(dir);
+    for (const [name] of versions) write(name, script(name));
     // 这以后的版本，新装的库里已经有了。
-    for (let version = 347; version <= requiredVersion(); version++) writeFileSync(join(dir, `${version}-later.sql`), "select 1;");
-    write(script.slice(0, script.indexOf('create table "rows_text"')) + "select 1 from absent;");
-    await expect(migrateMysql(driver, server.dir)).rejects.toMatchObject({ errno: 1146 });
-    // 搬数据的两句做完了，还没来得及记下。
-    await driver.native("delete from omem_schema_progress where version=346 and step>1");
-    write(script);
-    expect((await migrateMysql(driver, server.dir)).applied[0]).toBe(name);
+    for (let version = 348; version <= requiredVersion(); version++) write(`${version}-later.sql`, "select 1;");
+    for (const [name, made, next] of versions) {
+      write(name, script(name).slice(0, script(name).indexOf(next)) + "select 1 from absent;");
+      await expect(migrateMysql(driver, server.dir)).rejects.toMatchObject({ errno: 1146 });
+      // 搬数据的两句做完了，还没来得及记下。
+      await driver.native(`delete from omem_schema_progress where version=${parseInt(name)} and step>${made}`);
+      write(name, script(name));
+    }
+    expect((await migrateMysql(driver, server.dir)).applied[0]).toBe(versions[1][0]);
     expect(await structure(driver)).toBe(installed);
     expect(await driver.native("select distinct kind as k from text_df", [])).toEqual([{ k: "chunk" }]);
     try { await checkUpgraded(app); } finally { closeReadProcess(app); }

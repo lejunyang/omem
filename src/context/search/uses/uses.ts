@@ -25,8 +25,6 @@ const OPENED = 0.3;
 const HALF_LIFE_DAYS = 30;
 const PER_TURN = 12;
 
-const inJson = "in (select value from json_each(?))";
-
 // An item is a turn and has a row for each thing it searched with, so that a turn counts once, by the one nearest the question.
 // In no space: a question may be about any, and a provider kept to some of them is given none.
 registerRowKind({
@@ -35,7 +33,7 @@ registerRowKind({
   versions: "select run_id id, '1' version from search_uses",
   items: async (app, ids) => {
     const turns = new Map<string, { at: string; texts: string[] }>();
-    for (const r of await all<{ run_id: string; at: string; text: string }>(app.db, `select run_id, at, text from search_uses where run_id ${inJson} order by id`, JSON.stringify(ids))) {
+    for (const r of await all<{ run_id: string; at: string; text: string }>(app.db, "select run_id, at, text from search_uses where run_id in (select value from json_each(?)) order by id", JSON.stringify(ids))) {
       const turn = turns.get(r.run_id) ?? { at: r.at, texts: [] };
       turn.texts.push(r.text);
       turns.set(r.run_id, turn);
@@ -59,7 +57,7 @@ export async function recordUses(app: App, use: SearchUse) {
 }
 /** After the words of these were changed where they are kept. */
 export const reindexUses = async (app: App, ids: readonly number[]) =>
-  indexItems(app, "uses", (await all<{ run_id: string }>(app.db, `select distinct run_id from search_uses where id ${inJson}`, JSON.stringify(ids))).map((r) => r.run_id));
+  indexItems(app, "uses", (await all<{ run_id: string }>(app.db, "select distinct run_id from search_uses where id in (select value from json_each(?))", JSON.stringify(ids))).map((r) => r.run_id));
 
 /** The experience arm only compares a reader's own identified turns. No text or answers are read here. */
 export const hasExperience = async (app: App, reader: string, at: string) => !!await one(app.db,
@@ -91,7 +89,7 @@ export async function useMatches(app: App, q: Float32Array, o: UseOptions): Prom
   // Nothing much like it was asked before: what the less alike ones used would be a guess.
   if (!near.length || (!from && near[0].score < NEAREST)) return [];
   const used = new Map((await searchRows<{ run_id: string; text: string; at: string; cited: string; opened: string }>(app, "uses.turns",
-    `select run_id, text, at, cited, opened from search_uses where run_id ${inJson} and at < ?`, JSON.stringify(near.map((n) => n.item)), at)).map((u) => [`${u.run_id} ${u.text}`, u]));
+    "select run_id, text, at, cited, opened from search_uses where run_id in (select value from json_each(?)) and at < ?", JSON.stringify(near.map((n) => n.item)), at)).map((u) => [`${u.run_id} ${u.text}`, u]));
   const weights = new Map<string, number>();
   for (const n of near) {
     const u = used.get(`${n.item} ${n.text}`);
@@ -103,7 +101,7 @@ export async function useMatches(app: App, q: Float32Array, o: UseOptions): Prom
     for (const id of json<string[]>(u.opened, [])) if (!cited.includes(id)) weights.set(id, (weights.get(id) ?? 0) + w * OPENED);
   }
   const ranked = [...weights].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  const open = new Set((await searchRows<{ id: string }>(app, "uses.sources", `select id from sources where id ${inJson} and deleted_at is null${o.spaces ? ` and space_id ${inJson}` : ""}`,
+  const open = new Set((await searchRows<{ id: string }>(app, "uses.sources", `select id from sources where id in (select value from json_each(?)) and deleted_at is null${o.spaces ? " and space_id in (select value from json_each(?))" : ""}`,
     JSON.stringify(ranked), ...(o.spaces ? [JSON.stringify(o.spaces)] : []))).map((r) => r.id));
   const sources = ranked.filter((id) => open.has(id)).slice(0, o.limit);
   const passages = new Map((await nearPassages(app, q, sources)).map((p) => [p.sourceId, p.chunkId]));
@@ -119,7 +117,7 @@ export const usedIn = async (app: App, conversationId: string) =>
 export async function pruneUses(app: App, at = Date.now()): Promise<number> {
   const old = await all<{ id: number; run_id: string }>(app.db, "select id, run_id from search_uses where at < ? order by at limit 2000", runDataSince(at));
   if (old.length) await tx(app.db, async () => {
-    await run(app.db, `delete from search_uses where id ${inJson}`, JSON.stringify(old.map((u) => u.id)));
+    await run(app.db, "delete from search_uses where id in (select value from json_each(?))", JSON.stringify(old.map((u) => u.id)));
     await indexItems(app, "uses", old.map((u) => u.run_id));
   });
   return old.length;

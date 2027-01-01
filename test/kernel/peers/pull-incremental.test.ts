@@ -13,6 +13,7 @@ import { boot } from "../../../src/main.ts";
 import { readyHome, sqliteOnly, testApp } from "../../helpers.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
+import { recordFinding } from "../../../src/context/sources/findings.ts";
 import { getSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { moveSource } from "../../../src/context/sources/intake/archive.ts";
 import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
@@ -42,6 +43,7 @@ describe("the snapshot a pull takes", async () => {
   const rules = await importText(A, "handbook", { title: "报销制度", text: "# 报销制度\n\n差旅报销在出差结束后 30 天内提交。", kind: "doc" });
   const travel = await importText(A, "handbook", { title: "差旅标准", text: "# 差旅标准\n\n一线城市住宿每晚 600 元。", kind: "doc" });
   await remember(A, { spaceId: "handbook", kind: "fact", content: "报销期限是 30 天", sourceRefs: [`src:${rules.id}#L3`] });
+  await recordFinding(A, { kind: "result", summary: "住宿标准没有涨", refs: [`src:${travel.id}#L3`] }, { userId: "owner", runId: null, by: "ingest" });
   // The laptop already holds the same document under an id of its own (captured there earlier).
   const mine = await importText(B, "handbook", { title: "差旅标准", text: "# 差旅标准\n\n一线城市住宿每晚 600 元。", kind: "doc" });
   await run(B.db, "update sources set uri = (select uri from sources where id = ?) where id = ?", mine.id, mine.id);
@@ -51,6 +53,8 @@ describe("the snapshot a pull takes", async () => {
 
   let takenAt = "";
   let again = "";
+  /** What was noted of a material is found by a row of its own (search/rows/), which the laptop makes itself. */
+  const noted = () => all<{ text: string; space_id: string; place: string }>(B.db, "select text, space_id, place from search_rows where kind = 'findings'");
 
   pullIt("is built without the search chunks and code outline, and is otherwise the whole library", async () => {
     expect((await one<{ n: number }>(A.db, "select count(*) n from chunks"))!.n).toBeGreaterThan(0);
@@ -81,6 +85,8 @@ describe("the snapshot a pull takes", async () => {
     // The laptop's own copy of the travel document took the server's place; its search index was rebuilt here.
     expect((await all<{ title: string }>(B.db, "select title from sources where space_id = 'handbook' and deleted_at is null order by title")).map((s) => s.title)).toEqual(["差旅标准", "报销制度"]);
     expect((await one<{ n: number }>(B.db, "select count(*) n from chunks where source_id = ?", rules.id))!.n).toBeGreaterThan(0);
+    // By its own id of the document, too.
+    expect(await noted()).toEqual([{ text: "住宿标准没有涨", space_id: "handbook", place: JSON.stringify({ source: mine.id, from: 3, to: 3 }) }]);
   }, 60_000);
 
   pullIt("from then on carries only what changed, and still maps the ids of what it left out", async () => {
@@ -150,6 +156,7 @@ describe("the snapshot a pull takes", async () => {
     expect(await place(rules.id)).toBe("finance");
     expect(await place(mine.id)).toBe("finance");
     expect(await all<{ space_id: string }>(B.db, "select distinct space_id from chunks where source_id in (?, ?)", rules.id, mine.id)).toEqual([{ space_id: "finance" }]);
+    expect((await noted()).map((r) => r.space_id)).toEqual(["finance"]);
     expect((await one<{ n: number }>(B.db, "select count(*) n from sources where uri = (select uri from sources where id = ?) and deleted_at is null", mine.id))!.n).toBe(1);
     expect(await place(meals)).toBe("personal");
     // Pulled again, whole this time: nothing moves back or twice.

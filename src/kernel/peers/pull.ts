@@ -20,7 +20,7 @@ import { materialBlock } from "../identity/capture/blocks.ts";
 import { registeredExtensions } from "../modules/extension-points.ts";
 import { reindexMemory } from "../../context/memory/store.ts";
 import { reindexReqs } from "../../context/items/work/requirements.ts";
-import { recheckFindings } from "../../context/sources/finding-rows.ts";
+import { reconcileFindings } from "../../context/sources/finding-rows.ts";
 import { reindexSource } from "../../context/sources/store.ts";
 import { refTables } from "../../context/sources/links/duplicates.ts";
 import { catalogChanged } from "../../context/sources/catalog.ts";
@@ -558,7 +558,7 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
           }
         }
         // Few of them changed, but what the other side blanked is not to be found here any longer either.
-        await recheckFindings(app);
+        await reconcileFindings(app);
       }
     });
   } catch (e) {

@@ -39,7 +39,7 @@ registerRowKind({
       where f.superseded_at is null and f.retracted = 0 and s.deleted_at is null and f.created_at >= '${since().slice(0, 10)}'`;
   },
   items: async (app, ids) => (await all<FindingRow>(app.db, `select f.id, f.source_id, s.space_id, f.topic, f.summary, f.refs, f.created_at
-      from source_findings f join sources s on s.id = f.source_id where f.id ${inJson}`, JSON.stringify(ids)))
+      from source_findings f join sources s on s.id = f.source_id where f.id in (select value from json_each(?))`, JSON.stringify(ids)))
     .map((f) => ({ id: f.id, kind: KIND, spaceId: f.space_id, at: f.created_at, title: f.topic ?? "", rows: [{ part: "note", text: f.summary, place: placeOf(f) }] })),
 });
 
@@ -50,7 +50,7 @@ export const moveFindings = (app: Pick<App, "db">, sourceId: string, spaceId: st
   run(app.db, "update search_rows set space_id = ? where kind = 'findings' and item in (select id from source_findings where source_id = ?)", spaceId, sourceId);
 
 /** 别处的库合过来以后整张对一遍：新来的、换了空间的、被擦成空的都跟上。 */
-export const recheckFindings = (app: App) => reconcileRows(app, Infinity, [rowKind(KIND)]);
+export const reconcileFindings = (app: App) => reconcileRows(app, Infinity, [rowKind(KIND)]);
 
 export type FindingOptions = {
   limit: number; spaces?: readonly string[];
@@ -92,11 +92,11 @@ export async function findingMatches(app: App, vector: Float32Array, o: FindingO
   for (let i = 0; i < standing.length && found.size < o.limit; i += o.limit) {
     const some = standing.slice(i, i + o.limit);
     const passages = await searchRows<Passage>(app, "findings.passages",
-      `select id, source_id, line_start, line_end from chunks where source_id ${inJson} order by source_id, ord, id`, JSON.stringify([...new Set(some.map((n) => n.source))]));
+      "select id, source_id, line_start, line_end from chunks where source_id in (select value from json_each(?)) order by source_id, ord, id", JSON.stringify([...new Set(some.map((n) => n.source))]));
     const held = some.map((n) => ({ ...n, ids: covering(passages, n) }));
     // 一条长消息拆成的几片、搭着边的前后两片，盖住的行一样多：取用词和这句话重合最多的。
     const alike = held.flatMap((n) => (n.ids.length > 1 ? n.ids : []));
-    const words = new Map(alike.length ? (await searchRows<{ id: number; text: string }>(app, "findings.words", `select id, text from chunks where id ${inJson}`, JSON.stringify(alike))).map((c) => [c.id, new Set(terms(c.text))]) : []);
+    const words = new Map(alike.length ? (await searchRows<{ id: number; text: string }>(app, "findings.words", "select id, text from chunks where id in (select value from json_each(?))", JSON.stringify(alike))).map((c) => [c.id, new Set(terms(c.text))]) : []);
     for (const { ids, text, said } of held) {
       const asked = [...new Set(terms(text))], shared = ids.map((id) => asked.filter((t) => words.get(id)?.has(t)).length);
       const chunkId = ids[shared.indexOf(Math.max(...shared))];
