@@ -106,19 +106,26 @@ describe("question vectors", () => {
     app.db.close();
   });
 
-  it("keeps every no-question result and score unchanged after question-index rebuilds", async () => {
+  it("without questions keeps the pages' results and scores, and lets memories gain only what their own text is worth", async () => {
     const app = await setup();
     for (let i = 0; i < 5; i++) {
       await writePage(app, "personal", `p${i}`, { meta: { title: `服务协议${i}` }, body: `校验版本${i}` }, { commit: false });
       await remember(app, { spaceId: "personal", kind: "fact", subject: `服务协议${i}`, content: `校验版本${i}` });
     }
-    const before = await search(app, "服务协议 校验版本", { userId: "owner", types: ["page", "memory"] });
+    const find = () => search(app, "服务协议 校验版本", { userId: "owner", types: ["page", "memory"] });
+    const before = await find();
     await embedPendingMemories(app);
     expect(await embedPendingAsks(app)).toBe(0);
-    expect(await search(app, "服务协议 校验版本", { userId: "owner", types: ["page", "memory"] })).toEqual(before);
+    const after = await find();
     // Original RRF used one page list and one memory list with identical rank weights.
     expect(before.map(h => h.score)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4].map(rank => 1 / (61 + rank)));
-    expect(before.some(h => "matchedAsk" in h)).toBe(false);
+    expect(after.filter(h => h.type === "page")).toEqual(before.filter(h => h.type === "page"));
+    const memories = (hits: typeof after) => hits.filter(h => h.type === "memory");
+    expect(memories(after).map(h => h.via)).toEqual(Array(5).fill(["记忆", "记忆语义"]));
+    // The same five once more, in a list of the same weight.
+    const worth = (hits: typeof after) => memories(hits).reduce((sum, h) => sum + h.score, 0);
+    expect(worth(after)).toBeCloseTo(2 * worth(before), 10);
+    expect([...before, ...after].some(h => "matchedAsk" in h)).toBe(false);
     const old = (await all<{ id: string; embedding: Uint8Array }>(app.db, "select id,embedding from memories where status='active' and embedding is not null")).map(r => ({ id: r.id, score: 1 }));
     expect((await nearMemories(app, { text: "协议版本校验", spaces: null, threshold: 0.5, limit: 8 })).map(h => ({ id: h.memory.id, score: h.score }))).toEqual(old);
     app.db.close();
