@@ -14,6 +14,7 @@ import { citeIssues } from "../checks.ts";
 import { sectionOf } from "../outline/planning.ts";
 import type { Draft } from "../verify.ts";
 import { pageConflict } from "./revision.ts";
+import { checkNewPageLinks } from "./links.ts";
 import { extractCites, readPage, resolveSourceRef, writePage } from "./storage.ts";
 
 /** Nothing from the writer or checker grants the right to publish several turns later. */
@@ -29,6 +30,7 @@ export async function publishDraft(app: App, input: {
   const shared = (await findSpace(app, spaceId))?.kind !== "personal";
   const existed = draft.base !== null;
   const prior = existed ? await readPage(app, spaceId, slug) : undefined;
+  await checkNewPageLinks(app, { space: spaceId, slug }, draft.body, prior?.body, userId, spaces);
   const old = prior && await oldLinks(app, runId, userId, prior, [userId], spaces);
   const issues = await citeIssues(app, spaceId, draft.body, { userId, spaces, old, strictScope: true });
   if (issues.length) throw new HttpError(409, "草稿的引用已失效或无法核对，请重新核对材料后提交");

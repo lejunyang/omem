@@ -343,7 +343,7 @@ export async function writeAndVerify(ctx: RunContext) {
     pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、材料；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
     verify ? "提交后页面先作为草稿，由核对角色逐条对照材料和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
     verify && await examines(ctx, brief.slug, brief.kind) ? EXAM_NOTICE : "",
-    "其他已有/计划中的页面（需要时链接它们，不要重复讲）：\n" +
+    "只改本次指定的页面。相关主题先读已有页面，能打开再链接。其他页面：\n" +
       (pagesNow.length > 80 ? `${folderOverview(pagesNow)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看相关目录。` : pagesNow.map((p) => `- [[${p.slug}]] ${p.title}`).join("\n")),
   ]
     .filter(Boolean)
@@ -357,7 +357,7 @@ export async function writeAndVerify(ctx: RunContext) {
       const result = await role(ctx, "wiki-writer", spaceId, t, {
         spaces: [spaceId], readSpaces, reuse: true, hostSlot: stage,
         addTools: input.distillEvidence ? ["read_run", "stay_quiet"] : ["stay_quiet"],
-        denyTools: input.distillEvidence ? ["list_skills", "save_skill"] : undefined,
+        denyTools: input.distillEvidence ? ["add_asks", "list_skills", "save_skill"] : ["add_asks"],
       });
       return { result, draft: await draftOf(app, ctx.run.id) };
     });
@@ -403,7 +403,7 @@ export async function writeAndVerify(ctx: RunContext) {
     // Length is not the checker's call: over the limit, the host says so itself every round.
     const len = textLength(draft.body);
     const longPage = !checkOnly && !/(^|\/)index$/.test(draft.slug) && draft.kind !== "index" && len > SOFT_LENGTH;
-    if (longPage && !got.findings.some((f) => f.kind === "length")) got.findings.push({ quote: "（整页）", kind: "length", problem: `正文约 ${len} 字，超过 ${SOFT_LENGTH}，一页只回答一个问题`, basis: "宿主按正文字数统计（不计链接地址）", fix: "按用户的问题拆成几页，流水记录提炼成结论或移出，这页留结论和链接" });
+    if (longPage && !got.findings.some((f) => f.kind === "length")) got.findings.push({ quote: "（整页）", kind: "length", problem: `正文约 ${len} 字，超过 ${SOFT_LENGTH}，一页只回答一个问题`, basis: "宿主按正文字数统计（不计链接地址）", fix: "收窄到本页的问题，保留必要步骤、例外和依据。只链接已发布的页面，其他选题在回复中提出" });
     for (const f of got.findings) if (f.kind === "unsure") fromChecker.set((f.question ?? f.problem).trim(), { question: (f.question ?? f.problem).trim(), why: f.problem, refs: refsIn(`${f.basis} ${f.quote}`) });
     history.push({ round, findings: got.findings, summary: got.summary });
     ctx.event("status", { text: got.findings.length ? `核对第 ${round} 轮：${got.findings.length} 个问题` : `核对第 ${round} 轮：没有问题` });

@@ -74,6 +74,7 @@ const slots = () => roles.map((r) => r.slot);
 const record = async () => (await pageChecks(app, "personal", "guide/refund"))[0];
 
 it("都答得上：不多写一轮；问题取规划和页面现有的问法，开头单独考第一个，链接地址不给看", async () => {
+  await writePage(app, "personal", "guide/other", { meta: { title: "渠道单号", kind: "guide" }, body: "打开交易详情可以查到单号。" }, { commit: false });
   await writePage(app, "personal", "guide/refund", { meta: { title: "退款多久到账", summary: "示例", kind: "guide", asks: ["原来问过的「三天」问题"] }, body: "旧的示例正文。" }, { actor: "user" });
   await upsertSource(app, { spaceId: "personal", kind: "note", uri: "abc", title: "到账依据", text: "到账\n三天" });
   bodies = ["[到账](src:abc#L1-L2)三天，见 [[guide/other|渠道单号]]。\n\n## 细节\n\n后面的内容。"];

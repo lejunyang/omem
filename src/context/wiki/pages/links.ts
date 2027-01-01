@@ -8,6 +8,7 @@ import { sourceAddress, sourceAt } from "../../shared/addresses/source.ts";
 import { resolveAddress, sourceForReaders } from "../../shared/addresses/resolve.ts";
 import { liveId } from "../../../kernel/peers/live-citations.ts";
 import { oldKey, type OldLinks } from "../planning/old-links.ts";
+import { promotionReaders, teamPage } from "../proposals/links.ts";
 
 type Readers = { readers: readonly string[]; spaces?: readonly string[] | null; old?: OldLinks };
 export { citationOf } from "../../shared/addresses/markdown.ts";
@@ -23,6 +24,21 @@ export function extractLinks(body: string, base?: PageBase): string[] {
     }
   }
   return [...out];
+}
+
+/** 单页任务只给已经能打开的页面加入口。旧稿未改的页链仍按原有引用规则核对。 */
+export async function checkNewPageLinks(app: App, base: PageBase, body: string, before: string | undefined, user: string, spaces: readonly string[] | null) {
+  const checked = new Set(markdownLinks(before ?? "", base).map(l => l.href));
+  let shared: boolean | undefined, readers: string[] | undefined;
+  for (const { target, href } of markdownLinks(body, base)) {
+    if (target?.kind !== "wiki" || checked.has(href)) continue;
+    if (target.space === base.space && target.path === base.slug) continue;
+    checked.add(href);
+    shared ??= (await findSpace(app, base.space))?.kind !== "personal";
+    const page = await resolveAddress(app, target, [user], spaces);
+    if (page?.type !== "page" || shared && !await teamPage(app, page, readers ??= await promotionReaders(app, base.space)))
+      throw new HttpError(409, `页链 ${href} 还不能在当前范围内打开。先用 read_page 核对已有页面。需要另写的内容先保留必要说明和原始依据，等新页发布后再链接。`);
+  }
 }
 
 export function extractCites(body: string): Citation[] {

@@ -10,7 +10,8 @@ import { insertEntry, markRevoked } from "../../../../src/context/sources/shared
 import { captureOldEvidence, oldEvidenceForPage, oldLinks, oldPlanCitation, type OldEvidence } from "../../../../src/context/wiki/planning/old-evidence.ts";
 import { draftOf } from "../../../../src/context/wiki/verify.ts";
 import { publishDraft } from "../../../../src/context/wiki/pages/publish.ts";
-import { writePage } from "../../../../src/context/wiki/store.ts";
+import { pageExists, readPage, writePage } from "../../../../src/context/wiki/store.ts";
+import { addQuestions, getQuestion } from "../../../../src/context/wiki/questions.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: App;
@@ -43,6 +44,45 @@ beforeEach(async () => {
   }
 });
 afterEach(() => app.db.close());
+
+it("单页写作可以查别页，不能另发副页、改别页或绕开草稿改问法", async () => {
+  const original = await page("开始");
+  const peer = await writePage(app, spaceId, "detail", { meta: { title: "明细", kind: "guide" }, body: "原文" }, { userId, commit: false });
+  const [id] = await addQuestions(app, spaceId, "detail", [{ question: "退款明细保留多久？" }], { source: "writer" });
+  const writer = await context();
+  expect((await callTool(writer, "read_page", { page: "detail" })).text).toContain("原文");
+  const args = { title: "项目明细", summary: "退款说明", kind: "guide", body: "内容" };
+  for (const change of [{ page: "extra", kind: "index" }, { page: "detail", base: peer.revision }]) {
+    const reply = await callTool(writer, "write_page", { ...args, ...change });
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain("本次只写");
+  }
+  expect((await callTool(writer, "add_asks", { target: "page:shop/guide", asks: ["退款需要多久？"] })).isError).toBe(true);
+  expect((await callTool(writer, "settle_wiki_question", { id, outcome: "resolved", note: "已核实" })).isError).toBe(true);
+  expect((await getQuestion(app, id))?.status).toBe("open");
+  expect(pageExists(app, spaceId, "extra")).toBe(false);
+  expect((await readPage(app, spaceId, "detail")).revision).toBe(peer.revision);
+  expect((await readPage(app, spaceId, slug)).revision).toBe(original.revision);
+  expect(await draftOf(app, writer.runId!)).toBeNull();
+});
+
+it("写作时不添加指向未发布拆分页的链接，发布前再核对目标用户", async () => {
+  const detail = await writePage(app, spaceId, "detail", { meta: { title: "明细" }, body: "明细" }, { userId, commit: false });
+  const original = await page("开始");
+  const writer = await context();
+  for (const link of ["[拆出的页](./缺少的页.md)", "[[缺少的页]]", "[说明](omem://spaces/billing/wiki/说明.md)"]) {
+    const reply = await submit(writer, `到账后可以查看记录，详见${link}。`, original.revision);
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain("页链");
+  }
+  const saved = await submit(writer, "到账后可以查看记录，详见[明细](./detail.md)。", original.revision);
+  expect(saved.isError, saved.text).toBe(false);
+  const draft = (await draftOf(app, writer.runId!))!;
+  await run(app.db, "update pages set visibility='private' where id=?", detail.id);
+  await expect(publishDraft(app, { spaceId, slug, runId: writer.runId!, userId, readSpaces: [spaceId], draft, rounds: 1, open: 0 }))
+    .rejects.toThrow("页链");
+  expect((await readPage(app, spaceId, slug)).revision).toBe(original.revision);
+});
 
 it("规划和写作可核对原行，不能搜整个空间，交稿和发布仍保留已有链接与锚点", async () => {
   const ref = await source(), href = "omem://spaces/billing/wiki/结算.md#周期";

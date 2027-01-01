@@ -42,7 +42,7 @@ import { addressOf, hrefFor } from "../../shared/addresses/address.ts";
 import { visibleAddresses } from "../../shared/addresses/visibility.ts";
 import { resolveAddress } from "../../shared/addresses/resolve.ts";
 import { oldLinks, showOldDraft, showOldEvidence } from "../planning/old-evidence.ts";
-import { evidenceText } from "../pages/links.ts";
+import { checkNewPageLinks, evidenceText } from "../pages/links.ts";
 import { pageSent } from "../local-edit.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
@@ -52,6 +52,14 @@ import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 // The wiki module's tools (src/context/wiki/module.ts): in the registry only while it is on. add_asks is the search's (its
 // asks are also written for memories and by asks-backfill), so it stays a core tool.
 const def = moduleDef("wiki");
+
+// 只有任务指定的这一页会进入该轮草稿、核对和生成报告。拆出的页需要独立选题。
+function requireAssignedPage(job: Awaited<ReturnType<typeof getRun>> | null, spaceId: string, slug: string) {
+  if (job?.kind !== "wiki-write") return;
+  const target = (job.input.brief as { slug?: string } | undefined)?.slug;
+  if (job.status !== "running" || job.spaceId !== spaceId || target !== slug)
+    throw new HttpError(403, "本次只写任务指定的页面。需要另写的主题留给下一次规划，本页保留必要说明和已核实的依据。");
+}
 
 export function registerPageReadTools() {
   def({
@@ -258,6 +266,8 @@ export function registerPageWriteTools() {
     handler: async (ctx, sent) => {
       const id = await wikiSpace(ctx, sent.space);
       const slug = checkSlug(sent.page);
+      const job = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
+      requireAssignedPage(job, id, slug);
       const existed = pageExists(ctx.app, id, slug);
       const previous = existed ? await openPage(ctx.app, ctx.userId, id, slug) : null;
       const submitted = await pageSent(ctx.app, ctx.runId, slug, () => previous
@@ -267,6 +277,8 @@ export function registerPageWriteTools() {
         ? await oldLinks(ctx.app, ctx.runId, ctx.userId, previous, readers, ctx.spaces) : undefined;
       const audience = { readers, spaces: ctx.spaces, old };
       const a = { ...submitted, body: await evidenceText(ctx.app, submitted.body, audience) };
+      if (job?.kind === "wiki-write")
+        await checkNewPageLinks(ctx.app, { space: id, slug }, a.body, previous?.body, ctx.userId, ctx.spaces);
       const refuse = async (codes: string[], message: string, status = 400) => {
         // A write_page row records the submitting role and slug, without copying the draft.
         await logRejection(ctx.app, id, { tool: "write_page", kind: ctx.role ?? ctx.spec ?? "agent", content: a.page }, codes.map(code => ({ code })), provenance(ctx));
@@ -284,10 +296,8 @@ export function registerPageWriteTools() {
       const wc = await import("../checks.ts");
       const wv = await import("../verify.ts");
       const draft = await wv.draftTarget(ctx.app, ctx.runId, id, slug);
-      const job = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const prior = draft ? await wv.draftOf(ctx.app, ctx.runId!) : null;
-      const started = job?.kind === "wiki-write" && job.spaceId === id && (job.input.brief as { slug?: string })?.slug === slug
-        ? job.output.wikiPageBase : undefined;
+      const started = job?.kind === "wiki-write" ? job.output.wikiPageBase : undefined;
       const before = previous ? await evidenceText(ctx.app, previous.body) : null;
       // A page whose evidence was deleted in part: only its covered paragraphs are taken.
       const only = await (await import("../../erasure/rewrite.ts")).coveredOnly(ctx.app, ctx.runId, previous, submitted);
@@ -373,6 +383,7 @@ export function registerPageWriteTools() {
       const q = await qs.getQuestion(ctx.app, a.id);
       if (!q) throw new HttpError(404, `没有未决问题 ${a.id}`);
       await wikiSpace(ctx, q.spaceId);
+      if (ctx.runId) requireAssignedPage(await getRun(ctx.app, ctx.runId), q.spaceId, q.page);
       if (q.status === "resolved" || q.status === "dropped") return `问题 ${a.id} 已经是 ${q.status}，不用再处理。`;
       await qs.updateQuestion(ctx.app, a.id, { status: a.outcome, note: a.note, ...(a.importance ? { importance: a.importance } : {}) });
       return a.outcome === "resolved" ? `已关掉 ${a.id}。` : `已记为材料里查不到（重要度 ${a.importance ?? q.importance}）：${a.id}，留在这页的未决问题里。`;
@@ -445,6 +456,7 @@ export function registerAddAsksTool() {
     schema: z.object({ target: z.string().describe("page:<space>/<slug> 或 mem:<id>"), asks: z.array(z.string()), reason: z.string().optional(), lead: z.string().optional().describe("miss-scout 必填：本批这条线索 id") }),
     handler: async (ctx, a) => {
       const job = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
+      if (job?.kind === "wiki-write") throw new HttpError(403, "单页写作用 write_page 的 asks 一起交稿，避免直接改动已发布的页面。");
       if (job?.kind === "asks-backfill" && !(job.input.targets as string[]).includes(a.target)) throw new HttpError(403, "只能补写本批列出的对象");
       if (a.target.startsWith("mem:")) {
         const old = await getMemory(ctx.app, a.target.slice(4));
