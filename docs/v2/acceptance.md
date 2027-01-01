@@ -317,7 +317,7 @@ Wiki 目录提纲（`test/context/wiki/outline/`）：
 
 | 验收点 | 办法与预期 |
 | --- | --- |
-| 独立 DDL | `node scripts/sql-pg-text-schema.ts` 再生成与 `schema/postgres/text-index.sql` 逐字节一致；临时 PG 完整基线装好后 create 四类索引，重复安装零错误 |
+| 独立 DDL | `node scripts/sql-pg-text-schema.ts` 再生成与 `schema/postgres/text-index.sql` 逐字节一致；临时 PG 完整基线装好后 create 两类索引，重复安装零错误 |
 | 同夹具对照 | `test/context/search/text-index/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段，120 页面、120 记忆、120 需求共 720 个检索行，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
 | 过滤 | 排除空间、材料类型/id、显式与继承忽略档、历史状态、只看哪几类和哪几部分、只在点名的几条里找，空名单和组合条件；小 LIMIT 结果等于完整过滤候选的前缀 |
 | 生命周期与回滚 | 两份索引的 put 替换、新增、remove、重建按行号对照；删除主表与索引后抛错一起回滚；重建时清掉不按词找的行，失败的批次整批回滚后重试 |
@@ -5678,7 +5678,7 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 
 ### 向量已有数量和还差多少
 
-- 给库内分块和有效记忆各生成向量，关闭提供者后 /api/search/providers 的 embeddings.embedded 仍分别计数及合计。工作区分块不计入，pending 不变。用 EXPLAIN QUERY PLAN 核对 chunks_vector_space、memories_embedded，不扫向量大表。
+- 给库内分块和有效记忆各生成向量，关闭提供者后 /api/search/providers 的 embeddings.embedded 仍分别计数及合计。工作区分块不计入，pending 不变。用 EXPLAIN QUERY PLAN 核对 chunks_vector_space、search_rows_embedded，不扫向量大表。
 - 片段积压几千条时改一页 Wiki、记一条记忆，它们在头几批里就有向量。另一个空间也有积压时，两个空间轮着算。设置页按类列出还差多少，差 0 的不列；关掉记忆这一类后不再算，也不列。
 - 让假服务不收其中一段：别的都有向量，设置页写着服务不收哪一类的几条和理由。10 分钟后它单独再试一次，再不收就隔一小时。记忆改过正文的马上再试。
 - 让假服务什么都不收，或者停掉它：请求停 30 秒，不把哪一段记成不收；恢复后接着算。正在算时关掉服务，那一批不写，也没有新请求。
@@ -6434,7 +6434,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/kernel/agent/role-tools.test.ts、test/kernel/agent/prompt-budget.test.ts |
 | 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/kernel/agent/prompt-budget.test.ts；人工核对两份“写法”一致 |
 | 按技能直接写口径条目 | data-sources 模板含“用途和适用场景”“问法”小节，问法包括不带表名的业务问题，别名和适用问题改写成用户会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、src/context/wiki/roles/distill-scout.md、src/context/wiki/roles/file-scout.md 与 src/context/wiki/distill.ts |
-| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算；没有问法时，页面的顺序和分数不变，记忆只多出凭自己正文的一份 | test/kernel/asks/asks-search.test.ts |
+| 问法向量、被动召回和任务经验 | 每条独立向量，搜索时单独排一路、份数减半，被动召回时和正文取最高分；模型清空可重算；没有问法时，页面的顺序和分数不变，记忆只多出凭自己正文的一份 | test/kernel/asks/asks-search.test.ts |
 | 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/kernel/asks/asks-backfill.test.ts |
 | 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/kernel/asks/asks-backfill.test.ts |
 | 补写等待与停机恢复 | strict 范围唯一后端满载时，真实 runRole 连续两次抛 ResumeRunAt，取消后页面和记忆仍可入选；开始处理后重排、启动前等空位超时均不计次；stopWorker 后会话断开且 signal 未取消也不计次 | test/kernel/asks/asks-backfill-lifecycle.test.ts、test/kernel/asks/asks-backfill.test.ts |

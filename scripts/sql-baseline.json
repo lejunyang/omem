@@ -101,7 +101,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 870,
+      "count": 855,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -139,7 +139,7 @@
         "src/app/tools/search.ts": 3,
         "src/context/erasure/cited.ts": 8,
         "src/context/erasure/held.ts": 7,
-        "src/context/erasure/hide.ts": 4,
+        "src/context/erasure/hide.ts": 3,
         "src/context/erasure/memories.ts": 1,
         "src/context/erasure/plan.ts": 5,
         "src/context/erasure/rewrite.ts": 1,
@@ -176,9 +176,11 @@
         "src/context/memory/folders.ts": 5,
         "src/context/memory/gaps.ts": 1,
         "src/context/memory/http/memories.ts": 1,
-        "src/context/memory/passive.ts": 2,
+        "src/context/memory/idle.ts": 1,
+        "src/context/memory/passive.ts": 1,
         "src/context/memory/quality.ts": 1,
         "src/context/memory/recall-stats.ts": 6,
+        "src/context/memory/search-rows.ts": 1,
         "src/context/memory/store.ts": 3,
         "src/context/metrics/definitions.ts": 2,
         "src/context/metrics/metrics.ts": 4,
@@ -187,9 +189,9 @@
         "src/context/profiles/profile-jobs.ts": 1,
         "src/context/profiles/profiles.ts": 3,
         "src/context/profiles/proposals/list.ts": 1,
-        "src/context/search/asks/ask-vectors.ts": 3,
         "src/context/search/asks/asks-backfill.ts": 2,
         "src/context/search/browser/browser-context-query.ts": 3,
+        "src/context/search/context-off.ts": 1,
         "src/context/search/postgres/postgres-bm25-text-index.ts": 13,
         "src/context/search/postgres/postgres-pg-textsearch-index.ts": 4,
         "src/context/search/postgres/postgres-text-index.ts": 4,
@@ -197,15 +199,15 @@
         "src/context/search/present.ts": 4,
         "src/context/search/read-process.ts": 2,
         "src/context/search/read-worker.ts": 5,
-        "src/context/search/search.ts": 7,
-        "src/context/search/sql/text-read.ts": 2,
-        "src/context/search/sqlite-text-index.ts": 17,
+        "src/context/search/rows/embed.ts": 3,
+        "src/context/search/rows/near.ts": 2,
+        "src/context/search/rows/store.ts": 6,
+        "src/context/search/search.ts": 4,
+        "src/context/search/sqlite-text-index.ts": 7,
         "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/chunk-backlog.ts": 2,
-        "src/context/search/vectors/embedding-index.ts": 8,
-        "src/context/search/vectors/embeddings.ts": 2,
+        "src/context/search/vectors/embedding-index.ts": 3,
         "src/context/search/vectors/finding-vectors.ts": 6,
-        "src/context/search/vectors/page-vectors.ts": 2,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/shared/range.ts": 4,
         "src/context/sources/catalog.ts": 4,
@@ -776,7 +778,7 @@
       }
     },
     "json_each": {
-      "count": 325,
+      "count": 330,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -809,22 +811,27 @@
         "src/context/items/work/chain.ts": 4,
         "src/context/items/work/chat-follow-state.ts": 2,
         "src/context/items/work/req-tests.ts": 1,
+        "src/context/items/work/search-rows.ts": 2,
         "src/context/items/work/work-http.ts": 1,
         "src/context/memory/folders.ts": 1,
+        "src/context/memory/passive.ts": 1,
+        "src/context/memory/quality.ts": 1,
+        "src/context/memory/search-rows.ts": 2,
         "src/context/memory/store.ts": 2,
         "src/context/metrics/definitions.ts": 3,
         "src/context/metrics/metrics.ts": 1,
         "src/context/metrics/module/routes.ts": 3,
-        "src/context/search/asks/ask-vectors.ts": 2,
         "src/context/search/asks/asks-backfill.ts": 3,
         "src/context/search/browser/browser-context-query.ts": 2,
         "src/context/search/candidates.ts": 2,
         "src/context/search/opening/opening.ts": 2,
-        "src/context/search/search.ts": 6,
-        "src/context/search/sqlite-text-index.ts": 6,
+        "src/context/search/rows/embed.ts": 1,
+        "src/context/search/rows/near.ts": 1,
+        "src/context/search/rows/store.ts": 1,
+        "src/context/search/search.ts": 2,
+        "src/context/search/sqlite-text-index.ts": 2,
         "src/context/search/uses/uses.ts": 2,
         "src/context/search/vectors/finding-vectors.ts": 2,
-        "src/context/search/vectors/page-vectors.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/shared/addresses/resolve.ts": 1,
         "src/context/shared/addresses/source.ts": 1,
@@ -856,6 +863,7 @@
         "src/context/wiki/miss-leads.ts": 6,
         "src/context/wiki/miss-scout.ts": 1,
         "src/context/wiki/pages/near.ts": 1,
+        "src/context/wiki/pages/search-rows.ts": 2,
         "src/context/wiki/pages/storage.ts": 1,
         "src/context/work/agent-work.ts": 1,
         "src/context/work/work-board.ts": 2,
@@ -866,7 +874,7 @@
         "src/kernel/agent/credentials/credential-access.ts": 1,
         "src/kernel/agent/egress/egress-run.ts": 1,
         "src/kernel/agent/run/idle-memories.ts": 1,
-        "src/kernel/agent/run/lessons.ts": 1,
+        "src/kernel/agent/run/lessons.ts": 2,
         "src/kernel/agent/run/runs.ts": 2,
         "src/kernel/agent/runs/read.ts": 2,
         "src/kernel/agent/sandbox/sandbox-assets.ts": 2,
@@ -892,7 +900,7 @@
         "src/kernel/modules/plugins/services/notifier.ts": 1,
         "src/kernel/modules/plugins/settings.ts": 2,
         "src/kernel/peers/pull-repos.ts": 1,
-        "src/loops/chat/conversation-review.ts": 2,
+        "src/loops/chat/conversation-review.ts": 6,
         "src/loops/chat/pair/pair-notes.ts": 4,
         "src/loops/chat/progress-evidence.ts": 1,
         "src/loops/chat/progress-runs.ts": 2,
@@ -1576,7 +1584,7 @@
       }
     },
     "rowid": {
-      "count": 102,
+      "count": 94,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1588,8 +1596,7 @@
         "src/context/items/changes/change-deadline.ts": 1,
         "src/context/items/providers.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
-        "src/context/memory/passive.ts": 1,
-        "src/context/search/sqlite-text-index.ts": 12,
+        "src/context/search/sqlite-text-index.ts": 5,
         "src/context/sources/catalog.ts": 1,
         "src/context/sources/code/callgraph.ts": 2,
         "src/context/sources/intake/archive.ts": 2,
@@ -1690,9 +1697,10 @@
       }
     },
     "fts5": {
-      "count": 1,
+      "count": 2,
       "files": {
-        "src/context/search/sqlite-text-index.ts": 1
+        "src/context/search/sqlite-text-index.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0346.ts": 1
       }
     },
     "without rowid": {
@@ -1722,16 +1730,13 @@
       }
     },
     "indexed by": {
-      "count": 73,
+      "count": 61,
       "files": {
         "src/adapters/web-search/research.ts": 1,
-        "src/context/memory/passive.ts": 1,
         "src/context/metrics/omem-usage.ts": 1,
         "src/context/search/browser/browser-context-query.ts": 3,
         "src/context/search/vectors/chunk-backlog.ts": 3,
-        "src/context/search/vectors/embedding-index.ts": 12,
-        "src/context/search/vectors/embeddings.ts": 2,
-        "src/context/search/vectors/near.ts": 1,
+        "src/context/search/vectors/embedding-index.ts": 4,
         "src/context/sources/chunk-index.ts": 1,
         "src/context/sources/store.ts": 1,
         "src/context/wiki/distill.ts": 1,
@@ -1771,7 +1776,7 @@
       }
     },
     "partial-index": {
-      "count": 9,
+      "count": 10,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
@@ -1781,6 +1786,7 @@
         "src/kernel/db/migrations/0322-0346/0330.ts": 1,
         "src/kernel/db/migrations/0322-0346/0332.ts": 1,
         "src/kernel/db/migrations/0322-0346/0343.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0346.ts": 1,
         "src/kernel/peers/pull-data.ts": 1
       }
     },

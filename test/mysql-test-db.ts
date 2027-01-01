@@ -22,7 +22,7 @@ function driverFor(address: Address, database: string) {
 }
 
 // 忽略行数、更新时间和自增值。视图定义里的库名随测试目录变化。
-async function structure(driver: MysqlDriver) {
+export async function structure(driver: MysqlDriver) {
   const parts = [];
   for (const [source, scope, columns] of [
     ["tables", "table", "table_name,table_type,engine,table_collation,create_options,table_comment"],

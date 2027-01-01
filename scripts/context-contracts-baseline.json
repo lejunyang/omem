@@ -84,6 +84,7 @@
     "implementation | items.provider-sync | read | asks | src/context/items/providers.ts | - | 封装 read src/kernel/asks/asks.ts:lapseAsk": 5,
     "implementation | items.provider-sync | write | asks | src/context/items/providers.ts | - | 封装 write src/kernel/asks/asks.ts:createAsk": 1,
     "implementation | items.provider-sync | write | asks | src/context/items/providers.ts | - | 封装 write src/kernel/asks/asks.ts:lapseAsk": 5,
+    "implementation | memory.digest-merge | read | search | src/context/memory/digest-merge.ts | - | SQL read search_rows": 1,
     "implementation | mention | read | search | src/loops/mentions/triage.ts | - | 封装 read src/context/search/search.ts:search": 1,
     "implementation | mention | write | search | src/loops/mentions/triage.ts | - | 封装 write src/context/search/search.ts:search": 1,
     "implementation | mocks.assist | write | people | src/loops/mocks/assist.ts | - | 封装 write src/context/sources/import.ts:importText": 1,
@@ -105,9 +106,6 @@
     "implementation | review | write | items | src/loops/coding/review/review-chain.ts | - | 封装 write src/context/items/store.ts:addItemEvent": 1,
     "implementation | review | write | items | src/loops/coding/review/review-fix.ts | - | SQL write item_events": 1,
     "implementation | search.indexes | read | chats | src/context/search/vectors/embeddings.ts | - | 封装 read src/context/sources/chunk-index.ts:chatsToRecut": 1,
-    "implementation | search.indexes | write | memory | src/context/search/vectors/embedding-index.ts | - | SQL write memories": 1,
-    "implementation | search.indexes | write | memory | src/context/search/vectors/embeddings.ts | - | SQL write memories": 1,
-    "implementation | search.indexes | write | pages | src/context/search/text-reindex.ts | - | SQL write pages": 1,
     "implementation | search.indexes | write | sources | src/context/search/vectors/embedding-index.ts | - | SQL write chunks": 1,
     "implementation | search.indexes | write | sources | src/context/search/vectors/embedding-index.ts | - | SQL write source_findings": 1,
     "implementation | search.indexes | write | sources | src/context/search/vectors/embeddings.ts | - | SQL write chunks": 1,
@@ -145,5 +143,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1764
+  "ambiguities": 1779
 }

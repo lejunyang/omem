@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findMysql, startMysql } from "../../../../scripts/sql-mysql-check.ts";
 import { freeLoopbackPort } from "../../../../scripts/sql-temp-server.ts";
+import { checkUpgraded, mysqlBefore, oldLibrary } from "../../../context/search/rows/old-tables.ts";
 import { sqliteTestApp } from "../../../helpers.ts";
+import { structure } from "../../../mysql-test-db.ts";
 import { App } from "../../../../src/core/app.ts";
 import { dbTurn, exec, openSqliteFile, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
 import { sqliteRun } from "../../../../src/kernel/db/sync.ts";
@@ -10,13 +13,14 @@ import { setModulesForTests } from "../../../../src/kernel/modules/host.ts";
 import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
 import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
 import { importSqlite, ImportStopped } from "../../../../src/kernel/db/sql-driver/import-sqlite.ts";
-import { initMysql } from "../../../../src/kernel/db/sql-driver/mysql-schema.ts";
+import { initMysql, migrateMysql } from "../../../../src/kernel/db/sql-driver/mysql-schema.ts";
 import { mysqlDriver } from "../../../../src/kernel/db/sql-driver/open.ts";
+import { requiredVersion, schemaDir } from "../../../../src/kernel/db/sql-driver/schema.ts";
 import { reindexReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
 import { importText } from "../../../../src/context/sources/import.ts";
 import { textIndex, type TextIndex } from "../../../../src/context/search/text-index.ts";
-import { ReadProcess, SearchTimeout } from "../../../../src/context/search/read-process.ts";
+import { closeReadProcess, ReadProcess, SearchTimeout } from "../../../../src/context/search/read-process.ts";
 import { pack } from "../../../../src/context/search/vectors/vector-codec.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 
@@ -185,5 +189,24 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
       } })).toMatchObject([[{ kind: "memory", item: memory, score: near }]]);
       expect(await worker.request({ op: "vector", query: "", vector, config: app.config, spaces, limit: 2 }, 30000)).toMatchObject([{ chunkId: chunk }]);
     } finally { worker.stop(); }
+  }, 60000);
+  // 放在最后：前面的表和数据都改掉了。
+  it("页面、记忆、需求点并成一份索引的那一版：向量都搬过来，搬到一半断了接着搬，不搬成两份", async () => {
+    for (const table of ["memories", "pages", "req_nodes"]) await driver.native(`delete from ${table}`);
+    const installed = await structure(driver), dir = join(server.dir, "migrations"), name = "346-search-rows.sql";
+    for (const sql of [...mysqlBefore, ...oldLibrary("x'0000803f00000000'"), "update omem_schema_version set version=345"]) await driver.native(sql);
+    const script = readFileSync(join(schemaDir("mysql"), "migrations", name), "utf8"), write = (sql: string) => writeFileSync(join(dir, name), sql);
+    mkdirSync(dir);
+    // 这以后的版本，新装的库里已经有了。
+    for (let version = 347; version <= requiredVersion(); version++) writeFileSync(join(dir, `${version}-later.sql`), "select 1;");
+    write(script.slice(0, script.indexOf('create table "rows_text"')) + "select 1 from absent;");
+    await expect(migrateMysql(driver, server.dir)).rejects.toMatchObject({ errno: 1146 });
+    // 搬数据的两句做完了，还没来得及记下。
+    await driver.native("delete from omem_schema_progress where version=346 and step>1");
+    write(script);
+    expect((await migrateMysql(driver, server.dir)).applied[0]).toBe(name);
+    expect(await structure(driver)).toBe(installed);
+    expect(await driver.native("select distinct kind as k from text_df", [])).toEqual([{ k: "chunk" }]);
+    try { await checkUpgraded(app); } finally { closeReadProcess(app); }
   }, 60000);
 });
