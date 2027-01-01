@@ -5,11 +5,13 @@ import { HttpError, sha256 } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { keptHere, sourceVisible, sourceVisibleViaEntry } from "../../../kernel/identity/visibility.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
+import { sourceRange } from "../../shared/addresses/address.ts";
 import { flagsFromMeta } from "../../sources/guard.ts";
 import { notesOf, notesOn } from "../../sources/intake/attention.ts";
 import { entryResolver } from "../../sources/shared/access.ts";
 import { getSource, sourceText, type Source } from "../../sources/store.ts";
-import { relatedEvidence } from "./scope.ts";
+import { directLines } from "../../sources/intake/direct-lines.ts";
+import { definitionAudience, relatedEvidence } from "./scope.ts";
 import { entryLines } from "./markdown.ts";
 import { citations, coverage, layoutDelta, type Citation } from "./quality.ts";
 
@@ -21,6 +23,7 @@ const refOf = (c: Citation) => sha256(JSON.stringify([c.id, c.from, c.to, c.malf
 /** A share stays a reference to the entry. Hash only the cited lines, not unrelated additions to the material. */
 function inspector(app: App, scope: Check, writing: boolean) {
   const related = relatedEvidence(app, scope.space, scope.readers, scope.spaces, writing);
+  let audience: readonly string[] | undefined;
   const sources = new Map<string, { id: string; lines: string[]; unavailable: (c: Citation) => boolean } | null>();
   const resolve = entryResolver(app);
   async function open(id: string) {
@@ -30,19 +33,28 @@ function inspector(app: App, scope: Check, writing: boolean) {
     catch (e) { if (e instanceof HttpError && e.status === 404) return null; throw e; }
     const space = entry?.entrySpaceId ?? source.spaceId;
     if (source.id === scope.self || source.deletedAt || closedClassOf("sources", source)) return null;
-    if (source.meta.perReader && (await spaceHome(app, space))?.level !== "personal") return null;
+    const expanded = !!source.meta.perReader && (await spaceHome(app, space))?.level !== "personal";
+    if (expanded && (entry || !scope.readers.length || source.visibility !== "space" || await keptHere(app, source.id))) return null;
     if (space !== scope.space) {
       if (entry || !await related(source.id, space)) return null;
     } else if (!scope.readers.length) {
       // Host-side copies have no implicit reader. A restricted original requires an explicit reader.
       if (entry || await keptHere(app, source.id)) return null;
-    } else if (!await seqEvery(scope.readers, async reader => !!reader && await can(app, reader, "sources.view", space) &&
-      (entry ? await sourceVisibleViaEntry(app, reader, source.id, space) : await sourceVisible(app, reader, source.id)) === true)) return null;
+    } else {
+      if (expanded && writing) audience ??= await definitionAudience(app, scope.space, scope.readers);
+      const readers = expanded && audience ? audience : scope.readers;
+      if (!await seqEvery(readers, async reader => !!reader && await can(app, reader, "sources.view", space) &&
+        (entry ? await sourceVisibleViaEntry(app, reader, source.id, space) : await sourceVisible(app, reader, source.id)) === true)) return null;
+    }
+    const text = await sourceText(app, source.id);
+    const direct = expanded && await directLines(app, source, text);
+    if (expanded && !direct) return null;
     const marks = flagsFromMeta(JSON.stringify(source.meta));
     const notes = (await notesOf(app, [source.id])).get(source.id);
-    const unavailable = (c: Citation) => marks.some(f => f.lineEnd >= (c.from ?? 1) && f.lineStart <= (c.to ?? Infinity)) ||
+    const unavailable = (c: Citation) => !!direct && !direct(c.from, c.to) ||
+      marks.some(f => f.lineEnd >= (c.from ?? 1) && f.lineStart <= (c.to ?? Infinity)) ||
       notesOn(notes, c.from, c.to).some(n => ["wrong", "outdated", "exclude"].includes(n.kind));
-    return { id: source.id, lines: (await sourceText(app, source.id)).split("\n"), unavailable };
+    return { id: source.id, lines: text.split("\n"), unavailable };
   }
   return async (c: Citation) => {
     if (c.malformed) return null;
@@ -53,6 +65,14 @@ function inspector(app: App, scope: Check, writing: boolean) {
     if (!part.trim() || s.unavailable(c)) return null;
     return sha256(JSON.stringify([s.id, part]));
   };
+}
+
+/** 提名也按实际写入规则检查有内嵌内容的文档，整篇引用不转给团队。 */
+export async function usableDefinitionRange(app: App, scope: Check, ref: string) {
+  const match = /^src:([\w-]+)#(L[\dL-]+)$/.exec(ref);
+  const range = match && sourceRange(match[2]);
+  if (!match || !range?.from) return false;
+  return !!await inspector(app, scope, true)({ id: match[1], ...range, line: 1, malformed: false });
 }
 
 export async function prepareDefinition(app: App, input: Check & { path: string; base: string | null; before: string; text: string; prior?: CheckedDefinition }) {

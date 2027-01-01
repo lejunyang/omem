@@ -8,6 +8,7 @@ import { wikiDefinitions } from "./catalog/wiki-definitions.ts";
 import { definitionBinding, removeDefinition } from "../wiki/records/files.ts";
 import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./links/duplicates.ts";
+import { forgetDirectLines } from "./intake/direct-lines.ts";
 import { forgetVersions, keepVersion } from "./versions.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx, stmt } from "../../core/db.ts";
@@ -201,6 +202,7 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
     const patched = chatBefore !== null && await patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
     if (existing) {
       if (!patched) await clearIndex(app, id);
+      if (existing.kind === "doc" && existing.hash !== hash) await forgetDirectLines(app.db, id);
       if (!existing.deleted_at && existing.hash !== hash) {
         // Reprocessing can cover what was visible before. Never write that text to a new history file.
         if (opts?.forgetOnTextChange) await forgetVersions(app, id);
@@ -345,6 +347,7 @@ export async function deleteSourceInTransaction(app: App, id: string) {
   await run(app.db, "delete from work_products where source_id=?", id);
   await run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
   await forgetVersions(app, id);
+  await forgetDirectLines(app.db, id);
   await goneAnchors(app, id);
 }
 
@@ -355,6 +358,7 @@ export async function purgeSource(app: App, id: string) {
     await clearIndex(app, id);
     await run(app.db, "delete from sources where id = ?", id);
     await forgetVersions(app, id);
+    await forgetDirectLines(app.db, id);
     await goneAnchors(app, id);
   });
   await catalogSourceChanged(app, id, { gone: true });
@@ -374,6 +378,7 @@ export async function purgeSources(app: App, ids: string[], budgetMs = Infinity)
       await clearIndex(app, id);
       await run(app.db, "delete from sources where id = ?", id);
       await forgetVersions(app, id);
+      await forgetDirectLines(app.db, id);
       await goneAnchors(app, id);
       n++;
       if (performance.now() - start >= budgetMs) break;

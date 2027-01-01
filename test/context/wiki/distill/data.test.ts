@@ -11,6 +11,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { writeWorkFile } from "../../../../src/context/sources/work.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { recordDirectLines } from "../../../../src/context/sources/intake/direct-lines.ts";
 import { nextBatch, nominate, runDistill, settleWrites } from "../../../../src/context/wiki/distill.ts";
 import { privateChat } from "../../../../src/context/wiki/distill/data.ts";
 import { decideNomination } from "../../../../src/context/wiki/distill/nominations.ts";
@@ -54,6 +55,18 @@ it("按个人权限展开的嵌入内容不能按团队原件自动转写", asyn
   const [n] = await rowsOf(app, [lead.id]);
   expect(n.space_id).toBe("personal");
   expect(n.detail).toBe("");
+});
+
+it("按行核过的同版原件可以提名，不能改到内嵌表格或整篇", async () => {
+  const meta = { revision: "2", capturedBy: "owner", documentId: "refunds", perReader: true };
+  const first = "退款申请按支付单去重";
+  const doc = await upsertSource(app, { spaceId: "shop", kind: "doc", title: "退款说明", uri: "doc:detail", text: first + "\n填报明细", meta });
+  await recordDirectLines(app, doc.id, "owner", { ...meta, content: first + "\n<sheet/>" });
+  const good = await suggest("shop", [ref(doc.id)]);
+  expect(good.status).toBe("pending");
+  for (const range of ["", "#L2", "#L1-L2"]) {
+    expect((await suggest("shop", ["src:" + doc.id + range])).status).toBe("owner");
+  }
 });
 
 it("未开口径栏目的成员个人空间只留线索，旧批次和材料更新不再触发写作", async () => {

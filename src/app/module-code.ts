@@ -6,6 +6,7 @@ import { dbAfter } from "../core/db.ts";
 import { bringIn, bringInNow, bringLine, dropFile, keptMarks } from "../context/sources/filter/intake.ts";
 import { sayApplies } from "../context/sources/filter/judged.ts";
 import { fileSource } from "../context/sources/filter/share.ts";
+import { recordDirectLines } from "../context/sources/intake/direct-lines.ts";
 import "./context-code.ts";
 import "./first-look.ts";
 import "./wake-scripts.ts";
@@ -136,7 +137,7 @@ extend("situations", "ingestChatWatch", situationReason);
 extend("sources", "ingestLinked", restoreReading);
 extend("sources", "documentCopy", findDocumentCopy);
 extend("sources", "captureScopes", { keepPrivate, chooseScope });
-extend("sources", "materialIntake", { bringIn, bringInNow, bringLine, dropFile, keptMarks, file: fileSource, sayApplies });
+extend("sources", "materialIntake", { bringIn, bringInNow, bringLine, dropFile, keptMarks, recordDirectLines, file: fileSource, sayApplies });
 extend("sources", "groupUserCount", groupUserCount);
 extend("sources", "chatPeople", chatPeople);
 extend("sources", "decisionPlan", {

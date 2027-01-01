@@ -5,7 +5,8 @@ import { addMember, createUser, removeMember } from "../../../src/core/users.ts"
 import { createSpace, relateSpaces, unrelateSpaces } from "../../../src/core/spaces.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { readObjects } from "../../../src/kernel/modules/context-reads.ts";
-import { getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
+import { deleteSource, getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
+import { directLines, directMatcher, directReceipt, recordDirectLines } from "../../../src/context/sources/intake/direct-lines.ts";
 import { moveWorkFile, workBase, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { insertEntry, markRevoked } from "../../../src/context/sources/shared/entries.ts";
 import { coverage } from "../../../src/context/metrics/definition/quality.ts";
@@ -149,6 +150,54 @@ it("个人账号展开的嵌入内容不作团队口径的新增依据", async (
   const doc = await upsertSource(app, { spaceId, kind: "doc", title: "嵌入记录", text: original, uri: "doc:summary", meta: { perReader: true } });
   await expect(write(body(doc.id))).rejects.toThrow(/口径依据无法核实/);
   expect(await workBase(app, spaceId, path)).toBeNull();
+});
+
+it("有内嵌内容的文档只核同一采集身份和版本的直接段落，变更权限、来源或正文后重新核对", async () => {
+  const info = { capturedBy: "owner", perReader: true, revision: "3", documentId: "exampleDoc" };
+  const doc = await upsertSource(app, { spaceId, kind: "doc", title: "到账规则", text: original, uri: "doc:summary",
+    meta: { ...info, directLines: [1, 2, 3] } });
+  const s = await getSource(app, doc.id);
+  const raw = { ...info, content: "<sheet/>\n\n支付单号去重  \r\n按到账日取数" };
+  const text = body(doc.id);
+  await recordDirectLines(app, doc.id, "lin", raw);
+  await recordDirectLines(app, doc.id, "owner", { ...raw, revision: "4" });
+  await recordDirectLines(app, doc.id, "owner", { ...raw, documentId: "other" });
+  await expect(write(text)).rejects.toThrow("口径依据无法核实");
+  await recordDirectLines(app, doc.id, "owner", raw);
+  for (const range of ["", "#L1", "#L1-L3", "#L2-L4"])
+    await expect(write(text.replace("#L2-L3", range))).rejects.toThrow("口径依据无法核实");
+  const saved = await write(text);
+  const record = await getSource(app, saved.id);
+  const staff = ["owner", "lin"];
+  expect(await evidenceState(app, record, text, staff)).toMatchObject({ verified: 1, total: 1 });
+  expect(JSON.stringify(await select(saved.id, staff))).toContain("核对入账");
+  expect(await directLines(app, { ...s, meta: { ...info, revision: "4" } }, original)).toBeNull();
+  expect(await directLines(app, { ...s, meta: { ...info, capturedBy: "lin" } }, original)).toBeNull();
+  expect(await directLines(app, s, original + "。")).toBeNull();
+  await setVisibility(app, doc.id, "restricted", ["lin"]);
+  expect((await evidenceState(app, record, text, staff)).invalid).toEqual(new Set([10]));
+  await setVisibility(app, doc.id, "space");
+  await deleteSource(app, doc.id);
+  expect(await directLines(app, s, original)).toBeNull();
+  expect((await select(saved.id)).records[0].values).toEqual([]);
+});
+
+it("原文和本地均须唯一连续，不能拿重复句、同步块内部、跨段或空行补证", async () => {
+  const meta = { capturedBy: "owner", perReader: true, revision: "7", documentId: "exampleDoc" };
+  const text = ["甲", "甲", "乙", "丙", "丁", "戊", "", "己"].join("\n");
+  const raw = { ...meta, content: ["甲", "乙", "乙", "丙", "<synced_reference>", "丁", "</synced_reference>", "戊", "", "己"].join("\n") };
+  const doc = await upsertSource(app, { spaceId, kind: "doc", title: "统计说明", text, uri: "doc:summary", meta });
+  const s = await getSource(app, doc.id);
+  const receipt = directReceipt(s, text, "owner", raw);
+  expect(JSON.stringify(receipt)).not.toMatch(/[甲乙丁戊己]|exampleDoc|owner/);
+  const check = directMatcher(s, text, receipt)!;
+  for (const i of [1, 2, 3, 5, 7]) expect(check(i)).toBe(false);
+  expect(check(2, 3)).toBe(true);
+  expect(check(4, 6)).toBe(false);
+  expect(check(6, 8)).toBe(true);
+  expect(check(8, 7)).toBe(false);
+  expect(check(0, 1)).toBe(false);
+  expect(check()).toBe(false);
 });
 
 it("共享入口按当前授权核对。原文无关追加不影响读取，引用段变化、撤回入口后不再提供原结论", async () => {
