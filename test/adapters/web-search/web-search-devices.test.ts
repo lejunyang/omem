@@ -51,8 +51,8 @@ describe("the vector and rerank cards (web/src/lib/search-settings.ts)", () => {
     expect(embeddingStatusLine(base)).toEqual({ text: "在用 embed-small · 512 维，上一次 120 ms", bad: false });
     expect(embeddingStatusLine({ ...base, state: "failed", lastError: "HTTP 401", pending: 20 }).text).toBe("最近一次调用出错：HTTP 401");
     expect(embeddingStatusLine({ ...base, state: "off" }).text).toBe("");
-    // Chats to be cut again, with and without vectors, until there are none.
-    expect(embeddingStatusLine({ ...base, pending: 20, recut: 1234 }).text).toBe("在用 embed-small · 512 维，上一次 120 ms，还有 20 条没算向量，后台在补，还有 1,234 个群聊等着重新分段");
+    // Chats to be cut again, with and without vectors, until there are none. What has no vector yet is listed by kind below it.
+    expect(embeddingStatusLine({ ...base, pending: 20, recut: 1234 }).text).toBe("在用 embed-small · 512 维，上一次 120 ms，还有 1,234 个群聊等着重新分段");
     expect(embeddingStatusLine({ ...base, state: "off", recut: 3 })).toEqual({ text: "还有 3 个群聊等着重新分段", bad: false });
     expect(embeddingStatusLine({ ...base, recut: 0 })).toEqual(embeddingStatusLine(base));
     const stored = embeddingStatusLine({ ...base, embedded: { chunks: 1200, memories: 34, total: 1234 } });
