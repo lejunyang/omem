@@ -4,7 +4,7 @@ import { callTool } from "../../../../src/agents/tools.ts";
 import { assignRun, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { all, run } from "../../../../src/core/db.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
+import { createSpace, relateSpaces } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../../src/core/users.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
@@ -98,6 +98,8 @@ it("个人会话仅指向业务空间原件时重新从原文提炼，不转交�
 
 it("可共用的业务空间依据保留。扩大受众、受限材料、越界行号不能派写", async () => {
   const doc = await source("finance");
+  expect((await suggest("shop", [ref(doc)])).status).toBe("owner");
+  await relateSpaces(app, "shop", "finance", { origin: "owner" });
   const good = await suggest("shop", [ref(doc)]);
   expect(good.status).toBe("pending");
   expect(await readSpacesFor(app, "shop", await rowsOf(app, [good.id]))).toEqual(["shop", "finance"]);

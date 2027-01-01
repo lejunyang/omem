@@ -46,7 +46,7 @@ import { LEVEL_LABELS, type Level, notesOf, notesOn, sourceNotes, noteText, LEVE
 import { levelSql } from "../../context/sources/intake/level-sql.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
-import { spacesFor, readerOf, ownProfile, ownProfiles } from "../../kernel/tools/turn.ts";
+import { materialReadScope, spacesFor, readerOf, ownProfile, ownProfiles } from "../../kernel/tools/turn.ts";
 import { conversationOfRun } from "../../kernel/asks/asks.ts";
 import { one, all } from "../../core/db.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
@@ -275,6 +275,7 @@ export function registerSourceSearchTools() {
       as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
     }),
     handler: async (ctx, a) => {
+      const requestedSpace = a.space;
       if (a.source.startsWith("omem:")) {
         const address = addressOf(a.source);
         const target = address && (address.kind === "sources" || address.kind === "definitions") && !ctx.view &&
@@ -301,7 +302,7 @@ export function registerSourceSearchTools() {
       }
       if (a.pick || a.source.startsWith("table:")) {
         if (a.from || a.to || a.as_cited) throw new HttpError(400, "按字段查口径和按行读原文请分开调用");
-        return tableSelection(ctx, a.source, a.space, a.pick ?? {});
+        return tableSelection(ctx, a.source, requestedSpace, a.pick ?? {});
       }
       // An id says itself where it is.
       if (a.space === "*") a = { ...a, space: undefined };
@@ -417,7 +418,9 @@ export function registerSourceSearchTools() {
       let evidenceNote = "";
       if (s.kind === "work" && isDefinitionPath(s.uri) && !view && !ctx.shadow && ctx.role !== "guest" && !asReader) {
         const { evidenceState } = await import("../../context/metrics/definition/review.ts");
-        const proof = await evidenceState(ctx.app, s, await sourceText(ctx.app, s.id), readers);
+        const scope = materialReadScope(ctx);
+        const limit = requestedSpace ? await spacesFor({ ...ctx, spaces: scope }, requestedSpace) : scope;
+        const proof = await evidenceState(ctx.app, s, await sourceText(ctx.app, s.id), readers, limit);
         if (proof.invalid.size) evidenceNote = `\n口径第 ${[...proof.invalid].slice(0, 12).join("、")} 行等处的依据已变或无法核实。先查原件，不能据此断言当前口径。`;
         else if (proof.verified < proof.total) evidenceNote = "\n部分旧引用没有保存当时的行段版本，使用前请回到原件核对。";
       }

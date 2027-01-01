@@ -9,16 +9,18 @@ import { flagsFromMeta } from "../../sources/guard.ts";
 import { notesOf, notesOn } from "../../sources/intake/attention.ts";
 import { entryResolver } from "../../sources/shared/access.ts";
 import { getSource, sourceText, type Source } from "../../sources/store.ts";
+import { relatedEvidence } from "./scope.ts";
 import { entryLines } from "./markdown.ts";
 import { citations, coverage, layoutDelta, type Citation } from "./quality.ts";
 
 type Stamp = { ref: string; hash: string };
 export type CheckedDefinition = ReturnType<typeof layoutDelta> & { base: string | null; proofs: Stamp[] };
-type Check = { space: string; self?: string; readers: readonly string[] };
+type Check = { space: string; self?: string; readers: readonly string[]; spaces?: readonly string[] | null };
 const refOf = (c: Citation) => sha256(JSON.stringify([c.id, c.from, c.to, c.malformed]));
 
 /** A share stays a reference to the entry. Hash only the cited lines, not unrelated additions to the material. */
-function inspector(app: App, scope: Check) {
+function inspector(app: App, scope: Check, writing: boolean) {
+  const related = relatedEvidence(app, scope.space, scope.readers, scope.spaces, writing);
   const sources = new Map<string, { id: string; lines: string[]; unavailable: (c: Citation) => boolean } | null>();
   const resolve = entryResolver(app);
   async function open(id: string) {
@@ -27,9 +29,11 @@ function inspector(app: App, scope: Check) {
     try { source = await getSource(app, entry?.originalId ?? id); }
     catch (e) { if (e instanceof HttpError && e.status === 404) return null; throw e; }
     const space = entry?.entrySpaceId ?? source.spaceId;
-    if (source.id === scope.self || space !== scope.space || source.deletedAt || closedClassOf("sources", source)) return null;
+    if (source.id === scope.self || source.deletedAt || closedClassOf("sources", source)) return null;
     if (source.meta.perReader && (await spaceHome(app, space))?.level !== "personal") return null;
-    if (!scope.readers.length) {
+    if (space !== scope.space) {
+      if (entry || !await related(source.id, space)) return null;
+    } else if (!scope.readers.length) {
       // Host-side copies have no implicit reader. A restricted original requires an explicit reader.
       if (entry || await keptHere(app, source.id)) return null;
     } else if (!await seqEvery(scope.readers, async reader => !!reader && await can(app, reader, "sources.view", space) &&
@@ -59,11 +63,11 @@ export async function prepareDefinition(app: App, input: Check & { path: string;
   const previousLines = before.split("\n"), lines = text.split("\n");
   const unchanged = new Set(oldLinks.map(c => previousLines[c.line - 1]));
   const previous = stamps(input.prior);
-  const proofs = new Map<string, string>();
-  const inspect = inspector(app, input);
+  const proofs = new Map<string, string>(), checked = new Set<string>();
+  const inspect = inspector(app, input, true);
   for (const c of citations(text)) {
     const ref = refOf(c);
-    if (proofs.has(ref)) continue;
+    if (checked.has(ref)) continue;
     // An editorial change never re-certifies a previous citation. Legacy entries remain readable and editable.
     if (old.has(ref) && (delta.discoveryOnly || unchanged.has(lines[c.line - 1]))) {
       const prior = previous.get(ref);
@@ -72,8 +76,10 @@ export async function prepareDefinition(app: App, input: Check & { path: string;
     }
     const hash = await inspect(c);
     if (!hash) {
-      throw new HttpError(409, `第 ${c.line} 行的口径依据无法核实。请用本空间可读的原材料或共享入口，核对行号、权限和当前有效性`);
+      throw new HttpError(409, `第 ${c.line} 行的口径依据无法核实。请用本空间的原件、共享入口或关联团队空间中全体用户可读的原件，核对行号、权限和当前有效性`);
     }
+    // 同一出处也可能用于新增的另一行。原行沿用的凭据不能代替新行的权限检查。
+    checked.add(ref);
     proofs.set(ref, hash);
   }
   const receipt: CheckedDefinition = { ...delta, base: input.base, proofs: [...proofs].map(([ref, hash]) => ({ ref, hash })) };
@@ -86,10 +92,10 @@ function stamps(record?: CheckedDefinition) {
 }
 
 /** Recheck what was observable when the file was written. Absent snapshots are not positive verification. */
-export async function evidenceState(app: App, s: Source, text: string, readers: readonly string[]) {
+export async function evidenceState(app: App, s: Source, text: string, readers: readonly string[], spaces?: readonly string[] | null) {
   const checked = s.meta.definition as CheckedDefinition | undefined;
   const hashes = stamps(checked);
-  const inspect = inspector(app, { space: s.spaceId, self: s.id, readers });
+  const inspect = inspector(app, { space: s.spaceId, self: s.id, readers, spaces }, false);
   const invalid = new Set<number>();
   let verified = 0;
   const entries = citations(text);

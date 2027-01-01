@@ -1,15 +1,16 @@
 import { beforeEach, afterEach, expect, it } from "vitest";
 import "../../../src/main.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
+import { createSpace, relateSpaces, unrelateSpaces } from "../../../src/core/spaces.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { readObjects } from "../../../src/kernel/modules/context-reads.ts";
 import { getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
-import { workBase, writeWorkFile } from "../../../src/context/sources/work.ts";
+import { moveWorkFile, workBase, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { insertEntry, markRevoked } from "../../../src/context/sources/shared/entries.ts";
 import { coverage } from "../../../src/context/metrics/definition/quality.ts";
 import { evidenceState, type CheckedDefinition } from "../../../src/context/metrics/definition/review.ts";
+import { readDefinitionBody } from "../../../src/context/wiki/records/definitions.ts";
 import { enableDefinitions, testApp } from "../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -70,7 +71,7 @@ it("只补问法或别名不刷新最近确认，也不因补写而把变过的�
   expect((await select(fixed.id)).records[0].values).toContainEqual(expect.objectContaining({ field: "usage", value: "统计申请" }));
 });
 
-it("新引用越界、倒序、已删、跨空间、自指或者联合读者无权均拒绝，报错保持一致且不透露原件", async () => {
+it("新引用越界、倒序、已删、空间未关联、自指或者联合读者无权均拒绝，报错保持一致且不透露原件", async () => {
   const id = await proof(), other = await proof(original, "other");
   await setVisibility(app, id, "restricted", []);
   for (const text of [body(id), body(other), body("gone"), body(id).replace("#L2-L3", "#L9"), body(id).replace("#L2-L3", "#L3-L1")]) {
@@ -85,6 +86,63 @@ it("新引用越界、倒序、已删、跨空间、自指或者联合读者无�
   await setVisibility(app, id, "restricted", []);
   expect((await select(first.id, ["owner", "lin"])).records[0].values).toEqual([]);
   expect((await select(first.id)).records[0].values.length).toBeGreaterThan(0);
+});
+
+it("关联团队的共同原件可按路径或旧编号引用。写时核对全体，读时复查范围、联合用户和当前关联", async () => {
+  const id = await proof(original, "other");
+  const text = body(id);
+  const href = "omem://spaces/other/sources/笔记/报表说明.md";
+  const readable = text.replace("src:" + id, href);
+  await relateSpaces(app, "team", "other", { origin: "owner" });
+  // 作者本身有权，但目标团队还有一人不能打开原件。
+  await expect(write(text)).rejects.toThrow("口径依据无法核实");
+  await expect(write(readable)).rejects.toMatchObject({ status: 400 });
+  await addMember(app, "other", "lin", "reader");
+  const spaces = ["team", "other"];
+  const ctx: ToolContext = { app, spaceId, spaces, userId: "owner", runId: null, actor: "agent", tools: null };
+  for (const content of [readable, text]) {
+    const r = await callTool({ ...ctx, sourceSpaces: ["team"] }, "write_file", { path, content });
+    expect(r.isError).toBe(true);
+  }
+  expect(await workBase(app, spaceId, path)).toBeNull();
+  const saved = await write(readable);
+  const source = await getSource(app, saved.id);
+  expect(await sourceText(app, saved.id)).toBe(text);
+  expect((await readDefinitionBody(app, source)).body).toBe(readable);
+  expect((await select(saved.id)).records[0].values).toEqual([]);
+  const read = (readers: string[]) => evidenceState(app, source, text, readers, spaces);
+  expect(await read(["owner", "lin"])).toMatchObject({ verified: 1, total: 1 });
+  const pick = { source: "table:sales.orders", pick: { fields: ["usage"] } };
+  expect((await callTool(ctx, "read_source", pick)).text).toContain("核对入账");
+  expect((await callTool(ctx, "read_source", { ...pick, space: "team" })).text).not.toContain("核对入账");
+  expect((await callTool(ctx, "read_source", { ...pick, source: "omem://spaces/team/definitions/示例系统/订单.md" })).text).toContain("核对入账");
+  await removeMember(app, "other", "lin");
+  expect((await read(["owner", "lin"])).invalid).toEqual(new Set([10]));
+  expect((await read(["owner"])).verified).toBe(1);
+  await expect(write(text.replace("核对入账", "查到账"))).rejects.toThrow("口径依据无法核实");
+  await expect(write(text + "\n| posted_at | 入账 | 对账 | 哪天入账？ | 去重 | 申请量 | src:" + id + "#L2-L3 |"))
+    .rejects.toThrow("第 11 行的口径依据无法核实");
+  await addMember(app, "other", "lin", "reader");
+  await setVisibility(app, id, "restricted", ["lin"]);
+  expect((await read(["owner"])).invalid.size).toBe(1);
+  await setVisibility(app, id, "space");
+  expect((await read(["owner", "lin"])).verified).toBe(1);
+  await unrelateSpaces(app, "team", "other", "owner");
+  expect((await read(["owner"])).invalid.size).toBe(1);
+  expect((await callTool(ctx, "read_source", pick)).text).not.toContain("核对入账");
+});
+
+it("换归属时重新核对目标团队和本次材料授权，未通过则保留原稿", async () => {
+  const id = await proof();
+  const saved = await write(body(id));
+  await enableDefinitions(app, "other");
+  const move = (evidenceSpaces: string[]) => moveWorkFile(app, saved.id, "other", "调整归属", "manual", undefined,
+    { readers: ["owner"], evidenceSpaces });
+  await expect(move(["team", "other"])).rejects.toThrow("目标空间无法核实");
+  await relateSpaces(app, "team", "other", { origin: "owner" });
+  await expect(move(["other"])).rejects.toThrow("目标空间无法核实");
+  expect((await getSource(app, saved.id)).spaceId).toBe("team");
+  expect((await move(["team", "other"])).spaceId).toBe("other");
 });
 
 it("个人账号展开的嵌入内容不作团队口径的新增依据", async () => {

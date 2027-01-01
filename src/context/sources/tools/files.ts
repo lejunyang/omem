@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
+import { materialReadScope } from "../../../kernel/tools/turn.ts";
 import { requireReadable } from "../../../kernel/identity/visibility.ts";
 import { getSource, sourceText } from "../store.ts";
 import { bringIn } from "../filter/intake.ts";
@@ -57,7 +59,8 @@ export function registerSourceImportTools() {
       // Not out of a subclass that is off, nor into one (src/kernel/modules/context-classes.ts).
       await requireOpenWork(ctx.app, s.uri);
       if (a.path) await requireOpenWork(ctx.app, workUri(a.path));
-      const r = await moveWorkFile(ctx.app, id, to, a.why, "manual", a.path);
+      const r = await moveWorkFile(ctx.app, id, to, a.why, "manual", a.path,
+        { readers: readersFor(ctx), evidenceSpaces: materialReadScope(ctx) });
       return `已挪到空间 ${r.spaceId} 的 ${r.uri.replace(/^work\//, "")}（src:${r.id}）`;
     },
   });

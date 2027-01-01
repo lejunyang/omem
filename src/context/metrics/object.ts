@@ -36,7 +36,7 @@ export const definitionReader: ObjectReader = {
           closedClassOf("sources", source) || (allowed && !allowed.includes(source.spaceId)) || (spaces && !spaces.includes(source.spaceId))) return [];
       const text = await sourceText(app, id);
       const values = definitionFields(id, source.uri, text, true);
-      const proof = !candidates ? await evidenceState(app, source, text, readers) : undefined;
+      const proof = !candidates ? await evidenceState(app, source, text, readers, spaces) : undefined;
       if (!values.length) return [];
       const picked = values.filter(v => fields.includes(v.field) && (!candidates || ["title", "table", "alias"].includes(v.field))
         && (!key || !v.key || definitionKey(key) === definitionKey(v.key)));
