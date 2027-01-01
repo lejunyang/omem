@@ -10,6 +10,7 @@
 - `list_pages(space?, folder?, direct?, limit?, offset?, folder_offset?, detail?, query?, section?, fields?)` / `read_page`：列出、阅读 Wiki 页面。页面还有没查清的点（未决问题）时，`read_page` 在最后列出来：那几点页面没有结论，用到时明说还没确认。页面按路径分目录（`a/b/c` 是目录 `a/b` 里的页面 `c`）；页面多时 `list_pages` 先给目录概况，再用 `folder` 看某个目录（`direct` 只看直接放在里面的）。页面提示“引用材料已变化”时以较新的材料为准。用旧路径读页面也能读到（它移到了新位置）。
 - 大库用 `folder_offset` 继续列目录，每次最多列 300 页，用 `direct=true, offset=…` 继续列顶层页。传 `folder=""` 平铺。`detail` 可选 `compact`（路径和标题）、`brief`（30 字摘要）、`full`（默认 100 字摘要），保留同名与过期提示。`query` 查标题、路径、摘要或问法。正文用 `search` 查。
 - `list_pages(section="退款")` 打开一栏，写栏目名、目录或编号都行。栏目写了字段的，每页带上值和缺的几项，最后是现查的内容（进行中的事项、口径这些）。`fields: [{name: "生效日期", from: "2026-12-01"}]` 按字段筛：日期和数字用 `from`、`to`，选项和文字用 `is`，`missing: true` 只看没写好的。没写好的页不在筛出来的结果里，另说一句有几页。
+- `search(query, section="退款")` 在这一栏里查：按这一栏写的查法来，它自己的页面排在前面，别处的结果照样有。运行里列着栏目名和什么时候看，问题对得上就传，对不上就不传。
 - `read_page(page="omem://spaces/项目甲/wiki/规则/到账.md")` 按完整地址读。相对地址要给起点，如 `read_page(space="项目甲", from_page="指南/出款", page="../规则/到账.md#例外")`。核对章节和适用版本。地址不明确时先查目录。正文里的材料引用是 `src:<材料id>#L起-L止`，原样交给 `read_source` 就读那几行。
 - `read_page(page, pick: {fields: ["生效日期"]})` 只读这一页的指定字段，名字照栏目里写的。`reported` 是原页的说法。`unknown` 时回读原文和依据，不能拿旧字段下结论。选读字段不算读了整页。
 - 已合并空间的旧 Wiki 地址可以原样交给 `read_page`。能否打开按当前目标空间和本次授权核对。旧空间编号重新使用后，不再跳转。
