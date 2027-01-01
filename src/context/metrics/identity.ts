@@ -27,12 +27,15 @@ export function tableOf(path: string, kind: string, title: string, declared: str
   const file = filename(path);
   // Qualifiers describe the grain or source. Keep the declaration separate from the name.
   const label = kind.normalize("NFKC").trim().replace(/。$/, "").replace(/\s*\([^()]*\)$/, "").trim();
-  const ordinary = /^(?:数据表|表|事实表|明细表|汇总表|维度表|维表|table)$/i.test(label);
+  const ordinary = /^(?:数据表|表|事实表|明细表|汇总表|维度表|维表|table)$/i;
   // Older definitions also put the storage type before “表”. A dotted interface or report is not
   // a table, even when the file shares its exact name.
   const specific = /^(?:[a-z][a-z\d_-]*\s+)?(?:数据库表|库表|业务表|映射表|离线表|宽表|数据表|明细表|表)$/i.test(label);
   const qualifiedTitle = tableName(title);
-  const isTable = ordinary || specific && (tableName(declared) || qualifiedTitle || tableName(file));
+  // 旧稿有“表 / 日快照”一类写法。只在标题和文件名同时给出同一完整表名时采信，保留声明冲突检查。
+  const [base, detail, ...rest] = label.split(/\s*\/\s*/);
+  const qualifiedKind = detail && !rest.length && ordinary.test(base) && qualifiedTitle && qualifiedTitle === tableName(file);
+  const isTable = ordinary.test(label) || qualifiedKind || specific && (tableName(declared) || qualifiedTitle || tableName(file));
   if (!isTable && (kind || !declared && (!qualifiedTitle || qualifiedTitle !== tableName(file)))) return;
   const declaredNames = declared.split(/[、,，;；/\n]/).map(s => s.trim()).filter(Boolean);
   const titles = title.split(/[、,，;；/]/);
