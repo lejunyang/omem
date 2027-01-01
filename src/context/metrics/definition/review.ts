@@ -126,7 +126,8 @@ export async function evidenceState(app: App, s: Source, text: string, readers: 
     else if (prior) verified++;
   }
   const rows = new Set([...entryLines(text)].filter(r => !!r.cells && ["column", "usage"].includes(r.section)).map(r => r.index + 1));
-  const global = [...invalid].some(n => !rows.has(n));
+  // 未识别小节的坏链接仍报告行号，但没有依据把那一句当作所有字段共同的前提。
+  const global = entries.some(c => !c.prose && invalid.has(c.line) && !rows.has(c.line));
   const supported = new Set(entries.filter(c => !invalid.has(c.line) && rows.has(c.line)).map(c => c.line));
   const excluded = (n: number, field: string) => invalid.has(n) || invalid.size > 0 && (field === "confirmed" ||
     global && !["title", "table", "alias"].includes(field) && !supported.has(n));

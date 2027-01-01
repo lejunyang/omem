@@ -9,7 +9,8 @@ import { deleteSource, getSource, sourceText, upsertSource } from "../../../src/
 import { directLines, directMatcher, directReceipt, recordDirectLines } from "../../../src/context/sources/intake/direct-lines.ts";
 import { moveWorkFile, workBase, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { insertEntry, markRevoked } from "../../../src/context/sources/shared/entries.ts";
-import { coverage } from "../../../src/context/metrics/definition/quality.ts";
+import { citations, coverage } from "../../../src/context/metrics/definition/quality.ts";
+import { definitionFields } from "../../../src/context/metrics/fields.ts";
 import { evidenceState, type CheckedDefinition } from "../../../src/context/metrics/definition/review.ts";
 import { readDefinitionBody } from "../../../src/context/wiki/records/definitions.ts";
 import { enableDefinitions, testApp } from "../../helpers.ts";
@@ -70,6 +71,26 @@ it("只补问法或别名不刷新最近确认，也不因补写而把变过的�
   expect((await select(first.id)).records[0]).toMatchObject({ partial: true, values: [] });
   const fixed = await write(later.replaceAll("到账日", "申请日").replace("核对入账", "统计申请"));
   expect((await select(fixed.id)).records[0].values).toContainEqual(expect.objectContaining({ field: "usage", value: "统计申请" }));
+});
+
+it("自定义标题下和导语中的原文引用按真实行号核对，不把示例和待核子节当作有效依据", async () => {
+  const id = await proof(), another = await proof(original, spaceId, "版本说明");
+  const other = ["## 与其他报表的区别", "首日各算一笔。[对比](src:" + another + "#L2)",
+    "示例 `src:no#L3` <!-- src:comment -->", "> src:quoted", "~~~sql", "src:inside", "~~~",
+    "## 待确认（按日）", "### 字段", "wrong: 还没有定义 src:pending#L7", "## 版本对照", "src:" + id + "#L3"];
+  const text = [body(id), ...other].join("\n");
+  expect(citations(text).map(c => [c.line, c.id])).toEqual([[10, id], [12, another], [22, id]]);
+  expect(citations("导语 src:ref#L1\n## 适用场景\n本周到账")).toHaveLength(1);
+  expect(coverage(path, "# 统计\n## 自定小节\n[依据](src:doc#L1)")).toMatchObject({ anchored: 1, fields: 0, uses: 0 });
+  expect(definitionFields(id, path, text, true).some(v => v.key === "wrong")).toBe(false);
+  await expect(write(text.replace(another, "missing"))).rejects.toThrow("第 12 行");
+  const saved = await write(text);
+  const source = await getSource(app, saved.id);
+  expect(await evidenceState(app, source, text, ["owner"])).toMatchObject({ verified: 3, total: 3 });
+  await proof("结算口径有变化", spaceId, "版本说明");
+  expect((await evidenceState(app, source, text, ["owner"])).invalid).toEqual(new Set([12]));
+  expect(JSON.stringify(await select(saved.id))).toContain("核对入账");
+  await expect(write(text.replace("各算一笔", "合算一笔"))).rejects.toThrow("第 12 行");
 });
 
 it("新引用越界、倒序、已删、空间未关联、自指或者联合读者无权均拒绝，报错保持一致且不透露原件", async () => {
