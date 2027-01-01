@@ -74,6 +74,10 @@ export const unbindDefinition = (app: App, id: string) => run(app.db, "delete fr
 export function definitionSnapshot(app: App, id: string, loc: Location) {
   return snapshot(definitionFile(app, loc), id);
 }
+/** 一份的路径不合规，或者那里不是普通文件，不能拦住整次合并和拉取。读不出来给 undefined，留给 omem wiki definitions 列出。 */
+export function readableDefinition(app: App, id: string, loc: Location) {
+  try { return definitionSnapshot(app, id, loc); } catch { return undefined; }
+}
 
 export function definitionMatches(binding: Binding, loc: Location & { index: string }, file: Snapshot | null) {
   return binding.space === loc.space && binding.uri === loc.uri && binding.index === loc.index &&

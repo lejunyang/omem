@@ -31,6 +31,11 @@ async function open(app: App) {
   return wikiDocument(app, "owner", "shop", "definitions", row.slug.slice(-13));
 }
 const check = (app: App) => migrateDefinitions(app, { user: "owner", space: "shop" });
+/** 彻底删除，不留撤回的时间。 */
+const erase = async (app: App, id: string) => {
+  await confirm(app, "owner", { scope: { kind: "sources", sources: [{ id }] }, reason: "写错了", now: true });
+  await goOn(app);
+};
 const inOrder = { ready: 1, changed: 0, issues: [] };
 /** 两台设备谁改得晚由时钟说了算，不靠执行快慢。 */
 const later = () => void vi.setSystemTime(Date.now() + 60_000);
@@ -116,15 +121,17 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("拉取和恢复
     expect(await check(local)).toMatchObject(inOrder);
   });
 
-  it("对方的程序还没有归属表，拉过来、整份恢复以后都能打开、能改，仓库换了位置也对得上", async () => {
+  it("对方的程序还没有归属表，拉过来、整份恢复以后都能打开、能改，仓库换了位置也对得上，删掉的不回来", async () => {
     const root = mkdtempSync(join(tmpdir(), "omem-definition-repo-"));
     writeFileSync(join(root, "settle.sql"), "select 1");
     for (const args of [["init", "-q"], ["add", "."], ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "取数脚本"]]) git(root, args);
     await createSpace(remote, { id: "jobs", name: "取数脚本", kind: "repo", rootPath: root });
     const text = (dir: string) => `${intro}\n\n取数脚本在 ${join(dir, "settle.sql")}`;
-    const { id } = await write(remote, text(root));
+    const { id } = await write(remote, text(root)), dropped = "退款状态";
+    const other = await writeWorkFile(remote, { spaceId: "shop", path: `数据/口径/结算/${dropped}.md`, text: intro.replace("到账日期", dropped).replace("transfers", "refunds"), readers: ["owner"] });
     await exec(remote.db, "drop table definition_files; pragma user_version = 342");
     await pull();
+    await erase(local, other.id);
     expect(await check(local)).toMatchObject(inOrder);
     const copy = await encryptedFixture(local, remote, { parts: [...PULL_PARTS] }), home = local.home;
     local.db.close();
@@ -136,6 +143,8 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("拉取和恢复
     expect(await open(local)).toMatchObject({ id, body: text(dir), editable: true });
     await write(local, text(dir) + asks);
     expect(read(local)).toBe(text(dir) + asks);
+    // 本机彻底删掉的那份，对方还留着，也不跟着恢复回来。
+    expect(existsSync(join(local.libraryDir, `shop/definitions/结算/${dropped}.md`))).toBe(false);
   });
 
   it("知识库没带过来时从索引写出文件，这边彻底删掉以后对方再传来也不带回正文", async () => {
@@ -145,8 +154,7 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("拉取和恢复
     expect(read(local)).toBe(intro);
     expect(await open(local)).toMatchObject({ id, body: intro, editable: true });
 
-    await confirm(local, "owner", { scope: { kind: "sources", sources: [{ id }] }, reason: "写错了", now: true });
-    await goOn(local);
+    await erase(local, id);
     expect(existsSync(file(local))).toBe(false);
     later();
     await write(remote, intro + asks);
