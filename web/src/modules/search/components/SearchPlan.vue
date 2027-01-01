@@ -147,22 +147,24 @@ async function revert() {
     <p v-else class="muted small">{{ error }}</p>
   </div>
   <div v-else class="plan">
-    <div class="plan-row plan-head">
-      <span class="wide">哪一类</span>
-      <HelpTip v-for="f in FIELDS" :key="f" class="cap" :text="HELP[f]">{{ CAPS[f] }}</HelpTip>
-      <span class="wide" />
-    </div>
-    <div v-for="k in view.kinds" :key="k.name" class="plan-row" :class="{ child: k.in.length === 1, changed: !!draft.kinds[k.name], off: off(k.name) }" role="group" :aria-label="k.label">
-      <span class="name">{{ k.label }}</span>
-      <div v-for="f in FIELDS" :key="f" class="cell" :title="from(k, f)">
-        <UiSelect
-          v-if="f === 'weight' || !off(k.name)" class="pick" variant="inline" :model-value="own(k.name, f) ?? null" :options="levels(f, own(k.name, f))"
-          :placeholder="fieldText(f, unset(k.name, f).value)" :aria-label="`${k.label}：${CAPS[f]}`" @change="(v) => set(k.name, f, v)"
-        />
-        <span v-else class="none" aria-hidden="true">—</span>
+    <div class="kinds">
+      <div class="plan-row plan-head">
+        <span class="wide">哪一类</span>
+        <HelpTip v-for="f in FIELDS" :key="f" class="cap" :text="HELP[f]">{{ CAPS[f] }}</HelpTip>
+        <span class="wide" />
       </div>
-      <button v-if="draft.kinds[k.name]" type="button" class="btn ghost sm undo" :aria-label="`${k.label}恢复${space ? '成跟全局一样' : '默认'}`" @click="restore(k.name)">恢复</button>
-      <span v-else class="undo" />
+      <div v-for="k in view.kinds" :key="k.name" class="plan-row" :class="{ child: k.in.length === 1, changed: !!draft.kinds[k.name], off: off(k.name) }" role="group" :aria-label="k.label">
+        <span class="name">{{ k.label }}</span>
+        <div v-for="f in FIELDS" :key="f" class="cell" :title="from(k, f)">
+          <UiSelect
+            v-if="f === 'weight' || !off(k.name)" variant="inline" :model-value="own(k.name, f) ?? null" :options="levels(f, own(k.name, f))"
+            :placeholder="fieldText(f, unset(k.name, f).value)" :aria-label="`${k.label}：${CAPS[f]}`" @change="(v) => set(k.name, f, v)"
+          />
+          <span v-else class="none" aria-hidden="true">—</span>
+        </div>
+        <button v-if="draft.kinds[k.name]" type="button" class="btn ghost sm undo" :aria-label="`${k.label}恢复${space ? '成跟全局一样' : '默认'}`" @click="restore(k.name)">恢复</button>
+        <span v-else class="undo" />
+      </div>
     </div>
 
     <div class="plan-more">
@@ -171,7 +173,7 @@ async function revert() {
     <template v-if="more">
       <div v-for="o in others" :key="o.key" class="plan-row short" :class="{ changed: o.now !== undefined }" role="group" :aria-label="o.label">
         <span class="name">{{ o.label }}<span v-if="o.hint" class="hint">{{ o.hint }}</span></span>
-        <div class="cell"><UiSelect class="pick" variant="inline" :model-value="o.now ?? null" :options="o.options" :placeholder="o.usual" :aria-label="o.label" @change="o.set" /></div>
+        <div class="cell"><UiSelect variant="inline" :model-value="o.now ?? null" :options="o.options" :placeholder="o.usual" :aria-label="o.label" @change="o.set" /></div>
         <button v-if="o.now !== undefined" type="button" class="btn ghost sm undo" :aria-label="`${o.label}恢复`" @click="o.set(null)">恢复</button>
         <span v-else class="undo" />
       </div>
@@ -194,7 +196,7 @@ async function revert() {
 </template>
 
 <style scoped>
-.plan { display: grid; min-width: 0; }
+.plan, .kinds { display: grid; min-width: 0; }
 .plan-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 76px 84px 84px 100px 52px;
@@ -205,7 +207,8 @@ async function revert() {
   min-width: 0;
 }
 .plan-row.short { grid-template-columns: minmax(0, 1fr) 100px 52px; }
-.plan-head { position: sticky; top: 0; z-index: 1; padding-block: 8px; background: var(--panel); font-size: 12px; color: var(--muted); }
+/* 抽屉里边留了 18px，表头和底下那条要贴到边上。 */
+.plan-head { position: sticky; top: -18px; z-index: 1; padding-block: 8px; background: var(--panel); font-size: 12px; color: var(--muted); }
 .cap { white-space: nowrap; }
 .name { font-size: 14px; line-height: 1.5; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
 .child .name { padding-left: 18px; }
@@ -214,8 +217,8 @@ async function revert() {
 .hint { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
 .cell { min-width: 0; font-size: 13px; }
 /* 一屏七十来个下拉：不画框，改过的自然跳出来；上下留够手指点的地方。 */
-.plan-row .cell .pick { margin-left: -4px; padding-block: 4px; }
-.plan-row .cell .pick.empty { color: var(--muted); }
+.cell :deep(.ui-select.inline) { margin-left: -4px; padding-block: 4px; }
+.cell :deep(.ui-select.inline.empty) { color: var(--muted); }
 .none { color: var(--muted); }
 .undo { justify-self: end; }
 .plan-more { padding: 6px 0; border-top: 1px solid var(--line); }
@@ -225,7 +228,7 @@ async function revert() {
 .bad { color: var(--danger); overflow-wrap: anywhere; }
 .plan-foot {
   position: sticky;
-  bottom: 0;
+  bottom: -18px;
   z-index: 1;
   display: flex;
   align-items: center;

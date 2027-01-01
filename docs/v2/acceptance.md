@@ -7266,7 +7266,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cs-7 | 只能看进群以后消息的成员，搜一条他看得到的长消息的末尾 | 摘要里是末尾那几句，他进群以前的话不出现 | 测试覆盖 |
 | cs-8 | 一件事在群里连着聊了十几条，搜它 | 相邻的两段都命中时各列一条，一个群最多三条；一条长消息里有好几处对得上时只列一条 | 测试覆盖，真实库待看 |
 
-## 检索方式分层（2027-01-02，docs/v2/context/search-plan.md）
+## 检索方式分层（2027-01-02，docs/v2/context/search/plan.md）
 
 自动化：`npx vitest run test/context/search/plan test/web/search-plan.test.ts test/kernel/agent/role-tools.test.ts`。
 

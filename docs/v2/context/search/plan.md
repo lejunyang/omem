@@ -1,14 +1,14 @@
 # 检索方式：四层怎么合、谁能定、存之前怎么试
 
-有人说“查数先看口径，聊天只看最近一个月”，助手把它变成一份补丁，试给他看，存下来，下一次搜索就照新的来。为什么这样设计见[统一检索第 4 节](retrieval-index.md#4-检索方式可以改)，怎么用见[设置](../../../site/settings/knowledge.md#检索方式)。
+有人说“查数先看口径，聊天只看最近一个月”，助手把它变成一份补丁，试给他看，存下来，下一次搜索就照新的来。为什么这样设计见[统一检索第 4 节](../retrieval-index.md#4-检索方式可以改)，怎么用见[设置](../../../../site/settings/knowledge.md#检索方式)。
 
 ## 存在哪，怎么合
 
-一层写一份 `PlanPatch`（[plan.ts](../../../src/context/search/plan/plan.ts)），只写和上一层不同的。四层按全局、空间、栏目、这一次的顺序逐项盖，由 `planFor`（[layers.ts](../../../src/context/search/plan/layers.ts)）合成一份。一次查几个空间，也只按发起的那个空间算。
+一层写一份 `PlanPatch`（[plan.ts](../../../../src/context/search/plan/plan.ts)），只写和上一层不同的。四层按全局、空间、栏目、这一次的顺序逐项盖，由 `planFor`（[layers.ts](../../../../src/context/search/plan/layers.ts)）合成一份。一次查几个空间，也只按发起的那个空间算。
 
 | 层 | 放在哪 |
 | --- | --- |
-| 全局、空间 | `decision_plan_layers`，任务名 `search`。存一版、退回和历史在 [versions.ts](../../../src/kernel/asks/plans/versions.ts)，判断方案也用它 |
+| 全局、空间 | `decision_plan_layers`，任务名 `search`。存一版、退回和历史在 [versions.ts](../../../../src/kernel/asks/plans/versions.ts)，判断方案也用它 |
 | 栏目 | 写在栏目文件里。管栏目的模块用 `registerSectionPlan` 登记怎么读，没登记就当没有 |
 | 这一次 | 调用带的参数。点名的种类设成“不查”也照查，给了起始日期就不看存着的天数 |
 
@@ -35,18 +35,18 @@
 
 ## 谁能看，谁能定
 
-都在 [manage.ts](../../../src/context/search/plan/manage.ts) 判，工具、网页和提议走同一处：
+都在 [manage.ts](../../../../src/context/search/plan/manage.ts) 判，工具、网页和提议走同一处：
 
 - **全局**只有主人能看和定。
 - **空间**由有“管理空间”权限的人看和定，别人的空间回 404，和没有这个空间一样。成员是自己个人空间的管理者，所以能定自己私聊助手时怎么搜。
-- **没权定的成员**可以试、可以提。`save_search_plan` 会改成一条 `search-plan` 提议（[proposal.ts](../../../src/context/search/plan/proposal.ts)），由能定的人决定，采纳后马上生效，7 天内能撤。同一处最多压 3 条。提的人看不到那一层原来写了什么。
+- **没权定的成员**可以试、可以提。`save_search_plan` 会改成一条 `search-plan` 提议（[proposal.ts](../../../../src/context/search/plan/proposal.ts)），由能定的人决定，采纳后马上生效，7 天内能撤。同一处最多压 3 条。提的人看不到那一层原来写了什么。
 - **访客和只看的人**都不能用。
 
 存、退回、采纳和撤销都写审计（`search-plan.save`、`search-plan.revert`）。直接退回没有期限，一次退一版。
 
 ## 存之前怎么试
 
-[trial.ts](../../../src/context/search/plan/trial.ts) 取这一处最近 50 个问题：`search_log` 里结果被打开或引用过的，同一句算一个。空间的包括在这里问的，和在别处问、但点名查的是它的。每个问题按改前、改后各查一遍，看当时用上的材料在前 30 条里排第几。
+[trial.ts](../../../../src/context/search/plan/trial.ts) 取这一处最近 50 个问题：`search_log` 里结果被打开或引用过的，同一句算一个。空间的包括在这里问的，和在别处问、但点名查的是它的。每个问题按改前、改后各查一遍，看当时用上的材料在前 30 条里排第几。
 
 1. 先都不带重排地比，这样快，也看得出名次是被哪几处改动推动的。
 2. 开着重排时，再挑名次变化最大的 5 个问题带重排比一次。只改了重排的直接带重排比 10 个。
