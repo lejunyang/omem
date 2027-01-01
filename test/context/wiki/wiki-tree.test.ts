@@ -151,6 +151,22 @@ describe("moving pages", () => {
     app.db.close();
   });
 
+  it("移动有改名材料的页面时保留原引用，别名页链与直接页链都指向新位置", async () => {
+    const app = await testApp();
+    const src = await writeWorkFile(app, { spaceId: "personal", path: "reports/old", text: "第一版" });
+    await page(app, "report", "报告", "见[记录](src:work/reports/old#L1)。", { aliases: ["earlier"] });
+    await page(app, "index", "目录", "看[别名](./earlier.md#说明)和 [[report|报告]]。");
+    const read = (slug: string) => one(app.db, "select source_id, line_start, line_end, hash from page_cites where page_id=?", "personal/" + slug);
+    const before = await read("report");
+    expect(before).toMatchObject({ source_id: src.id, line_start: 1 });
+    await moveWorkFile(app, src.id, "personal", "整理目录", "manual", "reports/new");
+    await movePages(app, "personal", [{ from: "report", to: "guides/report" }]);
+    expect(await read("guides/report")).toEqual(before);
+    expect((await readPage(app, "personal", "index")).body).toContain("看[别名](./guides/report.md#说明)和 [[guides/report|报告]]");
+    expect((await readPage(app, "personal", "earlier")).slug).toBe("guides/report");
+    app.db.close();
+  });
+
   it("moves a page and a folder: old paths still open, links follow, cited-state is kept", async () => {
     const app = await testApp();
     const src = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "d.md", title: "d", text: "第一版\n" });

@@ -220,9 +220,14 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
       meta.visibility_by ?? null,
     );
     await indexPageText(app, id, slug, meta, body);
-    await indexPageLinks(app, id, spaceId, body);
     await run(app.db, "delete from page_aliases where space_id = ? and slug = ?", spaceId, slug);
-    for (const a of aliasesOf(meta)) if (a !== slug) await run(app.db, "insert or replace into page_aliases(space_id,alias,slug) values(?,?,?)", spaceId, a, slug);
+    // 旧稿可能还写着已归另一页的别名。重建索引、改正文都不能把仍然生效的书签抢回来。
+    for (const a of aliasesOf(meta)) if (a !== slug) {
+      if (await one(app.db, "select 1 from page_aliases where space_id=? and alias=?", spaceId, a)) continue;
+      await run(app.db, "insert into page_aliases(space_id,alias,slug) values(?,?,?)", spaceId, a, slug);
+    }
+    // 新旧别名都生效后再解释本页的链接。
+    await indexPageLinks(app, id, spaceId, body);
     if (!sameCites) {
       const was = new Map(keep ? (await all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", keep.fromId)).map((r) => [citeKey(r.source_id, r.entry_id), r.hash]) : []);
       await run(app.db, "delete from page_cites where page_id = ?", id);

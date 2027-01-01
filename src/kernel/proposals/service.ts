@@ -55,13 +55,13 @@ async function targetReadable(app: App, userId: string, to: Level | null): Promi
 
 /**
  * Of records the generic rule lets this person see, the ones their kind's own `visibleTo` keeps. The
- * proposer and the person who decided are never asked about; each kind is asked once for its batch.
+ * proposer and deciders go through as before unless the kind also requires a current read check for them.
  */
 async function keptFor(app: App, userId: string, records: Proposal[]): Promise<Proposal[]> {
   const asked = new Map<ProposalKind, Proposal[]>();
   for (const p of records) {
-    if (p.origin.userId === userId || p.decided?.by === userId) continue;
     const kind = findProposalKind(p.ref.kind);
+    if ((p.origin.userId === userId || p.decided?.by === userId) && !kind?.recheckReaders?.(p)) continue;
     if (kind?.visibleTo) asked.set(kind, [...asked.get(kind) ?? [], p]);
   }
   const hidden = new Set<Proposal>();
@@ -74,12 +74,13 @@ async function keptFor(app: App, userId: string, records: Proposal[]): Promise<P
  * target's readers, narrowed by the kind's `visibleTo`.
  */
 export async function proposalVisible(app: App, userId: string, p: Proposal): Promise<boolean> {
-  if (p.origin.userId === userId) return true;
+  const participant = async () => !findProposalKind(p.ref.kind)?.recheckReaders?.(p) || (await keptFor(app, userId, [p])).length === 1;
+  if (p.origin.userId === userId) return participant();
   if (p.state === "draft") return false;
-  if (p.decided?.by === userId) return true;
+  if (p.decided?.by === userId) return participant();
   if (p.state === "pending" || p.state === "processing") {
     const ask = await openProposalAsk(app, p.ref);
-    return !!ask && await canDecide(app, ask, userId);
+    return !!ask && await canDecide(app, ask, userId) && await participant();
   }
   return p.state === "applied" && await targetReadable(app, userId, p.to) && (await keptFor(app, userId, [p])).length === 1;
 }
@@ -183,9 +184,14 @@ async function decidingRows(app: App, kinds: string[], query: ProposalQuery, cal
         and (a.user_id=? or a.id in (select ask_id from ask_other_recipients where user_id=?))
         and p.state in ('pending','processing') and ${where.join(" and ")}
       order by p.created_at desc,p.kind,p.id limit ?`, PROPOSAL_ASK, caller.userId, caller.userId, ...params, SCAN_BATCH);
+    const check: Proposal[] = [];
     for (const row of rows) {
-      if (await decides(toProposalAsk({ id: row.ask_id, context: row.ask_context }))) found.set(`${row.kind}\n${row.id}`, proposalFromRow(row));
+      if (!await decides(toProposalAsk({ id: row.ask_id, context: row.ask_context }))) continue;
+      const p = proposalFromRow(row);
+      if (findProposalKind(row.kind)?.recheckReaders?.(p)) check.push(p);
+      else found.set(`${row.kind}\n${row.id}`, p);
     }
+    for (const p of await keptFor(app, caller.userId, check)) found.set(`${p.ref.kind}\n${p.ref.id}`, p);
     if (found.size >= limit || rows.length < SCAN_BATCH) return [...found.values()];
     const last = rows[rows.length - 1];
     cursor = { createdAt: last.created_at, kind: last.kind, id: last.id };

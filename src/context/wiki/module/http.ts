@@ -43,6 +43,7 @@ const rules: Record<string, RouteRule> = {
   "POST /api/wiki/:space/write": s("wiki.write", "p.space"),
   "POST /api/wiki/:space/lint": s("wiki.write", "p.space"),
   "POST /api/wiki/:space/move": s("wiki.write", "p.space"),
+  "GET /api/wiki/:space/organization": { s: "wiki.write", at: "p.space", visible: "wiki.view" },
   "POST /api/wiki/:space/organize": s("wiki.write", "p.space"),
   "GET /api/wiki/:space/questions": cap("wiki.review.view", "p.space"),
   "GET /api/wiki/:space/coverage": cap("wiki.review.view", "p.space"),
