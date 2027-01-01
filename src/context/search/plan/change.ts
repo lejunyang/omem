@@ -1,0 +1,140 @@
+import { z } from "zod";
+import { HttpError, sameJson } from "../../../core/util.ts";
+import { contextClassPorts } from "../../../kernel/modules/context-classes.ts";
+import { contextDeclaration } from "../../../kernel/modules/context-registry.ts";
+import { contextActive } from "../../../kernel/modules/context-state.ts";
+import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
+import { SOURCE_KINDS } from "../../sources/store.ts";
+import { openKinds, searchKinds } from "../rows/kinds.ts";
+import { type KindPlan, type PlanPatch, type Route, ROUTES } from "./plan.ts";
+
+/** 一处改动怎么写、怎么并进原来那份、怎么说给人听。工具、网页和提议用同一套。 */
+
+const share = z.number().min(0).max(10);
+const kindChange = z.strictObject({
+  weight: share.nullable().optional().describe("算几份：1 照常，2 更靠前，0.5 更靠后，0 不查"),
+  max: z.number().int().min(1).max(50).nullable().optional().describe("一次最多几条"),
+  days: z.number().int().min(1).max(3650).nullable().optional().describe("只要最近多少天的，更早的不出现"),
+  halfLife: z.number().int().min(1).max(3650).nullable().optional().describe("旧的往后排：份量有一半看新旧，每过这么多天这一半减半，再旧也还剩一半"),
+});
+const KINDS_SAID = "哪一类内容怎么查，键是种类：材料整个叫 sources，其中 doc 文档、chat 聊天、code 代码、note 笔记、web 网页、meeting 会议与妙记、event 日程、work 工作文件、definitions 口径；pages 知识页，其中 people 人物与群画像；cases 案例；memory 记忆；requirements 需求点。大类和小类都写时听小类的。值是 false 不查，true 重新查，null 去掉这一层说过的，或者写 {weight, max, days, halfLife}";
+const ROUTES_SAID = `几种找法各算几份，键是：${Object.entries(ROUTES).map(([name, label]) => `${name} ${label}`).join("、")}。值是份数，false 不用这一种，null 去掉这一层说过的`;
+export const planChange = z.strictObject({
+  kinds: z.record(z.string().min(1).max(40), z.union([z.boolean(), kindChange]).nullable()).optional().describe(KINDS_SAID),
+  routes: z.partialRecord(z.enum(Object.keys(ROUTES) as [Route, ...Route[]]), z.union([z.boolean(), share]).nullable()).optional().describe(ROUTES_SAID),
+  rerank: z.union([z.literal(false), z.number().int().min(5).max(100)]).nullable().optional().describe("重排读前几条，false 不重排，null 去掉这一层说过的"),
+  here: share.nullable().optional().describe("发起搜索的那个空间自己的内容乘几，1 是不特别照顾，null 去掉这一层说过的"),
+});
+export type PlanChange = z.infer<typeof planChange>;
+
+/** `in`：它属于哪几个大类。案例在材料里有，在知识页里也有。 */
+export type PlanKindName = { name: string; label: string; in: string[]; usual?: KindPlan };
+/** 说得上名字的种类，只属于一个大类的跟在大类后面。关着的不列。 */
+export function planKinds(): PlanKindName[] {
+  const tops: PlanKindName[] = [{ name: "sources", label: "材料", in: [] },
+    ...searchKinds().filter(d => openKinds(d.kind).length).map(d => ({ name: d.kind, label: d.label, in: [], ...(d.usual ? { usual: d.usual } : {}) }))];
+  const out = new Map<string, PlanKindName>([...tops, ...SOURCE_KINDS.map(kind => ({ name: kind, label: KIND_GROUPS[kind], in: ["sources"] }))].map(k => [k.name, k]));
+  const own = new Set(out.keys());
+  for (const { kind, parent, rules } of contextClassPorts()) {
+    // 正好是整整一种材料的（chats 就是 chat），用材料的叫法。
+    const whole = parent === "sources" && rules.length === 1 && Object.keys(rules[0]).length === 1 ? rules[0].kind : undefined;
+    if (whole && !contextActive(kind)) out.delete(whole);
+    if (whole || own.has(kind) || !contextActive(kind) || !tops.some(t => t.name === parent)) continue;
+    const had = out.get(kind);
+    if (had) had.in.push(parent);
+    else out.set(kind, { name: kind, label: contextDeclaration(kind)?.declaration.label ?? kind, in: [parent] });
+  }
+  const all = [...out.values()];
+  return all.filter(k => k.in.length !== 1).flatMap(k => [k, ...all.filter(x => x.in.length === 1 && x.in[0] === k.name)]);
+}
+
+const settled = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null)) as { [K in keyof T]?: NonNullable<T[K]> };
+const some = <T extends object>(o: T) => (Object.keys(o).length ? o : undefined);
+
+/** 改动并进同一层原来那份：没提到的照旧，null 的去掉。 */
+export function applyChange(old: PlanPatch, change: PlanChange): PlanPatch {
+  const kinds: Record<string, KindPlan | false> = { ...old.kinds };
+  for (const [name, said] of Object.entries(change.kinds ?? {})) {
+    if (said === null) delete kinds[name];
+    else if (said === false) kinds[name] = false;
+    else {
+      // 上一层或大类说了不查的，写明份数才算重新查。
+      const next = settled({ ...(said === true && { weight: 1 }), ...(kinds[name] || {}), ...(said !== true && said) }) as KindPlan;
+      if (next.weight === 0) kinds[name] = false;
+      else if (Object.keys(next).length) kinds[name] = next;
+      else delete kinds[name];
+    }
+  }
+  return settled({
+    routes: some(settled({ ...old.routes, ...change.routes })),
+    kinds: some(kinds),
+    rerank: change.rerank === undefined ? old.rerank : change.rerank,
+    here: change.here === undefined ? old.here : change.here,
+  }) as PlanPatch;
+}
+
+/** 并好的一份，名字都认得、和原来不一样才收。 */
+export function changed(old: PlanPatch, change: PlanChange): PlanPatch {
+  const known = planKinds(), strange = Object.keys(change.kinds ?? {}).filter(name => !known.some(k => k.name === name) && old.kinds?.[name] === undefined);
+  if (strange.length) throw new HttpError(400, `没有「${strange.join("」「")}」这一类，可以写的有：${known.map(k => `${k.name} ${k.label}`).join("、")}`);
+  const next = applyChange(old, change);
+  if (sameJson(next, applyChange(old, {}))) throw new HttpError(400, "这样改和现在一样");
+  return next;
+}
+
+const kindText = (k: KindPlan | false) => k === false ? "不查" : [
+  k.weight !== undefined && (k.weight === 1 ? "照常算" : `算 ${k.weight} 份`),
+  k.max !== undefined && `最多 ${k.max} 条`,
+  k.days !== undefined && `只要最近 ${k.days} 天的`,
+  k.halfLife !== undefined && `旧的往后排（${k.halfLife} 天）`,
+].filter(Boolean).join("，") || "照常查";
+const routeText = (w: number | boolean) => w === true ? "照默认算" : w ? `算 ${w} 份` : "不用";
+
+const HERE = "发起搜索的空间自己的内容";
+export type PlanLine = { key: string; label: string; text: string };
+/** 一份里写了的各处，一处一行。 */
+export function planLines(patch: PlanPatch): PlanLine[] {
+  const labels = new Map(planKinds().map(k => [k.name, k.label]));
+  return [
+    ...Object.entries(patch.kinds ?? {}).map(([name, k]) => ({ key: `kinds.${name}`, label: labels.get(name) ?? name, text: kindText(k) })),
+    ...(Object.entries(patch.routes ?? {}) as [Route, number | boolean][]).map(([name, w]) => ({ key: `routes.${name}`, label: `找法：${ROUTES[name] ?? name}`, text: routeText(w) })),
+    ...(patch.rerank === undefined ? [] : [{ key: "rerank", label: "重排", text: patch.rerank === false ? "不重排" : `读前 ${patch.rerank} 条` }]),
+    ...(patch.here === undefined ? [] : [{ key: "here", label: HERE, text: `乘 ${patch.here}` }]),
+  ];
+}
+
+/** 两版之间哪几处不一样。null 是那一版没写，跟上一层或默认。 */
+export function planDiff(before: PlanPatch, after: PlanPatch) {
+  const was = new Map(planLines(before).map(l => [l.key, l])), is = new Map(planLines(after).map(l => [l.key, l]));
+  return [...new Set([...was.keys(), ...is.keys()])].flatMap(key => {
+    const a = was.get(key), b = is.get(key);
+    return a?.text === b?.text ? [] : [{ key, label: (b ?? a)!.label, before: a?.text ?? null, after: b?.text ?? null }];
+  });
+}
+
+const UNSET: Record<keyof KindPlan, string> = { weight: "份数不再单独说", max: "不限几条", days: "不限几天", halfLife: "不按新旧往后排" };
+/** 只说这次要改的，不带这一层原来写了什么：看不到原来那份的人也能看。 */
+export function changeLines(change: PlanChange): PlanLine[] {
+  const labels = new Map(planKinds().map(k => [k.name, k.label])), said = new Map(planLines(applyChange({}, change)).map(l => [l.key, l]));
+  const dropped = (key: string, label: string): PlanLine => ({ key, label, text: "这一层不再单独说" });
+  return [
+    ...Object.entries(change.kinds ?? {}).map(([name, k]) => {
+      const key = `kinds.${name}`, line = said.get(key), label = labels.get(name) ?? name;
+      if (!k || k === true) return line ?? dropped(key, label);
+      const gone = Object.entries(k).flatMap(([field, v]) => v === null ? [UNSET[field as keyof KindPlan]] : []);
+      return { key, label, text: [...(line ? [line.text] : []), ...gone].join("，") };
+    }),
+    ...(Object.keys(change.routes ?? {}) as Route[]).map(name => said.get(`routes.${name}`) ?? dropped(`routes.${name}`, `找法：${ROUTES[name]}`)),
+    ...(change.rerank === undefined ? [] : [said.get("rerank") ?? dropped("rerank", "重排")]),
+    ...(change.here === undefined ? [] : [said.get("here") ?? dropped("here", HERE)]),
+  ];
+}
+
+/** 有哪些按设置不会出现在结果里，说给助手听：不说它会把“没查”当成“没有”。 */
+export function planGaps({ kinds = {} }: PlanPatch): string {
+  const labels = new Map(planKinds().map(k => [k.name, k.label]));
+  const named = Object.entries(kinds).flatMap(([name, k]) => labels.has(name) ? [{ label: labels.get(name)!, off: k === false || k.weight === 0, days: k ? k.days : undefined }] : []);
+  const off = named.filter(k => k.off).map(k => k.label), old = named.filter(k => !k.off && k.days).map(k => `${k.label}只要最近 ${k.days} 天的`);
+  const said = [off.length ? `不查${off.join("、")}，点名要查才查` : "", old.length ? `${old.join("，")}，更早的不在结果里` : ""].filter(Boolean);
+  return said.length ? `（按设好的检索方式，${said.join("；")}。）\n\n` : "";
+}

@@ -14,6 +14,7 @@ import { lessonsForTask, listAgentProfiles, prepareRun, type Actor } from "../ag
 import { resolveCommand } from "../agent/host/spawn.ts";
 import { findAgentSpec } from "../agent/prompt/specs.ts";
 import { revokeToolToken } from "../../agents/tools.ts";
+import { planFor } from "../../context/search/plan/layers.ts";
 import { search } from "../../context/search/search.ts";
 
 /**
@@ -96,7 +97,8 @@ export const SEARCH_PREVIEW_MAX = 30;
 /** The retrieval behind the agents' `search` tool, as the owner: hits with where they come from and the snippet the tool shows. */
 export async function searchPreview(app: App, a: { query: string; space?: string; limit?: number }) {
   if (a.space && a.space !== "*" && !await findSpace(app, a.space)) throw new HttpError(400, `没有空间 ${a.space}`);
-  const hits = await search(app, a.query, { userId: (await hostAccount(app)).userId, spaces: a.space && a.space !== "*" ? [a.space] : undefined, limit: Math.min(a.limit ?? 12, SEARCH_PREVIEW_MAX) });
+  const host = await hostAccount(app), space = a.space && a.space !== "*" ? a.space : undefined;
+  const hits = await search(app, a.query, { ...await planFor(app, { spaceId: space ?? host.spaceId }), userId: host.userId, spaces: space ? [space] : undefined, limit: Math.min(a.limit ?? 12, SEARCH_PREVIEW_MAX) });
   return hits.map((h) => ({
     type: h.type,
     id: h.id,
