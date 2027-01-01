@@ -305,9 +305,9 @@ Wiki 目录提纲（`test/context/wiki/outline/`）：
 
 | 验收点 | 实际办法 | 结果 |
 | --- | --- | --- |
-| 旧行为基准 | `test/context/search/text-index/text-index.test.ts` 固定120材料/240片段/120页面/120记忆/120需求，11问×7过滤，初始、删改后和拉取后三个阶段的快照 | 231 组候选 id、顺序、分数和索引成员、全部词位、三张映射逐行相同 |
-| 写入与查询 | 走新增/编辑/删除/清除/重定向/问法/祖先改名/pull；七个原查询与接口对照 | 完全相同；旧版撤回、取代保留映射和索引 |
-| 建索引和批次 | 删索引后重建。模拟页面缺文件、缺映射、批次失败和 pull 失败，再打开库重试 | 失败批次的问法和索引一起回滚，pull 失败时合并的主表也回滚。全量重建补齐缺失的映射 |
+| 旧行为基准 | `test/context/search/text-index/text-index.test.ts` 固定120材料/240片段/120页面/120记忆/120需求，11问×7过滤，初始、删改后和拉取后三个阶段的快照 | 231 组候选 id、顺序和分数，两份索引（材料片段、检索行）的成员和全部词位，检索行本身，逐行相同 |
+| 写入与查询 | 走新增/编辑/删除/清除/重定向/问法/祖先改名/pull；八种过滤条件逐条和直接写的 SQL 对照 | 完全相同；撤回、取代的记忆留在索引里，只有查历史时才出现 |
+| 建索引和批次 | 删索引后重建。模拟索引里少一行、多出不按词找的一行、批次失败和 pull 失败，再打开库重试 | 失败的批次整批回滚，pull 失败时合并的主表也回滚。全量重建补齐缺的行，不按词找的不进索引 |
 | 公开检索 | 固定种子7的T2Retrieval子集17,086篇/400问，前后独立库只开全文 | nDCG@10 69.01 → 69.01；Recall@10 67.47、Recall@50 78.17、MRR@10 79.78不变 |
 | 规模与检查 | 68,344材料/片段；`npm run typecheck`、相关测试、SQL清单、`npm run build` | 规模建库284 → 252秒，全文查询同一量级；原样命令与结果见 [C期报告](kernel/db/text-index-sqlite-report.md) |
 
@@ -318,18 +318,18 @@ Wiki 目录提纲（`test/context/wiki/outline/`）：
 | 验收点 | 办法与预期 |
 | --- | --- |
 | 独立 DDL | `node scripts/sql-pg-text-schema.ts` 再生成与 `schema/postgres/text-index.sql` 逐字节一致；临时 PG 完整基线装好后 create 四类索引，重复安装零错误 |
-| 同夹具对照 | `test/context/search/text-index/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段、120 页面、120 记忆、120 需求，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
-| 过滤 | 排除空间、材料类型/id、显式与继承忽略档、历史状态、排除记录/运行、页面与记忆 as-of，空名单和组合条件；小 LIMIT 结果等于完整过滤候选的前缀 |
-| 生命周期与回滚 | 四类 put 替换、新增、remove、full 重建按业务 id 对照；删除主表与索引后抛错一起回滚；缺页面文件清索引，失败批次回滚页面 asks 与已写索引后重试 |
-| 查询契约 | 默认与自定义权重比例；同分按业务主键排序；中文双字、标识符、停词、引号/反斜线/OR 操作符转义；变音符差异单列，不放宽主夹具的集合断言 |
+| 同夹具对照 | `test/context/search/text-index/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段，120 页面、120 记忆、120 需求共 720 个检索行，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
+| 过滤 | 排除空间、材料类型/id、显式与继承忽略档、历史状态、只看哪几类和哪几部分、只在点名的几条里找，空名单和组合条件；小 LIMIT 结果等于完整过滤候选的前缀 |
+| 生命周期与回滚 | 两份索引的 put 替换、新增、remove、重建按行号对照；删除主表与索引后抛错一起回滚；重建时清掉不按词找的行，失败的批次整批回滚后重试 |
+| 查询契约 | 默认与自定义权重比例；同分按写入的先后排；中文双字、标识符、停词、引号/反斜线/OR 操作符转义；变音符差异单列，不放宽主夹具的集合断言 |
 | 公开评测 | `scripts/eval-text-index-postgres.ts` 默认不开 PG，`--postgres` 用临时实例取全文候选；固定 T2 子集报告原始排序和现有融合、预算 60/120/240、建索引/查询耗时，详见 [D 期报告](kernel/db/text-index-postgres-report.md) |
 | 词位与区域设置核对 | `scripts/text-index-pg-token-audit.ts`：种子7抽200文档/100问，环境、C、C.UTF-8三库逐词及位置对照，记录丢词/拆词/改写/额外词和前20项；查询侧同样核对。`test/context/search/text-index/text-index-pg-token-audit.test.ts` 验同id的文档与问题分别对齐 |
 | 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/context/search/text-index/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
 | 纯 SQL BM25 | `test/context/search/text-index/text-index-bm25.test.ts` 在 maintained/computed 两种统计下复用 D 期候选、过滤、生命周期和回滚夹具；词频、df、长度统计也回滚；原始分数按 id 与 SQLite 对照到 1e-9；独立长页面夹具写17,000词（原单次68,000参数），分批写入与删除后统计归还通过。`node scripts/sql-pg-bm25-schema.ts` 逐字节核对独立 DDL |
 | BM25完整测量 | `scripts/eval-text-index-bm25.ts` 同一17,086篇/400问、预算240；原始全文与BGE q8融合的nDCG/Recall/MRR及平均/P95，批量建库、容量和各1000次写入；`--sql-only`、`--extension-only` 复验。数字见报告文末；54.62分钟，36文件450通过 |
-| 三后端共用读路径 | D期、纯SQL BM25及扩展夹具的候选集合、全部过滤、完整载荷、生命周期和回滚原断言通过；扩展覆盖四类材料，显式字段权重按比例归一化。`test/context/search/text-index/text-index-pg-textsearch.test.ts` 与原扩展片段夹具共同验证 |
+| 三后端共用读路径 | D期、纯SQL BM25及扩展夹具的候选集合、全部过滤、完整载荷、生命周期和回滚原断言通过；扩展覆盖材料片段和检索行，显式字段权重按比例归一化。`test/context/search/text-index/text-index-pg-textsearch.test.ts` 与原扩展片段夹具共同验证 |
 | 排序选择与权限 | `test/context/search/text-index/text-index-ranking.test.ts`：PG16/17/18、扩展、慢题开关、向量及四种配置的96种组合；配置默认auto且不传入连接参数。真实PG验证已安装/可安装、普通读者USAGE和缺CREATE EXTENSION权限 |
-| 旧索引与重启 | `test/context/search/text-index/text-index-switch.test.ts`：后台每批100（限500），查询持续走旧索引；同事务双写、批次失败后游标与索引回滚，真实重启PG后从游标继续，四类完成后切换并删旧表。中途改目标、改回旧排序取消及三排序切换均通过；四张表已存在但没有完成记录时也必须全量建立。真实并发写者先锁页面主表行，重建沿用相同锁顺序，验证完成时无死锁 |
+| 旧索引与重启 | `test/context/search/text-index/text-index-switch.test.ts`：后台每批100（限500），查询持续走旧索引；同事务双写、批次失败后游标与索引回滚，真实重启PG后从游标继续，两份都完成后切换并删旧表。中途改目标、改回旧排序取消及三排序切换均通过；两张表已存在但没有完成记录时也必须全量建立。真实并发写者先锁检索行，重建沿用相同锁顺序，验证完成时无死锁 |
 | 检查与服务状态 | `setup database --check` 打印排序/理由/强制回退，不安装扩展或建索引，不保存配置；只读启动检测也不建元数据表。实际getEmbedder返回不可用时走SQL BM25；强制失效只记一条回退事故，服务状态可读 |
 | 扩展慢题 | `scripts/eval-text-index-pg-plans.ts` 对原六题取EXPLAIN ANALYZE/BUFFERS，固定缺统计的复现；刷新统计后完整400问复验平均/P95/nDCG与最慢10问，采用正式后端query方法。数字见报告末节 |
 | BM25并发写 | `scripts/bench-text-index-writes.ts`：一个和四个写者各1000篇，比较吞吐、单篇平均/P95和10ms锁采样；N/总长度对实际表。分片前后数据见报告，16片df/语料与词频一起回滚 |
