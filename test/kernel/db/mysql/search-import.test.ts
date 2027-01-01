@@ -4,7 +4,8 @@ import { findMysql, startMysql } from "../../../../scripts/sql-mysql-check.ts";
 import { freeLoopbackPort } from "../../../../scripts/sql-temp-server.ts";
 import { sqliteTestApp } from "../../../helpers.ts";
 import { App } from "../../../../src/core/app.ts";
-import { dbTurn, exec, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
+import { dbTurn, exec, openSqliteFile, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
+import { sqliteAll, sqliteRun } from "../../../../src/kernel/db/sync.ts";
 import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
 import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
 import { importSqlite, ImportStopped } from "../../../../src/kernel/db/sql-driver/import-sqlite.ts";
@@ -57,6 +58,16 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
       await other.native("select 1", []);
       await expect(importSqlite({ home, config })).rejects.toThrow(/还有别的连接/);
     } finally { await other.close(); }
+    // 模块的结构版本是建库时记下的，不算已有数据，也不从源库搬。源库的模块没升到这一版时，表结构对不上，不能搬。
+    const versions = () => server.mysql("select module,version from omem_module_versions order by module").stdout;
+    const installed = versions();
+    expect(installed).toContain("topics\t");
+    const older = openSqliteFile(join(home, "omem.db"));
+    const [topics] = sqliteAll<{ version: number }>(older, "select version from omem_module_versions where module='topics'");
+    sqliteRun(older, "update omem_module_versions set version=version-1 where module='topics'");
+    await expect(importSqlite({ home, config })).rejects.toThrow(/模块 topics 的结构版本是 \d+.*打开一次/);
+    sqliteRun(older, "update omem_module_versions set version=?, updated_at='源库的时间' where module='topics'", topics.version);
+    older.close();
     const stop = new AbortController();
     await expect(importSqlite({ home, config, signal: stop.signal, onBatch: table => {
       if (table === "audit_events") stop.abort();
@@ -72,6 +83,9 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     const report = await importSqlite({ home, config });
     expect(report.check?.ok).toBe(true);
     expect(report.textIndex?.done).toBe(true);
+    expect(report.skipped.source.map(t => t.table)).toContain("omem_module_versions");
+    expect(versions()).toBe(installed);
+    expect(server.mysql("select count(*) from omem_module_versions where updated_at='源库的时间'").stdout.trim()).toBe("0");
     await expect(importSqlite({ home, config })).rejects.toThrow(/已经有数据/);
     driver = mysqlDriver(home, config);
     app = new App(home, config, sqlDriverDb(driver));

@@ -166,6 +166,12 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     const old = openSqliteFile(extra);
     try { await sqliteExec(old, "pragma user_version=295"); } finally { old.close(); }
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source: extra })).rejects.toThrow(/第 295 版.*dbece9793.*升到 296/);
+    // A module's tables are older than this omem's: their versions are not copied, so they have to agree.
+    const behind = openSqliteFile(extra);
+    try {
+      await sqliteExec(behind, `pragma user_version=${SCHEMA_VERSION}; alter table kv drop column note; update omem_module_versions set version=version-1`);
+    } finally { behind.close(); }
+    await expect(importSqlite({ home: dir, config: loadConfig(dir), source: extra })).rejects.toThrow(/模块 \w+ 的结构版本是 \d+.*打开一次/);
     // A running service on this data directory's port.
     const server: Server = createServer((_, res) => { res.end("{}"); });
     await new Promise<void>(resolve => server.listen(port, "127.0.0.1", resolve));
@@ -209,6 +215,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     expect(table("asks").columns.options).toEqual({ invalidJson: 1 });
     expect(table("kv").columns.value).toEqual({ nul: 1 });
     expect(report.skipped.source.map(s => s.table)).toEqual(expect.arrayContaining(["chunks_fts", "sqlite_sequence"]));
+    expect(report.skipped.source.map(s => s.table)).toContain("omem_module_versions");
     expect(report.skipped.target).toEqual(expect.arrayContaining(["omem_schema_version", "text_index_state"]));
     for (const t of report.tables) { expect(t.sourceRows).toBe(t.targetRows); expect(t.mismatches).toBe(0); }
     expect(existsSync(join(dir, REPORT_FILE))).toBe(true);
