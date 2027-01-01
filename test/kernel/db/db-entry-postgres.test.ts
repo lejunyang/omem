@@ -1,6 +1,6 @@
 import { seqFilter } from "../../../src/core/seq.ts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -10,6 +10,7 @@ import { all, dbBackend, dbThreads, inTx, migrations, one, openDb, run, SCHEMA_V
 import { databaseTarget } from "../../../src/kernel/db/database.ts";
 import { ensurePersonalSpace, createSpace, spaceContent } from "../../../src/core/spaces.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
+import { postgresTextSwitch } from "../../../src/context/search/postgres/postgres-text-switch.ts";
 import { refTables } from "../../../src/context/sources/links/duplicates.ts";
 import { postgresDriver } from "../../../src/kernel/db/sql-driver/open.ts";
 import { initPostgres } from "../../../src/kernel/db/sql-driver/setup.ts";
@@ -27,6 +28,7 @@ import { holdSnapshot } from "../../../src/kernel/peers/pull-held.ts";
 import { MemoryIndex } from "../../../src/context/search/vectors/vectors.ts";
 import { pack } from "../../../src/context/search/vectors/vector-codec.ts";
 import { generateMigration } from "../../../scripts/sql-pg-migration.ts";
+import { checkUpgraded, oldLibrary, postgresBefore, postgresShape } from "../../context/search/rows/old-tables.ts";
 import { rested } from "../../helpers.ts";
 import { postgresSkipReason, startPostgres, type TestPostgres } from "../../postgres-instance.ts";
 
@@ -287,6 +289,26 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     pg.psql(`update omem_schema_version set version = ${SCHEMA_VERSION}`, db.entry);
     main = await open(mainHome);
     expect(await one(main.db, "select id from spaces where id='personal'")).toEqual({ id: "personal" });
+  }, 120000);
+
+  it("页面、记忆、需求点并成一份索引的那一版：记忆和问法的向量搬过来，换到一半的全文接着建", async () => {
+    const dir = home(pg.createDatabase("rows")), driver = postgresDriver(dir, loadConfig(dir));
+    try {
+      await initSchema(driver, "ts_rank");
+      await driver.nativeScript(readFileSync(join(schemaDir(), "text-index-bm25.sql"), "utf8"));
+      const shape = async () => (await driver.native(postgresShape)).map(row => row.x), installed = await shape();
+      await driver.nativeScript([...postgresBefore, ...oldLibrary("'\\x0000803f00000000'"), "update omem_schema_version set version = 345"].join(";\n"));
+      expect((await migrateSchema(driver, { required: 346 })).applied).toEqual([346]);
+      expect(await shape()).toEqual(installed);
+      expect(await driver.native("select active, building, kind, cursor from text_index_state")).toEqual([{ active: "ts_rank", building: "bm25", kind: "row", cursor: "" }]);
+      await driver.native(`update omem_schema_version set version = ${SCHEMA_VERSION}`);
+    } finally { await driver.close(); }
+    const app = await open(dir);
+    await checkUpgraded(app);
+    const index = await postgresTextSwitch(app);
+    await index.rebuild();
+    expect(await index.state()).toMatchObject({ active: "bm25", building: null });
+    expect((await index.query("row", { terms: ["证书"], limit: 9 })).map(h => h.data.item).sort()).toEqual(["m1", "personal/people/wang", "r"]);
   }, 120000);
 
   it("immediate transactions exclude each other across connections; deferred ones do not wait", async () => {
