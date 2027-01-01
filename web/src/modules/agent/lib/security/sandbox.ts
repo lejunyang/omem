@@ -143,7 +143,7 @@ const sandboxKindLabels: Record<string, string> = {
   "asks-backfill": "补写问法", "tab-plan": "整理标签页", "skill-organize": "整理技能分组", "wiki-resolve": "查清 Wiki 未决问题",
   "miss-scout": "核查没搜到的问题", "work-state": "整理工作近况与人物卡", design: "技术方案", "kb-scout": "建议知识库归属",
   "item-settle": "核对事项进展", "flow-stage": "流程阶段", "flows-request": "受理请求与建单", "flow-runner": "流程插件阶段",
-  "req-split": "拆需求点", "listen-coach": "整理关注经验", "listen-triage": "关注消息分诊", supervise: "长任务跟进",
+  "req-split": "拆需求点", "coding-tour": "代码导读", "listen-coach": "整理关注经验", "listen-triage": "关注消息分诊", supervise: "长任务跟进",
 };
 
 /** Keep saved kinds selectable even after their module has been removed. */

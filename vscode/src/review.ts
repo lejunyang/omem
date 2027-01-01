@@ -36,6 +36,8 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
   private readonly changed = new vscode.EventEmitter<Item | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   private generation = 0;
+  /** What was noted in the code tour and waits to go out with the next round (tour.ts). */
+  noted: () => { count: number; text: string; sent: (run: string) => Promise<unknown> } = () => ({ count: 0, text: "", sent: async () => {} });
 
   constructor(private readonly api: Api, private readonly current: Current) {
     this.controller.options = { placeHolder: "问 omem，或写下要改什么", prompt: "就这段代码提问或记修改点" };
@@ -294,28 +296,30 @@ export class Workbench implements vscode.TreeDataProvider<Item> {
     this.changed.fire(undefined);
   }
 
-  /** The findings marked 改 and the fix points go to the coding Agent as the next round. */
+  /** The findings marked 改, the fix points and what was noted in the code tour go to the coding Agent as the next round. */
   async startFix(given?: string): Promise<Run | null> {
     const run = this.current.run;
     if (!run) return null;
     const chosen = this.findings.filter((f) => f.finding.decision === "fix");
+    const noted = this.noted();
     const extra = given ?? await vscode.window.showInputBox({
-      title: `开始修改：${chosen.length} 个问题，${this.fixPoints.length} 个修改点`,
+      title: `开始修改：${chosen.length} 个问题，${this.fixPoints.length} 个修改点${noted.count ? `，导读里记的 ${noted.count} 条` : ""}`,
       prompt: "还有什么要补充的（可以不填）。没选“改”的未定问题会记为暂不改",
       ignoreFocusOut: true,
     });
     if (extra === undefined || this.current.run !== run) return null;
     const key = this.work;
     const points = this.fixPoints.map((p, i) => `${i + 1}. ${p.file}：${p.text}\n\n\`\`\`\n${p.quote.replace(/```/g, "ˋˋˋ")}\n\`\`\``);
-    const text = [points.length ? `代码里标出的修改点：\n\n${points.join("\n\n")}` : "", extra.trim()].filter(Boolean).join("\n\n");
+    const text = [points.length ? `代码里标出的修改点：\n\n${points.join("\n\n")}` : "", noted.text, extra.trim()].filter(Boolean).join("\n\n");
     if (!chosen.length && !text) {
-      void vscode.window.showWarningMessage("先把要改的问题标成“改”，或在代码上记修改点");
+      void vscode.window.showWarningMessage("先把要改的问题标成“改”，或在代码上、导读里记修改点");
       return null;
     }
     const next = await this.api.post<Run>(`/api/runs/${run.id}/fix`, { findingIds: chosen.map((f) => f.finding.id), text: text || undefined });
     for (const p of this.points.get(key) ?? []) if (!this.threadFinding.has(p.thread)) p.thread.dispose();
     this.points.delete(key);
     this.changed.fire(undefined);
+    if (noted.count) await noted.sent(next.id);
     return next;
   }
 

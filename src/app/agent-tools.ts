@@ -60,6 +60,7 @@ import { registerImprovementTools } from "../loops/improve/tools/rounds.ts";
 import { registerCodeSteeringTools } from "./tools/coding/steering.ts";
 import { registerSwitchRunAiTool } from "../kernel/tools/models.ts";
 import { registerEnvironmentTools } from "../loops/coding/tools/environment.ts";
+import { registerTourTool } from "../loops/coding/tools/tour.ts";
 import { registerCodeWorkspaceTools, registerCodeReviewTaskTools } from "../loops/coding/tools/workspace.ts";
 import { registerRequirementReadTools, registerSaveRequirementsTool } from "../context/items/tools/requirements.ts";
 import { registerSplitRequirementsTool } from "../loops/coding/tools/requirements.ts";
@@ -168,6 +169,7 @@ function registerBuiltInTools() {
   registerSwitchRunAiTool();
   registerCodeWorkspaceTools();
   registerEnvironmentTools();
+  registerTourTool();
   registerRequirementReadTools();
   registerSplitRequirementsTool();
   registerSaveRequirementsTool();

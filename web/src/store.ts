@@ -218,6 +218,8 @@ export const runKindLabel: Record<string, string> = {
   "work-state": "整理工作近况",
   design: "技术方案",
   "req-split": "拆分需求",
+  "coding-tour": "代码导读",
+  "coding-trial": "试着去掉代码",
   "speaking-review": "复盘口语练习",
   "ai-policy-draft": "起草 AI 规则",
   "flow-stage": "流程阶段",

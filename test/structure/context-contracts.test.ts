@@ -235,7 +235,7 @@ describe("context V0 静态契约", () => {
     expect(data.kinds.find(k => k.id === "asks")!.switchable).toBe(false);
     expect(report.gaps.some(g => g.consumer === "memory-review" && g.tool === "wait_answer")).toBe(false);
     const uncertain = report.consumers.filter(c => c.uncertainTools.includes("wait_answer"));
-    expect(uncertain).toHaveLength(9);
+    expect(uncertain).toHaveLength(10);
     for (const c of uncertain) {
       expect(c.tools).toContain("wait_answer");
       expect(report.gaps.some(g => g.consumer === c.id && g.tool === "wait_answer")).toBe(false);

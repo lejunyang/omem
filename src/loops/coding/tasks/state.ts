@@ -7,7 +7,8 @@
 export type TaskState = "todo" | "coding" | "verify" | "disputed" | "done" | "assistant" | "owner" | "wontdo" | "reverted";
 /** build: split from the request; fix: from a review finding; owner: the owner's words; redo: again after a revert. */
 export type TaskKind = "build" | "fix" | "owner" | "redo";
-export type TaskNote = { at: string; by: string; text: string; kind: "coder" | "verify" | "owner" | "revert" | "lead" | "host" | "consult" | "assistant" };
+/** reason: a choice the code does not show, recorded by the coder as it finished the task (tour/). */
+export type TaskNote = { at: string; by: string; text: string; kind: "coder" | "verify" | "owner" | "revert" | "lead" | "host" | "consult" | "assistant" | "reason" };
 export type CodeTask = {
   id: number;
   workId: string;

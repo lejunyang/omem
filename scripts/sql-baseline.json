@@ -449,7 +449,7 @@
       }
     },
     "json_extract": {
-      "count": 693,
+      "count": 695,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -682,6 +682,7 @@
         "src/loops/coding/tasks/code-chain.ts": 10,
         "src/loops/coding/tasks/code-works.ts": 11,
         "src/loops/coding/tasks/store.ts": 1,
+        "src/loops/coding/tour/auto.ts": 2,
         "src/loops/designs/assess.ts": 2,
         "src/loops/designs/changes.ts": 1,
         "src/loops/designs/http.ts": 2,

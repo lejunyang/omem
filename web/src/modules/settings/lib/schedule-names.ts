@@ -1,5 +1,5 @@
 export const scheduleNames: Record<string, string> = {
-  "miss-scout": "查找遗漏", "learning-digest": "学习摘要", "eval-collect": "收集评测样本", "item-provider-sync": "同步外部事项", "review-thread-sync": "同步评审讨论",
+  "miss-scout": "查找遗漏", "learning-digest": "学习摘要", "eval-collect": "收集评测样本", "item-provider-sync": "同步外部事项", "review-thread-sync": "同步评审讨论", "code-tour-auto": "自动写代码导读",
   activity: "记录仓库活动", "asks-backfill": "补写问法", "archive-sweep": "个人空间材料归档", brief: "工作日早上的简报", digest: "整理存量材料", dream: "整理记忆与页面",
   heartbeat: "巡检", "homing-digest": "归到团队空间的文档汇总", "item-digest": "事项清点", "item-sweep": "事项收尾", "lark-curate": "筛选值得关注的群", "lark-docs-watch": "检查飞书文档更新",
   "lark-kb-discover": "发现飞书知识库", "lark-kb-read": "读飞书知识库", "lark-poll": "采集飞书消息", "material-checks": "补上处理插件停着的内容", learn: "学习卡片", "memory-organize": "整理记忆目录",

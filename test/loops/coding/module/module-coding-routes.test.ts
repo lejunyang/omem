@@ -40,9 +40,11 @@ it("逐条保留旧权限，操作随模块开关，历史和普通运行的权�
     "GET /api/spaces/:id/workspaces": { s: "code.delegate", at: "p.id" }, "PUT /api/spaces/:id/branches": { s: "code.delegate", at: "p.id" },
     "POST /api/spaces/:id/relink": { g: "code.delegate" },
     "GET /api/code-runs/at": { code: "any" }, "POST /api/delegate": { code: "any" }, "POST /api/review-branch": { code: "any" },
+    // 读导读的人给自己做的记号和提的问题，不动代码。
+    "POST /api/runs/:id/tour/notes": { cap: "code.review.view", at: "run:p.id" }, "POST /api/runs/:id/tour/questions": { cap: "ask.send", at: "global" },
   };
   const keys = Object.keys(codingRouteRules);
-  expect(keys).toHaveLength(49);
+  expect(keys).toHaveLength(53);
   expect(keys).toEqual(expect.arrayContaining(Object.keys(exceptions)));
   const check = () => {
     for (const key of keys) expect(ROUTE_RULES[key], key).toEqual(exceptions[key] ?? { code: "run" });

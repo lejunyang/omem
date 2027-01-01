@@ -17,7 +17,7 @@ exports.run = async function run() {
   const G = vscode.ConfigurationTarget.Global;
   const port = Number(new URL(process.env.OMEM_TEST_URL).port);
   const ext = vscode.extensions.getExtension("omem.omem-vscode");
-  const { api, status, current, chat, bench, runs, delegate, tasks, changed, design } = await ext.activate();
+  const { api, status, current, chat, bench, runs, delegate, tasks, changed, design, tours, links } = await ext.activate();
   const step = (s) => console.log(`  · ${s}`);
 
   step("连接：这台机器上的 omem（只填端口）");
@@ -278,6 +278,29 @@ exports.run = async function run() {
   assert.equal(bench.fixPoints.length, 0);
   assert.ok(bench.findings.includes(major) && major.thread.comments.every((c) => c.label !== "修改点"), "删掉修改点，问题的线程还在");
 
+  step("导读：从网页的链接打开一段，讲解挂在代码上；追问、看懂和记下的都存在 omem");
+  const seen = await tours.load();
+  assert.equal(tours.getTreeItem(tours.getChildren()[1]).label, "1. 金额四舍五入到分");
+  const [changedLine, takenOut] = seen.notes.pieces;
+  await links.handleUri(vscode.Uri.parse(`vscode://omem.omem-vscode/tour?run=${current.run.rounds[0]}&key=${changedLine.key}`));
+  assert.equal(tours.at, changedLine.key);
+  await wait("打开对比", () => vscode.window.activeTextEditor?.document.uri.scheme === "file");
+  assert.equal(vscode.window.activeTextEditor.selection.start.line, 1);
+  const told = tours.threads.get(changedLine.key);
+  assert.match(told.comments[0].body.value, /先乘 100 取整[^]*有记录[^]*出自 任务/);
+  assert.match((await vscode.workspace.openTextDocument(tours.threads.get(takenOut.key).uri)).getText(), /return amount;/, "删掉的那一行挂在改动前的版本上");
+  await vscode.commands.executeCommand("omem.tour.offer", changedLine.key, 0);
+  await wait("追问的回答", () => tours.data.notes.questions[0]?.answer.state === "answered");
+  assert.match(told.comments.find((c) => c.contextValue === "answer").body.value, /负数怎么舍入/, "假 Agent 回显问题");
+  await vscode.commands.executeCommand("omem.tour.read", told);
+  assert.equal(told.contextValue, "tour-read");
+  // As the web page would: this window follows.
+  await api.post(`/api/runs/${current.run.id}/tour/notes`, { do: "read", key: takenOut.key, on: true });
+  await wait("网页上勾的这里也勾上", () => tours.data.notes.pieces.every((p) => p.read));
+  await vscode.commands.executeCommand("omem.tour.fix", { thread: told, text: "负数单独处理" });
+  assert.equal(tours.due().count, 1);
+  await vscode.window.showTextDocument(doc);
+
   step("记修改点，和标了“改”的问题一起开始修改");
   editor.selection = new vscode.Selection(0, 0, 0, 5);
   const point = bench.startThread(editor);
@@ -292,6 +315,8 @@ exports.run = async function run() {
   assert.match(madeTasks, /负数金额的舍入方向不对/);
   assert.match(madeTasks, /refund\.ts:1（工作区里的文件）：函数名改成 roundRefund/);
   assert.match(madeTasks, /顺便补一条测试/);
+  assert.match(madeTasks, /负数单独处理/, "导读里记的一起交出去");
+  assert.equal(tours.due().count, 0);
   assert.equal(bench.fixPoints.length, 0);
   await current.advance(run);
   assert.deepEqual(current.run.rounds, [process.env.OMEM_TEST_RUN, next.id]);
