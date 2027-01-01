@@ -3,28 +3,27 @@ import type { App } from "../../../../src/core/app.ts";
 import { all, one, run, tx } from "../../../../src/core/db.ts";
 import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember, retract, supersede, updateMemoryText } from "../../../../src/context/memory/store.ts";
-import { embedRows, pendingRows } from "../../../../src/context/search/rows/embed.ts";
 import { reconcileRows, ROW_CHARS } from "../../../../src/context/search/rows/store.ts";
 import { search } from "../../../../src/context/search/search.ts";
-import { resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { deletePage, movePages, pageBase, writePage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
+import { waiting } from "../vectors/backlog.ts";
 
 // 说的是同一件事的两种说法落在同一个方向，其余都在另一个方向。
 const meaning = (t: string) => new Float32Array(/证书过期|连不上网关/.test(t) ? [1, 0] : [0, 1]);
 const seen: string[] = [];
-const encode = async (texts: string[]) => { seen.push(...texts); return texts.map(meaning); };
 async function setup() {
   const app = await testApp();
   app.config.embeddings.provider = "local";
   app.config.rerank.enabled = false;
-  setEmbedderForTests({ id: "test:rows", embed: async (texts: string[]) => texts.map(meaning) });
+  setEmbedderForTests({ id: "test:rows", embed: async (texts, kind) => { if (kind === "passage") seen.push(...texts); return texts.map(meaning); } });
   seen.length = 0;
   return app;
 }
 afterEach(resetEmbedder);
 
-const embedAll = async (app: App) => { while (await embedRows(app, undefined, 16, encode)) { /* 一批一批 */ } };
+const embedAll = async (app: App) => { while (await embedPendingRows(app)) { /* 一批一批 */ } };
 const rows = (app: App, item: string) => all<{ kind: string; part: string; live: number; title: string; text: string; ready: number }>(app.db,
   "select kind, part, live, title, text, embedding is not null ready from search_rows where item = ? order by id", item);
 const ids = async (app: App, q: string, more = {}) => (await search(app, q, { userId: "owner", only: ["pages", "memory"], ...more })).map(h => h.id);
@@ -41,7 +40,7 @@ describe("一份索引：内容的行", () => {
     expect(await ids(app, "运维")).toEqual([m.id]);
     expect(await ids(app, "连不上网关")).not.toContain("x");
     await embedAll(app);
-    expect(await pendingRows(app)).toBe(0);
+    expect(await waiting(app, "search_rows")).toBe(0);
     expect(seen).toContain("网关手册\n网关证书过期时先换证书。");
     expect(seen).toContain("网关怎么换证书");
     expect(seen.some(t => t.includes("运维"))).toBe(false);
@@ -60,7 +59,7 @@ describe("一份索引：内容的行", () => {
     const save = (title: string, last: string) => writePage(app, "personal", "gateway", { meta: { title, summary: "一句话摘要。", asks: ["网关怎么换证书"] }, body: body(last) }, { base: pageBase(app, "personal", "gateway"), commit: false });
     seen.length = 0;
     await save("网关手册", "网关证书过期时先换证书。");
-    expect(await pendingRows(app)).toBe(1);
+    expect(await waiting(app, "search_rows")).toBe(1);
     await embedAll(app);
     expect(seen).toEqual([expect.stringContaining("证书过期")]);
     seen.length = 0;

@@ -432,6 +432,6 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
 }
 
 // The rest register theirs with the kind (rows/kinds.ts).
-encodeInTurn({ id: "chunks", label: "材料片段", step: embedPending, left: pendingChunks });
+encodeInTurn({ id: "chunks", label: "材料片段", step: embedPending, left: (app, spaces) => pendingChunks(app, spaces) });
 // Taken from here, so that whoever runs them has the queues as well.
 export { encodeAll, startEncoding } from "./encode-turns.ts";

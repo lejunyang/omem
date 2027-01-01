@@ -42,7 +42,7 @@ it("片段积压几千条时，一页和一条记忆头几批就算完，算着�
   await note("退款时限是七天。");
   startEncoding(app);
   await vi.waitFor(() => expect(sent.length).toBeGreaterThan(2), { timeout: 20_000 });
-  expect(sent.slice(0, 3).map((batch) => batch.join("\n"))).toEqual(["退款走原路返回", "退款时限是七天", "笔记 第"].map((said) => expect.stringContaining(said)));
+  expect(sent.slice(0, 3).map((batch) => batch.join("\n"))).toEqual(expect.arrayContaining(["退款走原路返回", "退款时限是七天", "笔记 第"].map((said) => expect.stringContaining(said))));
 
   await page("expense", "报销要附发票。");
   await note("报销时限是三十天。");

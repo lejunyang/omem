@@ -75,7 +75,8 @@ it("状态显示积压和错误，HTTP 和坏 JSON 摘要、日志、配置都�
   expect(await embedPending(f.app)).toBe(0);
   const queries = vi.spyOn(db, "one");
   const state = (await f.server.inject("/api/search/providers")).json();
-  expect(queries.mock.calls.filter(([,sql]) => /count\(\*\).*from (chunks indexed by|search_rows) /i.test(sql))).toHaveLength(4);
+  // 有向量的：片段一次，检索行一次。还差的：片段一次，页面、记忆、需求点各一次。
+  expect(queries.mock.calls.filter(([,sql]) => /count\(\*\).*from (chunks indexed by|search_rows) /i.test(sql))).toHaveLength(6);
   expect(state.embeddings).toMatchObject({ provider: "api", kind: "api", pending: 1, state: "paused" });
   expect(state.embeddings.lastError).toContain("[已隐藏]");
   expect(JSON.stringify(state)).not.toContain("example-private-key");

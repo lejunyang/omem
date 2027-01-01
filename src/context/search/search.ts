@@ -359,7 +359,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const entry = await entryScope(app, opts, targets ? targets.filter(id => !opts.spaces || opts.spaces.includes(id)) : opts.spaces);
   const limit = opts.limit ?? 20;
   // Of each thing looked for, by each way of looking, when they are ranked whole.
-  const each = opts.whole ?? limit, pool = Math.max(60, each * 4);
+  const each = opts.whole ?? limit;
+  const pool = Math.max(60, each * 4);
   // What is off, not asked for or too old is left out of every route below before candidates are read.
   const scope = searchScope(opts, opts.now ? Date.parse(opts.now) : undefined);
   const lists: { route: Route; items: Ranked[] }[] = [];

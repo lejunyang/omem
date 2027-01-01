@@ -200,9 +200,9 @@ describe("where someone's history starts, when their own Feishu says", () => {
       // A long message is stored in pieces: what it says at its end is found and shown, on its line, and once if several match.
       await persistChatMessages(app, { chatId: "oc_team", spaceId: "personal", name: "项目群", messages: [msg("om_4", t0 + 3 * HOUR, LIN, `${"贴一段日志，和别的事没有关系。".repeat(300)}最后说回滚窗口是周六`)] });
       const at = (await one<{ line: number }>(app.db, "select line from lark_message_lines where message_id = ?", "om_4"))!.line;
-      const [hit, ...more] = await search(app, "回滚窗口", { userId: "owner", spaces: ["personal"], types: ["chunk"] });
+      const [hit, ...more] = await search(app, "回滚窗口", { userId: "owner", spaces: ["personal"], only: ["chat"] });
       expect([hit.sourceId, hit.lineStart, hit.lineEnd, hit.snippet.includes("最后说回滚窗口是周六"), more]).toEqual([team, at, at, true, []]);
-      expect((await search(app, "贴一段日志", { userId: "owner", spaces: ["personal"], types: ["chunk"] })).map((h) => [h.sourceId, h.lineStart])).toEqual([[team, at]]);
+      expect((await search(app, "贴一段日志", { userId: "owner", spaces: ["personal"], only: ["chat"] })).map((h) => [h.sourceId, h.lineStart])).toEqual([[team, at]]);
       const found = (await callTool(ctx, "search", { query: "回滚窗口" })).text;
       expect([found.includes(`材料 ${team} lark:oc_team L${at}-${at}`), found.includes("最后说回滚窗口是周六")]).toEqual([true, true]);
     } finally {

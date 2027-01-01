@@ -3,13 +3,13 @@ import { testApp } from "../../helpers.ts";
 import { all, one } from "../../../src/core/db.ts";
 import { writePage, deletePage, movePages } from "../../../src/context/wiki/store.ts";
 import { remember, supersede } from "../../../src/context/memory/store.ts";
-import { pendingRows } from "../../../src/context/search/rows/embed.ts";
 import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { replaceIndex, vectorCounts } from "../../../src/context/search/vectors/embedding-index.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { nearMemories } from "../../../src/context/memory/passive.ts";
 import { lessonIdsForTask } from "../../../src/kernel/agent/run/runner.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
+import { waiting } from "../../context/search/vectors/backlog.ts";
 
 type App = Awaited<ReturnType<typeof testApp>>;
 const ask = "按钮按下毫无反应";
@@ -32,8 +32,8 @@ describe("question vectors", () => {
     const p = await writePage(app, "personal", "guide", { meta: { title: "服务声明", asks: [ask, "按钮失效怎么办"] }, body: "核对协议版本" }, { commit: false });
     const m = await remember(app, { spaceId: "personal", kind: "fact", content: "核对服务路由", asks: [ask] });
     // The page's title, its text and each of its questions; the memory's text and its question.
-    expect(await pendingRows(app)).toBe(6);
-    expect(await embedPendingRows(app, 2)).toBe(2);
+    expect(await waiting(app, "search_rows")).toBe(6);
+    expect(await embedPendingRows(app, 2, ["pages"])).toBe(2);
     expect(await embedPendingRows(app)).toBe(4);
     const hits = await search(app, "点击没动静", { userId: "owner", only: ["pages", "memory"] });
     expect(hits.map(h => h.id).sort()).toEqual([p.id, m.id].sort());
@@ -122,7 +122,7 @@ describe("question vectors", () => {
     app.config.embeddings.provider = "none";
     // Production has no injected embedder; the disabled provider bypasses all encoding.
     resetEmbedder();
-    expect(await pendingRows(app)).toBe(1);
+    expect(await waiting(app, "search_rows")).toBe(1);
     expect(await embedPendingRows(app)).toBe(0);
     expect((await search(app, ask, { userId: "owner", only: ["memory"] }))[0].matchedAsk).toBe(ask);
     app.db.close();
