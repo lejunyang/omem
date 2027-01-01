@@ -1,6 +1,7 @@
 import { all } from "../../core/db.ts";
 import { searchRows } from "../search/read-process.ts";
 import { type IndexRow, type OpenHit, registerSearchKind, type RowPlace } from "../search/rows/kinds.ts";
+import { asksSaid } from "../search/rows/words.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { pointable } from "../sources/products/links.ts";
 import { acceptsDefinitions } from "../wiki/outline/records.ts";
@@ -55,9 +56,11 @@ registerSearchKind({
   open: async (app, found, ctx) => {
     const files = await searchRows<File>(app, "definitions.open", `select id,space_id,uri,text,meta,visibility,${publishedDefinition} published from sources where id ${inJson} and ${FILES}`, JSON.stringify([...found.keys()]));
     const sound = await pointable(app, files), words = queryTerms(ctx.query), lines = new Map<string, number>(), out = new Map<string, OpenHit>();
+    const proper = new Map(files.flatMap(f => sound.has(f.id) && (!!f.published || acceptsDefinitions(app, f.space_id)) ? [[f.id, found.get(f.id)] as const] : []));
     for (const f of files) {
-      const at = found.get(f.id), proper = sound.has(f.id) && (!!f.published || acceptsDefinitions(app, f.space_id));
-      if (!proper && (ctx.named || at?.part === "name" || at?.part === "ask")) continue;
+      const at = found.get(f.id);
+      // 问法也写在正文里，按关键词对上它的那几行不算指过去。按意思对上时带着那一句（text）。
+      if (!proper.has(f.id) && (ctx.named || at?.part === "name" || at?.part === "ask" && at.text)) continue;
       const shown = ctx.shown(f.id);
       if (shown) out.set(f.id, shown);
       else lines.set(f.id, at?.part === "name" ? at.place.from ?? 1 : at?.part === "ask" ? 1 : closest(f.text, at?.place ?? {}, words));
@@ -70,7 +73,7 @@ registerSearchKind({
       const hit = passages.get(chunk), warn = found.get(id)?.place.warn;
       if (hit) out.set(id, warn ? { ...hit, notes: [warn] } : hit);
     }
-    for (const [id, hit] of out) { const at = found.get(id); if (at?.part === "ask" && at.text) out.set(id, { ...hit, matchedAsk: at.text }); }
+    for (const [id, said] of await asksSaid(app, "definitions", proper, ctx.query)) if (out.has(id)) out.set(id, { ...out.get(id)!, matchedAsk: said });
     return out;
   },
   items: async (app, ids) => (await all<{ id: string; space_id: string; uri: string; title: string; text: string; updated_at: string }>(app.db,

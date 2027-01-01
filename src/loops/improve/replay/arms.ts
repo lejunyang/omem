@@ -151,7 +151,7 @@ export const localTime = (app: App, at: string) => new Intl.DateTimeFormat("zh-C
 const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
   R1: "这次回答前先把问题换成至少三种说法（同义词、简称、英文或代码里的名字），用 scan 穷举这些说法，再用 search 补充，读到原文后再作答。",
   R2: "这次不要只查当前空间：search、scan 用 space='*' 查所有可访问的空间，相关的材料在哪个空间就引用哪个。",
-  W2: "这次先找相关的 Wiki 页面（search 的 scope=pages 或 list_pages）读一遍，再回材料核对后作答。",
+  W2: "这次先找相关的 Wiki 页面（search 的 kinds=['pages'] 或 list_pages）读一遍，再回材料核对后作答。",
   R3: "这次可以查本库之外的材料（你能用的外部工具），查到的写明出处。",
 };
 

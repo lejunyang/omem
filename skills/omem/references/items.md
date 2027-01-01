@@ -13,7 +13,7 @@
 - 两个只给特定运行交结果的工具（不随分组授出）：`submit_line_state` 给每天看一条线的运行，交一句“截至今天……”（120 字内）、人和角色（`people`，最多 8 个，不写本人）、最近几周各一句（`weeks`：本周·至今N天 / 上周 / 2周前 / 3周前）、最多三条下一步（`next`：`text`、`why`、`refs`、`kind` 为 read / test / code / ask / data，要本人点头的另填 `ask`），宿主存到线上，交完不用再通知本人。下一步分两种：只读、可撤回、不花额外预算的，这条线的关注设为“能做就做”时宿主直接安排助手去做（一天最多 6 步），不问本人；要本人点头的（追加预算、推送、对外发消息、改线上、不可逆的动作）填 `ask`——一句给本人看的大白话，不带提交号、分支名和工具名——只有这一句会出现在早上的卡片上，`code` 一律先问。可选的 `phase` 说这条线到了哪一段：`state` 为 active / watching（做完了、上线后还要看一阵，可带 `days`）/ done / cancelled，`reason` 一句依据，`refs`，`confidence` 0 到 1；宿主只在把握够时动（观察 0.6，结束 0.8 且有依据、线下没有没结的事），拿不准的问本人一次，没把握就不填。观察中的线下一步只写上线后的事。线结束后宿主排一轮收尾，那一轮交 `summary`（做成了什么、关键决定、上线后数字怎么样、还剩什么），`next` 不填；`propose_lines` 给近况整理（work-state）。成员从定时任务点“整理我的工作线”时，只按这轮列出的个人事项归纳工作线。每晚整理时，交这几周在推进的线（名字、`why`、目标、事项、群、文档），对得上已有线的宿主直接补；新的不问本人，直接归成暂定的线，前提是列出的事项里有本人自己的、还开着的，`why` 写得出本人还在推它的依据。暂定的线只在工作页上（留下 / 解散），同时最多五条，不发卡片、结束时也不问。
 - `meeting_outcomes` 只给会议结束后的整理（不随分组授出）：一件事项调一次，交 `decisions`（谁定的、定了什么）、`todos`（谁、做什么，有日期写 `due`，这是待办自己的日期）、`open_questions`（提了没定的），每条 `refs` 引用会议记录材料的行；事项本身的截止时间变了才填 `deadline`。宿主记成这件事项的变化（类型 decision / todo / question），同一场会再交不重复。任务里列的“已确认关联”的事项直接记；别的事项会先问本人，本人同意后才记。
   - `deadline` 填新日期 `due`、说明谁定了新时间的 `summary` 和会议记录引用 `refs`。只用于事项正式改期。宿主核对原话时点、来源和最新人工决定，实际改动后才通知。交测试版、给答复等个人承诺写在进展里。只问能不能延期的，写进 `open_questions`。
-- `search(query=主题或用途, objects="lines")` 查本轮可见的活动工作线。把返回的 `omem://spaces/…/lines/…` 原样传给 `read_item(item_id=地址)`，不猜编号。历史回放不复用当前工作线。访客只看可共享的当前说明。
+- `search(query=主题或用途, kinds=["lines"])` 找这一轮看得到、还在推进的工作线，`kinds=["items"]` 连别的事项一起找，结果里的编号交给 `read_item`，不猜编号。页面里的 `omem://spaces/…/lines/…` 地址也能直接传给 `item_id`。历史回放里没有事项，访客只看得到共享空间里工作线的当前说明。
 - `read_item(item_id, pick: { kind: "items", fields: ["title", "owner", "status", "due"] })` 只查事项字段和修订。查当前轮次某一段用 `pick: { kind: "flows", key: "review", fields: ["stage", "round", "state", "assignee"] }`。证据里带流程开始时间、轮次和阶段编号。查不到指派时不要用事项主人代填。独立验收另有 `acceptance`（状态）、`reviewer`（验收人）、`deliverable`（本版交付说明），有了验收结果才能确认本版是否通过。
 - `pick.revision` 变化时返回 `changed`，按当前记录重新核实。空截止时间是 `empty`，暂无证据是 `unknown`，`partial` 时看 `missing` 和每项的状态。请求历史值 `effectiveAt` 或 `knownAt` 返回 `unknown-history`，查历史仍须回到时间线。翻页和按字段读分开调用。
 - 在事项本人的私聊中，`read_item` 还会给出 `commitments.answers`（最近的可核实进展答复）和 `commitments.current`（已确认的承诺和复查进度）。只取字段可用 `pick: { kind: "items", fields: ["promiser", "promise", "review", "promiseState"] }`，`key` 对应答复的变化编号。承诺时间是成员所说的时间，`due` 仍为正式截止。要记录承诺见 `omem_help("向成员要进展")`。
@@ -49,7 +49,7 @@
 
 业务空间里“系统应该做什么”的长期记录（docs/v2/context/requirements.md）：系统 → 模块 → 页面 → 功能（需求点），功能下挂测试点。交办和评审按事项挂的需求点开发、核对。
 
-- `req_tree(space, under?, tests?)` 看树，每个节点有固定 id；`req_read(id)` 看需求、验收、测试点、关联、时间线和最近一次评审的状态。`search(scope: "requirements")` 只查需求点。
+- `req_tree(space, under?, tests?)` 看树，每个节点有固定 id；`req_read(id)` 看需求、验收、测试点、关联、时间线和最近一次评审的状态。`search(kinds=["requirements"])` 只查需求点。
 - `save_requirements(ops)`：一批操作原子执行。`add` 用 `key` 起名，同批后面用 `$key` 当 parent；`edit` / `delete` 必须选 `change`：`correct`（写错了，没有业务含义）或 `change`（业务规则变了，写 `reason`，带 `source_refs`）。改规则用 edit + change 保留历史。测试点只能挂在功能或测试点下。改上级类型时，同一批里把不合适的下级移走。恢复节点前先核对上级类型。
 - 跨业务的需求用 `link`（另一个空间的需求点 id，`note` 写关系），不要复制一份。
 - Agent 写的节点待本人确认；本人说“确认”时让本人在网页“编码 → 需求”里点，或本人在网页上改。

@@ -21,7 +21,7 @@ const kind = ref("all");
 const kinds = computed(() => [
   { value: "all", label: "全部种类" }, { value: "sources", label: "材料" }, { value: "definitions", label: "数据口径" }, { value: "work", label: "工作文件" },
   { value: "pages", label: "Wiki 和案例" }, { value: "memory", label: "记忆" },
-  ...(pageOn("/items") ? [{ value: "items", label: "事项和工作线" }] : []), { value: "profiles", label: "人和群的画像" },
+  ...(pageOn("/items") ? [{ value: "items", label: "事项和工作线" }] : []), { value: "people", label: "人物和群聊" },
   ...(pageOn("/code/reqs") ? [{ value: "requirements", label: "需求" }] : []),
 ]);
 const active = ref(0);

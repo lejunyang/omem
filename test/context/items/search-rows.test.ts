@@ -16,16 +16,17 @@ import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
 afterEach(() => { syncModules({}); resetEmbedder(); for (const app of apps.splice(0)) app.db.close(); });
+/** 只读成员默认看不到别人的事项，另外给这一项。 */
+const seeOthers = (app: App) => run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('lin','items.view','space','team','allow',?,'owner')", new Date().toISOString());
 async function setup() {
   const app = await testApp();
   apps.push(app);
   app.config.rerank.enabled = false;
   await createSpace(app, { id: "team", name: "项目甲", kind: "project" });
-  await createSpace(app, { id: "other", name: "项目乙", kind: "project" });
   await createUser(app, { id: "lin", name: "小林" });
   await createUser(app, { id: "wang", name: "小王" });
   await addMember(app, "team", "lin", "reader");
-  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('lin','items.view','space','team','allow',?,'owner')", new Date().toISOString());
+  await seeOthers(app);
   const add = (title: string, more: ItemInput = {}) => upsertItem(app, undefined, { kind: "todo", title, detail: "", spaceId: "team", userId: "owner", ...more }, "user");
   const found = async (q: string, more: Partial<SearchOptions> = {}) => (await search(app, q, { userId: "owner", ...more })).filter(h => h.type === "item").map(h => h.id);
   return { app, add, found };
@@ -58,11 +59,11 @@ describe("事项和工作线进同一次搜索", () => {
     expect(await found("发货")).toEqual([]);
     expect(await found("发货", { includeHistory: true })).toEqual([item.id]);
     await upsertItem(app, item.id, { status: "open" }, "user");
-    await run(app.db, "update items set space_id = 'other' where id = ?", item.id);
+    await run(app.db, "update items set space_id = 'personal' where id = ?", item.id);
     // 行还没跟上时也按事项现在在哪算。
     expect(await found("发货", { spaces: ["team"] })).toEqual([]);
     expect(await reconcileRows(app)).toBe(1);
-    expect(await found("发货", { spaces: ["other"] })).toEqual([item.id]);
+    expect(await found("发货", { spaces: ["personal"] })).toEqual([item.id]);
     await setRange(app, "owner", "item", item.id, "private");
     expect(await all(app.db, "select id from search_rows where item = ?", item.id)).toEqual([]);
     expect(await found("发货", { only: ["items"] })).toEqual([]);
@@ -83,9 +84,9 @@ describe("事项和工作线进同一次搜索", () => {
     expect(await found("退款", { userId: "lin" })).toEqual([shared.id]);
     // 没有“看别人的事项”这一项权限时，能读空间也只看得到自己的。
     const own = await add("退款的跟进", { userId: "lin" });
-    await run(app.db, "update member_capability_overrides set effect = 'deny' where user_id = 'lin'");
+    await run(app.db, "delete from member_capability_overrides where user_id = 'lin'");
     expect(await found("退款", { only: ["items"], userId: "lin" })).toEqual([own.id]);
-    await run(app.db, "update member_capability_overrides set effect = 'allow' where user_id = 'lin'");
+    await seeOthers(app);
     // 读出来以后再核对一遍，认不得的类型谁也不给。
     const hits = [shared, mine].map(i => ({ type: "item", id: i.id, spaceId: i.spaceId, snippet: "" }));
     expect((await visibleHits(app, "lin", hits)).map(h => h.id)).toEqual([shared.id]);

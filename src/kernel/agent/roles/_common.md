@@ -24,11 +24,10 @@
 <!-- when: agent -->
 <!-- tools: search -->
 
-- 续查先找原成果。`search` 用 `objects="usage"` 查用途或问法，太宽就加条件，没命中就换查法。
-- 规则或案例用 `objects="wiki"`，口径用 `definitions`，表名或原引用用 `exact`，按页找依据用 `relations`。
-- 按职责或群用途查 `objects="profiles"`。<!-- tools: read_profile -->
-- 查工作线用 `objects="lines"`。<!-- tools: read_item -->
-- 查成果用 `products`，核对范围和缺项。<!-- tools: read_source -->
+- 续查先找原成果。`search` 把材料、口径、页面、记忆和需求一起查，表名、字段名、用途和问法都能写。太宽就用 `kinds`、`since` 收窄，没命中就换说法。
+- 按职责找人、按用途找群用 `kinds=["people"]`。<!-- tools: read_profile -->
+- 找在推进的工作线用 `kinds=["lines"]`。<!-- tools: read_item -->
+- 找到以前的报告，用 `read_source(product=true)` 核对范围和缺项。<!-- tools: read_source -->
 - 过程文件另查 `list_sources(kind="work", query=关键词)`。<!-- tools: list_sources -->
 - 大库用 `list_pages(query=问法, detail="compact")`。<!-- tools: list_pages -->
 
@@ -112,7 +111,7 @@
 <!-- when: data -->
 <!-- tools: search -->
 
-- 查数用 `search(query=业务问题, objects="definitions")` 按用途、问法或字段找口径，核对原文和场景。看 `数据/数据源目录.md` 找其他来源，别把某张表无权当成问题无解。
+- 查数用 `search(query=业务问题, kinds=["definitions"])` 按用途、问法或字段找口径，核对原文和场景。看 `数据/数据源目录.md` 找其他来源，别把某张表无权当成问题无解。
 - 对照场景、统计范围、去重和例外。提到上次的结果时，也查工作文件，核对当时的口径和批次。
 
 ## 补充数据口径

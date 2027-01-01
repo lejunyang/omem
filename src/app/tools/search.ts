@@ -119,7 +119,7 @@ export function registerSourceSearchTools() {
     schema: z.object({
       query: z.string().describe("自然语言问题或关键词，中英文均可"),
       space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间；默认当前空间加上它的相关空间"),
-      kinds: z.array(z.enum(KINDS)).min(1).optional().describe("只查这几类，不给就都查。全部材料 sources，其中有文档 doc、代码 code、聊天 chat、笔记 note、网页 web、会议和妙记 meeting、工作文件 work、口径 definitions；Wiki 页面 pages，其中有案例 cases；记忆 memory；需求点 requirements；事项 items，其中有工作线 lines；画像 profiles（按职责、用途、话题找人和群）。后三样不点名时每样最多给一条"),
+      kinds: z.array(z.enum(KINDS)).min(1).optional().describe("只查这几类，不给就都查。全部材料 sources，其中有文档 doc、代码 code、聊天 chat、笔记 note、网页 web、会议和妙记 meeting、工作文件 work、口径 definitions；Wiki 页面 pages，其中有案例 cases；人物与群聊 people，画像和人物页都算，按职责、用途、话题找人和群；记忆 memory；需求点 requirements；事项 items，其中有工作线 lines。事项、工作线和画像不点名时每样最多给一条"),
       since: z.string().refine(s => !Number.isNaN(Date.parse(s)), "since 填日期，例如 2026-09-01").optional().describe("只要这一天以后说的、改过的，例如 2026-09-01"),
       limit: z.number().int().min(1).max(40).optional(),
       branch: z.string().optional().describe("查代码仓库某个分支上的代码（space 填仓库空间）：分支改过的文件按分支上的版本，其余按仓库；第一次查时建索引"),

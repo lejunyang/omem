@@ -73,7 +73,7 @@ describe("search 工具按种类查", () => {
     expect(await kinds({ kinds: ["lines"] })).toEqual(["工作线"]);
     expect((await kinds({ kinds: ["definitions", "memory"] })).sort()).toEqual(["口径", "记忆"]);
     expect((await kinds({ kinds: ["sources"] })).sort()).toEqual(["口径", "材料"]);
-    expect(await kinds({ kinds: ["profiles"] })).toEqual(["画像"]);
+    expect(await kinds({ kinds: ["people"] })).toEqual(["画像"]);
     expect(await text({ kinds: ["items"], limit: 2 })).toContain("到了条数上限");
     expect(await text({ kinds: ["items"] })).not.toMatch(/到了条数上限|点名/);
     expect(await text({ kinds: ["cases"] })).toContain("没有命中");
@@ -96,17 +96,18 @@ describe("search 工具按种类查", () => {
   });
 
   it("这一轮打不开的种类不给，点了名就说明不能查", async () => {
-    const { ask, kinds } = await setup();
+    const { ask, text, kinds } = await setup();
     const records = ["事项", "工作线", "画像"];
     for (const patch of [{ tools: new Set(["search"]) }, { sourceSpaces: ["team"] }, { view: { asOf: "2099-01-01T00:00:00.000Z", cache: new Map() } }] as Partial<ToolContext>[]) {
       const given = await kinds({}, patch);
       expect(given).toContain("材料");
       expect(given.filter(k => records.includes(k))).toEqual([]);
-      for (const kind of ["items", "lines", "profiles"]) {
+      for (const kind of ["items", "lines"]) {
         const r = await ask({ kinds: [kind] }, patch);
         expect(r.isError).toBe(true);
         expect(r.text).toContain("这一次不能查");
       }
+      expect(await text({ kinds: ["people"] }, patch)).toContain("没有命中");
     }
     const only = new Set(["search", "read_profile"]);
     expect((await kinds({}, { tools: only })).filter(k => records.includes(k))).toEqual(["画像"]);

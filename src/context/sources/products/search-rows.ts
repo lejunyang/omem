@@ -1,5 +1,6 @@
 import { all } from "../../../core/db.ts";
 import { type OpenHit, registerSearchKind } from "../../search/rows/kinds.ts";
+import { asksSaid } from "../../search/rows/words.ts";
 import { pointable } from "./links.ts";
 import { productTerms } from "./store.ts";
 
@@ -15,8 +16,8 @@ registerSearchKind({
     const ids = await pointable(app, await all(app.db, `select id,meta,visibility from sources where deleted_at is null and id ${inJson}`, JSON.stringify([...found.keys()])));
     const fresh = [...ids].filter(id => !ctx.shown(id));
     const first = fresh.length ? await all<{ id: number; source_id: string }>(app.db, `select id,source_id from chunks where ord = 0 and source_id ${inJson}`, JSON.stringify(fresh)) : [];
-    const passages = await ctx.passages(first.map(c => c.id)), out = new Map<string, OpenHit>();
-    const give = (id: string, hit?: OpenHit) => { if (hit) out.set(id, { ...hit, ...(found.get(id)?.text ? { matchedAsk: found.get(id)!.text } : {}) }); };
+    const passages = await ctx.passages(first.map(c => c.id)), said = await asksSaid(app, "sources", found, ctx.query), out = new Map<string, OpenHit>();
+    const give = (id: string, hit?: OpenHit) => { if (hit) out.set(id, { ...hit, ...(said.has(id) ? { matchedAsk: said.get(id) } : {}) }); };
     for (const id of ids) give(id, ctx.shown(id));
     for (const c of first) give(c.source_id, passages.get(c.id));
     return out;

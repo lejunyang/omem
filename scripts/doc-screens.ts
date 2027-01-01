@@ -3500,7 +3500,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
   { name: "wiki-shelved", path: "/wiki/shop/refund/old-flow", prepare: async (p) => { await p.getByRole("button", { name: /收起的 \d+ 页/ }).click(); await p.waitForTimeout(500); } },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },
-  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("加查对象、用途和问法").click(); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
+  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
   { name: "wiki-peer-citation", path: "/wiki/shop/refund/amount", before: async p => {
     const id = "fed_0123456789abcdef01234567";
     await p.route("**/api/wiki/shop/page/refund/amount*", async route => {

@@ -7,10 +7,9 @@ import { addMember, createUser } from "../../../src/core/users.ts";
 import { reconcileRows } from "../../../src/context/search/rows/store.ts";
 import { search, type SearchOptions } from "../../../src/context/search/search.ts";
 import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { moveSource } from "../../../src/context/sources/intake/archive.ts";
 import { insertEntry } from "../../../src/context/sources/shared/entries.ts";
 import { deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
-import { writeWorkFile } from "../../../src/context/sources/work.ts";
+import { moveWorkFile, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { hitFilter, setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { enableDefinitions, testApp } from "../../helpers.ts";
@@ -88,19 +87,18 @@ describe("口径进同一次搜索", () => {
 
   it("改写、换空间、撤权、设成仅私下、删掉以后，按旧的名字和正文都搜不到", async () => {
     const { app, hits, ids } = await library();
-    const input = { spaceId: "team", path: "数据/口径/示例/入账.md", text: "# 入账\n- 别名：daily_payment\n\n按支付日统计。" };
+    const input = { spaceId: "team", path: "数据/口径/示例/入账.md", text: "# 入账\n- 别名：daily_income\n\n按支付日统计。" };
     const first = await writeWorkFile(app, input);
-    expect(await ids("daily_payment", { only: ["definitions"] })).toEqual([first.id]);
+    expect(await ids("daily_income", { only: ["definitions"] })).toEqual([first.id]);
     await writeWorkFile(app, { ...input, text: "# 入账\n- 别名：arrived_payment\n\n按到账日统计。", base: first.revision });
-    expect(await ids("daily_payment")).toEqual([]);
-    expect(await ids("支付日统计")).not.toContain("x");
+    for (const old of ["daily_income", "支付"]) expect(await ids(old)).toEqual([]);
     expect((await hits("arrived_payment"))[0]).toMatchObject({ sourceId: first.id, via: expect.arrayContaining(["按原名"]) });
     expect(await ids("arrived_payment", { userId: "lin" })).toEqual([first.id]);
-    await moveSource(app, first.id, "other", "换个空间");
+    await moveWorkFile(app, first.id, "other", "换个空间");
     expect(await ids("arrived_payment", { spaces: ["team"] })).toEqual([]);
     expect(await ids("arrived_payment", { spaces: ["other"] })).toEqual([first.id]);
     expect(await ids("arrived_payment", { readers: ["owner", "lin"] })).toEqual([]);
-    await moveSource(app, first.id, "team", "换回来");
+    await moveWorkFile(app, first.id, "team", "换回来");
     await setVisibility(app, first.id, "restricted", []);
     expect((await hits("arrived_payment", { visible: await hitFilter(app, "lin"), userId: "lin" }))).toEqual([]);
     await run(app.db, "update sources set visibility='private' where id=?", first.id);

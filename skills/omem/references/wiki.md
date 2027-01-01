@@ -5,7 +5,7 @@
 
 - `correct_page(space?, page, wrong, right)`：本人在对话里指出某页有错时用，`wrong` 保留本人说的哪里不对，`right` 写应该是什么；不用于 Agent 自己的疑问。马上安排这页的写作与核对，再排查同空间、同类运行近 90 天写的页面和搜索命中，同目录优先，默认最多 15 页。有同样问题的交回修改，结束后发一条不急的汇总。返回指正 id、写作运行和排查运行；排队不代表已经改完。这条指正也会进入本空间以后每次核对的材料（最近 20 条）。
 
-- 空间目录中也有数据口径、人物与群聊画像、工作线。分别用 `search(objects="definitions" | "profiles" | "lines", query=…)` 检索，再把返回的可读地址交给 `read_source`、`read_profile`、`read_item`。画像和工作线按当前权限实时读取，不复制到普通页面。
+- 空间目录中也有数据口径、人物与群聊画像、工作线。`search` 会一起查，也可以用 `kinds` 点名 `definitions`、`people`、`lines`，再分别用 `read_source`、`read_profile`、`read_item` 打开。画像和工作线按当前权限实时读取，不复制到普通页面。
 - 口径用 `write_file` 写入启用 `definitions: true` 栏目的空间 Wiki。材料所在空间没开启也可以提名。明确归属的团队口径用团队能复查的原文，个人版保留在原空间。
 - `list_pages(space?, folder?, direct?, limit?, offset?, folder_offset?, detail?, query?, section?)` / `read_page`：列出、阅读 Wiki 页面。页面还有没查清的点（未决问题）时，`read_page` 在最后列出来：那几点页面没有结论，用到时明说还没确认。页面按路径分目录（`a/b/c` 是目录 `a/b` 里的页面 `c`）；页面多时 `list_pages` 先给目录概况，再用 `folder` 看某个目录（`direct` 只看直接放在里面的）。页面提示“引用材料已变化”时以较新的材料为准。用旧路径读页面也能读到（它移到了新位置）。
 - 大库用 `folder_offset` 继续列目录，每次最多列 300 页，用 `direct=true, offset=…` 继续列顶层页。传 `folder=""` 平铺。`detail` 可选 `compact`（路径和标题）、`brief`（30 字摘要）、`full`（默认 100 字摘要），保留同名与过期提示。`section` 按栏目编号筛，`query` 查标题、路径、摘要或问法。正文用 `search` 查。

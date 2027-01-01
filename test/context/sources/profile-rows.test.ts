@@ -13,6 +13,7 @@ import { deleteSource, upsertSource } from "../../../src/context/sources/store.t
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
@@ -55,16 +56,15 @@ describe("人和群的画像进同一次搜索", () => {
     expect(await found("结算讨论群")).toEqual(["结算讨论群"]);
   });
 
-  it("依据看不到的那条不算，同一个人看得到的那条照样找得到", async () => {
+  it("依据限了人看的那条不算，同一个人别的那条照样找得到", async () => {
     const { app, doc, fact, found } = await setup();
     const inner = await upsertSource(app, { spaceId: "team", kind: "doc", uri: "doc:inner", title: "内部安排", text: "小王接手退款退款退款的专项" });
     await fact("person:ou_wang", "works_on", "退款专项", `src:${inner.id}#L1`, { topic: "退款专项" });
     await fact("person:ou_wang", "role", "负责退款接口，也看相关的报警和对账", `src:${doc.id}#L1`);
+    const said = async (more: Partial<SearchOptions>) => (await search(app, "退款专项", { userId: "owner", only: ["profiles"], ...more })).map(h => h.snippet);
+    expect(await said({ userId: "lin" })).toEqual(["退款专项：退款专项"]);
     await setVisibility(app, inner.id, "restricted", []);
-    const [seen] = await search(app, "退款专项", { userId: "lin", only: ["profiles"] });
-    expect(seen).toMatchObject({ title: "小王", snippet: "负责退款接口，也看相关的报警和对账" });
-    expect((await search(app, "退款专项", { userId: "owner", only: ["profiles"] }))[0].snippet).toContain("退款专项");
-    expect((await search(app, "退款专项", { userId: "owner", readers: ["owner", "lin"], only: ["profiles"] }))[0].snippet).not.toContain("专项");
+    for (const more of [{ userId: "lin" }, {}, { readers: ["owner", "lin"] }]) expect(await said(more)).toEqual(["负责退款接口，也看相关的报警和对账"]);
     await setVisibility(app, doc.id, "restricted", []);
     expect(await found("退款", { userId: "lin" })).toEqual([]);
   });
@@ -104,6 +104,20 @@ describe("人和群的画像进同一次搜索", () => {
     expect(await found("退单对账", { spaces: ["team"] })).toEqual([]);
     expect(await found("退单对账", { spaces: ["other"] })).toEqual(["回款讨论群"]);
     expect(await found("退单对账", { userId: "lin" })).toEqual([]);
+  });
+
+  it("点名人物时画像和人物页都给，不查人物时两样都没有，只关画像时人物页还在", async () => {
+    const { app, doc, fact } = await setup();
+    await fact("person:ou_wang", "role", "负责退款接口", `src:${doc.id}#L1`);
+    await writePage(app, "team", "people/wang", { meta: { title: "小王", summary: "负责退款。" }, body: "退款接口找他。" }, { commit: false });
+    await writePage(app, "team", "guide/refund", { meta: { title: "退款指南", summary: "退款怎么办。" }, body: "退款接口的说明。" }, { commit: false });
+    const types = async (more: Partial<SearchOptions>) => (await search(app, "退款接口", { userId: "owner", ...more })).map(h => h.type === "page" ? h.path : h.type);
+    expect((await types({ only: ["people"] })).sort()).toEqual(["people/wang", "profile"]);
+    const without = await types({ kinds: { people: false } });
+    expect(without).toContain("guide/refund");
+    expect(without).not.toContain("people/wang");
+    expect(without).not.toContain("profile");
+    expect(await types({ only: ["people"], kinds: { profiles: false } })).toEqual(["people/wang"]);
   });
 
   it("关掉人物就没有画像，关掉聊天就没有群的", async () => {

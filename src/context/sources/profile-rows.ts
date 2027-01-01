@@ -26,7 +26,7 @@ const said = (f: { topic: string | null; text: string }) => [f.topic, f.text].fl
  * 他能看的那条也跟着没了。结果按人或群合（\`id\`）。
  */
 registerSearchKind({
-  kind: "profiles", needs: ["people", "sources"],
+  kind: "profiles", names: ["profiles", "people"], needs: ["people", "sources"],
   versions: () => `select f.id, '1:' || f.updated_at || ':' || s.space_id || ':' || case when ${CHAT} then s.title else '' end version from ${facts()}`,
   type: "profile", label: "画像", meaning: "画像语义", usual: { max: 1 },
   items: async (app, ids) => {
