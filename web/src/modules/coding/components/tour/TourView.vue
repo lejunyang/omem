@@ -51,6 +51,14 @@ const off = onServerEvent((e) => {
 const offResync = onServerResync(() => void load());
 onBeforeUnmount(() => { ++seq; off(); offResync(); });
 
+/** Whether one comes without asking, and why not when it did not. */
+const byItself = computed(() => {
+  const a = data.value?.auto;
+  if (!a) return null;
+  if (a.always) return "评审和修改都结束以后会自己写，也可以现在就生成。";
+  return a.lines === null ? `改动超过 ${a.minLines} 行或 ${a.minFiles} 个文件时，评审和修改都结束以后会自己写。也可以现在就生成。`
+    : a.lines <= a.minLines && a.files! <= a.minFiles ? `这次改了 ${a.lines} 行、${a.files} 个文件，不到自动写的大小（${a.minLines} 行或 ${a.minFiles} 个文件）。` : null;
+});
 const asking = ref(false);
 async function write() {
   if (asking.value) return;
@@ -140,11 +148,12 @@ const canWriteNow = computed(() => props.canWrite && !!data.value && !data.value
         <p class="muted">它先讲这次改动要解决什么，再按步骤讲每段代码做什么、为什么这么写，原因标明是有原话还是推测。写一份会用一次模型。</p>
         <p v-if="data.why && !data.running" class="muted">{{ data.why }}。<router-link v-if="data.mode === 'off'" to="/settings?card=set-tour">去设置</router-link></p>
         <p v-else-if="data.reviewing && canWriteNow" class="muted">评审还没结束，代码可能还会改。等结束以后再写，讲的就是最后的代码。</p>
+        <p v-if="byItself && !data.running" class="muted">{{ byItself }}</p>
         <button v-if="canWriteNow" class="btn primary" :disabled="asking" @click="write">生成导读</button>
         <p v-else-if="!canWrite" class="muted">由交办的人来生成。</p>
       </div>
       <template v-else>
-        <p v-if="data.stale || tour.early" class="state warn"><Icon name="alert" :size="15" /><span>{{ data.stale ? "这份导读写好以后，代码又改了。下面是它当时讲的代码。" : "这份导读写的时候评审还没结束，之后代码可能改过。" }}</span><button v-if="canWriteNow" class="btn sm" :disabled="asking" @click="write">按现在的代码重写</button></p>
+        <p v-if="data.stale || tour.early" class="state warn"><Icon name="alert" :size="15" /><span>{{ data.stale ? "这份导读写好以后，代码又改了。下面是它当时讲的代码。重写只动变了的段，看懂的标记和问答都留着。" : "这份导读写的时候评审还没结束，之后代码可能改过。" }}</span><button v-if="canWriteNow" class="btn sm" :disabled="asking" @click="write">按现在的代码重写</button></p>
         <div class="cols">
           <nav class="rail" aria-label="导读的步骤">
             <button type="button" :class="{ on: at === 'bg' }" :aria-current="at === 'bg' ? 'step' : undefined" @click="go('bg')"><span class="no">·</span>背景</button>

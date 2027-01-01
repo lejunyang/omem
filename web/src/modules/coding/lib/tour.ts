@@ -13,7 +13,8 @@ export type Tour = {
   steps: TourStep[]; skim: TourSkim[]; missed: TourRange[]; lines: number; covered: number;
 };
 export type TourView = {
-  mode: "off" | "manual"; why: string | null; running: { id: string; status: string } | null; reviewing: boolean; stale: boolean;
+  mode: "off" | "manual" | "auto"; /** Written by itself past this size, or always when asked for with the work; `lines` and `files` once it was measured. */ auto: { minLines: number; minFiles: number; always: boolean; lines: number | null; files: number | null } | null;
+  why: string | null; running: { id: string; status: string } | null; reviewing: boolean; stale: boolean;
   tour: Tour | null; patches: { space: string; patch: string }[]; branchReview: boolean; notes: TourNotes | null;
 };
 /** What this reader marked, asked and noted (src/loops/coding/tour/notes.ts). `key`: the piece it belongs to now, null once that code is gone. */

@@ -70,6 +70,10 @@ export const codingModule: ModuleManifest = {
       try { await (await import("./review/review-sync.ts")).refreshThreads(app); }
       catch (e) { console.warn("[omem] 讨论同步失败", e); }
     },
+  }, {
+    id: "code-tour-auto", kind: "code-tour-auto", cron: "2-59/10 * * * *",
+    enabled: true, label: "大改动评审完自动写代码导读",
+    async run(app) { await (await import("./tour/auto.ts")).writeDueTours(app); },
   }],
   // 旧并行编码助手和第二意见都是通用 agent 运行，分别靠这两个专用输入恢复。
   runInputKeys: ["helperOf", "secondLookOf"],

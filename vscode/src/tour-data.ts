@@ -19,7 +19,7 @@ export type Notes = { step: string | null; conversationId: string | null; pieces
 export type Change = { do: "step"; step: string } | { do: "read"; key: string; on: boolean } | { do: "add"; kind: Note["kind"]; text: string; key?: string } | { do: "remove"; id: string } | { do: "keep"; id: string; on: boolean } | { do: "sent"; ids: string[]; run: string };
 export type TourPatch = { space: string; patch: string; from?: string; to?: string; at?: string };
 export type TourView = {
-  mode: "off" | "manual"; why: string | null; running: { id: string; status: string } | null; reviewing: boolean; stale: boolean;
+  mode: "off" | "manual" | "auto"; why: string | null; running: { id: string; status: string } | null; reviewing: boolean; stale: boolean;
   branchReview: boolean; tour: Tour | null; patches: TourPatch[]; notes: Notes | null;
 };
 

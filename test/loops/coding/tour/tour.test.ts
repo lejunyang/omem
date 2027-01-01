@@ -25,6 +25,7 @@ const { createBranchReview } = await import("../../../../src/loops/coding/code.t
 const { checkoutBranch } = await import("../../../../src/loops/coding/run/worktrees.ts");
 const { addTask, listTasks, updateTask } = await import("../../../../src/loops/coding/tasks/code-tasks.ts");
 const { changeTourNotes, questionTour, readNotes, readTour, requestTour } = await import("../../../../src/loops/coding/tour/tour.ts");
+const { writeDueTours } = await import("../../../../src/loops/coding/tour/auto.ts");
 const { reasonsBrief, tourMode } = await import("../../../../src/loops/coding/tour/mode.ts");
 const { callTool } = await import("../../../../src/agents/tools.ts");
 const { all, dbLater, run: sql } = await import("../../../../src/core/db.ts");
@@ -54,7 +55,7 @@ git("checkout", "-q", "main");
 await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
 
 /** A branch review as it stands once its reviewers are done: checked out, nothing running. */
-async function reviewed(extra: { tour?: "off" | "manual" } = {}) {
+async function reviewed(extra: { tour?: "off" | "manual" | "auto" } = {}) {
   const r = await createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false, ...extra }, undefined, "owner");
   const wt = await checkoutBranch(app, await getSpace(app, "shop-api"), r.id, { branch: "feature/refund" }, join(app.runsDir, r.id, "shop-api"), false, () => {});
   await setRunOutput(app, r.id, { worktrees: [wt], coderSummary: "分支的提交" });
@@ -220,7 +221,7 @@ describe("what a reader makes of a tour", () => {
 
 describe("the code tour of a delegation", () => {
   /** A delegation in the middle of its coding round, with one task being coded. */
-  async function coding(name: string, tour?: "off") {
+  async function coding(name: string, tour?: "off" | "auto") {
     const path = join(app.runsDir, `tree-${name}`);
     git("worktree", "add", "-q", "-b", `work/${name}`, path, "main");
     const base = git("rev-parse", "main").trim();
@@ -265,6 +266,59 @@ describe("the code tour of a delegation", () => {
     expect(gone.stale).toBe(true);
     // The code it was written for is checked out nowhere now.
     expect(gone.patches[0]).toMatchObject({ to: head, at: undefined });
+  });
+
+  it("is written by itself once reviews and fixes are over and the change is large enough, once for every round", async () => {
+    const due = (min = 5) => writeDueTours(app, Date.now() + min * 60_000);
+    const { root, change } = await coding("auto");
+    const end = (verdict: string) => sql(app.db, "update runs set status = 'done', finished_at = ?, output = json_set(output, '$.verdict', ?) where id = ?", new Date().toISOString(), verdict, root.id);
+    app.config.agents.tour = { mode: "auto", minLines: 300, minFiles: 10 };
+    try {
+      await setRunOutput(app, root.id, { coderSummary: "改完了" });
+      await due();
+      await end("awaiting-owner");
+      expect(await due()).toEqual([]);
+      // Nothing looked at yet: what it waits for may still be settled.
+      expect((await getRun(app, root.id)).output.tourAuto).toBeUndefined();
+      await end("approved");
+      expect(await due(1)).toEqual([]);
+      expect(await due()).toEqual([]);
+      expect((await getRun(app, root.id)).output.tourAuto).toEqual({ lines: 4, files: 1 });
+      expect(await readTour(app, root.id, mine)).toMatchObject({ mode: "auto", auto: { minLines: 300, minFiles: 10, always: false, lines: 4, files: 1 }, tour: null, running: null });
+
+      app.config.agents.tour.minLines = 1;
+      // Looked at already; the round after it is looked at again.
+      expect(await due()).toEqual([]);
+      await setRunOutput(app, root.id, { tourAuto: null });
+      const [run] = await due();
+      expect(await getRun(app, run)).toMatchObject({ kind: "coding-tour", parentId: root.id });
+      write = async (_role, hand) => void await hand({ background: { problem: "已经发出的货也退了。" }, steps: [{ id: "S1", title: "金额按行算", segments: [{ file: "refund.ts", start: 1, end: 2, what: "只数没发货的行", why: [{ source: "guess", text: "可能是按行退" }] }] }] });
+      await work(run);
+      await setRunOutput(app, root.id, { tourAuto: null });
+      expect(await due()).toEqual([]);
+
+      // The code went on: what it said about code that stayed is kept, and only the rest is written.
+      change("export function refundAmount(lines: Line[]) {\n  return lines.filter((l) => !l.shipped).length;\n}\n\nexport const currency = \"CNY\";\n", "再加一处");
+      await setRunOutput(app, root.id, { tourAuto: null });
+      const [second] = await due();
+      const told: string[] = [];
+      write = async ({ task }, hand) => {
+        told.push(task, await hand({ steps: [{ id: "S2", title: "币种", segments: [{ keep: "K9" }, { file: "refund.ts", start: 5, end: 5, what: "写死人民币", why: [{ source: "none", text: "以后要支持别的币种吗？" }] }] }] }));
+      };
+      await work(second);
+      expect(told[1]).toContain("没有能照旧的 K9");
+      expect(told[0]).toMatch(/K1 refund\.ts:1-2 只数没发货的行[^]*只写这些：\n\n- refund\.ts:5\n/);
+      expect((await readTour(app, root.id, mine)).tour).toMatchObject({ missed: [], background: { problem: "已经发出的货也退了。" }, steps: [{ id: "S1", segments: [{ what: "只数没发货的行" }] }, { id: "S2", segments: [{ what: "写死人民币" }] }] });
+    } finally {
+      app.config.agents.tour = { mode: "manual", minLines: 300, minFiles: 10 };
+    }
+  });
+
+  it("writes one whatever its size when that was asked for with the work", async () => {
+    const r = await reviewed({ tour: "auto" });
+    expect(await tourMode(app, r)).toBe("auto");
+    await sql(app.db, "update runs set finished_at = ?, output = json_set(output, '$.verdict', 'changes-requested') where id = ?", new Date().toISOString(), r.id);
+    expect(await writeDueTours(app, Date.now() + 5 * 60_000)).toHaveLength(1);
   });
 
   it("neither asks for reasons nor keeps them when it is off", async () => {

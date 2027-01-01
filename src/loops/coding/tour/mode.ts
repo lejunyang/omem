@@ -3,14 +3,17 @@ import type { App } from "../../../core/app.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import type { Run } from "../../../kernel/agent/run/runs.ts";
 
-/** `manual`: the coder records its reasons and the tour is written when someone asks for it; `off`: neither. */
-export const TOUR_MODES = ["off", "manual"] as const;
+/**
+ * `manual`: the coder records its reasons and the tour is written when someone asks for it; `auto`: also by
+ * itself, for a change large enough once its reviews and fixes are over (auto.ts); `off`: neither.
+ */
+export const TOUR_MODES = ["off", "manual", "auto"] as const;
 export type TourMode = (typeof TOUR_MODES)[number];
 const known = (v: unknown): TourMode | undefined => TOUR_MODES.find((m) => m === v);
 
 /**
  * Whether a delegation or branch review has a code tour: what it was started with, then each
- * repository's own setting, then the default. Of several repositories one that has it is enough.
+ * repository's own setting, then the default. Of several repositories the one that asks for most decides.
  */
 export async function tourMode(app: App, root: Pick<Run, "input" | "spaceId">): Promise<TourMode> {
   const input = root.input as { tour?: unknown; repos?: string[] };
@@ -20,7 +23,7 @@ export async function tourMode(app: App, root: Pick<Run, "input" | "spaceId">): 
   const repos = input.repos?.length ? input.repos : root.spaceId ? [root.spaceId] : [];
   if (!repos.length) return standard;
   const modes = await seqMap(repos, async (id) => known((await findSpace(app, id))?.settings.tour) ?? standard);
-  return modes.some((m) => m !== "off") ? "manual" : "off";
+  return TOUR_MODES.findLast((m) => modes.includes(m))!;
 }
 
 /** What the coder (or a helper coding beside it) is told when the delegation has a tour. */

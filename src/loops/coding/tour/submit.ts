@@ -14,6 +14,7 @@ const why = z.object({
   quote: z.string().trim().max(500).optional().describe("record、self 必填：出处里的原文，逐字抄，不改写、不拼接"),
   ref: z.string().trim().max(600).optional().describe("record、self 必填：E3 这样的依据编号、src:<材料 id>，或仓库里的文件路径（只认注释、文档和测试里的话）"),
 });
+const keep = z.object({ keep: z.string().regex(/^K\d+$/).describe("代码没变、讲解照旧的那一段：任务里“上一份导读还能用的”给的编号") }).strict();
 const range = {
   file: z.string().trim().min(1).max(600).describe("改动里的文件；几个仓库时写成 仓库空间id/路径"),
   start: z.number().int().min(1).optional().describe("改动后的行号；不写表示整个文件"),
@@ -33,7 +34,7 @@ export const tourSchema = z.object({
     title: z.string().trim().min(1).max(80).describe("这一步讲的那件事"),
     about: z.string().trim().max(400).optional().describe("读之前要知道的，一两句；没有就不写"),
     tags: z.array(z.string().trim().min(1).max(60)).max(6).default([]).describe("对应的需求点、方案决定、修改项，如 D2 金额按行算、T3"),
-    segments: z.array(z.object({
+    segments: z.array(z.union([keep, z.object({
       ...range,
       what: z.string().trim().min(1).max(400).describe("做什么，一两句白话，不复述代码"),
       why: z.array(why).min(1).max(4),
@@ -42,7 +43,7 @@ export const tourSchema = z.object({
         text: z.string().trim().min(1).max(400).describe("理由"),
       }).optional().describe("写法上的结论：看着啰嗦、重复、多余的才写"),
       ask: z.array(z.string().trim().min(1).max(120)).max(3).default([]).describe("读到这里多半会问的，两三个，写成读的人的口气；讲解里已经答了的不写"),
-    })).min(1).max(12),
+    })])).min(1).max(12),
   })).max(30).optional(),
   drop_steps: z.array(z.string().max(8)).max(30).optional().describe("去掉之前交过的这几步"),
   skim: z.array(z.object({
@@ -87,6 +88,11 @@ export async function submitTour(app: App, ctx: { runId: string | null; userId: 
   if (a.drop_steps?.length) draft.steps = draft.steps.filter((s) => !a.drop_steps!.includes(s.id));
   for (const s of a.steps ?? []) {
     const segments = (await seqMap(s.segments, async (x): Promise<Segment | null> => {
+      if ("keep" in x) {
+        const was = m.kept?.find((k) => k.id === x.keep)?.seg;
+        if (!was) wrong.push(`${s.id}：没有能照旧的 ${x.keep}，写出这一段`);
+        return was ?? null;
+      }
       const at = place(x, s.id);
       return at && { ...at, what: x.what, why: await reasons(x.why, `${s.id} ${rangeText(at, multi)}`), ...(x.shape ? { shape: x.shape } : {}), ...(x.ask.length ? { ask: x.ask } : {}) };
     })).filter((x) => x !== null);

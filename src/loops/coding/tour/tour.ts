@@ -18,11 +18,12 @@ import { checkoutOf, gitDirOf, lastRound, listCheckpoints, workOwner, workPatche
 import { tipRef } from "../tasks/store.ts";
 import { roundsOf } from "../tasks/code-works.ts";
 import { coverage, fileChanges, hostSkim, movedCode, rangeText, type FileChange, type Patch } from "./changes.ts";
+import { carriedText, carryOver } from "./carry.ts";
 import { collectEvidence, simplifyFindings, type Stretch } from "./evidence.ts";
 import { tourMode } from "./mode.ts";
 import { applyChange, changeNotes, notesOf, notesView, type NotesChange } from "./notes.ts";
 import { answersOf, askTour } from "./questions.ts";
-import { draftOf, draftRanges, savedTour, saveMaterial, saveTour, type Material, type Saved } from "./store.ts";
+import { draftOf, draftRanges, savedTour, saveDraft, saveMaterial, saveTour, type Material, type Saved } from "./store.ts";
 import type { Tour } from "./format.ts";
 
 /**
@@ -44,7 +45,7 @@ async function endOf(app: App, rootId: string, wt: WorktreeRef, dir: string): Pr
 }
 
 /** Everything the work changed as it stands now, also after its workspace was given back. */
-async function theChange(app: App, rootId: string, worktrees: WorktreeRef[], userId: string): Promise<{ repos: Stretch[]; patches: Patch[] }> {
+export async function theChange(app: App, rootId: string, worktrees: WorktreeRef[], userId: string): Promise<{ repos: Stretch[]; patches: Patch[] }> {
   const repos: Stretch[] = [], patches: Patch[] = [];
   for (const wt of worktrees) {
     const dir = await gitDirOf(app, wt);
@@ -69,6 +70,12 @@ async function theChange(app: App, rootId: string, worktrees: WorktreeRef[], use
 
 const workingTour = (app: App, rootId: string) =>
   one<{ id: string; status: string }>(app.db, "select id, status from runs where parent_id = ? and kind = 'coding-tour' and status in ('queued', 'running') limit 1", rootId);
+
+/** When one is written by itself, and what this work came to when that was looked at (auto.ts). */
+function autoInfo(app: App, root: Run, last: Run) {
+  const { minLines, minFiles } = app.config.agents.tour, seen = last.output.tourAuto as { lines?: number; files?: number } | undefined;
+  return { minLines, minFiles, always: root.input.tour === "auto", lines: seen?.lines ?? null, files: seen?.files ?? null };
+}
 
 /** Why no tour can be written now, or null. */
 async function notNow(app: App, root: Run, last: Run): Promise<string | null> {
@@ -109,7 +116,7 @@ function visibleTour(app: App, rootId: string, { spaces }: Reader): Saved | null
   } };
 }
 /** Whether the code went on after the tour was written. */
-async function goneOn(app: App, rootId: string, { tour }: Saved) {
+export async function goneOn(app: App, rootId: string, { tour }: Saved) {
   return (await seqMap(await worktreesOf(app, rootId), async (wt) => {
     const then = tour.repos.find((r) => r.space === wt.space);
     const dir = then && then.to !== WORKTREE ? await gitDirOf(app, wt) : null;
@@ -137,8 +144,9 @@ export async function readTour(app: App, runId: string, reader: Reader) {
   const last = await lastRound(app, rootId);
   const saved = visibleTour(app, rootId, reader);
   const going = await workingTour(app, rootId);
+  const mode = await tourMode(app, root);
   return {
-    mode: await tourMode(app, root), why: await notNow(app, root, last), running: going ?? null,
+    mode, auto: mode === "auto" ? autoInfo(app, root, last) : null, why: await notNow(app, root, last), running: going ?? null,
     // Code said to be still under review: what it ends up as may differ.
     reviewing: roundStage(last) !== "ended", stale: !!saved && await goneOn(app, rootId, saved), branchReview: isBranchReview(root),
     tour: saved?.tour ?? null, patches: saved ? await openable(app, rootId, saved) : [], notes: saved && await notesFor(app, rootId, saved, reader.userId),
@@ -185,7 +193,7 @@ async function keptAnswers(app: App, rootId: string, userId: string) {
   return kept.filter((q) => answers[q.id]?.state === "answered").map((q) => `- ${q.place ? `${q.place.file}：` : ""}${q.text}\n\n${truncate(answers[q.id].text, 1500).replace(/^/gm, "  ")}`);
 }
 
-async function tourTask(app: App, root: Run, rounds: Run[], m: Material, userId: string, note?: string) {
+async function tourTask(app: App, root: Run, rounds: Run[], m: Material, userId: string, carried: ReturnType<typeof carryOver>, note?: string) {
   const files = fileChanges(m.patches), moved = movedCode(files), multi = m.repos.length > 1;
   const aside = hostSkim(files);
   const findings = await simplifyFindings(app, rounds.map((r) => r.id)), kept = await keptAnswers(app, root.id, userId);
@@ -195,6 +203,7 @@ async function tourTask(app: App, root: Run, rounds: Run[], m: Material, userId:
     `给「${root.title}」写代码导读。改动已经写完，你只读代码，写给没参与的人看。`,
     note ? `## 本人这次的要求\n\n${note}` : "",
     kept.length ? `## 读的人上次问过、留在讲解里的\n\n代码还在的，把答案写进那一段；这里的回答不是原话，不能当出处引用：\n\n${kept.join("\n")}` : "",
+    carried ? carriedText(carried, m.patches, multi) : "",
     `## 依据\n\n原因只能引用这里的编号、\`src:\` 材料或仓库文件里的注释、文档和测试。引文逐字核对。\n\n${m.evidence.map((e) => `### ${e.id} ${e.label}${e.by === "self" ? "（编码 Agent 自己写的）" : ""}\n\n${truncate(e.text, 6000)}`).join("\n\n")}`,
     `## 改动的文件\n\n冒号后是改动后的行号。每一行都要讲到，或者放进可以略读。\n\n${filesText(files.filter((f) => !aside.some((a) => a.space === f.space && a.file === f.path)), multi)}`,
     aside.length ? `## 宿主已经放进可以略读的文件\n\n生成的、只挪了位置的、没有文字的，不用再写：\n\n${aside.map((a) => `- ${rangeText(a, multi)}`).join("\n")}` : "",
@@ -226,16 +235,21 @@ export async function runTour(ctx: RunContext) {
     join(app.runsDir, run.id, "snap"), Object.fromEntries(repos.map((r) => [r.space, r.to])));
   try {
     const rounds = await seqMap(await roundsOf(app, [rootId]), (r) => getRun(app, r.id));
-    const material: Material = { rootId, repos, patches, worktrees, evidence: await collectEvidence(app, root, rounds, repos) };
+    // Asked for with words of the reader's own, or for the very code it is about, it is written whole.
+    const saved = run.input.note ? null : savedTour(app, rootId), before = saved && JSON.stringify(saved.patches) !== JSON.stringify(patches) ? saved : null;
+    const notes = before && notesView(before, notesOf(app, rootId, userId));
+    const carried = before && carryOver(before, patches, new Set(notes!.questions.flatMap((q) => (q.kept && q.key ? [q.key] : []))));
+    const material: Material = { rootId, repos, patches, worktrees, evidence: await collectEvidence(app, root, rounds, repos), kept: carried?.kept };
     saveMaterial(app, run.id, material);
-    ctx.event("status", { text: `读 ${fileChanges(patches).length} 个文件的改动和 ${material.evidence.length} 条依据，写代码导读` });
+    if (carried) saveDraft(app, run.id, carried.draft);
+    ctx.event("status", { text: `读 ${fileChanges(patches).length} 个文件的改动和 ${material.evidence.length} 条依据，${carried ? `沿用 ${carried.kept.length} 段没变的讲解，重写变了的` : "写代码导读"}` });
     const spaces = [...new Set([run.spaceId!, ...repos.map((r) => r.space), ...await seqFlatMap(rounds.slice(0, 1), (r) => (r.input.readSpaces ?? []) as string[])])];
     const res = await runRole(app, {
       role: "coding-tour",
       addTools: ["submit_tour"],
       spaceId: run.spaceId!,
       spaces,
-      task: await tourTask(app, root, rounds, material, userId, run.input.note as string | undefined),
+      task: await tourTask(app, root, rounds, material, userId, carried, run.input.note as string | undefined),
       runId: run.id,
       ...reviewWorkspace(app, rootId, snap ? worktrees.map((w) => ({ ...w, path: snap.dirs[w.space], slot: undefined })) : worktrees, snap?.cwd),
       signal: ctx.signal,

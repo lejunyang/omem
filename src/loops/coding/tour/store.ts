@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { hostSkim, type FileChange, type Patch, type Range } from "./changes.ts";
 import type { Evidence, Stretch } from "./evidence.ts";
-import type { Draft, Tour } from "./format.ts";
+import type { Draft, Segment, Tour } from "./format.ts";
 
 /** A tour's files: what its writer reads and has handed in so far, and the finished one. */
 const tourDir = (app: App, runId: string) => join(app.runsDir, runId, "tour");
@@ -18,7 +18,7 @@ function write(dir: string, name: string, value: unknown) {
 }
 
 /** What one generation reads, taken once at its start: every submission is checked against the same change. */
-export type Material = { rootId: string; repos: Stretch[]; patches: Patch[]; evidence: Evidence[]; worktrees: WorktreeRef[] };
+export type Material = { rootId: string; repos: Stretch[]; patches: Patch[]; evidence: Evidence[]; worktrees: WorktreeRef[]; /** Explanations of the tour before that still hold (carry.ts). */ kept?: { id: string; seg: Segment }[] };
 export const materialOf = (app: App, runId: string) => read<Material>(join(tourDir(app, runId), "material.json"));
 export const saveMaterial = (app: App, runId: string, material: Material) => write(tourDir(app, runId), "material.json", material);
 export const draftOf = (app: App, runId: string) => read<Draft>(join(tourDir(app, runId), "draft.json"));
