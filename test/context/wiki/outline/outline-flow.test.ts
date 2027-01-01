@@ -240,7 +240,7 @@ describe("已经有页面的空间", () => {
 
       调查入口：自行调查
 
-      其他已有/计划中的页面（需要时链接它们，不要重复讲）：
+      只改本次指定的页面。相关主题先读已有页面，能打开再链接。其他页面：
       - [[cases/old]] 退款没到账",
         ],
       ]
@@ -398,7 +398,9 @@ describe("套用内置模板的空间", () => {
 describe("写页时的栏目", () => {
   beforeEach(async () => { await applyOutlineSet(app, "shop", "团队项目", "owner"); });
   const tools = async (slug: string, brief = {}) => {
-    const r = await createRun(app, { kind: "wiki-write", spaceId: "shop", userId: "owner", title: "写作", input: { brief: { slug, title: "退款", kind: "reference", question: "多久", outline: "", entry_points: [], ...brief } } });
+    // 这里直接检查栏目写入的结果，用正在执行、明确关闭核稿的写作任务。
+    const r = await createRun(app, { kind: "wiki-write", spaceId: "shop", userId: "owner", title: "写作", taken: true,
+      input: { verify: false, brief: { slug, title: "退款", kind: "reference", question: "多久", outline: "", entry_points: [], ...brief } } });
     const { callTool, issueToolToken, toolContextForToken } = await import("../../../../src/agents/tools.ts");
     const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, actor: "agent", role: "wiki-writer", spaceId: "shop", spaces: ["shop"], tools: null })))!;
     return (args: object) => callTool(ctx, "write_page", { page: slug, title: "退款多久到账", kind: "reference", summary: "到账时间", body: `签收七天内可以自己申请退款。[退款说明](src:${source}#L1-L2)`, ...args });
