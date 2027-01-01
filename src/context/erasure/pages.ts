@@ -4,7 +4,6 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import type { Citation } from "../shared/addresses/markdown.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
-import { forgetPageVectors } from "../search/vectors/page-vectors.ts";
 import { incomingFiles, incomingPath, pageText } from "./incoming-files.ts";
 import { extractCites, indexPage, pageFile, parsePage, removeIndex, resolveSourceRef, savePageEdit } from "../wiki/pages/storage.ts";
 import type { HeldPage, Hold } from "./held.ts";
@@ -108,8 +107,6 @@ export async function hidePage(app: App, hold: Hold, erasureId: string, id: stri
     if (!target) throw new Error("加密导入区缺少待清理的页面");
     await assets.replace(target, contents);
   }));
-  // Of the text as it was, its headings among them: made again from what is left.
-  await forgetPageVectors(app, id);
   return covered.left;
 }
 

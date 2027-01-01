@@ -96,7 +96,7 @@ export const TABLES: WorldTable[] = [
   { name: "wiki_node_homes", rows: bySpace },
 
   // Memories. Of what was brought to mind, only as far back as passive recall looks.
-  { name: "memories", rows: by("id", (r) => r.memories), drop: ["embedding"], part: (m) => (isLesson(m) ? null : "memories") },
+  { name: "memories", rows: by("id", (r) => r.memories), part: (m) => (isLesson(m) ? null : "memories") },
   { name: "memory_folders", rows: bySpace, part: "memories" },
   { name: "memory_recalls", rows: by("memory_id", (r) => r.memories), keep: (x, r) => String(x.at) >= r.since },
 

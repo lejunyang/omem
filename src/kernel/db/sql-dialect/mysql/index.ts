@@ -297,7 +297,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     if (op==="is") {
       const neg=w(right)==="not"; if(neg) right++;
       // 函数索引以有无向量开头。MySQL 要把这个表达式和常量比较，才能按键查找。
-      if (w(right)==="null" && w(i-1)==="embedding" && refs(i-1).some(r=>r.table && ["chunks","memories","ask_vectors"].includes(r.table.name))) {
+      if (w(right)==="null" && w(i-1)==="embedding" && refs(i-1).some(r=>r.table && ["chunks","search_rows"].includes(r.table.name))) {
         const start=atomStart(p,i-1);
         replace(start,right,`((${render(p.slice(start,right+1))})=1)`);
         i=start; continue;

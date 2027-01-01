@@ -14,7 +14,8 @@ import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { liveId, readReference } from "../../kernel/peers/live-citations.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { isIndex, isWikiKnowledgePage } from "./pages/kind.ts";
-import { textIndex } from "../search/text-index.ts";
+import { searchKind, writtenKinds } from "../search/rows/kinds.ts";
+import { findByWords } from "../search/rows/words.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { DEFAULT_DUPLICATE_THRESHOLD, DUPLICATE_CANDIDATES_PER_SPACE, isEventLog, isHedging, isProcessLog, similarity } from "../shared/text-quality.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
@@ -346,9 +347,12 @@ async function duplicatePage(app: App, spaceId: string, title: string, text: str
   if (same) return same.slug;
   const content = normalizePageText(text);
   if (content.length < MIN_DUPLICATE_BODY_CHARS) return;
-  const candidates = await (await textIndex(app)).query("page", { terms: queryTerms(text), spaces: [spaceId], limit: DUPLICATE_CANDIDATES_PER_SPACE });
-  return candidates.find(({ data }) => pages.some(p => p.slug === data.slug)
-    && similarity(content, duplicateBodyText(data.body)) >= DEFAULT_DUPLICATE_THRESHOLD)?.data.slug;
+  const near = await findByWords(app, { terms: queryTerms(text), spaces: [spaceId], limit: DUPLICATE_CANDIDATES_PER_SPACE, visibility: { rowKinds: writtenKinds(searchKind("pages")), rowParts: ["title", "body"] } });
+  const slugs = near.map(h => h.item.slice(spaceId.length + 1)).filter(slug => pages.some(p => p.slug === slug));
+  for (const slug of slugs) {
+    const body = (await one<{ body: string }>(app.db, "select body from pages where id = ?", `${spaceId}/${slug}`))?.body;
+    if (body && similarity(content, duplicateBodyText(body)) >= DEFAULT_DUPLICATE_THRESHOLD) return slug;
+  }
 }
 
 /** Agent 用 write_page 提交的新页和改稿都在这里检查。 */

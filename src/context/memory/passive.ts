@@ -1,9 +1,9 @@
 import { seqMap } from "../../core/seq.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
-import { readProcess } from "../search/read-process.ts";
-import type { MemoryVectorHit } from "../search/asks/ask-vectors.ts";
-import { all, one } from "../../core/db.ts";
+import { nearRows } from "../search/rows/near.ts";
+import { toFloats } from "../search/vectors/vector-codec.ts";
+import { all } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { embedQuery, embeddingSpaces } from "../search/vectors/embeddings.ts";
 import { countPassiveRerank, rerankScores } from "../search/rerank.ts";
@@ -37,7 +37,7 @@ type NearInput = {
   vettedLessons?: boolean;
   /** Only automatic recall filters memories by their usage at this time. */
   passiveAt?: string;
-  /** The space the run is in: of memories as near, newer ones and those of this space come first (search/asks/ask-vectors.ts). */
+  /** The space the run is in: of memories as near, newer ones and those of this space come first (search/rows/near.ts). */
   home?: string;
   exclude?: Set<string>;
   kind?: "query" | "passage";
@@ -54,9 +54,7 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   if (spaces && !spaces.length) return [];
   const q = await embedQuery(app, text, input.kind ?? "query", spaces, input.sourceSpaces);
   if (!q) return [];
-  const hasAsks = await one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null and target_type='memory' limit 1");
-  const where = ["status = 'active'", hasAsks ? "(embedding is not null or exists (select 1 from ask_vectors a where a.target_type='memory' and a.target_id=memories.id and a.embedding is not null))" : "embedding is not null"];
-  const params: (string | number)[] = [];
+  const where = ["status = 'active'"], params: (string | number)[] = [];
   if (input.vettedLessons) where.push("(kind not in ('preference', 'experience') or created_by = 'user' or review_verdict = 'keep')");
   if (input.spec !== undefined) {
     const own = [input.spec ?? ""].flat();
@@ -64,16 +62,16 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
     params.push(...own);
   }
   if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
-  if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
+  if (input.exclude?.size) where.push("id not in (select value from json_each(?))") && params.push(JSON.stringify([...input.exclude]));
   const own = await privateFilter(app, input.viewer ?? input.userId ?? "", "memories");
   where.push(own.sql);
   params.push(...own.params);
-  // 同分时沿用 SQLite 的 memories_embedded 索引顺序。带问法的候选走另一条查询。
-  const order = input.passiveAt && !hasAsks ? " order by space_id, rowid" : "";
-  const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
-    sql: `select id, embedding${input.home ? ", space_id, created_at" : ""} from memories where ${where.join(" and ")}${order}`, params, threshold: input.threshold, limit: input.limit,
-    exclude: input.exclude, passiveAt: input.passiveAt, ...(input.home ? { prefer: { spaceId: input.home, at: input.passiveAt ?? now() } } : {}) }, 30_000);
-  return seqMap(scored, async ({ id, ...hit }) => ({ memory: await getMemory(app, id), ...hit }));
+  const [hits] = await nearRows(app, q, {
+    lanes: [{ kinds: ["memory"], parts: ["body", "ask"], limit: input.limit }], spaces: spaces ?? undefined, floor: input.threshold,
+    among: { sql: `select id from memories where ${where.join(" and ")}`, params },
+    ...(input.home ? { prefer: { spaceId: input.home, at: input.passiveAt ?? now() } } : {}),
+  }, input.passiveAt);
+  return seqMap(hits, async (h) => ({ memory: await getMemory(app, h.item), score: h.score, ...(h.part === "ask" ? { matchedAsk: h.text } : {}) }));
 }
 
 /** With `memory.passive.rerank`, the cosine only gathers candidates; the reranker's score decides (docs/v2/evaluation.md). */
@@ -172,16 +170,18 @@ export const SAME_TOPIC = 0.75;
  */
 export async function sameTopicPairs(app: App, ids: string[], limit = 30): Promise<{ a: Memory; b: Memory; score: number }[]> {
   if (!ids.length) return [];
-  const rows = await all<{ id: string; space_id: string; agent: string | null; embedding: Uint8Array }>(app.db, "select id, space_id, agent, embedding from memories where status = 'active' and embedding is not null");
-  const vec = (r: (typeof rows)[number]) => new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4);
+  const found = await all<{ id: string; space_id: string; agent: string | null; embedding: Uint8Array }>(app.db,
+    "select m.id, m.space_id, m.agent, r.embedding from search_rows r join memories m on m.id = r.item where r.kind = 'memory' and r.part = 'body' and r.live = 1 and r.embedding is not null order by r.id desc");
+  // 长记忆有几行正文，按第一行比。
+  const rows = [...new Map(found.map(r => [r.id, { ...r, vec: toFloats(r.embedding) }])).values()];
   const changed = new Set(ids);
   const pairs: { a: string; b: string; score: number }[] = [];
   for (const x of rows) {
     if (!changed.has(x.id)) continue;
-    const vx = vec(x);
+    const vx = x.vec;
     for (const y of rows) {
       if (y.id === x.id || y.space_id !== x.space_id || (y.agent ?? "") !== (x.agent ?? "") || (changed.has(y.id) && y.id < x.id)) continue;
-      const vy = vec(y);
+      const vy = y.vec;
       if (vy.length !== vx.length) continue;
       let s = 0;
       for (let i = 0; i < vx.length; i++) s += vx[i] * vy[i];

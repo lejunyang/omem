@@ -19,7 +19,7 @@ import { dropBlockedMessages } from "../base/message-origins.ts";
 import { materialBlock } from "../identity/capture/blocks.ts";
 import { registeredExtensions } from "../modules/extension-points.ts";
 import { reindexMemory } from "../../context/memory/store.ts";
-import { reindexReq } from "../../context/items/work/requirements.ts";
+import { reindexReqs } from "../../context/items/work/requirements.ts";
 import { reindexSource } from "../../context/sources/store.ts";
 import { refTables } from "../../context/sources/links/duplicates.ts";
 import { catalogChanged } from "../../context/sources/catalog.ts";
@@ -220,9 +220,7 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
           }
         }
         await run(db, "update chunks set embedding = null where embedding is not null");
-        await run(db, "update memories set embedding = null where embedding is not null");
-        await run(db, "update ask_vectors set embedding = null where embedding is not null");
-        await run(db, "delete from page_vectors");
+        await run(db, "delete from search_rows");
         await run(db, "delete from search_uses");
         await run(db, "delete from search_candidates");
         await run(db, "update source_findings set embedding = null where embedding is not null");
@@ -539,10 +537,9 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
           for await (const rows of rowBatches(remote, `select id,updated_at from ${table}`)) {
             const { fields, values, params } = valuesFor(rows, ["id", "updated_at"]);
             const matches = await all<{ id: string }>(db, `with x${fields} as (${values}) select x.id from x join main.${table} l on l.id=x.id and l.updated_at=x.updated_at`, ...params);
-            for (const m of matches) {
-              if (table === "memories") await reindexMemory(app, m.id);
-              else await reindexReq(app, m.id);
-            }
+            const ids = matches.map(m => m.id);
+            if (table === "memories") await reindexMemory(app, ...ids);
+            else await reindexReqs(app, ids);
           }
         }
       }

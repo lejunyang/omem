@@ -124,8 +124,6 @@ export async function mergeRows(app: App, pair: Pair, apply: boolean) {
   }
   await table("agent_work_tasks", stmt(db, "select count(*) n from agent_work_tasks where space_id = ?"),
     stmt(db, "update agent_work_tasks set space_id = ? where space_id = ?"));
-  await table("ask_vectors", stmt(db, "select count(*) n from ask_vectors where space_id = ?"),
-    stmt(db, "update ask_vectors set space_id = ? where space_id = ?"));
   await table("batch_results", stmt(db, "select count(*) n from batch_results where space_id = ?"),
     stmt(db, "update batch_results set space_id = ? where space_id = ?"));
   await table("browser_watches", stmt(db, "select count(*) n from browser_watches where space_id = ?"),
@@ -212,8 +210,8 @@ export async function mergeRows(app: App, pair: Pair, apply: boolean) {
     stmt(db, "update page_helps set space_id = ?, slug = ? || slug where space_id = ?"), prefix);
   await table("page_reads", stmt(db, "select count(*) n from page_reads where space_id = ?"),
     stmt(db, "update page_reads set space_id = ?, slug = ? || slug where space_id = ?"), prefix);
-  await table("page_vectors", stmt(db, "select count(*) n from page_vectors where space_id = ?"),
-    stmt(db, "update page_vectors set space_id = ? where space_id = ?"));
+  await table("search_rows", stmt(db, "select count(*) n from search_rows where space_id = ?"),
+    stmt(db, "update search_rows set space_id = ? where space_id = ?"));
   await table("page_writes", stmt(db, "select count(*) n from page_writes where space_id = ?"),
     stmt(db, "update page_writes set space_id = ?, slug = ? || slug where space_id = ?"), prefix);
   await table("pages", stmt(db, "select count(*) n from pages where space_id = ?"));

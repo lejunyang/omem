@@ -4,7 +4,7 @@ import type { App } from "../../core/app.ts";
 import { all, run, setKv } from "../../core/db.ts";
 import { shelvedSlugs } from "../../core/spaces.ts";
 import { sha256 } from "../../core/util.ts";
-import { textIndex } from "../../context/search/text-index.ts";
+import { movePageSearchRecords } from "../../context/search/sql/page-move.ts";
 import { fileChanges, rewriteLinks } from "../../context/wiki/store.ts";
 import { indexPageLinks, indexPageText, pageFile, parsePage, serializePage, shelvedFile } from "../../context/wiki/pages/storage.ts";
 import { moveEvidence } from "./evidence.ts";
@@ -65,7 +65,6 @@ export async function moveWiki(app: App, { from, into, dir }: Pair, files: Retur
   }
   const evidence = await moveEvidence(app, { from, into, dir });
   await moveShelved(app, { from, into, dir }, map, files, evidence);
-  if (moved.length) await (await textIndex(app)).remove("page", moved.map(p => p.id));
   const links = [];
   for (const p of pages) {
     const moving = p.space_id === from;
@@ -78,13 +77,11 @@ export async function moveWiki(app: App, { from, into, dir }: Pair, files: Retur
     if (moving) {
       if (meta.aliases) meta.aliases = meta.aliases.filter(a => !occupied.has(a));
       await run(app.db, "delete from page_links where from_id = ?", p.id);
-      await run(app.db, "update page_vectors set page_id = ? where page_id = ?", id, p.id);
+      await movePageSearchRecords(app, p.id, id);
       await run(app.db, "update page_cites set page_id = ? where page_id = ?", id, p.id);
-      await run(app.db, "update ask_vectors set target_id = ? where target_type = 'page' and target_id = ?", id, p.id);
       await run(app.db, "update erasure_items set ref = ? where kind = 'page' and ref = ?", id, p.id);
       const refs = ["page:" + id, "page:" + p.id];
       await run(app.db, "update cite_anchors set holder = ? where holder = ?", ...refs);
-      await run(app.db, "update search_seen set ref = ? where ref = ?", ...refs);
       await run(app.db, "update distill_nominations set target = ? where target = ?", ...refs);
       await run(app.db, "update distill_rechecks set target = ? where target = ?", ...refs);
       await run(app.db, "update quality_audits set target = ? where category = 'page' and space_id = ? and target = ?", slug, from, p.slug);
@@ -95,7 +92,7 @@ export async function moveWiki(app: App, { from, into, dir }: Pair, files: Retur
     const text = serializePage(meta, next);
     writeFileSync(file, text);
     await run(app.db, "update pages set id = ?,space_id = ?,slug = ?,body = ?,hash = ? where id = ?", id, space, slug, next.trim() + "\n", sha256(text), p.id);
-    await indexPageText(app, id, slug, meta, next);
+    await indexPageText(app, id);
     links.push({ id, space, next });
   }
   for (const { id, space, next } of links) await indexPageLinks(app, id, space, next);

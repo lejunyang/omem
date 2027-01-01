@@ -2,7 +2,7 @@ import type { Db } from "../../../core/db.ts";
 import { postgresTextDdl, postgresTextTables } from "./postgres-text-schema.ts";
 import { all, stmt, exec, withinTx } from "../../../core/db.ts";
 import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches, postgresOrQuery } from "./postgres-text-read.ts";
-import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "../text-index.ts";
+import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextIndexBackend } from "../text-index.ts";
 
 /** PostgreSQL owns business-id keys and weighted vectors on the caller's connection. */
 export class PostgresTextIndex implements TextIndexBackend {
@@ -15,19 +15,17 @@ export class PostgresTextIndex implements TextIndexBackend {
       const insert = stmt(this.db, `insert into ${postgresTextTables[kind]}(id,space_id,document)
       values(?,?,setweight(to_tsvector('simple', ?), 'A') || setweight(to_tsvector('simple', ?), 'D'))
       on conflict(id) do update set space_id=excluded.space_id,document=excluded.document`);
-      for (const record of records) await insert.run(kind === "chunk" ? Number(record.id) : record.id, record.spaceId, record.titleTerms.join(" "), record.bodyTerms.join(" "));
+      for (const record of records) await insert.run(Number(record.id), record.spaceId, record.titleTerms.join(" "), record.bodyTerms.join(" "));
     });
   }
   async remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
     await withinTx(this.db, async () => {
       const remove = stmt(this.db, `delete from ${postgresTextTables[kind]} where id = ?`);
-      for (const id of ids) await remove.run(kind === "chunk" ? Number(id) : id);
+      for (const id of ids) await remove.run(Number(id));
     });
   }
-  async owners(kind: TextKind, after: string, limit: number, mapped: boolean): Promise<TextOwner[]> {
-    return postgresTextOwners(this.db, postgresTextTables[kind], kind, after, limit, mapped);
-  }
+  owners(kind: TextKind, after: string, limit: number) { return postgresTextOwners(this.db, kind, after, limit); }
   async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     if (postgresTextEmpty(kind, args)) return [];
     const { columns, join, filter, params, weights } = postgresTextRead(kind, args);

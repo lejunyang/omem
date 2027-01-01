@@ -87,4 +87,4 @@ export function scoreRecall(list: Carried[]): RecallScore {
 }
 
 /** Memories in force that have no vector: what comes with a message is chosen by vectors alone, so these never do. */
-export const unvectored = async (app: App) => (await one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and embedding is null"))!.n;
+export const unvectored = async (app: App) => (await one<{ n: number }>(app.db, "select count(distinct item) n from search_rows where kind = 'memory' and part = 'body' and live = 1 and embedding is null"))!.n;

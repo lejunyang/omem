@@ -14,47 +14,17 @@ create table if not exists chunks_bm25_stats (
 );
 insert into chunks_bm25_stats select shard,0,0 from generate_series(0,15) shard on conflict(shard) do nothing;
 
-create table if not exists pages_bm25 (
-  id text collate "C" primary key, space_id text not null,
+create table if not exists rows_bm25 (
+  id bigint primary key, space_id text not null,
   title_length integer not null, body_length integer not null
 );
-create table if not exists pages_bm25_terms (
-  term text collate "C" not null, id text collate "C" not null references pages_bm25(id),
+create table if not exists rows_bm25_terms (
+  term text collate "C" not null, id bigint not null references rows_bm25(id),
   title_tf integer not null, body_tf integer not null, primary key(term,id)
 );
-create index if not exists pages_bm25_terms_id on pages_bm25_terms(id);
-create table if not exists pages_bm25_df (term text collate "C" not null, shard integer not null, documents bigint not null, primary key(term,shard));
-create table if not exists pages_bm25_stats (
+create index if not exists rows_bm25_terms_id on rows_bm25_terms(id);
+create table if not exists rows_bm25_df (term text collate "C" not null, shard integer not null, documents bigint not null, primary key(term,shard));
+create table if not exists rows_bm25_stats (
   shard integer primary key check(shard>=0 and shard<16), documents bigint not null, total_length bigint not null
 );
-insert into pages_bm25_stats select shard,0,0 from generate_series(0,15) shard on conflict(shard) do nothing;
-
-create table if not exists memories_bm25 (
-  id text collate "C" primary key, space_id text not null,
-  title_length integer not null, body_length integer not null
-);
-create table if not exists memories_bm25_terms (
-  term text collate "C" not null, id text collate "C" not null references memories_bm25(id),
-  title_tf integer not null, body_tf integer not null, primary key(term,id)
-);
-create index if not exists memories_bm25_terms_id on memories_bm25_terms(id);
-create table if not exists memories_bm25_df (term text collate "C" not null, shard integer not null, documents bigint not null, primary key(term,shard));
-create table if not exists memories_bm25_stats (
-  shard integer primary key check(shard>=0 and shard<16), documents bigint not null, total_length bigint not null
-);
-insert into memories_bm25_stats select shard,0,0 from generate_series(0,15) shard on conflict(shard) do nothing;
-
-create table if not exists reqs_bm25 (
-  id text collate "C" primary key, space_id text not null,
-  title_length integer not null, body_length integer not null
-);
-create table if not exists reqs_bm25_terms (
-  term text collate "C" not null, id text collate "C" not null references reqs_bm25(id),
-  title_tf integer not null, body_tf integer not null, primary key(term,id)
-);
-create index if not exists reqs_bm25_terms_id on reqs_bm25_terms(id);
-create table if not exists reqs_bm25_df (term text collate "C" not null, shard integer not null, documents bigint not null, primary key(term,shard));
-create table if not exists reqs_bm25_stats (
-  shard integer primary key check(shard>=0 and shard<16), documents bigint not null, total_length bigint not null
-);
-insert into reqs_bm25_stats select shard,0,0 from generate_series(0,15) shard on conflict(shard) do nothing;
+insert into rows_bm25_stats select shard,0,0 from generate_series(0,15) shard on conflict(shard) do nothing;

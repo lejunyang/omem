@@ -105,8 +105,9 @@ import { trackingTuneProposalKind } from "../context/items/tracking/effects/tune
 import { lineBreakdownProposalKind } from "../context/items/tracking/breakdown/proposal.ts";
 
 extend("sources", "peerRebuildText", async app => {
-  const index = await (await import("../context/search/text-index.ts")).textIndex(app);
-  for (const kind of ["chunk", "page", "memory", "requirement"] as const) await index.rebuild(kind);
+  const [{ textIndex }, { reconcileRows }] = await Promise.all([import("../context/search/text-index.ts"), import("../context/search/rows/store.ts")]);
+  await (await textIndex(app)).rebuild("chunk");
+  await reconcileRows(app);
 });
 
 extend("agent", "sandboxAssets", async (app, scope) => {

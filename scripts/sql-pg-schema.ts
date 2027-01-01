@@ -107,14 +107,11 @@ export async function generateBaseline(root: string): Promise<Record<string, str
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {
   if (name.includes("_sync_")) return { module: "core/pull-data（设备同步）", purpose: name.endsWith("_insert") ? "插入时补 sync_key 和 sync_updated_at" : "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）" };
   if (name.startsWith("file_refs_")) return { module: "core/file-refs（附件引用）", purpose: name.endsWith("_delete") ? "删除原记录时清除 stored_file_refs" : "按附件视图重建原记录的 stored_file_refs" };
-  if (name.startsWith("asks_")) return { module: "search/ask-vectors（问题向量）", purpose: name.endsWith("_delete") ? "删除目标的问题向量" : "同步目标的问题列表与空间，保留仍有效的向量" };
   if (name.startsWith("change_")) return { module: "core/federation（跨服务同步）", purpose: name.endsWith("_delete") ? "追加删除变更到 change_log" : table === "sources" ? "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除" : "追加更新到 change_log" };
   if (name.startsWith("vector_log_")) return { module: "search/embedding-index（向量更新）", purpose: name.endsWith("_update") ? "追加向量变化；跨空间通知两边，纯量化格式转换跳过" : "插入/删除非空向量时追加 vector_log 增量" };
   const purposes: Record<string, [string, string]> = {
     chunks_fts: ["search/search", "材料片段标题与正文全文检索；id 对应 chunks.id"],
-    memories_fts: ["memory/store", "记忆主题与内容全文检索；rowid 经 memory_rowids 映射"],
-    pages_fts: ["wiki/store", "Wiki 标题与正文全文检索；rowid 经 page_rowids 映射"],
-    reqs_fts: ["items/requirements", "需求标题与正文全文检索；rowid 经 req_rowids 映射"],
+    rows_fts: ["search/rows", "页面、记忆、需求点等内容的行按关键词检索；id 对应 search_rows.id"],
     code_task_reassigned: ["agents/code-works", "编码任务换人时保存旧运行到 code_task_run_history"],
     credential_grant_end: ["agents/credentials", "整棵运行树结束后删除 credential_run_grants"],
     mock_revisions_trim: ["mocks/store", "每套 Mock 只保留最近 50 版"],

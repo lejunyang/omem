@@ -4,8 +4,8 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
-import { terms } from "../../search/tokenize.ts";
-import { textIndex } from "../../search/text-index.ts";
+import { indexItems } from "../../search/rows/store.ts";
+import "./search-rows.ts";
 
 /**
  * Requirement trees (docs/v2/context/requirements.md): what a business space is supposed to do, kept for good
@@ -21,7 +21,7 @@ import { textIndex } from "../../search/text-index.ts";
  * - Links between nodes, across spaces too: a requirement that spans businesses points at the other
  *   side instead of being copied.
  * - What an Agent writes waits for the owner's confirmation (`confirmed`); briefs say so.
- * - Requirement nodes are in search (reqs_fts); test points are not.
+ * - Requirement nodes are in search (search-rows.ts); test points are not.
  * - A delegation or review that maps its change points to nodes records each node's state per round
  *   (req_status), which the tree and the item show.
  */
@@ -146,15 +146,8 @@ export async function reqDetail(app: App, id: string) {
 
 // ---- search -------------------------------------------------------------------------------------
 
-async function indexReq(app: App, node: ReqNode) {
-  if (node.status !== "active" || node.kind === "test") await (await textIndex(app)).remove("requirement", [node.id]);
-  else await (await textIndex(app)).put("requirement", [{ id: node.id, spaceId: node.spaceId, titleTerms: terms(pathText(await reqPath(app, node))), bodyTerms: terms(`${node.body}\n${node.acceptance}`) }]);
-}
-/** Rebuild one node's search row (after a pull, or when an ancestor was renamed). */
-export async function reindexReq(app: App, id: string) {
-  const n = await findReq(app, id);
-  if (n) await indexReq(app, n);
-}
+/** 需求点写好以后调：标题是它的路径，祖先改名也要带上下面的。 */
+export const reindexReqs = (app: App, ids: Iterable<string>) => indexItems(app, "requirements", [...ids]);
 
 // ---- writes -------------------------------------------------------------------------------------
 
@@ -354,7 +347,7 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
       const children = await all<{ kind: ReqKind }>(app.db, "select kind from req_nodes where space_id = ? and parent_id = ? and status = 'active'", parent.spaceId, id);
       for (const child of children) checkParent(child.kind, parent);
     }
-    for (const id of touched) await reindexReq(app, id);
+    await reindexReqs(app, touched);
   });
   for (const id of new Set(done.map((d) => d.id))) {
     const n = await findReq(app, id);

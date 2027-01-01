@@ -17,7 +17,7 @@ import type { EntrySource } from "../text-index.ts";
 import type { ClassRule } from "../../../kernel/modules/context-classes.ts";
 import { chunkSkip } from "../context-off.ts";
 import { embedFindings } from "./finding-vectors.ts";
-import { embedPages } from "./page-vectors.ts";
+import { embedRows } from "../rows/embed.ts";
 import { embedUses } from "../uses/uses.ts";
 import { untilAbort } from "../../../core/util.ts";
 
@@ -210,44 +210,11 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
   return rows.length;
 }
 
-/** Embed active memories that have no vector yet (passive recall). Run after embedPending, which resets them on a model change. */
-export async function embedPendingMemories(app: App, batch = 32): Promise<number> {
-  const e = await writer(app);
-  if (!e) return 0;
-  batch = Math.min(batch, e.maxBatch ?? batch);
-  const scope = e.spaces ? ` and space_id in (${e.spaces.map(() => "?").join(",")})` : "";
-  const rows = await all<{ id: string; subject: string; content: string }>(app.db, "select id, subject, content from memories indexed by memories_unembedded where status = 'active' and embedding is null" + scope + " limit ?", ...(e.spaces ?? []), batch);
-  if (!rows.length) return 0;
-  const vecs = await encode(app, e, rows.map((r) => (r.subject ? `${r.subject}：${r.content}` : r.content).slice(0, 2000)), "passage", true);
-  if (!vecs || !await stillSelected(app, e)) return 0;
-  const upd = stmt(app.db, "update memories set embedding = ? where id = ?");
-  await tx(app.db, () => seqEach(rows, (r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id)));
-  return rows.length;
-}
-
-/** One passage vector per question, using the same provider, model gate and batch writer as memories. */
-export async function embedPendingAsks(app: App, batch = 32): Promise<number> {
-  const e = await writer(app);
-  if (!e) return 0;
-  batch = Math.min(batch, e.maxBatch ?? batch);
-  const scope = e.spaces ? ` and a.space_id in (${e.spaces.map(() => "?").join(",")})` : "";
-  const rows = await all<{ id: number; ask: string }>(app.db,
-    `select a.id,a.ask from ask_vectors a indexed by ask_vectors_pending
-     left join memories m on a.target_type='memory' and m.id=a.target_id
-     where a.embedding is null and (a.target_type='page' or m.status='active')${scope} limit ?`, ...(e.spaces ?? []), batch);
-  if (!rows.length) return 0;
-  const vecs = await encode(app, e, rows.map(r => r.ask), "passage", true);
-  if (!vecs || !await stillSelected(app, e)) return 0;
-  const upd = stmt(app.db, "update ask_vectors set embedding=? where id=? and ask=?");
-  await tx(app.db, () => seqEach(rows, (r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id, r.ask)));
-  return rows.length;
-}
-
-/** Pages by their own text (page-vectors.ts), past questions (uses/uses.ts) and reading results (finding-vectors.ts), with the same provider and model gate. Up to `batch` of them. */
-export const embedPendingPages = (app: App, batch = 8) => embedWith(app, batch, embedPages);
+/** The rows of pages, memories and the rest (rows/), past questions (uses/uses.ts) and reading results (finding-vectors.ts), with the same provider and model gate. Up to `batch` of them. */
+export const embedPendingRows = (app: App, batch = 32) => embedWith(app, batch, embedRows);
 export const embedPendingUses = (app: App, batch = 32) => embedWith(app, batch, embedUses);
 export const embedPendingFindings = (app: App, batch = 32) => embedWith(app, batch, embedFindings);
-async function embedWith(app: App, batch: number, step: typeof embedPages): Promise<number> {
+async function embedWith(app: App, batch: number, step: typeof embedRows): Promise<number> {
   const e = await writer(app);
   if (!e) return 0;
   const size = Math.max(1, Math.min(app.config.embeddings.batch, e.maxBatch ?? Infinity));

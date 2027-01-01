@@ -6,7 +6,7 @@ import { one, run, tx } from "../../../core/db.ts";
 import { searchBase } from "../api.ts";
 import { vectorIndex } from "./vectors.ts";
 import { embeddedFindings, pendingFindings } from "./finding-vectors.ts";
-import { pendingPages } from "./page-vectors.ts";
+import { embeddedRows, pendingRows } from "../rows/embed.ts";
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 
 export function embeddingId(config: Config) {
@@ -46,29 +46,21 @@ async function count(app: App, sql: string, spaces?: readonly string[]) {
 export async function pendingVectorCount(app: App, spaces?: readonly string[]) {
   const scope = spaceFilter(spaces);
   return await count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + scope, spaces)
-    + await count(app, "memories indexed by memories_unembedded where status='active' and embedding is null" + scope, spaces)
-    + await count(app, "ask_vectors indexed by ask_vectors_pending where embedding is null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces)
-    + await pendingPages(app, spaces) + await pendingFindings(app, spaces) + (spaces ? 0 : await count(app, "search_uses where embedding is null"));
+    + await pendingRows(app, spaces) + await pendingFindings(app, spaces) + (spaces ? 0 : await count(app, "search_uses where embedding is null"));
 }
 /** Stored vectors in the knowledge library, independent of whether the provider is enabled. */
 export async function embeddedVectorCounts(app: App) {
   const chunks = await count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'");
-  const memories = await count(app, "memories indexed by memories_embedded where status='active' and embedding is not null");
-  const asks = await count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null");
-  const pages = await count(app, "page_vectors"), uses = await count(app, "search_uses where embedding is not null"), findings = await embeddedFindings(app);
-  return { chunks, memories, asks, pages, uses, findings, total: chunks + memories + asks + pages + uses + findings };
+  const rows = await embeddedRows(app), uses = await count(app, "search_uses where embedding is not null"), findings = await embeddedFindings(app);
+  return { chunks, rows, uses, findings, total: chunks + rows + uses + findings };
 }
 export async function vectorCounts(app: App, spaces?: readonly string[]) {
   const pending = await pendingVectorCount(app, spaces);
   const scope = spaceFilter(spaces);
   const clear = await count(app, "chunks indexed by chunks_vector_space where embedding is not null")
-    + await count(app, "memories indexed by memories_embedded where embedding is not null")
-    + await count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null")
-    + await count(app, "page_vectors") + await count(app, "search_uses where embedding is not null") + await embeddedFindings(app);
+    + await embeddedRows(app) + await count(app, "search_uses where embedding is not null") + await embeddedFindings(app);
   const rebuild = pending + await count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'" + scope, spaces)
-    + await count(app, "memories indexed by memories_embedded where status='active' and embedding is not null" + scope, spaces)
-    + await count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces)
-    + await count(app, "page_vectors where 1=1" + scope, spaces) + await embeddedFindings(app, spaces) + (spaces ? 0 : await count(app, "search_uses where embedding is not null"));
+    + await embeddedRows(app, spaces) + await embeddedFindings(app, spaces) + (spaces ? 0 : await count(app, "search_uses where embedding is not null"));
   return { pending, clear, rebuild };
 }
 
@@ -100,9 +92,7 @@ export async function retainedIndexPreview(app: App, requested: Config, merged: 
 export async function replaceIndex(app: App, id: string) {
   await tx(app.db, async () => {
     await run(app.db, "update chunks set embedding=null where embedding is not null");
-    await run(app.db, "update memories set embedding=null where embedding is not null");
-    await run(app.db, "update ask_vectors set embedding=null where embedding is not null");
-    await run(app.db, "delete from page_vectors");
+    await run(app.db, "update search_rows set embedding=null where embedding is not null");
     await run(app.db, "update search_uses set embedding=null where embedding is not null");
     await run(app.db, "update source_findings set embedding=null where embedding is not null");
     await run(app.db, "insert or replace into kv(key,value) values('vector_log_floor',(select coalesce(max(seq),0) from vector_log))");

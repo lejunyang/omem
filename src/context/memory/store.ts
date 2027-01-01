@@ -4,8 +4,8 @@ import { HttpError, json, newId, now } from "../../core/util.ts";
 import { hiddenPrivateFor, privateFilterFor } from "../../kernel/identity/visibility/readers.ts";
 import { privateFilter, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { cleanAsks } from "../search/asks.ts";
-import { terms } from "../search/tokenize.ts";
-import { textIndex } from "../search/text-index.ts";
+import { indexItems } from "../search/rows/store.ts";
+import "./search-rows.ts";
 import { anchorHolder } from "../sources/links/cite-anchors.ts";
 
 export type MemoryKind = "fact" | "agreement" | "preference" | "experience" | "person" | "decision";
@@ -98,15 +98,8 @@ const toMemory = (r: Row): Memory => ({
   ...(r.visibility === "private" ? { visibility: "private" as const } : {}),
 });
 
-async function index(app: App, id: string, spaceId: string, subject: string, content: string, asks: string[] = [], tags: string[] = []) {
-  await (await textIndex(app)).put("memory", [{ id, spaceId, titleTerms: terms([subject, ...asks, ...tags].join(" ")), bodyTerms: terms(content) }]);
-}
-
-/** Rebuild one stored memory's full-text row (merging libraries). */
-export async function reindexMemory(app: App, id: string) {
-  const m = await one<{ space_id: string; subject: string; content: string; asks: string; tags: string }>(app.db, "select space_id, subject, content, asks, tags from memories where id = ?", id);
-  if (m) await index(app, id, m.space_id, m.subject, m.content, json(m.asks, []), json(m.tags, []));
-}
+/** 记忆写好以后调：搜索要用的几行跟着改，不再有效的退出普通检索。 */
+export const reindexMemory = (app: App, ...ids: string[]) => indexItems(app, "memory", ids);
 
 export async function getMemory(app: App, id: string): Promise<Memory> {
   const r = await one<Row>(app.db, "select * from memories where id = ?", id);
@@ -222,7 +215,7 @@ export async function supersedeInTransaction(app: App, oldId: string, input: Omi
   if ((input.kind ?? old.kind) !== "preference") await run(app.db, "update memories set visibility = case when o.visibility_by is null and ? = 1 then 'private' else o.visibility end, visibility_by = o.visibility_by, visibility_at = o.visibility_at from (select visibility, visibility_by, visibility_at from memories where id = ?) o where memories.id = ?",
     Number(await writtenPrivate(app, old.spaceId, input.sourceRefs ?? [], input.runId)), oldId, id);
   await run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
-  await reindexMemory(app, id);
+  await reindexMemory(app, oldId, id);
   await anchorHolder(app, `mem:${id}`);
   return getMemory(app, id);
 }
@@ -231,6 +224,7 @@ async function applyRetraction(app: App, id: string, reason: string) {
   const at = now();
   const result = await run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=? and status='active'",
     at, at, reason ? `\n（撤回原因：${reason}）` : "", id);
+  if (result.changes) await reindexMemory(app, id);
   return { changed: result.changes, memory: await getMemory(app, id) };
 }
 
@@ -253,7 +247,7 @@ export async function updateMemoryText(app: App, id: string, patch: { content?: 
   const m = await getMemory(app, id);
   await run(
     app.db,
-    "update memories set content=?, subject=?, kind=?, tags=?, asks=?, updated_at=?, created_by='user', reviewed_at=?, review_verdict='keep', reviewed_by='user', embedding=null where id=?",
+    "update memories set content=?, subject=?, kind=?, tags=?, asks=?, updated_at=?, created_by='user', reviewed_at=?, review_verdict='keep', reviewed_by='user' where id=?",
     patch.content ?? m.content,
     patch.subject ?? m.subject,
     patch.kind ?? m.kind,

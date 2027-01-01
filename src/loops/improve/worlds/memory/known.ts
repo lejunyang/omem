@@ -2,8 +2,8 @@ import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, run, tx } from "../../../../core/db.ts";
 import { now } from "../../../../core/util.ts";
-import { textIndex } from "../../../../context/search/text-index.ts";
-import { embedPendingMemories } from "../../../../context/search/vectors/embeddings.ts";
+import { dropItems } from "../../../../context/search/rows/store.ts";
+import { embedPendingRows } from "../../../../context/search/vectors/embeddings.ts";
 import { anchorHolder } from "../../../../context/sources/links/cite-anchors.ts";
 import { getMemory, memoryHistory, reindexMemory, type Memory } from "../../../../context/memory/store.ts";
 import { asOfContent, memoryWhere } from "../../replay-view.ts";
@@ -32,7 +32,7 @@ export async function putMemories(app: App, memories: Known[], opts: { only?: bo
     if (opts.only) {
       const gone = (await all<{ id: string }>(app.db, "select id from memories where id not in (select value from json_each(?))", JSON.stringify(memories.map(m => m.id)))).map(r => r.id);
       await run(app.db, "delete from memories where id in (select value from json_each(?))", JSON.stringify(gone));
-      await (await textIndex(app)).remove("memory", gone);
+      await dropItems(app, "memory", gone);
     }
     for (const m of memories) {
       const created = m.createdAt ?? at;
@@ -42,8 +42,7 @@ export async function putMemories(app: App, memories: Known[], opts: { only?: bo
         on conflict(id) do update set space_id = excluded.space_id, kind = excluded.kind, subject = excluded.subject, content = excluded.content, status = excluded.status,
           valid_from = excluded.valid_from, valid_to = excluded.valid_to, supersedes = excluded.supersedes, superseded_by = excluded.superseded_by, source_refs = excluded.source_refs,
           created_by = excluded.created_by, created_at = excluded.created_at, updated_at = excluded.updated_at, user_id = excluded.user_id, agent = excluded.agent, tags = excluded.tags,
-          asks = excluded.asks, folder = excluded.folder, reviewed_at = excluded.reviewed_at, review_verdict = excluded.review_verdict, review_note = excluded.review_note, visibility = excluded.visibility,
-          embedding = case when memories.subject = excluded.subject and memories.content = excluded.content then memories.embedding end`,
+          asks = excluded.asks, folder = excluded.folder, reviewed_at = excluded.reviewed_at, review_verdict = excluded.review_verdict, review_note = excluded.review_note, visibility = excluded.visibility`,
         m.id, m.spaceId, m.kind, m.subject ?? "", m.content, m.status ?? "active", m.validFrom ?? created, m.validTo ?? null, m.supersedes ?? null, m.supersededBy ?? null,
         JSON.stringify(m.sourceRefs ?? []), m.createdBy ?? "agent", created, m.updatedAt ?? created, m.userId ?? null, m.agent ?? null, JSON.stringify(m.tags ?? []), JSON.stringify(m.asks ?? []),
         m.folder ?? "", m.reviewedAt ?? null, m.reviewVerdict ?? null, m.reviewNote ?? null, m.visibility ?? "space");
@@ -55,7 +54,7 @@ export async function putMemories(app: App, memories: Known[], opts: { only?: bo
 
 /** A running omem gives new memories their vectors every half minute; a replay has nothing of the kind going, so it is done before each step. */
 export async function embedMemories(app: App) {
-  while (await embedPendingMemories(app)) { /* a batch at a time */ }
+  while (await embedPendingRows(app)) { /* a batch at a time */ }
 }
 
 /** The version of a memory in force now, the memory itself while it is; null once it was taken back, or when the library never had it. */

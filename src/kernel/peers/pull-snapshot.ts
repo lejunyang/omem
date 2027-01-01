@@ -28,7 +28,7 @@ const privateTables = [
   "omem_module_versions", "auth_sessions", "auth_states", "invites", "login_links", "preview_keys", "remote_grants",
   "peer_grants", "peer_shares", "peer_subscriptions", "peer_aliases", "fed_outbox", "agent_hosts", "rule_run_as",
   "browser_watches", "preview_records", "board_peer_polls", "agent_work_tasks", "item_change_steps",
-  "search_uses", "search_candidates", "page_vectors",
+  "search_uses", "search_candidates", "search_rows",
   // 待建题依赖原会话授权。工作清单依赖本机的首次运行、文件写入次数和明细。
   "eval_leads", "work_products",
   ...snapshotProviderTables,
@@ -67,7 +67,7 @@ async function writeRows(db: Db, out: RecordWriter, name: string, sql: string, s
   for await (const row of iterate(db, sql, ...since ? [since] : [])) {
     if (!keys) {
       // These vector columns are rebuilt on this device even for a full restore.
-      keys = Object.keys(row).filter(k => k !== "embedding" || !["chunks", "memories", "ask_vectors", "source_findings"].includes(name));
+      keys = Object.keys(row).filter(k => k !== "embedding" || !["chunks", "source_findings"].includes(name));
       await out.record("table", name, keys);
     }
     batch.push(keys.map(k => {

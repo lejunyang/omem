@@ -9,8 +9,8 @@ import { bm25Tables } from "./postgres-bm25-schema.ts";
 import { pgTextsearchTables } from "./postgres-pg-textsearch-schema.ts";
 import { postgresTextStateDdl, type PostgresTextState } from "./postgres-text-state.ts";
 import type { TextRanking } from "./postgres-text-ranking.ts";
-import type { TextIndexBackend, TextKind, TextRecord, TextQuery, TextMatch, TextOwner } from "../text-index.ts";
-const kinds = ["chunk","page","memory","requirement"] as const;
+import { prepareTextBatch, writeTextBatch } from "../text-reindex.ts";
+import { textKinds as kinds, type TextIndexBackend, type TextKind, type TextRecord, type TextQuery, type TextMatch } from "../text-index.ts";
 const tables = { ts_rank: postgresTextTables, bm25: bm25Tables, pg_textsearch: pgTextsearchTables };
 const switches = new WeakMap<App, PostgresTextSwitch>();
 /** The service's coordinator on its own database (textIndex(app) and the start-up selection share it). */
@@ -78,27 +78,14 @@ export class PostgresTextSwitch implements TextIndexBackend {
       return state.active ? await this.backends[state.active].query(kind, args) : [];
     });
   }
-  async owners(kind: TextKind, after: string, limit: number, mapped: boolean): Promise<TextOwner[]> {
-    return withinTx(this.db, async () => {
-      const state = await this.locked(false);
-      return await this.backends[(mapped ? state.active : state.building) ?? state.active ?? state.building!].owners(kind, after, limit, mapped);
-    });
-  }
-  /** Page owner locks precede the state lock; a changed checkpoint discards the read batch. */
+  owners(kind: TextKind, after: string, limit: number) { return postgresTextOwners(this.db, kind, after, limit); }
   async step(limit = 100): Promise<boolean> {
-    // 查询用不到，重建时才加载。放在事务外面：事务里只查库。
-    const { prepareTextBatch, writeTextBatch } = await import("../text-reindex.ts");
     return tx(this.db, async () => {
-      const initial = (await this.state())!;
-      // Owner writers update pages before taking the index lock. Keep the same order here.
-      const owners = initial.building && initial.kind === "page"
-        ? await postgresTextOwners(this.db, tables[initial.building].page, "page", initial.cursor, Math.max(1, Math.min(500, limit)), false, true) : undefined;
       const state = await this.locked(true);
-      if (state.building !== initial.building || state.kind !== initial.kind || state.cursor !== initial.cursor) return false;
       if (!state.building) return true;
-      const backend = this.backends[state.building], args = { job: "full" as const, after: state.cursor, limit };
-      const prepared = await prepareTextBatch(this.app, backend, state.kind, args, owners);
-      await writeTextBatch(this.db, backend, state.kind, args, prepared);
+      const backend = this.backends[state.building];
+      const prepared = await prepareTextBatch(backend, state.kind, { after: state.cursor, limit });
+      await writeTextBatch(backend, state.kind, prepared);
       if (!prepared.result.done) {
         await run(this.db, "update text_index_state set cursor=? where singleton=1", prepared.result.nextCursor); return false;
       }

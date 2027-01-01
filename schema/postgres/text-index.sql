@@ -6,23 +6,9 @@ create table if not exists chunks_text (
 );
 create index if not exists chunks_text_gin on chunks_text using gin(document);
 
-create table if not exists pages_text (
-  id text collate "C" primary key,
+create table if not exists rows_text (
+  id bigint primary key,
   space_id text not null,
   document tsvector not null
 );
-create index if not exists pages_text_gin on pages_text using gin(document);
-
-create table if not exists memories_text (
-  id text collate "C" primary key,
-  space_id text not null,
-  document tsvector not null
-);
-create index if not exists memories_text_gin on memories_text using gin(document);
-
-create table if not exists reqs_text (
-  id text collate "C" primary key,
-  space_id text not null,
-  document tsvector not null
-);
-create index if not exists reqs_text_gin on reqs_text using gin(document);
+create index if not exists rows_text_gin on rows_text using gin(document);

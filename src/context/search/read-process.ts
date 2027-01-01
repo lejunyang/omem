@@ -19,11 +19,9 @@ export type ReadJob =
   | { op: "tool-latency" }
   | { op: "sandbox-assets"; scope: import("../../kernel/agent/sandbox/sandbox-assets.ts").SandboxScope }
   | { op: "text-query"; kind: import("./text-index.ts").TextKind; args: import("./text-index.ts").TextQuery; stage: string }
-  | { op: "ask-vectors"; vector: Float32Array; options: import("./asks/ask-vectors.ts").AskVectorOptions }
-  | { op: "page-vectors"; vector: Float32Array; options: import("./vectors/page-vectors.ts").PageVectorOptions }
+  | { op: "near-rows"; vector: Float32Array; query: import("./rows/near.ts").NearQuery; idleAt?: string }
   | { op: "search-uses"; vector: Float32Array; options: import("./uses/uses.ts").UseOptions }
   | { op: "finding-vectors"; vector: Float32Array; options: import("./vectors/finding-vectors.ts").FindingOptions }
-  | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number; exclude?: Set<string>; passiveAt?: string; prefer?: import("./asks/ask-vectors.ts").MemoryPreference }
   | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
   | { op: "peer-sql"; sql: string; limit: number }

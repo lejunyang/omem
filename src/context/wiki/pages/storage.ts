@@ -11,9 +11,8 @@ import { commitLibrary, fileAt, fileDiff, fileHistory } from "../../../core/git.
 import { mergedPage, spaceDir } from "../../../core/spaces.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { cleanAsks } from "../../search/asks.ts";
-import { terms } from "../../search/tokenize.ts";
-import { textIndex } from "../../search/text-index.ts";
-import { forgetPageVectors } from "../../search/vectors/page-vectors.ts";
+import { dropItems, indexItems } from "../../search/rows/store.ts";
+import "./search-rows.ts";
 import { pageOrigin } from "../origin.ts";
 import { isWikiKnowledgePage } from "./kind.ts";
 import { isHiddenPrivate, privateFilter, seesPrivateIn, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
@@ -21,7 +20,6 @@ import { liveId } from "../../../kernel/peers/live-citations.ts";
 import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
-import { excerptText } from "../../shared/addresses/visibility.ts";
 import { addressOf } from "../../shared/addresses/address.ts";
 import { bindSourceAddress, movedSource, sourceAt } from "../../shared/addresses/source.ts";
 import { evidenceText, extractCites, extractLinks, publishedText } from "./links.ts";
@@ -178,9 +176,8 @@ export async function indexPageLinks(app: App, id: string, spaceId: string, body
   for (const to of extractLinks(body, { space: spaceId, slug: id.slice(spaceId.length + 1) })) await run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, await linkTarget(app, spaceId, to));
 }
 
-export async function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body: string) {
-  await (await textIndex(app)).put("page", [{ id, spaceId: id.slice(0, id.indexOf("/")), titleTerms: terms(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), bodyTerms: terms(excerptText(body)) }]);
-}
+/** 页面行写好以后调：搜索要用的几行跟着改。 */
+export const indexPageText = (app: App, id: string) => indexItems(app, "pages", [id]);
 
 /** One citation's key: an original cited through two entries, or directly and through an entry, is two. */
 export const citeKey = (sourceId: string, entryId: string | null | undefined) => `${sourceId}\n${entryId ?? ""}`;
@@ -219,7 +216,7 @@ export async function indexPage(app: App, spaceId: string, slug: string, meta: P
       meta.visibility === "private" ? "private" : "space",
       meta.visibility_by ?? null,
     );
-    await indexPageText(app, id, slug, meta, body);
+    await indexPageText(app, id);
     await run(app.db, "delete from page_aliases where space_id = ? and slug = ?", spaceId, slug);
     // 旧稿可能还写着已归另一页的别名。重建索引、改正文都不能把仍然生效的书签抢回来。
     for (const a of aliasesOf(meta)) if (a !== slug) {
@@ -258,9 +255,8 @@ export async function savePageEdit(app: App, spaceId: string, slug: string, meta
 
 /** 并成别名后原件仍在，保留它的引用哈希和锚，撤销时沿用。 */
 export async function archivePageIndex(app: App, id: string) {
-  await (await textIndex(app)).remove("page", [id]);
+  await dropItems(app, "pages", [id]);
   await run(app.db, "delete from pages where id = ?", id);
-  await forgetPageVectors(app, id);
   await run(app.db, "delete from page_links where from_id = ?", id);
   const sp = id.slice(0, id.indexOf("/"));
   await run(app.db, "delete from page_aliases where space_id = ? and slug = ?", sp, id.slice(sp.length + 1));
@@ -374,7 +370,7 @@ async function replaceCurrentAsks(app: App, spaceId: string, slug: string, asks:
   await tx(app.db, async () => {
     await run(app.db, "update pages set asks=?, hash=case when hash=? then ? else hash end where id=?",
       JSON.stringify(meta.asks), sha256(serializePage(page.meta, page.body)), sha256(serializePage(meta, page.body)), page.id);
-    await indexPageText(app, page.id, page.slug, meta, page.body);
+    await indexPageText(app, page.id);
   });
   commitLibrary(app.libraryDir, message ?? `user: 改问法 ${page.id}`, [relative(app.libraryDir, pageFile(app, spaceId, page.slug))]);
   await app.emit({ type: "changed", entity: "page", id: page.id, spaceId });

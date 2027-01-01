@@ -1,13 +1,13 @@
 import type { TextKind } from "../text-index.ts";
 
 export const postgresTextTables = {
-  chunk: "chunks_text", page: "pages_text", memory: "memories_text", requirement: "reqs_text",
+  chunk: "chunks_text", row: "rows_text",
 } as const;
 /** Kept separate from the baseline until the trigger branch is merged. */
 export function postgresTextDdl(kind: TextKind): string {
   const table = postgresTextTables[kind];
   return `create table if not exists ${table} (
-  id ${kind === "chunk" ? "bigint" : 'text collate "C"'} primary key,
+  id bigint primary key,
   space_id text not null,
   document tsvector not null
 );

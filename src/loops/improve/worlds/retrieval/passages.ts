@@ -2,7 +2,8 @@ import { seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { sha256, sliceLines } from "../../../../core/util.ts";
-import { snippet, type Hit } from "../../../../context/search/search.ts";
+import type { Hit } from "../../../../context/search/search.ts";
+import { snippet } from "../../../../context/search/snippet.ts";
 import { sourceText } from "../../../../context/sources/store.ts";
 import type { EntryOf } from "../../../../kernel/identity/visibility.ts";
 

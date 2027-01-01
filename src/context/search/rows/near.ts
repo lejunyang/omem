@@ -1,0 +1,81 @@
+import type { SQLInputValue } from "node:sqlite";
+import type { App } from "../../../core/app.ts";
+import { all, type Db, iterate } from "../../../core/db.ts";
+import { seqMap } from "../../../core/seq.ts";
+import { json } from "../../../core/util.ts";
+import { readProcess } from "../read-process.ts";
+import { storedScore } from "../vectors/vector-codec.ts";
+import type { RowPart, RowPlace } from "./kinds.ts";
+
+/** 一路按意思的查法：哪些种类的哪几种行，取最近的几条内容。一条内容只按它最近的一行算。 */
+export type NearLane = { kinds: readonly string[]; parts: readonly RowPart[]; limit: number };
+/**
+ * 两条一样近时，新的和本空间的先用（docs/v2/context/recall.md）：旧的、别处的要近这么多才排得上。
+ */
+export type NearPreference = { spaceId: string; at: string };
+export type NearQuery = {
+  lanes: readonly NearLane[];
+  spaces?: readonly string[];
+  /** 连失效的一起查。 */
+  history?: boolean;
+  /** 只在这些条目里找：一条只读查询，列 id。 */
+  among?: { sql: string; params: SQLInputValue[] };
+  /** 比这个还远的不要。 */
+  floor?: number;
+  prefer?: NearPreference;
+};
+export type RowHit = { kind: string; item: string; part: RowPart; text: string; place: RowPlace; score: number };
+
+const OLDER = 0.07, HALF_LIFE_DAYS = 14, ELSEWHERE = 0.05;
+function farther(row: { space_id: string; at: string }, p: NearPreference) {
+  const days = Math.max(0, Date.parse(p.at) - Date.parse(row.at)) / 86_400_000;
+  return OLDER * (1 - 0.5 ** (days / HALF_LIFE_DAYS)) + (row.space_id === p.spaceId ? 0 : ELSEWHERE);
+}
+
+type Scored = { id: number; kind: string; item: string; part: RowPart; space_id: string; at: string; embedding: Uint8Array };
+const inJson = "in (select value from json_each(?))";
+
+/**
+ * 在读进程里：所有行扫一遍，几路各取各的。`drop` 在截断之前问哪些条目不要，只问排得上的，
+ * 所以可以是一条贵的查询。
+ */
+export async function scanRows(db: Db, q: Float32Array, o: NearQuery, drop?: (items: string[]) => Promise<Iterable<string>>): Promise<RowHit[][]> {
+  if (o.spaces?.length === 0) return o.lanes.map(() => []);
+  const where = ["embedding is not null", `kind ${inJson}`, `part ${inJson}`];
+  const params: SQLInputValue[] = [[...new Set(o.lanes.flatMap(l => l.kinds))], [...new Set(o.lanes.flatMap(l => l.parts))]].map(l => JSON.stringify(l));
+  if (!o.history) where.push("live = 1");
+  if (o.spaces) { where.push(`space_id ${inJson}`); params.push(JSON.stringify(o.spaces)); }
+  if (o.among) { where.push(`item in (${o.among.sql})`); params.push(...o.among.params); }
+  const lanes = o.lanes.map(l => ({ kinds: new Set(l.kinds), parts: new Set<string>(l.parts), limit: l.limit, best: new Map<string, { id: number; item: string; score: number }>() }));
+  for await (const r of iterate<Scored>(db, `select id,kind,item,part,space_id,at,embedding from search_rows where ${where.join(" and ")}`, ...params)) {
+    let score = storedScore(q, r.embedding);
+    if (score === -Infinity) continue;
+    if (o.prefer) score -= farther(r, o.prefer);
+    if (o.floor !== undefined && score < o.floor) continue;
+    for (const l of lanes) {
+      if (!l.kinds.has(r.kind) || !l.parts.has(r.part)) continue;
+      const key = `${r.kind}:${r.item}`, had = l.best.get(key);
+      if (!had || had.score < score) l.best.set(key, { id: r.id, item: r.item, score });
+    }
+  }
+  const picked = await seqMap(lanes, async (l) => {
+    const order = [...l.best.values()].sort((a, b) => b.score - a.score || a.id - b.id);
+    if (!drop) return order.slice(0, l.limit);
+    const kept: typeof order = [], step = Math.max(64, l.limit);
+    for (let i = 0; i < order.length && kept.length < l.limit; i += step) {
+      const some = order.slice(i, i + step), out = new Set(await drop(some.map(h => h.item)));
+      kept.push(...some.filter(h => !out.has(h.item)));
+    }
+    return kept.slice(0, l.limit);
+  });
+  const rows = new Map((await all<{ id: number; kind: string; item: string; part: RowPart; text: string; place: string | null }>(db,
+    `select id,kind,item,part,text,place from search_rows where id ${inJson}`, JSON.stringify([...new Set(picked.flat().map(h => h.id))]))).map(r => [r.id, r]));
+  return picked.map(list => list.flatMap(({ id, score }) => {
+    const r = rows.get(id);
+    return r ? [{ kind: r.kind, item: r.item, part: r.part, text: r.text, place: json<RowPlace>(r.place, {}), score }] : [];
+  }));
+}
+
+/** `idleAt`：不要那时已经闲置的记忆（kernel/agent/run/idle-memories.ts）。 */
+export const nearRows = (app: App, vector: Float32Array, query: NearQuery, idleAt?: string) =>
+  readProcess(app, "vector").request<RowHit[][]>({ op: "near-rows", vector, query, idleAt }, 30_000);

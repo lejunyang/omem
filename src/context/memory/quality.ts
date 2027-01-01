@@ -6,7 +6,7 @@ import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
 import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 import { queryTerms } from "../search/tokenize.ts";
-import { textIndex } from "../search/text-index.ts";
+import { findByWords } from "../search/rows/words.ts";
 import { DEFAULT_DUPLICATE_THRESHOLD, DUPLICATE_CANDIDATES_PER_SPACE, isEventLog, isHedging, isProcessLog, similarity } from "../shared/text-quality.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
@@ -116,10 +116,9 @@ export async function checkMemory(app: App, m: CheckInput): Promise<MemoryProble
 async function nearDuplicate(app: App, spaceIds: string[], content: string, subject: string | undefined, replacing: string | undefined, threshold: number, ignoreRunId: string | null) {
   const terms = queryTerms(`${subject ?? ""} ${content}`);
   if (!terms.length || !spaceIds.length) return [];
-  // Only asked to leave one run out when there is one: a sentinel string would be a parameter value,
-  // and a NUL (the obvious one) cannot travel to PostgreSQL.
-  const rows = (await (await textIndex(app)).query("memory", { terms, spaces: spaceIds, limit: DUPLICATE_CANDIDATES_PER_SPACE * spaceIds.length, visibility: ignoreRunId ? { ignoreRunId } : undefined }))
-    .map(({ data: { id, space_id, content } }) => ({ id, space_id, content }));
+  const near = await findByWords(app, { terms, spaces: spaceIds, limit: DUPLICATE_CANDIDATES_PER_SPACE * spaceIds.length, visibility: { rowKinds: ["memory"], rowParts: ["body"] } });
+  const rows = await all<{ id: string; space_id: string; content: string }>(app.db,
+    "select id, space_id, content from memories where id in (select value from json_each(?)) and (run_id is null or run_id <> ?)", JSON.stringify(near.map((h) => h.item)), ignoreRunId ?? "");
   return rows
     .filter((r) => r.id !== replacing)
     .map((r) => ({ ...r, score: similarity(content, r.content) }))

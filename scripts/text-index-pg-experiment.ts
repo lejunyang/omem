@@ -4,6 +4,7 @@ import { inspectDriver } from "../src/kernel/db/sql-driver/dependencies.ts";
 import { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
 import { sqlDriverDb, all, run, tx, type Db } from "../src/core/db.ts";
 import { PostgresTextIndex } from "../src/context/search/postgres/postgres-text-index.ts";
+import { textKinds } from "../src/context/search/text-index.ts";
 
 export function textPostgresSkipReason(): string | undefined {
   if (!findPostgres()) return "PATH 没找到 initdb/pg_ctl/psql";
@@ -19,7 +20,7 @@ export async function withTextPostgres<T>(fn: (index: PostgresTextIndex, db: Db,
     const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000, single: true });
     try {
       const db = sqlDriverDb(driver), index = new PostgresTextIndex(db);
-      for (const kind of ["chunk", "page", "memory", "requirement"] as const) await index.create(kind);
+      for (const kind of textKinds) await index.create(kind);
       return await fn(index, db, pg);
     } finally { await driver.close(); }
   });

@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { now } from "../../core/util.ts";
-import { idleMemoriesAside } from "../../context/search/asks/ask-vectors.ts";
+import { idleMemoriesAside } from "../../context/memory/idle.ts";
 import { idleMemories, type IdleMemory } from "../../kernel/agent/run/idle-memories.ts";
 
 /**

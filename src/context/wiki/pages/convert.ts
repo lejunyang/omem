@@ -143,7 +143,7 @@ export async function convertPageLinks(app: App, input: Input) {
           const result = await run(app.db, "update pages set body=?,hash=? where id=? and space_id=? and hash=?",
             p.body, p.hash, p.id, space, sha256(serializePage(p.meta, parsePage(p.prior.text).body)));
           if (!result.changes) throw pageConflict();
-          await indexPageText(app, p.id, p.slug, p.meta, p.body);
+          await indexPageText(app, p.id);
           await indexPageLinks(app, p.id, space, p.body);
         }
         await audit(app, user, "wiki.links", space, { revision: apply, pages: plans.map(p => p.slug), cites: report.cites, pageLinks: report.pageLinks });

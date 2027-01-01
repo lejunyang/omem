@@ -5,20 +5,8 @@ create table if not exists chunks_pg_textsearch (
 );
 create index if not exists chunks_pg_textsearch_idx on chunks_pg_textsearch using bm25(content) with(text_config='simple',k1=1.2,b=0.75);
 
-create table if not exists pages_pg_textsearch (
-  id text collate "C" primary key,
+create table if not exists rows_pg_textsearch (
+  id bigint primary key,
   space_id text not null, content text not null, title_chars integer not null
 );
-create index if not exists pages_pg_textsearch_idx on pages_pg_textsearch using bm25(content) with(text_config='simple',k1=1.2,b=0.75);
-
-create table if not exists memories_pg_textsearch (
-  id text collate "C" primary key,
-  space_id text not null, content text not null, title_chars integer not null
-);
-create index if not exists memories_pg_textsearch_idx on memories_pg_textsearch using bm25(content) with(text_config='simple',k1=1.2,b=0.75);
-
-create table if not exists reqs_pg_textsearch (
-  id text collate "C" primary key,
-  space_id text not null, content text not null, title_chars integer not null
-);
-create index if not exists reqs_pg_textsearch_idx on reqs_pg_textsearch using bm25(content) with(text_config='simple',k1=1.2,b=0.75);
+create index if not exists rows_pg_textsearch_idx on rows_pg_textsearch using bm25(content) with(text_config='simple',k1=1.2,b=0.75);

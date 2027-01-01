@@ -9,7 +9,8 @@ import { personalSpaceId } from "../../../core/users.ts";
 import { now } from "../../../core/util.ts";
 import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
-import { askVectorMatches, idleMemoriesAside, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
+import { idleMemoriesAside } from "../../../context/memory/idle.ts";
+import { nearRows, scanRows } from "../../../context/search/rows/near.ts";
 import { embeddingSpaces, embedQuery } from "../../../context/search/vectors/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "../../../loops/improve/replay-view.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
@@ -19,7 +20,7 @@ import { privateFilter } from "../../identity/visibility/private.ts";
  * Self-improvement loop: preferences the owner stated and lessons distilled by
  * the dreamer (experience memories) are handed to every future run.
  */
-type Lesson = { id: string; kind: string; subject: string; content: string; agent: string | null; embedding: Uint8Array | null };
+type Lesson = { id: string; kind: string; subject: string; content: string; agent: string | null };
 
 /**
  * Whose own memories a run carries besides the shared ones: its profile's or its role's (`assistant` for the main
@@ -29,7 +30,7 @@ export const ownNames = (r: { role: string; spec?: { name: string } | null; chec
   r.spec ? [r.spec.name] : r.checks?.length ? [...r.checks] : [r.role];
 
 /** `own`: whose own memories count besides the shared ones (`ownNames`). */
-async function lessonRows(app: App, spaceId: string, userId: string, own: readonly string[], vectors = false, view?: RunView) {
+async function lessonRows(app: App, spaceId: string, userId: string, own: readonly string[], view?: RunView) {
   // With review on, only memories the reviewer (or the owner) accepted are handed to every run:
   // a bad lesson repeated in every prompt costs more than a missing one.
   const vetted = app.config.memory.review.enabled ? "and (created_by = 'user' or review_verdict = 'keep')" : "";
@@ -42,7 +43,7 @@ async function lessonRows(app: App, spaceId: string, userId: string, own: readon
     app.db,
     // A profile's own experience goes with it whatever space it runs in (an investigator learns from
     // the on-call groups of one project space and is called from the personal space).
-    `select id, kind, subject, content, agent, ${vectors ? "embedding" : "null as embedding"} from memories where ${view ? w.sql : "status = 'active'"} ${vetted} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (agent is null or ${mine}) and (
+    `select id, kind, subject, content, agent from memories where ${view ? w.sql : "status = 'active'"} ${vetted} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (agent is null or ${mine}) and (
        (kind = 'preference' and space_id in (?, ?) and coalesce(user_id, 'owner') = ?) or (kind = 'experience' and (space_id = ? or ${mine}))
      ) and ${readable.sql} order by kind = 'preference' desc, agent is not null desc, updated_at desc limit 2000`,
     ...(view ? w.params : []),
@@ -138,21 +139,20 @@ const IDLE_WAIT_MS = 10_000;
  * A session of several review checks is told as much of each one's own as that check would be alone.
  */
 async function taskLessons(app: App, spaceId: string, userId: string, own: readonly string[], description: string, task: string, canRecall: boolean, view?: RunView): Promise<LessonSet> {
-  const rows = await lessonRows(app, spaceId, userId, own, true, view);
+  const rows = await lessonRows(app, spaceId, userId, own, view);
   const mine = rows.filter((r) => r.agent);
   const exp = mine.filter((r) => r.kind === "experience");
   const shared = rows.filter((r) => !r.agent);
   const expOf = (name: string) => exp.filter((r) => r.agent === name);
   const q = shared.length || exp.length ? await embedQuery(app, `${description}\n${task}`.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
-  // The questions' vectors are read in the search process, behind whatever its lane is doing: after a
-  // restart that is loading every vector, for minutes on a large library. No answer in time (or the
-  // process gone) leaves the memories' own vectors to decide, as before there were question vectors;
-  // it is no reason for the run not to start (one taken back after a restart failed here).
-  const asked = q ? await askVectorMatches(app, q, { types: ["memory"], ids: rows.map(r => r.id), spaces: embeddingSpaces(app, null) ?? undefined, includeHistory: !!view, limit: rows.length }).catch((e) => {
-    console.warn("[omem] 挑经验时没查到问法向量，只按经验自己的向量挑：", (e as Error).message);
-    return [];
-  }) : [];
-  const questionScores = new Map(asked.map(h => [h.id, h.score]));
+  // Their vectors are read in the search process, behind whatever its lane is doing: after a restart that is
+  // loading every vector, for minutes on a large library. No answer in time (or the process gone) is no reason
+  // for the run not to start (one taken back after a restart failed here): they are then read right here.
+  const about = { lanes: (["body", "ask"] as const).map(part => ({ kinds: ["memory"], parts: [part], limit: rows.length })), spaces: embeddingSpaces(app, null) ?? undefined, history: !!view,
+    among: { sql: "select value from json_each(?)", params: [JSON.stringify(rows.map(r => r.id))] } };
+  const [said, asked] = (q ? await nearRows(app, q, about).catch(() => scanRows(app.db, q, about)).catch((e) => {
+    console.warn("[omem] 挑经验时没查到向量，按新旧挑：", (e as Error).message);
+  }) : undefined)?.map(lane => new Map(lane.map(h => [h.item, h.score]))) ?? [];
   const floor = app.config.memory.lessonFloor;
   // The run is waiting: without an answer in time nothing is left out as idle.
   const idle = new Set((await idleMemoriesAside(app, rows, view?.asOf ?? now(), IDLE_WAIT_MS).catch((e) => {
@@ -164,8 +164,8 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: reado
   const closest = (list: Lesson[], n: number) => {
     if (!q) return list.filter(eligible).slice(0, n);
     const scored = list.flatMap((r) => {
-      const said = memoryScore(r.embedding, q), question = questionScores.get(r.id) ?? -Infinity, s = Math.max(said, question);
-      return s === -Infinity ? [] : [{ r, s, near: said === -Infinity || task.length <= ASKED_CHARS ? s : said }];
+      const body = said?.get(r.id) ?? -Infinity, question = asked?.get(r.id) ?? -Infinity, s = Math.max(body, question);
+      return s === -Infinity ? [] : [{ r, s, near: body === -Infinity || task.length <= ASKED_CHARS ? s : body }];
     });
     // No vectors yet (just written, or the model changed): the newest, as without a model.
     if (!scored.length) return list.filter(eligible).slice(0, n);

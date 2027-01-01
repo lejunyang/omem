@@ -1,10 +1,10 @@
 import type { TextKind } from "../text-index.ts";
-export const pgTextsearchTables = { chunk: "chunks_pg_textsearch", page: "pages_pg_textsearch", memory: "memories_pg_textsearch", requirement: "reqs_pg_textsearch" } as const;
+export const pgTextsearchTables = { chunk: "chunks_pg_textsearch", row: "rows_pg_textsearch" } as const;
 /** Optional extension tables, installed separately from the PostgreSQL baseline. */
 export function pgTextsearchDdl(kind: TextKind): string {
   const table = pgTextsearchTables[kind];
   return `create table if not exists ${table} (
-  id ${kind === "chunk" ? "bigint" : 'text collate "C"'} primary key,
+  id bigint primary key,
   space_id text not null, content text not null, title_chars integer not null
 );
 create index if not exists ${table}_idx on ${table} using bm25(content) with(text_config='simple',k1=1.2,b=0.75);

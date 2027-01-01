@@ -17,7 +17,8 @@ import { useProcessZone } from "./core/util.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { consumerActive, contextActive } from "./kernel/modules/context-state.ts";
-import { embedPending, embedPendingMemories, embedPendingAsks, embedPendingFindings, embedPendingPages, embedPendingUses } from "./context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingFindings, embedPendingRows, embedPendingUses } from "./context/search/vectors/embeddings.ts";
+import { reconcileRows } from "./context/search/rows/store.ts";
 import { readProcess } from "./context/search/read-process.ts";
 import { fitRerankProcesses } from "./context/search/rerank.ts";
 import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
@@ -314,14 +315,11 @@ async function start(app: App, opts: BootOptions) {
       const loop = async () => {
         try {
           while ((await embedPending(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          // Memories, and the questions written for pages and memories, are embedded only while their kind is on.
-          while (contextActive("memory") && (await embedPendingMemories(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while ((contextActive("pages") || contextActive("memory")) && (await embedPendingAsks(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
+          while ((await embedPendingRows(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
           // A first pass over reading results, past questions and every page takes hours: a minute of it at a time, so that new materials come first.
           const until = Date.now() + 60_000;
           while (Date.now() < until && (await embedPendingFindings(app)) > 0) await new Promise((r) => setTimeout(r, 10));
           while (Date.now() < until && (await embedPendingUses(app)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while (contextActive("pages") && Date.now() < until && (await embedPendingPages(app)) > 0) await new Promise((r) => setTimeout(r, 10));
         } catch (e) {
           console.warn("[omem] 向量化失败：", (e as Error).message);
         }
@@ -331,6 +329,12 @@ async function start(app: App, opts: BootOptions) {
       // The processes that answer full-text queries: started now, the first search does not wait for them.
       const warming = setTimeout(() => readProcess(app).warm(), 500).unref();
       app.events.once("close", () => clearTimeout(warming));
+      // What is found by rows (search/rows/): anything written past the index, and a library indexed by an older rule, is put right by comparing the two.
+      const compare = async () => {
+        await reconcileRows(app).catch(e => console.warn("[omem] 核对索引失败：", (e as Error).message));
+        setTimeout(() => dbEvent(() => compare()), 5 * 60_000).unref();
+      };
+      setTimeout(() => dbEvent(() => compare()), 1000).unref();
       // Load the vector matrices before the first question needs them.
       if (app.config.embeddings.provider !== "none") setTimeout(() => {
         // A first load with no snapshot reads every vector (20+ s for a million); it is not cut short.

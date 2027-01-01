@@ -117,7 +117,7 @@ try {
     const start = performance.now();
     let after = "", indexed = 0;
     for (;;) {
-      const batch = await reindexTextBatch(app, index, "chunk", { job: "full", after, limit: 200 }, db);
+      const batch = await reindexTextBatch(db, index, "chunk", { after, limit: 200 });
       indexed += batch.indexed;
       if (batch.done) break; after = batch.nextCursor;
       await new Promise<void>(resolve => setImmediate(resolve));
@@ -153,7 +153,7 @@ try {
       const rebuild = async (backend: TextIndexBackend) => {
         let cursor="";
         for (;;) {
-          const batch=await reindexTextBatch(app,backend,"chunk",{job:"full",after:cursor,limit:200},db);
+          const batch=await reindexTextBatch(db,backend,"chunk",{after:cursor,limit:200});
           if (batch.done) break; cursor=batch.nextCursor;
           await new Promise<void>(r=>setImmediate(r));
         }

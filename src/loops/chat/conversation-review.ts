@@ -7,7 +7,8 @@ import { mergedPage } from "../../core/spaces.ts";
 import { OWNER, scopeFor, userName } from "../../core/users.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, localStamp, truncate } from "../../core/util.ts";
 import { queryTerms, terms } from "../../context/search/tokenize.ts";
-import { textIndex } from "../../context/search/text-index.ts";
+import { openKinds } from "../../context/search/rows/kinds.ts";
+import { findByWords } from "../../context/search/rows/words.ts";
 import { addressOf } from "../../context/shared/addresses/address.ts";
 import { markdownLinks } from "../../context/shared/addresses/markdown.ts";
 import { checkSlug, resolveSlug } from "../../context/wiki/store.ts";
@@ -18,7 +19,6 @@ import { loadSkillGroups, skillEnabled } from "../../context/skills/skill-groups
 import { listSkills, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { createThread, findThread, messagesById } from "../../kernel/agent/session/threads.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
-import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 
 export type ConversationReview = { conversationId: string; runIds: string[] };
 export type ReviewRange = { runId?: string; from?: string; to?: string };
@@ -141,8 +141,15 @@ async function missedKnowledge(app: App, query: string, asOf: string, spaces: st
   if (!searchTerms.length || spaces?.length === 0) return [];
   const ids = (field: "memories" | "seenPages") => [...new Set(evidence.flatMap(e => [...e[field]]))];
   // Only the kinds that are on (kernel/modules/context-state.ts); a page of a closed subclass (work state, person card, case) is not named.
-  const memories = !contextActive("memory") ? [] : (await (await textIndex(app)).query("memory", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("memories") } })).map(r => r.data);
-  const pages = !contextActive("pages") ? [] : (await (await textIndex(app)).query("page", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("seenPages") } })).map(r => r.data).filter(p => !closedClassOf("pages", { slug: p.slug }));
+  const near = (kind: string, among: { sql: string; params: (string | number)[] }) => findByWords(app, { terms: searchTerms, spaces: spaces ?? undefined, limit: 4,
+    visibility: { rowKinds: openKinds(kind), history: true, among } }).then(hits => JSON.stringify(hits.map(h => h.item)));
+  // What held at that time: a later correction or retraction does not hide it.
+  const memories = await all<{ id: string; space_id: string; content: string }>(app.db, "select m.id, m.space_id, m.content from json_each(?) j join memories m on m.id = j.value order by j.key", await near("memory", { params: [asOf, asOf, asOf, JSON.stringify(ids("memories"))],
+    sql: `select m.id from memories m where m.created_at <= ? and (m.status = 'active'
+      or (m.status = 'superseded' and coalesce((select n.created_at from memories n where n.id = m.superseded_by), m.updated_at) > ?)
+      or (m.status = 'retracted' and coalesce(m.valid_to, m.updated_at) > ?)) and m.id not in (select value from json_each(?))` }));
+  const pages = await all<{ id: string; title: string; summary: string }>(app.db, "select p.id, p.title, p.summary from json_each(?) j join pages p on p.id = j.value order by j.key", await near("pages", { params: [asOf, JSON.stringify(ids("seenPages"))],
+    sql: "select id from pages where updated_at <= ? and id not in (select value from json_each(?))" }));
   const seen = new Set(evidence.flatMap(e => [...e.skills, ...e.suggested]));
   const matchingTerms = new Set(searchTerms);
   const groups = loadSkillGroups(app);

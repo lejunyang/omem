@@ -45,9 +45,7 @@ export class MysqlTextIndex implements TextIndexBackend {
   readonly db: Db;
   constructor(db: Db) { this.db = db; }
   create() { /* --init 建表，运行中执行 DDL 会提交调用方的事务。 */ }
-  owners(kind: TextKind, after: string, limit: number, mapped: boolean) {
-    return textOwners(this.db, mysqlTextTables[kind], kind, after, limit, mapped);
-  }
+  owners(kind: TextKind, after: string, limit: number) { return textOwners(this.db, kind, after, limit); }
   async put(kind: TextKind, records: TextRecord[]) {
     const rows = new Map(records.map(r => [r.id, { heading: r.titleTerms.map(token).join(" "), body: r.bodyTerms.map(token).join(" ") }]));
     await this.replace(kind, [...rows.keys()], rows);
@@ -74,7 +72,7 @@ export class MysqlTextIndex implements TextIndexBackend {
           batch.push(id);
           start++;
         }
-        const keys = kind === "chunk" ? batch.map(Number) : batch;
+        const keys = batch.map(Number);
         const where = `id in (${keys.map(() => "?").join(",")})`;
         const delta = new Map<string, number>();
         let length = 0;
@@ -111,7 +109,8 @@ export class MysqlTextIndex implements TextIndexBackend {
 
   async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     if (textEmpty(kind, args, ID_SET)) return [];
-    const { columns, join, filter, params, weights } = textRead(kind, args, ID_SET);
+    const { columns, filter, params, weights } = textRead(kind, args, ID_SET);
+    const join = kind === "chunk" ? "join chunks c on c.id=f.id join sources s on s.id=c.source_id" : "join search_rows r on r.id=f.id";
     const table = mysqlTextTables[kind], words = [...new Set(args.terms.map(token))], q = words.join(" ");
     // 两路各走单列 FULLTEXT。先过滤再截取，只有候选需要读回原文和词串。
     // 删除最后一条又回滚、表里刚有第一条时，InnoDB 记的行数是 0，相关度算成无穷大，拿来乘或相加会报 1690：先封顶。

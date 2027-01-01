@@ -88,6 +88,6 @@ export async function memoryStands(app: App, w: Waiting): Promise<"done" | numbe
 
 async function forgetText(app: App, id: string) {
   const blank = CARRIERS.memory.blank((await one(app.db, "select * from memories where id = ?", id))!);
-  await run(app.db, `update memories set ${Object.keys(blank).map((c) => `${c} = ?`).join(", ")}, embedding = null where id = ?`, ...Object.values(blank), id);
+  await run(app.db, `update memories set ${Object.keys(blank).map((c) => `${c} = ?`).join(", ")} where id = ?`, ...Object.values(blank), id);
   await reindexMemory(app, id);
 }

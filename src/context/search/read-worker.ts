@@ -137,13 +137,10 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
         const query = async () => await (await textIndex(indexApp)).query(job.kind, job.args);
         result = await measure(`${job.stage}.sql`, async () => pg ? await readWrite(query) : await query());
       }
-      else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
-        const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");
-        result = job.op === "ask-vectors" ? await scanAskVectors(db, job.vector, job.options) : await scanMemoryVectors(db, job);
-      }
-      else if (job.op === "page-vectors") {
-        const { scanPageVectors } = await import("./vectors/page-vectors.ts");
-        result = await measure("page-vectors", async () => scanPageVectors(db, job.vector, job.options));
+      else if (job.op === "near-rows") {
+        const { scanRows } = await import("./rows/near.ts"), { idleMemories } = await import("../../kernel/agent/run/idle-memories.ts");
+        const { idleAt } = job, idle = idleAt ? async (ids: string[]) => (await idleMemories(db, ids.map(id => ({ id })), idleAt)).map(m => m.id) : undefined;
+        result = await measure("near-rows", () => scanRows(db, job.vector, job.query, idle));
       }
       else if (job.op === "search-uses") {
         const { scanUses } = await import("./uses/uses.ts");

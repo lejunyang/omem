@@ -1,14 +1,15 @@
-import { excerptText } from "../shared/addresses/visibility.ts";
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, dbTurn } from "../../core/db.ts";
-import { queryTerms, terms } from "./tokenize.ts";
-import { matchedAsk } from "./asks.ts";
-import { nearOwners } from "./vectors/near.ts";
+import { queryTerms } from "./tokenize.ts";
+import { type Found, openKinds, type RowPart, type SearchKind, searchKinds, writtenKinds } from "./rows/kinds.ts";
+import { nearRows } from "./rows/near.ts";
+import { anyRows } from "./rows/store.ts";
+import { ROWS_PER_ITEM, wordItems } from "./rows/words.ts";
 import { anyUses, useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
 import { anyFindings, findingMatches } from "./vectors/finding-vectors.ts";
-import type { PageSection } from "./vectors/page-vectors.ts";
+import { snippet } from "./snippet.ts";
 import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
 import { rerankScores } from "./rerank.ts";
 import { countNoteHits, LEVEL_WEIGHT, noteFactor, notesOf, notesOn, noteText, type Level, type SourceNote } from "../sources/intake/attention.ts";
@@ -141,6 +142,8 @@ const RRF_K = 60;
 const UNOPENED_PAGE_WEIGHT = 0.7;
 /** Passages taken in by what was noted when they were read, for a search of the usual length. */
 const FINDINGS = 24;
+/** The rows a question is compared with by meaning. */
+const MEANT: readonly RowPart[] = ["title", "body", "ask"];
 
 function spaceFilter(column: string, spaces?: string[], exclude: string[] = []) {
   if (!spaces?.length) return exclude.length ? { sql: ` and ${column} not in (${exclude.map(() => "?").join(",")})`, params: exclude } : { sql: "", params: [] as string[] };
@@ -164,29 +167,6 @@ export async function withOverlays(app: App, spaces: string[] | undefined, allow
   }
   const ok = new Set(allowed);
   return { spaces: undefined, exclude: [...all_.keys()].filter((id) => !ok.has(id)), overlays: allowed.filter((id) => all_.has(id)) };
-}
-
-/** Pick the most query-dense window of a chunk as a readable snippet. */
-export function snippet(text: string, query: string, size = 360, keepWholeRefs = false): string {
-  if (text.length <= size) return text.trim();
-  const lines = text.split("\n");
-  let best = 0;
-  // Spaces between lines separate terms. Count each line once, then slide a four-line sum.
-  // If the first window contains every line, no later window can beat it.
-  if (lines.length > 4) {
-    const qs = new Set(terms(query));
-    const counts = lines.map((line) => terms(line).filter((t) => qs.has(t)).length);
-    let score = 0, bestScore = 0;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      score += counts[i] - (counts[i + 4] ?? 0);
-      if (score >= bestScore) { // Traversing backwards, keep the earlier window on ties.
-        best = i;
-        bestScore = score;
-      }
-    }
-  }
-  const out = best > 1 ? lines.slice(best - 1).join("\n") : text;
-  return (best > 1 ? "…" : "") + inlinePrefix(out, size, keepWholeRefs).trim() + (out.length > size ? "…" : "");
 }
 
 /**
@@ -284,26 +264,6 @@ function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["h
     hash: r.hash,
   };
 }
-type PageRow = { id: string; space_id: string; slug: string; title: string; summary: string; body: string; asks?: string };
-function pageRows(app: App, stage: string, ids: string[]) {
-  return searchRows<PageRow & { kind: string }>(app, stage,
-    "select id,space_id,slug,title,summary,body,kind from pages where id in (select value from json_each(?))", JSON.stringify(ids));
-}
-/** `section`: the stretch of the page nearest the question (vectors/page-vectors.ts), shown after the summary. */
-function pageHit(r: PageRow, query: string, keepWholeRefs: boolean, section?: PageSection): Ranked["hit"] {
-  const body = excerptText(r.body);
-  const said = section ? snippet(body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260, keepWholeRefs) : "";
-  return {
-    type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug,
-    snippet: said ? `${r.summary ? inlinePrefix(r.summary, 200, keepWholeRefs) + "\n" : ""}${said}` : r.summary || snippet(body, query, 360, keepWholeRefs),
-    ...(said ? { section: section!.heading } : {}), ...matchedAsk(r.asks, query),
-  };
-}
-type MemoryRow = { id: string; space_id: string; kind: string; subject: string; content: string; status: string; asks?: string };
-function memoryHit(r: MemoryRow, query = ""): Ranked["hit"] {
-  return { type: "memory", id: r.id, spaceId: r.space_id, title: r.subject || r.kind, path: r.kind, snippet: r.content, status: r.status, ...matchedAsk(r.asks, query) };
-}
-
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
 async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null, off: SearchOff) {
   const keepWholeRefs = (opts.readers?.length ?? 0) > 1;
@@ -330,17 +290,9 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
     for (const r of rows) if ((!under || under.has(r.source_id)) && (!opts.sourceKinds || opts.sourceKinds.includes(r.kind)) &&
       (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query, keepWholeRefs));
   }
-  const pages = ids("page");
-  if (pages.length) {
-    const rows = await pageRows(app, "plugin.pages", pages);
-    // A plugin's refs to a page of a closed subclass are dropped here, before they are ranked (search/context-off.ts).
-    for (const r of rows) if (!off.pages.length || !closedClassOf("pages", r)) add(pageHit(r, query, keepWholeRefs));
-  }
-  const memories = ids("memory");
-  if (memories.length) {
-    const rows = await searchRows<MemoryRow>(app, "plugin.memories",
-      `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memories));
-    for (const r of rows) add(memoryHit(r));
+  for (const def of searchKinds()) {
+    const wanted = ids(def.type);
+    if (wanted.length && openKinds(def.kind).length) for (const h of await def.open(app, new Map(wanted.map(id => [id, undefined])), { query, keepWholeRefs, history: opts.includeHistory })) add(h);
   }
   const ranked: Ranked[] = [];
   const readable = await pluginHitFilter(app, byKey.values(), opts.userId, opts.shared);
@@ -438,41 +390,20 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     }
   }
 
-  if (match && types.has("page") && route.text) {
-    const rows = (await queryText(app, "pages", "page", { terms: searchTerms, spaces: opts.spaces, limit: pool, ...(off.pages.length ? { visibility: { excludeClasses: off.pages } } : {}) })).map(r => r.data);
-    lists.push(
-      rows.map((r, i) => ({
-        key: `page:${r.id}`,
-        rank: i,
-        via: "知识页",
-        hit: pageHit(r, query, keepWholeRefs),
-      })),
-    );
-  }
-
-  // Requirement points (items/requirements.ts): the title is the path in the tree; test points are not indexed.
-  if (match && types.has("requirement") && route.text) {
-    const rows = (await queryText(app, "requirements", "requirement", { terms: searchTerms, spaces: opts.spaces, limit: pool })).map(r => r.data);
-    lists.push(
-      rows.map((r, i) => ({
-        key: `requirement:${r.id}`,
-        rank: i,
-        via: "需求点",
-        hit: { type: "requirement", id: r.id, spaceId: r.space_id, title: r.title, path: r.kind, snippet: snippet(`${r.body}\n${r.acceptance}`.trim() || r.title, query, 360, keepWholeRefs) },
-      })),
-    );
-  }
-
-  if (match && types.has("memory") && route.text) {
-    const rows = (await queryText(app, "memories", "memory", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { includeHistory: opts.includeHistory } })).map(r => r.data);
-    lists.push(
-      rows.map((r, i) => ({
-        key: `memory:${r.id}`,
-        rank: i,
-        via: "记忆",
-        hit: memoryHit(r, query),
-      })),
-    );
+  // Pages, memories, requirement points and the like, by the rows they are found by (rows/): a ranking of each kind by
+  // the words, one of all of them by meaning. An item counts once, by its best row.
+  const defs = searchKinds().filter(k => types.has(k.type) && openKinds(k.kind).length), kinds = defs.flatMap(k => openKinds(k.kind));
+  const opening = { query, keepWholeRefs, history: opts.includeHistory };
+  const readBack = async (def: SearchKind, found: readonly (Found & { kind: string; item: string })[]) => {
+    const mine = new Set(writtenKinds(def)), asked = new Map(found.filter(h => mine.has(h.kind)).map(h => [h.item, h]));
+    return new Map(asked.size ? (await def.open(app, asked, opening)).filter(h => !excluded.has(h.spaceId)).map(h => [h.id, h]) : []);
+  };
+  if (match && defs.length && route.text) {
+    const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: kinds, history: opts.includeHistory } }));
+    for (const def of defs) {
+      const mine = new Set(writtenKinds(def)), top = found.filter(h => mine.has(h.kind)).slice(0, pool), hits = await readBack(def, top);
+      lists.push(top.flatMap(({ item }, rank) => hits.has(item) ? [{ key: `${def.type}:${item}`, rank, via: def.label, hit: hits.get(item)! }] : []));
+    }
   }
 
   /** Ranked passages of the vector routes, read back with what this search covers. */
@@ -499,22 +430,23 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     if (vec.length) lists.push(await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
-  // Pages by their questions and their own text, memories by their questions (vectors/near.ts), what questions put
-  // like this one came to rest on before (uses/uses.ts), and passages by what was noted when they were read
-  // (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
+  // The same rows by meaning, what questions put like this one came to rest on before (uses/uses.ts), and passages by
+  // what was noted when they were read (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
   if ((route.vector || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
     let made: Promise<Float32Array | null> | undefined;
     const vector = () => (made ??= dbTurn(() => embedQuery(app, query, "query", near, opts.sourceSpaces)).catch(() => null));
-    const owners = !route.vector ? [] : await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
-    const pages = new Map(owners.filter(h => h.type === "page").map(h => [h.id, h])), memories = owners.filter(h => h.type === "memory").map(h => h.id);
-    const byKey = new Map<string, Ranked["hit"]>();
-    if (pages.size) for (const r of await pageRows(app, "asks.pages", [...pages.keys()])) byKey.set("page:" + r.id, pageHit(r, query, keepWholeRefs, pages.get(r.id)?.section));
-    if (memories.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memories))) byKey.set("memory:" + r.id, memoryHit(r));
-    if (owners.length) lists.push(owners.flatMap((v, rank) => {
-      const key = v.type + ":" + v.id, hit = byKey.get(key);
-      return hit && !excluded.has(hit.spaceId) ? [{ key, rank, via: v.via, hit: { ...hit, ...(v.matchedAsk ? { matchedAsk: v.matchedAsk } : {}) } }] : [];
-    }));
+    if (route.vector && defs.length && await anyRows(app, kinds, MEANT)) {
+      const q = await vector();
+      const [found] = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: [{ kinds, parts: MEANT, limit: pool }], spaces: near ?? undefined, history: opts.includeHistory })).catch(() => [[]]) : [[]];
+      const list: Ranked[] = [], at = new Map(found.map((h, rank) => [`${h.kind}:${h.item}`, rank]));
+      for (const def of defs) {
+        const hits = await readBack(def, found);
+        for (const h of found) if (writtenKinds(def).includes(h.kind) && hits.has(h.item))
+          list.push({ key: `${def.type}:${h.item}`, rank: at.get(`${h.kind}:${h.item}`)!, via: h.part === "ask" ? "问法语义" : def.meaning, hit: hits.get(h.item)! });
+      }
+      if (list.length) lists.push(list.sort((a, b) => a.rank - b.rank));
+    }
     if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && await anyUses(app)) {
       const q = await vector();
       const used = q ? await searchStage("uses.lookup", () => useMatches(app, q, {

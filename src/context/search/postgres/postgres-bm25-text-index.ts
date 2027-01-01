@@ -2,7 +2,7 @@ import type { Db } from "../../../core/db.ts";
 import { bm25Ddl, bm25Tables, bm25Shard, bm25Term } from "./postgres-bm25-schema.ts";
 import { all, one, run, exec, withinTx } from "../../../core/db.ts";
 import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches } from "./postgres-text-read.ts";
-import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "../text-index.ts";
+import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextIndexBackend } from "../text-index.ts";
 
 /** Pure SQL BM25; each shard commits postings and statistics in the same transaction. */
 export class PostgresBm25TextIndex implements TextIndexBackend {
@@ -17,7 +17,7 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
       await this.lock(kind, records.map(record => record.id));
       for (const record of records) {
         await this.erase(kind, record.id);
-        const id = kind === "chunk" ? Number(record.id) : record.id, shard = bm25Shard(String(id));
+        const id = Number(record.id), shard = bm25Shard(String(id));
         const frequencies = new Map<string, [number, number]>();
         [record.titleTerms, record.bodyTerms].forEach((field, column) => {
           for (const word of field) {
@@ -41,12 +41,12 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
     });
   }
   private async lock(kind: TextKind, ids: string[]) {
-    const shards = [...new Set(ids.map(id => bm25Shard(kind === "chunk" ? String(Number(id)) : id)))].sort((a,b)=>a-b);
+    const shards = [...new Set(ids.map(id => bm25Shard(String(Number(id)))))].sort((a,b)=>a-b);
     // A stable lock order also handles batches spanning several shards without deadlocks.
     await all(this.db, `select shard from ${bm25Tables[kind]}_stats where shard in (${shards.map(() => "?").join(",")}) order by shard for update`, ...shards);
   }
   private async erase(kind: TextKind, key: string) {
-    const t = bm25Tables[kind], id = kind === "chunk" ? Number(key) : key, shard = bm25Shard(String(id));
+    const t = bm25Tables[kind], id = Number(key), shard = bm25Shard(String(id));
     const old = await one<{ title_length: number; body_length: number }>(this.db, `select title_length,body_length from ${t} where id=?`, id);
     if (!old) return;
     await run(this.db, `update ${t}_df set documents=documents-1 where shard=? and term in (select term from ${t}_terms where id=?)`, shard, id);
@@ -62,9 +62,7 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
       for (const id of ids) await this.erase(kind, id);
     });
   }
-  async owners(kind: TextKind, after: string, limit: number, mapped: boolean): Promise<TextOwner[]> {
-    return postgresTextOwners(this.db, bm25Tables[kind], kind, after, limit, mapped);
-  }
+  owners(kind: TextKind, after: string, limit: number) { return postgresTextOwners(this.db, kind, after, limit); }
   async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     if (postgresTextEmpty(kind, args)) return [];
     const { columns, join, filter, params, weights } = postgresTextRead(kind, args);

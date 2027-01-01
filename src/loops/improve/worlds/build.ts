@@ -4,7 +4,7 @@ import { App } from "../../../core/app.ts";
 import { all, run, sqliteExec, stmt, tx, dbAfter } from "../../../core/db.ts";
 import { git, gitAvailable } from "../../../core/git.ts";
 import { ensureDefaultSchedules } from "../../../kernel/runs/scheduler.ts";
-import { textIndex } from "../../../context/search/text-index.ts";
+import { indexItems, reconcileRows } from "../../../context/search/rows/store.ts";
 import { resolveCodeRefs } from "../../../context/sources/code/callgraph.ts";
 import { backfillDocLinks } from "../../../context/sources/links/doc-links.ts";
 import { reindexSource } from "../../../context/sources/store.ts";
@@ -75,10 +75,10 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
     const sources = [...here];
     for (let i = 0; i < sources.length; i += BATCH) await tx(app.db, async () => { for (const s of sources.slice(i, i + BATCH)) await reindexSource(app, s); });
     for (const { space_id } of await all<{ space_id: string }>(app.db, "select distinct space_id from sources where kind = 'code'")) await resolveCodeRefs(app, space_id);
-    await (await textIndex(app)).rebuild("memory");
     while (await backfillDocLinks(app)) { /* a batch at a time */ }
     for (const s of world.spaces) await syncWiki(app, s.id);
     await tx(app.db, () => afterIndex(app, put, dir));
+    await reconcileRows(app);
 
     await ensureDefaultSchedules(app);
     await run(app.db, "update schedules set enabled = 0");
@@ -98,6 +98,7 @@ async function afterIndex(app: App, put: (t: WorldTable, verb?: string) => unkno
   await run(app.db, "delete from cite_anchors where holder like 'page:%' and substr(holder, 6) not in (select id from pages)");
   await run(app.db, "delete from cite_anchors where holder like 'mem:%' and substr(holder, 5) not in (select id from memories)");
   for (const p of eachLine<Row>(rowsFile(dir, "pages"))) await run(app.db, "update pages set created_at = ?, updated_at = ? where id = ?", p.created_at ?? p.updated_at, p.updated_at, p.id);
+  await indexItems(app, "pages", (await all<{ id: string }>(app.db, "select id from pages")).map(p => p.id));
   // Those that are in the table alone, not in the page's own header, were taken out as it was indexed.
   await put(TABLES.find((t) => t.name === "page_aliases")!, "insert or ignore");
 }

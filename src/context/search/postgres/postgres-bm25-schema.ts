@@ -17,16 +17,16 @@ export function bm25Term(word: string): string {
   const term = word.toLowerCase();
   return term.length > BM25_TERM_CHARS ? [...term].slice(0, BM25_TERM_CHARS).join("") : term;
 }
-export const bm25Tables = { chunk: "chunks_bm25", page: "pages_bm25", memory: "memories_bm25", requirement: "reqs_bm25" } as const;
+export const bm25Tables = { chunk: "chunks_bm25", row: "rows_bm25" } as const;
 /** Independent ranking tables, installed by the coordinator outside the baseline. */
 export function bm25Ddl(kind: TextKind): string {
-  const t = bm25Tables[kind], id = kind === "chunk" ? "bigint" : 'text collate "C"';
+  const t = bm25Tables[kind];
   return `create table if not exists ${t} (
-  id ${id} primary key, space_id text not null,
+  id bigint primary key, space_id text not null,
   title_length integer not null, body_length integer not null
 );
 create table if not exists ${t}_terms (
-  term text collate "C" not null, id ${id} not null references ${t}(id),
+  term text collate "C" not null, id bigint not null references ${t}(id),
   title_tf integer not null, body_tf integer not null, primary key(term,id)
 );
 create index if not exists ${t}_terms_id on ${t}_terms(id);

@@ -205,9 +205,8 @@ async function freeRow(app: App, hold: Hold, c: Cited, gone: Gone) {
 
 /** A vector is of the words as they were: made again from what is left. */
 async function reindex(app: App, c: Cited) {
-  if (c.kind !== "memory" && c.kind !== "finding") return;
-  await run(app.db, `update ${CARRIERS[c.kind].table} set embedding = null where id = ?`, c.id);
   if (c.kind === "memory") await reindexMemory(app, c.id);
+  if (c.kind === "finding") await run(app.db, "update source_findings set embedding = null where id = ?", c.id);
 }
 
 /** Every address the deleted materials could come back by. */
