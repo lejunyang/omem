@@ -48,7 +48,7 @@ describe("在对话里和网页上改检索方式", () => {
     expect(saved).toContain("- 聊天：没单独说 → 不查");
     expect(await call("search", { query: "退款" })).not.toContain("退款群");
     const read = await call("read_search_plan", {});
-    for (const text of ["- 聊天：不查", "- 口径：算 2 份", "为什么：查数先看口径", "chat 聊天（在 sources 里）", "cases 案例、"]) expect(read).toContain(text);
+    for (const text of ["- 聊天：不查", "- 口径：算 2 份", "为什么：查数先看口径", "sources 材料（其中 ", "cases 排查与回复案例"]) expect(read).toContain(text);
     expect(await call("read_search_plan", { space: "shop" })).toMatch(/这一层写了：\n- 没改过，都照默认\n\n全局写了[^]*- 聊天：不查/);
     expect(await call("save_search_plan", { revert: true, reason: "还是要看聊天" })).toContain("已退回上一版");
     expect(await call("search", { query: "退款" })).toContain("退款群");
@@ -77,7 +77,7 @@ describe("在对话里和网页上改检索方式", () => {
     const see = async (userId: string) => (await readProposalDetail(app, { userId, runId: null }, mine[0].ref)).diff;
     expect(await see("wang")).toEqual([
       { label: "聊天", before: null, after: "不查" }, { label: "为什么", before: null, after: "群里太吵" },
-      { label: "试过的结果", before: null, after: "提的人自己最近能拿来试的问题只有 0 个，样本不够，看不出好坏。" },
+      { label: "试过的结果", before: null, after: "提的人自己最近能拿来试的问题一个也没有，样本不够，看不出好坏。" },
     ]);
     await call("save_search_plan", { space: "shop", kinds: { chat: { max: 3 } } }, "lin");
     expect((await see("lin"))[0]).toEqual({ label: "聊天", before: "最多 3 条", after: "不查" });

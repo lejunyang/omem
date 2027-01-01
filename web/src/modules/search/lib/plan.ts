@@ -6,7 +6,7 @@ export type KindPlan = { weight?: number; max?: number; days?: number; halfLife?
 export type Field = keyof KindPlan;
 export const FIELDS: Field[] = ["weight", "max", "days", "halfLife"];
 export type PlanPatch = { routes?: Record<string, number | boolean>; kinds?: Record<string, KindPlan | false>; rerank?: number | false; here?: number };
-/** `in`：属于哪几个大类，只属于一个的没写时跟着它。 */
+/** `in`：直接属于哪几类，只属于一类的没写时跟着它。 */
 export type PlanKind = { name: string; label: string; in: string[]; usual?: KindPlan };
 export type PlanLine = { key: string; label: string; text: string };
 export type PlanVersion = {

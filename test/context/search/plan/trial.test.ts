@@ -86,6 +86,9 @@ describe("存之前拿真实问题试", () => {
     expect(await one(app.db, "select count(*) n from decision_plan_layers")).toEqual({ n: 0 });
     await run(app.db, "delete from search_log");
     for (const t of TOPICS) await ask(t, [both(t)[1]]);
+    // 只有变差的时，十条都给它。
+    const lost = (await tried(placeOf("shop"), { kinds: { chat: false } })).result!.order!;
+    expect([lost.better, lost.worse, lost.moves.length]).toEqual([0, 12, 10]);
     expect((await tried(placeOf("shop"), { kinds: { chat: { weight: 5 } } })).result!.order).toMatchObject({ worse: 0, missing: 0 });
   });
 

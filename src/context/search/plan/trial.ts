@@ -160,7 +160,7 @@ function compared(rows: Row[]): Compared {
   const better = moves.filter(m => m.by < 0), worse = moves.filter(m => m.by > 0);
   const used = rows.reduce((n, r) => n + r.question.used.length, 0), missing = rows.reduce((n, r) => n + r.question.used.filter(ref => !r.before.has(ref) && !r.after.has(ref)).length, 0);
   // 两头都给几条看，免得一边把另一边挤掉。
-  const shown = new Set([...better.slice(0, MOVES / 2), ...worse.slice(0, MOVES / 2), ...moves].slice(0, MOVES));
+  const shown = new Set([...new Set([...better.slice(0, MOVES / 2), ...worse.slice(0, MOVES / 2), ...moves])].slice(0, MOVES));
   return {
     questions: rows.length, better: better.length, worse: worse.length, same: used - missing - moves.length, missing,
     moves: moves.filter(m => shown.has(m)).map(({ question, hit, before, after }) => ({
@@ -172,13 +172,14 @@ function compared(rows: Row[]): Compared {
 
 const place = (n: number | null) => n === null ? `前 ${DEPTH} 条里没有` : `第 ${n}`;
 const moveLine = (m: Move) => `- ${place(m.before)} → ${place(m.after)}：${m.kind ? `[${m.kind}] ` : ""}${m.title}（${m.question ? `问的是“${truncate(m.question, 60)}”` : "成员的一个问题"}）`;
+const few = (n: number) => `${n ? `只有 ${n} 个` : "一个也没有"}，样本不够，看不出好坏。`;
 const counts = (c: Compared) => `名次变好 ${c.better} 份，变差 ${c.worse} 份，没变 ${c.same} 份${c.missing ? `，${c.missing} 份改前改后都没排进前 ${DEPTH} 条` : ""}`;
 
 /** 一句话说清好坏，提议和网页历史用。 */
 export function trialSummary({ everyone, result }: Pick<Trial, "everyone" | "result">): string {
   if (!result) return "没有先试过。";
   const whose = everyone ? "最近" : "提的人自己最近";
-  if (!result.enough) return `${whose}能拿来试的问题只有 ${result.questions} 个，样本不够，看不出好坏。`;
+  if (!result.enough) return `${whose}能拿来试的问题${few(result.questions)}`;
   const c = result.order ?? result.rerank;
   return c ? `拿${whose} ${c.questions} 个真实问题试过${result.order ? "（没带重排）" : "（带重排）"}：当时用上的材料，${counts(c)}。` : `拿${whose} ${result.questions} 个真实问题试过，结果没有区别。`;
 }
@@ -188,7 +189,7 @@ export function trialText({ place: at, everyone, state, stage, done, total, resu
   if (error) return `没试成：${error}`;
   if (!result) return state === "waiting" ? "前面还有别的在试，排着队。" : `还在试，${stage === "order" ? "不重排地比" : "带重排再比"}，${total ? `${done}/${total}` : "在找能用的问题"}。`;
   const whose = `${at.scope === "space" ? "这个空间" : "全部空间"}里${everyone ? "大家" : "你自己"}`;
-  if (!result.enough) return `${whose}最近搜过、结果也用上了的问题只有 ${result.questions} 个，样本不够，看不出好坏。照样可以存。`;
+  if (!result.enough) return `${whose}最近搜过、结果也用上了的问题${few(result.questions)}照样可以存。`;
   const { order, rerank } = result;
   return [
     order ? `拿${whose}最近 ${order.questions} 个真实问题，改前改后各查了一遍（没带重排）。当时打开过或引用过的材料，${counts(order)}。` : rerank || result.rerankOff ? "" : `拿${whose}最近 ${result.questions} 个真实问题试过，结果没有区别。`,

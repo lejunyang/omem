@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { HttpError, sameJson } from "../../../core/util.ts";
-import { contextClassPorts } from "../../../kernel/modules/context-classes.ts";
+import { type ClassRule, contextClassPorts } from "../../../kernel/modules/context-classes.ts";
 import { contextDeclaration } from "../../../kernel/modules/context-registry.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
@@ -17,35 +17,46 @@ const kindChange = only({
   days: kindNumbers.days.nullable().optional().describe("只要最近多少天的，更早的不出现"),
   halfLife: kindNumbers.halfLife.nullable().optional().describe("旧的往后排：份量有一半看新旧，每过这么多天这一半减半，再旧也还剩一半"),
 });
-const KINDS_SAID = "哪一类内容怎么查，键是种类：材料整个叫 sources，其中 doc 文档、chat 聊天、code 代码、note 笔记、web 网页、meeting 会议与妙记、event 日程、work 工作文件、definitions 口径；pages 知识页，其中 people 人物与群画像；cases 案例；memory 记忆；requirements 需求点。大类和小类都写时听小类的。值是 false 不查，true 重新查，null 去掉这一层说过的，或者写 {weight, max, days, halfLife}";
+const kindsSaid = () => `哪一类内容怎么查，键是种类：${kindNames()}。大类和小类都写时听小类的。值是 false 不查，true 重新查，null 去掉这一层说过的，或者写 {weight, max, days, halfLife}`;
 const ROUTES_SAID = `几种找法各算几份，键是：${Object.entries(ROUTES).map(([name, label]) => `${name} ${label}`).join("、")}。值是份数，false 不用这一种，null 去掉这一层说过的`;
 export const planChange = z.strictObject({
-  kinds: z.record(z.string().min(1).max(40), z.union([z.boolean(), kindChange]).nullable()).optional().describe(KINDS_SAID),
+  kinds: z.record(z.string().min(1).max(40), z.union([z.boolean(), kindChange]).nullable()).optional()
+    // 有哪些种类由各模块登记，也会被关掉，所以读到这句话时才列。
+    .meta({ get description() { return kindsSaid(); } }),
   routes: z.partialRecord(routeName, z.union([z.boolean(), share]).nullable()).optional().describe(ROUTES_SAID),
   rerank: z.union([z.literal(false), rerankTop]).nullable().optional().describe("重排读前几条，false 不重排，null 去掉这一层说过的"),
   here: share.nullable().optional().describe("发起搜索的那个空间自己的内容乘几，1 是不特别照顾，null 去掉这一层说过的"),
 });
 export type PlanChange = z.infer<typeof planChange>;
 
-/** `in`：它属于哪几个大类。案例在材料里有，在知识页里也有。 */
+/** `in`：它直接属于哪几类，没单独写的跟着它们。口径是工作文件，工作文件是材料；案例在工作文件里有，在知识页里也有。 */
 export type PlanKindName = { name: string; label: string; in: string[]; usual?: KindPlan };
-/** 说得上名字的种类，只属于一个大类的跟在大类后面。关着的不列。 */
+const MATERIALS: ReadonlySet<string> = new Set(SOURCE_KINDS);
+const holder = (parent: string, { kind, uriPrefix }: ClassRule) => parent !== "sources" ? parent : kind ?? (uriPrefix?.startsWith("work/") ? "work" : parent);
+/** 说得上名字的种类，只属于一类的跟在那一类后面。关着的不列。 */
 export function planKinds(): PlanKindName[] {
-  const tops: PlanKindName[] = [{ name: "sources", label: "材料", in: [] },
-    ...searchKinds().filter(d => openKinds(d.kind).length).map(d => ({ name: d.kind, label: d.label, in: [], ...(d.usual ? { usual: d.usual } : {}) }))];
-  const out = new Map<string, PlanKindName>([...tops, ...SOURCE_KINDS.map(kind => ({ name: kind, label: KIND_GROUPS[kind], in: ["sources"] }))].map(k => [k.name, k]));
-  const own = new Set(out.keys());
+  const out = new Map<string, PlanKindName>([["sources", { name: "sources", label: "材料", in: [] }]]);
+  for (const { kind, label, usual } of searchKinds()) if (!out.has(kind) && openKinds(kind).length) out.set(kind, { name: kind, label, in: [], ...(usual ? { usual } : {}) });
+  for (const kind of SOURCE_KINDS) out.set(kind, { name: kind, label: KIND_GROUPS[kind], in: ["sources"] });
   for (const { kind, parent, rules } of contextClassPorts()) {
     // 正好是整整一种材料的（chats 就是 chat），用材料的叫法。
     const whole = parent === "sources" && rules.length === 1 && Object.keys(rules[0]).length === 1 ? rules[0].kind : undefined;
     if (whole && !contextActive(kind)) out.delete(whole);
-    if (whole || own.has(kind) || !contextActive(kind) || !tops.some(t => t.name === parent)) continue;
-    const had = out.get(kind);
-    if (had) had.in.push(parent);
-    else out.set(kind, { name: kind, label: contextDeclaration(kind)?.declaration.label ?? kind, in: [parent] });
+    // 和一种材料重名的点不到：工作近况那一页也叫 work。
+    if (whole || MATERIALS.has(kind) || !contextActive(kind) || !out.has(parent)) continue;
+    const at: PlanKindName = out.get(kind) ?? { name: kind, label: contextDeclaration(kind)?.declaration.label ?? kind, in: [] };
+    at.in = [...new Set([...at.in, ...rules.map(r => holder(parent, r))])];
+    out.set(kind, at);
   }
-  const all = [...out.values()];
-  return all.filter(k => k.in.length !== 1).flatMap(k => [k, ...all.filter(x => x.in.length === 1 && x.in[0] === k.name)]);
+  const all = [...out.values()], under = (name: string): PlanKindName[] => all.filter(k => k.in.length === 1 && k.in[0] === name).flatMap(k => [k, ...under(k.name)]);
+  return all.filter(k => k.in.length !== 1).flatMap(k => [k, ...under(k.name)]);
+}
+/** 每一类的名字和叫法，属于哪一类的写在那一类的括号里。 */
+export function kindNames(kinds = planKinds(), within?: string): string {
+  return kinds.filter(k => within === undefined ? k.in.length !== 1 : k.in.length === 1 && k.in[0] === within).map(k => {
+    const inside = kindNames(kinds, k.name);
+    return `${k.name} ${k.label}${inside && `（其中 ${inside}）`}`;
+  }).join("、");
 }
 
 const settled = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null)) as { [K in keyof T]?: NonNullable<T[K]> };
@@ -76,7 +87,7 @@ export function applyChange(old: PlanPatch, change: PlanChange): PlanPatch {
 /** 并好的一份，名字都认得、和原来不一样才收。 */
 export function changed(old: PlanPatch, change: PlanChange): PlanPatch {
   const known = planKinds(), strange = Object.keys(change.kinds ?? {}).filter(name => !known.some(k => k.name === name) && old.kinds?.[name] === undefined);
-  if (strange.length) throw new HttpError(400, `没有「${strange.join("」「")}」这一类，可以写的有：${known.map(k => `${k.name} ${k.label}`).join("、")}`);
+  if (strange.length) throw new HttpError(400, `没有「${strange.join("」「")}」这一类，可以写的有：${kindNames(known)}`);
   const next = applyChange(old, change);
   if (sameJson(next, applyChange(old, {}))) throw new HttpError(400, "这样改和现在一样");
   return next;
@@ -130,14 +141,23 @@ export function changeLines(change: PlanChange): PlanLine[] {
   ];
 }
 
-/** 有哪些按设好的没查，一句话，没有就是空的。不说的话，没查会被当成没有。`asked`：这次只问这几类，别的不提。 */
+/**
+ * 有哪些按设好的没查，一句话，没有就是空的。不说的话，没查会被当成没有。`asked`：这次只问这几类，只说它们里面的，
+ * 和它们没单独写、照着大类来的。
+ */
 export function planGaps({ kinds = {} }: PlanPatch, asked?: readonly string[]): string {
-  const known = new Map(planKinds().map(k => [k.name, k]));
-  const said = Object.entries(kinds).flatMap(([name, k]) => {
-    const kind = known.get(name);
-    if (!kind || asked && !asked.some(a => a === name || kind.in.includes(a) || known.get(a)?.in.includes(name))) return [];
-    return [{ label: kind.label, off: k === false || k.weight === 0, days: k ? k.days : undefined }];
+  const known = new Map(planKinds().map(k => [k.name, k])), up = (name: string) => known.get(name)?.in ?? [];
+  const within = (name: string, top: string): boolean => name === top || up(name).some(p => within(p, top));
+  const set = (name: string): KindPlan => { const k = kinds[name]; return k === false ? { weight: 0 } : k ?? {}; };
+  const follows = (name: string, field: "weight" | "days"): string[] => set(name)[field] === undefined ? up(name).flatMap(p => follows(p, field)) : [name];
+  const on = (name: string) => { const by = follows(name, "weight"); return !by.length || by.some(n => set(n).weight); };
+  const about = (field: "weight" | "days") => Object.keys(kinds).filter(name => known.has(name) && set(name)[field] !== undefined
+    && (!asked || asked.some(a => within(name, a) || follows(a, field).includes(name))));
+  const label = (name: string) => known.get(name)!.label;
+  const off = about("weight").filter(name => !set(name).weight).map(name => {
+    const still = Object.keys(kinds).filter(k => k !== name && known.has(k) && within(k, name) && set(k).weight);
+    return `${label(name)}${still.length ? `（${still.map(label).join("、")}除外）` : ""}`;
   });
-  const off = said.filter(k => k.off).map(k => k.label), old = said.filter(k => !k.off && k.days).map(k => `${k.label}只查了最近 ${k.days} 天的`);
+  const old = about("days").filter(on).map(name => `${label(name)}只查了最近 ${set(name).days} 天的`);
   return off.length || old.length ? `按设好的检索方式，${[...(off.length ? [`没查${off.join("、")}`] : []), ...old].join("，")}` : "";
 }

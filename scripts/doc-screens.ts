@@ -3806,7 +3806,8 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   // 检索方式 of one space, changed in the drawer and tried on the questions asked before: the insights demo has
   // seven, these few more are taken out again once the result shows.
-  { name: "settings-search-plan", path: "/settings?tab=spaces&space=shop", before: async () => {
+  { name: "settings-search-plan", path: "/settings?tab=spaces&space=shop", before: async (p) => {
+    await deviceSettings(p);
     const asked: [string, string][] = [["优惠券按行怎么分摊", chat], ["部分发货的单子退了整单的钱", chat], ["金额用分还是用元算", tech], ["退款只算已发货的行吗", prd], ["退款验收还剩哪几项", confirmationTable], ["上线前回放多少笔退款", tech]];
     const { id } = (await one<{ id: string }>(app.db, "select id from runs where space_id = 'shop' and kind = 'ask' order by created_at desc limit 1"))!;
     await seqEach(asked, ([query, source], i) => run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces,results,opened) values(?,?,?,'owner','answer',?,?,1,?,?)",
@@ -3814,7 +3815,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   }, prepare: async (p) => {
     await p.getByRole("button", { name: /^改.*的检索方式$/ }).click();
     const sheet = p.getByRole("dialog", { name: /的检索方式$/ });
-    for (const [label, option] of [["聊天：算几份", "2 份"], ["聊天：只看最近", "90 天"], ["代码：算几份", "不查"]]) {
+    for (const [label, option] of [["文档：算几份", "2 份"], ["聊天：只看最近", "90 天"], ["代码：算几份", "不查"]]) {
       await sheet.getByRole("combobox", { name: label, exact: true }).click();
       await p.getByRole("option", { name: option }).first().click();
     }
