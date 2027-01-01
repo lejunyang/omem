@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import "../../../../src/main.ts";
@@ -11,7 +11,7 @@ import { migrateDefinitions } from "../../../../src/context/wiki/records/migrate
 import { deleteSource, getSource, sourceText, upsertSource } from "../../../../src/context/sources/store.ts";
 import { moveWorkFile, workBase, writeWorkFile } from "../../../../src/context/sources/work.ts";
 import { listDefinitions } from "../../../../src/context/metrics/definitions.ts";
-import { all, one, tx } from "../../../../src/core/db.ts";
+import { all, one, run, tx } from "../../../../src/core/db.ts";
 import { HttpError } from "../../../../src/core/util.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -151,6 +151,33 @@ it("团队迁移不冒领同名文件、链接目录或已变化的预检结果"
     symlinkSync(dirname(location()), join(app.libraryDir, "north", "definitions"), "dir");
     expect((await migrateDefinitions(app, { ...opts, space: "north" })).issues[0].reason).toBe("invalid");
   }
+});
+
+it("归属丢了或文件没跟着搬，按内容核对后修好，对不上的仍列出来", async () => {
+  const doc = await upsertSource(app, { spaceId, kind: "note", uri: "note:payments", title: "银行入账", text: "使用入账日" });
+  const { id } = await writeWorkFile(app, { spaceId, path, text: `${intro}\n\n## 依据\n\n[回单](src:${doc.id}#L1)`, readers: ["owner"] });
+  const text = readFileSync(location(), "utf8"), source = await getSource(app, id);
+  expect(text).toContain("omem://spaces/team/");
+  const repair = async () => migrateDefinitions(app, { ...opts, apply: (await migrateDefinitions(app, opts)).revision });
+  // 从别的设备拉来的库：文件在，归属没了。Windows 上的 Git 还会换行尾。
+  await run(app.db, "delete from definition_files where source_id=?", id);
+  writeFileSync(location(), text.replaceAll("\n", "\r\n"));
+  expect(await repair()).toMatchObject({ changed: 1, bound: 1, restored: 0, issues: [] });
+  expect(await migrateDefinitions(app, opts)).toMatchObject({ ready: 1, changed: 0, issues: [] });
+  // 合并过空间的库：归属指着已经没有的空间，文件没搬过来。
+  await run(app.db, "update definition_files set space_id='gone' where source_id=?", id);
+  rmSync(location());
+  expect(await repair()).toMatchObject({ changed: 1, bound: 0, restored: 1, issues: [] });
+  expect(readFileSync(location(), "utf8")).toBe(text);
+  expect(await getSource(app, id)).toEqual(source);
+  await writeWorkFile(app, { spaceId, path, text: text + "\n\n补一条说明", mode: "replace", base: await workBase(app, spaceId, path), readers: ["owner"] });
+  expect(readFileSync(location(), "utf8")).toContain("补一条说明");
+  // 归属指着别处，原位置的文件又和索引不一样：不猜哪份是对的。
+  writeFileSync(location(), text + "\n\n另一种说法");
+  await run(app.db, "update definition_files set space_id='gone' where source_id=?", id);
+  expect(await migrateDefinitions(app, opts)).toMatchObject({ changed: 0, issues: [{ path, reason: "changed" }] });
+  await run(app.db, "delete from definition_files where source_id=?", id);
+  expect(await migrateDefinitions(app, opts)).toMatchObject({ changed: 0, issues: [{ path, reason: "occupied" }] });
 });
 
 it("目录和正文接口按路由空间核权，口径引用可直接进入可读 Wiki 正文", async () => {

@@ -69,11 +69,11 @@ export function proseMask(body: string) {
   return inlineMask(output.replace(/\\[\\`[\]<>!()]/g, blank));
 }
 
-/** 支持旧双括号、行内 Markdown 链接和包在尖括号里的 omem 地址。图片不当作文内证据。 */
+/** 支持旧双括号、行内 Markdown 链接和包在尖括号里的 omem 地址、材料编号。图片不当作文内证据。 */
 export function markdownLinks(body: string, base?: PageBase): MarkdownLink[] {
   const mask = proseMask(body), links: MarkdownLink[] = [];
   // href 可包含配对括号，空格通过 %20 或尖括号表达。用原文区间取 label，保留行内样式。
-  const pattern = /(?<!!)\[\[([^\]\n|]+)(?:\|([^\]\n]*))?\]\]|(?<!!)\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\([ \t]*(?:<([^>\n]+)>|((?:[^\s()<>]|\([^\s()]*\))+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)|<(omem:\/\/spaces\/[^<>\s]+)>/g;
+  const pattern = /(?<!!)\[\[([^\]\n|]+)(?:\|([^\]\n]*))?\]\]|(?<!!)\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\([ \t]*(?:<([^>\n]+)>|((?:[^\s()<>]|\([^\s()]*\))+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)|<((?:omem:\/\/spaces\/|src:)[^<>\s]+)>/g;
   for (const m of mask.matchAll(pattern)) {
     const start = m.index!, end = start + m[0].length, raw = body.slice(start, end);
     if (m[1] !== undefined) {
@@ -102,16 +102,47 @@ export function changeHref(link: MarkdownLink, href: string) {
   return link.raw.slice(0, from - link.start) + href + link.raw.slice(to - link.start);
 }
 
-export function replaceLinks(body: string, links: readonly MarkdownLink[], render: (link: MarkdownLink) => string | undefined) {
-  let text = "", cursor = 0;
-  for (const link of links) {
-    const next = render(link);
-    if (next === undefined || next === link.raw) continue;
-    text += body.slice(cursor, link.start) + next;
-    cursor = link.end;
+/** 换掉原文的一段，位置按原文算。 */
+export type Change = { at: number; end: number; text: string };
+/** 正文的一段：原文，和换过以后的样子。 */
+export type Piece = { raw: string; text: string };
+
+/** 在换掉的地方把正文切开，原文和换过的样子逐段对应。重叠时以先开始的为准。 */
+export function pieces(body: string, changes: readonly Change[]): Piece[] {
+  const out: Piece[] = [], same = (to?: number) => { const raw = body.slice(cursor, to); out.push({ raw, text: raw }); };
+  let cursor = 0;
+  for (const { at, end, text } of [...changes].sort((a, b) => a.at - b.at)) if (at >= cursor) {
+    same(at);
+    out.push({ raw: body.slice(at, end), text });
+    cursor = end;
   }
-  return text + body.slice(cursor);
+  same();
+  return out;
 }
+export const changed = (body: string, changes: readonly Change[]) => pieces(body, changes).map(p => p.text).join("");
+
+/** 按其中一种写法数，取第 from 到 to 个字。只占到引用的一半时，那半截就照这种写法留下。 */
+export function cut(parts: readonly Piece[], form: keyof Piece, from: number, to = Infinity): Piece[] {
+  let at = 0;
+  return parts.flatMap(p => {
+    const text = p[form].slice(Math.max(0, from - at), Math.max(0, to - at));
+    at += p[form].length;
+    return !text ? [] : text === p[form] ? [p] : [{ raw: text, text }];
+  });
+}
+
+export function replaceLinks(body: string, links: readonly MarkdownLink[], render: (link: MarkdownLink) => string | undefined) {
+  return changed(body, links.flatMap(link => {
+    const text = render(link);
+    return text === undefined || text === link.raw ? [] : [{ at: link.start, end: link.end, text }];
+  }));
+}
+
+/** 链接目标在正文里从哪里开始。 */
+export const hrefStart = (link: MarkdownLink) => link.destination?.[0] ?? link.start + 1;
+/** 把引用的地址换成材料编号，标题、行段和说明不动。 */
+export const citeById = (link: MarkdownLink, id: string): Change =>
+  ({ at: hrefStart(link), end: hrefStart(link) + link.href.split("#")[0].length, text: "src:" + id });
 
 export type Citation = { ref: string; lineStart: number | null; lineEnd: number | null };
 export const evidence = (a?: Address) => a?.kind === "sources" || a?.kind === "definitions";

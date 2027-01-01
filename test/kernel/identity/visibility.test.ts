@@ -1,15 +1,15 @@
-import { seqMap } from "../../../src/core/seq.ts";
+import { seqFilter, seqMap } from "../../../src/core/seq.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { setAuthFetchForTests } from "../../../src/kernel/identity/connections/providers.ts";
 import { storeConnection } from "../../../src/kernel/identity/vault.ts";
-import { keptHere, setVisibility, sourceReadable, sourceVisible } from "../../../src/kernel/identity/visibility.ts";
+import { keptHere, setVisibility, sourceReadable, sourceVisible, visibleSourceIds } from "../../../src/kernel/identity/visibility.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { addMaterials, itemMaterials } from "../../../src/context/items/work/materials.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { fedSearch, serviceAccount, setShares } from "../../../src/kernel/peers/federation.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
@@ -49,6 +49,13 @@ describe("who may see a source", async () => {
   const tokens = Object.fromEntries(await seqMap(["ann", "bob", "mgr"], async (u) => [u, await createApiToken(app, u, "t")]));
   const as = (u: string, path: string, init: RequestInit = {}) => fetch(base + path, { ...init, headers: { authorization: `Bearer ${tokens[u]}`, ...(init.body ? { "content-type": "application/json" } : {}) } });
   const ctx = async (u: string) => (await toolContextForToken(app, issueToolToken({ runId: null, spaceId: "proj", spaces: ["proj", `personal-${u}`], tools: null, actor: "agent", userId: u })))!;
+
+  // Asked together or one by one, the answer is the same: in every state these tests leave behind.
+  afterEach(async () => {
+    const sources = await all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources");
+    for (const user of ["owner", "ann", "bob", "mgr"])
+      expect(await visibleSourceIds(app, user, sources)).toEqual(new Set((await seqFilter(sources, async (s) => await sourceVisible(app, user, s.id) === true)).map((s) => s.id)));
+  });
 
   it("restricted: its viewers and the space's managers, nobody else in the space", async () => {
     expect(await sourceVisible(app, "ann", secret.id)).toBe(true);

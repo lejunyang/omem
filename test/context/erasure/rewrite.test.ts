@@ -38,7 +38,7 @@ async function setup(app: App) {
   const chat = (await one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_wang'"))!.id;
   const doc = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/duty", title: "值班", text: "值班两周一轮\n交接在周一上午\n交接单放在共享目录" })).id;
   await writePage(app, space, "duty", { meta: { title: "值班", summary: "值班怎么排" }, body: [
-    "# 值班", "", `两周一轮，小王调走以后由小林接。[聊天](src:${chat}#L1-L2) [值班](src:${doc}#L1)`, "", "接的人先看交接单。另外周一上午交接。[值班](src:" + doc + "#L2)", "", `小王要去别的城市。[聊天](src:${chat}#L1)`,
+    "# 值班", "", `两周一轮，小王调走以后由小林接。[聊天](src:${chat}#L1-L2) [值班](src:${doc}#L1)`, "", `接的人先看交接单。另外周一上午交接。[值班](omem://spaces/${space}/sources/文档/值班.md#L2)`, "", `小王要去别的城市。[聊天](src:${chat}#L1)`,
   ].join("\n") });
   return { space, chat, doc };
 }
