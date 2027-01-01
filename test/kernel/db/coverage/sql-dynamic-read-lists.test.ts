@@ -43,7 +43,7 @@ it("检索构造的只读 SQL 在临时库执行，各类全文查询保留生�
     expect(hits.map(h => h.type).sort()).toEqual(["chunk", "memory", "page", "requirement"]);
     expect(text.mock.calls.map(call => call[2]).sort()).toEqual(["chunk", "row"]);
     expect(query.mock.calls.length + text.mock.calls.length).toBeGreaterThan(3);
-    expect(await search(app, "absentIdentifier", { userId: "owner", spaces: ["personal"], only: ["memory"] })).toEqual([]);
+    expect(await search(app, "unmatched", { userId: "owner", spaces: ["personal"], only: ["memory"] })).toEqual([]);
   } finally { query.mockRestore(); text.mockRestore(); readProcess.closeReadProcess(app); }
 });
 
