@@ -4,7 +4,7 @@ import { HttpError, sha256 } from "../../../core/util.ts";
 import { DEF_DIR, isDefinitionPath } from "../../metrics/definitions.ts";
 import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
 import { entryCite } from "../../sources/shared/cites.ts";
-import { markdownLinks, evidence } from "./markdown.ts";
+import { markdownLinks, evidence, withoutLines } from "./markdown.ts";
 import { addressOf, hrefFor, type Address } from "./address.ts";
 
 type Row = { id: string; space_id: string; kind: string; title: string; uri: string; deleted_at: string | null };
@@ -108,14 +108,21 @@ export async function sourceAddress(app: App, ref: string): Promise<Address | nu
   return await sourceAt(app, alternate) === row.id ? alternate : null;
 }
 
-/** 只做身份换算。读正文还须通过 resolveAddress 或原有受众检查。 */
-export async function sourceAt(app: App, a: Address): Promise<string | null> {
-  if (a.kind !== "sources" && a.kind !== "definitions") return null;
-  const bound = await reserved(app, a);
-  if (bound) return bound;
-  const rows = await matches(app, a);
-  return rows.length === 1 && !rows[0].deleted_at ? rows[0].id : null;
+/** 只做身份换算，一起查，按去掉行段的地址返回编号。读正文还须通过 resolveAddress 或原有受众检查。 */
+export async function sourcesAt(app: App, addresses: readonly Address[]) {
+  const asked = new Map(addresses.filter(evidence).map(a => [addressKey(a), a])), found = new Map<string, string>();
+  if (!asked.size) return found;
+  const bound = new Map((await all<{ address_key: string; source_ref: string }>(app.db,
+    "select address_key, source_ref from source_addresses where address_key in (select value from json_each(?))",
+    JSON.stringify([...asked.keys()]))).map(r => [r.address_key, r.source_ref]));
+  for (const [key, a] of asked) {
+    const rows = bound.has(key) ? [] : await matches(app, a);
+    const ref = bound.get(key) ?? (rows.length === 1 && !rows[0].deleted_at ? rows[0].id : null);
+    if (ref) found.set(withoutLines(a), ref);
+  }
+  return found;
 }
+export const sourceAt = async (app: App, a: Address) => (await sourcesAt(app, [a])).get(withoutLines(a)) ?? null;
 
 /** 只在页面落盘的同一事务中调用。并发占用、撤回、重名不重定向。 */
 export async function bindSourceAddress(app: App, a: Address, ref: string) {
@@ -130,10 +137,5 @@ export async function bindSourceAddress(app: App, a: Address, ref: string) {
 
 /** 只为回执匹配已提及的目标，不代替阅读权限检查。 */
 export async function citedAddresses(app: App, text: string) {
-  const ids = new Set<string>();
-  for (const { target } of markdownLinks(text)) if (target && evidence(target)) {
-    const id = await sourceAt(app, target);
-    if (id) ids.add(id);
-  }
-  return ids;
+  return new Set((await sourcesAt(app, markdownLinks(text).flatMap(l => l.target ?? []))).values());
 }

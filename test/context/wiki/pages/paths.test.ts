@@ -106,7 +106,7 @@ it("旧稿经工具发布为相对页链与可读依据，显示、查找、回�
   expect(read.isError, read.text).toBe(false);
   expect(read.text).toContain("两天后到账");
   expect(read.text).not.toContain("先核对渠道");
-  expect(read.text).toContain(href);
+  expect(read.text).toContain(`渠道说明.md:2-3](src:${source.id}#L2-L3)`);
   const rules = await callTool(ctx, "read_page", { page: "../规则/到账时限.md#例外", from_page: "指南/出款" });
   expect(rules.isError, rules.text).toBe(false);
   expect(rules.text).toContain("具体规则");
