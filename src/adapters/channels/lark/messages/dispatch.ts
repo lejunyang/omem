@@ -1,3 +1,4 @@
+import { setImmediate as yieldLoop } from "node:timers/promises";
 import { dbStart, dbTurn } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
@@ -165,19 +166,27 @@ export async function dispatchLarkMessages(app: App, d: Bot | Personal | Member 
   const [watch, ruleEvents, ...rest] = LARK_DISPATCH_ORDER.personal;
   return inOrder(single ? [ruleEvents, watch, ...rest] : LARK_DISPATCH_ORDER.personal, {
     watch: () => routeWatchedMessages(app, chatId, name, watched, { ownerId: d.owner }),
-    ruleEvents: () => d.ruleEvents().catch(() => null).then(batch => {
+    ruleEvents: () => d.ruleEvents().catch(() => null).then(async batch => {
       events = batch;
       if (!single) return;
       const byId = new Map(batch?.map(e => [e.message?.id, e]));
       const choose = extensions("replyCandidates")[0];
-      return Promise.all(messages.map(async (m, i) => dbTurn(async () => {
-        const e = byId.get(m.message_id);
-        const direct = e?.message?.botWillAnswer;
-        const facts = e && !direct && choose ? await choose(app, e) : {};
-        await claimMessage(app, d.userId, m.message_id, { ...facts, direct,
-          watchMs: await watchReplyWindow(app, d.userId, chatId, watched[i], { ownerId: d.owner }),
-          mention: await mentionCandidate(app, d.kind, m, d.owner) });
-      })));
+      // Queuing the entire history as child turns would hold the parent's turn
+      // until the last claim. Leave room for other writers between groups.
+      let failure: { cause: unknown } | undefined;
+      for (const [i, m] of messages.entries()) {
+        if (i && i % 16 === 0) await yieldLoop();
+        await dbTurn(async () => {
+          const e = byId.get(m.message_id);
+          const direct = e?.message?.botWillAnswer;
+          const facts = e && !direct && choose ? await choose(app, e) : {};
+          await claimMessage(app, d.userId, m.message_id, { ...facts, direct,
+            watchMs: await watchReplyWindow(app, d.userId, chatId, watched[i], { ownerId: d.owner }),
+            mention: await mentionCandidate(app, d.kind, m, d.owner) });
+        }).catch(cause => { failure ??= { cause }; });
+      }
+      // As with the original parallel calls, a failed claim doesn't cancel the others.
+      if (failure) throw failure.cause;
     }),
     // 发出整批事件时规则同步登记正在判断的消息，随后才唤醒提前找到的“有人找你”。
     rules() { if (events) return emitChannelEvents(app, events).catch(() => {}); },

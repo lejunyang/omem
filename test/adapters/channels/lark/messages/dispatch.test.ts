@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../../src/core/app.ts";
+import { dbAfter, dbTurn, one, run } from "../../../../../src/core/db.ts";
 import * as channel from "../../../../../src/kernel/channels/events.ts";
 import * as rules from "../../../../../src/loops/rules/engine.ts";
 import { rulesJudging } from "../../../../../src/loops/rules/store.ts";
@@ -147,6 +148,48 @@ it.each(["groupAnswer", "situationQuestion"] as const)("%s 接手后记下当场
   expect(input.markAddressed).toHaveBeenCalledWith(app, "lark:om_1");
   expect(direct).toHaveBeenCalledWith(app, chatId, "om_1");
   expect(input.result).toEqual({ addressed: false, ruled: null });
+});
+
+it("大批消息按顺序认领，中途允许另一会话写入，认领完才开始分发", async () => {
+  const app = await testApp();
+  testLarkConfig(app).replyClaim = "single";
+  const messages = Array.from({ length: 70 }, (_, i) => ({ ...batch.messages[0], message_id: `om_${i}` }));
+  const order: string[] = [];
+  const marks: number[] = [];
+  let seen = -1, writer: Promise<void> | undefined;
+  vi.spyOn(watch, "watchReplyWindow").mockImplementation(async (app, _, __, m) => {
+    await one(app.db, "select 1");
+    order.push(m.id);
+    writer ??= dbAfter(async () => {
+      await run(app.db, "insert into kv(key,value) values(?,?)", "test-dispatch-writer", "ready");
+      seen = order.length;
+    });
+    return null;
+  });
+  vi.spyOn(mentions, "mentionCandidate").mockResolvedValue(false);
+  vi.spyOn(watch, "routeWatchedMessages").mockImplementation(async () => { marks.push(order.length); return 0; });
+  vi.spyOn(channel, "emitChannelEvents").mockImplementation(async () => { marks.push(order.length); });
+  vi.spyOn(mentions, "queueMention").mockResolvedValue(null);
+  try {
+    await dbTurn(() => dispatchLarkMessages(app, { ...batch, messages, userId: "owner", owner,
+      kind: "group", route: "personal", ruleEvents: async () => [] }));
+    await writer;
+    expect(seen).toBeGreaterThan(0);
+    expect(seen).toBeLessThan(messages.length);
+    expect(order).toEqual(messages.map(m => m.message_id));
+    expect(marks).toEqual([messages.length, messages.length]);
+  } finally { app.db.close(); }
+});
+
+it("一条消息的认领失败仍会核对余下消息，并报出第一个错误", async () => {
+  const app = await testApp();
+  testLarkConfig(app).replyClaim = "single";
+  const check = vi.spyOn(watch, "watchReplyWindow").mockRejectedValueOnce(new Error("首条失败")).mockRejectedValueOnce(new Error("另一条失败"));
+  try {
+    await expect(dispatchLarkMessages(app, { ...batch, userId: "owner", owner,
+      kind: "group", route: "personal", ruleEvents: async () => [] })).rejects.toThrow("首条失败");
+    expect(check).toHaveBeenCalledTimes(batch.messages.length);
+  } finally { app.db.close(); }
 });
 
 it("本人采集构造规则事件失败仍给有人找你", async () => {

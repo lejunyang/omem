@@ -59,7 +59,8 @@ it("finds a source by its address alone through an index", async () => {
       "select id, title, space_id from sources where uri = ? and deleted_at is null limit 1",
       "select captured_at from sources where uri = ? order by captured_at limit 1",
     ]) {
-      const detail = await expectIndex(app, sql, ["lark:oc_example"], /SEARCH sources USING INDEX sources_uri/, ["sources_uri"], "sources");
+      const detail = await expectIndex(app, sql, ["lark:oc_example"],
+        /SEARCH sources USING (?:COVERING )?INDEX sources_uri(?:_route)? \(uri=\?(?: AND deleted_at=\?)?\)/, ["sources_uri", "sources_uri_route"], "sources");
       if (detail !== null) expect(detail).not.toMatch(/SCAN sources\b/);
     }
   } finally { app.db.close(); }

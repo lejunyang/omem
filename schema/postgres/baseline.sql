@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 340；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 341；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -2139,6 +2139,9 @@ CREATE INDEX source_versions_hash on source_versions(hash);
 
 -- index: source_versions_source
 CREATE INDEX source_versions_source on source_versions(source_id, valid_to);
+
+-- index: sources_uri_route
+CREATE INDEX sources_uri_route on sources(uri,deleted_at,captured_at,space_id);
 
 -- index: sources_address_title
 CREATE INDEX sources_address_title on sources(space_id,kind,title);

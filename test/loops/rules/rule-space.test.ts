@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as routing from "../../../src/kernel/identity/capture-space.ts";
+import { dispatchRuleEvent, replyCandidates } from "../../../src/loops/rules/engine.ts";
 import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
@@ -45,6 +47,30 @@ async function memberTurn(app: Awaited<ReturnType<typeof testApp>>, opts: { rule
   const ctx: ToolContext = { app, runId: task.id, spaceId: home, spaces, writable: spaces, tools: null, actor: "agent", userId: id, role: "assistant" };
   return { id, ctx, home, thread };
 }
+
+it("多条同类规则各阶段只查一次消息归属，下次判断重新核对", async () => {
+  const app = await fixture();
+  for (let i = 0; i < 6; i++) await saveRule(app, { ...notice, name: `项目提醒${i}`, description: "收集退款反馈",
+    enabled: true, spaceId: i % 2 ? "project-a" : "project-b" } as never);
+  const event = { kind: "message" as const, via: "test" as const, key: "lark:om_test", at: new Date().toISOString(),
+    chat: { id: "oc_test", name: "项目群", kind: "group" as const },
+    message: { id: "om_test", text: "同步进展", type: "text", mentionsOwner: false, mentionsBot: false } };
+  const check = vi.spyOn(routing, "hostCaptureSpace").mockResolvedValue("project-a");
+  const matches: string[] = [];
+  const match = () => dispatchRuleEvent(app, event, rule => { matches.push(rule.spaceId!); return false; });
+  try {
+    await replyCandidates(app, event);
+    expect(check).toHaveBeenCalledTimes(1);
+    await match();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(matches).toEqual(Array(3).fill("project-a"));
+    matches.length = 0;
+    check.mockResolvedValue("project-b");
+    await match();
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(matches).toEqual(Array(3).fill("project-b"));
+  } finally { check.mockRestore(); }
+});
 
 describe("save_rule 指定空间", () => {
   it("本人在个人空间的对话里把规则建进业务空间，回执写明空间", async () => {

@@ -1,3 +1,4 @@
+import { setImmediate as yieldLoop } from "node:timers/promises";
 import { seqFilter, seqMap, seqSome } from "../../core/seq.ts";
 import { captureSpace, hostCaptureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
 import { moduleConfig } from "../../kernel/modules/config.ts";
@@ -53,8 +54,9 @@ export async function replyCandidates(app: App, e: RuleEvent, fastRules?: Rule[]
   const followed = e.chat && await followedTopic(app, e.chat.id, e.message.topicId);
   const code = new Map<string, Decision>();
   const direct = await directlyAsked(app, e);
+  const scope = chatScope(app, e);
   for (const r of fastRules ?? await listRules(app, { enabledOnly: true })) {
-    if (r.trigger.event !== "message" || !ruleCanRun(r) || !await inScope(app, r, e)) continue;
+    if (r.trigger.event !== "message" || !ruleCanRun(r) || !await scope(r)) continue;
     if (r.temporary && r.temporary.expiresAt < e.at) continue;
     const by = r.temporary?.setBy;
     if (by && (by.userId ?? await runUser(app, by.runId)) !== userId) continue;
@@ -102,7 +104,8 @@ export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule)
     await messageClaims(app, { channel: "lark", messageId: e.message.id, entry: "situation", userId: (await hostAccount(app)).userId }).skip();
   let rules: Rule[];
   try {
-    rules = await seqFilter(await listRules(app, { enabledOnly: true }), async (r) => ruleCanRun(r) && r.trigger.event === e.kind && meetingFromOk(r, e) && await inScope(app, r, e) && (!only || only(r)));
+    const scope = chatScope(app, e);
+    rules = await seqFilter(await listRules(app, { enabledOnly: true }), async (r) => ruleCanRun(r) && r.trigger.event === e.kind && meetingFromOk(r, e) && await scope(r) && (!only || only(r)));
   } catch {
     return;
   }
@@ -136,12 +139,19 @@ export function meetingFromOk(r: Pick<Rule, "trigger">, e: RuleEvent) {
   return from === "group" ? !!e.meeting?.chat : e.meeting?.ownerIn !== false;
 }
 
+// Only for the rules being matched against this one event. Dispatch checks again
+// after the candidate pass, and the next message can have a different binding.
+function chatScope(app: App, e: RuleEvent) {
+  let home: Promise<string> | undefined;
+  return (r: Rule) => inScope(app, r, e, id => home ??= hostCaptureSpace(app, "lark", id));
+}
+
 /**
  * A rule set to one space sees that space's chats, documents and the objects of its items; a document
  * rule with links, only those documents; an object rule, the kind and new states it names.
  */
-async function inScope(app: App, r: Rule, e: RuleEvent) {
-  if (r.spaceId && e.chat && r.spaceId !== await hostCaptureSpace(app, "lark", e.chat.id)) return false;
+async function inScope(app: App, r: Rule, e: RuleEvent, home = (id: string) => hostCaptureSpace(app, "lark", id)) {
+  if (r.spaceId && e.chat && r.spaceId !== await home(e.chat.id)) return false;
   // A document with no known space reaches a space rule only when the rule names that document itself
   // (its links are checked below); otherwise space rules see only documents filed in their space.
   if (r.spaceId && e.doc && r.spaceId !== e.doc.space && (e.doc.space || !r.trigger.docs?.length)) return false;
@@ -179,6 +189,8 @@ export async function dispatchRuleEvents(app: App, events: RuleEvent[]) {
   let next = 0;
   try {
     for (const e of await snapshotRuleEvents(app, events)) {
+      // Keep the judging markers and frozen origins, but let queued database writers in.
+      if (next && next % 16 === 0) await yieldLoop();
       next++;
       try { await dispatchRuleEvent(app, e); }
       finally { await endJudging(app, e.key); }
@@ -199,7 +211,8 @@ export const ownRulesDone = (app: App) => ownQueue.get(app) ?? Promise.resolve()
 export function dispatchOwnRules(app: App, events: RuleEvent[]): Promise<void> {
   const next = ownRulesDone(app).then(async () => dbAfter(async () => {
     if (!rulesEnabled()) return;
-    for (const e of events) {
+    for (const [i, e] of events.entries()) {
+      if (i && i % 16 === 0) await yieldLoop();
       const seen = new Map<string, Promise<RuleEvent | null>>();
       for (const rule of await ownRuleRows(app, { enabledOnly: true })) {
         if (rule.trigger.event !== e.kind || !await inScope(app, rule, e) || await ownRuleStop(app, rule)) continue;

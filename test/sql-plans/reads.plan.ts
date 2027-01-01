@@ -1,11 +1,13 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import { findLarkDoc } from "../../src/adapters/channels/lark/docs/links.ts";
 import { readProcess } from "../../src/context/search/read-process.ts";
+import { upsertSource } from "../../src/context/sources/store.ts";
 import * as db from "../../src/core/db.ts";
 import { addRunEvent, createRun } from "../../src/kernel/agent/run/runs.ts";
 import { readSandboxAssets } from "../../src/kernel/agent/sandbox/sandbox-assets.ts";
 import { diag, toolLatency } from "../../src/kernel/peers/peer-exec.ts";
-import { postgresPlan, sqlitePlan } from "../db-backends.ts";
+import { existingChatSpace } from "../../src/kernel/identity/capture-space.ts";
+import { postgresPlan, queryPlan, sqlitePlan } from "../db-backends.ts";
 import { sqliteTestApp, testApp } from "../helpers.ts";
 import { sandboxAssetsFixture } from "../kernel/agent/sandbox/sandbox-assets-fixture.ts";
 
@@ -59,6 +61,29 @@ it("沙箱主线程不枚举附件和产物，批量 SQL 按空间和材料定�
   const artifacts = await plan("run_artifacts a", ["run_artifacts_space_run"]);
   if (artifacts.sqlite) expect(artifacts.sqlite).toMatch(/SEARCH a USING COVERING INDEX run_artifacts_space_run \(space_id=\?\)/);
   else expect(artifacts.postgres).toMatch(/Index Cond: \(+space_id = /);
+});
+
+it("从已有副本查会话归属只做一次定位，不读聊天正文所在的页", async () => {
+  const app = await openApp();
+  const save = (chat: string, text: string) => upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${chat}`, title: "项目 A 的消息", text });
+  await save("oc_history", "处理进度");
+  const calls = vi.spyOn(db, "all");
+  async function locate() {
+    calls.mockClear();
+    expect(await existingChatSpace(app, "lark", "oc_history", "owner")).toBe("personal");
+    const matches = calls.mock.calls.filter(([, sql]) => sql.includes("from sources"));
+    expect(matches).toHaveLength(1);
+    return matches[0];
+  }
+  await locate();
+  await save("oc_history", "处理进度\n".repeat(1500));
+  for (let i = 0; i < 20; i++) await save(`oc_other_${i}`, "其他会话");
+  const [, sql, ...params] = await locate();
+  const { sqlite } = await queryPlan(app.db, sql, params, ["sources_uri_route"]);
+  if (sqlite) {
+    expect(sqlite).toMatch(/SEARCH s USING COVERING INDEX sources_uri_route \(uri=\? AND deleted_at=\?\)/);
+    expect(sqlite).not.toContain("TEMP B-TREE");
+  }
 });
 
 it("文档查重在 SQLite 按当前空间和迁出空间分别定位", async () => {

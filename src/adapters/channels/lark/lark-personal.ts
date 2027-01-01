@@ -1,3 +1,4 @@
+import { setImmediate as yieldLoop } from "node:timers/promises";
 import { seqFilter, seqMap, seqSome } from "../../../core/seq.ts";
 import { sharedCopyFor } from "../../../kernel/identity/capture-space.ts";
 import { captureBook, LeftOut, noteNotKept, refused, type Bound, type CaptureFacts } from "../../../kernel/identity/capture/rules.ts";
@@ -114,7 +115,10 @@ export async function ruleEvents(app: App, chat: Pick<LarkChat, "chatId" | "name
   const where = { id: chat.chatId, name: chat.name, kind: chat.mode === "p2p" ? ("p2p" as const) : ("group" as const),
     users: chat.mode === "p2p" ? undefined : await groupUserCount(app, chat.chatId) };
   const out: ChannelEvent[] = first ? [{ key: `chat-new:${chat.chatId}`, kind: "chat-new", at: new Date().toISOString(), chat: where, via: "capture" }] : [];
-  for (const m of messages) if (m.msg_type !== "system") out.push(await capturedRuleMessage(app, where, m, owner));
+  for (const [i, m] of messages.entries()) {
+    if (i && i % 64 === 0) await yieldLoop();
+    if (m.msg_type !== "system") out.push(await capturedRuleMessage(app, where, m, owner));
+  }
   return out;
 }
 
