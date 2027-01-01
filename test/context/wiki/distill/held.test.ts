@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../../../../src/main.ts";
 import { one, run } from "../../../../src/core/db.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { writingQueue } from "../../../../src/context/wiki/distill/queue.ts";
 import { distillStats, nextBatch, nominate, scheduleDistill } from "../../../../src/context/wiki/distill.ts";
 import { HOLDS } from "../../../../src/context/wiki/distill/held.ts";
@@ -71,6 +71,23 @@ it("巡检只在符合排队条件时计时，按设置暂缓、重排和转空�
 const waits = async () => (await distillStats(app, { from: "2000", to: "3000", spaces: null })).waits;
 
 describe("页面提名先等着", () => {
+  it("只关闭本空间自动补写，空库不自动起草，明确点名和其他空间仍能写", async () => {
+    await createSpace(app, { id: "repo", name: "示例仓库", kind: "repo" });
+    for (const id of ["shop", "repo"]) await updateSpace(app, id, { settings: { wikiAutoWrite: false } });
+    const page = await propose("订单退款流程", { by: "ask" });
+    const issue = await propose("安装出现报错如何处理", { space: "repo", by: "ask", kind: "case" });
+    expect(await waits()).toEqual(new Map([[page, HOLDS.manual], [issue, HOLDS.manual]]));
+    expect(await line()).toEqual(new Set());
+    expect((await scheduleDistill(app, Date.now() + 3 * DAY)).some(r => r.kind === "wiki-plan")).toBe(false);
+    const other = await propose("个人差旅提醒", { by: "ask", space: "personal" });
+    expect(await line()).toEqual(new Set([other]));
+    await run(app.db, "update distill_nominations set status='rejected' where id=?", other);
+    await decideNomination(app, page, { status: "pending", note: "核实后写这一条" });
+    expect(await line()).toEqual(new Set([page]));
+    await updateSpace(app, "repo", { settings: { wikiAutoWrite: true } });
+    expect((await waits()).get(issue)).toBe("等这个空间的目录提纲");
+  });
+
   it("只写有人问过的：推测来的（包括读文档读到的案例）等到有人问，真处理过的、回答时提的、本人让写的、最近有人看的页照写", async () => {
     const guess = await propose("退款到账时间按渠道区分");
     const asked = await propose("优惠券叠加规则", { by: "ask" });

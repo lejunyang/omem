@@ -14,6 +14,8 @@
  */
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
+import { listSpaces } from "../../core/spaces.ts";
+import { allowsPageWriting } from "./auto-writing.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { refsVisible } from "../sources/findings.ts";
 import { json, newId, now } from "../../core/util.ts";
@@ -183,6 +185,8 @@ export async function nightlyQuestionCandidates(app: App, day = new Date().toISO
   const busy = (await all<{ space_id: string | null }>(app.db, `select space_id from runs where status in ('queued','running') and kind = 'wiki-resolve'
     union select space_id from runs where status in ('done','failed','cancelled') and created_at >= ? and kind = 'wiki-resolve' and json_extract(input, '$.nightly') = ?`,
     `${day}T00:00:00.000Z`, day)).flatMap((r) => (r.space_id ? [r.space_id] : []));
+  // 先排除不自动补写的空间，再取当晚名额，避免高频旧问题挡住其他空间。
+  for (const space of await listSpaces(app)) if (!allowsPageWriting(space)) busy.push(space.id);
   const retryBefore = new Date(Date.parse(`${day}T00:00:00.000Z`) - RETRY_DAYS * 86400_000).toISOString();
   return (await all<Row>(app.db, `select * from (select q.*, ${reads30Sql} reads30 from wiki_questions q where q.status in ('open','needs-owner')
     ${busy.length ? `and q.space_id not in (${busy.map(() => "?").join(",")})` : ""})

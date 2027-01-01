@@ -11,7 +11,7 @@ import { createRun, registerHandler, ResumeRunAt, type RunContext } from "../../
 import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
 import { UNOPENED_PAGE_DAYS, unopenedWikiPages } from "../../search/search-log.ts";
-import { wikiWritesItself } from "../../wiki/auto-writing.ts";
+import { allowsPageWriting, wikiWritesItself } from "../../wiki/auto-writing.ts";
 import { checkPublished, FACT_KINDS, isWrong, pageChecks, type Finding } from "../../wiki/verify.ts";
 import { auditLevel, levelCandidates, personalLevelCheck } from "./levels.ts";
 import { aiText, aiTextLabel } from "../../../kernel/agent/ai/model-names.ts";
@@ -443,6 +443,8 @@ async function sendBack(ctx: RunContext, rows: AuditRow[]): Promise<AuditRow[]> 
   const { sendPagesBack } = await import("../../wiki/generate.ts");
   const sent: AuditRow[] = [];
   for (const spaceId of new Set(rows.map((r) => r.spaceId))) {
+    const space = await findSpace(app, spaceId);
+    if (!space || !allowsPageWriting(space)) continue;
     const { userId } = await requireHostAccount(app, await runUser(app, ctx.run.id));
     const readable = await runReadScope(app, ctx.run.id, [spaceId, ...await relatedIds(app, spaceId)]);
     if (!readable.includes(spaceId)) continue;

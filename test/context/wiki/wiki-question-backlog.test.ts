@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { one, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionCounts, reopenQuestion, updateQuestion } from "../../../src/context/wiki/questions.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -88,6 +88,9 @@ describe("Wiki question backlog selection and lapse", () => {
     app.config.wiki.autoWrite = false;
     expect(await resolveNightly(app)).toEqual({ lapsed: 1, questions: 0, runs: [] });
     app.config.wiki.autoWrite = true;
+    await updateSpace(app, "personal", { settings: { wikiAutoWrite: false } });
+    expect((await nightlyQuestionCandidates(app)).map(q => q.id)).toEqual([a1]);
+    await updateSpace(app, "personal", { settings: { wikiAutoWrite: true } });
     const first = await resolveNightly(app);
     expect(first).toMatchObject({ lapsed: 0, questions: 2 });
     expect(first.runs).toHaveLength(1);

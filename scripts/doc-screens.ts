@@ -3880,6 +3880,20 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("option", { name: /退款前端/ }).waitFor();
     await p.waitForTimeout(250);
   } },
+  { name: "settings-wiki-writing", path: "/settings?tab=spaces&space=refund-web", space: "refund-web",
+    init: { "omem.settings.spaces.open": '["refund"]' }, before: async p => {
+      await deviceSettings(p);
+      await p.route("**/api/spaces", async route => {
+        const rows = await (await route.fetch()).json();
+        await route.fulfill({ json: rows.map((s: { id: string; settings: object }) => s.id === "refund-web"
+          ? { ...s, settings: { ...s.settings, wikiAutoWrite: false, autoOrganize: false, tour: "manual" } } : s) });
+      });
+    }, prepare: async p => {
+      const heading = p.getByRole("heading", { name: "自动整理", exact: true });
+      await heading.waitFor();
+      await heading.evaluate(el => el.scrollIntoView({ block: "start" }));
+      await p.mouse.move(4, 4);
+    } },
   { name: "settings-peer-space", path: "/settings?tab=spaces&space=billing-rules", before: async p => {
     await deviceSettings(p);
     const subscription = { id: "billing-rules", name: "订单结算规则（billing）", kind: "topic", description: "在线引用 billing 的「订单结算规则」，打开时核对权限。", rootPath: null,
