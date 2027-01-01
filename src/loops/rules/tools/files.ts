@@ -13,7 +13,7 @@ import { findSourceByUri } from "../../../context/sources/store.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { sourceRoute } from "../../../context/sources/intake/archive.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
-import { ownTurn, turnLine } from "../../../kernel/tools/turn.ts";
+import { materialReadScope, ownTurn, turnLine } from "../../../kernel/tools/turn.ts";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 
@@ -69,7 +69,8 @@ export function registerWriteFileTool() {
             const there = await at(target);
             if (here && !here.deletedAt && !there) {
               checkWorkBase(here, a.mode, base);
-              const moved = await moveWorkFile(ctx.app, here.id, target, `跟着${m.why}`, "follow");
+              const moved = await moveWorkFile(ctx.app, here.id, target, `跟着${m.why}`, "follow", undefined,
+                { readers: readersFor(ctx), evidenceSpaces: materialReadScope(ctx) });
               if (base) base = workRevision(moved);
             }
             spaceId = target;
@@ -77,7 +78,7 @@ export function registerWriteFileTool() {
           }
         }
         if (isDefinitionPath(uri)) await requirePerm(ctx.app, ctx.userId, "wiki.write", spaceId);
-        return writeWorkFile(ctx.app, { readers: readersFor(ctx), spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, base,
+        return writeWorkFile(ctx.app, { readers: readersFor(ctx), evidenceSpaces: materialReadScope(ctx), spaceId, path: a.path, title: a.title, text: a.content, mode: a.mode, base,
           expires: a.expires, product: a.product, links: { item: a.item, rule }, runId: ctx.runId, process: a.process });
       });
       const eventItem = r.created ? a.item ?? (await ownTurn(ctx) && !closedClassOf("items", { kind: "line" }) ? (await turnLine(ctx, "items.operate"))?.id : undefined) : undefined;

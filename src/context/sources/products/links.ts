@@ -9,7 +9,7 @@ import { isDefinitionPath } from "../../metrics/definitions.ts";
 import { workFileHeld, workRevision, type WorkMeta } from "../work.ts";
 import type { Manifest, Original, ProductInput } from "./manifest.ts";
 
-export type Audience = { app: App; readers: readonly string[]; spaces: string[] | null };
+export type Audience = { app: App; readers: readonly string[]; spaces: string[] | null; evidenceSpaces?: readonly string[] | null };
 export async function allowed(a: Audience, source: Source) {
   if (!a.readers.length || source.deletedAt || source.kind !== "work" || closedClassOf("sources", source) ||
       a.spaces && !a.spaces.includes(source.spaceId)) return false;
@@ -48,7 +48,8 @@ export async function inspect(a: Audience, file: Original, kind: "definition" | 
       noteWarning((await notesOf(a.app, [id])).get(id))) return { ...file, state: "review" };
   if (kind === "definition") {
     const { evidenceState } = await import("../../metrics/definition/review.ts");
-    if ((await evidenceState(a.app, source, await sourceText(a.app, source.id), a.readers)).invalid.size)
+    const spaces = a.evidenceSpaces === undefined ? a.spaces : a.evidenceSpaces;
+    if ((await evidenceState(a.app, source, await sourceText(a.app, source.id), a.readers, spaces)).invalid.size)
       return { ...file, state: "review" };
   }
   return { ...file, state: "current" };

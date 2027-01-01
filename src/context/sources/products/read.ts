@@ -4,6 +4,7 @@ import { HttpError, json } from "../../../core/util.ts";
 import { canAccessRun, runAudienceFor } from "../../../kernel/identity/permissions.ts";
 import { runKeptFrom } from "../../../kernel/agent/run/run-writes.ts";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
+import { materialReadScope } from "../../../kernel/tools/turn.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { getSource, type Source } from "../store.ts";
 import { workRevision, type WorkMeta } from "../work.ts";
@@ -14,7 +15,7 @@ import { productOf } from "./store.ts";
 export const workAudience = (ctx: ToolContext): Audience | undefined =>
   ctx.view || ctx.shadow || ctx.boardAccess || ctx.incomingWork || ctx.role === "guest" || ctx.role === "front-desk" ||
     ctx.commandHomeUser === null ? undefined : { app: ctx.app, readers: readersFor(ctx),
-      spaces: ctx.sourceSpaces ? ctx.sourceSpaces.filter(space => !ctx.spaces || ctx.spaces.includes(space)) : ctx.spaces };
+      spaces: materialReadScope(ctx) };
 
 async function runLink(a: Audience, id: string | null | undefined) {
   if (!id || !a.readers.length) return;
@@ -26,7 +27,7 @@ async function runLink(a: Audience, id: string | null | undefined) {
 }
 
 async function checked(a: Audience, report: Source, data: Manifest) {
-  const local = { ...a, spaces: [report.spaceId] };
+  const local = { ...a, spaces: [report.spaceId], evidenceSpaces: a.spaces };
   const definitions = await seqMap(data.definitions ?? [], ref => inspect(local, ref, "definition"));
   const previous = data.previous && await inspect(local, data.previous, "previous");
   const batches = await seqMap(data.batches, async b => {

@@ -18,7 +18,7 @@ function sectionOf(heading: string): Section {
   if (/^(?:常见|典型|用户|常用)?(?:问法|问题示例|提问示例)/.test(name)) return "question";
   if (/^(?:怎么查|筛选|去重|过滤|关联条件)/.test(name)) return "filter";
   if (/^(?:依据|证据|来源)/.test(name)) return "basis";
-  if (name === "待确认" || name === "待核实") return "pending";
+  if (/^(?:待确认|待核实)(?:$|[（(：:])/.test(name)) return "pending";
   return "";
 }
 
@@ -39,9 +39,9 @@ const split = (line: string) => line.trim().replace(/^\||(?<!\\)\|$/g, "").split
 const separator = (line: string) => line.includes("|") && split(line).every(s => /^:?-+:?$/.test(s));
 export const filled = (s?: string) => !!s && !/^(?:[-—–…]+|待[补定写核]|待确认|待核实|未知|暂无|未填|TBD|N\/A)$/i.test(s.trim());
 
-export function* entryLines(text: string): Generator<EntryLine> {
+export function* entryLines(text: string, options?: { includeProse?: boolean }): Generator<EntryLine> {
   const lines = text.split(/\r?\n/);
-  let section: Section = "", fence = "", comment = false;
+  let section: Section = "", fence = "", comment = false, pendingLevel = 0;
   let headers: Cell[] = [];
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim();
@@ -56,9 +56,21 @@ export function* entryLines(text: string): Generator<EntryLine> {
     }
     if (code) { fence = code; headers = []; continue; }
     if (!line || /^(?:    |\t)/.test(raw) || line.startsWith(">")) { headers = []; continue; }
-    const heading = /^#{1,6}\s+(.+)$/.exec(line);
-    if (heading) { section = sectionOf(heading[1]); headers = []; continue; }
-    if (!section) continue;
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (heading) {
+      const level = heading[1].length;
+      if (!pendingLevel || level <= pendingLevel) {
+        section = sectionOf(heading[2]);
+        pendingLevel = section === "pending" ? level : 0;
+      }
+      headers = [];
+      continue;
+    }
+    // 自定义小节仍有可核对的出处。只认正文，不借表头推测它声明了哪些字段。
+    if (!section) {
+      if (options?.includeProse) yield { index, section, text: line };
+      continue;
+    }
     if (line.includes("|")) {
       if (separator(line)) continue;
       if (separator(lines[index + 1] ?? "")) {

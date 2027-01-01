@@ -190,6 +190,25 @@ it("resolves exact URIs through the index without a suffix request, including co
   if (plan.sqlite !== null) expect(plan.sqlite).toMatch(/USING INDEX sources_uri/);
 });
 
+it("限域外和不存在的材料编号都不走路径后缀查询，也不会读到另一份同名文件", async () => {
+  const { app, ctx } = await setup();
+  await createSpace(app, { id: "other", name: "项目 A" });
+  const outside = await upsertSource(app, { spaceId: "other", kind: "note", uri: "notes/one", title: "内部说明", text: "原始规则" });
+  const path = "docs/" + outside.id;
+  const local = await upsertSource(app, { spaceId: "personal", kind: "note", uri: path, title: "本地记录", text: "另一份材料" });
+  const request = vi.spyOn(readProcess(app), "request");
+  const scoped = { ...ctx, spaces: ["personal"] };
+  for (const source of [outside.id, "src:" + outside.id + "#L1", "s0123456780123456789", "se0123456780123456789"]) {
+    const res = await callTool(scoped, "read_source", { source });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("本次可读空间");
+    expect(res.text).not.toMatch(/内部说明|原始规则|另一份材料|项目 A/);
+  }
+  expect((await callTool(scoped, "read_source", { source: path })).text).toContain(local.id);
+  expect((await callTool(ctx, "read_source", { source: outside.id })).text).toContain("原始规则");
+  expect(request.mock.calls.filter(([job]) => job.op === "sql" && job.stage === "resolve-source")).toHaveLength(0);
+});
+
 it("resolves suffixes in the child and keeps multiple-candidate, missing and scope behavior", async () => {
   const { app, ctx } = await setup();
   const source = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "docs/plan.md", title: "计划", text: "后缀正文" });
@@ -207,6 +226,7 @@ it("resolves suffixes in the child and keeps multiple-candidate, missing and sco
   const scoped = await callTool({ ...ctx, spaces: ["personal"] }, "read_source", { source: "scope.md" });
   expect(scoped.isError).toBe(true);
   expect(scoped.text).not.toContain(outside.id);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ stage: "resolve-source", params: ["%scope.md", "personal"] }), 60_000);
 });
 
 it("resolves design URL aliases in the child and preserves ambiguity with exact URIs", async () => {

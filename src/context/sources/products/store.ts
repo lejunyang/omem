@@ -40,7 +40,7 @@ export async function productTerms(app: App, space: string, readable: ReadonlyMa
 }
 
 export async function prepareProduct(app: App, o: { space: string; uri: string; before?: Source; value?: ProductInput;
-  readers?: readonly string[]; process: boolean; base?: string | null }) {
+  readers?: readonly string[]; evidenceSpaces?: readonly string[] | null; process: boolean; base?: string | null }) {
   const current = o.before && await productOf(app, o.before);
   const original = current?.manifest ?? null;
   if (!o.value) {
@@ -51,7 +51,7 @@ export async function prepareProduct(app: App, o: { space: string; uri: string; 
   if (o.process || isDefinitionPath(o.uri) || isCatalogPath(o.uri))
     throw new HttpError(400, "批次清单只写在成果文件上。口径条目、目录和过程记录由成果引用");
   const manifest = mergeProduct(original, o.value, !o.before);
-  await verifyLinks({ app, readers: o.readers ?? [], spaces: [o.space] }, o.before?.id, manifest, o.value);
+  await verifyLinks({ app, readers: o.readers ?? [], spaces: [o.space], evidenceSpaces: o.evidenceSpaces }, o.before?.id, manifest, o.value);
   return { current, manifest, changed: !sameJson(original, manifest) };
 }
 

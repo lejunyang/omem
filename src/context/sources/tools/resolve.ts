@@ -257,11 +257,14 @@ async function findSource(ctx: ToolContext, ref: string, spaceId?: string | null
   if (byId && await canRead(ctx, byId.space_id)) return byId.id;
   const reader = readerOf(ctx);
   if (byId && reader && await readerAccess(ctx.app, reader, byId.id)) return byId.id;
+  // 解析别名和群成员入口之后，编号仍不可用就停下。它不能再匹配另一份同名文件或触发全库后缀扫描。
+  if (byId || /^se?[a-z0-9]{9}[0-9a-f]{10}$/.test(clean))
+    throw new HttpError(404, "找不到材料。请核对编号和本次可读空间，或用 search(scope=\"sources\") 找可读的原文。");
   const sid = spaceId ? await space(ctx, spaceId) : null;
   type Candidate = { id: string; space_id: string; uri: string };
   // Ambiguity errors include paths. Exclude hidden candidates before choosing the first five.
   const allowed = readers.length > 1 ? await readableSourceQuery(ctx.app, readers) : null;
-  const places = spacePredicate(sid ? [sid] : allowed ? scope : null);
+  const places = spacePredicate(sid ? [sid] : scope);
   const filter = `and ${places.sql} and deleted_at is null${allowed ? ` and exists (${allowed.sql} and sources.id=c.id)` : ""}`;
   const params = [...places.params, ...(allowed?.params ?? [])];
   // Exact addresses use sources_uri; only the unindexed suffix lookup needs a separate process.

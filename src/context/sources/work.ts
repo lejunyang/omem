@@ -112,6 +112,8 @@ type WorkInput = {
   base?: string | null;
   /** Authenticated readers of the writing turn. Not provided by the model. */
   readers?: readonly string[];
+  /** 当前运行可读的原件范围。关联空间不自动授予权限。 */
+  evidenceSpaces?: readonly string[] | null;
   /** 本机同步时由宿主核对的 Markdown 修订，不是工具参数。 */
   definitionDiskBase?: string;
   product?: import("./products/manifest.ts").ProductInput;
@@ -169,21 +171,22 @@ async function writeCurrent(app: App, input: WorkInput) {
   const body = input.text.replace(/\r\n?/g, "\n").trimEnd();
   let text = input.mode === "append" && before ? `${before.trimEnd()}\n\n${body}` : body;
   const wiki = isDefinitionPath(uri) ? definitionWiki : null;
+  const spaces = input.evidenceSpaces === undefined && input.runId ? [input.spaceId] : input.evidenceSpaces;
   if (wiki) {
     await wiki.checkDefinitionHome(app, input.spaceId);
-    text = await wiki.definitionEvidence(app, input.spaceId, text, input.readers ?? []);
+    text = await wiki.definitionEvidence(app, input.spaceId, text, input.readers ?? [], spaces);
   }
   if (text.length > MAX) throw new HttpError(400, `工作文件太长（${text.length} 字，上限 ${MAX}）：整理精简，或按时间拆成几个文件`);
   await checkDefinitionWrite(app, input.spaceId, uri.slice(5), text, input.mode);
   const review = isDefinitionPath(uri) ? await (await import("../metrics/definition/review.ts")).prepareDefinition(app, {
-    path: uri, space: input.spaceId, self: alive?.id, base: input.base ?? null, readers: input.readers ?? [],
+    path: uri, space: input.spaceId, spaces, self: alive?.id, base: input.base ?? null, readers: input.readers ?? [],
     before, text, prior: meta.definition,
   }) : undefined;
   // A data definition or the catalog is what others look up: never a process record.
   const looked = isDefinitionPath(uri) || isCatalogPath(uri);
   const process = !looked && (input.process ?? meta.process ?? processByDefault(uri, text.length));
   const { prepareProduct, saveProduct } = await import("./products/store.ts");
-  const report = await prepareProduct(app, { uri, space: input.spaceId, before: alive, readers: input.readers,
+  const report = await prepareProduct(app, { uri, space: input.spaceId, before: alive, readers: input.readers, evidenceSpaces: spaces,
     value: input.product, process, base: input.base });
   const keep = !!wiki || (input.expires === null || input.expires === "never" || input.expires === 0 ? true : input.expires !== undefined ? false : !!meta.keep);
   // A process record expires PROCESS_DAYS after its last write unless its writer said otherwise.
@@ -214,7 +217,7 @@ async function writeCurrent(app: App, input: WorkInput) {
   await fileAsProcess(app, r.id, process);
   const saved = await getSource(app, r.id);
   if (wiki && saved.visibility === "space") {
-    const publish = await wiki.definitionPublisher(app, input.spaceId);
+    const publish = await wiki.definitionPublisher(app, input.spaceId, spaces, input.readers);
     await wiki.saveDefinition(app, { source: saved, priorHash: alive?.hash, publication: await publish(text), diskBase: input.definitionDiskBase });
   }
   if (!alive || r.status !== "unchanged" || metadataChanged) await saveProduct(app, saved, report, !alive, input.runId ?? null);
@@ -288,7 +291,8 @@ export async function listWorkFiles(app: App, opts: { item?: string; rule?: stri
  * Move a working file to another space, to another path, or both. The id stays, so `src:` citations still
  * open it; the old place is not kept (a file's path is where it is filed, not part of what it says).
  */
-export async function moveWorkFile(app: App, id: string, target: string, reason: string, mode: "manual" | "follow" = "manual", path?: string) {
+export async function moveWorkFile(app: App, id: string, target: string, reason: string, mode: "manual" | "follow" = "manual",
+  path?: string, scope: Pick<WorkInput, "readers" | "evidenceSpaces"> = {}) {
   const s = await getSource(app, id);
   if (s.kind !== "work") throw new HttpError(400, "不是工作文件");
   if (s.deletedAt) throw new HttpError(409, "材料已删除");
@@ -307,7 +311,15 @@ export async function moveWorkFile(app: App, id: string, target: string, reason:
       throw new HttpError(409, "原文包含个人空间的工作记录。请用口径晋升核对团队能读的依据和公开范围。");
     if (targetDefinition) {
       await definitionWiki.checkDefinitionHome(app, target);
-      await checkDefinitionWrite(app, target, uri, await sourceText(app, id), "replace", current);
+      const body = await sourceText(app, id);
+      await checkDefinitionWrite(app, target, uri, body, "replace", current);
+      if (fromDefinition && target !== s.spaceId) {
+        const { definitionAudience } = await import("../metrics/definition/scope.ts");
+        const { evidenceState } = await import("../metrics/definition/review.ts");
+        const readers = await definitionAudience(app, target, scope.readers ?? []);
+        const proof = await evidenceState(app, { ...current, spaceId: target }, body, readers, scope.evidenceSpaces);
+        if (proof.invalid.size) throw new HttpError(409, "目标空间无法核实这份口径的依据，请先核对关联、权限和原件");
+      }
     }
     // The destination tombstone makes way only after all checks pass.
     if (there) await purgeSource(app, there.id);
@@ -315,7 +327,7 @@ export async function moveWorkFile(app: App, id: string, target: string, reason:
     await run(app.db, "update chunks set space_id = ? where source_id = ?", target, id);
     if (fromDefinition) await removeDefinition(app, id);
     if (targetDefinition && current.visibility === "space") {
-      const publish = await definitionWiki.definitionPublisher(app, target);
+      const publish = await definitionWiki.definitionPublisher(app, target, scope.evidenceSpaces, scope.readers);
       await definitionWiki.saveDefinition(app, { source: await getSource(app, id), publication: await publish(await sourceText(app, id)) });
     }
     await run(app.db, "insert into source_moves(source_id, from_space, to_space, reason, at, mode) values(?,?,?,?,?,?)", id, s.spaceId, target, uri === s.uri ? reason : `${reason}（${s.uri.slice(5)} → ${uri.slice(5)}）`, now(), mode);
