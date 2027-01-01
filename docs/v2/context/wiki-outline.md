@@ -2,7 +2,7 @@
 
 空间的**目录提纲**规定 Wiki 收什么、栏目顺序、页面类型、目录路径和正文写法。栏目总数不限。新空间建议从三到六个栏目开始。一个栏目可以包含多个子目录，也可以单独为子目录指定栏目。旧路径和归栏分别维护，见[目录和引用](wiki-portability.md)。
 
-代码在 `src/context/wiki/outline/`：`schema.ts`（数据形状）、`sections.ts`（栏目文件）、`templates.ts`（内置模板）、`pages.ts`（页面归哪个栏目、环境里的目录、复查）、`planning.ts`（规划和写作的任务文字、检查交回的计划）、`proposal.ts`（提议）、`samples.ts`（样张和接着写的提问）、`state.ts`（自动规划要不要先等着）、`progress.ts`（走到哪一步，给网页看）、`gate.ts` 和 `sweep.ts`（该不该单独成页，见第 4 节）。工具在 `tools/outline.ts`，接口在 `http/outline.ts`。
+代码在 `src/context/wiki/outline/`：`schema.ts`（数据形状）、`sections.ts`（栏目文件）、`field-list.ts`、`fields.ts`、`values.ts` 和 `inspection.ts`（字段）、`contents.ts` 和 `open.ts`（现查的内容、打开一栏）、`search.ts` 和 `asked.ts`（在这一栏里查）、`convert.ts`（旧写法怎么换）、`templates.ts`（内置模板）、`pages.ts`（页面归哪个栏目、环境里的目录、复查）、`planning.ts`（规划和写作的任务文字、检查交回的计划）、`proposal.ts` 和 `revisions.ts`（提议）、`samples.ts`（样张和接着写的提问）、`state.ts`（自动规划要不要先等着）、`progress.ts`（走到哪一步，给网页看）、`gate.ts` 和 `sweep.ts`（该不该单独成页，见第 4 节）。工具在 `tools/outline.ts`，接口在 `http/outline.ts`。
 
 ## 1. 栏目文件
 
@@ -10,18 +10,27 @@
 
 ```markdown
 ---
-name: 排查案例
-answers: 用户报了一个现象，先查什么、多半是什么原因、交给谁
-collect: 群里处理完的问题、故障复盘
-skip: 没有结论的闲聊；只对某一个用户成立的处理
-readers: [研发, 客服]
-when: 报错、不生效、看不到、为什么失败
-kind: case
-folder: cases
+name: 退款
+answers: 某种情况能不能退、退多少、多久到账
+collect: 退款规则和它的变更，处理完的退款问题
+skip: 没有结论的讨论，只对某一个用户成立的处理
+readers: [客服, 研发]
+when: 退款、退货、多久到账、能不能退
+kind: guide
+folder: refund
 recheck: 180
 limits: { chars: 2500 }
-sample: cases/退款/申请退款提示状态异常
+sample: refund/七天无理由
 order: 1
+fields:
+  - { name: 生效日期, type: date, check: evidence }
+  - { name: 适用渠道, type: choice, options: [小店, 商城], check: required }
+contents:
+  - kind: definitions
+  - kind: items
+    where: { title: 退款, status: 进行中 }
+search:
+  kinds: { definitions: { weight: 2 }, chat: { days: 30 } }
 ---
 （这一类页面的模板：小节、每节写什么）
 ```
@@ -32,33 +41,87 @@ order: 1
 | `readers` | 写作时的用词 |
 | `when` | 目录里告诉助手什么时候看这个栏目 |
 | `kind` `folder` | 页面类型和目录。新页按最具体的栏目目录核对 |
-| `definitions` | 为真时收录数据口径。个人与团队空间都按当前提纲判断 |
-| `views` | 在本栏显示实时画像 `profiles` 或工作线 `lines`，可以同时选两种 |
+| `fields` | 这一栏的页面要写明什么，见[字段](#字段) |
+| `contents` | 打开这一栏时现查出来的内容，见[现查的内容](#现查的内容) |
+| `search` | 在这一栏里查时和平时不一样的地方，见[在这一栏里查](#在这一栏里查) |
 | `recheck` | 多少天没核对就复查 |
 | `limits` | 宿主检查篇幅，比全局上限更严时用它 |
 | `sample` | 写作时照着写的那一页 |
-| `mappings` | 普通知识页的小节名、[字段](../../../src/context/wiki/outline/field-list.ts)和检查方式，可省略 |
 | 正文 | 写作者照着填的模板 |
 
-`name`、`answers`、`when`、`folder` 和正文必填，`kind` 默认 `guide`，其余可以不写。写坏的文件不影响别的栏目，规划和写作时不算，栏目接口的 `problems` 里列出原因。
+`name`、`answers`、`when`、`folder` 和正文必填，`kind` 默认 `guide`，其余可以不写，不写 `fields`、`contents`、`search` 的栏目和没有这三段时一样。写坏的文件不影响别的栏目，规划和写作时不算，栏目接口的 `problems` 里列出原因。
 
-页面的 frontmatter 加 `section: <id>`，数据库不加列：页数和复查周期按 `pages.hash` 缓存着从文件读。`SPACE.md` 继续写整个空间的范围和给谁看。
+页面的 frontmatter 写 `section: <id>`，存页面时跟着写进 `pages.section`（迁移 349）和检索行的 `section`，数页数、按栏目列和在一栏里查都按它。`SPACE.md` 继续写整个空间的范围和给谁看。
 
-### 小节检查
+### 字段
 
-例如一个对账栏目要写清适用场景和易混条件。栏目文件头可选用 `pages` 已登记的字段，小节名写模板里的原话。
+一项字段是页面里的一个小节：小节名就是字段名，内容就是它的值。名字自己起，一栏最多 20 项。
 
-```yaml
-mappings:
-  - { field: usage, heading: 什么时候用, mode: evidence }
-  - { field: warning, heading: 注意事项, mode: hint }
-```
+| 写法 | 意思 |
+| --- | --- |
+| `name` | 字段名，不能叫 `title`、`question`、`field` |
+| `type` | `text` 文字（默认）、`date` 日期、`number` 数字、`choice` 选项，选项写在 `options` |
+| `check` | `hint` 缺了只提示（默认）、`required` 必须写、`evidence` 必须写并引用本空间的原文行段 |
+| `heading` | 写在别的小节时写小节名，不写就是同名小节 |
 
-- `hint` 在缺项时提示。`required` 要有小节和正文。`evidence` 还要求本节有本空间的可核对原文行段。重复字段、一个小节映射到两个字段都不收。案例、人物、工作近况和插件页沿用各自的检查。
-- [检查器](../../../src/context/wiki/outline/fields.ts)按 Markdown 标题定位，小节遇下一标题结束。代码块里的标题或引用不算。原先的缺项没变时仍可编辑别处。写作角色提交草稿和实际落盘时分别检查。
-- 预览用 `POST /api/wiki/:space/sections/:id/preview` 或 `list_wiki_sections(section, preview)`。只读这一批看得到的页面，输出按字段计数的缺项、冲突和页内行号。把 `next` 传给 `after` 继续。改已有映射时提交 `base`，修订不同先重读。`mappings: null` 取消检查。
-- 按模板保存的页面文件头记 `mappingRevision`。`read_page(pick)` 只读当前路径，校验页面和模板修订，重新核对引用。改无关小节时沿用原引用的检查结果。原话变了且结论仍成立，须核对后再 `confirm_page`。旧页只有命名相符的小节时，预览列为可提取，字段读取返回未知。
-- 形态检查只能说明写过哪些内容。独立核对仍要回到材料。当前小节字段的原文依据支持本空间的直接材料编号和行号，其他引用类型继续按原阅读入口核实。
+- **怎么读出值**：[fields.ts](../../../src/context/wiki/outline/fields.ts) 按 Markdown 标题定位，遇下一个标题结束，代码块和引用里的标题不算。日期读成 `2026-12-31`，数字取小节里的第一个数，选项对照 `options`。读不出来的写法说“读不出来”，不猜。
+- **写页面时检查**：写作角色交草稿和实际落盘时各查一次。原来就缺的没变时，照样能改别处。案例、人物、工作近况和插件页沿用各自的检查，不看 `fields`。
+- **按值筛**：`list_pages(section, fields)` 和打开一栏的页面都能按日期、数字的范围，选项，文字里的字来筛，也能只看没写好的。值从页面正文现读，按页面哈希记在进程里，不另外存（[values.ts](../../../src/context/wiki/outline/values.ts)）。没写好的页面不在筛出来的结果里，另说一句有几页。
+- **按字段读**：`read_page(pick: { fields: ["生效日期"] })` 照现在这一版的正文取，缺依据、写了几处都会标出来。
+- **改字段前先预览**：`POST /api/wiki/:space/sections/:id/preview` 或 `list_wiki_sections(section, preview)` 按现有页面试算，一批一批给出每页每项写了没有。改 `fields`、`contents`、`search` 要带栏目修订 `base`，修订不同先重读。
+- **只说明写过什么**：结论对不对仍要独立核对，回到材料。
+
+自定义的记录也这样做：建一个栏目，一条记录写一页，要记的几样写成字段。比如“家电”一栏写 `{ name: 保修到, type: date }`，就能搜、能按保修日期筛；导出就是这些 Markdown 文件。
+
+### 现查的内容
+
+`contents` 一项是一类内容和它的条件，打开这一栏时现查，和页面列在一起。不存副本，原记录改了就是新的。
+
+| 类别 | 条件 `where` | 说明 |
+| --- | --- | --- |
+| `definitions` 口径 | `title`、`days` | 列了它的空间才收新的口径，见[资料入口](#资料入口和写作分工) |
+| `items` 事项、`lines` 工作线、`requirements` 需求点 | `title`、`status`、`days` | 不写 `status` 就是没结束的 |
+| `people` 人物与群聊 | `title`、`days` | |
+| `sources` 材料 | `title`、`days`、`under`（必填） | `under` 是材料目录的编号，网页上点着选 |
+
+- **谁提供**：每一类由它自己的模块用 [registerContentList](../../../src/kernel/modules/content-lists.ts) 登记，名字就是 context 种类。提纲只照名字找。
+- **只列看得到的**：几个人一起看时，每个人都看得到的才列。整类没有权限看的、种类关着的、这次运行没有对应读工具的，整类不提，也不报错。
+- **写错了说清楚**：存栏目时核对类别、状态和目录写法，说出能写什么。手写文件里写错的那一类，打开时说列不出来的原因，别的照常。
+
+### 打开一栏
+
+- **助手**：`list_pages(section)` 先列页面，写了字段的每页带上值和缺的，最后是现查的内容。翻页和按条件筛时不再重复列现查的内容。
+- **网页**：目录里点栏目名打开 `/wiki/<空间>/~sections/<栏目 id>`（接口 `GET /api/wiki/:space/sections/:id/open`）。左边是页面，能按一个字段筛，条件留在地址里；右边是现查的内容，窄屏排在页面后面。没写 `fields` 和 `contents` 的栏目，点名字和以前一样展开，在“目录提纲”里也能打开。
+
+### 在这一栏里查
+
+`search` 是一份[检索方式的补丁](search/plan.md)，盖在空间那一层上面，只写和平时不一样的。例子里是口径算两份、聊天只看最近 30 天。键名写错、类别不认识、数超了范围，存的时候说清是哪一项、能写什么。
+
+- **什么时候用**：`search` 工具带了 `section` 才按它查。运行里列着栏目名和“什么时候看”，对得上就传，名字、目录、id 都认。
+- **自己的页面靠前**：这一栏的页面在合并名次时算两份，别处的结果照样有。
+- **哪里不看**：回放、整理知识的角色不看，和存着的其他检索方式一样。
+
+群、规则和流程也能指定一栏，对话或运行开头列的材料先从这一栏里挑，最多占一半（[开场线索](recall.md#4-开场线索)）：
+
+| 在哪指定 | 写在哪 |
+| --- | --- |
+| 群里发 `/section 栏目名`，或在采集页的群列表里选 | `chat_settings` 的 `section` |
+| 规则的“交给 Agent”动作 | 动作的 `section` |
+| 流程 | 最外层的 `section` |
+
+三处都存成 `空间/栏目 id`，只能选自己看得到的栏目。栏目后来删了，就和没指定一样。
+
+### 旧写法怎么换
+
+服务启动时 [convert.ts](../../../src/context/wiki/outline/convert.ts) 看一遍 `library/*/sections/`，有旧写法才改，改完提交一次。注释和其余的项原样留着。
+
+| 以前 | 现在 |
+| --- | --- |
+| `mappings: [{ field: usage, heading: 什么时候用, mode: evidence }]` | `fields: [{ name: 适用场景, check: evidence, heading: 什么时候用 }]` |
+| `definitions: true` | `contents: [{ kind: definitions }]` |
+| `views: [profiles, lines]` | `contents: [{ kind: people }, { kind: lines }]` |
+
+固定的九个字段换成中文名：`usage` 适用场景、`scope` 适用范围、`warning` 易混条件、`meaning` 含义、`grain` 统计粒度、`timezone` 业务时区、`filter` 筛选和去重、`join` 关联规则、`verification` 核对方法。页面上的 `mappingRevision` 不再用，留着也不起作用。场景包里的栏目模板、升级时还没决定的提纲提议不自动换，要改成新写法或重新起草。
 
 ### 目录改名
 
@@ -108,19 +171,19 @@ mappings:
 | 工作线 | 按 `items` 中可见的活动工作线、事项和时间线生成 | 普通项目页记录决策、阶段结果与复盘 |
 | 旧案例 | 案例页保留 `kind=case` 和原始引用。复查周期到期进入巡检 | 修复证据、适用版本和失效做法。收到报警恢复消息不能直接认定根因已修复 |
 
-数据口径以[提纲中的收录设置](../../../src/context/wiki/outline/records.ts)为准。只要一个栏目启用就可写入，关闭最后一个时保留已发布正文。规划或更新插件模板不会改动已复制到空间的栏目。去掉展示位置不会修改画像和工作线的原记录。
+数据口径以提纲为准（[accepts.ts](../../../src/context/metrics/accepts.ts)）：有一个栏目的 `contents` 列了 `definitions` 就可写入，去掉最后一个时保留已发布正文。规划或更新插件模板不会改动已复制到空间的栏目。去掉展示位置不会修改画像和工作线的原记录。
 
 ### 调整已有提纲
 
 `generateWiki` 在起草时记下整份提纲的修订，已有栏目时必须写调整要求。规划者只交 `submit_outline(edits)`。每条指定一个编号和 `add`、`update` 或 `remove`。新增和修改复用单栏目校验，未列出的栏目不重写。删除最后一栏也要在提议中明示。
 
-[提议](../../../src/context/wiki/outline/proposal.ts)仍用 `wiki-outline`，记录改动前的栏目和修订。打开提议看到逐栏对照，提交和采纳时都检查当前修订。采纳已有提纲的调整不会起样张、移动或删除页面。手动编辑和从模板添加仍按 `wiki.write` 直接保存。
+[提议](../../../src/context/wiki/outline/proposal.ts)仍用 `wiki-outline`，记录改动前的栏目和修订。打开提议看到每一栏改了哪几项，用话写，没改的不列，提交和采纳时都检查当前修订。采纳已有提纲的调整不会起样张、移动或删除页面。手动编辑和从模板添加仍按 `wiki.write` 直接保存。
 
 ### 旧页归栏
 
 [检查旧页归属](../../../src/context/wiki/outline/filing.ts)按当前提纲和页面文件的 `section` 统计。原编号已经不存在的也列入清单。目录、个人卡、私密页、隐藏页和专用模块的页面不参加。可以按标题或路径筛选，按路径分批，每批 30 页。
 
-先选目标栏目，逐页勾选。提交时重查读写权限、提纲和整批页面的修订。案例和普通知识分开，沿用严格字段检查。只改文件头和索引哈希，清除旧的字段核对标记，保留正文、时间、引用锚点及页面路径。失败时只恢复本批写入且未被别人再改的文件。
+先选目标栏目，逐页勾选。提交时重查读写权限、提纲和整批页面的修订。案例和普通知识分开，`check` 是必须写的字段缺了就不收。只改文件头和索引哈希，保留正文、时间、引用锚点及页面路径。失败时只恢复本批写入且未被别人再改的文件。
 
 ### 按提纲整理目录
 
@@ -176,7 +239,11 @@ mappings:
 | `GET /api/wiki/outlines` | 内置的和场景包带来的几套模板 |
 | `GET /api/wiki/:space/sections?view=summary` | 阅读 Wiki 时只取栏目总数、前六个名字、文件错误数和进度。六个名字供空 Wiki 预览 |
 | `GET /api/wiki/:space/sections` | 打开目录提纲时取全部栏目和各自的页数、写坏的文件、`progress`（走到哪一步，见下） |
-| `PUT`、`DELETE /api/wiki/:space/sections/:id` | 改或加一个栏目（只传要改的字段，`recheck`、`limits`、`sample` 传 null 去掉）；删栏目，页面留在原处 |
+| `GET /api/wiki/:space/sections/:id/open` | 打开一栏：页面、各自的字段、现查的内容。`fields` 是筛选条件的 JSON |
+| `POST /api/wiki/:space/sections/:id/preview` | 按现有页面试算要改的字段 |
+| `GET /api/wiki/contents`、`GET /api/wiki/search-kinds` | 栏目里能列哪些现查的内容、能分别说怎么查的各类 |
+| `GET /api/wiki/sections` | 看得到的各空间的栏目，给群、规则和流程选 |
+| `PUT`、`DELETE /api/wiki/:space/sections/:id` | 改或加一个栏目（只传要改的字段，可以不写的几项传 null 去掉）；删栏目，页面留在原处 |
 | `POST /api/wiki/:space/sections/order` | 排序，`ids` 列全 |
 | `POST /api/wiki/:space/sections/template` | `picks` 逐栏指定 `key`、`id` 和 `base` 追加栏目。按 `name` 整套添加的入口只给空提纲 |
 | `POST /api/wiki/:space/sections/derive` | 首次起草或根据 `focus` 调整已有提纲。返回规划运行，提议在原页面核对 |
@@ -184,7 +251,6 @@ mappings:
 | `POST /api/wiki/:space/organize` | 整理全空间，可附预览的 `base` 和整理要求 `focus`。同空间已有整理运行时返回冲突 |
 | `GET /api/wiki/:space/sections/filing` | 未归栏页，`q` 按路径或标题筛选，`after` 继续 |
 | `POST /api/wiki/:space/sections/filing` | `base`、`section` 和所选页的 `slug`、`revision` |
-| `GET /api/wiki/:space/directory/:kind` | 读取当前空间的 `definitions`、`people` 或 `lines` |
 | `GET /api/wiki/outline-samples?ask=<提问>` | 一条“要不要照样张继续”的提问问的是哪几页；只给看得到这条提问的人 |
 | `POST /api/wiki/:space/drafts/:run/publish` | “还是发布”：`:run` 是判了不单独成页的那次写作运行，它的草稿接着核对、发布 |
 | `POST /api/wiki/:space/gate` | 找出不必单独成页的：起一次 `wiki-gate` 运行，结果在它的输出里 |
@@ -219,7 +285,7 @@ mappings:
 
 连续翻页时，服务复用最近一次读取的栏目解析结果。每次仍比对文件名和原文，同长度改字也会重新解析。页数、权限和进度每次单独核对。
 
-组件在 `web/src/modules/wiki/components/outline/`：`OutlineHome`（还没有页面的空间打开 Wiki 看到的）、`OutlineEntry`（目录里那一行）、`OutlineSheet`（看和改提纲）、`OutlineStep`（走到哪一步）、`OutlineProposal`（提议详情里的那一段）、`AskSamples`（提问卡里的样张）。文字和换算在 `lib/outline.ts`，取数在 `lib/outline-state.ts`。
+组件在 `web/src/modules/wiki/components/outline/`：`OutlineHome`（还没有页面的空间打开 Wiki 看到的）、`OutlineEntry`（目录里那一行）、`OutlineSheet`（看和改提纲）、`OutlineStep`（走到哪一步）、`OutlineProposal`（提议详情里的那一段）、`AskSamples`（提问卡里的样张）、`SectionOpen`（打开一栏）、`SectionFields`、`SectionContents` 和 `SectionSearch`（改三段，条件都用控件选）、`SectionPick`（群、规则和流程选先看哪一栏）。文字和换算在 `lib/outline.ts`，取数在 `lib/outline-state.ts`。
 
 ## 4. 该不该写
 
@@ -231,7 +297,7 @@ mappings:
 
 - 规划整库时按栏目核对正常业务流程、对象关系、系统分工与已有页面，先补基础内容，再看具体问题。规划任务提供收录范围、小节要点和样张位置。只补一份材料时按本次范围处理。
 - 规划、提交和正式发布都会核对新页的栏目、类型和目录。原来放在别处的旧稿仍可按原栏目和类型修改正文。目录说明页不参加归栏。
-- 写作者和核对者都收到对应的栏目模板。小节名称允许按主题调整，必须写明或引用证据的内容用小节映射指定。材料能否说明业务全貌由角色判断。归不进任何栏目的主题写入 `skipped`，必要时建议新增栏目。
+- 写作者和核对者都收到对应的栏目模板。小节名称允许按主题调整，必须写明或引用证据的内容用 `fields` 指定。材料能否说明业务全貌由角色判断。归不进任何栏目的主题写入 `skipped`，必要时建议新增栏目。
 - 第二道由 `wiki-gate` 角色判，只看这一页、栏目说明和同目录的页面标题，用省的那一组 AI；给这个角色或“写作”这一类设过的，以人设的为准。
 - 判了不发布的页，写作运行的输出和这一批的汇报里都有理由。“还是发布”另起一次写作运行，用留着的草稿从核对开始。
 - “不写”是正常结果，不算失败，不重试。
@@ -284,4 +350,4 @@ mappings:
 
 有提纲的空间，能用 `list_pages` 的每次运行，环境里带一份目录（`src/context/wiki/context.ts` 登记的注入 `pages.outline`）：不带正文，正常列栏目名、目录、何时阅读和页数。栏目太多时按完整栏目缩成简目，明确显示总数和已列数量。常驻目录给 1,600 字符预算，规划时的栏目说明给 6,400 字符预算。
 
-`list_wiki_sections` 的 `query` 在完整提纲中筛选栏目编号、名称、路径、用途、用户和问法。传 `after` 继续，传 `section` 读单个栏目全文。传 `template="*"` 查模板，带确切的模板键和栏目编号读写法。规划和写作角色都能用这个工具。写一页时只给目标栏目的完整写法。
+`list_wiki_sections` 的 `query` 在完整提纲中筛选栏目编号、名称、路径、用途、用户和问法。传 `after` 继续，传 `section` 读单个栏目全文。传 `template="*"` 查模板，带确切的模板键和栏目编号读写法。规划和写作角色都能用这个工具。写一页时只给目标栏目的完整写法。对助手说“退款这一栏再加个生效日期”“在这一栏里查时聊天只看一个月”，它用 `save_wiki_section` 改这三段。
