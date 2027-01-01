@@ -8,7 +8,7 @@ import { anyRows } from "./rows/store.ts";
 import { ROWS_PER_ITEM, wordItems } from "./rows/words.ts";
 import { useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
-import { type PlanPatch, type Route, routeWeights } from "./plan/plan.ts";
+import { type PlanPatch, type Route, ROUTES, routeWeights } from "./plan/plan.ts";
 import { type Scope, type ScopeInput, searchScope } from "./plan/scope.ts";
 import { snippet } from "./snippet.ts";
 import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
@@ -80,6 +80,8 @@ export type Hit = {
   kind?: string;
   /** When it was said or last changed. */
   at?: string;
+  /** When a material was first taken in. */
+  added?: string;
 };
 
 export type SearchOptions = PlanPatch & ScopeInput & {
@@ -103,6 +105,15 @@ export type SearchOptions = PlanPatch & ScopeInput & {
   observe?: TraceOptions["observe"];
   /** Evaluation only. Require a known, different conversation of this reader before this timestamp. */
   experienceBefore?: string;
+  /** Evaluation only. What counts as recent is counted back from here. */
+  now?: string;
+  /**
+   * Asked once more of what is left when copies are merged, before it takes its places among the rest: those it
+   * returns stay, as it returns them (a question answered again sees what was there then).
+   */
+  admit?: (hits: Hit[]) => Hit[] | Promise<Hit[]>;
+  /** Told what the answer was cut from, in its order, for a caller that keeps a record of its own (`record: false`). */
+  chosenFrom?: (list: Candidate[]) => void;
   /** false: the notes that shaped the result are not counted for the review list (a measurement is not someone looking). */
   countNotes?: boolean;
   /** The conversation this is asked in: what its own turns used is not looked up again (uses/uses.ts). */
@@ -241,8 +252,41 @@ async function correction(app: App, n: SourceNote, spaces: string[] | undefined,
 }
 
 type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string };
+type Lane = { weight: number; items: readonly Ranked[] };
 
-type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string; at: string };
+/** Reciprocal rank fusion: robust, parameter-light, explains itself ("via"). */
+function fuse(lanes: readonly Lane[]): Hit[] {
+  const fused = new Map<string, Hit>();
+  for (const { weight, items } of lanes)
+    for (const item of items) {
+      const prev = fused.get(item.key), add = weight / (RRF_K + item.rank + 1);
+      if (prev) {
+        prev.score += add;
+        prev.places![item.via] ??= item.rank;
+        if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;
+        if (item.hit.section !== undefined) Object.assign(prev, { snippet: item.hit.snippet, section: item.hit.section });
+        if (item.hit.said) Object.assign(prev, { snippet: item.hit.snippet, said: item.hit.said });
+        if (!prev.via.includes(item.via)) prev.via.push(item.via);
+      } else fused.set(item.key, { ...item.hit, score: add, via: [item.via], places: { [item.via]: item.rank } });
+    }
+  return [...fused.values()];
+}
+
+/** For a search that ranks things whole (plan/plan.ts): each sort of thing as each way of looking found it, counting for what that way does. */
+function apart(lists: readonly { route: Route; items: readonly Ranked[] }[], share: (by: Route) => number): { weight: number; lanes: Lane[] }[] {
+  const out = new Map<string, { weight: number; lanes: Lane[] }>();
+  const sortOf = ({ hit }: Ranked) => (hit.type === "symbol" ? "chunk" : hit.type);
+  for (const by of Object.keys(ROUTES) as Route[])
+    for (const { items } of lists.filter((l) => l.route === by))
+      for (const sort of new Set(items.map(sortOf))) {
+        // What a page says and the questions it answers are both its meaning.
+        const key = `${by === "asks" ? "vector" : by} ${sort}`, had = out.get(key), lane = { weight: share(by), items: items.filter((i) => sortOf(i) === sort) };
+        if (had) { had.weight = Math.max(had.weight, lane.weight); had.lanes.push(lane); } else out.set(key, { weight: lane.weight, lanes: [lane] });
+      }
+  return [...out.values()];
+}
+
+type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string; at: string; added: string };
 function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["hit"] {
   return {
     type: "chunk",
@@ -260,10 +304,11 @@ function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["h
     ...(r.attention ? { attention: r.attention } : {}),
     hash: r.hash,
     at: r.at,
+    added: r.added,
   };
 }
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
-async function hydrateRoute(app: App, opts: SearchOptions, route: Retrieved, best: Map<string, string>, scope: Scope, reading: OpenContext) {
+async function hydrateRoute(app: App, opts: SearchOptions, route: Retrieved, best: Map<string, string>, scope: Pick<Scope, "rows">, reading: OpenContext) {
   const refs = route.refs.filter(r => route.kinds.includes(r.type === "source" ? "chunk" : r.type));
   const ids = (type: string) => refs.filter(r => r.type === type).map(r => r.id);
   const chunks = new Map(ids("source").flatMap(id => best.has(id) ? [[id, best.get(id)!] as const] : []));
@@ -296,13 +341,12 @@ async function hydrateRoute(app: App, opts: SearchOptions, route: Retrieved, bes
 export async function search(app: App, query: string, opts: SearchOptions): Promise<Hit[]> {
   if (opts.record === false) return searchInner(app, query, opts);
   let from: Candidate[] = [];
-  const hits = await traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts, (list) => { from = list; }), { observe: opts.observe });
+  const hits = await traceSearch(app, query, opts.spaces, () => searchInner(app, query, { ...opts, chosenFrom: (list) => { from = list; } }), { observe: opts.observe });
   await recordCandidates(app, "search", hits.length, from);
   return hits;
 }
 
-/** `chosenFrom`: told what the answer was cut from, in its order. */
-async function searchInner(app: App, query: string, input: SearchOptions, chosenFrom?: (list: Candidate[]) => void): Promise<Hit[]> {
+async function searchInner(app: App, query: string, input: SearchOptions): Promise<Hit[]> {
   if (input.spaces?.length === 0) return [];
   const ov = await withOverlays(app, input.spaces, input.overlays);
   const opts: SearchOptions = { ...input, spaces: ov.spaces };
@@ -314,9 +358,10 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const targets = opts.entries && opts.readers ? await spacesWithCapabilityFor(app, opts.readers, "sources.view") : null;
   const entry = await entryScope(app, opts, targets ? targets.filter(id => !opts.spaces || opts.spaces.includes(id)) : opts.spaces);
   const limit = opts.limit ?? 20;
-  const pool = Math.max(60, limit * 4);
+  // Of each thing looked for, by each way of looking, when they are ranked whole.
+  const each = opts.whole ?? limit, pool = Math.max(60, each * 4);
   // What is off, not asked for or too old is left out of every route below before candidates are read.
-  const scope = searchScope(opts);
+  const scope = searchScope(opts, opts.now ? Date.parse(opts.now) : undefined);
   const lists: { route: Route; items: Ranked[] }[] = [];
   // Two things found may lead to the same passage: it counts once in a route, where it came first.
   const rank = (by: Route, items: Ranked[]) => {
@@ -334,25 +379,25 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // A folder of the catalog: its sources only.
   const underIds = opts.under ? sourcesUnder(await catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
   const defs = underIds ? [] : searchKinds().filter(d => scope.rows(d).length), kinds = defs.flatMap(scope.rows);
-  const plugins = route.plugins && app.config.search.retrievers.length ? dbTurn(() => retrieve(app, query, opts, new Set([...(scope.materials ? ["chunk" as const] : []), ...defs.flatMap(d => d.type === "page" || d.type === "memory" ? [d.type] : [])]), excluded)) : null;
+  const plugins = route.plugins && app.config.search.retrievers.length ? dbTurn(() => retrieve(app, query, opts, new Set([...(scope.by("plugins").materials ? ["chunk" as const] : []), ...defs.flatMap(d => d.type === "page" || d.type === "memory" ? [d.type] : [])]), excluded)) : null;
   const inUnder = underIds ? new Set(underIds) : null;
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
   const opened = entry ? [...entry.values()].filter(s => !inUnder || inUnder.has(s.originalId)) : undefined;
   // Passages by their words take the longest: asked for while the rest is, one after the other, and put in front of it below.
-  const byWords = match && scope.materials && route.fts ? queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceIds: underIds ?? undefined, skip: scope.skip, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } }).then((rows) =>
+  const byWords = match && scope.by("fts").materials && route.fts ? queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceIds: underIds ?? undefined, skip: scope.by("fts").skip, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } }).then((rows) =>
     rows.map(({ data: r }, i): Ranked => ({ key: `chunk:${r.id}`, rank: i, via: "全文", hit: chunkHit(r, query, keepWholeRefs) }))) : null;
   // What goes wrong there is thrown where it is awaited.
   byWords?.catch(() => {});
 
-  if (scope.code && route.symbol) {
+  if (scope.by("symbol").code && route.symbol) {
     const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
     if (idents.length) {
       const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude), file = sourceColumns("s");
-      const closed = andNot(scope.skip, file);
-      const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string; at: string }>(
+      const closed = andNot(scope.by("symbol").skip, file);
+      const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string; at: string; added: string }>(
         app, "symbol",
-        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri, ${file.at} at
+        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri, ${file.at} at, s.captured_at added
          from symbols y join sources s on s.id = y.source_id
          where lower(y.name) in (${idents.map(() => "?").join(",")}) ${sf.sql}${underIds ? " and y.source_id in (select value from json_each(?))" : ""} and s.deleted_at is null${closed.sql}
          order by y.exported desc, (y.line_end - y.line_start) desc limit 30`,
@@ -379,19 +424,20 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
             lineEnd: r.line_end,
             snippet: `${r.kind} ${r.signature}`,
             at: r.at,
+            added: r.added,
           },
         })),
       );
     }
   }
 
-  /** Passages of materials read back, with what this search covers. */
-  const passages = async (ids: readonly number[], stage = "passages"): Promise<Map<number, Ranked["hit"]>> => {
+  /** Passages of materials read back, with what this search covers, or what one of its routes does. */
+  const passages = async (ids: readonly number[], stage = "passages", { skip }: Pick<Scope, "skip"> = scope): Promise<Map<number, Ranked["hit"]>> => {
     if (!ids.length) return new Map();
-    const closed = andNot(scope.skip, PASSAGE);
+    const closed = andNot(skip, PASSAGE);
     const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
       app, stage,
-      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash, ${PASSAGE.at} at
+      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash, ${PASSAGE.at} at, s.captured_at added
          from chunks c join sources s on s.id = c.source_id where c.id in (${ids.map(() => "?").join(",")})${closed.sql}`,
       ...ids,
       ...closed.params,
@@ -399,8 +445,8 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     return new Map(rows.filter((r) => !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
       .map((r) => [r.id, chunkHit(r, query, keepWholeRefs)]));
   };
-  const rankedPassages = async (stage: string, ids: readonly number[], via: string): Promise<Ranked[]> => {
-    const hits = await passages(ids, stage);
+  const rankedPassages = async (by: Route, ids: readonly number[], via: string): Promise<Ranked[]> => {
+    const hits = await passages(ids, `${by}.hydrate`, scope.by(by));
     return ids.filter((id) => hits.has(id)).map((id, rank) => ({ key: `chunk:${id}`, rank, via, hit: hits.get(id)! }));
   };
 
@@ -414,16 +460,16 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
       .map(([item, h]) => [item, { key: `${h.type}:${h.id}`, hit: { kind: asked.get(item)!.kind, at: asked.get(item)!.at, ...h } }]));
   };
   if (match && defs.length && route.text) {
-    const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: kinds, skip: scope.rowSkip, history: opts.includeHistory } }));
+    const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: defs.flatMap(scope.by("text").rows), skip: scope.rowSkip, history: opts.includeHistory } }));
     for (const def of defs) {
       const mine = new Set(writtenKinds(def)), top = found.filter(h => mine.has(h.kind)).slice(0, pool), hits = await readBack(def, top);
       rank("text", top.flatMap(({ item }, i) => hits.has(item) ? [{ ...hits.get(item)!, rank: i, via: def.label }] : []));
     }
   }
 
-  if (scope.materials && route.vector) {
-    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, scope.skip).catch(() => []);
-    if (vec.length) rank("vector", await rankedPassages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
+  if (scope.by("vector").materials && route.vector) {
+    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, scope.by("vector").skip).catch(() => []);
+    if (vec.length) rank("vector", await rankedPassages("vector", vec.map((v) => v.chunkId), "语义"));
   }
 
   // The same rows by meaning, what questions put like this one came to rest on before (uses/uses.ts), and passages by
@@ -435,7 +481,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const lanes = MEANT.filter(l => route[l.route]);
     if (lanes.length && defs.length && await anyRows(app, kinds, lanes.flatMap(l => l.parts))) {
       const q = await vector();
-      const found = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: lanes.map(({ parts }) => ({ kinds, parts, limit: pool })), spaces: near ?? undefined, skip: scope.rowSkip, history: opts.includeHistory })).catch(() => []) : [];
+      const found = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: lanes.map((l) => ({ kinds: defs.flatMap(scope.by(l.route).rows), parts: l.parts, limit: pool })), spaces: near ?? undefined, skip: scope.rowSkip, history: opts.includeHistory })).catch(() => []) : [];
       for (const [i, lane] of found.entries()) {
         const list: Ranked[] = [];
         for (const def of defs) {
@@ -445,19 +491,19 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         rank(lanes[i].route, list);
       }
     }
-    if (route.uses && app.config.search.uses && scope.materials && !opts.shared && !kept && await anyRows(app, ["uses"], ["used"])) {
+    if (route.uses && app.config.search.uses && scope.by("uses").materials && !opts.shared && !kept && await anyRows(app, ["uses"], ["used"])) {
       const q = await vector();
       const used = q ? await searchStage("uses.lookup", () => useMatches(app, q, {
         limit: 24, spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
         past: opts.experienceBefore ? { at: opts.experienceBefore, reader: opts.userId } : undefined,
       })).catch(() => []) : [];
-      if (used.length) rank("uses", await rankedPassages("uses.hydrate", used, "以往用过"));
+      if (used.length) rank("uses", await rankedPassages("uses", used, "以往用过"));
     }
-    if (route.findings && scope.materials && !opts.shared && await anyRows(app, ["findings"], ["note"])) {
+    if (route.findings && scope.by("findings").materials && !opts.shared && await anyRows(app, ["findings"], ["note"])) {
       const q = await vector();
-      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, skip: scope.skip })).catch(() => []) : [];
+      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, each), spaces: near ?? undefined, sourceIds: underIds ?? undefined, skip: scope.by("findings").skip })).catch(() => []) : [];
       const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
-      if (read.length) rank("findings", (await rankedPassages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
+      if (read.length) rank("findings", (await rankedPassages("findings", read.map((f) => f.chunkId), "整理结果")).map((r) =>
         said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
     }
   }
@@ -468,107 +514,111 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const existing = lists.flatMap(l => l.items).filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
     const best = new Map<string, string>();
     for (const { hit } of existing) if (!best.has(hit.sourceId!)) best.set(hit.sourceId!, hit.id);
-    for (const found of await plugins) rank("plugins", await hydrateRoute(app, opts, found, best, scope, reading));
+    const own = scope.by("plugins");
+    for (const found of await plugins) rank("plugins", await hydrateRoute(app, opts, found, best, own, { ...reading, passages: (ids) => passages(ids, undefined, own) }));
   }
 
-  // Reciprocal rank fusion: robust, parameter-light, explains itself ("via"). Each route by its weight (plan/plan.ts);
-  // words of materials have their full say when nothing was found by meaning.
+  // Each route by its weight (plan/plan.ts); words of materials have their full say when nothing was found by meaning.
   const hasVector = lists.some((l) => l.items[0]?.via === "语义");
-  const fused = new Map<string, Hit>();
-  for (const { route: by, items } of lists)
-    for (const item of items) {
-      const prev = fused.get(item.key);
-      const add = (by === "fts" && !hasVector ? 1 : route[by]) / (RRF_K + item.rank + 1);
-      if (prev) {
-        prev.score += add;
-        prev.places![item.via] ??= item.rank;
-        if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;
-        if (item.hit.section !== undefined) Object.assign(prev, { snippet: item.hit.snippet, section: item.hit.section });
-        if (item.hit.said) Object.assign(prev, { snippet: item.hit.snippet, said: item.hit.said });
-        if (!prev.via.includes(item.via)) prev.via.push(item.via);
-      } else fused.set(item.key, { ...item.hit, score: add, via: [item.via], places: { [item.via]: item.rank } });
-    }
+  const share = (by: Route) => (by === "fts" && !hasVector ? 1 : route[by]);
   const shadow = await shadowedFiles(app, opts.spaces, ov.overlays);
-  // “仅私下” leaves here, for every caller: what `userId` may not be given now (kernel/identity/visibility/private.ts).
-  const poolHits = await withoutPrivate(app, opts.userId, [...fused.values()], id => !!entry?.has(id));
-  const visibleHits = opts.shared ? poolHits.filter(await opts.shared.filter(poolHits)) : poolHits;
-  const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces, opts.readers);
-  const unopened = await unopenedWikiPages(app, Date.now(), { hits: weighed, query });
-  const lean = (h: Hit) => scope.lean(h) * (h.type === "page" && unopened.has(h.id) ? UNOPENED_PAGE_WEIGHT : 1);
-  for (const h of weighed) h.score *= lean(h);
-  weighed.sort((a, b) => b.score - a.score);
-  // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
-  const { hits, projected } = entry ? await projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
-  // Entries must be checked through their target. Filter before a hidden copy can claim the first
-  // position, contribute its id to sameAs/elsewhere, or reach a reranker.
-  const readable = opts.readers ? await visibleHitsFor(app, opts.readers, hits, entry ? entryResolver(app) : undefined) : hits;
   // A symbol hit and a chunk covering the same lines are the same evidence, and so are the pieces of one chat message.
   // Two segments of a chat are not: they only share the few messages that lead from one into the other (sources/chunk.ts).
   const sameLines = (a: Hit, b: Hit) => {
     const [from, to] = [Math.max(a.lineStart!, b.lineStart!), Math.min(a.lineEnd!, b.lineEnd!)];
     return from <= to && (a.sourceKind !== "chat" || [a, b].some((h) => h.lineStart === from && h.lineEnd === to));
   };
-  const out: Hit[] = [];
-  const perSource = new Map<string, number>();
-  const cap = opts.perSource ?? 3;
-  const readOver = app.config.rerank.enabled && opts.rerank !== false ? opts.rerank ?? app.config.rerank.top : 0;
-  const want = Math.max(limit, readOver);
-  // Which of a kind that may only have a few come back is for the reranker to say: it is given some more of them.
-  const some = scope.room(readOver ? 4 : 1);
-  // Different documents with identical text (copies, templates filled the same way): one is shown, the others are named on it.
-  const same = new Map<string, Hit>();
-  // The same chat or document captured into several spaces (each person's copy, per-reader ones too):
-  // shown once, the others named on it.
   const origins = new Map<string, string | null>();
   const originOf = async (id: string) => {
     if (!origins.has(id)) origins.set(id, (await one<{ origin_key: string | null }>(app.db, "select origin_key from sources where id = ?", id))?.origin_key?.replace(/#.*$/, "") ?? null);
     return origins.get(id)!;
   };
-  const sameThing = new Map<string, Hit>();
+  const unopened = new Set<string>();
+  const cold = (h: Hit) => (h.type === "page" && unopened.has(h.id) ? UNOPENED_PAGE_WEIGHT : 1), lean = (h: Hit) => scope.lean(h) * cold(h);
   let inspected = 0, merged = 0, capped = 0;
-  for (const h of readable) {
-    if (opts.visible && h.sourceId && !projected?.has(h) && !await opts.visible(h.sourceId)) continue;
-    inspected++;
-    const origin = h.type === "chunk" && h.sourceId ? await originOf(projected?.get(h) ?? h.sourceId) : null;
-    const shown = origin ? sameThing.get(origin) : undefined;
-    if (shown && shown.sourceId !== h.sourceId) {
-      merged++;
-      if (!shown.elsewhere?.some((s) => s.sourceId === h.sourceId)) (shown.elsewhere ??= []).push({ sourceId: h.sourceId!, title: h.title, spaceId: h.spaceId });
-      continue;
-    }
-    const twin = h.type === "chunk" && h.hash && h.sourceKind !== "code" ? `${h.hash}#${h.lineStart}` : null;
-    const first = twin ? same.get(twin) : undefined;
-    if (first && first.sourceId !== h.sourceId) {
-      merged++;
-      if (!first.sameAs?.some((s) => s.sourceId === h.sourceId)) (first.sameAs ??= []).push({ sourceId: h.sourceId!, uri: h.uri!, title: h.title, spaceId: h.spaceId });
-      continue;
-    }
-    if (h.type === "chunk" || h.type === "symbol") {
-      const dup = out.find((o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && sameLines(o, h));
-      if (dup) {
+  /** What is left of what was found, best first and `most` at most: what this reader may have, each thing once. `cap`: of one source, 0 for no limit. */
+  const settle = async (found: Hit[], most: number, { lean, cap, room }: { lean: (h: Hit) => number; cap: number; room?: (h: Hit) => boolean }): Promise<Hit[]> => {
+    // “仅私下” leaves here, for every caller: what `userId` may not be given now (kernel/identity/visibility/private.ts).
+    const poolHits = await withoutPrivate(app, opts.userId, found, id => !!entry?.has(id));
+    const visibleHits = opts.shared ? poolHits.filter(await opts.shared.filter(poolHits)) : poolHits;
+    const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces, opts.readers);
+    for (const id of (await unopenedWikiPages(app, Date.now(), { hits: weighed, query })).keys()) unopened.add(id);
+    for (const h of weighed) h.score *= lean(h);
+    weighed.sort((a, b) => b.score - a.score);
+    // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
+    const { hits, projected } = entry ? await projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
+    // Entries must be checked through their target. Filter before a hidden copy can claim the first
+    // position, contribute its id to sameAs/elsewhere, or reach a reranker.
+    const readable = opts.readers ? await visibleHitsFor(app, opts.readers, hits, entry ? entryResolver(app) : undefined) : hits;
+    const out: Hit[] = [];
+    const perSource = new Map<string, number>();
+    // Different documents with identical text (copies, templates filled the same way): one is shown, the others are named on it.
+    const same = new Map<string, Hit>();
+    // The same chat or document captured into several spaces (each person's copy, per-reader ones too):
+    // shown once, the others named on it.
+    const sameThing = new Map<string, Hit>();
+    for (const h of readable) {
+      if (opts.visible && h.sourceId && !projected?.has(h) && !await opts.visible(h.sourceId)) continue;
+      inspected++;
+      const origin = h.type === "chunk" && h.sourceId ? await originOf(projected?.get(h) ?? h.sourceId) : null;
+      const shown = origin ? sameThing.get(origin) : undefined;
+      if (shown && shown.sourceId !== h.sourceId) {
         merged++;
-        dup.score += h.score / 2;
-        for (const v of h.via) if (!dup.via.includes(v)) dup.via.push(v);
-        dup.places = { ...h.places, ...dup.places };
-        if (h.type === "symbol" && dup.type === "chunk") dup.path = h.path;
+        if (!shown.elsewhere?.some((s) => s.sourceId === h.sourceId)) (shown.elsewhere ??= []).push({ sourceId: h.sourceId!, title: h.title, spaceId: h.spaceId });
         continue;
       }
-      const n = perSource.get(h.sourceId!) ?? 0;
-      if (cap && n >= cap) { capped++; continue; }
-      perSource.set(h.sourceId!, n + 1);
+      const twin = h.type === "chunk" && h.hash && h.sourceKind !== "code" ? `${h.hash}#${h.lineStart}` : null;
+      const first = twin ? same.get(twin) : undefined;
+      if (first && first.sourceId !== h.sourceId) {
+        merged++;
+        if (!first.sameAs?.some((s) => s.sourceId === h.sourceId)) (first.sameAs ??= []).push({ sourceId: h.sourceId!, uri: h.uri!, title: h.title, spaceId: h.spaceId });
+        continue;
+      }
+      if (h.type === "chunk" || h.type === "symbol") {
+        const dup = out.find((o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && sameLines(o, h));
+        if (dup) {
+          merged++;
+          dup.score += h.score / 2;
+          for (const v of h.via) if (!dup.via.includes(v)) dup.via.push(v);
+          dup.places = { ...h.places, ...dup.places };
+          if (h.type === "symbol" && dup.type === "chunk") dup.path = h.path;
+          continue;
+        }
+        const n = perSource.get(h.sourceId!) ?? 0;
+        if (cap && n >= cap) { capped++; continue; }
+        perSource.set(h.sourceId!, n + 1);
+      }
+      if (room && !room(h)) { capped++; continue; }
+      out.push(h);
+      if (twin) same.set(twin, h);
+      if (origin && !sameThing.has(origin)) sameThing.set(origin, h);
+      if (out.length >= most) break;
     }
-    if (!some(h)) { capped++; continue; }
-    out.push(h);
-    if (twin) same.set(twin, h);
-    if (origin && !sameThing.has(origin)) sameThing.set(origin, h);
-    if (out.length >= want) break;
+    return opts.admit ? opts.admit(out) : out;
+  };
+
+  const readOver = app.config.rerank.enabled && opts.rerank !== false ? opts.rerank ?? app.config.rerank.top : 0;
+  const want = Math.max(limit, readOver);
+  // Which of a kind that may only have a few come back is for the reranker to say: it is given some more of them.
+  const some = scope.room(readOver ? 4 : 1);
+  let out: Hit[];
+  if (!opts.whole) out = await settle(fuse(lists.map((l) => ({ weight: share(l.route), items: l.items }))), want, { lean, cap: opts.perSource ?? 3, room: some });
+  else {
+    const kept: Lane[] = [];
+    for (const { weight, lanes } of apart(lists, share))
+      kept.push({ weight, items: (await settle(fuse(lanes), opts.whole, { lean: cold, cap: 1 })).map((h, rank) => ({ key: searchResultRef(h), hit: h, rank, via: h.via[0] })) });
+    // One found by what was noted of it is shown by those lines, wherever else it was found.
+    const noted = new Map(kept.flatMap((l) => l.items.flatMap((i) => (i.hit.said ? [[i.key, i.hit] as const] : []))));
+    const whole = fuse(kept.map((l) => ({ ...l, items: l.items.map((i) => ({ ...i, hit: noted.get(i.key) ?? i.hit })) })));
+    for (const h of whole) h.score *= scope.lean(h);
+    out = whole.sort((a, b) => b.score - a.score).filter(some).slice(0, want);
   }
   if (readOver) {
     await rerankHits(app, query, out, opts, readOver, lean);
     const few = scope.room();
     out.splice(0, out.length, ...out.filter(few));
   }
-  chosenFrom?.(out.map((h) => ({ ref: searchResultRef(h), line: h.lineStart, score: h.score, rerank: h.rerank, lanes: h.places ?? {} })));
+  opts.chosenFrom?.(out.map((h) => ({ ref: searchResultRef(h), line: h.lineStart, score: h.score, rerank: h.rerank, lanes: h.places ?? {} })));
   recordSelection({ inspected, merged, capped, beforeLimit: out.length, returned: Math.min(limit, out.length), windowFull: out.length >= want });
   out.splice(limit);
   // Which notes shaped what was returned (the review list is ordered by this).

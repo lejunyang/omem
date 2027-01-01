@@ -105,7 +105,7 @@ export async function findingMatches(app: App, vector: Float32Array, o: FindingO
 
 /** 盖住这几行最多的一片，一样多的都给。 */
 function covering(passages: readonly Passage[], { source, from, to }: { source: string; from: number; to: number }): number[] {
-  const held = passages.map((p) => ({ id: p.id, lines: p.source_id === source ? Math.min(to, p.line_end) - Math.max(from, p.line_start) + 1 : 0 }));
-  const most = Math.max(1, ...held.map((p) => p.lines));
-  return held.flatMap((p) => (p.lines === most ? [p.id] : []));
+  const lines = (p: Passage) => Math.min(to, p.line_end) - Math.max(from, p.line_start) + 1;
+  const held = passages.filter((p) => p.source_id === source && lines(p) > 0), most = Math.max(...held.map(lines));
+  return held.filter((p) => lines(p) === most).map((p) => p.id);
 }

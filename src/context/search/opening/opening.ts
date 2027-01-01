@@ -1,16 +1,16 @@
 import type { App } from "../../../core/app.ts";
-import { all, dbTurn } from "../../../core/db.ts";
-import { now } from "../../../core/util.ts";
+import { all } from "../../../core/db.ts";
 import "./recovery.ts";
 import type { TurnLead, TurnLeadsInput } from "../../../kernel/agent/session/leads.ts";
 import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
 import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
 import { NOTED } from "../../sources/finding-rows.ts";
-import { SOURCE_KINDS } from "../../sources/store.ts";
+import type { Candidate } from "../candidates.ts";
+import { mergePlans, type PlanPatch, type Route, ROUTES } from "../plan/plan.ts";
 import { plainText } from "../present.ts";
 import { type Hit, search } from "../search.ts";
-import { noteTurnWords, recordCandidates } from "../search-log.ts";
+import { noteTurnWords, recordCandidates, searchResultRef } from "../search-log.ts";
 import { usedIn } from "../uses/uses.ts";
 
 /**
@@ -22,21 +22,26 @@ import { usedIn } from "../uses/uses.ts";
  * to rest on: the next alert a rule fires on, the next stage of an item's flow, a problem much like one reported in the
  * group before. For a rule and a flow that may be code: the next alert is traced in the same files, whatever it says.
  */
-const KINDS = SOURCE_KINDS.filter((k) => k !== "code");
-/** Candidates looked at of each: materials, pages, those used before. */
-const POOL = 40;
-/** How flat the ranks are joined (reciprocal rank fusion, as in search.ts). */
-const FLAT = 60;
-/** One from this space counts for more, and one that has not changed for long for down to half. */
-const HERE = 1.3, HALF_LIFE_DAYS = 7;
-const LINE = 120, NOTE = 180;
+const EACH = 40;
+const PLAN: PlanPatch = {
+  // Ranked by the passage, the pages and a long document's many passages would leave a handful of materials.
+  whole: EACH, here: 1.3, rerank: false,
+  // Half a share for what was noted: with a full one the chats it finds take the lines of documents that would have been opened.
+  routes: { ...Object.fromEntries((Object.keys(ROUTES) as Route[]).map((r) => [r, false])), vector: true, asks: true, findings: 0.5 },
+  // A chat somebody writes in every day is not always new: a material's age is counted from when it came in.
+  kinds: { sources: { halfLife: 7, added: true }, pages: { halfLife: 7 }, code: false },
+};
+type Before = { near: number; plan: PlanPatch };
 /** A rule fires on much the same thing each time, and a flow stays with its item: theirs count twice, however they are worded. A group talks of all sorts: there, only what was asked much like this. */
-const SENT = { near: 0, weight: 2, kinds: SOURCE_KINDS }, SAID = { near: 0.6, weight: 1, kinds: KINDS };
+const SENT: Before = { near: 0, plan: { routes: { uses: 2 }, kinds: { code: { routes: ["uses"] } } } };
+const SAID: Before = { near: 0.6, plan: { routes: { uses: 1 } } };
+/** A question answered again knows nothing of what was noted since. */
+const THEN: PlanPatch = { whole: EACH * 2, routes: { findings: false } };
 /** An agent session a rule goes on with knows what it used; a group's other topics it does not. */
 const usedBefore = (o: Pick<TurnLeadsInput, "origin" | "continuing">) =>
   !o.origin ? null : o.origin.startsWith("chat:") ? SAID : o.continuing ? null : SENT;
 
-type Row = { id: string; space_id: string; title: string; kind: string; at: string; summary?: string };
+const LINE = 120, NOTE = 180;
 /** One line of it; the ids of chat messages and threads tell nobody anything. */
 const clip = (text: string, n = LINE) => { const t = plainText(text.replace(/\(om_\w+\)|\s·\s话题 omt_\w+/g, "")).replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
@@ -44,55 +49,35 @@ const clip = (text: string, n = LINE) => { const t = plainText(text.replace(/\(o
 export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: string; hits: (hits: Hit[]) => Hit[] | Promise<Hit[]> }): Promise<TurnLead[]> {
   if (app.config.embeddings.provider === "none") return [];
   if (o.runId) noteTurnWords(app, o.runId, o);
-  // Each ranked by itself and joined by rank. One search over all of them gives out its places by the passage: the pages,
-  // the ones among them this person may not open, and a long document's many passages leave a handful of materials.
   const before = past ? null : usedBefore(o);
-  const ranked = async (type: "chunk" | "page", weight: number, by: "vector" | "findings" | { origin: string; near: number } = "vector", kinds: readonly string[] = KINDS) => {
-    const from = typeof by === "string" ? undefined : by;
-    const hits = await visibleHits(app, o.userId, await search(app, o.about, {
-      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), only: type === "page" ? ["pages"] : kinds,
-      routes: { fts: false, text: false, symbol: false, plugins: false, vector: by === "vector", asks: by === "vector", findings: by === "findings", uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
-    }));
-    return { weight, hits: past ? (await past.hits(hits)).slice(0, POOL) : hits };
-  };
-  const lists = await Promise.all([
-    ...(o.materials ? [dbTurn(() => ranked("chunk", 1))] : []), ...(o.pages ? [dbTurn(() => ranked("page", 1))] : []),
-    // Half a share: with a full one the chats it finds take the lines of documents that would have been opened.
-    // What was noted since is not known to a question answered again.
-    ...(o.materials && !past ? [dbTurn(() => ranked("chunk", 0.5, "findings"))] : []),
-    ...(o.materials && before ? [dbTurn(() => ranked("chunk", before.weight, { origin: o.origin!, near: before.near }, before.kinds))] : []),
-  ]);
-  const found = new Map<string, { h: Hit; score: number; lanes: Record<string, number> }>();
-  for (const { weight, hits } of lists) hits.forEach((h, i) => {
-    const ref = h.type === "page" ? `page:${h.id}` : `src:${h.sourceId}`, had = found.get(ref), score = weight / (FLAT + i + 1);
-    if (had) { had.score += score; had.lanes[h.via[0]] ??= i; if (h.snippet.startsWith(NOTED)) had.h = h; }
-    else found.set(ref, { h, score, lanes: { [h.via[0]]: i } });
+  let from: Candidate[] = [];
+  const found = await search(app, o.about, {
+    ...mergePlans(PLAN, before?.plan, past && THEN), only: [...(o.materials ? ["sources"] : []), ...(o.pages ? ["pages"] : [])],
+    userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], home: o.spaceId, conversationId: o.conversationId,
+    usesFrom: before ? { origin: o.origin!, near: before.near } : undefined, now: past?.at, visible: await hitFilter(app, o.userId),
+    // All of them, to have enough left without the ones it knows.
+    limit: EACH * 4, record: false, countNotes: false, chosenFrom: (list) => { from = list; },
+    admit: async (hits) => { const mine = await visibleHits(app, o.userId, hits); return past ? (await past.hits(mine)).slice(0, EACH) : mine; },
   });
-  const ids = (type: Hit["type"]) => JSON.stringify([...found.values()].flatMap(({ h }) => (h.type !== type ? [] : [type === "chunk" ? h.sourceId! : h.id])));
-  const rows = new Map<string, Row>([
-    ...(await all<Row>(app.db, "select id, space_id, title, kind, captured_at at from sources where id in (select value from json_each(?))", ids("chunk"))).map((r) => [`src:${r.id}`, r] as const),
-    ...(await all<Row>(app.db, "select id, space_id, title, kind, updated_at at, summary from pages where id in (select value from json_each(?))", ids("page"))).map((r) => [`page:${r.id}`, r] as const),
-  ]);
-  const at = Date.parse(past?.at ?? now()), gone = o.conversationId ? await usedIn(app, o.conversationId) : null;
-  const worth = (score: number, r: Row) => score * (0.5 + 0.5 * 0.5 ** (Math.max(0, at - Date.parse(r.at)) / 86_400_000 / HALF_LIFE_DAYS)) * (r.space_id === o.spaceId ? HERE : 1);
-  const leads = [...found]
-    // One whose Feishu access is still to be checked has no line to show.
-    .flatMap(([ref, { h, score, lanes }]) => {
-      const r = rows.get(ref);
-      return !r || h.access === "check" || gone?.has(h.sourceId ?? "") || o.exclude.has(ref) || (h.type === "page" && o.exclude.has(`[[${h.path}]]`)) ? [] : [{ ref, h, r, lanes, worth: worth(score, r) }];
-    })
-    .sort((a, b) => b.worth - a.worth);
-  if (!past) await recordCandidates(app, "opening", o.limit, leads.map((l) => ({ ref: l.ref, line: l.h.lineStart, score: l.worth, lanes: l.lanes })), o.runId);
-  return leads.slice(0, o.limit)
-    .map(({ ref, h, r }) => ({ ref, text: h.type === "page" ? pageLine(h, r) : materialLine(h, r) }));
+  const gone = o.conversationId ? await usedIn(app, o.conversationId) : null;
+  // One whose Feishu access is still to be checked has no line to show.
+  const leads = found.filter((h) => h.access !== "check" && !gone?.has(h.sourceId ?? "") && !o.exclude.has(searchResultRef(h)) && !(h.type === "page" && o.exclude.has(`[[${h.path}]]`)));
+  if (!past) {
+    const left = new Set(leads.map(searchResultRef));
+    await recordCandidates(app, "opening", o.limit, from.filter((c) => left.has(c.ref)), o.runId);
+  }
+  const first = leads.slice(0, o.limit);
+  const summaries = new Map((await all<{ id: string; summary: string }>(app.db, "select id, summary from pages where id in (select value from json_each(?))",
+    JSON.stringify(first.flatMap((h) => (h.type === "page" ? [h.id] : []))))).map((p) => [p.id, p.summary]));
+  return first.map((h) => ({ ref: searchResultRef(h), text: h.type === "page" ? pageLine(h, summaries.get(h.id)) : materialLine(h) }));
 }
 
-const day = (at: string) => at.slice(5, 10);
+const day = (at = "") => at.slice(5, 10);
 /** What it said then is not known when it changed since (`later`, in a question answered again). */
 const said = (h: Hit, text: string) => h.later ? "提问之后改过，打开看" : clip(text);
-const pageLine = (h: Hit, r: Row) => `页面 ${r.id}「${clip(r.title, 60)}」（${day(r.at)}）：${said(h, r.summary || h.snippet)}${h.section && !h.later ? `（最接近的一节：${clip(h.section, 40)}）` : ""}`;
+const pageLine = (h: Hit, summary?: string) => `页面 ${h.id}「${clip(h.title, 60)}」（${day(h.at)}）：${said(h, summary || h.snippet)}${h.section && !h.later ? `（最接近的一节：${clip(h.section, 40)}）` : ""}`;
 /** A file is told by its path; which lines matter this time is not known. */
-const materialLine = (h: Hit, r: Row) => r.kind === "code" ? `src:${r.id}「${clip(h.uri ?? r.title, 100)}」（代码）：以前同样的处理打开过` : `src:${r.id}#L${h.lineStart}-L${h.lineEnd}「${clip(r.title, 60)}」（${KIND_GROUPS[r.kind] ?? r.kind}，${day(r.at)}）：${h.snippet.startsWith(NOTED) ? clip(h.snippet.split("\n")[0], NOTE) : said(h, h.snippet)}`;
+const materialLine = (h: Hit) => h.sourceKind === "code" ? `src:${h.sourceId}「${clip(h.uri ?? h.title, 100)}」（代码）：以前同样的处理打开过` : `src:${h.sourceId}#L${h.lineStart}-L${h.lineEnd}「${clip(h.title, 60)}」（${KIND_GROUPS[h.sourceKind!] ?? h.sourceKind}，${day(h.added)}）：${h.snippet.startsWith(NOTED) ? clip(h.snippet.split("\n")[0], NOTE) : said(h, h.snippet)}`;
 
 const BY = { task: "按这次任务的内容", turn: "按这条消息和它的前文" };
 export function openingBlock(slot: keyof typeof BY, leads: readonly TurnLead[]): string {

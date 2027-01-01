@@ -8,7 +8,7 @@ import { andNot, PASSAGE } from "../context-off.ts";
 /** The table a kind's ids belong to, and how much its title counts next to its body. */
 export const textDefinitions = {
   chunk: { main: "chunks", alias: "c", weight: 4, join: "chunks c join sources s on s.id = c.source_id",
-    columns: `c.id,c.space_id,c.title,c.path,c.source_id,s.uri,s.kind,s.title stitle,c.line_start,c.line_end,c.text,${levelSql()} attention,s.hash,${PASSAGE.at} at` },
+    columns: `c.id,c.space_id,c.title,c.path,c.source_id,s.uri,s.kind,s.title stitle,c.line_start,c.line_end,c.text,${levelSql()} attention,s.hash,${PASSAGE.at} at,s.captured_at added` },
   row: { main: "search_rows", alias: "r", weight: 4, join: "search_rows r", columns: "r.id,r.kind,r.item,r.part,r.space_id,r.at,r.place" },
 } as const;
 

@@ -30,7 +30,7 @@ export type TextVisibility = {
 };
 export type TextQuery = { terms: string[]; spaces?: string[]; limit: number; visibility?: TextVisibility; weights?: [number, number] };
 export type TextData = {
-  chunk: { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; stitle: string; line_start: number; line_end: number; text: string; attention: string | null; hash: string; at: string };
+  chunk: { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; stitle: string; line_start: number; line_end: number; text: string; attention: string | null; hash: string; at: string; added: string };
   row: { id: number; kind: string; item: string; part: string; space_id: string; at: string; place: string | null };
 };
 export type TextMatch<K extends TextKind> = { id: string; rank: number; score: number; data: TextData[K] };
