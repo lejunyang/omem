@@ -2,7 +2,7 @@ import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, dbTurn } from "../../core/db.ts";
 import { queryTerms } from "./tokenize.ts";
-import { type Found, type RowPart, type SearchKind, searchKinds, writtenKinds } from "./rows/kinds.ts";
+import { type Found, type OpenContext, type RowPart, type SearchKind, searchKinds, writtenKinds } from "./rows/kinds.ts";
 import { nearRows } from "./rows/near.ts";
 import { anyRows } from "./rows/store.ts";
 import { ROWS_PER_ITEM, wordItems } from "./rows/words.ts";
@@ -263,8 +263,7 @@ function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["h
   };
 }
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
-async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null, scope: Scope) {
-  const keepWholeRefs = (opts.readers?.length ?? 0) > 1;
+async function hydrateRoute(app: App, opts: SearchOptions, route: Retrieved, best: Map<string, string>, scope: Scope, reading: OpenContext) {
   const refs = route.refs.filter(r => route.kinds.includes(r.type === "source" ? "chunk" : r.type));
   const ids = (type: string) => refs.filter(r => r.type === type).map(r => r.id);
   const chunks = new Map(ids("source").flatMap(id => best.has(id) ? [[id, best.get(id)!] as const] : []));
@@ -278,18 +277,10 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
   const add = (hit: Ranked["hit"]) => {
     if (route.spaces.includes(hit.spaceId)) byKey.set(hit.type + ":" + hit.id, hit);
   };
-  const chunkIds = [...ids("chunk"), ...ids("source").flatMap(id => chunks.get(id) ?? [])];
-  if (chunkIds.length) {
-    const closed = andNot(scope.skip, PASSAGE);
-    const rows = await searchRows<ChunkRow>(app, "plugin.chunks",
-      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash, ${PASSAGE.at} at
-       from chunks c join sources s on s.id=c.source_id where c.id in (select value from json_each(?)) and s.deleted_at is null${closed.sql}`, JSON.stringify(chunkIds), ...closed.params);
-    for (const r of rows) if ((!under || under.has(r.source_id)) &&
-      (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query, keepWholeRefs));
-  }
+  for (const hit of (await reading.passages([...ids("chunk"), ...ids("source").flatMap(id => chunks.get(id) ?? [])].map(Number).filter(Number.isInteger))).values()) add(hit);
   for (const def of searchKinds()) {
-    const wanted = ids(def.type);
-    if (wanted.length && scope.rows(def).length) for (const h of await def.open(app, new Map(wanted.map(id => [id, undefined])), { query, keepWholeRefs, history: opts.includeHistory })) add({ ...h, kind: def.kind });
+    const wanted = def.type === "chunk" ? [] : ids(def.type);
+    if (wanted.length && scope.rows(def).length) for (const h of (await def.open(app, new Map(wanted.map(id => [id, undefined])), reading)).values()) add({ ...h, kind: def.kind });
   }
   const ranked: Ranked[] = [];
   const readable = await pluginHitFilter(app, byKey.values(), opts.userId, opts.shared);
@@ -327,7 +318,15 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // What is off, not asked for or too old is left out of every route below before candidates are read.
   const scope = searchScope(opts);
   const lists: { route: Route; items: Ranked[] }[] = [];
-  const rank = (by: Route, items: Ranked[]) => { if (items.length) lists.push({ route: by, items }); };
+  // Two things found may lead to the same passage: it counts once in a route, where it came first.
+  const rank = (by: Route, items: Ranked[]) => {
+    const first = new Map<string, Ranked>();
+    for (const item of items) {
+      const had = first.get(item.key);
+      if (!had || item.rank < had.rank) first.set(item.key, item);
+    }
+    if (first.size) lists.push({ route: by, items: [...first.values()] });
+  };
   const searchTerms = queryTerms(query);
   const match = searchTerms.length > 0;
 
@@ -386,23 +385,9 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     }
   }
 
-  // Pages, memories, requirement points and the like, by the rows they are found by (rows/): a ranking of each kind by
-  // the words, one of all of them by meaning. An item counts once, by its best row.
-  const opening = { query, keepWholeRefs, history: opts.includeHistory };
-  const readBack = async (def: SearchKind, found: readonly (Found & { kind: string; item: string; at: string })[]) => {
-    const mine = new Set(writtenKinds(def)), asked = new Map(found.filter(h => mine.has(h.kind)).map(h => [h.item, h]));
-    return new Map(asked.size ? (await def.open(app, asked, opening)).filter(h => !excluded.has(h.spaceId)).map(h => [h.id, { ...h, kind: asked.get(h.id)?.kind, at: asked.get(h.id)?.at }]) : []);
-  };
-  if (match && defs.length && route.text) {
-    const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: kinds, skip: scope.rowSkip, history: opts.includeHistory } }));
-    for (const def of defs) {
-      const mine = new Set(writtenKinds(def)), top = found.filter(h => mine.has(h.kind)).slice(0, pool), hits = await readBack(def, top);
-      rank("text", top.flatMap(({ item }, i) => hits.has(item) ? [{ key: `${def.type}:${item}`, rank: i, via: def.label, hit: hits.get(item)! }] : []));
-    }
-  }
-
-  /** Ranked passages of the vector routes, read back with what this search covers. */
-  const passages = async (stage: string, ids: number[], via: string): Promise<Ranked[]> => {
+  /** Passages of materials read back, with what this search covers. */
+  const passages = async (ids: readonly number[], stage = "passages"): Promise<Map<number, Ranked["hit"]>> => {
+    if (!ids.length) return new Map();
     const closed = andNot(scope.skip, PASSAGE);
     const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
       app, stage,
@@ -411,15 +396,34 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
       ...ids,
       ...closed.params,
     );
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    return ids
-      .map((id) => byId.get(id))
-      .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
-      .map((r, i) => ({ key: `chunk:${r.id}`, rank: i, via, hit: chunkHit(r, query, keepWholeRefs) }));
+    return new Map(rows.filter((r) => !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
+      .map((r) => [r.id, chunkHit(r, query, keepWholeRefs)]));
   };
+  const rankedPassages = async (stage: string, ids: readonly number[], via: string): Promise<Ranked[]> => {
+    const hits = await passages(ids, stage);
+    return ids.filter((id) => hits.has(id)).map((id, rank) => ({ key: `chunk:${id}`, rank, via, hit: hits.get(id)! }));
+  };
+
+  // Pages, memories, requirement points and the like, by the rows they are found by (rows/): a ranking of each kind by
+  // the words, one of all of them by meaning. An item counts once, by its best row.
+  const reading: OpenContext = { query, keepWholeRefs, history: opts.includeHistory, passages };
+  const readBack = async (def: SearchKind, found: readonly (Found & { kind: string; item: string; at: string })[]): Promise<Map<string, Pick<Ranked, "key" | "hit">>> => {
+    const mine = new Set(writtenKinds(def)), asked = new Map(found.filter(h => mine.has(h.kind)).map(h => [h.item, h]));
+    if (!asked.size) return new Map();
+    return new Map([...await def.open(app, asked, reading)].filter(([, h]) => !excluded.has(h.spaceId))
+      .map(([item, h]) => [item, { key: `${h.type}:${h.id}`, hit: { kind: asked.get(item)!.kind, at: asked.get(item)!.at, ...h } }]));
+  };
+  if (match && defs.length && route.text) {
+    const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: kinds, skip: scope.rowSkip, history: opts.includeHistory } }));
+    for (const def of defs) {
+      const mine = new Set(writtenKinds(def)), top = found.filter(h => mine.has(h.kind)).slice(0, pool), hits = await readBack(def, top);
+      rank("text", top.flatMap(({ item }, i) => hits.has(item) ? [{ ...hits.get(item)!, rank: i, via: def.label }] : []));
+    }
+  }
+
   if (scope.materials && route.vector) {
     const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, scope.skip).catch(() => []);
-    if (vec.length) rank("vector", await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
+    if (vec.length) rank("vector", await rankedPassages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
   // The same rows by meaning, what questions put like this one came to rest on before (uses/uses.ts), and passages by
@@ -436,7 +440,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         const list: Ranked[] = [];
         for (const def of defs) {
           const hits = await readBack(def, lane), mine = writtenKinds(def);
-          for (const [at, h] of lane.entries()) if (mine.includes(h.kind) && hits.has(h.item)) list.push({ key: `${def.type}:${h.item}`, rank: at, via: h.part === "ask" ? "问法语义" : def.meaning, hit: hits.get(h.item)! });
+          for (const [at, h] of lane.entries()) if (mine.includes(h.kind) && hits.has(h.item)) list.push({ ...hits.get(h.item)!, rank: at, via: h.part === "ask" ? "问法语义" : def.meaning });
         }
         rank(lanes[i].route, list);
       }
@@ -447,13 +451,13 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         limit: 24, at: opts.experienceBefore ?? now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
         ...(opts.experienceBefore ? { reader: opts.userId } : {}),
       })).catch(() => []) : [];
-      if (used.length) rank("uses", await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
+      if (used.length) rank("uses", await rankedPassages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
     if (route.findings && scope.materials && !opts.shared && await anyFindings(app)) {
       const q = await vector();
       const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, closed: scope.skip.filter(rule => !rule.before) })).catch(() => []) : [];
       const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
-      if (read.length) rank("findings", (await passages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
+      if (read.length) rank("findings", (await rankedPassages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
         said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
     }
   }
@@ -464,7 +468,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const existing = lists.flatMap(l => l.items).filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
     const best = new Map<string, string>();
     for (const { hit } of existing) if (!best.has(hit.sourceId!)) best.set(hit.sourceId!, hit.id);
-    for (const found of await plugins) rank("plugins", await hydrateRoute(app, query, opts, found, best, inUnder, scope));
+    for (const found of await plugins) rank("plugins", await hydrateRoute(app, opts, found, best, scope, reading));
   }
 
   // Reciprocal rank fusion: robust, parameter-light, explains itself ("via"). Each route by its weight (plan/plan.ts);

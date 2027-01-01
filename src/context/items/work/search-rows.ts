@@ -10,9 +10,9 @@ registerSearchKind({
   kind: "requirements",
   versions: "select id, '1:' || updated_at version from req_nodes where status = 'active' and kind <> 'test'",
   type: "requirement", label: "需求点", meaning: "需求点语义",
-  open: async (app, found, { query, keepWholeRefs }) => (await searchRows<{ id: string; space_id: string; kind: string; title: string; body: string; acceptance: string }>(app, "requirements.open",
+  open: async (app, found, { query, keepWholeRefs }) => new Map((await searchRows<{ id: string; space_id: string; kind: string; title: string; body: string; acceptance: string }>(app, "requirements.open",
     "select id,space_id,kind,title,body,acceptance from req_nodes where status = 'active' and id in (select value from json_each(?))", JSON.stringify([...found.keys()])))
-    .map(q => ({ type: "requirement", id: q.id, spaceId: q.space_id, title: q.title, path: q.kind, snippet: snippet(`${q.body}\n${q.acceptance}`.trim() || q.title, query, 360, keepWholeRefs) })),
+    .map(q => [q.id, { type: "requirement", id: q.id, spaceId: q.space_id, title: q.title, path: q.kind, snippet: snippet(`${q.body}\n${q.acceptance}`.trim() || q.title, query, 360, keepWholeRefs) }])),
   items: async (app, ids) => {
     const rows = await all<ReqRow>(app.db, `with recursive up(root,title,parent_id,depth) as (
         select id,title,parent_id,0 from req_nodes where status = 'active' and kind <> 'test' and id in (select value from json_each(?)) union all

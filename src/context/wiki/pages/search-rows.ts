@@ -49,17 +49,17 @@ registerSearchKind({
   versions: "select id, '1:' || hash version from pages",
   type: "page", label: "知识页", meaning: "页面语义",
   // 摘要后面跟着最贴近问题的那一段。
-  open: async (app, found, { query, keepWholeRefs }) => (await searchRows<PageRow>(app, "pages.open",
+  open: async (app, found, { query, keepWholeRefs }) => new Map((await searchRows<PageRow>(app, "pages.open",
     "select id,space_id,slug,title,summary,kind,body,asks,updated_at from pages where id in (select value from json_each(?))", JSON.stringify([...found.keys()])))
     .filter(p => !closedClassOf("pages", p)).map(p => {
       const at = found.get(p.id), { from, to, heading } = at?.place ?? {}, body = excerptText(p.body);
       const said = from ? snippet(body.split("\n").slice(from - 1, to).join("\n"), query, 260, keepWholeRefs) : "";
-      return {
+      return [p.id, {
         type: "page", id: p.id, spaceId: p.space_id, title: p.title, path: p.slug,
         snippet: said ? `${p.summary ? inlinePrefix(p.summary, 200, keepWholeRefs) + "\n" : ""}${said}` : p.summary || snippet(body, query, 360, keepWholeRefs),
         ...(said ? { section: heading ?? "" } : {}), ...(at?.part === "ask" && at.text ? { matchedAsk: at.text } : matchedAsk(p.asks ?? undefined, query)),
-      };
-    }),
+      }];
+    })),
   items: async (app, ids) => (await all<PageRow>(app.db,
     "select id,space_id,slug,title,summary,kind,body,asks,updated_at from pages where id in (select value from json_each(?))", JSON.stringify(ids))).map(p => ({
     id: p.id, kind: classify("pages", p)[0] ?? "pages", spaceId: p.space_id, at: p.updated_at, title: p.title,

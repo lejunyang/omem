@@ -32,7 +32,11 @@ export type IndexItem = {
 export type OpenHit = Omit<Hit, "score" | "via">;
 /** 凭哪一行找到的。插件只给编号，就没有。 */
 export type Found = { part: RowPart; place: RowPlace; text?: string };
-export type OpenContext = { query: string; keepWholeRefs: boolean; history?: boolean };
+export type OpenContext = {
+  query: string; keepWholeRefs: boolean; history?: boolean;
+  /** 读回材料的几段，按片段编号。这次不查的、已经删掉的不在里面。 */
+  passages(ids: readonly number[]): Promise<Map<number, OpenHit>>;
+};
 export type SearchKind = {
   /** 提供方的种类。行里的 kind 是它，或者它的子类。 */
   kind: string;
@@ -51,8 +55,11 @@ export type SearchKind = {
   meaning: string;
   /** 不另设时怎么查它，如新加的一类先每次最多一条。 */
   usual?: KindPlan;
-  /** 读回成搜索结果。已经没有的、这次不该出现的不返回；谁能看由搜索那边统一核对。 */
-  open(app: App, found: ReadonlyMap<string, Found | undefined>, ctx: OpenContext): Promise<OpenHit[]>;
+  /**
+   * 按条目编号读回成搜索结果。已经没有的、这次不该出现的不返回；谁能看由搜索那边统一核对。
+   * 结果可以是别的东西：写在材料里的一条，就给那一段材料（`passages`），和按原文找到的同一段合成一条。
+   */
+  open(app: App, found: ReadonlyMap<string, Found | undefined>, ctx: OpenContext): Promise<Map<string, OpenHit>>;
 };
 
 const kinds = new Map<string, SearchKind>();
