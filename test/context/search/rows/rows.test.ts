@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run, tx } from "../../../../src/core/db.ts";
+import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember, retract, supersede, updateMemoryText } from "../../../../src/context/memory/store.ts";
 import { embedRows, pendingRows } from "../../../../src/context/search/rows/embed.ts";
 import { reconcileRows, ROW_CHARS } from "../../../../src/context/search/rows/store.ts";
@@ -83,6 +84,28 @@ describe("一份索引：内容的行", () => {
     await deletePage(app, "personal", "people/gateway");
     expect(await all(app.db, "select id from search_rows")).toEqual([]);
     expect(await ids(app, "证书")).toEqual([]);
+    app.db.close();
+  });
+
+  it("需求点也按意思搜得到，标题是树里的路径，上级改名跟着变；测试点不收", async () => {
+    const app = await setup();
+    const save = (ops: Parameters<typeof saveReqs>[1]) => saveReqs(app, ops, { by: "user", label: "本人" }, { canRead: () => {}, canWrite: () => {}, defaultSpace: "personal" });
+    const { keys } = await save([
+      { op: "add", key: "root", kind: "system", title: "接入层" },
+      { op: "add", key: "cert", parent: "$root", kind: "feature", title: "换证书", body: "证书过期时先换新的。" },
+      { op: "add", key: "case", parent: "$cert", kind: "test", title: "过期前一天", body: "证书过期前提醒。" },
+    ]);
+    expect(await rows(app, keys.cert)).toMatchObject([{ kind: "requirements", part: "body", title: "接入层 / 换证书", text: "证书过期时先换新的。", ready: 0 }]);
+    expect(await rows(app, keys.case)).toEqual([]);
+    const find = async (q: string) => (await search(app, q, { userId: "owner", only: ["requirements"] })).map(h => [h.id, h.via]);
+    expect(await find("怎么连不上网关")).toEqual([]);
+    await embedAll(app);
+    expect((await find("怎么连不上网关"))[0]).toEqual([keys.cert, ["需求点语义"]]);
+    await save([{ op: "edit", id: keys.root, change: "correct", title: "网络入口" }]);
+    expect(await rows(app, keys.cert)).toMatchObject([{ title: "网络入口 / 换证书", ready: 0 }]);
+    expect((await find("网络入口")).map(h => h[0]).sort()).toEqual([keys.root, keys.cert].sort());
+    await save([{ op: "delete", id: keys.cert, change: "correct" }]);
+    expect(await rows(app, keys.cert)).toEqual([]);
     app.db.close();
   });
 

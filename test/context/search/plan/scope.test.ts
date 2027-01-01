@@ -83,7 +83,7 @@ describe("检索方式", () => {
       expect((await found({ only: ["doc"], kinds: { doc: { max: 1 } } }))).toHaveLength(3);
       expect((await found({ only: ["doc"], home: "shop", here: 3 }))[0]).toBe("there.md");
       const aged = searchScope({ kinds: { doc: { halfLife: 10 } } });
-      const hit = (at: string) => ({ type: "chunk" as const, sourceKind: "doc", at, id: "1", spaceId: "personal", title: "", snippet: "", score: 1, via: [] });
+      const hit = (at: string) => ({ type: "chunk" as const, sourceKind: "doc", at, id: "1", spaceId: "personal", title: "", path: "", snippet: "", score: 1, via: [] });
       expect(aged.lean(hit(ago(0)))).toBeCloseTo(1, 2);
       expect(aged.lean(hit(ago(10)))).toBeCloseTo(0.75, 2);
       expect(aged.lean(hit(ago(1000)))).toBeCloseTo(0.5, 2);
