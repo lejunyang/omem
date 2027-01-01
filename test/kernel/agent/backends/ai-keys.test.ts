@@ -67,8 +67,9 @@ describe("API-key providers", () => {
     expect(official.env.CODEX_CONFIG).toBeUndefined();
   });
 
-  it("takes a third party's backend models from the key: the named ones, else the listing's that suit", async () => {
-    const home = mkdtempSync(join(tmpdir(), "omem-keys-"));
+  it("takes a third party's backend models from the key: the named ones, else the listing's that suit", async ({ onTestFinished }) => {
+    const { home, db } = await testApp();
+    onTestFinished(() => db.close());
     useKeyHome(home);
     setKey(home, "ark", "k");
     mkdirSync(join(home, "cache"), { recursive: true });
@@ -116,8 +117,6 @@ describe("API-key providers", () => {
     writeFileSync(join(home, "cache", "ai-models.json"), JSON.stringify(cache));
     expect(await probeProfile(ep)).toMatchObject({ modelNames: { "ep-9": "glm-5" }, inputsByModel: { "ep-9": ["text", "image"] } });
     // A probe cached before an endpoint was checked: reading it names that endpoint, and gives its levels, from the listing as it is now.
-    const kv = new Map<string, string>();
-    const db = { prepare: () => ({ get: (k: unknown) => (kv.has(String(k)) ? { value: kv.get(String(k)) } : undefined), run: (k: unknown, v: unknown) => kv.set(String(k), String(v)) }) } as unknown as import("../../../../src/core/db.ts").Db;
     await saveProbe({ db }, "codex@ark", { at: "", agent: "codex", models: ["ep-9", "ep-later"], efforts: [], effortsByModel: { "ep-9": [], "ep-later": [] } });
     noteModelAccess(home, "ark", { served: [["ep-later", "glm-5-260101"]] });
     expect(await cachedProbe({ db }, "codex@ark")).toMatchObject({ modelNames: { "ep-9": "glm-5", "ep-later": "glm-5" }, effortsByModel: { "ep-later": ["minimal", "low", "high"] }, efforts: ["minimal", "low", "high"] });
