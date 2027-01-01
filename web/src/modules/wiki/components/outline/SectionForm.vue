@@ -3,12 +3,18 @@ import { computed } from "vue";
 import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
 import WordTags from "../../../../ui/WordTags.vue";
-import { recheckOptions, viewLabels, type SectionForm } from "../../lib/outline";
+import { chooseWriting, recheckOptions, viewLabels, writingChoices, type Section, type SectionForm } from "../../lib/outline";
 import type { PageKind } from "../../lib/outline-state";
 
 /** 一个栏目的全部规定，字段写成人要回答的问题。`pages` 给了才能选照着写的那一页（提议里还没有页面，不给）。 */
 const form = defineModel<SectionForm>({ required: true });
-const props = defineProps<{ kinds: PageKind[]; pages?: { slug: string; title: string }[] }>();
+const props = defineProps<{ sections: Section[]; editing?: string; kinds: PageKind[]; pages?: { slug: string; title: string }[] }>();
+const choices = computed(() => writingChoices(props.sections, props.editing));
+const writing = computed(() => [
+  { value: "", label: "本栏单独设置" },
+  ...choices.value.available
+    .map(s => ({ value: s.id, label: `${s.name} · ${s.folder}/` })),
+]);
 const kindOptions = computed(() => {
   const list = props.kinds.map((k) => ({ value: k.kind, label: k.label, hint: k.describe === k.label ? undefined : k.describe }));
   return list.some((o) => o.value === form.value.kind) ? list : [...list, { value: form.value.kind, label: form.value.kind, hint: undefined }];
@@ -24,9 +30,16 @@ const pageOptions = computed(() => {
 
 <template>
   <div class="form">
+    <div v-if="writing.length > 1 || form.templateFrom" class="field">
+      <span>文章写法</span>
+      <UiSelect :model-value="form.templateFrom" :options="writing" aria-label="文章写法" width="100%" @update:model-value="chooseWriting(form, sections, $event)" />
+      <span v-if="form.templateFrom" class="hint">页面类型、篇幅、小节和检查要求跟随所选栏目。改回单独设置会保留当前写法。</span>
+      <span v-else class="hint">可以沿用其他栏目的写法。本栏的目录、适用用户、收录范围和样张各自设置。</span>
+    </div>
+    <p v-if="choices.followers.length" class="small muted">改动写法会同时影响 {{ choices.followers.join("、") }}，已写好的页面保留原文。</p>
     <div class="two">
       <label class="field"><span>栏目叫什么</span><input v-model="form.name" class="input" maxlength="40" placeholder="如 排查案例" /></label>
-      <div class="field"><span>写成哪种页面</span><UiSelect v-model="form.kind" aria-label="写成哪种页面" :options="kindOptions" /></div>
+      <div class="field"><span>写成哪种页面</span><UiSelect v-model="form.kind" :disabled="!!form.templateFrom" aria-label="写成哪种页面" :options="kindOptions" /></div>
     </div>
     <span class="hint">目录树显示栏目名。只改名字时，保留下方的目录路径，原有链接仍能打开。</span>
     <label class="field">
@@ -62,7 +75,7 @@ const pageOptions = computed(() => {
         <span>页面放在哪个目录</span>
         <input v-model="form.folder" class="input mono" maxlength="200" spellcheck="false" placeholder="如 cases" />
       </label>
-      <label class="field"><span>一页最多多少字</span><input v-model.number="form.chars" class="input" type="number" inputmode="numeric" min="200" placeholder="不另外限制" /></label>
+      <label class="field"><span>一页最多多少字</span><input v-model.number="form.chars" :readonly="!!form.templateFrom" class="input" type="number" inputmode="numeric" min="200" placeholder="不另外限制" /></label>
       <div class="field"><span>多久没核对就复查</span><UiSelect v-model="form.recheck" aria-label="多久没核对就复查" :options="recheckOptions(form.recheck)" /></div>
     </div>
     <div v-if="pages" class="field">
@@ -72,7 +85,7 @@ const pageOptions = computed(() => {
     </div>
     <label class="field">
       <span>每页分哪几节，每节写什么</span>
-      <textarea v-model="form.body" class="textarea body" spellcheck="false" maxlength="8000" />
+      <textarea v-model="form.body" :readonly="!!form.templateFrom" class="textarea body" spellcheck="false" maxlength="8000" />
       <span class="hint">“## ”开头的是小节标题，括号里写给助理看的说明，不会出现在页面上。</span>
     </label>
   </div>
@@ -84,6 +97,7 @@ const pageOptions = computed(() => {
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
+.form p { margin: 0; overflow-wrap: anywhere; }
 .two,
 .three {
   display: grid;

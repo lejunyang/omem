@@ -8,6 +8,7 @@ import { fieldKinds } from "../outline/field-list.ts";
 import { checkSectionWrite } from "../outline/inspection.ts";
 import { sectionIdSchema } from "../outline/schema.ts";
 import { evidenceText } from "../pages/links.ts";
+import { needsCaseKind } from "../pages/kind.ts";
 import { checkedPage } from "../pages/move-files.ts";
 import { checkSlug, pageFile, shelvedFile } from "../pages/storage.ts";
 import { batchKey, type Batch, ORGANIZE_BATCH } from "./batches.ts";
@@ -100,7 +101,8 @@ export async function resolvePlan(app: App, scan: Inspection, batch: Batch, plan
       if (locked.has(p.slug) || protectedPages.includes(p.slug)) invalid(`第 ${n} 页已有整合稿，请放入 keep`);
       if (!p.guide && (p.example ? s.kind !== "case" : !fieldKinds.includes(s.kind)))
         invalid(`第 ${n} 页须归入${p.example ? "案例" : "普通知识"}栏目`);
-      if (!p.guide && directoryClass(scan.space, to, p.kind) !== (p.example ? "case" : "article"))
+      const kind = p.example && needsCaseKind(scan.space, p.slug, to, p.kind) ? "case" : p.kind;
+      if (!p.guide && directoryClass(scan.space, to, kind) !== (p.example ? "case" : "article"))
         invalid(`第 ${n} 页改变了页面类别，请保留原类别`);
       if (to !== p.slug && (live.has(to) || aliases.has(to) || parents.has(to) ||
         existsSync(pageFile(app, scan.space, to)) || existsSync(shelvedFile(app, scan.space, to))))

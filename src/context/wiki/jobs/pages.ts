@@ -22,24 +22,31 @@ import { editableOutline, listSections } from "../outline/sections.ts";
 import { inspectOrganization } from "../organize/inspect.ts";
 import { organizeByOutline } from "../organize/execute.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
+import { investigation } from "../planning/domains.ts";
+import { oldEvidenceForPage, type OldEvidence } from "../planning/old-evidence.ts";
+import { beginPreview, finishPreview, PREVIEW_DENY, PREVIEW_TOOLS } from "../planning/preview.ts";
 
 // --------------------------------------------------------------------- wiki
 
 export async function planWiki(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
-  const input = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[]; outline?: boolean; outlineBase?: string; planned?: PlannedPage[] };
+  const input = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[]; outline?: boolean; outlineBase?: string; planned?: PlannedPage[]; branches?: string[]; oldEvidence?: OldEvidence };
   const { autoWrite = true, readSpaces, planned } = input;
+  const preview = !autoWrite && !input.outline;
   // 新空间，或者人要求整理出提纲：这次只交一份目录提纲的提议（outline/proposal.ts），不规划页面。
-  const isNew = await isNewWiki(ctx.app, spaceId), drafting = isNew || input.outline === true;
+  const isNew = await isNewWiki(ctx.app, spaceId), drafting = (!preview && isNew) || input.outline === true;
   // 有提纲、还没有页面的空间（套用了现成模板）：这次每个栏目只写一页样张，问过人再写其余的（outline/samples.ts）。
   const current = drafting ? editableOutline(ctx.app, spaceId, input.outlineBase).sections : [];
   const sampling = !drafting && await needsSamples(ctx.app, spaceId);
   // 提纲和样张说的是整个空间：补写几份重点文档时遇到还没有页面的空间，也看全部材料，不照只说那几份的要求。
   const { focus, sourceIds } = (drafting || sampling) && input.sourceIds?.length ? {} : input;
   const { userId, readSpaces: sources, indexes } = await prepareWikiReading(ctx, readSpaces ?? [spaceId], sourceIds);
-  const existing = await listPages(ctx.app, spaceId);
-  const relatedPages = (await seqMap(await runReadScope(ctx.app, ctx.run.id, await relatedIds(ctx.app, spaceId)), async (id) => {
-      const pages = (await listPages(ctx.app, id)).filter((p) => p.slug !== "index");
+  const before = preview ? await beginPreview(ctx.app, spaceId, isNew, sampling) : undefined;
+  const existing = await listPages(ctx.app, spaceId, userId);
+  const related = (await runReadScope(ctx.app, ctx.run.id, await relatedIds(ctx.app, spaceId))).filter(id => sources.includes(id));
+  const relatedPages = (await seqMap(related, async (id) => {
+      if (!await can(ctx.app, userId, "wiki.view", id)) return "";
+      const pages = (await listPages(ctx.app, id, userId)).filter((p) => p.slug !== "index");
       return pages.length ? `空间 ${id}（${pages.length} 页）：\n${pages.length > 60 ? `${folderOverview(pages)}\n用 list_pages(space="${id}", folder=…) 看具体页面` : pages.map((p) => `- ${id}:${p.slug}「${p.title}」`).join("\n")}` : "";
     }))
     .filter(Boolean);
@@ -57,6 +64,7 @@ export async function planWiki(ctx: RunContext) {
     "wiki-planner",
     spaceId,
     [
+      preview ? "本次只调查并交 submit_plan。保留首页和正文，不改材料、不移动页面、不执行写作。页面选中后才另行写作。" : "",
       ...(drafting ? [draftOutlineTask(isNew, focus, current)] : [
         kindBrief(spaceId),
         focus ? `本人的要求：${focus}` : "为这个空间规划完整的 Wiki。",
@@ -68,13 +76,14 @@ export async function planWiki(ctx: RunContext) {
       existing.length
         ? `已有页面（${existing.length} 页，路径里的 / 是目录）：\n${existing.length > 80 ? `${folderOverview(existing)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看某个目录里的页面。` : existing.map((p) => `- ${p.slug}「${p.title}」`).join("\n")}`
         : "目前还没有页面。",
+      !sourceIds?.length && !planned?.length && !current.length ? await investigation(ctx.app, userId, spaceId, sources, input.branches, drafting) : "",
       ...(sourceIds?.length ? [] : await seqMap(sources, async id => `材料空间 ${id}：\n${await sourceMap(ctx.app, userId, id, 120, spaceId)}`)),
       chatBlock,
     ].filter(Boolean).join("\n\n"),
     [spaceId],
     sources,
-    drafting ? OUTLINE_TOOLS.denyTools : undefined,
-    { ...(drafting && { addTools: OUTLINE_TOOLS.addTools }), ...await plannerAI(ctx.app, ctx.run, userId) },
+    drafting ? OUTLINE_TOOLS.denyTools : preview ? PREVIEW_DENY : undefined,
+    { ...(drafting && { addTools: OUTLINE_TOOLS.addTools }), ...(preview && { investigationTools: PREVIEW_TOOLS, noExtraMcp: true }), ...await plannerAI(ctx.app, ctx.run, userId) },
   );
   const plan = ((await one<{ output: string }>(ctx.app.db, "select output from runs where id = ?", ctx.run.id))?.output ?? "{}");
   const { plan: submitted, skipped, outline } = json<{ plan?: PageBrief[]; skipped?: Skipped[]; outline?: string }>(plan, {});
@@ -85,8 +94,9 @@ export async function planWiki(ctx: RunContext) {
   // An empty plan is an answer too (the pages there are enough, or it only moved some); no plan at all is not.
   // Asked to touch up a page or two, the planner does it itself and has nothing to plan: its writes are the result.
   const wrote = !submitted && !!await one(ctx.app.db, "select 1 from run_events where run_id = ? and type = 'tool-write' and json_extract(data, '$.name') in ('write_page', 'move_page') limit 1", ctx.run.id);
-  if (!submitted && !wrote) throw new Error("规划没有提交页面计划（submit_plan）");
+  if (!submitted && (!wrote || preview)) throw new Error("规划没有提交页面计划（submit_plan）");
   const pages = (submitted ?? []) as PageBrief[];
+  if (before) await finishPreview(ctx.app, ctx.run.id, spaceId, before, pages);
   if (autoWrite && pages.length) {
     await wikiWriter(ctx);
     // Pages are written with the AI the plan was given, if any; the generation is settled and reported when the last one ends (wiki/verify.ts).
@@ -94,20 +104,24 @@ export async function planWiki(ctx: RunContext) {
       .map(r => ({ id: r.id, slug: json<{ brief?: PageBrief }>(r.input, {}).brief?.slug }));
     // 人自己说了要写什么的不判；其余新写的页在核对之前先判该不该单独成页（outline/gate.ts）。
     const named = !!focus && ctx.run.input.auto !== true && !sourceIds?.length;
-    await writePlanned(ctx.app, { spaceId, userId, pages, sampling, focus, auto: ctx.run.input.auto === true, gate: !named, readSpaces: sources, ai: ctx.run.input.ai as Execution | undefined, plan: ctx.run.id, notes: indexes.notes, already: existingWrites });
+    await writePlanned(ctx.app, { spaceId, userId, pages, sampling, focus, auto: ctx.run.input.auto === true, gate: !named, readSpaces: sources, oldEvidence: input.oldEvidence, ai: ctx.run.input.ai as Execution | undefined, plan: ctx.run.id, notes: indexes.notes, already: existingWrites });
   }
   return { summary: [r.text.trim(), skippedText(skipped)].filter(Boolean).join("\n\n"), pages: pages.length, ...(indexes.synced.length ? { synced: indexes.synced } : {}) };
 }
 
 /** A plan's pages, a writing run each, as one generation: settled and reported when the last one ends (wiki/verify.ts). `plan`: the run that planned them; `already`: its writes from before a restart. */
-export async function writePlanned(app: App, o: { spaceId: string; userId: string; pages: PageBrief[]; sampling?: boolean; focus?: string; auto?: boolean; gate: boolean; readSpaces: string[]; ai?: Execution; plan?: string; notes?: string[]; already?: { id: string; slug?: string }[] }) {
+export async function writePlanned(app: App, o: { spaceId: string; userId: string; pages: PageBrief[]; sampling?: boolean; focus?: string; auto?: boolean; gate: boolean; readSpaces: string[]; ai?: Execution; plan?: string; notes?: string[]; already?: { id: string; slug?: string }[]; oldEvidence?: OldEvidence; selection?: { scope: string[] | null } }) {
   const { spaceId, userId, sampling, plan } = o;
-  const writes = await seqMap(sampling ? samplePages(o.pages) : o.pages, async (page) => ({ slug: page.slug, title: page.title, runId: o.already?.find(w => w.slug === page.slug)?.id ?? (await createRun(app, { kind: "wiki-write", spaceId, title: `${sampling ? "样张" : "写作"}：${page.title}`, input: { brief: page, ...(sampling ? { sample: true } : o.gate && { gate: true }), instructions: o.focus, ...(o.auto && { auto: true }), readSpaces: o.readSpaces, ai: o.ai, generation: plan }, parentId: plan, userId })).id }));
+  const writes = await seqMap(sampling ? samplePages(o.pages) : o.pages, async (page) => ({ slug: page.slug, title: page.title, runId: o.already?.find(w => w.slug === page.slug)?.id ?? (await createRun(app, {
+    kind: "wiki-write", spaceId, title: `${sampling ? "样张" : "写作"}：${page.title}`,
+    input: { brief: page, ...(sampling ? { sample: true } : o.gate && { gate: true }), instructions: o.focus, ...(o.auto && { auto: true }),
+      readSpaces: o.readSpaces, oldEvidence: oldEvidenceForPage(o.oldEvidence, page.slug), ai: o.ai, generation: o.selection ? undefined : plan, ...(o.selection?.scope && { spaces: o.selection.scope }) },
+    parentId: plan, userId })).id }));
   const { startGeneration } = await import("../verify.ts");
-  return startGeneration(app, { id: plan, spaceId, userId, planRunId: plan, notes: o.notes, ...(sampling && { samples: { plan: plan! } }), writes });
+  return startGeneration(app, { id: o.selection ? undefined : plan, spaceId, userId, planRunId: plan, notes: o.notes, ...(sampling && { samples: { plan: plan! } }), writes });
 }
 
-export type PageBrief = { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };
+export type PageBrief = { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string; asks?: string[]; domain?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 
 // The writer writes, the wiki-checker role checks before the page is saved, the writer revises (wiki/verify.ts).
 export async function writeWiki(ctx: RunContext) {

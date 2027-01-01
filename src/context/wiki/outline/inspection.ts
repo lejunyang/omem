@@ -15,7 +15,7 @@ import { anchoredAddress, original, pageAnchors } from "../../search/objects/evi
 import { evidenceText } from "../pages/links.ts";
 import { readPage, serializePage, type Page } from "../pages/storage.ts";
 import { applies, inspectMappings, mappingIssues, mappingRevision, passages, type Match } from "./fields.ts";
-import { listSections, planSection, sectionBase } from "./sections.ts";
+import { listSections, planSection, readOutline, sectionBase } from "./sections.ts";
 import { sectionPages } from "./pages.ts";
 import type { Section, SectionPatch } from "./schema.ts";
 
@@ -74,8 +74,11 @@ async function inspect(scope: Scope, page: Page, section: Section): Promise<Chec
 /** Final publication re-reads the active template, after write permission and base revision checks. */
 export async function checkSectionWrite(app: App, space: string, slug: string, kind: string | undefined, sectionId: string,
   body: string, before?: string, writer?: string) {
+  const { sections, problems } = readOutline(app, space);
+  const problem = problems.find(s => s.id === sectionId);
+  if (problem) throw new HttpError(409, `栏目 ${sectionId} 无法使用：${problem.message}`);
   if (!applies(space, slug, kind)) return;
-  const section = listSections(app, space).find(s => s.id === sectionId);
+  const section = sections.find(s => s.id === sectionId);
   if (!section?.mappings?.length) return;
   const { errors } = mappingIssues(section, body, before);
   if (errors.length) throw new HttpError(400, errors.join("\n"));
@@ -133,26 +136,29 @@ export const pageReader: ObjectReader = {
 /** Bounded dry run. Only structural results and line numbers leave the reader. */
 export async function previewSection(scope: Scope, space: string, id: string, patch: SectionPatch, after?: string) {
   if (!await permitted(scope, space)) throw new HttpError(404, "没有这个栏目");
-  const { before, next } = planSection(scope.app, space, id, patch);
+  const { before, next, affected, templateBase } = planSection(scope.app, space, id, patch);
+  const selected = new Map([next, ...affected].map(s => [s.id, s]));
   const changes = Object.keys({ ...before, ...next }).filter(k => k !== "id" &&
     JSON.stringify(before?.[k as keyof Section]) !== JSON.stringify(next[k as keyof Section]));
   const rows: { slug: string; title: string; fields: { field: string; state: State; from?: number; to?: number }[] }[] = [];
   const counts: Record<State, number> = { current: 0, extractable: 0, missing: 0, unproven: 0, conflict: 0 };
-  const pages = before ? (await sectionPages(scope.app, space)).filter(p => p.section === id && (!after || p.slug > after))
+  const pages = before ? (await sectionPages(scope.app, space, true)).filter(p => p.section && selected.has(p.section) && (!after || p.slug > after))
     .sort((a, b) => a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0) : [];
   let more = false;
   for (const item of pages) {
     const page = await visible(scope, space, `${space}/${item.slug}`);
-    if (!page || page.meta.section !== id) continue;
+    const rule = item.section && selected.get(item.section);
+    if (!page || !rule || page.meta.section !== rule.id) continue;
     if (rows.length === 30) { more = true; break; }
-    const fields = (await inspect(scope, page, next)).map(({ match, state }) => {
+    const fields = (await inspect(scope, page, rule)).map(({ match, state }) => {
       counts[state]++;
       const part = match.parts[0];
       return { field: match.rule.field, state, ...(part && { from: part.start, to: part.end }) };
     });
-    rows.push({ slug: page.slug, title: page.meta.title, fields });
+    rows.push({ slug: page.slug, title: page.meta.title, fields, ...(affected.length && { folder: rule.folder }) });
   }
-  return { base: sectionBase(before), changes, previous: before?.mappings ?? [], mappings: next.mappings ?? [], counts, rows,
+  return { base: sectionBase(before), changes, ...(templateBase && { templateBase }),
+    ...(affected.length && { affected: affected.map(s => ({ id: s.id, folder: s.folder, name: s.name })) }), previous: before?.mappings ?? [], mappings: next.mappings ?? [], counts, rows,
     ...(more && { next: rows.at(-1)!.slug }) };
 }
 

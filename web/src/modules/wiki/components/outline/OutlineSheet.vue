@@ -134,12 +134,12 @@ async function move(i: number, by: 1 | -1) {
         </div>
         <div v-for="{ s, i } in shown" :key="s.id" class="item">
           <form v-if="editing === s.id" class="editing" @submit.prevent="save">
-            <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
+            <SectionForm v-model="form" :kinds="kinds" :pages="pages" :sections="sections" :editing="s.id" />
             <SectionMappings v-model="form" :space="space" :before="before" />
             <p v-if="form.folder !== s.folder && s.pages" class="small hint">保存后可在“按提纲整理已有页面”里检查这 {{ s.pages }} 页。开始整理前，页面位置不变。</p>
             <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">保存</button></div>
           </form>
-          <SectionCard v-else :space="space" :section="s" :kinds="kinds" :pages="s.pages" :sample-title="titleOf(s.sample)">
+          <SectionCard v-else :space="space" :sections="sections" :section="s" :kinds="kinds" :pages="s.pages" :sample-title="titleOf(s.sample)">
             <template v-if="editable" #actions>
               <button v-if="sections.length > 1 && !search" type="button" class="btn ghost sm icon up" :disabled="busy || i === 0" :aria-label="`把${s.name}往前排`" title="往前排" @click="move(i, -1)"><Icon name="down" :size="14" /></button>
               <button v-if="sections.length > 1 && !search" type="button" class="btn ghost sm icon" :disabled="busy || i === sections.length - 1" :aria-label="`把${s.name}往后排`" title="往后排" @click="move(i, 1)"><Icon name="down" :size="14" /></button>
@@ -151,7 +151,7 @@ async function move(i: number, by: 1 | -1) {
 
         <form v-if="editing === NEW" class="item editing" @submit.prevent="save">
           <h3>新加一个栏目</h3>
-          <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
+          <SectionForm v-model="form" :kinds="kinds" :pages="pages" :sections="sections" />
           <SectionMappings v-model="form" :space="space" :before="null" />
           <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">加上</button></div>
         </form>

@@ -116,7 +116,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
     ],
     writes: [],
-    files: ["evals/run.ts"],
+    files: ["evals/run.ts", "worlds/jobs/wiki-plan.ts"],
   },
   {
     // 搜索共用的入口也能记候选。独立评测显式关闭记录，不落使用历史。

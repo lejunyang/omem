@@ -25,6 +25,7 @@ import { excerptText } from "../../shared/addresses/visibility.ts";
 import { addressOf } from "../../shared/addresses/address.ts";
 import { bindSourceAddress, movedSource, sourceAt } from "../../shared/addresses/source.ts";
 import { evidenceText, extractCites, extractLinks, publishedText } from "./links.ts";
+import type { OldLinks } from "../planning/old-links.ts";
 import { installPage, pageConflict, requireRevision, snapshot } from "./revision.ts";
 
 export type PageMeta = {
@@ -281,7 +282,7 @@ export function pageBase(app: App, space: string, path: string) {
 type WritePageOptions = {
   actor?: string; message?: string; commit?: boolean; replaceAsks?: boolean; runId?: string | null;
   /** Omitted only for creation. A version is not a permission grant. */
-  base?: string | null; userId?: string; readers?: readonly string[]; spaces?: string[] | null;
+  base?: string | null; userId?: string; readers?: readonly string[]; spaces?: string[] | null; old?: OldLinks;
 };
 
 export async function writePage(
@@ -306,7 +307,8 @@ export async function writePage(
       if (origin) createdAt = at;
       receipt = { at, actor, origin };
     }
-    const audience = opts.userId ? { readers: opts.readers ?? [opts.userId], spaces: opts.spaces } : undefined;
+    const audience = opts.userId ? { readers: opts.readers ?? [opts.userId], spaces: opts.spaces, old: opts.old } : undefined;
+    const recheck = opts.old?.size ? await import("../planning/old-evidence.ts") : undefined;
     const evidence = await evidenceText(app, input.body, audience);
     const body = audience ? await publishedText(app, { space: spaceId, slug }, evidence, audience) : input.body;
     // Its range too: the person's own choice, else 仅私下 while any of what it cites is.
@@ -324,6 +326,13 @@ export async function writePage(
         if (opts.userId) {
           await requirePerm(app, opts.userId, "wiki.write", spaceId);
           if (prior && await isHiddenPrivate(app, opts.userId, "page", id)) throw new HttpError(404, "页面不存在或不可编辑");
+        }
+        // 交稿和实际落盘之间可能撤回了分享，或新增了看不到原件的读者。
+        if (recheck && opts.old) {
+          const current = prior && opts.userId && opts.runId && audience && await recheck.oldLinks(app, opts.runId, opts.userId,
+            { id, spaceId, slug, ...parsePage(prior.text), updatedAt: prior.updatedAt }, audience.readers, opts.spaces ?? null);
+          if (!current || [...opts.old].some(([key, link]) => current.get(key)?.id !== link.id || current.get(key)?.href !== link.href))
+            throw new HttpError(409, "原页依据的可读范围已变化，请重读页面后再提交");
         }
         if (receipt) await run(app.db, "insert into page_writes(space_id, slug, at, actor, run_id, origin) values(?,?,?,?,?,?)",
           spaceId, slug, receipt.at, receipt.actor, opts.runId ?? null, receipt.origin);

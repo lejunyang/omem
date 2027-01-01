@@ -9,7 +9,7 @@ export const viewLabels = { profiles: "人物与群聊画像", lines: "工作线
 type SectionView = keyof typeof viewLabels;
 export const viewNames = (views?: SectionView[]) => views?.map(view => viewLabels[view]).join("、") ?? "";
 export type Section = {
-  base?: string; mappings?: Mapping[]; definitions?: boolean; views?: SectionView[];
+  base?: string; templateFrom?: string; mappings?: Mapping[]; definitions?: boolean; views?: SectionView[];
   id: string; name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck?: number; limits?: { chars?: number }; sample?: string; order?: number; body: string;
 };
@@ -38,6 +38,7 @@ export const SAMPLES_ASK = "wiki-outline-samples";
 
 /** `recheck` 是 null、`chars` 和 `sample` 空着，就是没有这项规定。 */
 export type SectionForm = {
+  templateFrom: string; templateBase?: string;
   mappings: Mapping[]; definitions: boolean; views: SectionView[];
   name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck: number | null; chars: number | ""; sample: string; body: string;
@@ -45,15 +46,51 @@ export type SectionForm = {
 const NEW_BODY = "（开头一两句：这一页的结论）\n\n## 小节名\n\n（这一节写什么）";
 export function toForm(s: Section | null): SectionForm {
   return {
+    templateFrom: s?.templateFrom ?? "",
     definitions: s?.definitions ?? false, views: [...(s?.views ?? [])],
     mappings: (s?.mappings ?? []).map(m => ({ ...m })),
     name: s?.name ?? "", answers: s?.answers ?? "", collect: s?.collect ?? "", skip: s?.skip ?? "", readers: [...(s?.readers ?? [])], when: s?.when ?? "",
     kind: s?.kind ?? "guide", folder: s?.folder ?? "", recheck: s?.recheck ?? null, chars: s?.limits?.chars ?? "", sample: s?.sample ?? "", body: s?.body ?? NEW_BODY,
   };
 }
+/** 展开到提供写法的栏目。排除自己和直接或间接沿用自己写法的栏目。 */
+function sourceOf(lookup: Map<string, Section>, id: string, editing?: string): Section | undefined {
+  const seen = new Set([editing]);
+  let s = lookup.get(id);
+  while (s && !seen.has(s.id)) {
+    if (!s.templateFrom) return s;
+    seen.add(s.id);
+    const target = s.templateFrom;
+    s = lookup.get(target);
+  }
+}
+export function writingSource(sections: Section[], id: string, editing?: string) {
+  return sourceOf(new Map(sections.map(s => [s.id, s])), id, editing);
+}
+export function writingChoices(sections: Section[], editing?: string) {
+  const lookup = new Map(sections.map(s => [s.id, s]));
+  const available: Section[] = [], followers: string[] = [];
+  for (const s of sections) {
+    if (s.id === editing) continue;
+    if (sourceOf(lookup, s.id, editing)) available.push(s);
+    else if (sourceOf(lookup, s.id)) followers.push(s.folder);
+  }
+  return { available, followers };
+}
+export function chooseWriting(form: SectionForm, sections: Section[], id: string) {
+  const source = writingSource(sections, id);
+  if (source) {
+    const { kind, body, mappings, chars } = toForm(source);
+    Object.assign(form, { kind, body, mappings, chars });
+  }
+  form.templateFrom = id;
+  form.templateBase = sections.find(s => s.id === id)?.base;
+}
+const writingKeys = new Set(["kind", "body", "mappings", "limits"]);
 const cleanFolder = (folder: string) => folder.trim().replace(/^\/+|\/+$/g, "");
 function fields(f: SectionForm) {
   return {
+    templateFrom: f.templateFrom || null,
     name: f.name.trim(), answers: f.answers.trim(), collect: f.collect.trim(), skip: f.skip.trim(), readers: f.readers, when: f.when.trim(),
     kind: f.kind, folder: cleanFolder(f.folder), body: f.body.trim(),
     definitions: f.definitions, views: f.views.length ? [...f.views] : null,
@@ -64,7 +101,10 @@ function fields(f: SectionForm) {
 /** 存的时候只发改过的字段；去掉的规定发 null。`before` 为空是新加一个。 */
 export function sectionPatch(f: SectionForm, before: Section | null): Record<string, unknown> {
   const next = fields(f), was: Record<string, unknown> | null = before && fields(toForm(before));
-  return Object.fromEntries(Object.entries(next).filter(([k, v]) => (was ? JSON.stringify(v) !== JSON.stringify(was[k]) : v !== null && v !== false)));
+  const changes = Object.fromEntries(Object.entries(next).filter(([k, v]) => !(f.templateFrom && writingKeys.has(k))
+    && (was ? JSON.stringify(v) !== JSON.stringify(was[k]) : v !== null && v !== false)));
+  if (changes.templateFrom && f.templateBase) return { ...changes, templateBase: f.templateBase };
+  return changes;
 }
 /** 还不能存的原因，一句话；能存就是空的。 */
 export function formProblem(f: SectionForm): string {
@@ -73,7 +113,7 @@ export function formProblem(f: SectionForm): string {
   if (!v.answers) return "请写一个用户会问的问题";
   if (!v.when) return "写一下什么时候该看这里";
   if (!v.folder) return "写一下页面放在哪个目录";
-  if (!v.body) return "写一下每页分哪几节";
+  if (!v.body && !v.templateFrom) return "写一下每页分哪几节";
   if (v.mappings) {
     if (v.mappings.some(m => !m.heading || /[#\n\r]/.test(m.heading))) return "小节名填正文里的标题，不带井号";
     if (new Set(v.mappings.map(m => m.heading.normalize("NFKC"))).size !== v.mappings.length) return "同一小节只能对应一个字段";
@@ -105,9 +145,9 @@ export const toDraft = (from: ProposedSection): Draft => ({ from, off: false, fo
 
 /** 改过的样子。目录换了，打算写的页跟着换。 */
 function edited({ from, form, pages }: Draft): ProposedSection {
-  const { recheck, limits, sample, mappings, definitions, views, ...rest } = fields(form);
+  const { recheck, limits, sample, mappings, definitions, views, templateFrom, ...rest } = fields(form);
   return {
-    id: from.id, ...rest, ...(definitions && { definitions }), ...(views && { views }),
+    id: from.id, ...rest, ...(templateFrom && { templateFrom }), ...(definitions && { definitions }), ...(views && { views }),
     ...(mappings && { mappings }), ...(recheck && { recheck }), ...(limits && { limits }), ...(sample && { sample }),
     pages: pages.map((p) => ({ ...p, title: p.title.trim(), who: p.who.trim(), slug: p.slug.startsWith(`${from.folder}/`) ? `${rest.folder}/${p.slug.slice(from.folder.length + 1)}` : p.slug })),
   };
@@ -121,13 +161,31 @@ export function changesText(drafts: Draft[]): string {
 }
 /** 改过的那份哪里还不能交，一句话。 */
 export function draftsProblem(drafts: Draft[]): string {
-  for (const d of drafts.filter((d) => !d.off)) {
+  const active = drafts.filter(d => !d.off);
+  const sections = new Map(active.map(d => [d.from.id, edited(d)]));
+  for (const d of active) {
+    if (d.form.templateFrom && !sourceOf(sections, d.form.templateFrom, d.from.id))
+      return `“${d.form.name}”的写法已失效，请恢复来源栏目或改用独立写法`;
     const problem = formProblem(d.form) || (d.pages.some((p) => !p.title.trim() || !p.who.trim()) ? "打算写的页要有标题，也要写谁会来找它" : "");
     if (problem) return `“${d.form.name.trim() || d.from.name}”：${problem}`;
   }
   return "";
 }
-export const draftsChange = (drafts: Draft[]) => ({ sections: drafts.filter((d) => !d.off).map(edited) });
+/** 预览用最新草稿，交回审批时只给来源，不带可能已经过期的写法。 */
+export function draftPreview(drafts: Draft[]) {
+  const sections = drafts.filter(d => !d.off).map(edited);
+  const lookup = new Map(sections.map(s => [s.id, s]));
+  return sections.map(s => {
+    const source = s.templateFrom && sourceOf(lookup, s.templateFrom, s.id);
+    if (!source) return s;
+    return { ...s, kind: source.kind, body: source.body, mappings: source.mappings, limits: source.limits };
+  });
+}
+export const draftsChange = (drafts: Draft[]) => ({ sections: drafts.filter(d => !d.off).map(edited).map(s => {
+  if (!s.templateFrom) return s;
+  const { kind, body, mappings, limits, ...own } = s;
+  return own;
+}) });
 
 // ---- 走到哪一步 -------------------------------------------------------------------------------
 

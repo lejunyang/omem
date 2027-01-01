@@ -14,6 +14,7 @@
  *
  * The host's own checks on every write are in checks.ts. docs/v2/context/wiki-verify.md.
  */
+import { showOldDraft } from "./planning/old-evidence.ts";
 import { seqFilter, seqFlatMap, seqMap } from "../../core/seq.ts";
 import { cleanAsks } from "../search/asks.ts";
 import { RunSetupError } from "../../kernel/runs/run-setup.ts";
@@ -271,12 +272,13 @@ async function checkerTask(ctx: RunContext, userId: string, spaceId: string, bri
   const { app } = ctx;
   const related = (await relatedIds(app, spaceId)).filter((id) => readSpaces.includes(id));
   const relatedPages = (await seqMap(related, async (id) => {
-      const pages = await listPages(app, id);
+      const pages = await listPages(app, id, userId);
       if (!pages.length) return "";
       return `空间 ${id}（${(await findSpace(app, id))?.name ?? id}）：\n${pages.length > 60 ? `${folderOverview(pages)}\n页面多，用 list_pages(space="${id}", folder=…) 或 search 找同主题的` : pages.map((p) => `- [[${id}:${p.slug}]] ${p.title}`).join("\n")}`;
     }))
     .filter(Boolean);
   const same = await sameTopicElsewhere(app, spaceId, draft.title, readSpaces);
+  const view = ctx.run.input.oldEvidence ? await showOldDraft(app, ctx.run.id, userId, spaceId, draft, [userId], readSpaces) : null;
   const len = textLength(draft.body);
   return [
     published
@@ -285,8 +287,8 @@ async function checkerTask(ctx: RunContext, userId: string, spaceId: string, bri
     `这页要回答：${brief.question}`,
     await reviewSection(app, spaceId, brief, draft),
     await correctionLessons(app, spaceId),
-    `## 草稿全文\n\n${draft.body}`,
-    `## 草稿引用的材料行（宿主按引用摘出）\n\n${await citedExcerpts(app, draft.body, userId, readSpaces, undefined, ctx.run.id) || "（草稿没有可读的引用材料）"}`,
+    `## 草稿全文\n\n${view?.shown ?? draft.body}`,
+    `## 草稿引用的材料行（宿主按引用摘出）\n\n${[await citedExcerpts(app, draft.body, userId, readSpaces, undefined, ctx.run.id), view?.notes].filter(Boolean).join("\n\n") || "（草稿没有可读的引用材料）"}`,
     `## 可以查的代码空间\n\n${(await codeSpaces(app, spaceId, readSpaces)).join("、")}`,
     relatedPages.length ? `## 相关空间已有的页面\n\n${relatedPages.join("\n\n")}` : "相关空间还没有页面。",
     same.length ? `标题相近的页面（先读它们，看是不是同一主题）：${same.map((p) => `${p.space}:${p.slug}「${p.title}」`).join("、")}` : "",
@@ -315,7 +317,7 @@ export async function writeAndVerify(ctx: RunContext) {
   const exists = pageExists(app, spaceId, brief.slug);
   if (ctx.run.output.wikiPageBase === undefined && !input.draftFrom && !ctx.run.output.draft)
     await setRunOutput(app, ctx.run.id, { wikiPageBase: pageBase(app, spaceId, brief.slug) });
-  const pagesNow = await listPages(app, spaceId);
+  const pagesNow = await listPages(app, spaceId, userId);
   const same = await sameTopicElsewhere(app, spaceId, brief.title, readSpaces);
   const pageQuestions = await listQuestions(app, { spaceId, page: brief.slug, status: ["open", "needs-owner", "answered"], limit: RESOLVE_LIMIT });
   // Chats this page is to be written from (the plan's entry points, the owner's words) or already cites:
@@ -387,7 +389,7 @@ export async function writeAndVerify(ctx: RunContext) {
   const fromChecker = new Map<string, QuestionInput>();
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = (await draftOf(app, ctx.run.id))!;
-    const checkScope = await runReadScope(app, ctx.run.id, [...new Set([...readSpaces, ...await relatedIds(app, spaceId)])]);
+    const checkScope = await runReadScope(app, ctx.run.id, input.readSpaces ? readSpaces : [spaceId, ...await relatedIds(app, spaceId)]);
     /** A page of which only the paragraphs whose evidence was deleted were written (context/erasure/rewrite.ts): what to look at. */
     const checkOnly = (await getRun(app, ctx.run.id)).output.checkOnly as string | undefined;
     const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, await checkerTask(ctx, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply.text : "", [...(((await getRun(app, ctx.run.id)).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]) + (checkOnly ? `\n\n${checkOnly}` : ""), checkScope, `wiki/check/${round}`));

@@ -44,7 +44,7 @@ export function registerWikiOutlineTools() {
     description: "看空间目录提纲里的栏目：回答什么、收什么、不收什么、多少页；传 section 看一个栏目的全文，包括页面模板。改栏目之前先看。另可用 coverage 按材料目录核对本空间 Wiki 引过哪些原件。",
     schema: z.object({ space: z.string().optional(), section: sectionIdSchema.optional().describe("栏目 id，看这一个的全文"),
       query: z.string().trim().min(1).max(200).optional().describe("按栏目名、路径、用途、问法或用户筛选，匹配整个提纲"),
-      coverage: z.enum(["branches", "uncited", "sources"]).optional().describe("材料覆盖情况。branches 列下一级目录，uncited 列分支内未引用原件，sources 列全部原件。传 after 翻页"),
+      coverage: z.enum(["branches", "uncited", "sources", "unread", "changed"]).optional().describe("材料覆盖情况。branches 列下一级目录，unread 续查未读和打开后已变的原件，changed 只查已变，uncited 列分支内未引用原件，sources 列全部原件。传 after 翻页"),
       source_space: z.string().min(1).optional().describe("coverage 的材料空间，默认与目标 Wiki 的 space 相同"),
       under: z.string().min(1).max(64).optional().describe("coverage 返回的分支编号，省略从根目录看"),
       template: z.string().min(1).max(600).optional().describe("只看可用模板，* 表示全部。看一个栏目全文时传它所属的模板键"),
@@ -93,7 +93,7 @@ export function registerWikiOutlineTools() {
     name: "save_wiki_section",
     description: "改目录提纲里的一个栏目，或者加一个。只写要改的字段，其余保持原样；对方在对话里说要改哪个栏目、加什么规定时用。已经写好的页面不会跟着改。",
     write: true,
-    schema: sectionEdit.extend({ space: z.string().optional(), id: sectionIdSchema.describe("栏目 id；没有这个 id 就是新加，要写全 name、answers、when、folder 和 body") }),
+    schema: sectionEdit.extend({ space: z.string().optional(), id: sectionIdSchema.describe("栏目 id；没有这个 id 就是新加，要写全 name、answers、when、folder，另给 body 或 templateFrom") }),
     handler: async (ctx, { space, id, base, ...patch }) => {
       const spaceId = await wikiSpace(ctx, space), s = await saveSection(ctx.app, spaceId, id, patch, ctx.userId, base);
       return `已保存空间 ${spaceId} 的栏目 ${s.id}「${s.name}」，之后规划和写作照新的来。`;

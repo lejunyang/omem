@@ -30,6 +30,7 @@ export type Mapping = z.output<typeof mapping>;
 
 /** 可以不写的规定。 */
 const rules = {
+  templateFrom: sectionIdSchema.describe("沿用本空间另一栏的文章写法，填栏目 id。引用时不另填 body、kind、limits 和 mappings"),
   definitions: z.boolean().describe("本栏目收录数据口径。空间至少有一个栏目启用时才可写入口径，关闭后保留已有正文和引用"),
   views: z.array(z.enum(["profiles", "lines"])).max(2).refine(v => new Set(v).size === v.length, "同一类记录只列一次")
     .describe("本栏下展示的本空间实时记录。profiles 人物与群聊画像，lines 进行中的工作线。只影响目录位置"),
@@ -39,18 +40,29 @@ const rules = {
   sample: text(300).min(1).describe("照着写的那一页的路径"),
 };
 /** 栏目文件的字段：frontmatter 加正文（模板）。 */
-export const sectionSchema = z.object({
+const sectionData = z.object({
   ...fields, ...z.object(rules).partial().shape, order: fields.order.optional(),
-  collect: fields.collect.default(""), skip: fields.skip.default(""), readers: fields.readers.default([]), kind: fields.kind.default("guide"),
+  collect: fields.collect.default(""), skip: fields.skip.default(""), readers: fields.readers.default([]), kind: fields.kind.optional(), body: fields.body.optional(),
 });
+function checkWriting(s: z.output<typeof sectionData>, ctx: z.RefinementCtx) {
+  if (!s.templateFrom && !s.body) ctx.addIssue({ code: "custom", path: ["body"], message: "写明文章模板，或用 templateFrom 指定本空间的栏目" });
+  if (s.templateFrom && (s.body || s.kind || s.mappings || s.limits))
+    ctx.addIssue({ code: "custom", path: ["templateFrom"], message: "引用写法时不能另填 body、kind、mappings 或 limits" });
+}
+export const sectionSchema = sectionData.superRefine(checkWriting);
+export type Section = z.output<typeof sectionData> & { id: string; body: string; kind: string };
+export function sectionDefaults(id: string, s: z.output<typeof sectionData>): Section {
+  const { name, answers, collect, skip, readers, when, kind, body, ...other } = s;
+  return { id, name, answers, collect, skip, readers, when, kind: kind ?? "guide", body: body ?? "", ...other };
+}
 /** 改一个栏目时给的字段：没给的保持原样，可以不写的规定填 null 就是去掉。 */
 export const sectionPatch = z.object({
-  ...fields, definitions: rules.definitions.nullable(), views: rules.views.nullable(),
+  ...fields, templateFrom: rules.templateFrom.nullable(), templateBase: z.string().regex(/^[a-f0-9]{64}$/).describe("预览或选择写法时看到的来源栏目修订"),
+  definitions: rules.definitions.nullable(), views: rules.views.nullable(),
   mappings: mappings.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
 }).partial();
-export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改小节映射、数据口径或实时记录设置时必填") });
+export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改写法引用、小节映射、数据口径或实时记录设置时必填") });
 export type SectionPatch = z.output<typeof sectionPatch>;
-export type Section = z.output<typeof sectionSchema> & { id: string };
 
 /** 提纲提议的种类名。 */
 export const OUTLINE_KIND = "wiki-outline";
@@ -65,7 +77,7 @@ export type PlannedPage = z.output<typeof plannedPage>;
 
 export const outlineSchema = z.object({
   space: z.string().min(1),
-  sections: z.array(sectionSchema.omit({ order: true }).extend({ id: sectionIdSchema, pages: z.array(plannedPage).max(3).default([]).describe("打算写的两三页，第一页先写成样张；空间已有页面时不填") }))
+  sections: z.array(sectionData.omit({ order: true }).extend({ id: sectionIdSchema, pages: z.array(plannedPage).max(3).default([]).describe("打算写的两三页，第一页先写成样张；空间已有页面时不填") }).superRefine(checkWriting))
     .min(1).optional().describe("首次起草用，建议先列三到六个栏目，按先后排"),
   edits: z.array(z.strictObject({
     action: z.enum(["add", "update", "remove"]),
@@ -79,7 +91,7 @@ export type OutlineChange = {
   spaceId: string; questions: string[];
   sections: (Section & { pages: PlannedPage[] })[];
   /** 局部调整时 sections 只含新增和修改后的栏目，before 只含修改或明确删除的栏目。 */
-  revision?: { base: string; before: Section[] };
+  revision?: { base: string; before: Section[]; affected?: string[] };
 };
 /** 决定的人改过的栏目。去掉几个都行，剩一个也收：三到六个只是建议。 */
 export const editedOutline = z.object({ sections: z.array(outlineSchema.shape.sections.unwrap().element).min(1, "至少留一个栏目") });

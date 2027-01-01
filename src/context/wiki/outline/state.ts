@@ -43,7 +43,10 @@ export async function samplesPending(app: App, spaceId: string) {
   const sections = listSections(app, spaceId);
   if (!sections.length || sections.some(s => s.sample)) return false;
   const last = (await sampleWrites(app, spaceId))[0];
-  return !!last && !(await all<{ input: string }>(app.db, "select input from runs where kind = 'wiki-plan' and space_id = ? and created_at > ?", spaceId, last.created_at)).some(r => !JSON.parse(r.input).auto);
+  return !!last && !(await all<{ input: string }>(app.db, "select input from runs where kind = 'wiki-plan' and space_id = ? and created_at > ?", spaceId, last.created_at)).some(r => {
+    const input = JSON.parse(r.input);
+    return !input.auto && input.autoWrite !== false;
+  });
 }
 
 /** 自动规划这时不要动这个空间：样张还没写或者还没得到确认；新空间的提纲还没决定，或者被拒绝了。 */

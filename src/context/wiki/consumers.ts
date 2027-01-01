@@ -17,11 +17,18 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [{ kind: "pages", required: true }, { kind: "cases", required: false }],
   },
+  // 旧页的精确行段由规划、写作和核稿共用。读取原件和权限，不改变任何材料的归属。
+  {
+    id: "wiki.evidence", roles: [], runs: [], files: ["planning/old-evidence.ts"],
+    reads: [{ kind: "pages", required: true }, { kind: "sources", required: true }, { kind: "cases", required: false }],
+    writes: [],
+  },
   // jobs/pages.ts：规划、读画像及整理结果，write_page / move_page。
   {
     id: "wiki-plan",
     roles: ["wiki-planner"],
     runs: ["wiki-plan"],
+    files: ["planning/branches.ts", "planning/coverage.ts", "planning/domains.ts", "planning/preview.ts"],
     reads: [
       { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "pages", required: true },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },

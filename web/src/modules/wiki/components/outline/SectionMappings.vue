@@ -14,8 +14,8 @@ const fields = Object.keys(pageFields) as (keyof typeof pageFields)[];
 const modes = (Object.keys(checkModes) as (keyof typeof checkModes)[]).map(value => ({ value, label: checkModes[value] }));
 const labels = { current: "已按模板写", extractable: "原页可提取", missing: "缺小节", unproven: "缺依据", conflict: "同名冲突" };
 type Preview = {
-  base: string; next?: string; counts: Record<keyof typeof labels, number>;
-  rows: { title: string; slug: string; fields: { field: keyof typeof pageFields; state: keyof typeof labels; from?: number; to?: number }[] }[];
+  base: string; next?: string; affected?: { folder: string }[]; counts: Record<keyof typeof labels, number>;
+  rows: { folder?: string; title: string; slug: string; fields: { field: keyof typeof pageFields; state: keyof typeof labels; from?: number; to?: number }[] }[];
 };
 const preview = ref<Preview>();
 const busy = ref(false);
@@ -68,24 +68,30 @@ async function inspect(after?: string) {
     <div class="row">
       <strong>小节检查</strong>
       <span class="spacer" />
-      <button type="button" class="btn sm" :disabled="!fieldKinds.includes(form.kind) || form.mappings.length >= fields.length" @click="add">加一个字段</button>
+      <button v-if="!form.templateFrom" type="button" class="btn sm" :disabled="!fieldKinds.includes(form.kind) || form.mappings.length >= fields.length" @click="add">加一个字段</button>
     </div>
     <div v-if="!fieldKinds.includes(form.kind)" role="alert" class="small">专用页面按自己的模板写，请先移除这些字段。</div>
-    <div v-else class="small muted">填正文里的小节名，去掉井号。只检查本栏目以后的写入，旧页不动。要求原文行段时，在该节引用本空间的材料。</div>
-    <div v-for="(m, i) in form.mappings" :key="i" class="binding">
-      <UiSelect v-model="m.field" :aria-label="`第 ${i + 1} 个字段`" :options="fields.map(value => ({ value, label: pageFields[value], disabled: form.mappings.some(n => n !== m && n.field === value) }))" />
-      <input v-model="m.heading" class="input" :aria-label="`${pageFields[m.field]}的小节名`" maxlength="80" placeholder="小节名" />
-      <div class="requirement"><UiSelect v-model="m.mode" width="100%" :aria-label="`${pageFields[m.field]}的要求`" :options="modes" /></div>
-      <button type="button" class="btn sm icon ghost remove" :aria-label="`不再检查${pageFields[m.field]}`" @click="form.mappings.splice(i, 1)"><Icon name="trash" :size="14" /></button>
-    </div>
+    <div v-else class="small muted">填正文里的小节名，去掉井号。只检查以后的写入，旧页不动。要求原文行段时，在该节引用本空间的材料。</div>
+    <template v-if="form.templateFrom">
+      <div v-for="m in form.mappings" :key="m.field" class="small">{{ pageFields[m.field] }} · 「{{ m.heading }}」{{ checkModes[m.mode] }}</div>
+    </template>
+    <template v-else>
+      <div v-for="(m, i) in form.mappings" :key="i" class="binding">
+        <UiSelect v-model="m.field" :aria-label="`第 ${i + 1} 个字段`" :options="fields.map(value => ({ value, label: pageFields[value], disabled: form.mappings.some(n => n !== m && n.field === value) }))" />
+        <input v-model="m.heading" class="input" :aria-label="`${pageFields[m.field]}的小节名`" maxlength="80" placeholder="小节名" />
+        <div class="requirement"><UiSelect v-model="m.mode" width="100%" :aria-label="`${pageFields[m.field]}的要求`" :options="modes" /></div>
+        <button type="button" class="btn sm icon ghost remove" :aria-label="`不再检查${pageFields[m.field]}`" @click="form.mappings.splice(i, 1)"><Icon name="trash" :size="14" /></button>
+      </div>
+    </template>
     <div v-for="line in changed" :key="line" class="small">{{ line }}</div>
-    <div v-if="before && form.mappings.length" class="row">
+    <div v-if="before && (form.mappings.length || old.length)" class="row">
       <button type="button" class="btn sm" :disabled="busy" @click="inspect()">按现有页面预览</button>
       <button v-if="preview?.next" type="button" class="btn sm ghost" :disabled="busy" @click="inspect(preview.next)">下一批</button>
     </div>
     <div v-if="error" role="alert" class="small">{{ error }}</div>
     <Skeleton v-if="busy" />
     <template v-else-if="preview">
+      <div v-if="preview.affected?.length" class="small muted">预览还包括 {{ preview.affected.map(s => s.folder).join("、") }} 下沿用这份写法的页面。</div>
       <div v-if="!preview.rows.length" class="small muted">这个栏目目前没有可预览的普通知识页。</div>
       <template v-else>
         <div class="small">本批 {{ preview.rows.length }} 页，按字段计数。能提取的内容要经作者核对并保存后才按字段提供。</div>
@@ -94,7 +100,7 @@ async function inspect(after?: string) {
         </div>
         <VirtualList class="results" :items="preview.rows" :item-key="r => r.slug" :estimate="68" v-slot="{ item }">
           <div class="entry small">
-            <button type="button" class="link" @click="openCitation({ kind: 'page', space, slug: item.slug }, true)">{{ item.title }}</button>
+            <button type="button" class="link" @click="openCitation({ kind: 'page', space, slug: item.slug }, true)">{{ item.folder ? item.folder + " · " : "" }}{{ item.title }}</button>
             <div class="statuses muted">
               <span v-for="f in item.fields" :key="f.field">{{ pageFields[f.field] }} · {{ labels[f.state] }}<template v-if="f.from"> · 第 {{ f.from }}–{{ f.to }} 行</template></span>
             </div>

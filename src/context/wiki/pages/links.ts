@@ -7,8 +7,9 @@ import { changeHref, markdownLinks, proseMask, replaceLinks, evidence, withoutLi
 import { sourceAddress, sourceAt } from "../../shared/addresses/source.ts";
 import { resolveAddress, sourceForReaders } from "../../shared/addresses/resolve.ts";
 import { liveId } from "../../../kernel/peers/live-citations.ts";
+import { oldKey, type OldLinks } from "../planning/old-links.ts";
 
-type Readers = { readers: readonly string[]; spaces?: readonly string[] | null };
+type Readers = { readers: readonly string[]; spaces?: readonly string[] | null; old?: OldLinks };
 export { citationOf } from "../../shared/addresses/markdown.ts";
 const unavailable = () => new HttpError(400, "引用地址无法唯一定位或当前不可读，请在原空间重新检索并核对原文");
 
@@ -39,8 +40,11 @@ export function extractCites(body: string): Citation[] {
 export async function evidenceText(app: App, body: string, audience?: Readers) {
   if (!body.includes("omem:")) return body;
   const links = markdownLinks(body), ids = new Map<string, string>();
-  for (const { href, target } of links) {
+  for (const link of links) {
+    const { href, target } = link;
     if (!href.startsWith("omem:")) continue;
+    const cite = audience?.old && citationOf(link);
+    if (cite && audience?.old?.has(oldKey(cite))) continue;
     if (!target || !addressOf(href)) {
       if (audience) throw unavailable();
       continue;
@@ -63,7 +67,8 @@ export async function evidenceText(app: App, body: string, audience?: Readers) {
   }
   return replaceLinks(body, links, l => {
     if (!l.target || !evidence(l.target)) return;
-    const id = ids.get(withoutLines(l.target));
+    const cite = audience?.old && citationOf(l);
+    const id = (cite && audience?.old?.get(oldKey(cite))?.id) ?? ids.get(withoutLines(l.target));
     if (id) return changeHref(l, "src:" + id + (l.target.fragment ? "#" + l.target.fragment : ""));
   });
 }
@@ -79,6 +84,7 @@ export async function publishedText(app: App, base: PageBase, body: string, audi
     const { target: a } = link;
     if (!a && /^(?:\.\.?\/|\/)[^?#]*\.md(?:[?#]|$)/.test(link.href))
       throw new HttpError(400, "页链超出 Wiki 根目录或路径格式有误，请从当前页面所在目录计算");
+    if (a?.kind === "wiki" && audience.old?.has(link.href)) continue;
     if (a?.kind === "wiki" && !spaces.has(a.space)) {
       if (absent.has(a.space) || !await findSpace(app, a.space)) {
         absent.add(a.space);
@@ -92,7 +98,7 @@ export async function publishedText(app: App, base: PageBase, body: string, audi
       spaces.add(a.space);
     }
     const c = citationOf(link);
-    if (!c || liveId(c.ref) || paths.has(c.ref)) continue;
+    if (!c || liveId(c.ref) || paths.has(c.ref) || audience.old?.has(oldKey(c))) continue;
     // 老的路径简写只在当前空间内转换。保留无法核实的旧写法，不通过别的空间猜目标。
     const s = await resolveSourceRef(app, base.space, c.ref, true);
     const ref = s?.entryId ?? s?.id;
@@ -104,8 +110,10 @@ export async function publishedText(app: App, base: PageBase, body: string, audi
     paths.set(c.ref, await sourceAddress(app, allowed.id));
   }
   return replaceLinks(body, links, link => {
-    if (link.target?.kind === "wiki") return changeHref(link, hrefFrom(link.target, base));
+    if (link.target?.kind === "wiki") return audience.old?.has(link.href) ? undefined : changeHref(link, hrefFrom(link.target, base));
     const c = citationOf(link), a = c && paths.get(c.ref);
+    const kept = c && audience.old?.get(oldKey(c));
+    if (kept) return changeHref(link, kept.href);
     if (!c || !a) return;
     const fragment = link.href.split("#")[1];
     return changeHref(link, hrefFor({ ...a, fragment }));

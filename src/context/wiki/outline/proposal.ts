@@ -12,7 +12,8 @@ import { listVisibleProposals, readProposalDetail } from "../../../kernel/propos
 import type { Level, Proposal, ProposalKind } from "../../../kernel/proposals/types.ts";
 import { refsVisible } from "../../sources/findings.ts";
 import { checkSlug, pageExists } from "../store.ts";
-import { editedOutline, OUTLINE_KIND, outlineSchema, type OutlineChange, type OutlineInput } from "./schema.ts";
+import { resolveWriting } from "./writing.ts";
+import { sectionDefaults, editedOutline, OUTLINE_KIND, outlineSchema, type OutlineChange, type OutlineInput } from "./schema.ts";
 import { planRevision, revisionRows } from "./revisions.ts";
 import { checkedSection, editableOutline, issuesText, serializeSection, writeSections } from "./sections.ts";
 import { isNewWiki, requireNoOpenOutline } from "./state.ts";
@@ -44,7 +45,10 @@ const titleOf = async (app: App, change: OutlineChange) => {
   const title = change.revision ? revisionRows(change).map(r => r.label) : change.sections.map(s => s.name);
   return `「${(await getSpace(app, change.spaceId)).name}」的目录提纲：${title.join("、")}`;
 };
-const checkedSections = (spaceId: string, sections: OutlineChange["sections"]) => sections.map(s => ({ ...s, ...checkedSection(spaceId, s) }));
+function checkedSections(spaceId: string, sections: NonNullable<OutlineInput["sections"]>) {
+  const planned = sections.map(({ id, pages, ...s }) => ({ ...sectionDefaults(id, s), pages }));
+  return resolveWriting(planned).map(s => ({ ...s, ...checkedSection(spaceId, s) }));
+}
 
 export const wikiOutlineProposalKind: ProposalKind = {
   id: OUTLINE_KIND, label: "Wiki 目录提纲", store: "proposals", schema: outlineSchema,

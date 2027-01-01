@@ -79,6 +79,7 @@ import { addSourceNote, setAttention, setNodeLevel } from "../src/context/source
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { readPage, writePage } from "../src/context/wiki/store.ts";
 import { changeShelf } from "../src/context/wiki/pages/shelved.ts";
+import { demoWikiPlanning, planningDemoPath } from "./doc-screens-wiki.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedPairRewrite } from "./doc-screens-rewrite.ts";
@@ -293,7 +294,7 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
-if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
+if (serveOnly || !only || only.some(name => ["wiki-planning", "wiki-planning-domains", "wiki-outline-writing", "wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
     body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
@@ -306,6 +307,12 @@ if (serveOnly || !only || only.some(name => ["wiki-section-fields", "wiki-outlin
   await saveSection(app, "shop", section, { ...opt, mappings: [
     { field: "usage", heading: "什么时候用", mode: "required" }, { field: "warning", heading: "注意事项", mode: "hint" },
   ] }, "owner");
+  if (serveOnly || !only || only.includes("wiki-outline-writing")) {
+    await saveSection(app, "shop", "exchange", {
+      name: "换货规则", folder: "exchange", templateFrom: section, answers: "商品签收后几天内可以换货，运费由谁承担",
+      when: "换货、尺码不合适、换货运费", collect: "申请期限、商品状态和寄回方式", skip: "只退款不换货的申请", readers: ["客服", "运营"],
+    }, "owner");
+  }
   await saveSection(app, "shop", "refund-cases", {
     name: "案例", folder: "refund/cases", kind: "case", answers: "退款金额异常时怎么核对原因", when: "多退、金额不符、优惠分摊为负",
     body: "## 现象和范围\n\n说明哪些订单受影响。\n\n## 检查步骤\n\n写明核对方法和处理结果。",
@@ -3457,6 +3464,21 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1200);
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
+  { name: "wiki-planning", path: planningDemoPath, before: demoWikiPlanning, prepare: async p => {
+    for (const name of ["退款申请流程", "退款金额怎么算"]) await p.getByRole("checkbox", { name, exact: true }).click();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-planning-domains", path: planningDemoPath, before: demoWikiPlanning, prepare: async p => {
+    await p.getByRole("radio", { name: /^业务/ }).click();
+    await p.getByText("待调查", { exact: true }).waitFor();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-outline-writing", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
+    await p.locator("article.sec").filter({ hasText: "换货规则" }).getByRole("button", { name: "改", exact: true }).click();
+    await p.getByLabel("文章写法").waitFor();
+    await p.locator(".editing").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.mouse.move(4, 4);
+  } },
   { name: "wiki-outline", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
     await p.getByLabel("让助理调整栏目").fill("把“案例”改叫“退款排查”，原来页面的链接不变。补上修复后怎么验证、哪些旧做法已经不再适用。");
     await p.mouse.move(4, 4);
@@ -3490,7 +3512,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.mouse.move(4, 4);
   } },
   { name: "wiki-section-fields", path: "/wiki/shop/refund/receipts?outline=1", space: "shop", prepare: async p => {
-    await p.locator(".sec").filter({ hasText: "退款规则" }).getByRole("button", { name: "改", exact: true }).click();
+    await p.locator(".sec").filter({ has: p.getByRole("heading", { name: "退款规则", exact: true }) }).getByRole("button", { name: "改", exact: true }).click();
     await p.getByRole("button", { name: "按现有页面预览" }).click();
     await p.getByText(/本批 3 页/).waitFor();
     await p.locator(".mappings").evaluate(el => el.scrollIntoView({ block: "center" }));

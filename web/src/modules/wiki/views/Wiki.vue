@@ -41,6 +41,15 @@ const {
   topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,
 } = useWikiPage();
 const outline = useWikiOutline({ space: () => space.value, canRead: () => canRead.value, empty: () => !pages.value.length, plan: () => (planOpen.value = true) });
+const PlanningSheet = defineAsyncComponent(() => import("../components/planning/PlanningSheet.vue"));
+const route = router.currentRoute;
+const planning = computed(() => canWrite.value && pages.value.length && !outline.sheet && typeof route.value.query.planning === "string" ? route.value.query.planning : "");
+function startPlanning() {
+  navOpen.value = false;
+  if (!pages.value.length) outline.start();
+  else void router.push({ query: { ...route.value.query, planning: "1" }, hash: route.value.hash });
+}
+const showPlanning = (run?: string) => router.replace({ query: { ...route.value.query, planning: run }, hash: route.value.hash });
 const ProposalDetail = defineAsyncComponent(() => import("../../improve/components/ProposalDetail.vue"));
 const proposalId = ref("");
 watch([space, canRead, viewer, () => outline.sheet], () => { proposalId.value = ""; });
@@ -143,7 +152,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
 </script>
 
 <template>
-  <div class="wiki" :class="{ 'nav-open': navOpen }" :inert="!!outline.sheet || !!proposalId">
+  <div class="wiki" :class="{ 'nav-open': navOpen }" :inert="!!planning || !!proposalId || (!!outline.sheet && !planOpen)">
     <aside v-if="canRead" class="nav">
       <div class="nav-head">
         <div class="row">
@@ -152,7 +161,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
           <router-link v-if="capIn('search.use', space)" :to="`/graph/${space}`" class="btn ghost sm icon" title="页面关系图"><Icon name="graph" :size="16" /></router-link>
           <template v-if="canWrite">
           <button class="btn ghost sm icon" title="写一页新文章" @click="newOpen = true"><Icon name="plus" :size="16" /></button>
-          <button class="btn ghost sm icon" title="规划/更新目录" @click="outline.start()"><Icon name="sparkles" :size="16" /></button>
+          <button class="btn ghost sm icon" title="规划/更新目录" aria-label="规划/更新目录" :disabled="spaceLoading" @click="startPlanning"><Icon name="sparkles" :size="16" /></button>
           <button v-if="pages.length" class="btn ghost sm icon" title="检查已有页面，再整理目录" aria-label="整理目录" @click="navOpen = false; outline.organize()"><Icon name="folder" :size="16" /></button>
           </template>
         </div>
@@ -330,8 +339,9 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       </template>
     </aside>
 
+    <PlanningSheet v-if="planning" :key="viewer + planning" :space="space" :name="spaceName" :run="planning === '1' ? undefined : planning" @close="showPlanning()" @open="showPlanning" @started="loadSpace" />
     <ProposalDetail v-if="canRead && proposalId" :target="{ kind: OUTLINE_KIND, id: proposalId }" @close="returnToOutline" @changed="returnToOutline" @list="router.push('/evolution')" />
-    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="viewer" :space="space" :outline="outline.full" :organizing="outline.sheet === 'organize'" @started="loadSpace" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
+    <OutlineSheet v-else-if="outline.sheet && !planOpen" @review="proposalId = $event" :key="viewer" :space="space" :outline="outline.full" :organizing="outline.sheet === 'organize'" @started="loadSpace" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
     <GateSheet v-if="gateOpen" :key="space" :space="space" :pages="pages" @close="gateOpen = false" />
     <WikiAttention v-if="staleOpen" :editable="canWrite" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
     <WikiQuestions v-if="canReview && questionsOpen" :key="viewer" :space="space" :editable="canWrite" :can-read="canRead" @close="closeQuestions" @open="openQuestionPage" />
@@ -373,12 +383,12 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       </div>
     </div>
 
-    <div v-if="planOpen" class="modal-overlay" @mousedown.self="planOpen = false">
+    <div v-if="canWrite && planOpen" class="modal-overlay" @mousedown.self="planOpen = false">
       <div class="modal">
         <header class="row"><strong>规划 Wiki 目录</strong><span class="spacer" /><button class="btn ghost sm icon" @click="planOpen = false"><Icon name="x" /></button></header>
         <p class="muted small">助理会调查「{{ spaceName }}」的材料，{{ outline.data?.count ? `按目录提纲的 ${outline.data.count} 个栏目规划页面` : "规划页面（概览、端到端流程、核心概念、修改指南等）" }}，{{ pages.length ? "然后逐页写作。已有页面会被考虑复用。" : "每个栏目先写一页样张，看过再写其余的。" }}</p>
         <label class="field"><span>用户与重点（可选）</span><textarea v-model="planFocus" class="textarea" rows="4" placeholder="例如：用户是刚加入的后端开发，重点是消息处理流程和怎么加一个新渠道。" /></label>
-        <div class="row"><span class="spacer" /><button class="btn primary" @click="plan"><Icon name="sparkles" :size="15" />开始</button></div>
+        <div class="row"><span class="spacer" /><button class="btn primary" @click="plan"><Icon name="sparkles" :size="15" />{{ pages.length ? "规划并写作" : "规划并写样张" }}</button></div>
       </div>
     </div>
   </div>

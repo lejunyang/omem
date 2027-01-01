@@ -28,17 +28,21 @@
 - `write_page` 用 `section` 说明栏目。有提纲的新知识页填栏目 id 或跟随计划。路径要在该栏目录下，子栏目优先，类型用该栏的 kind。旧页可以保留原归属订正。首页和目录说明页不归栏。
 - **目录提纲**：空间收哪几类内容、每一类写成什么样，按栏目分别定，文件在 `library/<空间>/sections/<id>.md`。有提纲的空间，运行环境里带栏目名、什么时候看它、多少页；问题对得上就先看那个目录里的页。
   - `list_wiki_sections(space?, query?, after?, section?, template?)` 按栏目名、目录、用户、用途和问法筛选。保持查询条件，按返回的 `after` 取下一批。传 `section` 看单栏全文和修订。用 `template="*"` 查可选模板，再传确切的模板键和 `section` 看写法。简目没列全时先查再判断。
-  - `list_wiki_sections(space?, coverage="branches", source_space?, under?, after?)` 对照这个 Wiki 的页内引用和可读原件。先看各分支总数和未引用数，再把分支编号传给 `under`。用 `coverage="uncited"` 列没引过的原件，`coverage="sources"` 看全部。照返回的游标翻页。缺省查同空间，`source_space` 只能选本次允许读取的材料空间。引过不等于讲全，未引用也可能没必要写。抽读原文、查已有页后再定。
+  - `list_wiki_sections(space?, coverage="branches", source_space?, under?, after?)` 对照这个 Wiki 的页内引用和可读原件。先看各分支总数和未引用数，再把分支编号传给 `under`。用 `coverage="unread"` 查未读和上次打开后已变化的材料，`coverage="changed"` 只查已变，`coverage="uncited"` 列没引过的原件，`coverage="sources"` 看全部。照返回的游标翻页。缺省查同空间，`source_space` 只能选本次允许读取的材料空间。引过不等于讲全，未引用也可能没必要写。抽读原文、查已有页后再定。
+  - 在本空间复用写法时，`templateFrom` 填来源栏目编号，按最新预览传 `base` 和 `templateBase`，不另传正文、类型、映射及篇幅。解除时传 `templateFrom: null`，会保留当下写法。更改来源前预览其他沿用栏的影响。
   - `save_wiki_section(id, space?, …)` 只改指定字段。先用 `list_wiki_sections(section)` 看正文和修订。已有栏目改小节映射、`definitions` 或 `views` 时把修订传给 `base`。至少一个栏目启用 `definitions` 才能写入口径。`views` 可含 `profiles` 和 `lines`，只控制本空间的画像和工作线在哪个栏目下展示。
   - 普通知识页的小节映射改之前用 `list_wiki_sections(section, preview: {mappings: [{field:"usage", heading:"什么时候用", mode:"evidence"}]})` 看影响。按每批返回的 `next` 传 `after` 继续。用 `save_wiki_section` 提交同一份 `mappings` 和预览的 `base`。数组整体替换，保留没改的规则，传 `null` 撤掉。不要连带改旧页。
   - 字段可选 `usage`、`scope`、`warning`、`meaning`、`grain`、`timezone`、`filter`、`join`、`verification`。`hint` 只提示，`required` 要正文，`evidence` 还要本节能核实的本空间材料行段。原文没写就说明缺口，不猜值。改别处不算重新核对过这一节。
   - `submit_outline(sections?, edits?, questions?)` 由 Wiki 规划角色在提纲任务中提交，管理者采纳后才写栏目。首次用 `sections`，一般先列三到六个，按需求增减。空 Wiki 每栏附一到三页计划，先写第一页样张。已有提纲的调整只传 `edits`，每条写 `id` 和 `action`。新增用 `add` 加完整 `patch`，修改用 `update` 加部分 `patch`，对方明确要求删除时用 `remove` 且不传 `patch`。未列的栏目和已有页面不动。
 - `add_asks(target, asks, reason?, lead?)`：读过原文后给已有对象追加问法，`target` 为 `page:<space>/<slug>` 或 `mem:<id>`。只改检索元数据；不改正文、不生成记忆新版本、不重新复核。目标空间须可写，页面按 Wiki 写权限、记忆按记忆写权限检查。miss-scout 必须带 lead，只补线索所在空间、原提问人读得到的对象，问法去掉个人信息和一次性编号，单轮最多调用二十次。
-- `generate_wiki(space?, focus?, source_spaces?, auto_write?, execution?, pages?)`：与网页和命令行共用 Wiki 生成流程，先规划再逐页写作。只改已有的一两页时传 `pages`（slug 列表）并在 `focus` 里写清改什么：不规划，每页直接交给写作。
+- `generate_wiki(space?, focus?, source_spaces?, auto_write?, branches?, execution?, pages?)`：与网页和命令行共用 Wiki 生成流程，先规划再逐页写作。只改已有的一两页时传 `pages`（slug 列表）并在 `focus` 里写清改什么：不规划，每页直接交给写作。
   - 空间还没有页面、也没有目录提纲时，先起草一份提纲提议，回执会写明。采纳后每个栏目写一页样张，写完问要不要照这样继续，选了继续才规划和写其余的页。已经有一份提议等着决定时退回。套用了内置模板、还没有页面的空间不用再交提纲，第一次规划同样每个栏目只写一页样张。
   - `focus` 传完整要求、资料优先级和草稿线索，每页都会收到。
-  - `source_spaces` 指定额外只读材料空间，默认读取目标的相关空间。写入限于目标空间，须有写权限。
-  - `auto_write` 默认 true，只要目录时设 false。
+  - `source_spaces` 指定额外只读材料空间，默认读取目标的相关空间，共享库默认跳过个人空间和临时工作区。写入限于目标空间，须有写权限。
+  - 只调查时传 `auto_write: false`。这次只收计划，不写首页、移页或启动写作。`branches` 可填本空间最多 12 个材料分支的 `under`。`pages` 会直接写作，不能和只规划合用。要从空库开始写，按提纲和样张流程走。
+  - 有预览后，`generate_wiki(space, plan_id)` 只看本人发起的计划。用户选定后传同一个 `plan_id`、刚取到的 `revision` 和 `selected`（本批页面路径，最多 100 页）。不再传其他范围或 AI 选项。过期、已安排或原页已变时重新查看。
+  - 规划者可在 `submit_plan.domains` 交业务名、别名、范围、归属、材料分支、调查状态和下一步，交了业务清单后每篇正文的 `domain` 须对应本轮业务名。已有下级负责的主题优先用 `reuse` 或留给下级补写。
+  - 默认范围外的原页旧依据，只能按 `read_page` 返回的原链接和行段复查。不得改成全文、换目标或把它带到其他页。没有材料权限时保留待核原因。
   - 返回规划运行 ID，用 `read_run` 查看写作子运行及状态；已排队不等于已完成。
   - 不要通过 `run_agent` 调内置 Wiki 角色，也不要先写工作文件替代 Wiki。`execution` 给规划和每页写作临时选 AI。
 - `move_page(moves: [{from, to}], space?, reason?)`：移动或改名页面；整个目录改名时 `from`、`to` 都以 `/` 结尾（`cases/` → `kb/cases/`）。内容和引用状态不变，旧路径留作别名，页内相对路径和指向这些页的链接都跟着改。目录提纲里某个栏目的目录下的页全部搬到同一个新目录时，栏目的目录跟着改，回执会写明；只搬一部分或分到几个目录时不变。目标已有页面、`index`（空间首页）会被拒绝。一次最多 300 页。

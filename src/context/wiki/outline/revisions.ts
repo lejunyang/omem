@@ -4,7 +4,8 @@ import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import type { ProposalCaller } from "../../../kernel/proposals/types.ts";
 import type { OutlineChange, OutlineInput, Section } from "./schema.ts";
-import { editableOutline, planSection, sectionBase, serializeSection } from "./sections.ts";
+import { changedFollowers, resolveWriting } from "./writing.ts";
+import { checkedSection, editableOutline, patchSection, sectionBase, serializeSection } from "./sections.ts";
 
 export async function planRevision(app: App, spaceId: string, caller: ProposalCaller, edits: NonNullable<OutlineInput["edits"]>, questions: string[]): Promise<OutlineChange> {
   const run = caller.runId ? await getRun(app, caller.runId) : null;
@@ -14,7 +15,7 @@ export async function planRevision(app: App, spaceId: string, caller: ProposalCa
   const { sections, base } = editableOutline(app, spaceId, key);
   if (!sections.length) throw new HttpError(400, "首次起草请交 sections");
   const known = new Map(sections.map(s => [s.id, s]));
-  const touched = new Set<string>(), before: Section[] = [], after: OutlineChange["sections"] = [];
+  const touched = new Set<string>(), before: Section[] = [], after: string[] = [];
   for (const { id, action, patch } of edits) {
     if (touched.has(id)) throw new HttpError(400, `栏目 ${id} 只能改一次`);
     touched.add(id);
@@ -28,12 +29,19 @@ export async function planRevision(app: App, spaceId: string, caller: ProposalCa
   }
   for (const { id, action, patch } of edits) {
     if (action === "remove") continue;
-    const result = planSection(app, spaceId, id, patch!, [...known.values()]);
-    if (sectionBase(result.before) === sectionBase(result.next)) throw new HttpError(400, `栏目 ${id} 没有变化`);
+    const result = patchSection(app, spaceId, id, patch!, [...known.values()]);
     known.set(id, result.next);
-    after.push({ ...result.next, pages: [] });
+    after.push(id);
   }
-  return { spaceId, sections: after, questions, revision: { base, before } };
+  const resolved = resolveWriting([...known.values()]);
+  const byId = new Map(resolved.map(s => [s.id, s]));
+  const changes = after.map(id => {
+    const next = checkedSection(spaceId, byId.get(id)!);
+    if (sectionBase(before.find(s => s.id === id)) === sectionBase(next)) throw new HttpError(400, `栏目 ${id} 没有变化`);
+    return { ...next, pages: [] };
+  });
+  const affected = changedFollowers(sections, resolved, touched).map(s => s.folder);
+  return { spaceId, sections: changes, questions, revision: { base, before, ...(affected.length && { affected }) } };
 }
 
 export function revisionRows({ sections, revision }: OutlineChange) {
@@ -44,5 +52,7 @@ export function revisionRows({ sections, revision }: OutlineChange) {
       id: s.id, before: prev ? serializeSection(prev).trim() : null, after: serializeSection(s).trim() };
   });
   const removed = before.filter(s => !sections.some(t => t.id === s.id));
+  const affected = revision?.affected;
+  if (affected?.length && changes.length) changes[0].label += `（写法同时应用到 ${affected.join("、")}）`;
   return [...changes, ...removed.map(s => ({ label: `删除栏目「${s.name}」`, id: s.id, before: serializeSection(s).trim(), after: null }))];
 }

@@ -9,6 +9,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
+import { demoWikiPlanning, planningDemoPath } from "./doc-screens-wiki.ts";
 import { overflowIssues, overflowReport, reportOnly } from "./overflow-check.ts";
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
@@ -22,6 +23,7 @@ let problems = 0;
 for (const width of widths) {
   // Charts draw themselves in when first seen; a screenshot wants them drawn (MOTION=1 keeps the motion).
   const page = await browser.newPage({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: (process.env.SCHEME as "light" | "dark") ?? "light", reducedMotion: process.env.MOTION ? "no-preference" : "reduce" });
+  if (routes.includes(planningDemoPath)) await demoWikiPlanning(page);
   for (const r of routes) {
     if (r === "/vscode-chat" || r === "/vscode-empty") await (await import("./doc-screens-vscode.ts")).vscodeChat(page, r === "/vscode-empty");
     else await page.goto(`${base}/#${r}`);
