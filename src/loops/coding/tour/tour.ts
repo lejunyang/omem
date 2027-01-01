@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
@@ -17,10 +17,11 @@ import { roundStage } from "../code-steer.ts";
 import { gitDirOf, lastRound, listCheckpoints, workOwner, workPatches, workRootOf, WORKTREE } from "../tasks/code-tasks.ts";
 import { tipRef } from "../tasks/store.ts";
 import { roundsOf } from "../tasks/code-works.ts";
-import { coverage, fileChanges, hostSkim, movedCode, rangeText, type FileChange, type Patch, type Range } from "./changes.ts";
-import { collectEvidence, simplifyFindings, type Evidence, type Stretch } from "./evidence.ts";
+import { coverage, fileChanges, hostSkim, movedCode, rangeText, type FileChange, type Patch } from "./changes.ts";
+import { collectEvidence, simplifyFindings, type Stretch } from "./evidence.ts";
 import { tourMode } from "./mode.ts";
-import type { Draft, Tour } from "./format.ts";
+import { draftOf, draftRanges, savedTour, saveMaterial, saveTour, type Material } from "./store.ts";
+import type { Tour } from "./format.ts";
 
 /**
  * The code tour of a delegation or branch review (导读, docs/v2/loops/coding/code-tour.md): the
@@ -29,24 +30,6 @@ import type { Draft, Tour } from "./format.ts";
  * the code has settled, from what the coder recorded as it went; kept beside the work's patches,
  * with the very change it explains, so the page stays readable after the branch has moved on.
  */
-
-const tourDir = (app: App, runId: string) => join(app.runsDir, runId, "tour");
-const read = <T,>(file: string): T | null => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as T : null);
-function write(dir: string, name: string, value: unknown) {
-  mkdirSync(dir, { recursive: true });
-  // Replaced in one step: a page reading it meanwhile gets the whole old one.
-  const file = join(dir, name);
-  writeFileSync(`${file}.tmp`, JSON.stringify(value));
-  renameSync(`${file}.tmp`, file);
-}
-
-/** What one generation reads, taken once at its start: every submission is checked against the same change. */
-export type Material = { rootId: string; repos: Stretch[]; patches: Patch[]; evidence: Evidence[]; worktrees: WorktreeRef[] };
-export const materialOf = (app: App, runId: string) => read<Material>(join(tourDir(app, runId), "material.json"));
-export const draftOf = (app: App, runId: string) => read<Draft>(join(tourDir(app, runId), "draft.json"));
-export const saveDraft = (app: App, runId: string, draft: Draft) => write(tourDir(app, runId), "draft.json", draft);
-type Saved = { tour: Tour; patches: Patch[] };
-const savedTour = (app: App, rootId: string) => read<Saved>(join(tourDir(app, rootId), "tour.json"));
 
 /** The commit a repository's part of the work ends at once its workspace is given back: the branch may have gone on with other work. */
 async function endOf(app: App, rootId: string, wt: WorktreeRef, dir: string): Promise<string> {
@@ -191,7 +174,7 @@ export async function runTour(ctx: RunContext) {
   try {
     const rounds = await seqMap(await roundsOf(app, [rootId]), (r) => getRun(app, r.id));
     const material: Material = { rootId, repos, patches, worktrees, evidence: await collectEvidence(app, root, rounds, repos) };
-    write(tourDir(app, run.id), "material.json", material);
+    saveMaterial(app, run.id, material);
     ctx.event("status", { text: `读 ${fileChanges(patches).length} 个文件的改动和 ${material.evidence.length} 条依据，写代码导读` });
     const spaces = [...new Set([run.spaceId!, ...repos.map((r) => r.space), ...await seqFlatMap(rounds.slice(0, 1), (r) => (r.input.readSpaces ?? []) as string[])])];
     const res = await runRole(app, {
@@ -217,7 +200,7 @@ export async function runTour(ctx: RunContext) {
       skim: [...draft.skim, ...hostSkim(files).filter((h) => !draft.skim.some((s) => s.space === h.space && s.file === h.file && s.start === undefined)).map((h) => ({ ...h, by: "host" as const }))],
       missed: cover.missing, lines: cover.total, covered: cover.covered,
     };
-    write(tourDir(app, rootId), "tour.json", { tour, patches } satisfies Saved);
+    saveTour(app, rootId, { tour, patches });
     await setRunOutput(app, rootId, { tour: { runId: run.id, at: tour.at, steps: tour.steps.length } });
     await app.emit({ type: "changed", entity: "code-task", id: rootId });
     return { steps: tour.steps.length, lines: cover.total, covered: cover.covered };
@@ -225,6 +208,3 @@ export async function runTour(ctx: RunContext) {
     await snap?.release();
   }
 }
-
-/** Everything a draft accounts for, with what the host set aside. */
-export const draftRanges = (draft: Draft, files: FileChange[]): Range[] => [...draft.steps.flatMap((s) => s.segments), ...draft.skim, ...hostSkim(files)];

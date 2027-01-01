@@ -6,7 +6,7 @@ import { z } from "zod";
 import { coverage, fileChanges, findFile, isGenerated, isMoved, movedCode, rangeText, touchesChange, type Range } from "./changes.ts";
 import { checkQuote } from "./evidence.ts";
 import type { Draft, Segment, Skim, Step, Why } from "./format.ts";
-import { draftOf, draftRanges, materialOf, saveDraft } from "./tour.ts";
+import { draftOf, draftRanges, materialOf, saveDraft } from "./store.ts";
 
 const why = z.object({
   source: z.enum(["record", "self", "guess", "none"]).describe("record 有原话 / self 编码 Agent 自己写的 / guess 从代码看出来的，没有原话 / none 行为变了，哪里都没提"),
