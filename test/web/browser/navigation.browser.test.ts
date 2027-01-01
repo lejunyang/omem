@@ -2,6 +2,7 @@
 import { chromium, type Browser, type Page, type Route } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { checkDiagramRetry, checkDiagramSizing } from "./markdown-diagrams.ts";
 import { checkWikiRecords, openProfile, recordReply } from "./wiki-records.ts";
 
 const origin = "http://fixture.invalid";
@@ -37,6 +38,9 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.goto(origin + "/#" + path);
     await page.getByText("项目 A", { exact: true }).waitFor();
   }
+
+  it("长流程图可用键盘横向滚动，看全图再放大时回到原位置", () => checkDiagramSizing(page, notifications));
+  it("流程图语法有误时重试仍保留一份源码和可用的重试入口", () => checkDiagramRetry(page, notifications));
 
   it("Wiki 保留整组问题计数，已有提纲可混选模板和当场核对助手的删除提议", async () => {
     const section = (id: string, name: string) => ({ id, name, folder: id, answers: "怎么查", collect: "", skip: "", when: "查流程", readers: [], body: "## 示例", kind: "guide", base: id, pages: 0 });

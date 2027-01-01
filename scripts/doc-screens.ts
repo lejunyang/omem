@@ -294,7 +294,7 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
-if (serveOnly || !only || only.some(name => ["wiki-planning", "wiki-planning-domains", "wiki-outline-writing", "wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
+if (serveOnly || !only || only.some(name => ["wiki-diagram", "wiki-planning", "wiki-planning-domains", "wiki-outline-writing", "wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
     body: "## 什么时候用\n\n说明适用范围。\n\n## 注意事项\n\n哪些情况要另算。" };
@@ -354,6 +354,22 @@ await writePage(app, "shop", "refund/amount", {
   ].join("\n"),
 }, { actor: "wiki-writer", userId: "owner" });
 await writePage(app, "shop", "refund/release", { meta: { title: "退款改造上线步骤", kind: "howto" }, body: "上线前回放上月部分发货退款，对比新旧结果（[技术方案](src:" + tech + "#L6-L6)）。\n" }, { actor: "wiki-writer" });
+
+if (serveOnly || !only || only.includes("wiki-diagram")) {
+  await writePage(app, "shop", "refund/progress", {
+    meta: { title: "退款申请通过后，钱到哪了", summary: "按申请单、退款流水和银行回执确认每一步的进度。", kind: "guide" },
+    body: [
+      "申请通过后，先用申请单号查退款流水。渠道已经受理时，再用流水号查银行回执。",
+      "",
+      "```mermaid", "flowchart LR",
+      "A[提交申请] --> B[商家审核] --> C[创建退款流水] --> D[渠道受理] --> E[银行回执] --> F[确认到账]",
+      "B -->|凭证不全| G[补交凭证] --> B", "D -->|未受理| H[核对失败原因]", "```",
+      "",
+      "## 怎么判断是否到账", "",
+      "申请单记录商家的审核结果。退款流水显示渠道是否受理。确认到账时，还要看银行回执上的结果和日期。",
+    ].join("\n"),
+  }, { actor: "user" });
+}
 
 // A nested folder tree (refund/cases/…), a folder with its own index page, a home page, and a page
 // whose cited document changed after it was written (the "originals changed" notice).
@@ -3464,6 +3480,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1200);
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
+  { name: "wiki-diagram", path: "/wiki/shop/refund/progress", prepare: async p => {
+    await p.getByRole("button", { name: "看全图" }).waitFor();
+  } },
   { name: "wiki-planning", path: planningDemoPath, before: demoWikiPlanning, prepare: async p => {
     for (const name of ["退款申请流程", "退款金额怎么算"]) await p.getByRole("checkbox", { name, exact: true }).click();
     await p.mouse.move(4, 4);

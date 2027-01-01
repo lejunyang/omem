@@ -8,6 +8,7 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 1. 在 `web/src/modules/<模块>/` 里，页面放 `views/`，模块专用组件放 `components/`，前端库放 `lib/`。跨模块的组件放 `web/src/ui/`，共用逻辑放 `web/src/lib/`。新增颜色先加到 `web/src/styles.css` 的 token（同时给深色值），不要在组件里写死色值。
 2. 用 `<script setup lang="ts">`，数据走 `web/src/api.ts`，全局状态在 `web/src/store.ts`。实时更新订阅 `onServerEvent`。
 3. 正文用 `Markdown.vue` 渲染（marked + DOMPurify + highlight.js + 懒加载 mermaid）。`src:` / `mem:` / `msg:` 链接和 `path:行号` 会变成引用，点击后由 `CitationDrawer` 逐层展示；`[[slug]]` 是 Wiki 链接。
+   宽流程图在图内横向滚动，键盘也能操作。切到“看全图”再按原尺寸查看时保留原来的阅读位置。按正文容器的实际宽度判断，窄图省去切换按钮。
    文档引用高亮按完整 Markdown 块切分（`lib/cited-document.ts`），不能直接从引用行切开表格、列表、引用块或代码围栏；引用位于块内时高亮整个块，原文行号模式仍定位精确行。
    跨服务在线引用沿用 `src:fed_…`，抽屉每次打开、翻页都向 `/api/peer-citations/:id` 取当前内容。切换或读取失败时清掉上一段，不能回退到本地材料或引用快照。渠道里的链接先回到登录后的问答页，再打开同一个抽屉。
 4. 阅读区限宽（正文约 760px），标题用衬线体，元信息小号灰色；按钮组用 gap。空状态说明现状并给一个能执行的动作。
