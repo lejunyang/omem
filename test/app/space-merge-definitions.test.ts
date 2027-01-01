@@ -98,9 +98,10 @@ it("目标空间已有同名口径时留目标那份，被并掉的正文和旁�
   mkdirSync(dirname(file("hub")), { recursive: true });
   writeFileSync(file("hub", "其他.md"), "目标空间自己的");
   // 很早的旧稿，路径放不进 Wiki。它没有文件，不拦着合并。
-  const odd = await upsertSource(app, { spaceId: "east", kind: "work", uri: "work/数据/口径/结算\\旧稿.md", title: "旧稿", text: intro });
+  const old = intro.replace("到账日期", "银行流水").replace("transfers", "statements");
+  const odd = await upsertSource(app, { spaceId: "east", kind: "work", uri: "work/数据/口径/结算\\银行流水.md", title: "银行流水", text: old });
   await merge("east", "hub");
-  expect(await getSource(app, odd.id)).toMatchObject({ spaceId: "hub", text: intro });
+  expect(await getSource(app, odd.id)).toMatchObject({ spaceId: "hub", text: old });
   expect(await open("hub")).toMatchObject({ id: kept.id, editable: true, body: intro + "\n\n目标空间的说法" });
   expect(await definitionBinding(app, kept.id)).toMatchObject({ space: "hub", uri });
   expect(await definitionBinding(app, dropped.id)).toBeNull();
