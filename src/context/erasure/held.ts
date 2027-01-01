@@ -19,6 +19,8 @@ export type Key = Record<string, Value>;
 type Patched = { keys: string[]; columns: string[]; rows: Value[][]; /** Rows taken away: what is where they were now goes before they come back. */ clear?: { where: string; params: Value[] } };
 type Lines = { sourceId: string; lines: [number, string, string][] };
 export type HeldPage = { spaceId: string; slug: string; raw: string; createdAt: string | null; /** Set when only some paragraphs were covered: mark → what stood there. */ parts?: [string, string][] };
+/** A definition's file and what it was last written as. Where it goes is the material's to say. */
+export type HeldDefinition = { at: string; hash: string; index: string; text: string };
 const BATCH = 400;
 const quoted = (c: string) => `"${c}"`;
 
@@ -27,7 +29,7 @@ export class Hold implements ErasureHold {
   private readonly app: App;
   private readonly id: string;
   private readonly wiped: boolean;
-  private readonly quiet: boolean;
+  readonly quiet: boolean;
   private readonly savedFiles = new Set<string>();
   private constructor(app: App, erasureId: string, wiped: boolean, quiet: boolean, seq: number) {
     this.quiet = quiet;
@@ -119,20 +121,22 @@ const taken = async (app: App, id: string, uri: string) => !!await one(app.db, "
 /** Put here again by hand meanwhile (the same file uploaded): what it is now stays. */
 const standing = async (app: App, id: string) => !!await one(app.db, "select 1 from sources where id = ? and deleted_at is null", id);
 
-type GivenBack = { sources: Set<string>; memories: Set<string>; pages: HeldPage[]; lines: Map<string, [number, string, string][]> };
+type GivenBack = { sources: Set<string>; memories: Set<string>; pages: HeldPage[]; definitions: Map<string, HeldDefinition>; lines: Map<string, [number, string, string][]> };
 
 /**
  * Puts back what is held, newest change first, inside the caller's transaction. A row's `updated_at` is now, so that
  * another device takes this version. Texts and pages are returned: their indexes are the caller's to rebuild.
  */
 export async function giveBack(app: App, erasureId: string): Promise<GivenBack> {
-  const out: GivenBack = { sources: new Set(), memories: new Set(), pages: [], lines: new Map() };
+  const out: GivenBack = { sources: new Set(), memories: new Set(), pages: [], definitions: new Map(), lines: new Map() };
   const at = now();
   for (let below = Number.MAX_SAFE_INTEGER; ;) {
     const h = await one<{ seq: number; op: string; tbl: string; data: string }>(app.db, "select seq, op, tbl, data from erasure_held where erasure_id = ? and seq < ? order by seq desc limit 1", erasureId, below);
     if (!h) break;
     below = h.seq;
     if (h.op === "page") { out.pages.push(JSON.parse(h.data) as HeldPage); continue; }
+    // Held after its material, so this comes before that is back.
+    if (h.op === "definition") { if (!await standing(app, h.tbl)) out.definitions.set(h.tbl, JSON.parse(h.data) as HeldDefinition); continue; }
     if (h.op === "file") {
       const full = join(app.home, h.tbl);
       mkdirSync(dirname(full), { recursive: true });
