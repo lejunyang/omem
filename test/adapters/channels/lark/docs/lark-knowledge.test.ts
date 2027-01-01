@@ -1,6 +1,6 @@
 import { seqMap } from "../../../../../src/core/seq.ts";
 import { setImmediate } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../../../../../src/agents/tools.ts";
 import { createRun, listRuns } from "../../../../../src/kernel/agent/run/runs.ts";
 import { resetLarkAuthForTests } from "../../../../../src/adapters/channels/lark/identity/lark-auth.ts";
@@ -10,7 +10,9 @@ import {
   backfillFailures, digestPending, discoverKnowledgeBases, getKb, kbAction, knowledgeNightly, knowledgeOverview, listFailures, listKnowledgeBases, notifyProposals, pickForPace, proposeMapping,
   readKnowledgeDaily, readsSince, retryFailures, setKbThrottleForTests, splitBudget, tickKnowledgePace, walkSample,
 } from "../../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
-import { getCrawl, listCrawls } from "../../../../../src/adapters/channels/lark/docs/lark-wiki.ts";
+import { continueCrawl, crawlLoop, getCrawl, listCrawls, startSpaceCrawl, stopCrawl } from "../../../../../src/adapters/channels/lark/docs/lark-wiki.ts";
+import * as documentAccess from "../../../../../src/adapters/channels/lark/docs/import.ts";
+import * as db from "../../../../../src/core/db.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { configSchema } from "../../../../../src/core/config.ts";
 import { listNotifications } from "../../../../../src/kernel/asks/notify.ts";
@@ -277,6 +279,55 @@ describe("feishu knowledge bases: reading and digesting", () => {
     expect(Object.fromEntries(splitBudget([kb("a", "normal"), kb("b", "normal"), kb("c", "normal")], 2))).toEqual({ a: 1, b: 1, c: 0 });
     expect(Object.fromEntries(splitBudget([kb("f", "low", 8), kb("h", "high"), kb("n", "normal")], 10))).toEqual({ f: 8, h: 2, n: 0 });
     expect(Object.fromEntries(splitBudget([kb("f", "normal", 50)], 10))).toEqual({ f: 10 });
+  });
+
+  it("连续跳过本地已有文档和非文档时合并进度，精确停在本批边界，续读仍找出已收录目录的新子页", async () => {
+    const app = await testApp(), space = "kb-a", spaceId = "project-a";
+    await createSpace(app, { id: spaceId, name: "项目 A", kind: "project" });
+    const nodes: Record<string, Node> = {};
+    for (let i = 0; i < 121; i++) nodes["n" + i] = { space, title: "节点" + i, type: i === 1 ? "docx" : "sheet" };
+    nodes.guide = { space, title: "工作手册" };
+    nodes.child = { space, title: "新增说明", parent: "guide" };
+    const calls = fakeLark({ kbs: [{ id: space, name: "项目手册" }], nodes });
+    await discoverKnowledgeBases(app);
+    for (const token of ["n1", "guide"]) await importLarkDocument(app, spaceId, ORIGIN + "/wiki/" + token, { depth: 0 });
+    const { id } = await startSpaceCrawl(app, { spaceId, wikiSpaceId: space, batch: 1, title: "项目手册", origin: ORIGIN, by: "lark-knowledge" });
+    calls.length = 0;
+    await continueCrawl(app, id, { background: false });
+    const writes = vi.spyOn(db, "run");
+    try {
+      const part = await crawlLoop(app, id);
+      expect(part).toMatchObject({ status: "paused", known: 1, skipped: 119, read: 0, failed: 0 });
+      expect(part.queue.map(e => e.node?.nodeToken)).toEqual(["n120", "guide"]);
+      expect((await getCrawl(app, id)).queue).toEqual(part.queue);
+      expect(calls).toHaveLength(0);
+      const saved = writes.mock.calls.filter(([, , key]) => key === "lark_wiki_crawl/" + id);
+      expect(saved.length).toBeGreaterThan(0);
+      expect(saved.length).toBeLessThan(120);
+    } finally { writes.mockRestore(); }
+    await continueCrawl(app, id, { background: false });
+    expect(await crawlLoop(app, id)).toMatchObject({ status: "done", known: 2, skipped: 120, read: 1, failed: 0, queue: [] });
+    expect(calls.filter(x => x[1] === "+fetch")).toHaveLength(1);
+  });
+
+  it("合并本地进度时有人停止，不用手中的旧队列重开任务", async () => {
+    const app = await testApp(), space = "kb-a", spaceId = "project-a";
+    await createSpace(app, { id: spaceId, name: "项目 A", kind: "project" });
+    const calls = fakeLark({ kbs: [{ id: space, name: "项目手册" }], nodes: {
+      cover: { space, type: "sheet", title: "目录" }, guide: { space, title: "已收录" }, next: { space, title: "后续页" },
+    } });
+    const { id } = await startSpaceCrawl(app, { spaceId, wikiSpaceId: space, batch: 2, title: "项目手册", origin: ORIGIN });
+    calls.length = 0;
+    await continueCrawl(app, id, { background: false });
+    const lookup = vi.spyOn(documentAccess, "wikiPageCaptured").mockImplementationOnce(async () => {
+      await stopCrawl(app, id);
+      return true;
+    });
+    try {
+      expect((await crawlLoop(app, id)).status).toBe("stopped");
+      expect((await getCrawl(app, id)).status).toBe("stopped");
+      expect(calls).toHaveLength(0);
+    } finally { lookup.mockRestore(); }
   });
 
   it("目录分到其他空间后，整库续读跳过该空间的原文，也能发现它下面的新页", async () => {

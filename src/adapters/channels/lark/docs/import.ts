@@ -169,6 +169,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     const meta = { ...prev, ...wikiMeta, fetchedAt, depth, ...(uri === wikiUrl ? { url: wikiUrl } : {}) };
     if (opts.archive) await materialIntake().bringIn(app, { archive: true, spaceId, kind: "doc", uri, title: existing.title, text: await sourceText(app, existing.id), meta }, { userId: reader });
     await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), existing.id);
+    if (meta.perReader && !larkActing()?.ruleId) await materialIntake().recordDirectLines(app, existing.id, reader, doc);
     // The address and the knowledge-base place may have changed without an event: the trees take them.
     await catalogSourceChanged(app, existing.id);
     if (wiki) await linkWikiSource(app, wiki.nodeToken, existing.id);
@@ -264,6 +265,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, ...materialIntake().keptMarks((await one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id))?.meta ?? "") }), r.id);
     await catalogSourceChanged(app, r.id);
   }
+  if (meta.perReader && !acting?.ruleId) await materialIntake().recordDirectLines(app, r.id, reader, doc);
   if (wiki) await linkWikiSource(app, wiki.nodeToken, r.id);
   // A sentence of theirs may have kept it with them instead.
   if (redirected && await one(app.db, "select 1 from sources where id = ? and space_id = ?", r.id, redirected.space)) await noteKbRoute(app, r.id, asked, uri, redirected);

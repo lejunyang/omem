@@ -4,6 +4,8 @@ import { findSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
+import { definitionAudience, definitionSpaces } from "../../metrics/definition/scope.ts";
+import { keptHere } from "../../../kernel/identity/visibility.ts";
 import { isDefinitionPath } from "../../metrics/definitions.ts";
 import { type Address, hrefFor } from "../../shared/addresses/address.ts";
 import { markdownLinks, replaceLinks, changeHref, citationOf } from "../../shared/addresses/markdown.ts";
@@ -12,7 +14,6 @@ import { bindSourceAddress, sourceAddress } from "../../shared/addresses/source.
 import type { Source } from "../../sources/store.ts";
 import { evidenceText } from "../pages/links.ts";
 import { acceptsDefinitions } from "../outline/records.ts";
-import { promotionReaders } from "../proposals/links.ts";
 import { definitionBinding, definitionSnapshot, definitionMatches, storeDefinition, type Files } from "./files.ts";
 
 type Contact = { id: string; address: Address };
@@ -34,8 +35,9 @@ export async function checkDefinitionHome(app: App, space: string) {
 }
 
 /** 在一批正文里复用授权和地址。只有原件身份、受众和原有行号都能保留时才改写链接。 */
-export async function definitionPublisher(app: App, space: string) {
-  const readers = await promotionReaders(app, space);
+export async function definitionPublisher(app: App, space: string, limit?: readonly string[] | null, users: readonly string[] = []) {
+  const readers = await definitionAudience(app, space, users);
+  const spaces = await definitionSpaces(app, space, limit);
   const cache = new Map<string, Contact | null>();
   return async (body: string): Promise<Publication> => {
     const links = markdownLinks(body), used = new Map<string, Contact>();
@@ -44,10 +46,11 @@ export async function definitionPublisher(app: App, space: string) {
       const c = citationOf(link);
       if (!c || !/^[\w-]+$/.test(c.ref)) continue;
       if (!cache.has(c.ref)) {
-        const doc = await sourceForReaders(app, c.ref, readers, [space]);
+        const doc = await sourceForReaders(app, c.ref, readers, spaces);
         const address = doc && doc.id === c.ref && (doc.original.visibility === "space" || doc.id !== doc.original.id)
+          && (doc.space === space || doc.id === doc.original.id && !await keptHere(app, doc.id))
           ? await sourceAddress(app, doc.id) : null;
-        cache.set(c.ref, address?.space === space ? { id: c.ref, address } : null);
+        cache.set(c.ref, address && address.space === doc?.space ? { id: c.ref, address } : null);
       }
       const ref = cache.get(c.ref);
       if (ref) used.set(c.ref, ref);
@@ -72,10 +75,10 @@ export async function saveDefinition(app: App, input: {
 }
 
 /** 兼容索引仍保留 src: 编号，字段检查、旧引用和历史回放继续用同一行号。 */
-export async function definitionEvidence(app: App, space: string, input: string, userIds: readonly string[]) {
+export async function definitionEvidence(app: App, space: string, input: string, userIds: readonly string[], limit?: readonly string[] | null) {
   if (!input.includes("omem:")) return input;
-  const readers = [...new Set([...userIds, ...await promotionReaders(app, space)])];
-  return evidenceText(app, input, { readers, spaces: [space] });
+  const readers = await definitionAudience(app, space, userIds);
+  return evidenceText(app, input, { readers, spaces: await definitionSpaces(app, space, limit) });
 }
 
 export async function readDefinitionBody(app: App, source: Source) {

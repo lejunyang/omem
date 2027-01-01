@@ -25,6 +25,8 @@ export type MaterialIntake = {
   file(app: App, id: string, target: string, reason: string, mode: "manual" | "binding" | "rule" | "ai" | "fallback"): Promise<{ id: string; uri: string }>;
   /** A stored original nothing else here uses. */
   dropFile(app: App, name: string): unknown;
+  /** 身份和文档版本一致时，记录原件与展开后正文的行号对照。 */
+  recordDirectLines(app: App, id: string, reader: string, original: { documentId: string; revision: string; content: string }): Promise<void>;
   /** What earlier looks left on a source, for a write that brings the same text. */
   keptMarks(meta: string): Record<string, unknown>;
   /** One a model judged by a sentence of theirs, put right by their own word (context/sources/filter/judged.ts). */

@@ -7,7 +7,7 @@ import { missingObject, type ObjectQuery } from "../../kernel/modules/context-ob
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { visibleRefText } from "../../context/sources/tools/resolve.ts";
 import { recordSearchOpen } from "../../context/search/search-log.ts";
-import { spacesFor } from "../../kernel/tools/turn.ts";
+import { materialReadScope, spacesFor } from "../../kernel/tools/turn.ts";
 import { HttpError } from "../../core/util.ts";
 
 import { selection } from "../../kernel/modules/context-selection.ts";
@@ -32,7 +32,8 @@ export async function tableSelection(ctx: ToolContext, source: string, space: st
   const byName = source.startsWith("table:");
   if (byName ? !source.slice(6).trim() || source.length > 512 : !/^(?:src:)?[\w-]+$/.test(source))
     throw new HttpError(400, "按字段读口径请提供 table:完整表名 或 src:材料编号");
-  const spaces = space || byName ? await spacesFor(ctx, space) ?? null : ctx.spaces;
+  const scope = materialReadScope(ctx);
+  const spaces = space || byName ? await spacesFor({ ...ctx, spaces: scope }, space) ?? null : scope;
   const where = byName ? { name: source.slice(6).trim() } : { ref: "src:" + source.replace(/^src:/, "") };
   return show(ctx, "read_source", spaces, { ...pick, kind: "definitions", where });
 }

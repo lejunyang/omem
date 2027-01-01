@@ -483,7 +483,7 @@ function drive(app: App, id: string) {
     .finally(() => driving.delete(id));
 }
 
-/** Read queued nodes one by one until the batch, the queue or `maxDocs` runs out; progress is saved after each. */
+/** Read queued nodes one by one until the batch, the queue or `maxDocs` runs out. Only purely local skips share a checkpoint. */
 export async function crawlLoop(app: App, id: string) {
   const c = await getCrawl(app, id);
   looping.add(id);
@@ -501,6 +501,26 @@ export async function crawlLoop(app: App, id: string) {
   } finally {
     looping.delete(id);
   }
+}
+
+/** 只合并本地就能判定的叶子。下一页要读正文、列子页或重试时，先保存进度。 */
+async function walkLocalLeaves(app: App, c: WikiCrawl, left: number,
+  captured: typeof import("./import.ts").wikiPageCaptured) {
+  const start = performance.now();
+  let advanced = 0;
+  while (advanced < Math.min(31, left, c.queue.length) && performance.now() - start < 180) {
+    const entry = c.queue[advanced], node = entry.node;
+    if (!node || node.hasChild) break;
+    if (isReadableNode(node)) {
+      // 留给逐页流程处理未收录的原件和查询失败。预查本身既不远程读取，也不算失败。
+      if (!await captured(app, c, entry.url, node).catch(() => false)) break;
+      c.known = (c.known ?? 0) + 1;
+    } else c.skipped++;
+    await clearFailure(app, c.spaceId, entry.url, "page");
+    advanced++;
+  }
+  c.queue.splice(0, advanced);
+  return advanced;
 }
 
 async function readCrawl(app: App, id: string) {
@@ -538,12 +558,17 @@ async function readCrawl(app: App, id: string) {
       return true;
     };
     let node: WikiNode | null = null;
+    let local = false;
     try {
       // Children come with their node; only the root is looked up.
       node = entry.node ?? (await wikiNode(app, entry.url));
-      if (node && !isReadableNode(node)) c.skipped++;
-      else if (c.skipCaptured && node && await wikiPageCaptured(app, c, entry.url, node)) c.known = (c.known ?? 0) + 1;
-      else {
+      if (node && !isReadableNode(node)) {
+        c.skipped++;
+        local = true;
+      } else if (c.skipCaptured && node && await wikiPageCaptured(app, c, entry.url, node)) {
+        c.known = (c.known ?? 0) + 1;
+        local = true;
+      } else {
         // Only this page: its children come from the queue, its links stay links (or local copies).
         onPage.set(id, { title: entry.title ?? node?.title ?? "", url: entry.url, since: Date.now() });
         const r = await importLarkDocument(app, c.spaceId, entry.url, { depth: 0, wikiChildren: false }).finally(() => onPage.delete(id));
@@ -599,7 +624,18 @@ async function readCrawl(app: App, id: string) {
     }
     c.queue.shift();
     steps++;
-    await put(app, c);
+    const left = c.batch ? c.batch * 20 + 100 - steps : Infinity;
+    const next = c.queue[0]?.node;
+    if (local && c.skipCaptured && entry.node && !entry.node.hasChild && left > 0 && next && !next.hasChild) {
+      // 中断时只会重查本地已收录状态。逐页的读取、列目录和错误仍各自落盘。
+      steps += await walkLocalLeaves(app, c, left, wikiPageCaptured);
+      await dbTurn(async () => {
+        const latest = await getCrawl(app, id);
+        if (latest.status !== "running" || latest.updatedAt !== c.updatedAt) return;
+        if (latest.tracked) c.tracked = true;
+        await put(app, c);
+      });
+    } else await put(app, c);
   }
 }
 

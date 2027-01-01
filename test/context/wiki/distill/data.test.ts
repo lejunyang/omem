@@ -4,13 +4,14 @@ import { callTool } from "../../../../src/agents/tools.ts";
 import { assignRun, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { all, run } from "../../../../src/core/db.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
+import { createSpace, relateSpaces } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../../src/core/users.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { writeWorkFile } from "../../../../src/context/sources/work.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { recordDirectLines } from "../../../../src/context/sources/intake/direct-lines.ts";
 import { nextBatch, nominate, runDistill, settleWrites } from "../../../../src/context/wiki/distill.ts";
 import { privateChat } from "../../../../src/context/wiki/distill/data.ts";
 import { decideNomination } from "../../../../src/context/wiki/distill/nominations.ts";
@@ -56,6 +57,18 @@ it("按个人权限展开的嵌入内容不能按团队原件自动转写", asyn
   expect(n.detail).toBe("");
 });
 
+it("按行核过的同版原件可以提名，不能改到内嵌表格或整篇", async () => {
+  const meta = { revision: "2", capturedBy: "owner", documentId: "refunds", perReader: true };
+  const first = "退款申请按支付单去重";
+  const doc = await upsertSource(app, { spaceId: "shop", kind: "doc", title: "退款说明", uri: "doc:detail", text: first + "\n填报明细", meta });
+  await recordDirectLines(app, doc.id, "owner", { ...meta, content: first + "\n<sheet/>" });
+  const good = await suggest("shop", [ref(doc.id)]);
+  expect(good.status).toBe("pending");
+  for (const range of ["", "#L2", "#L1-L2"]) {
+    expect((await suggest("shop", ["src:" + doc.id + range])).status).toBe("owner");
+  }
+});
+
 it("未开口径栏目的成员个人空间只留线索，旧批次和材料更新不再触发写作", async () => {
   await createUser(app, { id: "lin", name: "小林" });
   const mine = personalSpaceId("lin"), doc = await source(mine);
@@ -98,6 +111,8 @@ it("个人会话仅指向业务空间原件时重新从原文提炼，不转交�
 
 it("可共用的业务空间依据保留。扩大受众、受限材料、越界行号不能派写", async () => {
   const doc = await source("finance");
+  expect((await suggest("shop", [ref(doc)])).status).toBe("owner");
+  await relateSpaces(app, "shop", "finance", { origin: "owner" });
   const good = await suggest("shop", [ref(doc)]);
   expect(good.status).toBe("pending");
   expect(await readSpacesFor(app, "shop", await rowsOf(app, [good.id]))).toEqual(["shop", "finance"]);
