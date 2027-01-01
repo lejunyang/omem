@@ -391,6 +391,33 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   // What goes wrong there is thrown where it is awaited.
   byWords?.catch(() => {});
 
+  // By meaning: passages, the rows, what questions put like this one came to rest on before (uses/uses.ts), and passages
+  // by what was noted when they were read (sources/finding-rows.ts). Looked up in another process, so asked for all at
+  // once, and put down below in the order they count in.
+  const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
+  const meant = app.config.embeddings.provider !== "none" && (!near || near.length > 0) && !!(route.vector || route.asks || route.findings || opts.usesFrom || opts.experienceBefore);
+  let made: Promise<Float32Array | null> | undefined;
+  const vector = () => (made ??= dbTurn(() => embedQuery(app, query, "query", near, opts.sourceSpaces)).catch(() => null));
+  /** A library with none of them keeps the lists and scores it had, and is spared the query's vector. */
+  const ask = <T>(stage: string, wanted: unknown, kinds: readonly string[], parts: readonly RowPart[], look: (q: Float32Array) => Promise<T[]>): Promise<T[]> => {
+    const found = (async () => {
+      const q = meant && wanted && await anyRows(app, kinds, parts) ? await vector() : null;
+      return q ? searchStage(stage, () => look(q)).catch(() => []) : [];
+    })();
+    found.catch(() => {});
+    return found;
+  };
+  const byPassage: Promise<{ chunkId: number }[]> = scope.by("vector").materials && route.vector
+    ? vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, scope.by("vector").skip).catch(() => []) : Promise.resolve([]);
+  const lanes = MEANT.filter(l => route[l.route]);
+  const byRow = ask("rows.near", lanes.length && defs.length, kinds, lanes.flatMap(l => l.parts), (q) => nearRows(app, q, {
+    lanes: lanes.map((l) => ({ kinds: defs.flatMap(scope.by(l.route).rows), parts: l.parts, limit: pool })), spaces: near ?? undefined, skip: scope.rowSkip, history: opts.includeHistory }));
+  const byUse = ask("uses.lookup", route.uses && app.config.search.uses && scope.by("uses").materials && !opts.shared && !kept, ["uses"], ["used"], (q) => useMatches(app, q, {
+    limit: 24, spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
+    past: opts.experienceBefore ? { at: opts.experienceBefore, reader: opts.userId } : undefined }));
+  const byNote = ask("findings.lookup", route.findings && scope.by("findings").materials && !opts.shared, ["findings"], ["note"], (q) => findingMatches(app, q, {
+    limit: Math.max(FINDINGS, each), spaces: near ?? undefined, sourceIds: underIds ?? undefined, skip: scope.by("findings").skip }));
+
   if (scope.by("symbol").code && route.symbol) {
     const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
     if (idents.length) {
@@ -468,46 +495,19 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     }
   }
 
-  if (scope.by("vector").materials && route.vector) {
-    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, scope.by("vector").skip).catch(() => []);
-    if (vec.length) rank("vector", await rankedPassages("vector", vec.map((v) => v.chunkId), "语义"));
+  rank("vector", await rankedPassages("vector", (await byPassage).map((v) => v.chunkId), "语义"));
+  for (const [i, lane] of (await byRow).entries()) {
+    const list: Ranked[] = [];
+    for (const def of defs) {
+      const hits = await readBack(def, lane), mine = writtenKinds(def);
+      for (const [at, h] of lane.entries()) if (mine.includes(h.kind) && hits.has(h.item)) list.push({ ...hits.get(h.item)!, rank: at, via: h.part === "ask" ? "问法语义" : def.meaning });
+    }
+    rank(lanes[i].route, list);
   }
-
-  // The same rows by meaning, what questions put like this one came to rest on before (uses/uses.ts), and passages by
-  // what was noted when they were read (sources/finding-rows.ts). A library with none of them keeps the lists and scores it had.
-  const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
-  if ((route.vector || route.asks || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
-    let made: Promise<Float32Array | null> | undefined;
-    const vector = () => (made ??= dbTurn(() => embedQuery(app, query, "query", near, opts.sourceSpaces)).catch(() => null));
-    const lanes = MEANT.filter(l => route[l.route]);
-    if (lanes.length && defs.length && await anyRows(app, kinds, lanes.flatMap(l => l.parts))) {
-      const q = await vector();
-      const found = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: lanes.map((l) => ({ kinds: defs.flatMap(scope.by(l.route).rows), parts: l.parts, limit: pool })), spaces: near ?? undefined, skip: scope.rowSkip, history: opts.includeHistory })).catch(() => []) : [];
-      for (const [i, lane] of found.entries()) {
-        const list: Ranked[] = [];
-        for (const def of defs) {
-          const hits = await readBack(def, lane), mine = writtenKinds(def);
-          for (const [at, h] of lane.entries()) if (mine.includes(h.kind) && hits.has(h.item)) list.push({ ...hits.get(h.item)!, rank: at, via: h.part === "ask" ? "问法语义" : def.meaning });
-        }
-        rank(lanes[i].route, list);
-      }
-    }
-    if (route.uses && app.config.search.uses && scope.by("uses").materials && !opts.shared && !kept && await anyRows(app, ["uses"], ["used"])) {
-      const q = await vector();
-      const used = q ? await searchStage("uses.lookup", () => useMatches(app, q, {
-        limit: 24, spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
-        past: opts.experienceBefore ? { at: opts.experienceBefore, reader: opts.userId } : undefined,
-      })).catch(() => []) : [];
-      if (used.length) rank("uses", await rankedPassages("uses", used, "以往用过"));
-    }
-    if (route.findings && scope.by("findings").materials && !opts.shared && await anyRows(app, ["findings"], ["note"])) {
-      const q = await vector();
-      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, each), spaces: near ?? undefined, sourceIds: underIds ?? undefined, skip: scope.by("findings").skip })).catch(() => []) : [];
-      const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
-      if (read.length) rank("findings", (await rankedPassages("findings", read.map((f) => f.chunkId), "整理结果")).map((r) =>
-        said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
-    }
-  }
+  rank("uses", await rankedPassages("uses", await byUse, "以往用过"));
+  const noted = await byNote, said = new Map(noted.map((f) => [String(f.chunkId), f.said]));
+  rank("findings", (await rankedPassages("findings", noted.map((f) => f.chunkId), "整理结果")).map((r) =>
+    said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
 
   if (byWords) lists.unshift({ route: "fts", items: await byWords });
 
