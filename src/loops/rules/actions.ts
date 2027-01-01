@@ -606,6 +606,7 @@ async function agentAction(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       rule: { id: rule.id, name: rule.name, event: rule.trigger.event, category: a.category, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: bot, ...runAsInput(rule, a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
+      section: a.section,
       lark,
       // Drafts posted with lark_send land in the topic of the chosen conversation.
       ...(origin && reply === "draft" ? { conversationId: origin.id } : {}),
@@ -722,6 +723,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
       rule: { id: rule.id, name: rule.name, event: rule.trigger.event, category: a.category, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: handover ? false : a.merge, mergeReply: a.mergeReply, failureTo: a.failureTo ?? "owner", failureChatId: chatId, failureBot: e.bot, ...runAsInput(rule, a) },
       hideThinking: !!a.hideThinking,
       ...ruleAI(rule, a),
+      section: a.section,
       silent: { chatId, messageId: e.message?.id, topicId: e.message?.topicId ?? null },
       ...handover?.input,
       ...(prevSession ? { resumeSessionId: prevSession } : {}),

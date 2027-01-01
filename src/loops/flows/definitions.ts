@@ -20,6 +20,7 @@ import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.t
 import { createHash } from "node:crypto";
 import { all, one, run, setKv } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
+import { pickedSection } from "../../context/wiki/outline/asked.ts";
 import { tierShape } from "../../kernel/modules/plugins/catalog/tiers.ts";
 import { flowSignals, stageRunners } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
@@ -70,6 +71,8 @@ export const flowSchema = z.object({
   id: slug, name: text(200), description: text(2000).optional(),
   /** 归哪个空间：有这个空间“改流程”权限的人能改，只能用在它和它下面的仓库空间。不写是通用流程，实例主人管。 */
   space: text(100).optional(),
+  /** 每一段开头列的材料先从哪个 Wiki 栏目里挑，写成“空间/栏目 id”；不写和平时一样。 */
+  section: text(200).optional(),
   /** 从哪份流程复制来的，和复制时知识库的提交（team/copy.ts）。 */
   from: z.object({ flow: slug, version: z.string().regex(/^[0-9a-f]{7,64}$/).optional() }).strict().optional(),
   for: z.object({ kinds: z.array(z.enum(["todo", "waiting", "watch", "decision"], { error: "事项类型只能是 todo / waiting / watch / decision" })).optional(), spaces: z.array(text(100)).optional() }).strict().optional(),
@@ -219,8 +222,8 @@ function sameHook(next: FlowStage["by"] | FlowStage["done"], old: FlowStage["by"
   return isDeepStrictEqual(hook(next), hook(old));
 }
 
-/** Save boundaries retain only references from the currently saved template. */
-export async function parseFlowForSave(app: App, raw: string) {
+/** Save boundaries retain only references from the currently saved template. `userId` is who saves: a Wiki section named in it is one they can see. */
+export async function parseFlowForSave(app: App, raw: string, userId: string) {
   const next = parseFlow(raw, false);
   const path = file(app, next.id);
   const previous = existsSync(path) ? parseFlow(readFileSync(path, "utf8"), false) : undefined;
@@ -228,6 +231,10 @@ export async function parseFlowForSave(app: App, raw: string) {
   // The people it names exist and can use omem now; whether each reads an item is checked when it starts there.
   await checkFlowPeople(app, parsed.stages);
   const home = parsed.space ? await getSpace(app, parsed.space) : null;
+  if (parsed.section && parsed.section !== previous?.section) {
+    const { ref } = await pickedSection(app, userId, parsed.section, parsed.space);
+    if (ref !== parsed.section) throw new HttpError(400, `section 要写成 ${ref}`);
+  }
   if (home && !(await flowSpaces(app, parsed))!.size) throw new HttpError(400, `for.spaces 里没有「${home.name}」和它下面的仓库，这份流程哪里都用不上`);
   for (const stage of parsed.stages) {
     const name = typeof stage.by === "object" && "run" in stage.by ? stage.by.run.agent : typeof stage.by === "object" && "agent" in stage.by ? stage.by.agent : undefined;
@@ -341,7 +348,7 @@ export async function flowEditedBy(app: App, f: FlowDefinition) {
 }
 /** `author`：谁写的这一版；带插件执行动作的由主人批准后才存，写的人是提交的那位。 */
 export async function saveFlow(app: App, raw: string, by: string, confirmedRunner = false, author = by) {
-  const f = await parseFlowForSave(app, raw);
+  const f = await parseFlowForSave(app, raw, by);
   if (hasRunner(f) && !(confirmedRunner && by === (await hostAccount(app)).userId) && !await runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
   const path = file(app, f.id);
   mkdirSync(join(app.libraryDir, "_flows"), { recursive: true });

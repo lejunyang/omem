@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { chatContextOf, chatSettings, findThread, setChatSettings, type ChatContext, type Thread } from "../../../kernel/agent/session/threads.ts";
 import { isOwner } from "../../../kernel/identity/permissions.ts";
+import { pickedSection } from "../../../context/wiki/outline/asked.ts";
 import { chatWatch } from "../channel-points.ts";
 import { chatKey, refuse, type Command } from "./types.ts";
 
@@ -42,6 +43,29 @@ export const chatContextCommands: Record<string, Command> = {
       const guestSpec = args === "off" ? undefined : args;
       await setChatSettings(app, thread.channel, chatId, { guestSpec });
       return guestSpec ? `本群的访客提问由 ${guestSpec} 回答。` : "已清除本群的访客档案。";
+    },
+  },
+  section: {
+    chain: "sets",
+    usage: "/section [栏目名|空间id/栏目名|off]",
+    help: "查看或指定这里先看 Wiki 的哪个栏目：对话开头列的材料先从这一栏里挑",
+    run: async ({ app, thread, args, inb }) => {
+      if (!thread.key) return refuse("网页会话不用指定，直接说要看哪一栏。");
+      const chatId = chatKey(thread), asked = args.trim();
+      if (!asked) {
+        const { section } = await chatSettings(app, thread.channel, chatId);
+        if (!section) return "还没有指定栏目，开头列的材料从全部里挑。用法：/section 栏目名。";
+        const found = await pickedSection(app, inb.userId, section).catch(() => null);
+        return found ? `开头列的材料先从栏目「${found.name}」（${found.ref}）里挑。/section off 取消。` : "指定过一栏，它现在没有了，或者你看不到。/section off 取消。";
+      }
+      if (asked === "off") {
+        await setChatSettings(app, thread.channel, chatId, { section: undefined });
+        return "已取消，开头列的材料从全部里挑。";
+      }
+      const found = await pickedSection(app, inb.userId, asked, thread.spaceId).catch((e: Error) => refuse(`${e.message}。`));
+      if ("refused" in found) return found;
+      await setChatSettings(app, thread.channel, chatId, { section: found.ref });
+      return `之后这里的对话，开头列的材料先从栏目「${found.name}」里挑，别处的照样有。`;
     },
   },
   context: {

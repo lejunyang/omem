@@ -11,7 +11,7 @@ import { runUser } from "../../identity/run-subjects.ts";
 import { ABOUT_NOTHING, aboutTask, aboutTurn, turnWords } from "./about.ts";
 import { leadsForTask, leadsForTurn, type TurnLead } from "./leads.ts";
 import type { TurnContext } from "./turn-context.ts";
-import type { Thread, ThreadMessage } from "./threads.ts";
+import { chatSettings, type Thread, type ThreadMessage } from "./threads.ts";
 
 /** Memories passive recall already put in front of a thread's current agent session. */
 const passiveSeen = new Map<string, Set<string>>();
@@ -45,10 +45,11 @@ export async function recallForTurn(app: App, runId: string, threadId: string, p
   const { said, continuing } = turn;
   const about = !said.trim() ? ABOUT_NOTHING : aboutTurn(vectorsKeptToSpaces(app) ? { text: said } : await turnWords(app, turn.thread, turn.messages, turn.context, await runUser(app, runId)));
   const told = [turn.focus, ...turn.messages.map((m) => m.text + JSON.stringify(m.meta))].join("\n");
+  const { section } = turn.thread.key ? await chatSettings(app, turn.thread.channel, turn.thread.key.split("#")[0]) : {};
   const [hits, skillHits, leads] = await Promise.all([
     dbTurn(() => passiveForTurn(app, runId, threadId, prep, about.about, continuing)),
     skillsForTurn(app, runId, threadId, prep, said, continuing),
-    leadsForTurn(app, runId, threadId, prep, { ...about, told, continuing }),
+    leadsForTurn(app, runId, threadId, prep, { ...about, told, continuing, section }),
   ]);
   return { hits, skillHits, leads };
 }
@@ -74,7 +75,7 @@ export async function recallForTask(app: App, input: Pick<RoleRunInput, "runId" 
       return [];
     });
   const task = LEAD_TASKS.has(run.kind ?? "") && typeof run.input.task === "string" && input.task.includes(run.input.task) ? run.input.task : "";
-  const [hits, leads] = await Promise.all([near, leadsForTask(app, runId, base, { ...aboutTask(task, setOff(run.kind, run.input)), told: input.task, continuing: !!input.resumeSessionId })]);
+  const [hits, leads] = await Promise.all([near, leadsForTask(app, runId, base, { ...aboutTask(task, setOff(run.kind, run.input)), told: input.task, continuing: !!input.resumeSessionId, section: typeof run.input.section === "string" ? run.input.section : undefined })]);
   if (runId) await recordRecalls(app, hits.map((h) => h.memory.id), { ...by, via: "passive" });
   return { hits, leads };
 }
