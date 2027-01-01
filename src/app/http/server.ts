@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import fastifyMultipart from "@fastify/multipart";
-import fastifyStatic from "@fastify/static";
+import { registerWeb } from "./web.ts";
 import fastifyCompress from "@fastify/compress";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -391,21 +391,7 @@ async function registerApplication(server: FastifyInstance, app: App) {
 
   // -------------------------------------------------------------------- web
   const dist = webDist();
-  if (dist) {
-    // Built assets carry a content hash in their name and never change; index.html must be
-    // revalidated so a new build is picked up. Matters most through `omem peer open`, where
-    // every revalidation crosses the network.
-    await server.register(fastifyStatic, {
-      root: dist,
-      prefix: "/",
-      cacheControl: false,
-      setHeaders: (res, path) => res.setHeader("cache-control", /[\\/]assets[\\/]/.test(path) ? "public, max-age=31536000, immutable" : "no-cache"),
-    });
-    server.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith("/api/")) return reply.status(404).send({ error: "not found" });
-      return reply.sendFile("index.html");
-    });
-  }
+  if (dist) await registerWeb(server, dist);
 
   registerModuleRoutes(server, app);
 }
