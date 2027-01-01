@@ -11,7 +11,7 @@ import { all, run, dbLater } from "../../../src/core/db.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { pageBase, writePage } from "../../../src/context/wiki/pages/storage.ts";
-import { setEmbedderForTests, embedPendingMemories } from "../../../src/context/search/vectors/embeddings.ts";
+import { setEmbedderForTests, embedPendingRows } from "../../../src/context/search/vectors/embeddings.ts";
 import { prepareSkillVectors } from "../../../src/context/skills/skill-suggest.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { forgetSkillCache } from "../../../src/kernel/agent/prompt/specs.ts";
@@ -116,7 +116,7 @@ async function seedDemo(app: App, branch: Branch) {
   }
   setEmbedderForTests(vectors ? { id: "local:prompt-baseline", embed: async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0, 0])) } : null);
   if (vectors) {
-    await embedPendingMemories(app);
+    await embedPendingRows(app);
     await prepareSkillVectors(app);
   }
   return item;

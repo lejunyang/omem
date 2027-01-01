@@ -29,7 +29,7 @@ import { setDiscussionForTests } from "../../../../src/loops/rules/context.ts";
 import type { RuleAction, RuleEvent } from "../../../../src/loops/rules/types.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
-import { embedPending, embedPendingMemories, embedQuery, embeddingHealth, resetEmbedder } from "../../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, embedQuery, embeddingHealth, resetEmbedder } from "../../../../src/context/search/vectors/embeddings.ts";
 import { encodeBatch } from "../../../../src/context/search/vectors/embedding-provider.ts";
 import { modelChange, replaceIndex, vectorCounts } from "../../../../src/context/search/vectors/embedding-index.ts";
 import { embedders, registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
@@ -62,7 +62,7 @@ it("进程内向量遵守批量、字符和空间范围；模型改变先暂停�
   const def = { id: "small", name: "示例向量", model: "first", dimensions: 2, maxBatch: 1, maxChars: 6, embed };
   api.embedder(def);
   expect(await embedPending(app)).toBe(1);
-  expect(await embedPendingMemories(app)).toBe(1);
+  expect(await embedPendingRows(app)).toBe(1);
   expect(embed.mock.calls.flatMap(c => c[0]).every(t => t.length <= 6 && !t.includes("personal"))).toBe(true);
   expect(await all(app.db, "select id from chunks where space_id='personal' and embedding is not null")).toHaveLength(0);
   expect(await all(app.db, "select id from memories where space_id='personal' and embedding is not null")).toHaveLength(0);
@@ -104,7 +104,7 @@ it("停用插件可调整批量和超时，未注册的提供者不能选用，�
     expect(missing.body).toContain("不可用");
     expect((await vectorCounts(app)).clear).toBe(2);
     registerProcessHooks(manifest, undo).embedder(def);
-    expect(await embedPendingMemories(app)).toBe(1);
+    expect(await embedPendingRows(app)).toBe(1);
     expect(await state()).toMatchObject({ model: "first", lastError: null });
     expect(await modelChange(app, app.config)).toBeNull();
     expect(await all(app.db, "select id from notifications where title='插件向量已暂停'")).toHaveLength(0);
@@ -413,7 +413,7 @@ it.each(["personal", "allowed"])("关注的历史背景采用群消息的归档�
 it("关注可查个人记忆时仍按群消息来源授权，混合批次不外发", async () => {
   const app = await fixture();
   const embed = personalEmbedder();
-  await embedPendingMemories(app);
+  await embedPendingRows(app);
   embed.mockClear();
   const watched = (text: string, spaceId: string | null, origins: string[]) =>
     memoriesFor(app, text, { userId: "owner", spaceId }, origins.map(id => ({ meta: { sourceSpaces: [id] } })));
@@ -608,7 +608,7 @@ it.each([429, 503])("沙箱向量首次返回 %i 时退避重试并写入，权�
   expect(await embedPending(app)).toBe(1);
   expect(embed).toHaveBeenCalledTimes(2);
   expect(await all(app.db, "select id from chunks where space_id='allowed' and embedding is not null")).toHaveLength(1);
-  expect(await embedPendingMemories(app)).toBe(1);
+  expect(await embedPendingRows(app)).toBe(1);
   expect(await embedQuery(app, "问题")).toEqual(new Float32Array([0.6, 0.8]));
   expect((await describePlugin(getPlugin(plugin))).permissions.embeddingNotice).toContain("外部服务");
 });

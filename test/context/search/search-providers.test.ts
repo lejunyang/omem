@@ -13,7 +13,7 @@ import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { fedSearch, serviceAccount, setShares } from "../../../src/kernel/peers/federation.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { passiveRecall } from "../../../src/context/memory/passive.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { rerankStatus, setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
@@ -195,7 +195,7 @@ it("搜索和被动记忆使用选中的重排，数量、非有限分数或超�
   const a = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" })).id;
   const b = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" })).id;
   await embedPending(app);
-  while (await embedPendingMemories(app)) {}
+  while (await embedPendingRows(app)) {}
   const score = vi.fn<import("../../../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) => req.candidates.map(c => Number(c.id === b)));
   api.reranker({ id: "rank", label: "示例排序", score });
   app.config.memory.passive.rerank = true;
@@ -244,7 +244,7 @@ it("被动记忆按实际评分来源使用门槛，插件可使用负数、大�
   const a = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" })).id;
   await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" });
   await embedPending(app);
-  while (await embedPendingMemories(app)) {}
+  while (await embedPendingRows(app)) {}
   let relevant = 0.8, unrelated = 0.74;
   const score = vi.fn<import("../../../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) =>
     req.candidates.map(c => c.id === a ? relevant : unrelated));

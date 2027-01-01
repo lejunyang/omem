@@ -2,6 +2,7 @@ import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, truncate } from "../../core/util.ts";
+import { toFloats } from "../search/vectors/vector-codec.ts";
 import { SAME_TOPIC } from "./passive.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 
@@ -26,11 +27,13 @@ export async function digestMergeGroups(app: App, opts: { groups?: number; perGr
   const threshold = opts.threshold ?? SAME_TOPIC;
   const rows = (await all<{ id: string; space_id: string; content: string; source_refs: string; embedding: Uint8Array | null; agent: string | null }>(
     app.db,
-    `select m.id, m.space_id, m.content, m.source_refs, m.embedding, m.agent from memories m join runs r on r.id = m.run_id
+    `select m.id, m.space_id, m.content, m.source_refs, m.agent,
+        (select w.embedding from search_rows w where w.kind = 'memory' and w.item = m.id and w.part = 'body' and w.embedding is not null order by w.id limit 1) embedding
+      from memories m join runs r on r.id = m.run_id
       where m.status = 'active' and m.kind = 'experience' and r.kind = 'digest' and m.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by m.created_at`,
     (await hostAccount(app)).userId,
   )).map((r) => ({ ...r, source: json<string[]>(r.source_refs, []).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]).find(Boolean) ?? null }));
-  const vec = (r: (typeof rows)[number]) => (r.embedding ? new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4) : null);
+  const vec = (r: (typeof rows)[number]) => (r.embedding ? toFloats(r.embedding) : null);
   const clusters: (typeof rows)[] = [];
   // Merging never crosses spaces or profiles.
   const byOwner = new Map<string, typeof rows>();

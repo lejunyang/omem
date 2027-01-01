@@ -4,7 +4,7 @@ import { remember } from "../../../src/context/memory/store.ts";
 import { passiveRecall } from "../../../src/context/memory/passive.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
-import { embedPendingMemories, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { setOff } from "../../../src/kernel/agent/run/set-off.ts";
 import { ABOUT_NOTHING, aboutTask, aboutTurn, turnWords } from "../../../src/kernel/agent/session/about.ts";
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
@@ -93,7 +93,7 @@ describe("memories for a turn", () => {
     await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
     const note = async (spaceId: string, content: string, days: number) => { const m = await remember(app, { spaceId, kind: "fact", content }); await run(app.db, "update memories set created_at = ? where id = ?", new Date(Date.now() - days * 86_400_000).toISOString(), m.id); return m.id; };
     const fresh = await note("team", "项目 A 的网关这周换证书。", 0), week = await note("team", "项目 A 的发布窗口改到周四。", 7), old = await note("team", "项目 A 去年的值班表已经作废。", 300), other = await note("personal", "本人的差旅报销走新流程。", 0);
-    await embedPendingMemories(app);
+    await embedPendingRows(app);
     const ids = async (home?: string) => (await passiveRecall(app, { text: "问一下网关", spaces: null, userId: "owner", home })).map((h) => h.memory.id);
     expect((await ids()).sort()).toEqual([fresh, week, old, other].sort());
     // 0.66 as it is for one that is new and from here; 0.64 a week later, 0.61 from elsewhere, 0.59 (out) long after.

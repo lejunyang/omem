@@ -17,7 +17,7 @@ import { ensureFolder, ownFolderNote } from "../../../src/context/memory/folders
 import { remember } from "../../../src/context/memory/store.ts";
 import { markUsed, memoriesWithRecall, recallPurpose, recallStats, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
 import { idleMemories } from "../../../src/kernel/agent/run/idle-memories.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
 import { fakeEmbedder, testApp, readyHome } from "../../helpers.ts";
 
@@ -41,7 +41,7 @@ async function vectors(app: TestApp) {
   app.config.embeddings.provider = "local";
   setEmbedderForTests(fakeEmbedder());
   await embedPending(app);
-  while (await embedPendingMemories(app)) {}
+  while (await embedPendingRows(app)) {}
 }
 async function date(app: TestApp, id: string, day: number) {
   await run(app.db, "update memories set updated_at = ? where id = ?", `2026-10-${String(day).padStart(2, "0")}T00:00:00.000Z`, id);
@@ -148,7 +148,7 @@ describe("memory recall scope", () => {
     const badShared = await memory(app, "项目 A 周二发布前跑回归测试，共享未复核", { createdBy: "agent" });
     await vectors(app);
     const far = await memory(app, "生日祝福与蛋糕鲜花，共享");
-    await embedPendingMemories(app);
+    await embedPendingRows(app);
     const ids = await lessonIdsForTask(app, task());
     const text = await lessonsForTask(app, task());
     // Of the profile's own experience only what is close to the task: the birthday ones stay in their folder.
@@ -162,7 +162,7 @@ describe("memory recall scope", () => {
     expect(text).toContain("照常写它的 mem:<id>");
     // The same for a profile that knows two things.
     const few = [await memory(app, "项目 A 周二发布前跑回归测试", { agent: "releaser" }), await memory(app, "生日祝福与蛋糕鲜花", { agent: "releaser" })];
-    await embedPendingMemories(app);
+    await embedPendingRows(app);
     const releaser = await lessonIdsForTask(app, { ...task(), spec: { ...spec(), name: "releaser" } });
     expect(few.filter((m) => releaser.includes(m.id))).toEqual([few[0]]);
     // Without a floor the closest fill the places, however far.
@@ -238,30 +238,34 @@ describe("recall scope over ACP", () => {
   }, 60000);
 
   // After a restart the vector process loads its matrices for minutes and everything else on its lane
-  // waits behind that: a run starting then (or taken back by restart hold) must still start.
-  it("starts the turn when the question-vector lookup for its lessons times out", async () => {
+  // waits behind that: a run starting then (or taken back by restart hold) must still start, told the same lessons.
+  it("starts the turn when the vector lookup for its lessons times out", async () => {
     const { app, server } = await backend("echo");
     const lane = vi.spyOn(readProcess(app, "vector"), "request").mockRejectedValue(new SearchTimeout());
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      // Shared experience: which of it a task is told is decided by vectors, the questions' among them.
-      const shared = await memory(app, "项目 A 周二发布前跑回归测试");
+      // Shared experience: which of it a task is told is decided by vectors, not by which is newer.
+      const shared = await memory(app, "项目 A 周二发布前跑回归测试"), far = await memory(app, "生日祝福与蛋糕鲜花");
+      await date(app, shared.id, 1);
       await vectors(app);
+      const told = () => lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" });
       const r = await dbTurn(async () => {
         const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
         await run(app.db, "update runs set status = 'done' where id = ?", r.id);
         return r;
       });
       const result = await runRole(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试", runId: r.id, profileId: "fake" });
-      expect(lane.mock.calls.map(([job]) => job.op)).toContain("ask-vectors");
-      // Chosen by the memory's own vector, as before there were question vectors.
-      expect(JSON.stringify(JSON.parse(result.text))).toContain(shared.content);
-      expect(await lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
-      expect(warn.mock.calls.some(([text]) => String(text).includes("问法向量"))).toBe(true);
+      expect(lane.mock.calls.map(([job]) => job.op)).toContain("near-rows");
+      // The same vectors, read in this process instead.
+      const given = JSON.stringify(JSON.parse(result.text));
+      expect(given).toContain(shared.content); expect(given).not.toContain(far.content);
+      expect(await told()).toEqual([shared.id]);
       // Any other failure of the search process (it died, the channel broke) is no reason to fail the run either.
       lane.mockRejectedValue(new Error("检索进程通信失败"));
-      expect(await lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
-    } finally { lane.mockRestore(); warn.mockRestore(); await releaseAll(); await server.close(); }
+      expect(await told()).toEqual([shared.id]);
+      // Nothing has a vector yet: the newest first.
+      await run(app.db, "update search_rows set embedding = null");
+      expect(await told()).toEqual([far.id, shared.id]);
+    } finally { lane.mockRestore(); await releaseAll(); await server.close(); }
   }, 60000);
 
   it("does not repeat a standing preference in chat, and passively adds accepted shared experience", async () => {

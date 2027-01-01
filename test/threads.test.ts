@@ -14,7 +14,7 @@ import { one, run } from "../src/core/db.ts";
 import { answerAsk, createAsk } from "../src/kernel/asks/asks.ts";
 import { answerFromChannel } from "../src/kernel/channels/common.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 import { boot } from "../src/main.ts";
 import { fakeEmbedder, readyHome } from "./helpers.ts";
 
@@ -319,7 +319,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     try {
       const m = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" });
       await embedPending(app);
-      while (await embedPendingMemories(app)) {}
+      while (await embedPendingRows(app)) {}
       const first = await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_mem", text: "项目 A 周二发布前要做什么？" })).runId);
       expect(first.memories).toEqual([m.id]);
       // Already in this agent session: not repeated; unrelated messages get nothing.

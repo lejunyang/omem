@@ -10,6 +10,7 @@ import { upsertItem } from "../../../src/context/items/store.ts";
 import { addSourceNote } from "../../../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { confirm, erasure, eraseNow, goOn, preview, undo } from "../../../src/context/erasure/service.ts";
+import { findByWords } from "../../../src/context/search/rows/words.ts";
 import { textIndex } from "../../../src/context/search/text-index.ts";
 import { terms } from "../../../src/context/search/tokenize.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
@@ -76,36 +77,43 @@ describe("主动删除", () => {
     const read = await finishedRun(app, { kind: "ingest", user: "mei", title: "整理聊天", input: { sourceIds: [chat] }, output: { summary: "记下了钥匙放在哪" }, events: [["tool", { id: "t", name: "read_source", output: await textOf(app, chat) }], ["text", { text: "钥匙在前台第二个抽屉" }]] });
     const memory = await remember(app, { spaceId: space, kind: "fact", subject: "仓库钥匙", content: "仓库钥匙在前台第二个抽屉", sourceRefs: [`src:${chat}#L1`], userId: "mei", runId: read });
     await addSourceNote(app, { sourceId: chat, lineStart: 1, lineEnd: 1, quote: "钥匙放在前台", kind: "key", note: "搬家那天要用", by: "member" } as Parameters<typeof addSourceNote>[1]);
-    await writePage(app, space, "keys", { meta: { title: "钥匙" }, body: `钥匙在前台。[聊天](src:${chat}#L1)` });
-    await writePage(app, space, "move", { meta: { title: "搬仓库" }, body: `# 搬仓库\n\n周六上午搬。[安排](src:${plan}#L1)\n\n先去前台拿钥匙。[聊天](src:${chat}#L1)` });
+    await writePage(app, space, "keys", { meta: { title: "钥匙" }, body: `钥匙在前台第二个抽屉。[聊天](src:${chat}#L1)` });
+    await writePage(app, space, "move", { meta: { title: "搬仓库" }, body: `# 搬仓库\n\n周六上午搬。[安排](src:${plan}#L1)\n\n先去前台第二个抽屉拿钥匙。[聊天](src:${chat}#L1)` });
     const item = await upsertItem(app, undefined, { title: "拿仓库钥匙", spaceId: space, sourceRefs: [`src:${chat}#L1`], userId: "mei" });
     await run(app.db, "insert into notifications(id, at, title, body, user_id, context) values('n1',?,'小王','仓库的钥匙放在前台第二个抽屉里','mei','{}')", now());
-    // What the pages were embedded as names their headings, and a past search says what was asked.
-    for (const p of ["keys", "move"]) await run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,'h',?,?)", `${space}/${p}`, space, JSON.stringify([{ heading: "钥匙在前台第二个抽屉", from: 1, to: 2, key: "k" }]), Buffer.from([0]));
+    // The rows search finds them by repeat what they say, and a past search says what was asked.
+    expect(await tablesWith(app, "第二个抽屉")).toContain("search_rows.text");
     await run(app.db, "insert into search_uses(run_id, user_id, at, text, cited) values(?,'mei',?,'仓库的钥匙放在前台第二个抽屉里吗',?)", read, now(), JSON.stringify([chat]));
     // Everything but what a change always touches (the time it was changed, and the indexes rebuilt from the rest).
-    const TIMES = /^(updated_at|sync_updated_at|checked_at)$/, REBUILT = ["chunks", "change_log", "vector_log", "erasures", "erasure_items", "erasure_held", "audit_events", "ask_vectors", "page_vectors", "page_rowids", "memory_rowids", "page_writes"];
+    const TIMES = /^(updated_at|sync_updated_at|checked_at)$/, REBUILT = ["chunks", "change_log", "vector_log", "erasures", "erasure_items", "erasure_held", "audit_events", "page_writes"];
     const snapshot = async () => Object.fromEntries(await seqMap((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%fts%' order by name"))
       .filter((t) => !REBUILT.includes(t.name)), async (t) => {
         let sql = `select * from "${t.name}"`;
         // 各库建的全文索引和安装记录表按实际列名读取。
-        if (t.name === "chunks_bm25_df") {
-          // 分片由分块编号决定，重建后按词核对各分片合计的文档数。
-          sql = "select term,sum(documents) documents from chunks_bm25_df group by term";
-        } else if (t.name === "chunks_bm25_stats") {
-          sql = "select count(*) shards,sum(documents) documents,sum(total_length) total_length from chunks_bm25_stats";
+        if (t.name === "search_rows") {
+          // 重建的行换了编号和版本，向量要重新算，其余一字不差。
+          sql = "select kind,item,part,space_id,section,live,title,also,text,place from search_rows";
+        } else if (/^(chunks|rows)_bm25_df$/.test(t.name)) {
+          // 分片由编号决定，重建后按词核对各分片合计的文档数。
+          sql = `select term,sum(documents) documents from ${t.name} group by term having sum(documents) > 0`;
+        } else if (/^(chunks|rows)_bm25_stats$/.test(t.name)) {
+          sql = `select count(*) shards,sum(documents) documents,sum(total_length) total_length from ${t.name}`;
         } else if (t.name.endsWith("_text") || t.name.includes("_bm25") || t.name === "text_index_state" || t.name.startsWith("omem_")) {
           const columns = (await all<{ name: string }>(app.db, `select name from pragma_table_info('${t.name}')`)).sort((x, y) => x.name < y.name ? -1 : 1);
-          // 重建分块会分配新编号。按材料和段序逐项核对索引的归属和内容。
-          const chunk = ["chunks_text", "chunks_bm25", "chunks_bm25_terms"].includes(t.name);
-          const fields = columns.map(c => chunk && c.name === "id" ? "c.source_id,c.ord" : `t."${c.name}"`);
-          sql = `select ${fields.join(",")} from "${t.name}" t${chunk ? " left join chunks c on c.id=t.id" : ""}`;
+          // 重建会分配新编号。片段按材料和段序，行按条目和原文，逐项核对索引的归属和内容。
+          const of = /^(chunks|rows)_(?:text|bm25|bm25_terms)$/.exec(t.name)?.[1];
+          const fields = columns.map(c => of && c.name === "id" ? of === "chunks" ? "x.source_id,x.ord" : "x.item,x.part,x.text" : `t."${c.name}"`);
+          sql = `select ${fields.join(",")} from "${t.name}" t${of ? ` left join ${of === "chunks" ? "chunks" : "search_rows"} x on x.id=t.id` : ""}`;
         }
         return [t.name, (await all(app.db, sql)).map((r) => JSON.stringify(Object.fromEntries(Object.entries(r as object).filter(([k]) => !TIMES.test(k))))).sort()];
       }));
     const pages = () => seqMap(["keys", "move"], async (p) => { const { meta, body } = await readPage(app, space, p); return { meta: { ...meta, updated: null }, body }; });
     // What search has of them, by its own index.
-    const indexed = () => seqMap(["chunk", "memory", "page"] as const, async (kind) => (await (await textIndex(app)).query(kind, { terms: terms("仓库钥匙"), spaces: [space], limit: 20 })).map((m) => ("text" in m.data ? m.data.text : m.id)).sort());
+    const indexed = async () => {
+      const q = { terms: terms("仓库钥匙"), spaces: [space], limit: 20 };
+      const passages = (await (await textIndex(app)).query("chunk", q)).map((m) => m.data.text).sort();
+      return [passages, ...await seqMap(["memory", "pages"], async (kind) => (await findByWords(app, { ...q, visibility: { rowKinds: [kind] } })).map((h) => h.item).sort())];
+    };
     const was = await snapshot(), written = await pages(), passages = await indexed();
     expect(passages.map((p) => p.length)).toEqual([2, 1, 2]);
 

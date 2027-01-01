@@ -3,7 +3,7 @@ import { all } from "../../../src/core/db.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { nearMemories, noteRecallGate, passiveRecall, RERANK_MISSED_GATE, type RecallGate } from "../../../src/context/memory/passive.ts";
 import { remember } from "../../../src/context/memory/store.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { rerankScores, rerankStatus, scoreInBatches, setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -78,7 +78,7 @@ describe("rerank", () => {
     const deploy = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" })).id;
     const near = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午开周会。" })).id;
     await embedPending(app);
-    while (await embedPendingMemories(app)) {}
+    while (await embedPendingRows(app)) {}
     const ask = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", threshold: 0.5 };
     const cosine = (await passiveRecall(app, ask)).map((h) => h.memory.id);
     expect(cosine).toContain(deploy);
@@ -115,7 +115,7 @@ describe("rerank", () => {
     const close = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" })).id;
     const further = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午开周会。" })).id;
     await embedPending(app);
-    while (await embedPendingMemories(app)) {}
+    while (await embedPendingRows(app)) {}
     app.config.rerank = { ...app.config.rerank, enabled: true, passiveThreshold: 0.5 };
     app.config.memory.passive.rerank = true;
     const run = await createRun(app, { kind: "ask", spaceId: "personal", title: "问发布", userId: "owner" });

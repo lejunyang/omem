@@ -29,7 +29,7 @@ import { remember } from "../../../src/context/memory/store.ts";
 import { passiveBlock, passiveRecall, type PassiveHit } from "../../../src/context/memory/passive.ts";
 import { citeText } from "../../../src/context/sources/links/cite-anchors.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPendingRows, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/prepare.ts";
 import { lessonsOfTask, standingLessons, type ReplayArm } from "../../../src/kernel/agent/run/lessons.ts";
 import { agentSpecSchema } from "../../../src/kernel/agent/prompt/specs.ts";
@@ -175,7 +175,7 @@ describe("memory injection bindings", () => {
     const shared = await remember(app, { spaceId: "project-a", kind: "fact", content: "项目 A 的普通配送时限为七天。", userId });
     const own = await remember(app, { spaceId: "project-a", kind: "fact", content: "项目 A 配送验收按地区分组。", userId, agent: "demo-checker" });
     const other = await remember(app, { spaceId: "project-a", kind: "fact", content: "项目 A 配送详情仅供另一位成员查看。", userId: "other-member" });
-    await embedPendingMemories(app);
+    await embedPendingRows(app);
     const replay: ReplayArm | undefined = scenario === "replay" ? { view: { asOf: "2026-12-02T00:00:00.000Z" }, tools: ["recall"] } : undefined;
     const prep = await prepareRun(app, { actor: spec ? { spec } : { role: scenario === "guest" ? "guest" : "assistant" }, userId,
       spaceId: "project-a", runId: null, replay });
@@ -207,7 +207,7 @@ describe("memory injection bindings", () => {
     app.config.embeddings.provider = "local";
     setEmbedderForTests({ id: `local:${app.config.embeddings.model}`, embed: async texts => texts.map(() => new Float32Array([1, 0, 0, 0])) });
     const fact = await remember(app, { spaceId: "project-a", kind: "fact", content: "项目 A 的普通配送时限为七天。" });
-    await embedPendingMemories(app);
+    await embedPendingRows(app);
     const prep = await prepareRun(app, { actor: { role: "assistant" }, userId: "owner", spaceId: "project-a", runId: null });
     tokens.push(prep.token);
     const text = "核对项目 A 的配送时限。";
