@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { SQLInputValue } from "node:sqlite";
-import { openSqliteFile, type Db } from "./sync.ts";
+import { openSqliteFile, runStatement, type Db } from "./sync.ts";
 
 /** One connection on its own thread, running what it is sent in order (threads.ts). */
 export type Order = {
@@ -41,7 +41,7 @@ function perform(o: Order): unknown {
     case "exec": return db.exec(o.sql);
     case "all": return prepared(o.sql).all(...o.params);
     case "get": return prepared(o.sql).get(...o.params);
-    case "run": return prepared(o.sql).run(...o.params);
+    case "run": return runStatement(prepared(o.sql), o.params);
     case "open": {
       const own = openSqliteFile(path, { readOnly: true, timeout: 5000 });
       try { scans.set(++scanned, { db: own, rows: own.prepare(o.sql).iterate(...o.params) }); } catch (e) { own.close(); throw e; }

@@ -18,6 +18,16 @@ afterEach(() => {
 });
 
 describe("SQL 入口", () => {
+  it("复用写语句时保留超大行号，随后读取的普通整数仍为 number", () => {
+    const db = memory();
+    sync.exec(db, "create table t(id integer primary key, v integer)");
+    const insert = sync.stmt(db, "insert into t values(?, 7) returning v");
+    const large = -(2n ** 53n + 1n);
+    expect(insert.run(large)).toEqual({ changes: 1, lastInsertRowid: large });
+    expect(() => insert.run(large)).toThrow(/UNIQUE/);
+    expect(insert.get(1)).toEqual({ v: 7 });
+    expect(insert.run(2)).toEqual({ changes: 1, lastInsertRowid: 2 });
+  });
   it("录制默认关闭；打开后各入口保存去重文本，不保存绑定值", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-sql-record-")); dirs.push(dir);
     const file = join(dir, "queries.jsonl");

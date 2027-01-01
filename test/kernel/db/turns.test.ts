@@ -20,6 +20,19 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
   });
   afterEach(async () => { await later(5); expect(turnsIdle()).toBe(true); await stopDbThreads(db); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
   const value = async () => (await one<{ v: number }>(db, "select v from n where id = 1"))!.v;
+  it("写入超大行号后，后续修改只执行一次并保留精确行号", async () => {
+    const large = 2n ** 53n + 1n;
+    await dbTurn(async () => {
+      const inserted = await run(db, "insert into n(id, v) values(?, 0)", large);
+      expect(inserted).toEqual({ changes: 1, lastInsertRowid: large });
+      // UPDATE 和 DELETE 也会带回这条连接上最后插入的行号。
+      const changed = await run(db, "update n set v = v + 1 where id = 1");
+      expect(changed).toEqual({ changes: 1, lastInsertRowid: large });
+      expect(await run(db, "delete from n where id = 0")).toEqual({ changes: 0, lastInsertRowid: large });
+      expect(await value()).toBe(1);
+      expect(await run(db, "insert into n(id, v) values(2, 0)")).toEqual({ changes: 1, lastInsertRowid: 2 });
+    });
+  });
   const add = async () => { const v = await value(); await run(db, "update n set v = ? where id = 1", v + 1); };
 
   it("answers as the driver does: rows, one row, none, changes, errors with their codes", async () => {
@@ -34,7 +47,8 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     expect(e.errcode & 0xff).toBe(19);
     if (threads) expect(e.stack).toContain("turns.test.ts");
     await expect(all(db, "select nothing")).rejects.toThrow("nothing");
-    await expect(one(db, "select ? v", undefined as never)).rejects.toThrow();
+    // Node 26 binds undefined as NULL. An integer outside SQLite's range is invalid on both drivers.
+    await expect(one(db, "select ? v", 2n ** 70n)).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
   });
 
   it("without a turn two can read the same and one is lost; with it none is", async () => {

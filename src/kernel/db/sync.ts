@@ -134,6 +134,28 @@ export function inTx(db: Db): boolean {
 export type SqlRow = Record<string, SQLOutputValue>;
 export type SqlParams = SQLInputValue[] | [Record<string, SQLInputValue>, ...SQLInputValue[]];
 export type SqlChanges = { changes: number | bigint; lastInsertRowid: number | bigint };
+const exactInteger = (value: number | bigint) =>
+  typeof value === "bigint" && value >= Number.MIN_SAFE_INTEGER && value <= Number.MAX_SAFE_INTEGER ? Number(value) : value;
+
+// Imports use SQLite3MC for their temporary database (encrypted-scratch.ts).
+function readIntegers(statement: ReturnType<Db["prepare"]> | { safeIntegers(enabled: boolean): void }, enabled: boolean) {
+  if ("setReadBigInts" in statement) statement.setReadBigInts(enabled);
+  else statement.safeIntegers(enabled);
+}
+
+// SQLite returns the connection's last inserted rowid even on UPDATE and DELETE. An FTS
+// index can leave a 64-bit rowid there. Converting it to Number may throw *after* the write.
+export function runStatement(statement: ReturnType<Db["prepare"]>, params: SqlParams): SqlChanges {
+  readIntegers(statement, true);
+  try {
+    const result = (statement.run as (...args: SqlParams) => SqlChanges)(...params);
+    return { changes: exactInteger(result.changes), lastInsertRowid: exactInteger(result.lastInsertRowid) };
+  } finally {
+    // The same cached statement may next be used with get/all/iterate.
+    readIntegers(statement, false);
+  }
+}
+
 export type SqlColumn = { column: string | null; database: string | null; name: string; table: string | null; type: string | null };
 /** A reusable statement owned by the SQL entry, with no driver methods exposed. */
 export interface SqlStatement {
@@ -153,7 +175,7 @@ export function stmt(db: Db, sql: string): SqlStatement {
   })();
   let readAll = statement.all.bind(statement) as (...params: SqlParams) => SqlRow[];
   let readOne = statement.get.bind(statement) as (...params: SqlParams) => SqlRow | undefined;
-  let write = statement.run.bind(statement) as (...params: SqlParams) => SqlChanges;
+  let write = (...params: SqlParams) => runStatement(statement, params);
   let rows = statement.iterate.bind(statement) as (...params: SqlParams) => IterableIterator<SqlRow>;
   if (SQL_RECORDING) {
     recordSql("stmt", sql);
@@ -299,8 +321,8 @@ export function one<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | 
 export function run(db: Db, sql: string, ...params: SqlParams) {
   const start = performance.now();
   try {
-    if (SQL_RECORDING) return recordCall(db, "run", "run", sql, params, () => (db.prepare(sql).run as (...params: SqlParams) => SqlChanges)(...params));
-    const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params);
+    if (SQL_RECORDING) return recordCall(db, "run", "run", sql, params, () => runStatement(db.prepare(sql), params));
+    return runStatement(db.prepare(sql), params);
   }
   finally { noteSync(sqlName(sql), start, walDetail(db, start)); }
 }
