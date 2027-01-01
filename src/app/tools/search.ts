@@ -124,7 +124,8 @@ export function registerSourceSearchTools() {
     schema: z.object({
       query: z.string().describe("自然语言问题或关键词，中英文均可"),
       space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间；默认当前空间加上它的相关空间"),
-      scope: z.enum(["all", "sources", "pages", "memories", "requirements"]).optional(),
+      scope: z.enum(["all", "sources", "pages", "memories", "requirements"]).optional()
+        .describe("找材料原文用 scope=sources，找 Wiki 正文用 scope=pages。按行读原文用 read_source，objects=lines 只查工作线。"),
       objects: z.enum([...modes, "profiles", "lines"]).optional().describe("profiles 按职责或用途专查有效人物、群聊画像，lines 按标题或用途专查活动工作线。两者仅查本地记录，按返回提示继续读。其余模式另列入口，原文照搜。按用途查口径用 definitions，Wiki 和案例用 wiki，工作成果用 products，未限种类用 usage。表名或引用用 exact。linked、relations 分别给 usage、exact 补引用。"),
       object_cursor: z.string().min(1).max(128).optional().describe("续查对象入口，同一条件沿用上次返回的游标"),
       source_kind: z.enum(["doc", "code", "chat", "note", "web"]).optional(),

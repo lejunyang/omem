@@ -34,6 +34,7 @@
 - 业务问题带多张表共有的字段时，用 `objects="definitions"` 按其余问法和用途区分。只查字段名或用 `exact` 会保留同名候选。表类型可以附带粒度，如“表（日快照）”。写作回执提示“没有可读取的字段名”时，用“字段”列逐行写原名，筛选条件另列，保存后按全名和字段回读。
 - 按 `src:<id>` 也可查事件、指标等口径。一个字段有不同用途时，把同一原文行上的用途、问法、筛选和限制一起看。`about` 是对象说明，`note` 是没法按字段拆开的原文线索，不能据此推定某个字段的含义。
 - `pick.fields` 还可选 `title`、`alias`、`values`、`question`、`filter`、`warning`、`pending`、`confirmed`。返回原文行号，`reported` 只代表原文如此记载。遇到 `conflict` 或 `partial` 先核对原件。带 `revision` 复查时若返回 `changed` 就重读。时间条件 `effectiveAt` 或 `knownAt` 暂时返回 `unknown-history`。共享入口、按行或引用当时的内容仍按原来的方式读。
+- `search(scope="sources")` 查材料原文。按行读用 `read_source`，`objects="lines"` 只查工作线。编号不可用时核对任务可读空间，再按主题找原文。文件名和路径可匹配后缀。
 - 合并过的重复材料（同一篇飞书文档的 docx / wiki 两份）旧 id 仍然能读，`read_source` 返回留下的那份；引用时用返回的新 id。
 - 读 Wiki 页面、记忆（包括 `search` 结果里的记忆）、方案、评审意见、整理结果、画像、以前的回答（`read_conversation`、`read_source("msg:<id>")`）和事项时间线（`read_item`）时，里面的引用已换成材料现在的行号；引用后标着“材料已改”“材料已删”的，那一段后来改了或材料没了。要看引用时的内容，用 `read_source(source: "<材料id>", as_cited: "<材料>", from?, to?)`：材料写 `finding:<…>`、`design:<方案id>@<版本>`、`sf:<id>`、`mem:<id>`、`page:<空间>/<路径>`、`msg:<回答id>`、`item-event:<…>`（读材料时末尾的提示里会给出，时间线那条的 `asCited` 就是它），from / to 填引用写的行。方案、评审意见、整理结果、回答和时间线存了引用时的原文；页面和记忆只记了段落哈希，读不到原文。
 - 规则切换到“为这位成员做”后，`search`、`scan`、`list_sources`、`read_source` 和 `recall` 只返回发起人和成员都能读的内容。按返回的范围报总数。看到“引用不可见”时，改用双方都能读的出处。摘要末尾放不下整条引用时会停在引用前，可按行号读原文核对。
