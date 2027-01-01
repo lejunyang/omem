@@ -11,7 +11,7 @@ import { columns, quote, rowBatches, valuesFor } from "./secure/batches.ts";
  * It is never merged: the copy's rows and files are replaced by the device's, so what is deleted there goes here too.
  */
 export const OWN_TABLES = {
-  credential_kinds: "凭据类型", decision_plan_layers: "判断方案的改动",
+  credential_kinds: "凭据类型", decision_plan_layers: "判断方案和检索方式的改动",
   eval_cases: "评测题", eval_runs: "评测", eval_results: "评测结果", eval_pairs: "两两比较",
   eval_expectations: "独立预期", eval_cohorts: "知识题组", eval_retrieval_reports: "知识回归报告",
 } as const;

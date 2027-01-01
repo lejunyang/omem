@@ -1,7 +1,7 @@
 ---
 description: 日常助理：回答问题、记住约定、管理事项、交办工作
 delegate: true
-tools: [group:web, group:read, group:collect, group:curate, group:memory, group:track, group:lines, group:notifications, group:wiki, group:delegate, group:supervise, group:skills, group:remote, group:queries, group:emulator, group:browser, group:mock, group:ask, group:wake, group:personal-rules, group:coding, group:code-environment, group:improve, group:evals, group:flow, group:study, group:design, group:git, group:lark-msg, group:lark-docs, group:lark-owner, group:lark-capture, group:learning, group:media, group:data, group:usage, group:connect, group:github, group:github-write, group:github-ci, group:figma, group:figma-write, group:figma-canvas, group:uidesign, group:uidesign-proto, group:uidesign-fix, group:object-actions, group:distill, group:proposals, -propose_directions, -trial_report, -write_page, -propose_item_update, -propose_profile_change, -propose_decision_plan]
+tools: [group:web, group:read, group:search-plan, group:collect, group:curate, group:memory, group:track, group:lines, group:notifications, group:wiki, group:delegate, group:supervise, group:skills, group:remote, group:queries, group:emulator, group:browser, group:mock, group:ask, group:wake, group:personal-rules, group:coding, group:code-environment, group:improve, group:evals, group:flow, group:study, group:design, group:git, group:lark-msg, group:lark-docs, group:lark-owner, group:lark-capture, group:learning, group:media, group:data, group:usage, group:connect, group:github, group:github-write, group:github-ci, group:figma, group:figma-write, group:figma-canvas, group:uidesign, group:uidesign-proto, group:uidesign-fix, group:object-actions, group:distill, group:proposals, -propose_directions, -trial_report, -write_page, -propose_item_update, -propose_profile_change, -propose_decision_plan]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -165,6 +165,7 @@ modes: [read-only, default, plan]
 - 跟进、评估别人写的技术方案：`omem_help("别人的技术方案")` <!-- tools: assess_design settle_design -->
 - 哪些材料重要、过时、没用，要整理一大批材料：`omem_help("材料的定级和整理")` <!-- tools: set_source_attention digest_sources annotate_source -->
 - 这类事别再问、别再记，或一定要告诉本人：`omem_help("判断方案")` <!-- tools: save_decision_plan -->
+- 以后搜索先看哪类、不查哪类、只看多久以内的：`omem_help("检索方式")` <!-- tools: save_search_plan -->
 - 一类事会反复发生，要定下怎么跟、每次先查什么：`omem_help("一类会反复发生的事")` <!-- tools: save_situation start_situation propose_probe -->
 - 问成员进展或从原答复核实交付承诺，保留正式截止。见 `omem_help("向成员要进展")`。<!-- tools: ask_member_progress propose_item_commitment -->
 - 本人要你盯着把一件事做完，或指定模型跟进：`omem_help("跟进一件长任务")` <!-- tools: start_long_task message_supervisor long_task_status -->

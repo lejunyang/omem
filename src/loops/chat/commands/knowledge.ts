@@ -7,6 +7,7 @@ import { upsertItem } from "../../../context/items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../../learn/cards.ts";
 import { canWrite, OWNER, personalSpaceId, scopeFor, turnSpaceFor } from "../../../core/users.ts";
 import { remember } from "../../../context/memory/store.ts";
+import { planFor } from "../../../context/search/plan/layers.ts";
 import { search } from "../../../context/search/search.ts";
 import { entryResolver } from "../../../context/sources/shared/access.ts";
 import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
@@ -78,7 +79,7 @@ export const knowledgeCommands: Record<string, Command> = {
       // Sources this person may not see are left out; share entries they may read are searched for them (search works
       // them out) and checked through the entry's space (docs/v2/restructure/proposals.md §2.5).
       const entryOf = entryResolver(app);
-      const hits = await visibleHits(app, inb.userId, await search(app, args.trim(), { userId: inb.userId, spaces, limit: 8, visible: await hitFilter(app, inb.userId, entryOf), entries: true }), entryOf);
+      const hits = await visibleHits(app, inb.userId, await search(app, args.trim(), { ...await planFor(app, { spaceId: space }), userId: inb.userId, spaces, limit: 8, visible: await hitFilter(app, inb.userId, entryOf), entries: true }), entryOf);
       // A share entry: its target space and src:<entry id>; one whose Feishu access is not known yet, its title and the hint only.
       const where = async (h: (typeof hits)[number]) => h.type === "chunk" && h.sourceId && await entryOf(h.sourceId)
         ? `[${h.spaceId}] src:${h.sourceId}${h.access !== "check" && h.lineStart ? `:${h.lineStart}` : ""}「${h.title}」`
