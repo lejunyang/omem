@@ -4,8 +4,9 @@ import { changedCount, changeOf, draftOf, inherited, levels, type PlanPatch, typ
 const view = (patch: PlanPatch = {}, above: PlanPatch = {}) => ({
   patch, above,
   kinds: [
-    { name: "sources", label: "材料", in: [] }, { name: "chat", label: "聊天", in: ["sources"] }, { name: "pages", label: "知识页", in: [] },
-    { name: "people", label: "人物", in: ["pages"] }, { name: "cases", label: "案例", in: ["sources", "pages"] }, { name: "memory", label: "记忆", in: [], usual: { max: 3 } },
+    { name: "sources", label: "材料", in: [] }, { name: "chat", label: "聊天", in: ["sources"] },
+    { name: "work", label: "工作文件", in: ["sources"] }, { name: "definitions", label: "口径", in: ["work"] }, { name: "pages", label: "知识页", in: [] },
+    { name: "people", label: "人物", in: ["pages"] }, { name: "cases", label: "案例", in: ["work", "pages"] }, { name: "memory", label: "记忆", in: [], usual: { max: 3 } },
   ],
   routes: [{ name: "fts", label: "材料按词", usual: 0.5 }, { name: "vector", label: "按意思", usual: 1 }],
 } satisfies Partial<PlanView>);
@@ -19,6 +20,9 @@ describe("检索方式在页面上怎么读", () => {
     expect(inherited(v, draft, "memory", "max")).toEqual({ value: 3, from: "默认" });
     expect(inherited(v, draft, "cases", "days")).toEqual({ from: "默认" });
     expect(inherited(view(), draftOf(view()), "chat", "weight")).toEqual({ value: 1, from: "默认" });
+    // 隔着一层的也跟。
+    expect(inherited(v, draft, "definitions", "days")).toEqual({ value: 90, from: "材料" });
+    expect(inherited(v, withField(v, draft, "work", "weight", 0), "definitions", "weight")).toEqual({ value: 0, from: "工作文件" });
   });
 
   it("上一层说不查的，这一层写了别的就照常查", () => {

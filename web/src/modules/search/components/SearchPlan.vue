@@ -56,6 +56,8 @@ const HELP: Record<Field, string> = {
   halfLife: "份量有一半看新旧，每过这么久这一半减半。再旧的也还在，只是靠后。",
 };
 const own = (name: string, field: Field) => draft.value.kinds[name]?.[field];
+/** 往里缩几层：只属于一类的缩在那一类下面。 */
+const depth = (k: PlanKind): number => { const up = k.in.length === 1 && view.value!.kinds.find((x) => x.name === k.in[0]); return up ? 1 + depth(up) : 0; };
 const unset = (name: string, field: Field) => inherited(view.value!, draft.value, name, field);
 const off = (name: string) => (own(name, "weight") ?? unset(name, "weight").value) === 0;
 const from = (k: PlanKind, field: Field) => { const at = unset(k.name, field).from; return own(k.name, field) !== undefined ? undefined : at === "默认" ? "没改过，照默认" : `没在这里改，跟“${at}”`; };
@@ -159,7 +161,7 @@ async function revert() {
         <HelpTip v-for="f in FIELDS" :key="f" class="cap" :text="HELP[f]">{{ CAPS[f] }}</HelpTip>
         <span class="wide" />
       </div>
-      <div v-for="k in view.kinds" :key="k.name" class="plan-row" :class="{ child: k.in.length === 1, changed: !!draft.kinds[k.name], off: off(k.name) }" role="group" :aria-label="k.label">
+      <div v-for="k in view.kinds" :key="k.name" class="plan-row" :class="{ changed: !!draft.kinds[k.name], off: off(k.name) }" :style="{ '--depth': depth(k) }" role="group" :aria-label="k.label">
         <span class="name">{{ k.label }}</span>
         <div v-for="f in FIELDS" :key="f" class="cell" :title="from(k, f)">
           <UiSelect
@@ -216,8 +218,7 @@ async function revert() {
 /* 抽屉里边留了 18px，表头和底下那条要贴到边上。 */
 .plan-head { position: sticky; top: -18px; z-index: 1; padding-block: 8px; background: var(--panel); font-size: 12px; color: var(--muted); }
 .cap { white-space: nowrap; }
-.name { font-size: 14px; line-height: 1.5; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
-.child .name { padding-left: 18px; }
+.name { padding-left: calc(var(--depth, 0) * 18px); font-size: 14px; line-height: 1.5; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
 .changed .name { color: var(--ink); font-weight: 600; }
 .off:not(.changed) .name { color: var(--muted); }
 .hint { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }

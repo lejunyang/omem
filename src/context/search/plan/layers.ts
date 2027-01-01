@@ -57,8 +57,8 @@ function thisTime(kinds: Kinds, asked: readonly string[] = [], since?: string): 
     return [name, rest];
   }));
   const within = new Map(planKinds().map(k => [k.name, k.in]));
-  const off = (name: string) => { const k = kinds[name]; return k === false ? true : k?.weight === undefined ? undefined : k.weight === 0; };
-  for (const name of asked) if (off(name) ?? within.get(name)?.some(off)) out[name] = { ...(out[name] || {}), weight: 1 };
+  const off = (name: string): boolean => { const k = kinds[name]; return k === false || (k?.weight === undefined ? !!within.get(name)?.some(off) : k.weight === 0); };
+  for (const name of asked) if (off(name)) out[name] = { ...(out[name] || {}), weight: 1 };
   return out;
 }
 

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import { callTool, type ToolContext, toolSchemas } from "../../../../src/agents/tools.ts";
 import { mergeSpace } from "../../../../src/app/space-merge/index.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
-import { applyChange, changed, planChange, planDiff, planGaps, planKinds } from "../../../../src/context/search/plan/change.ts";
+import { applyChange, changed, kindNames, planChange, planDiff, planGaps, planKinds } from "../../../../src/context/search/plan/change.ts";
 import { GLOBAL, placeOf, planFor, planForTool, registerSectionPlan } from "../../../../src/context/search/plan/layers.ts";
 import { ownPlace, readSearchPlan, revertSearchPlan, writeSearchPlan } from "../../../../src/context/search/plan/manage.ts";
 import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
@@ -12,6 +12,7 @@ import type { App } from "../../../../src/core/app.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { testApp } from "../../../helpers.ts";
 
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -77,6 +78,8 @@ describe("检索方式分层", () => {
     expect((await planFor(app, { spaceId: "shop", since: ago(90) })).kinds).toEqual({ chat: false, sources: {}, memory: { weight: 2 } });
     await save("shop", { kinds: { chat: null, sources: false } });
     expect((await planFor(app, { spaceId: "shop", asked: ["chat"] })).kinds).toMatchObject({ sources: false, chat: { weight: 1 } });
+    // 隔着一层也算：口径是工作文件，工作文件是材料。
+    expect((await planFor(app, { spaceId: "shop", asked: ["definitions"] })).kinds).toMatchObject({ sources: false, definitions: { weight: 1 } });
     expect(await found({ ...await planFor(app, { spaceId: "shop", asked: ["chat"] }), only: ["chat"], spaces: ["shop"] })).toEqual(["chat:shop", "chat:old"]);
   });
 
@@ -157,10 +160,11 @@ describe("检索方式分层", () => {
   it("种类有名有姓，改了什么说得出来", () => {
     const kinds = planKinds();
     expect(kinds.find(k => k.name === "chat")).toMatchObject({ label: "聊天", in: ["sources"] });
-    expect(kinds.find(k => k.name === "cases")).toMatchObject({ in: ["sources", "pages"] });
-    expect(kinds.find(k => k.name === "definitions")?.label).toBe("口径");
+    expect(kinds.find(k => k.name === "cases")).toMatchObject({ in: ["work", "pages"] });
+    expect(kinds.find(k => k.name === "definitions")).toMatchObject({ label: "口径", in: ["work"] });
     expect(kinds.map(k => k.name)).not.toContain("chats");
     expect(kinds.findIndex(k => k.name === "people")).toBe(kinds.findIndex(k => k.name === "pages") + 1);
+    expect(kindNames()).toMatch(/^sources 材料（其中 doc 文档、[^）]*、work 工作文件（其中 definitions 口径））、[^]*pages 知识页（其中 people /);
     expect(planDiff({ kinds: { chat: { days: 30 } } }, { kinds: { chat: { days: 7, max: 3 }, code: false }, routes: { uses: false }, rerank: false })).toEqual([
       { key: "kinds.chat", label: "聊天", before: "只要最近 30 天的", after: "最多 3 条，只要最近 7 天的" },
       { key: "kinds.code", label: "代码", before: null, after: "不查" },
@@ -173,5 +177,22 @@ describe("检索方式分层", () => {
     expect(planGaps({ kinds }, ["pages"])).toBe("");
     expect(planGaps({ kinds }, ["chat"])).toBe("按设好的检索方式，材料只查了最近 90 天的");
     expect(planGaps({ kinds }, ["sources"])).toBe("按设好的检索方式，没查代码，材料只查了最近 90 天的");
+    // 大类不查、里面有一类照查的，不能说成都没查；只问那一类时它查全了，没什么要说。
+    const chatOnly = { sources: false, chat: { weight: 1 }, doc: { days: 30 } } as const;
+    expect(planGaps({ kinds: chatOnly })).toBe("按设好的检索方式，没查材料（聊天除外）");
+    expect(planGaps({ kinds: chatOnly }, ["chat"])).toBe("");
+    expect(planGaps({ kinds: { work: { days: 7 } } }, ["definitions"])).toBe("按设好的检索方式，工作文件只查了最近 7 天的");
+  });
+
+  it("工具说明里的种类是现列的，关掉的不列", () => {
+    const said = () => toolSchemas(new Set(["try_search_plan", "save_search_plan"])).map(t => (t.inputSchema.properties as Record<string, { description: string }>).kinds.description);
+    expect(said()).toHaveLength(2);
+    for (const text of said()) expect(text).toContain(`键是种类：${kindNames()}。`);
+    syncModules({ context: { disabled: ["definitions"] } });
+    try {
+      expect(planKinds().map(k => k.name)).not.toContain("definitions");
+      for (const text of said()) expect(text).toContain("work 工作文件）");
+    } finally { syncModules({}); }
+    for (const text of said()) expect(text).toContain("definitions 口径");
   });
 });

@@ -5,7 +5,7 @@ import { answersAlone } from "../../../kernel/identity/visibility/private.ts";
 import { submitProposal } from "../../../kernel/proposals/service.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { def } from "../../../kernel/tools/registry.ts";
-import { changeLines, planDiff, planKinds, planLines } from "../plan/change.ts";
+import { changeLines, kindNames, planDiff, planLines } from "../plan/change.ts";
 import { decidesPlan, ownPlace, planEdit, planEditor, planned, planPlace, planSave, planTarget, readSearchPlan, revertSearchPlan, writeSearchPlan } from "../plan/manage.ts";
 import { ROUTES } from "../plan/plan.ts";
 import { SEARCH_PLAN_KIND } from "../plan/proposal.ts";
@@ -28,12 +28,12 @@ export function registerSearchPlanTools() {
     description: `看设好的检索方式：这一层写了什么、最近改过哪几次、有哪些种类和找法可以写。${WHERE}全局只有主人能看，空间只有能管它的人能看。看不到的人不用先看，直接把想怎么改拿去试。`,
     async handler(ctx, { space }) {
       talking(ctx);
-      const { patch, above, history } = await readSearchPlan(ctx.app, await ownPlace(ctx, space)), kinds = planKinds();
+      const { patch, above, history } = await readSearchPlan(ctx.app, await ownPlace(ctx, space));
       return [
         `${space ? `空间 ${space}` : "全局"}这一层写了：\n${bullet(planLines(patch), "- 没改过，都照默认")}`,
         space && `全局写了（这个空间没写的照它）：\n${bullet(planLines(above), "- 没改过，都照默认")}`,
         history.length && `改过的几次，新的在前：\n${history.slice(0, 5).map(v => `- ${v.created_at.slice(0, 10)}（${STATE[v.state]}）${v.changes.map(d => `${d.label}：${d.after ?? "不再单独说"}`).join("；")}${v.reason ? `。为什么：${v.reason}` : ""}`).join("\n")}`,
-        `能写的种类：${kinds.map(k => `${k.name} ${k.label}${k.in.length === 1 ? `（在 ${k.in[0]} 里）` : ""}`).join("、")}`,
+        `能写的种类：${kindNames()}`,
         `找法：${Object.entries(ROUTES).map(([name, label]) => `${name} ${label}`).join("、")}`,
       ].filter(Boolean).join("\n\n");
     },

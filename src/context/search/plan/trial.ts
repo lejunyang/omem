@@ -160,7 +160,7 @@ function compared(rows: Row[]): Compared {
   const better = moves.filter(m => m.by < 0), worse = moves.filter(m => m.by > 0);
   const used = rows.reduce((n, r) => n + r.question.used.length, 0), missing = rows.reduce((n, r) => n + r.question.used.filter(ref => !r.before.has(ref) && !r.after.has(ref)).length, 0);
   // 两头都给几条看，免得一边把另一边挤掉。
-  const shown = new Set([...better.slice(0, MOVES / 2), ...worse.slice(0, MOVES / 2), ...moves].slice(0, MOVES));
+  const shown = new Set([...new Set([...better.slice(0, MOVES / 2), ...worse.slice(0, MOVES / 2), ...moves])].slice(0, MOVES));
   return {
     questions: rows.length, better: better.length, worse: worse.length, same: used - missing - moves.length, missing,
     moves: moves.filter(m => shown.has(m)).map(({ question, hit, before, after }) => ({
