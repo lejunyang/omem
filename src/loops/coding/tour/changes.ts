@@ -170,7 +170,7 @@ export function touchesChange(f: FileChange, r: Range): boolean {
 
 export type Coverage = { total: number; covered: number; missing: Range[] };
 /**
- * What of the change `ranges` leave out. Added lines are counted one by one; code taken out goes
+ * What of the change `ranges` leave out. Added lines that say anything are counted one by one; code taken out goes
  * with the lines that replaced it, or with a range around the place it was taken from.
  */
 export function coverage(files: FileChange[], ranges: Range[], moved: Moved[]): Coverage {
@@ -187,20 +187,23 @@ export function coverage(files: FileChange[], ranges: Range[], moved: Moved[]): 
     for (const b of f.blocks) {
       let left = 0;
       let run: Range | null = null;
-      for (const { n } of lineNumbers(b.newStart, b.added)) {
+      const said = b.added.filter((l) => l.trim());
+      for (const { n, text } of lineNumbers(b.newStart, b.added)) {
         if (now.some((r) => inside(n, r))) { run = null; continue; }
+        // An empty line between two pieces says nothing that could be left out.
+        if (!text.trim()) continue;
         left++;
         if (run) run.end = n;
         else missing.push(run = { space: f.space, file: f.path, start: n, end: n });
       }
       lost += left;
-      if (!b.removed.length || (b.added.length && left < b.added.length)) continue;
-      const around = !b.added.length && now.some((r) => b.newStart >= r.start! && b.newStart - 1 <= (r.end ?? r.start!));
+      if (!b.removed.length || (said.length && left < said.length)) continue;
+      const around = !said.length && now.some((r) => b.newStart >= r.start! && b.newStart - 1 <= (r.end ?? r.start!));
       const old = lineNumbers(b.oldStart, b.removed).filter((l) => l.text.trim() && !was.some((r) => inside(l.n, r)) && !gone.some((m) => inside(l.n, m.from)));
       if (around || !old.length) continue;
       lost += b.removed.length;
       // Named once: the lines put in its place are on the list already.
-      if (!b.added.length) missing.push({ space: f.space, file: f.path, start: b.oldStart, end: b.oldEnd, side: "old" });
+      if (!said.length) missing.push({ space: f.space, file: f.path, start: b.oldStart, end: b.oldEnd, side: "old" });
     }
   }
   return { total, covered: total - lost, missing };

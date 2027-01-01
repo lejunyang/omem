@@ -33,6 +33,15 @@ describe("what a tour has to account for", () => {
     expect(touchesChange(files[0], { space: "shop-api", file: "refund.ts", start: 4, end: 4, side: "old" })).toBe(true);
   });
 
+  it("asks nothing about empty lines between two pieces, and still misses code an empty line replaced", () => {
+    const files = fileChanges(patchOf({ "refund.ts": "a\n" }, { "refund.ts": "a\nb\n\nc\n\n" }));
+    const part = (...ranges: [number, number][]) => coverage(files, ranges.map(([start, end]) => ({ space: "shop-api", file: "refund.ts", start, end })), []);
+    expect(part([2, 2], [4, 4])).toEqual({ total: 4, covered: 4, missing: [] });
+    expect(part()).toMatchObject({ covered: 2, missing: [{ start: 2, end: 4 }] });
+    const gone = fileChanges(patchOf({ "refund.ts": "a\nb\nc\n" }, { "refund.ts": "a\n\nc\n" }));
+    expect(coverage(gone, [], [])).toMatchObject({ missing: [{ start: 2, end: 2, side: "old" }] });
+  });
+
   it("knows code that only moved, and never takes code that changed on the way for it", () => {
     const [same, changed] = [rules, rules.replace("--ink-3", "--accent").replace("--ink-5", "--ok")].map((css) => {
       const files = fileChanges(patchOf({ "List.vue": `<style>\n${rules}\n</style>\n` }, { "List.vue": "<style src=\"./list.css\" />\n", "list.css": `${css}\n` }));
