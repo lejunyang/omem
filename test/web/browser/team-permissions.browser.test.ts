@@ -220,6 +220,68 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
     await done();
   });
 
+  it("Wiki 目录先检查再整理，冲突后按新预览提交，撤销写权限后关闭操作", async () => {
+    const { page, update, done } = await open("/wiki/a", { wiki: ["a"], spaceCaps: { "wiki.view": ["a"] } });
+    await page.getByText("「项目 A」还没有 Wiki").waitFor();
+    expect(await page.getByRole("button", { name: "整理目录" }).count()).toBe(0);
+    const row = { title: "退款规则", slug: "old/refund", flags: ["misplaced", "duplicate"], section: "规则", folder: "rules" };
+    let revision = 0, fail = true;
+    const posts: unknown[] = [];
+    await page.route(base + "api/wiki/a**", async route => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      const json = (json: unknown) => route.fulfill({ json });
+      if (pathname === "/api/wiki/a") return json({ pages: [row], nav: [], stalePages: [], aliases: [] });
+      if (pathname.endsWith("/sections") && searchParams.get("view") === "summary") return json({ count: 1, names: ["规则"], problemCount: 0 });
+      if (pathname.endsWith("/sections")) return json({ sections: [{ name: "规则", id: "rules", folder: revision ? "rules/v1" : "rules", readers: [], answers: "怎么退", when: "退货", kind: "guide", body: "规则", pages: 1 }], problems: [] });
+      if (pathname.endsWith("/sections/rules")) {
+        revision++;
+        return json({});
+      }
+      if (pathname.endsWith("/organization")) {
+        if (fail) return route.fulfill({ status: 503, json: { error: "暂时无法检查" } });
+        const filtered = searchParams.get("filter") === "duplicate";
+        return json({ base: "v" + revision, total: 4, matches: filtered ? 1 : 2, misplaced: 1, unfiled: 0, flat: 1, duplicate: 1,
+          rows: [{ ...row, folder: "rules/v" + revision }, ...(filtered ? [] : [{ title: "退款到账", slug: "refund", flags: ["flat"] }])] });
+      }
+      if (pathname.endsWith("/organize")) {
+        posts.push(route.request().postDataJSON());
+        if (revision++ === 1) return route.fulfill({ status: 409, json: { error: "提纲已变化。" } });
+        return json({ id: "run" });
+      }
+      return route.fallback();
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "整理目录" }).click();
+    const check = page.locator(".organization");
+    await check.getByText(/暂时无法检查/).waitFor();
+    fail = false;
+    await check.getByRole("button", { name: "重新检查" }).click();
+    await check.getByText("已检查 4 页，2 页有提示").waitFor();
+    await page.locator(".sec").getByRole("button", { name: "改", exact: true }).click();
+    await page.getByLabel("页面放在哪个目录").fill("rules/v1");
+    await page.locator(".editing").getByRole("button", { name: "保存", exact: true }).click();
+    await check.getByText(/rules\/v1/).waitFor();
+    expect(posts).toEqual([]);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      expect(await check.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await check.getByRole("radio", { name: "同名候选 1" }).click();
+    await check.getByText("第 1–1 页，共 1 页").waitFor();
+    expect(await check.getByText("退款到账").count()).toBe(0);
+    await check.getByLabel("整理要求").fill(" 按原因分目录 ");
+    const start = check.getByRole("button", { name: "开始整理" });
+    await start.click();
+    await check.getByText(/提纲已变化/).waitFor();
+    await check.getByText(/rules\/v2/).waitFor();
+    await start.evaluate(el => { if (el instanceof HTMLButtonElement) { el.click(); el.click(); } });
+    await check.getByText("正在整理目录").waitFor();
+    expect(posts).toEqual([{ base: "v1", focus: "按原因分目录" }, { base: "v2", focus: "按原因分目录" }]);
+    await update({ me: { wiki: [] } });
+    await check.waitFor({ state: "detached" });
+    await done();
+  });
+
   it("opens only published shared skill bodies and clears them on revocation", async () => {
     const { page, calls, update, done } = await open("/agents?tab=skills&name=private&group=test", { caps: ["agents.view"] });
     await page.getByText("没有这个技能，或你读不到它。").waitFor();

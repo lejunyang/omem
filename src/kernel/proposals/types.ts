@@ -79,6 +79,8 @@ export type ProposalKind = {
    * requests. Absent: the generic rule alone.
    */
   visibleTo?(app: App, userId: string, proposals: Proposal[]): boolean[] | Promise<boolean[]>;
+  /** When the record itself carries access-controlled text, also check its participants before showing the list or detail. */
+  recheckReaders?(p: Proposal): boolean;
   /**
    * With `visibleTo`: the same rule as an SQL condition on the record's `proposals` row (alias `p`), with
    * bound parameters, so lists leave hidden records out before the LIMIT instead of reading past them.

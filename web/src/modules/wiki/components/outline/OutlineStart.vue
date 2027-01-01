@@ -48,7 +48,7 @@ async function draft() {
       <div class="actions">
         <p class="small">
           {{ editing ? "说说要增、改或删除哪些栏目。" : pages ? `助理会参考已有的 ${pages} 页和目录。要求可以留空。` : "助理会参考本空间的材料。要求可以留空。" }}
-          在这里看提议，{{ manage ? "你" : "空间管理者" }}采纳后生效。{{ editing || pages ? "不移动或删除页面。" : "采纳后先写样张。" }}
+          在这里看提议，{{ manage ? "你" : "空间管理者" }}采纳后生效。{{ editing || pages ? "保存提纲时保留原页，开启自动整理后另行检查位置。" : "采纳后先写样张。" }}
         </p>
         <button type="submit" class="btn sm primary" :disabled="busy || (editing && !focus.trim())">{{ busy ? "正在提交…" : editing ? "起草改动" : "起草提纲" }}</button>
       </div>
