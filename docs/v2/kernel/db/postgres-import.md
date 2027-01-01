@@ -43,7 +43,7 @@ omem setup database --import-sqlite <文件> --switch    # 搬别的文件；核
 
 - **顺序和分批**：表按外键依赖排序（被引用的先搬）。每张表按 rowid（WITHOUT ROWID 表按主键）分页读，一批默认从 1,000 行起，按每批约 8 MB 自动放大或缩小。读下一批和 PostgreSQL 写这一批同时进行。
 - **写入**：用驱动目录里的 `pg` 异步客户端，每批一条 `insert … select * from unnest($1::类型[], …)`。目标列的类型每次从 `information_schema` 现查，不写死哪列是 text、哪列是 jsonb。
-- **触发器**：会话设 `session_replication_role = replica`，PostgreSQL 的触发器（`vector_log`、`change_log`、`stored_file_refs`、同步键、`ask_vectors` 等派生行，以及外键检查）这次都不触发。这些派生表在 SQLite 里已经由同一套触发器写好了，全部直接从源复制，不重算。
+- **触发器**：会话设 `session_replication_role = replica`，PostgreSQL 的触发器（`vector_log`、`change_log`、`stored_file_refs`、同步键等派生行，以及外键检查）这次都不触发。这些派生表在 SQLite 里已经由同一套触发器写好了，全部直接从源复制，不重算。
 - **账号设不了 replica 时**（不是超级用户，也没有 `GRANT SET ON PARAMETER session_replication_role`）：改为对每张表 `alter table … disable trigger user`，搬完再打开。这时外键仍检查，靠外键顺序保证；外键成环或源里本来就有悬空引用会写不进去，报出哪张表。账号要是表的属主（`--init` 建的表本来就是）。
 - **整数**：超出 JS 安全范围的整数按文本取出再写，不丢精度。
 
@@ -82,7 +82,7 @@ omem setup database --import-sqlite <文件> --switch    # 搬别的文件；核
 2. **ANALYZE**：整个库更新一次统计，免得刚装进去的大表用错计划。
 3. **核对**：每张表比行数；每张表抽查默认 200 行（rowid 表在 rowid 范围上均匀取点，WITHOUT ROWID 表取主键两头），按主键（或隐藏 rowid）到 PostgreSQL 取回，逐列比较：JSON 按解析后的值比，`bytea` 按字节，数字按数值，其余按文本。比较的是“转换后应写进去的值”，所以按上表转换过的值也在核对范围里。不通过就报错退出，库保持“没搬完”，配置不动。
 4. **收尾**（一个事务）：版本行写回（和 `--init` 时同一个版本和基线摘要），`omem_import_progress` 删掉，触发器停用过的打开。
-5. **全文索引**：复制过来的表里没有 PostgreSQL 的全文索引行。收尾时把 `text_index_state` 设成“从头建”（`active` 空、`building` 为 `--init` 选的排序），再用服务自己的协调器（`PostgresTextSwitch.step`，四类材料按游标分批）建完。中途停下也没关系：游标在 `text_index_state` 里，服务启动后在后台接着建，建完之前全文查询返回空（服务首次建索引时的规则）。Wiki 页面的正文从数据目录的页面文件读，没有文件的页面不进索引，和 SQLite 上重建时一样。
+5. **全文索引**：复制过来的表里没有 PostgreSQL 的全文索引行。收尾时把 `text_index_state` 设成“从头建”（`active` 空、`building` 为 `--init` 选的排序），再用服务自己的协调器（`PostgresTextSwitch.step`，材料片段和检索行按游标分批）建完。中途停下也没关系：游标在 `text_index_state` 里，服务启动后在后台接着建，建完之前全文查询返回空（服务首次建索引时的规则）。
 6. **报告**：终端打印汇总，完整报告写在数据目录的 `postgres-import-report.json`（每张表的行数、耗时、字节、转换计数、抽查数、差异数，跳过的表和列，各阶段耗时）。报告里没有表里的值。
 7. **切换**：加了 `--switch` 就把 `database.backend` 改成 `postgres`；没加只提示 `omem setup database --backend postgres --check`。SQLite 文件留着，要退回去把 `backend` 改回 `sqlite` 即可（之后在 PostgreSQL 上写的内容不会回到 SQLite）。
 
