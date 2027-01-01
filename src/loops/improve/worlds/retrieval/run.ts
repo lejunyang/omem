@@ -8,6 +8,7 @@ import { search, type Hit, type SearchOptions } from "../../../../context/search
 import { searchRun, traceSearch, type Selection } from "../../../../context/search/trace.ts";
 import { entryResolver } from "../../../../context/sources/shared/access.ts";
 import { hitFilter, visibleHits } from "../../../../kernel/identity/visibility.ts";
+import { ROUTES } from "../../../../context/search/plan/plan.ts";
 import { passageReader, type Found } from "./passages.ts";
 import type { Query } from "./queries.ts";
 
@@ -15,7 +16,7 @@ import type { Query } from "./queries.ts";
 export type RetrievalConfig = {
   key: string;
   label: string;
-  search?: Pick<SearchOptions, "routes" | "types" | "ftsWeight" | "perSource" | "rerank">;
+  search?: Pick<SearchOptions, "routes" | "types" | "perSource" | "rerank">;
   rerank?: Partial<Config["rerank"]>;
 };
 export type Answer = { found: Found[]; ms: number; /** Parts of this search that did not finish (its order is not what the configuration gives). */ late: string[] };
@@ -24,12 +25,12 @@ export type ConfigRun = { config: RetrievalConfig; answers: Answer[] };
 
 /** How many results are looked at, and pooled for judging. */
 export const DEPTH = 20;
-const only = (...on: string[]) => Object.fromEntries(["fts", "text", "vector", "symbol", "plugins", "uses", "findings"].map((r) => [r, on.includes(r)])) as NonNullable<SearchOptions["routes"]>;
+const only = (...on: string[]) => Object.fromEntries(Object.keys(ROUTES).map((r) => [r, on.includes(r)])) as NonNullable<SearchOptions["routes"]>;
 
 export const CONFIGS: RetrievalConfig[] = [
   { key: "now", label: "现在的设置" },
   { key: "text", label: "只用全文", search: { routes: only("fts", "text"), rerank: false } },
-  { key: "vector", label: "只用向量", search: { routes: only("vector"), rerank: false } },
+  { key: "vector", label: "只用向量", search: { routes: only("vector", "asks"), rerank: false } },
   { key: "fused", label: "融合，不重排", search: { rerank: false } },
   { key: "rerank", label: "融合后重排", rerank: { enabled: true } },
 ];
@@ -42,7 +43,8 @@ export const LANES: RetrievalConfig[] = ([
   ["page", "知识页", ["page"], "text"],
   ["memory", "记忆", ["memory"], "text"],
   ["requirement", "需求点", ["requirement"], "text"],
-  ["asks", "问法和页面语义", ["page", "memory"], "vector"],
+  ["said", "内容语义", ["page", "memory", "requirement"], "vector"],
+  ["asks", "问法语义", ["page", "memory"], "asks"],
   ["findings", "整理结果", ["chunk"], "findings"],
   ["plugins", "插件", ["chunk", "page", "memory"], "plugins"],
 ] as const).map(([key, label, types, route]) => ({ key, label, search: { types: [...types], routes: only(route), rerank: false, perSource: 0 } }));

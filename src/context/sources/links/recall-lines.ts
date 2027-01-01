@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
 import { json, newId, now } from "../../../core/util.ts";
+import { indexItems } from "../../search/rows/store.ts";
 import { parseLineRef } from "../findings.ts";
 
 /** An exception to append-only chat citations: mark affected ranges, never retract an entire page
@@ -52,13 +53,17 @@ export async function invalidateRecalledLines(app: App, id: string, space: strin
   }
   // A memory written only from withdrawn messages is retracted (its version stays, as for findings);
   // one that also rests on other lines keeps standing, with its anchors marked above.
+  const withdrawnMemories: string[] = [];
   for (const m of await all<{ id: string; source_refs: string }>(app.db,
     "select id, source_refs from memories where status='active' and cast(source_refs as text) like ? escape '!'", needle)) {
     const refs = json<string[]>(m.source_refs, []).map(parseLineRef);
     for (const ref of refs) if (ref?.sourceId === id && hit(ref.from, ref.to)) await mark("mem:" + m.id, ref.from, ref.to);
-    if (allWithdrawn(refs)) await run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=? and status='active'",
+    if (!allWithdrawn(refs)) continue;
+    await run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=? and status='active'",
       at, at, "\n（撤回原因：引用的原消息已撤回）", m.id);
+    withdrawnMemories.push(m.id);
   }
+  await indexItems(app, "memory", withdrawnMemories);
   // An item (task or line) citing these lines keeps its own words; its timeline says what to look at again.
   for (const it of await all<{ id: string; source_refs: string }>(app.db,
     "select id, source_refs from items where cast(source_refs as text) like ? escape '!'", needle)) {

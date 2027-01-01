@@ -229,7 +229,7 @@ describe("POST /api/browser/context", async () => {
     expect(itemIds(result, "related")).toEqual(expect.arrayContaining(["project-a/refund/similar", memory.id]));
     expect(itemIds(result, "related")).not.toContain("project-a/refund/cited");
     expect(group(result, "related")?.items.every(i => "spaceId" in i && i.spaceId === "project-a")).toBe(true);
-    expect(spy).toHaveBeenCalledWith(app, "退款处理流程 操作步骤", expect.objectContaining({ record: false, routes: { vector: false, symbol: false, plugins: false }, rerank: false, types: ["page", "memory"] }));
+    expect(spy).toHaveBeenCalledWith(app, "退款处理流程 操作步骤", expect.objectContaining({ record: false, routes: { vector: false, asks: false, symbol: false, plugins: false }, rerank: false, types: ["page", "memory"] }));
     expect(searchLatency(app)).toEqual([]);
     expect(vector).not.toHaveBeenCalled();
     expect(retrieve).not.toHaveBeenCalled();

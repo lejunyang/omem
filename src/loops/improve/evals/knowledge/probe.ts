@@ -32,7 +32,7 @@ export async function lookup(app: App, input: Lookup): Promise<Probe> {
     const plain = input.arm === "text";
     const output = await askAs(app, input.user, input.query, spaces, {
       limit: 50, types: ["chunk", "symbol", "page", "memory"], sourceKinds: SOURCE_KINDS.filter(k => k !== "conversation"),
-      routes: { uses: false, findings: false, plugins: false, ...(plain ? { vector: false, symbol: false } : {}) },
+      routes: { uses: false, findings: false, plugins: false, ...(plain ? { vector: false, asks: false, symbol: false } : {}) },
       rerank: plain ? false : undefined,
     });
     if (output.late.length) return result([], output.timeouts.length ? "timeout" : "partial", output.late);

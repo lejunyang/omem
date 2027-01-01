@@ -137,8 +137,8 @@ describe("search log", () => {
     expect(results[0]).toMatchObject({ space: "personal", score: 1, via: ["全文"] });
     expect((await log(app)).query).toHaveLength(500);
     await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "guide", title: "材料", text: "示例报销制度" });
-    const without = await search(app, "报销制度", { userId: "owner", routes: { vector: false, plugins: false } });
-    const withLog = await searchRun.run("turn", () => search(app, "报销制度", { userId: "owner", routes: { vector: false, plugins: false } }));
+    const without = await search(app, "报销制度", { userId: "owner", routes: { vector: false, asks: false, plugins: false } });
+    const withLog = await searchRun.run("turn", () => search(app, "报销制度", { userId: "owner", routes: { vector: false, asks: false, plugins: false } }));
     expect(withLog).toEqual(without);
     expect(await all(app.db, "select * from search_log")).toHaveLength(1);
     const ctx = { app, runId: "turn", spaceId: "personal", userId: "owner", actor: "agent" as const, spaces: null, tools: null };

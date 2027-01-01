@@ -62,7 +62,7 @@ function comparable(captured: unknown) {
 
 async function results(app: Awaited<ReturnType<typeof sqliteTestApp>>) {
   const result = [];
-  for (const query of queries) for (const options of profiles) result.push({ query, options, hits: (await search(app, query, { userId: "owner", ...options, routes: { vector: false, symbol: false, plugins: false }, record: false })).map(h => ({ id: h.id, type: h.type, score: h.score })) });
+  for (const query of queries) for (const options of profiles) result.push({ query, options, hits: (await search(app, query, { userId: "owner", ...options, routes: { vector: false, asks: false, symbol: false, plugins: false }, record: false })).map(h => ({ id: h.id, type: h.type, score: h.score })) });
   return result;
 }
 

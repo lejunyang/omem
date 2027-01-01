@@ -23,7 +23,7 @@ const { App } = await import("../src/core/app.ts");
 const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
 const { remember } = await import("../src/context/memory/store.ts");
 const { passiveRecall, RERANK_PREFILTER } = await import("../src/context/memory/passive.ts");
-const { embedPending, embedPendingMemories } = await import("../src/context/search/vectors/embeddings.ts");
+const { embedPending, embedPendingRows } = await import("../src/context/search/vectors/embeddings.ts");
 
 const args = process.argv.slice(2);
 const opt = (name: string, fallback: string) => {
@@ -57,7 +57,7 @@ if (fresh) {
 await embedPending(app, 64); // records the model, so memory vectors are accepted
 const t0 = Date.now();
 let n = 0;
-for (let k = await embedPendingMemories(app, 64); k; k = await embedPendingMemories(app, 64)) {
+for (let k = await embedPendingRows(app, 64); k; k = await embedPendingRows(app, 64)) {
   n += k;
   if (n % 1024 < 64) console.error(`embedded ${n} memories…`);
 }

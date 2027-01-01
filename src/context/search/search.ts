@@ -9,6 +9,7 @@ import { ROWS_PER_ITEM, wordItems } from "./rows/words.ts";
 import { anyUses, useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
 import { anyFindings, findingMatches } from "./vectors/finding-vectors.ts";
+import { type PlanPatch, type Route, routeWeights } from "./plan/plan.ts";
 import { snippet } from "./snippet.ts";
 import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
 import { rerankScores } from "./rerank.ts";
@@ -78,7 +79,7 @@ export type Hit = {
   access?: "check";
 };
 
-export type SearchOptions = {
+export type SearchOptions = PlanPatch & {
   userId: string;
   /** A delegated tool call must satisfy both readers before deduplication, reranking and truncation. */
   readers?: readonly string[];
@@ -95,8 +96,6 @@ export type SearchOptions = {
   sourceKinds?: string[];
   /** Also return sources marked “ignore” (looking for one on purpose). */
   includeIgnored?: boolean;
-  /** Disable individual recall routes (evaluation and debugging). `fts` is the words of materials, `text` those of pages, memories and requirement points. */
-  routes?: { fts?: boolean; text?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean; uses?: boolean; findings?: boolean };
   /** false: do not retain query diagnostics or attach them to a run (browser context). */
   record?: boolean;
   /** Correlate concurrent branches with the tool call that started them. */
@@ -109,8 +108,6 @@ export type SearchOptions = {
   conversationId?: string | null;
   /** Of what was used before (uses/uses.ts), only what came from this place, asked this near at least; found with the vector route off too. */
   usesFrom?: { origin: string; near: number };
-  /** RRF weight of the full-text route when dense vectors are also used. */
-  ftsWeight?: number;
   /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
   under?: { space: string; node: string };
   /** Only these sources (pages and memories left out), like `under`: what a member reads of their groups (auth/chat-readers.ts). */
@@ -142,8 +139,8 @@ const RRF_K = 60;
 const UNOPENED_PAGE_WEIGHT = 0.7;
 /** Passages taken in by what was noted when they were read, for a search of the usual length. */
 const FINDINGS = 24;
-/** The rows a question is compared with by meaning. */
-const MEANT: readonly RowPart[] = ["title", "body", "ask"];
+/** What a question is compared with by meaning: what an item says, and the questions it answers. */
+const MEANT = [{ route: "vector", parts: ["title", "body"] }, { route: "asks", parts: ["ask"] }] satisfies { route: Route; parts: RowPart[] }[];
 
 function spaceFilter(column: string, spaces?: string[], exclude: string[] = []) {
   if (!spaces?.length) return exclude.length ? { sql: ` and ${column} not in (${exclude.map(() => "?").join(",")})`, params: exclude } : { sql: "", params: [] as string[] };
@@ -244,7 +241,7 @@ async function correction(app: App, n: SourceNote, spaces: string[] | undefined,
   return text ? ` 更正原文：“${inlinePrefix(text, 200, keepWholeRefs)}${text.length > 200 ? "…" : ""}”` : "";
 }
 
-type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string; weight?: number };
+type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string };
 
 type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string };
 function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["hit"] {
@@ -332,15 +329,16 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // route below before candidates are read (search/context-off.ts). With everything on, nothing changes.
   const off = searchOff();
   for (const t of off.types) types.delete(t);
-  const lists: Ranked[][] = [];
+  const lists: { route: Route; items: Ranked[] }[] = [];
+  const rank = (by: Route, items: Ranked[]) => { if (items.length) lists.push({ route: by, items }); };
   const searchTerms = queryTerms(query);
   const match = searchTerms.length > 0;
 
-  const route = { fts: true, text: true, vector: true, symbol: true, uses: true, findings: true, ...opts.routes };
+  const route = routeWeights(opts.routes);
   // A folder of the catalog: its sources only.
   const underIds = opts.under ? sourcesUnder(await catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
-  const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? dbTurn(() => retrieve(app, query, opts, types, excluded)) : null;
+  const plugins = route.plugins && app.config.search.retrievers.length ? dbTurn(() => retrieve(app, query, opts, types, excluded)) : null;
   const inUnder = underIds ? new Set(underIds) : null;
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
@@ -367,7 +365,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         ...underParams,
         ...closed.params,
       );
-      lists.push(
+      rank("symbol",
         rows.map((r, i) => ({
           key: `symbol:${r.source_id}#${r.qname}`,
           rank: i,
@@ -402,7 +400,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const found = wordItems(await queryText(app, "rows", "row", { terms: searchTerms, spaces: opts.spaces, limit: pool * ROWS_PER_ITEM * defs.length, visibility: { rowKinds: kinds, history: opts.includeHistory } }));
     for (const def of defs) {
       const mine = new Set(writtenKinds(def)), top = found.filter(h => mine.has(h.kind)).slice(0, pool), hits = await readBack(def, top);
-      lists.push(top.flatMap(({ item }, rank) => hits.has(item) ? [{ key: `${def.type}:${item}`, rank, via: def.label, hit: hits.get(item)! }] : []));
+      rank("text", top.flatMap(({ item }, i) => hits.has(item) ? [{ key: `${def.type}:${item}`, rank: i, via: def.label, hit: hits.get(item)! }] : []));
     }
   }
 
@@ -427,25 +425,27 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     // Kinds not asked for are skipped in the scan: dropped afterwards they would have taken the places of the ones that were.
     const skip = opts.sourceKinds ? [...off.sources, ...SOURCE_KINDS.filter((k) => !opts.sourceKinds!.includes(k)).map((kind) => ({ kind }))] : off.sources;
     const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, skip).catch(() => []);
-    if (vec.length) lists.push(await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
+    if (vec.length) rank("vector", await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
   // The same rows by meaning, what questions put like this one came to rest on before (uses/uses.ts), and passages by
   // what was noted when they were read (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
-  if ((route.vector || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
+  if ((route.vector || route.asks || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
     let made: Promise<Float32Array | null> | undefined;
     const vector = () => (made ??= dbTurn(() => embedQuery(app, query, "query", near, opts.sourceSpaces)).catch(() => null));
-    if (route.vector && defs.length && await anyRows(app, kinds, MEANT)) {
+    const lanes = MEANT.filter(l => route[l.route]);
+    if (lanes.length && defs.length && await anyRows(app, kinds, lanes.flatMap(l => l.parts))) {
       const q = await vector();
-      const [found] = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: [{ kinds, parts: MEANT, limit: pool }], spaces: near ?? undefined, history: opts.includeHistory })).catch(() => [[]]) : [[]];
-      const list: Ranked[] = [], at = new Map(found.map((h, rank) => [`${h.kind}:${h.item}`, rank]));
-      for (const def of defs) {
-        const hits = await readBack(def, found);
-        for (const h of found) if (writtenKinds(def).includes(h.kind) && hits.has(h.item))
-          list.push({ key: `${def.type}:${h.item}`, rank: at.get(`${h.kind}:${h.item}`)!, via: h.part === "ask" ? "问法语义" : def.meaning, hit: hits.get(h.item)! });
+      const found = q ? await searchStage("rows.near", () => nearRows(app, q, { lanes: lanes.map(({ parts }) => ({ kinds, parts, limit: pool })), spaces: near ?? undefined, history: opts.includeHistory })).catch(() => []) : [];
+      for (const [i, lane] of found.entries()) {
+        const list: Ranked[] = [];
+        for (const def of defs) {
+          const hits = await readBack(def, lane), mine = writtenKinds(def);
+          for (const [at, h] of lane.entries()) if (mine.includes(h.kind) && hits.has(h.item)) list.push({ key: `${def.type}:${h.item}`, rank: at, via: h.part === "ask" ? "问法语义" : def.meaning, hit: hits.get(h.item)! });
+        }
+        rank(lanes[i].route, list);
       }
-      if (list.length) lists.push(list.sort((a, b) => a.rank - b.rank));
     }
     if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && await anyUses(app)) {
       const q = await vector();
@@ -453,37 +453,34 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         limit: 24, at: opts.experienceBefore ?? now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
         ...(opts.experienceBefore ? { reader: opts.userId } : {}),
       })).catch(() => []) : [];
-      if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
+      if (used.length) rank("uses", await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
     if (route.findings && types.has("chunk") && !opts.shared && await anyFindings(app)) {
       const q = await vector();
       const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, kinds: opts.sourceKinds, closed: off.sources })).catch(() => []) : [];
       const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
-      if (read.length) lists.push((await passages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
+      if (read.length) rank("findings", (await passages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
         said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
     }
   }
 
-  if (byWords) lists.unshift(await byWords);
+  if (byWords) lists.unshift({ route: "fts", items: await byWords });
 
   if (plugins) {
-    const existing = lists.flat().filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
+    const existing = lists.flatMap(l => l.items).filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
     const best = new Map<string, string>();
     for (const { hit } of existing) if (!best.has(hit.sourceId!)) best.set(hit.sourceId!, hit.id);
-    for (const route of await plugins) lists.push(await hydrateRoute(app, query, opts, route, best, inUnder, off));
+    for (const found of await plugins) rank("plugins", await hydrateRoute(app, query, opts, found, best, inUnder, off));
   }
 
-  // Reciprocal rank fusion: robust, parameter-light, explains itself ("via").
-  // Dense retrieval is markedly stronger on natural-language questions, so the
-  // lexical list gets a lower weight when both exist; it still decides exact
-  // names, rare terms and code identifiers (the symbol route keeps full weight).
-  const hasVector = lists.some((l) => l[0]?.via === "语义");
-  const ftsWeight = hasVector ? (opts.ftsWeight ?? 0.5) : 1;
+  // Reciprocal rank fusion: robust, parameter-light, explains itself ("via"). Each route by its weight (plan/plan.ts);
+  // words of materials have their full say when nothing was found by meaning.
+  const hasVector = lists.some((l) => l.items[0]?.via === "语义");
   const fused = new Map<string, Hit>();
-  for (const list of lists)
-    for (const item of list) {
+  for (const { route: by, items } of lists)
+    for (const item of items) {
       const prev = fused.get(item.key);
-      const add = (item.via === "全文" ? ftsWeight : 1) / (RRF_K + item.rank + 1);
+      const add = (by === "fts" && !hasVector ? 1 : route[by]) / (RRF_K + item.rank + 1);
       if (prev) {
         prev.score += add;
         prev.places![item.via] ??= item.rank;

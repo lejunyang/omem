@@ -28,7 +28,6 @@ export type RetrievalOptions = {
   /** false: the fused order without reranking, even when reranking is on. */
   rerank?: boolean;
   routes?: SearchOptions["routes"];
-  ftsWeight?: number;
   /** Compare with the same reader's past uses, before this question and outside this conversation. */
   experience?: boolean;
 };
@@ -65,7 +64,7 @@ export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<R
         continue;
       }
       const result = await askAs(app, userId, c.question, spaces, {
-        limit: 50, routes: { ...opts.routes, uses: !!opts.experience, findings: false }, rerank: opts.rerank, ftsWeight: opts.ftsWeight,
+        limit: 50, routes: { ...opts.routes, uses: !!opts.experience, findings: false }, rerank: opts.rerank,
         conversationId, experienceBefore: opts.experience ? c.asOf : undefined,
       });
       if (result.late.length) {

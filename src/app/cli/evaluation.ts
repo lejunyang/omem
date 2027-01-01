@@ -241,8 +241,8 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
       if (o.rerankModel) app.config.rerank = { ...app.config.rerank, enabled: true, model: o.rerankModel };
       if (o.rerankTop) app.config.rerank = { ...app.config.rerank, top: o.rerankTop };
       const { evalRetrieval } = await import("../../loops/improve/evals/retrieval.ts");
-      const routes = o.vector === false || o.fts === false ? { ...(o.vector === false ? { vector: false } : {}), ...(o.fts === false ? { fts: false, symbol: false } : {}) } : undefined;
-      const r = await evalRetrieval(app, { userId: (await hostAccount(app)).userId, set: o.set, rerank: o.rerank === false ? false : undefined, routes, experience: o.experience, ftsWeight: o.ftsWeight });
+      const routes = { ...(o.ftsWeight === undefined ? {} : { fts: o.ftsWeight as number }), ...(o.vector === false ? { vector: false, asks: false } : {}), ...(o.fts === false ? { fts: false, symbol: false } : {}) };
+      const r = await evalRetrieval(app, { userId: (await hostAccount(app)).userId, set: o.set, rerank: o.rerank === false ? false : undefined, routes, experience: o.experience });
       if (o.json) return void console.log(JSON.stringify(r, null, 1));
       const p = (x: number) => (100 * x).toFixed(2);
       console.log(`${r.mode} · 共 ${r.total} 题，计分 ${r.cases} 题（其中空结果 ${r.empty} 题），未计 ${r.skipped.length} 题`);

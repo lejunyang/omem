@@ -32,7 +32,7 @@ let filter: ReturnType<typeof addFilter>;
 const by = { userId: "owner" };
 const doc = (text: string, uri = "https://tenant.larkoffice.com/docx/plan") => bringIn(app, { spaceId: "personal", kind: "doc", uri, title: "调薪方案", text }, by);
 const there = (uri: string) => one<{ id: string; text: string }>(app.db, "select id, text from sources where uri = ? and space_id = 'team' and deleted_at is null", uri);
-const found = async (q: string, spaces: string[]) => JSON.stringify(await search(app, q, { userId: "owner", spaces, routes: { vector: false } }));
+const found = async (q: string, spaces: string[]) => JSON.stringify(await search(app, q, { userId: "owner", spaces, routes: { vector: false, asks: false } }));
 
 beforeEach(async () => {
   app = await testApp();

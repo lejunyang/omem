@@ -51,7 +51,7 @@ it("uploads by MIME, captures a matching URL, and imports a directory through th
   expect(detail).toMatchObject({ text: "第一行\n第二行", source: { meta: {
     parser: { id: "formats:jsonl", version: "1" }, display: { kind: "records", items: [{ title: "directoryrecord", lines: [1, 3] }] },
   } } });
-  expect((await search(app, "directoryrecord", { userId: "owner", spaces: ["personal"], routes: { vector: false } })).some(h => h.sourceId === upload.id)).toBe(true);
+  expect((await search(app, "directoryrecord", { userId: "owner", spaces: ["personal"], routes: { vector: false, asks: false } })).some(h => h.sourceId === upload.id)).toBe(true);
   const url = "https://example.org/records.jsonl";
   const mock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(payload));
   try {

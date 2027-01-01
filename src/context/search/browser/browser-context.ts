@@ -48,7 +48,7 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   let timer: ReturnType<typeof setTimeout> | undefined;
   const hits = query && budget > 0 ? await Promise.race([
     search(app, query, { userId, spaces: permitted ?? undefined, types: ["page", "memory"], limit: 30,
-      routes: { vector: false, symbol: false, plugins: false }, rerank: false, record: false,
+      routes: { vector: false, asks: false, symbol: false, plugins: false }, rerank: false, record: false,
     }).then(hits => dbAfter(async () => presentHits(app, await visibleHits(app, userId, hits), query))).catch(() => []),
     new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), budget); }),
   ]).finally(() => clearTimeout(timer)) : [];

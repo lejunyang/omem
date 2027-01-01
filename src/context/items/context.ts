@@ -99,7 +99,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     label: "需求",
     switchable: true,
     scopes: ["personal", "space"],
-    // 检索索引 reqs_fts / req_rowids 归检索支撑。
+    // 检索用的行（search_rows）归检索支撑。
     storage: { tables: ["req_nodes", "req_versions", "req_links", "req_status", "req_tests"] },
     read: { tools: [
       "req_tree", "req_read", "assess_design", "start_situation", "submit_change_points", "update_situation",
@@ -109,7 +109,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     version: ["latest", "append"],
     maintenance: ["req-split", "code", "review"],
     promotion: [],
-    // indexReq 直接写统一检索；需求树独立于事项，交办与测试的事项关联是可选输入。
+    // 保存时直接写统一检索；需求树独立于事项，交办与测试的事项关联是可选输入。
     requires: ["search"],
   },
 ];
