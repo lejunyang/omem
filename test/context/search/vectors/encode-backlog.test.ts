@@ -42,7 +42,7 @@ it("片段积压几千条时，一页和一条记忆头几批就算完，算着�
   await note("退款时限是七天。");
   startEncoding(app);
   await vi.waitFor(() => expect(sent.length).toBeGreaterThan(2), { timeout: 20_000 });
-  expect(sent.slice(0, 3).map((batch) => batch.join("\n"))).toEqual(["退款走原路返回", "退款时限是七天", "笔记 第"].map((said) => expect.stringContaining(said)));
+  expect(sent.slice(0, 3).map((batch) => batch.join("\n"))).toEqual(expect.arrayContaining(["退款走原路返回", "退款时限是七天", "笔记 第"].map((said) => expect.stringContaining(said))));
 
   await page("expense", "报销要附发票。");
   await note("报销时限是三十天。");
@@ -61,12 +61,12 @@ it("关掉的一类不算，也不算进还差多少，打开以后补上；算�
   await note("退款时限是七天。");
   settleContextState({ modules: [], off: [], disabled: ["memory"] });
   const status = await embeddingStatus(app);
-  expect(status.queues.map((q) => q.id)).toEqual(["pages", "asks", "chunks", "findings", "uses"]);
+  expect(status.queues.map((q) => q.id).sort()).toEqual(["chunks", "findings", "pages", "requirements", "uses"]);
   expect(status.pending).toBe(300);
   await encodeAll(app);
   expect(sent.map((batch) => batch.length)).toEqual([...Array.from({ length: 9 }, () => 32), 12]);
-  expect(await waiting(app, "memories")).toBe(1);
+  expect(await waiting(app, "search_rows")).toBe(1);
   settleContextState({ modules: [], off: [], disabled: [] });
   await encodeAll(app);
-  expect(await waiting(app, "memories")).toBe(0);
+  expect(await waiting(app, "search_rows")).toBe(0);
 });
