@@ -14,17 +14,19 @@ import { spaceDir } from "../../../core/spaces.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
+import { issuesText as argIssues } from "../../../kernel/tools/tool-args.ts";
 import { installPage, requireRevision, snapshot, type Snapshot } from "../pages/revision.ts";
 import { checkSlug, pageExists } from "../pages/storage.ts";
 import { contentProblem } from "./contents.ts";
 import { fieldKinds } from "./field-list.ts";
 import { sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
+import { searchProblem } from "./search.ts";
 
 const sectionsDir = (app: App, spaceId: string) => join(spaceDir(app, spaceId), "sections");
 
 export function issuesText(error: z.ZodError) {
   // 手写的文件多半是漏了一项：说缺什么，不把校验器的英文原话给人看。
-  return error.issues.map(i => `${i.path.join(".") || "内容"}：${i.code === "invalid_type" && i.message.endsWith("undefined") ? "没有写" : i.message}`).join("；");
+  return error.issues.map(i => i.code === "invalid_type" && i.message.endsWith("undefined") ? `${i.path.join(".")}：没有写` : argIssues([i])).join("；");
 }
 
 /** 换了写法的几项和现在的名字，见 convert.ts。 */
@@ -42,7 +44,7 @@ export function parseSection(id: string, raw: string): Section {
 }
 
 export function serializeSection({ id: _id, body, ...meta }: Section) {
-  const kept = Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)));
+  const kept = Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined && v !== "" && !(typeof v === "object" && !Object.keys(v).length)));
   return `---\n${YAML.stringify(kept).trim()}\n---\n\n${body.trim()}\n`;
 }
 
@@ -91,6 +93,8 @@ export function checkedSection(spaceId: string, s: Section): Section {
     const problem = contentProblem(c);
     if (problem) throw new HttpError(400, `栏目「${s.name}」的 contents：${problem}`);
   }
+  const strange = searchProblem(s.search);
+  if (strange) throw new HttpError(400, `栏目「${s.name}」的 ${strange}`);
   return { ...s, folder: checkSlug(s.folder) };
 }
 
@@ -208,7 +212,7 @@ export function planSection(app: App, spaceId: string, id: string, patch: Sectio
 
 export async function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string, base?: string | null): Promise<Section> {
   const { before, next } = planSection(app, spaceId, id, patch);
-  const rules = patch.fields !== undefined || patch.contents !== undefined;
+  const rules = patch.fields !== undefined || patch.contents !== undefined || patch.search !== undefined;
   if ((base !== undefined || before && rules) && base !== sectionBase(before))
     throw new HttpError(409, "栏目已经变化或还没有核对修订。先看最新栏目，确认差异后再改。");
   await writeSections(app, spaceId, [next], userId, `${before ? "改" : "加"}栏目 ${id}`);

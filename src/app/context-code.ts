@@ -25,6 +25,8 @@ import { flowReader } from "../loops/flows/context/object.ts";
 import { registerItemContents } from "../context/items/content-lists.ts";
 import { registerDefinitionContents } from "../context/metrics/content-lists.ts";
 import { registerSourceContents } from "../context/sources/content-lists.ts";
+import { registerSectionPlan } from "../context/search/plan/layers.ts";
+import { sectionPlan } from "../context/wiki/outline/asked.ts";
 import { registerObjectReader, sealContextBindings } from "../kernel/modules/context-registry.ts";
 
 registerObjectReader("wiki", "pages", pageReader);
@@ -34,6 +36,7 @@ registerObjectReader("flows", "flows", flowReader);
 registerDefinitionContents();
 registerItemContents();
 registerSourceContents();
+registerSectionPlan(sectionPlan);
 bindMemoryInjections();
 bindSkillInjections();
 bindOpeningInjection();

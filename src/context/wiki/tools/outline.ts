@@ -14,6 +14,7 @@ import { takeGate } from "../outline/gate.ts";
 import { previewSection } from "../outline/inspection.ts";
 import { sectionCounts } from "../outline/pages.ts";
 import { OUTLINE_KIND, outlineSchema, sectionIdSchema, sectionEdit, sectionPatch } from "../outline/schema.ts";
+import { searchProblem } from "../outline/search.ts";
 import { editableOutline, listSections, saveSection, sectionBase, serializeSection } from "../outline/sections.ts";
 
 // 目录提纲的工具（docs/v2/context/wiki-outline.md）：规划角色交提纲提议，对话里看栏目、改栏目，判断一页该不该单独成页。
@@ -83,7 +84,9 @@ export function registerWikiOutlineTools() {
       if (a.section) {
         const s = sections.find(s => s.id === a.section);
         if (!s) throw new HttpError(404, `没有栏目 ${a.section}，请用 query 查找`);
-        return `栏目 ${s.id}，修订 ${sectionBase(s)}\n${serializeSection(s)}`;
+        // 手改的文件里种类写错了，那几条不起作用，也没有别处会说。
+        const wrong = searchProblem(s.search);
+        return `栏目 ${s.id}，修订 ${sectionBase(s)}\n${wrong && `（${wrong}，写错的不起作用。）\n`}${serializeSection(s)}`;
       }
       const counts = await sectionCounts(ctx.app, id);
       return sectionResults(sections.map(section => ({ section })), a, counts);

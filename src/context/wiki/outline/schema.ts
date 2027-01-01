@@ -3,6 +3,7 @@
  * 工具登记时就要用到它们，所以这里只引入常量和 zod：从哪个文件开始加载都已经就绪。
  */
 import { z } from "zod";
+import { only, planPatch } from "../../search/plan/patch.ts";
 import { fieldTypes, type FieldType } from "./field-list.ts";
 export const sectionIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "栏目 id 只能用小写字母、数字和连字符");
 const text = (max: number) => z.string().trim().max(max);
@@ -20,7 +21,7 @@ const fields = {
 };
 /** read_page(pick) 里另有含义的名字。 */
 const taken = ["title", "question", "field"];
-const sectionField = z.strictObject({
+const sectionField = only({
   name: text(40).min(1).regex(/^[^#\n\r]+$/, "字段名不写井号和换行").refine(s => !taken.includes(s), `不能叫 ${taken.join("、")}`).describe("字段名，如“生效日期”"),
   type: z.enum(Object.keys(fieldTypes) as [FieldType, ...FieldType[]]).default("text").describe("text 文字，date 日期，number 数字，choice 选项"),
   options: z.array(text(40).min(1)).min(1).max(30).optional().describe("type=choice 时写有哪些选项"),
@@ -46,9 +47,9 @@ const sectionFields = z.array(sectionField).min(1).max(20).superRefine((rows, ct
 });
 
 /** 有哪些类别、各能按什么条件挑，由登记的各类说（contents.ts 的 contentProblem），这里只管形状。 */
-const sectionContent = z.strictObject({
+const sectionContent = only({
   kind: text(40).min(1).describe("哪一类"),
-  where: z.strictObject({
+  where: only({
     title: z.union([text(60).min(1), z.array(text(60).min(1)).min(1).max(10)]).optional().describe("标题含哪些字，给几个时有一个就列"),
     status: text(20).min(1).optional().describe("什么状态，如“进行中”。不写就是没结束的"),
     days: z.int().min(1).max(3650).optional().describe("多少天内改过"),
@@ -61,6 +62,7 @@ export type SectionContent = z.output<typeof sectionContent>;
 const rules = {
   contents: z.array(sectionContent).min(1).max(12).describe("打开这一栏时现查出来的内容，和页面列在一起"),
   fields: sectionFields.describe("这一栏的页面要写明什么：每项是页面里的一个小节。写了才能按它的值筛页面"),
+  search: planPatch.describe("在这一栏里查时和平时不一样的地方，如 {kinds: {definitions: {weight: 2}, chat: {days: 30}}} 是口径算两份、聊天只看最近 30 天。写法同检索方式"),
   recheck: z.int().min(1).max(3650).describe("多少天没核对就复查"),
   limits: z.object({ chars: z.int().min(200).optional() }).describe("篇幅上限（字，不计链接地址），比全局的上限更严时才起作用"),
   sample: text(300).min(1).describe("照着写的那一页的路径"),
@@ -73,9 +75,9 @@ export const sectionSchema = z.object({
 /** 改一个栏目时给的字段：没给的保持原样，可以不写的规定填 null 就是去掉。 */
 export const sectionPatch = z.object({
   ...fields, contents: rules.contents.nullable(),
-  fields: sectionFields.nullable().describe("整组替换，没改的也要带上"), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
+  fields: sectionFields.nullable().describe("整组替换，没改的也要带上"), search: rules.search.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
 }).partial();
-export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改字段或现查的内容时必填") });
+export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改 fields、contents 或 search 时必填") });
 export type SectionPatch = z.output<typeof sectionPatch>;
 export type Section = z.output<typeof sectionSchema> & { id: string };
 

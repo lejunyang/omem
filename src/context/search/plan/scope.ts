@@ -6,6 +6,8 @@ import type { Hit } from "../search.ts";
 import type { KindPlan, PlanPatch } from "./plan.ts";
 
 const DAY = 86_400_000;
+/** 在一个栏目里查时，归在这一栏的乘几：一路里排在最后的，也和别处排第一的差不多。 */
+const FILED = 2;
 
 /** 一条内容叫什么，从小类到大类。材料按它的种类叫（doc、chat、code…），其余按 context 种类叫，`sources` 是全部材料。 */
 const materialNames = (kind: string, uri?: string) => [...classify("sources", { kind, uri }), kind, "sources"];
@@ -72,7 +74,7 @@ export function searchScope(o: ScopeInput, at = Date.now()) {
     lean(h: Hit): number {
       const { weight = 1, halfLife } = plan(namesOf(h));
       const age = halfLife && h.at ? Math.max(0, at - Date.parse(h.at)) / DAY : 0;
-      return weight * (halfLife ? 0.5 + 0.5 * 0.5 ** (age / halfLife) : 1) * (o.home && h.spaceId === o.home ? o.here ?? 1 : 1);
+      return weight * (halfLife ? 0.5 + 0.5 * 0.5 ** (age / halfLife) : 1) * (o.home && h.spaceId === o.home ? o.here ?? 1 : 1) * (h.filed ? FILED : 1);
     },
     /** 每类最多几条，问一条算一条。点名要查的不受限。`spread`：先多留几倍，最后再收紧。 */
     room(spread = 1) {

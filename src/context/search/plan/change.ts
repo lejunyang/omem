@@ -6,23 +6,23 @@ import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
 import { SOURCE_KINDS } from "../../sources/store.ts";
 import { openKinds, searchKinds } from "../rows/kinds.ts";
+import { kindNumbers, only, rerankTop, routeName, share } from "./patch.ts";
 import { type KindPlan, type PlanPatch, type Route, ROUTES } from "./plan.ts";
 
 /** 一处改动怎么写、怎么并进原来那份、怎么说给人听。工具、网页和提议用同一套。 */
 
-const share = z.number().min(0).max(10);
-const kindChange = z.strictObject({
-  weight: share.nullable().optional().describe("算几份：1 照常，2 更靠前，0.5 更靠后，0 不查"),
-  max: z.number().int().min(1).max(50).nullable().optional().describe("一次最多几条"),
-  days: z.number().int().min(1).max(3650).nullable().optional().describe("只要最近多少天的，更早的不出现"),
-  halfLife: z.number().int().min(1).max(3650).nullable().optional().describe("旧的往后排：份量有一半看新旧，每过这么多天这一半减半，再旧也还剩一半"),
+const kindChange = only({
+  weight: kindNumbers.weight.nullable().optional().describe("算几份：1 照常，2 更靠前，0.5 更靠后，0 不查"),
+  max: kindNumbers.max.nullable().optional().describe("一次最多几条"),
+  days: kindNumbers.days.nullable().optional().describe("只要最近多少天的，更早的不出现"),
+  halfLife: kindNumbers.halfLife.nullable().optional().describe("旧的往后排：份量有一半看新旧，每过这么多天这一半减半，再旧也还剩一半"),
 });
 const KINDS_SAID = "哪一类内容怎么查，键是种类：材料整个叫 sources，其中 doc 文档、chat 聊天、code 代码、note 笔记、web 网页、meeting 会议与妙记、event 日程、work 工作文件、definitions 口径；pages 知识页，其中 people 人物与群画像；cases 案例；memory 记忆；requirements 需求点。大类和小类都写时听小类的。值是 false 不查，true 重新查，null 去掉这一层说过的，或者写 {weight, max, days, halfLife}";
 const ROUTES_SAID = `几种找法各算几份，键是：${Object.entries(ROUTES).map(([name, label]) => `${name} ${label}`).join("、")}。值是份数，false 不用这一种，null 去掉这一层说过的`;
 export const planChange = z.strictObject({
   kinds: z.record(z.string().min(1).max(40), z.union([z.boolean(), kindChange]).nullable()).optional().describe(KINDS_SAID),
-  routes: z.partialRecord(z.enum(Object.keys(ROUTES) as [Route, ...Route[]]), z.union([z.boolean(), share]).nullable()).optional().describe(ROUTES_SAID),
-  rerank: z.union([z.literal(false), z.number().int().min(5).max(100)]).nullable().optional().describe("重排读前几条，false 不重排，null 去掉这一层说过的"),
+  routes: z.partialRecord(routeName, z.union([z.boolean(), share]).nullable()).optional().describe(ROUTES_SAID),
+  rerank: z.union([z.literal(false), rerankTop]).nullable().optional().describe("重排读前几条，false 不重排，null 去掉这一层说过的"),
   here: share.nullable().optional().describe("发起搜索的那个空间自己的内容乘几，1 是不特别照顾，null 去掉这一层说过的"),
 });
 export type PlanChange = z.infer<typeof planChange>;
