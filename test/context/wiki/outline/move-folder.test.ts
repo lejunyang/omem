@@ -1,5 +1,5 @@
 /** 目录改名后栏目跟着走（docs/v2/context/wiki-outline.md 第 1 节）：页面全搬到同一个新目录才改，搬一部分或搬散了不改；要么一起成，要么都不变。 */
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../../src/main.ts";
@@ -130,6 +130,17 @@ describe("要么一起成，要么都不变", () => {
       expect(log()).toEqual(before.log);
       throw new Error("取消整批");
     })).rejects.toThrow("取消整批");
+    expect(await state()).toEqual(before);
+  });
+
+  it("跨批撤销时保留先前清空的目录和用户预建的空目录", async () => {
+    mkdirSync(join(app.libraryDir, "shop", "wiki", "预留"));
+    const before = await state();
+    await expect(tx(app.db, async () => {
+      await move(["cases/failed", "历史记录/failed"]);
+      await move(["rules/refund", "cases/退款/申请/refund"], ["rules/vip/limit", "预留/limit"]);
+      throw new Error("撤销两批");
+    })).rejects.toThrow("撤销两批");
     expect(await state()).toEqual(before);
   });
 

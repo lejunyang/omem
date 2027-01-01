@@ -62,8 +62,8 @@ export function installMoves(app: App, changes: Change[], message: string) {
     safePath(app, file);
     requireRevision(snapshot(file, file), before?.revision);
     if (before?.text === text) continue;
+    const created = text === null ? undefined : mkdirSync(dirname(file), { recursive: true });
     if (text === null) unlinkSync(file);
-    else mkdirSync(dirname(file), { recursive: true });
     const after = text === null ? null : installPage(file, file, before, text);
     written.set(file, after);
     onTxEnd(app.db, { rollback() {
@@ -71,7 +71,11 @@ export function installMoves(app: App, changes: Change[], message: string) {
       const current = snapshot(file, file);
       if ((current?.text ?? null) !== text) throw pageConflict();
       if (before) installPage(file, file, current, before.text);
-      else if (current) { unlinkSync(file); prune(file, root); }
+      else if (current) {
+        unlinkSync(file);
+        // 回滚顺序与写入相反。旧目录即使暂时为空，也可能还要放回前一批的文件。
+        if (created) prune(file, created.startsWith(root + sep) ? dirname(created) : root);
+      }
     } });
   }
   onTxEnd(app.db, { rollback() {}, committed() {
