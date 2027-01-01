@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { all, one } from "../../../src/core/db.ts";
+import { all, one, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
@@ -68,6 +68,31 @@ describe("page vectors", () => {
     app.db.close();
   });
 
+  it("改链的段落等复算，整批回滚和连续换址都保留每一页自己的向量", async () => {
+    const app = await setup();
+    const save = (slug: string, title: string, body: string) =>
+      writePage(app, "personal", slug, { meta: { title }, body }, { commit: false });
+    await save("guide", "使用须知", "请查看[手册](./details.md)。");
+    await save("details", "网关手册", "网关证书过期时先换证书。");
+    while (await embedPendingPages(app)) {}
+    const vectors = async () => (await all<{ page_id: string; sections: string }>(app.db,
+      "select page_id, sections from page_vectors order by page_id")).map(v => [v.page_id, v.sections]);
+    const original = await vectors();
+    expect(original).toHaveLength(2);
+    const move = () => movePages(app, "personal", [{ from: "guide", to: "details" }, { from: "details", to: "docs/gateway" }]);
+    await expect(tx(app.db, async () => { await move(); throw Error("回滚换址"); })).rejects.toThrow("回滚换址");
+    expect(await vectors()).toEqual(original);
+    expect(await pendingPages(app)).toBe(0);
+    await move();
+    expect(await vectors()).toEqual([["personal/details", original[1][1]], ["personal/docs/gateway", original[0][1]]]);
+    expect(await pendingPages(app)).toBe(1);
+    seen.length = 0;
+    while (await embedPendingPages(app)) {}
+    expect(seen).toEqual([expect.stringContaining("docs/gateway.md")]);
+    expect(await pendingPages(app)).toBe(0);
+    app.db.close();
+  });
+
   it("stays inside the spaces asked for, and goes with the page", async () => {
     const app = await setup();
     await createSpace(app, { id: "elsewhere", name: "项目 B", kind: "project" });
@@ -77,7 +102,11 @@ describe("page vectors", () => {
     const found = async (spaces?: string[]) => (await search(app, "为什么连不上网关", { userId: "owner", types: ["page"], spaces })).filter((h) => h.via.includes("页面语义")).map((h) => h.id).sort();
     expect(await found()).toEqual(["elsewhere/gateway", "personal/notes"]);
     expect(await found(["personal"])).toEqual(["personal/notes"]);
+    const before = seen.length;
     await movePages(app, "personal", [{ from: "notes", to: "notes/gateway" }]);
+    expect(await pendingPages(app)).toBe(0);
+    expect(seen).toHaveLength(before);
+    expect(await found()).toEqual(["elsewhere/gateway", "personal/notes/gateway"]);
     while (await embedPendingPages(app)) {}
     expect(await found(["personal"])).toEqual(["personal/notes/gateway"]);
     await deletePage(app, "personal", "notes/gateway");

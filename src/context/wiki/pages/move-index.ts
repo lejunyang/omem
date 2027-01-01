@@ -2,7 +2,8 @@ import type { App } from "../../../core/app.ts";
 import { all, run, stmt } from "../../../core/db.ts";
 import { HttpError, newId, now, sha256 } from "../../../core/util.ts";
 import { textIndex } from "../../search/text-index.ts";
-import { forgetPageVectors } from "../../search/vectors/page-vectors.ts";
+import { clearPageSearchTarget, movePageSearchRecords } from "../../search/sql/page-move.ts";
+import { checkMovedPageVectors } from "../../search/vectors/page-vectors.ts";
 import { aliasesOf, indexPageLinks, indexPageText, parsePage, serializePage } from "./storage.ts";
 import { pageConflict } from "./revision.ts";
 import { followPendingMerges } from "./merge-paths.ts";
@@ -17,9 +18,8 @@ async function rename(app: App, space: string, from: string, to: string) {
   await run(db, "update pages set id=?, slug=? where id=?", after, to, before);
   await run(db, "update page_cites set page_id=? where page_id=?", after, before);
   await run(db, "update cite_anchors set holder=? where holder=?", ...refs);
-  await run(db, "update ask_vectors set target_id=? where target_type='page' and target_id=?", after, before);
+  await movePageSearchRecords(app, space, before, after);
   await run(db, "update erasure_items set ref=? where kind='page' and ref=?", after, before);
-  await run(db, "update search_seen set ref=? where ref=?", ...refs);
   await run(db, "update distill_nominations set target=? where target=?", ...refs);
   await run(db, "update distill_rechecks set target=? where target=?", ...refs);
   await run(db, "update wiki_questions set page=? where space_id=? and page=?", to, space, from);
@@ -62,8 +62,7 @@ export async function moveIndex(app: App, space: string, edits: EditedPage[], un
       await run(app.db, "delete from page_links where from_id=?", space + "/" + from);
       // 同名的真实页一直优先。它搬走后不能让原来被它遮住的别名接管旧地址。
       await run(app.db, "delete from page_aliases where space_id=? and (slug=? or alias=?)", space, from, from);
-      await forgetPageVectors(app, space + "/" + from);
-      if (!sources.has(to)) await run(app.db, "delete from search_seen where ref=?", "page:" + space + "/" + to);
+      if (!sources.has(to)) await clearPageSearchTarget(app, space + "/" + to);
       if (targets.has(from)) {
         const temp = newId("~move");
         parked.set(from, temp);
@@ -99,6 +98,7 @@ export async function moveIndex(app: App, space: string, edits: EditedPage[], un
         await run(app.db, "insert into page_aliases(space_id,alias,slug) values(?,?,?)", space, alias, edit.to);
     }
     await indexPageText(app, id, edit.to, meta, body);
+    await checkMovedPageVectors(app, id, hash);
     links.push({ id, space_id: edit.space, body });
   }
   // 所有新位置及别名生效后重算，不能依赖批次顺序。

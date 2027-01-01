@@ -53,6 +53,21 @@ export function pageSections(title: string, summary: string, body: string): (Pag
 type Stored = PageSection & { key: string };
 const keyOf = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 16);
 
+function describeSections(sections: PageSection[], keys: string[]) {
+  return JSON.stringify(sections.map(({ heading, from, to }, i): Stored => ({ heading, from, to, key: keys[i] })));
+}
+
+/** 移页后别名和栏目也会改变文件哈希。只在所有段落的内容、标题和行号仍一致时沿用版本。 */
+export async function checkMovedPageVectors(app: App, id: string, hash: string) {
+  const row = await one<{ sections: string; title: string; summary: string; body: string }>(app.db,
+    `select v.sections, p.title, p.summary, p.body from page_vectors v join pages p on p.id=v.page_id and p.space_id=v.space_id
+     where p.id=? and p.hash=? and v.hash<>p.hash`, id, hash);
+  if (!row) return;
+  const sections = pageSections(row.title, row.summary, row.body);
+  if (describeSections(sections, sections.map(s => keyOf(s.text))) !== row.sections) return;
+  await run(app.db, "update page_vectors set hash=? where page_id=?", hash, id);
+}
+
 /** Pages whose vectors are missing or were made of an earlier text. An id starts with the page's space: the index need not hold that too. */
 const pendingIds = async (app: App, spaces?: readonly string[]) =>
   (await all<{ id: string }>(app.db, "select p.id from pages p left join page_vectors v on v.page_id = p.id where v.hash is null or v.hash <> p.hash"))
@@ -90,7 +105,7 @@ export async function embedPages(app: App, spaces: readonly string[] | undefined
       if ((await one<{ hash: string }>(app.db, "select hash from pages where id = ?", id))?.hash !== page.hash) return;
       await run(app.db, "delete from page_vectors where page_id = ?", id);
       await run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,?,?,?)", id, page.space_id, page.hash,
-        JSON.stringify(sections.map(({ heading, from, to }, i): Stored => ({ heading, from, to, key: keys[i] }))), Buffer.concat(rows));
+        describeSections(sections, keys), Buffer.concat(rows));
     });
     done++;
   }
