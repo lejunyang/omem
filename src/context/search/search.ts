@@ -29,7 +29,7 @@ import { entryResolver } from "../sources/shared/access.ts";
 import { type Candidate } from "./candidates.ts";
 import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
-import { andNot, PASSAGE } from "./context-off.ts";
+import { andNot, PASSAGE, sourceColumns } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { now } from "../../core/util.ts";
 
@@ -349,11 +349,11 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   if (scope.code && route.symbol) {
     const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
     if (idents.length) {
-      const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude);
-      const closed = andNot(scope.skip, PASSAGE);
+      const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude), file = sourceColumns("s");
+      const closed = andNot(scope.skip, file);
       const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string; at: string }>(
         app, "symbol",
-        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri, ${PASSAGE.at} at
+        `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri, ${file.at} at
          from symbols y join sources s on s.id = y.source_id
          where lower(y.name) in (${idents.map(() => "?").join(",")}) ${sf.sql}${underIds ? " and y.source_id in (select value from json_each(?))" : ""} and s.deleted_at is null${closed.sql}
          order by y.exported desc, (y.line_end - y.line_start) desc limit 30`,

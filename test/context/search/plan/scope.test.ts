@@ -74,6 +74,16 @@ describe("检索方式", () => {
       expect(await found({ only: ["pages"], since: ago(30) })).toEqual(["cases/refund"]);
     });
 
+    it("群聊按那一段里最晚的一条消息算，不按群最后更新的时间", async () => {
+      const said = (days: number) => Array.from({ length: 60 }, (_, i) =>
+        `[${ago(days).slice(0, 16).replace("T", " ")}] 小王: 第 ${i} 条，退款先看订单状态，再看有没有进行中的售后单，都没有才去对账。`);
+      await upsertSource(app, { spaceId: "shop", kind: "chat", uri: "chat:busy", title: "退款群", text: [...said(180), ...said(1)].join("\n") });
+      const from = async (o: Partial<SearchOptions> = {}) =>
+        Math.min(...(await search(app, "退款", { userId: "owner", spaces: ["shop"], only: ["chat"], limit: 20, rerank: false, perSource: 0, ...o })).map(h => h.lineStart!));
+      expect(await from()).toBeLessThan(30);
+      expect(await from({ kinds: { chat: { days: 30 } } })).toBeGreaterThan(30);
+    });
+
     it("份数、条数、新旧和本空间", async () => {
       expect((await found({ kinds: { memory: { weight: 5 } } }))[0]).toBe("memory");
       expect((await found({ kinds: { pages: { weight: 5 }, cases: { weight: 9 } } })).slice(0, 3)).toEqual(["cases/refund", "work/关注/案例.md", "guide/refund"]);
