@@ -29,15 +29,19 @@ export const filingChange = z.strictObject({
   pages: z.array(z.strictObject({ slug: z.string().min(1).max(500), revision: z.string().min(1).max(100) })).min(1).max(LIMIT),
 });
 
+/** 归栏时算案例还是普通知识页，都不是的不归。 */
+export function filedAs(space: string, p: { slug: string; kind: string }): "case" | "page" | undefined {
+  if (isIndex(p.slug, p.kind) || closedClassOf("pages", p)) return;
+  const classes = classify("pages", p);
+  return classes.length === 1 && classes[0] === "cases" ? "case" : applies(space, p.slug, p.kind) ? "page" : undefined;
+}
+
 async function inventory(app: App, space: string) {
   const { sections, base } = editableOutline(app, space);
   const ids = new Set(sections.map(s => s.id));
   const open = (await sectionPages(app, space, true)).flatMap(p => {
-    if (isIndex(p.slug, p.kind) || closedClassOf("pages", p)) return [];
-    const classes = classify("pages", p);
-    const example = classes.length === 1 && classes[0] === "cases";
-    if (!example && !applies(space, p.slug, p.kind)) return [];
-    return [{ ...p, example, filed: !!p.section && ids.has(p.section) }];
+    const as = filedAs(space, p);
+    return as ? [{ ...p, example: as === "case", filed: !!p.section && ids.has(p.section) }] : [];
   });
   return { base, sections, total: open.length, pending: open.filter(p => !p.filed) };
 }

@@ -4,7 +4,7 @@ import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { openingLeads } from "../../../../src/context/search/opening/opening.ts";
-import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { deleteSection, listSections, saveSection, sectionBase } from "../../../../src/context/wiki/outline/sections.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
@@ -43,7 +43,7 @@ beforeAll(async () => {
   for (const [slug, text] of [["refund/a", "签收七天内能退。"], ["refund/b", "退回原来的付款方式。"], ["refund/c", "先看订单状态。"]])
     await writePage(app, space, slug, { meta: { title: slug, section: "refund", summary: text }, body: text }, { commit: false, userId: "owner" });
   for (const n of [1, 2, 3]) await upsertSource(app, { spaceId: space, kind: "doc", uri: `docs/${n}`, title: `说明 ${n}`, text: `退款第 ${n} 条：三天到账。` });
-  while (await embedPendingRows(app)) { /* 直到都有向量 */ }
+  while (await embedPending(app) + await embedPendingRows(app)) { /* 直到都有向量 */ }
 });
 afterAll(() => { resetEmbedder(); app.db.close(); });
 
@@ -67,9 +67,10 @@ it("群里用 /section 指定，之后这个群的对话都先看它", async () 
   expect(await say("/section 退款")).toContain("先从栏目「退款」里挑");
   expect(await chatSettings(app, "lark", "oc_group")).toEqual({ section: "shop/refund" });
   expect(await say("/section")).toContain("「退款」（shop/refund）");
-  const r = await createRun(app, { kind: "chat", spaceId: space, title: "问题", userId: "lin", input: {} });
+  const r = await createRun(app, { kind: "ask", spaceId: space, title: "问题", userId: "lin", input: {} });
   const prep = { tools: new Set(["read_source"]), recall: { sourceSpace: space, spaces: null, agent: null, own: "assistant", userId: "lin" }, contextBase: { readable: null }, profile: { id: "p" } } as unknown as PreparedRun;
-  const turn = (t = thread) => recallForTurn(app, r.id, t.id, prep, { said: "退款多久到账", continuing: false, thread: t, messages: [], context: {} as never });
+  const turn = (t = thread) => recallForTurn(app, r.id, t.id, prep, { said: "退款多久到账", continuing: false, thread: t, context: {} as never,
+    messages: [{ id: "m1", threadId: t.id, role: "user", text: "退款多久到账", meta: {}, runId: null, createdAt: new Date().toISOString() }] });
   asked.length = 0;
   await turn();
   await turn(await createThread(app, { spaceId: space, channel: "web", userId: "lin" }));

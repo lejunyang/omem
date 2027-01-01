@@ -14,7 +14,7 @@ const rows = computed(() => Object.entries(form.value.search.kinds ?? {}).map(([
 const label = (name: string) => kinds.value.find(k => k.name === name)?.label ?? name;
 /** 一类只写一行，别的行占着的不列。 */
 const options = (name: string) => [
-  ...(kinds.value.some(k => k.name === name) ? [] : [{ value: name, label: `${name}（没有这一类）` }]),
+  ...(kinds.value.some(k => k.name === name) ? [] : [{ value: name, label: `${name}（没有或已关闭）` }]),
   ...kinds.value.filter(k => k.name === name || form.value.search.kinds?.[k.name] === undefined).map(k => ({ value: k.name, label: k.label, indent: k.in.length > 0 })),
 ];
 const choices = (field: Field, now?: number) => [{ value: null as number | null, label: "照平时" }, ...levels(field, now)];
@@ -27,7 +27,9 @@ const rename = (name: string, to: string) => put(entries().map(([n, k]) => [n ==
 function set(name: string, field: Field, value: number | null) {
   put(entries().map(([n, k]) => {
     if (n !== name) return [n, k];
-    const { [field]: _, ...rest } = k || {}, next = value === null ? rest : { ...rest, [field]: value };
+    const next: KindPlan = { ...(k || {}) };
+    if (value === null) delete next[field];
+    else next[field] = value;
     return [n, next.weight === 0 ? false : next];
   }));
 }
@@ -57,11 +59,11 @@ function set(name: string, field: Field, value: number | null) {
 .search strong { font-size: 14px; }
 .item { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .item + .item { padding-top: 10px; border-top: 1px solid var(--line); }
-.kind { max-width: 280px; }
 .how { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
 .how .field { gap: 2px; min-width: 0; }
 .how .field > span { font-size: 12px; color: var(--muted); }
 @container (min-width: 550px) {
+  .kind { max-width: 280px; }
   .how { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 </style>

@@ -21,13 +21,13 @@ import { fieldGaps, fieldText, type Section } from "../../lib/outline";
 type FieldValue = { name: string; state: "filled" | keyof typeof fieldGaps; value?: string | number };
 type Row = { ref: string; title: string; note?: string; status?: string; updatedAt?: string; href?: string };
 type Opened = {
-  section: Section; total: number; unsaid: number;
+  section: Section; total: number; unsaid: number; /** 在这个目录下、还没归到栏目里的。 */ unfiled: number;
   pages: { slug: string; title: string; summary: string; updatedAt: string; stale: number; visibility?: string; fields?: FieldValue[] }[];
   contents: { kind: string; label: string; where: string; rows: Row[]; more: boolean; problem?: string }[];
 };
 /** `slugs`：这个空间有哪些页，目录下有说明页就给个入口。 */
 const props = defineProps<{ space: string; id: string; editable: boolean; slugs: string[] }>();
-const emit = defineEmits<{ edit: [] }>();
+const emit = defineEmits<{ edit: []; file: [] }>();
 const route = useRoute(), router = useRouter();
 const spaceName = computed(() => state.spaces.find(s => s.id === props.space)?.name ?? props.space);
 
@@ -104,23 +104,23 @@ const live = ref<HTMLElement>();
           <button v-if="editable" type="button" class="btn ghost sm" @click="emit('edit')"><Icon name="edit" :size="14" />改这一栏</button>
         </div>
         <div v-if="opened.total && opened.section.fields?.length" class="filters">
-          <UiSelect :model-value="by" size="sm" aria-label="按哪一项筛" :options="[{ value: '', label: '全部页面' }, ...opened.section.fields.map(f => ({ value: f.name, label: `按${f.name}筛`, hint: fieldText(f) }))]" @update:model-value="pick" />
+          <UiSelect :model-value="by" width="160px" aria-label="按哪一项筛" :options="[{ value: '', label: '全部页面' }, ...opened.section.fields.map(f => ({ value: f.name, label: `按${f.name}筛`, hint: fieldText(f) }))]" @update:model-value="pick" />
           <template v-if="rule">
             <template v-if="rule.type === 'date'">
-              <UiDateTime date-only :model-value="isoOf(text('from'))" placeholder="从哪天起" :aria-label="`${rule.name}从哪天起`" @update:model-value="v => narrow({ from: v ? dayKey(v) : '' })" />
-              <UiDateTime date-only :model-value="isoOf(text('to'))" placeholder="到哪天为止" :aria-label="`${rule.name}到哪天为止`" @update:model-value="v => narrow({ to: v ? dayKey(v) : '' })" />
+              <UiDateTime class="day" date-only :model-value="isoOf(text('from'))" placeholder="从哪天起" :aria-label="`${rule.name}从哪天起`" @update:model-value="v => narrow({ from: v ? dayKey(v) : '' })" />
+              <UiDateTime class="day" date-only :model-value="isoOf(text('to'))" placeholder="到哪天为止" :aria-label="`${rule.name}到哪天为止`" @update:model-value="v => narrow({ to: v ? dayKey(v) : '' })" />
             </template>
             <template v-else-if="rule.type === 'number'">
               <input class="input num" type="number" :value="text('from')" placeholder="不小于" :aria-label="`${rule.name}不小于`" @change="narrow({ from: ($event.target as HTMLInputElement).value })" />
               <input class="input num" type="number" :value="text('to')" placeholder="不大于" :aria-label="`${rule.name}不大于`" @change="narrow({ to: ($event.target as HTMLInputElement).value })" />
             </template>
-            <UiSelect v-else-if="rule.type === 'choice'" :model-value="text('is')" size="sm" :aria-label="`${rule.name}是哪个`" :options="[{ value: '', label: '哪个都行' }, ...(rule.options ?? []).map(o => ({ value: o, label: o }))]" @update:model-value="v => narrow({ is: v })" />
+            <UiSelect v-else-if="rule.type === 'choice'" :model-value="text('is')" width="160px" :aria-label="`${rule.name}是哪个`" :options="[{ value: '', label: '哪个都行' }, ...(rule.options ?? []).map(o => ({ value: o, label: o }))]" @update:model-value="v => narrow({ is: v })" />
             <input v-else class="input words" type="search" :value="text('is')" placeholder="含哪些字" :aria-label="`${rule.name}含哪些字`" @change="narrow({ is: ($event.target as HTMLInputElement).value.trim() })" />
-            <button type="button" class="btn sm" :aria-pressed="missing" @click="narrow({ missing: missing ? '' : '1' })">只看没写好的</button>
+            <button type="button" class="btn" :aria-pressed="missing" @click="narrow({ missing: missing ? '' : '1' })">只看没写好的</button>
           </template>
-          <span class="count small muted" role="status">{{ opened.pages.length === opened.total ? "" : `${opened.pages.length} / ` }}{{ opened.total }} 页</span>
         </div>
-        <p v-if="opened.unsaid && !missing" class="small muted note">另有 {{ opened.unsaid }} 页还没写好{{ by }}，没法按它筛。<button type="button" class="link" @click="narrow({ from: '', to: '', is: '', missing: '1' })">看是哪几页</button></p>
+        <p v-if="opened.total" class="small muted note" role="status">{{ filter ? `${opened.pages.length} / ` : "" }}{{ opened.total }} 页<template v-if="opened.unsaid && !missing">，另有 {{ opened.unsaid }} 页还没写好{{ by }}，没法按它筛。<button type="button" class="link" @click="narrow({ from: '', to: '', is: '', missing: '1' })">看是哪几页</button></template></p>
+        <p v-if="opened.unfiled" class="small muted note">目录 {{ opened.section.folder }}/ 下还有 {{ opened.unfiled }} 页没归到栏目里，没列在这儿。<button v-if="editable" type="button" class="link" @click="emit('file')">去归栏</button></p>
         <p v-if="!opened.pages.length" class="muted none">{{ opened.total ? "没有符合条件的页面。" : "这一栏还没有页面。" }}</p>
         <VirtualList v-else :items="opened.pages" :item-key="p => p.slug" :estimate="96">
           <template #default="{ item: p }">
@@ -176,12 +176,12 @@ h1 { font: 700 32px/1.35 var(--serif); letter-spacing: -.01em; margin: 0 0 10px;
 /* 旁边摆得下时不用跳。 */
 .jump { display: none; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; }
-.filters .input { height: 30px; padding: 4px 9px; font-size: 13px; min-width: 0; }
-.num { width: 100px; }
-.words { flex: 1 1 140px; max-width: 220px; }
+.day { width: 150px; }
+.num { width: 110px; }
+.words { flex: 1 1 160px; max-width: 240px; min-width: 0; }
 .filters button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
-.count { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.note { margin: 8px 0 0; }
+.note { margin: 10px 0 0; font-variant-numeric: tabular-nums; }
+.note + .note { margin-top: 2px; }
 .none { padding: 24px 0; }
 .entry { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .entry h2 { margin: 0; font-size: 17px; font-weight: 600; }

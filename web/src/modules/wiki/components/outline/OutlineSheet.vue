@@ -25,7 +25,7 @@ import SectionSearch from "./SectionSearch.vue";
  * 目录提纲（docs/v2/context/wiki-outline.md）：有哪些栏目，各收什么、多少页、照哪页写；能写这个空间的人在这里改、加、删、排序。
  * 还没有提纲时给几种开始的办法；起草、样张还没走完时最上面说清轮到谁。只能读的人看到同样的内容，没有动作。
  */
-const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean; organizing?: boolean; /** 打开时直接改这一栏。 */ focus?: string }>();
+const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean; organizing?: boolean; /** 打开时直接看还没归栏的页。 */ filing?: boolean; /** 打开时直接改这一栏。 */ focus?: string }>();
 const emit = defineEmits<{ close: []; changed: []; started: []; plan: []; review: [id: string] }>();
 const kinds = usePageKinds(() => props.space);
 const contentKinds = useContentKinds();
@@ -136,7 +136,7 @@ async function move(i: number, by: 1 | -1) {
         <OutlineStart v-if="editable && !waiting && editing === null && !outline.problems.length" :space="space" :pages="pages.length" :manage="manage" :current="sections" @changed="emit('changed')" @add="edit(null)" />
         <p v-if="!editable && !sections.length" class="muted">这个空间还没有目录提纲。</p>
 
-        <OutlineFiling v-if="pages.length && !outline.problems.length && editing === null" :space="space" :sections="sections" :editable="editable" @changed="emit('changed')" />
+        <OutlineFiling v-if="pages.length && !outline.problems.length && editing === null" :space="space" :sections="sections" :editable="editable" :expanded="filing" @changed="emit('changed')" />
 
         <div v-if="sections.length > pageSize || search" class="row wrap tools">
           <input v-model="search" type="search" class="input" aria-label="筛选栏目" placeholder="栏目名、目录、用途或问法" :disabled="editing !== null" />

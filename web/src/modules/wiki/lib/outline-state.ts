@@ -38,7 +38,7 @@ export function useOutline(space: () => string, on: () => boolean, full: () => b
   return { outline, error, load };
 }
 
-/** Wiki 页用的：上面的提纲，加上开着没开着（地址里的 `?outline=1`，新建栏目用 `new`，检查已有页用 `organize`）。`empty`：还没有页面；`plan`：打开“规划”的弹窗。 */
+/** Wiki 页用的：上面的提纲，加上开着没开着（地址里的 `?outline=1`，新建栏目用 `new`，检查已有页用 `organize`，归栏用 `file`，改一栏用 `edit:<栏目 id>`）。`empty`：还没有页面；`plan`：打开“规划”的弹窗。 */
 export function useWikiOutline(page: { space: () => string; canRead: () => boolean; empty: () => boolean; plan: () => void }) {
   const route = useRoute(), router = useRouter();
   const sheet = computed(() => page.canRead() && typeof route.query.outline === "string" ? route.query.outline : "");
@@ -51,8 +51,9 @@ export function useWikiOutline(page: { space: () => string; canRead: () => boole
     note: computed(() => data.value && entryNote(data.value, manage.value)),
     sheet,
     organize: () => void router.push({ query: { ...route.query, outline: "organize" } }),
-    /** 从栏目自己那一页点“改这一栏”。 */
+    /** 从栏目自己那一页点“改这一栏”“去归栏”。 */
     edit: (section: string) => void router.push({ query: { ...route.query, outline: `edit:${section}` } }),
+    file: () => void router.push({ query: { ...route.query, outline: "file" } }),
     focus: computed(() => /^edit:(.+)$/.exec(sheet.value)?.[1]),
     full: computed(() => outline.value && "sections" in outline.value ? outline.value : null),
     close() {

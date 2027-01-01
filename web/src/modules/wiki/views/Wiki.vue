@@ -190,7 +190,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <p v-else>{{ bilingual("你没有这个空间的 Wiki 阅读权限。", "You cannot read the Wiki in this space.") }}</p>
       </div>
       <WikiRecord v-else-if="record" :key="viewer + slug" :space="space" :slug="slug" :rows="records.records" :busy="records.busy" :version="records.version" :error="records.error" @refresh="records.refresh" @rendered="onRendered" />
-      <SectionOpen v-else-if="section" :key="viewer + section" :id="section" :space="space" :slugs="slugs" :editable="canWrite" @edit="outline.edit(section)" />
+      <SectionOpen v-else-if="section" :key="viewer + section" :id="section" :space="space" :slugs="slugs" :editable="canWrite" @edit="outline.edit(section)" @file="outline.file" />
       <div v-else-if="((spaceLoading || records.busy) && !pages.length && !records.tree.length) || pageLoading" class="page-loading"><Skeleton variant="text" :rows="12" /></div>
       <OutlineHome v-else-if="!pages.length && !page && !records.tree.length" :space="space" :name="spaceName" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :running="runs.length" @changed="outline.load" @plan="planOpen = true" @open="outline.open" @review="proposalId = $event" />
       <div v-else-if="notFound" class="empty">
@@ -334,7 +334,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     </aside>
 
     <ProposalDetail v-if="canRead && proposalId" :target="{ kind: OUTLINE_KIND, id: proposalId }" @close="returnToOutline" @changed="returnToOutline" @list="router.push('/evolution')" />
-    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="viewer" :space="space" :outline="outline.full" :organizing="outline.sheet === 'organize'" :focus="outline.focus" @started="loadSpace" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
+    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="viewer" :space="space" :outline="outline.full" :organizing="outline.sheet === 'organize'" :filing="outline.sheet === 'file'" :focus="outline.focus" @started="loadSpace" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
     <GateSheet v-if="gateOpen" :key="space" :space="space" :pages="pages" @close="gateOpen = false" />
     <WikiAttention v-if="staleOpen" :editable="canWrite" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
     <WikiQuestions v-if="canReview && questionsOpen" :key="viewer" :space="space" :editable="canWrite" :can-read="canRead" @close="closeQuestions" @open="openQuestionPage" />

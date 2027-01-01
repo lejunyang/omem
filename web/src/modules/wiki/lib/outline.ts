@@ -3,7 +3,7 @@
  * 服务端在 src/context/wiki/outline/，接口在 src/context/wiki/http/outline.ts。
  */
 import { checkModes, fieldGaps, fieldKinds, fieldText, fieldTypes, sectionMatches as matchesFields, type FieldType } from "../../../../../src/context/wiki/outline/field-list.ts";
-import { FIELDS, type Field, type KindPlan, type PlanPatch } from "../../search/lib/plan";
+import { FIELDS, type Field, type KindPlan, type PlanPatch } from "../../search/lib/plan.ts";
 export { checkModes, fieldGaps, fieldKinds, fieldText, fieldTypes };
 /** 栏目自己起名的一项：页面要写明什么、写成什么样、写在哪个小节（不写就是同名小节）。 */
 export type SectionField = { name: string; type: FieldType; options?: string[]; check: keyof typeof checkModes; heading?: string };
