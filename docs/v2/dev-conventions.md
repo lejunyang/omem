@@ -63,7 +63,8 @@
 - `pnpm run check`（类型、测试、构建）必须通过。单跑类型检查用 `pnpm run typecheck`。根目录的 `tsc` 要一起检查源码和测试，可能用完 Node 默认的堆，脚本已按 CI 的设置把老生代上限调到 8 GiB。
   - `test/fake-acp-agent.ts` 走真实的 ACP + MCP 桥接路径（`FAKE_MODE=thread` 测会话，`FAKE_LEGACY=1` 测旧式模型接口），改 Agent 运行时后要保持它通过。飞书相关测试用假客户端和 `setLarkCliForTests`，不连真实账号。
   - **浏览器测试**需要 Chromium。默认的 `pnpm run check` 会跳过标有 `OMEM_TEST_BUILT_WEB` 的测试。要在本次构建的网页上验证，先运行 `pnpm run build`，再设环境变量 `OMEM_TEST_BUILT_WEB=1`，运行 `pnpm exec vitest run test/web/browser`。
-- 测试的耗时：CI 把 `test/` 分成八片，每台机器 4 个并发，总时长由最慢的一片决定。
+- 测试的耗时：本地 Vitest 默认最多同时跑 16 个测试进程。CI 把 `test/` 分成八片，每台机器 4 个并发，总时长由最慢的一片决定。
+  - **中断测试**：Vitest 主进程退出后，测试进程会在 IPC 断开时退出。`test/worker-parent.ts` 要在 Vitest 接管 `process.exit` 前加载，不能移到 `setupFiles` 里。
   - **建库**：`testApp()`、`sqliteTestApp()`、`openHome()`、`testHome()`、`readyHome()` 都从一份模板拷贝，模板每次运行建一次。空目录上直接 `App.open` 会重建约 350 张表，慢好几倍，只在测试建库本身时用。
   - **子进程的启动**：测试的公共准备打开了 Node 的编译缓存，子进程继承 `NODE_COMPILE_CACHE` 就行；自己拼环境变量时带上它。检索进程就绪后，没写期限的查询线上等 5 秒，到点就少一路结果；测试里用 `OMEM_READ_WAIT_MS` 放宽到 15 秒。启动另外最多等 15 秒。
   - **真实进程**：起服务、命令行子进程、整轮编码或沙箱，一次要几秒到几十秒。同一套启动能验的断言放在一条用例里；“模块关掉以后”这类对照，合在一个文件里共用启动。
