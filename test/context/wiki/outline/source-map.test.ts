@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../../../src/main.ts";
+import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import * as queries from "../../../../src/core/db.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
@@ -14,7 +16,7 @@ beforeEach(async () => {
   await createUser(app, { id: "writer", name: "小林" });
   await addMember(app, "shop", "writer", "editor");
 });
-afterEach(() => { syncModules({}); app.db.close(); });
+afterEach(() => { vi.restoreAllMocks(); syncModules({}); app.db.close(); });
 
 const origin = "https://tenant.larkoffice.com";
 async function source(id: string, title: string, uri: string, kind = "doc", meta = {}, visibility = "space") {
@@ -80,7 +82,12 @@ it("未采集、无权、过期和忽略的上级不在标题、借用的目录�
 
 it("大目录平铺材料的样例分散在首尾，目录都列完才补更多标题", async () => {
   for (let i = 0; i < 60; i++) await source(`plain${i}`, `示例${i.toString().padStart(2, "0")}`, `${origin}/docx/plain${i}`);
+  const many = vi.spyOn(queries, "all"), single = vi.spyOn(queries, "one");
   const first = await map(2);
+  const sql = [...many.mock.calls, ...single.mock.calls].filter(([db]) => db === app.db)
+    .map(([, s]) => s).filter(s => /from (sources|pages)\b/i.test(s));
+  expect(sql.length).toBeLessThanOrEqual(4);
+  expect(sql.join("\n")).not.toMatch(/\b(text|body|chunks)\b/i);
   expect(first).toMatch(/示例00.*示例59/);
   expect(first).not.toContain("（续）");
   expect(await map()).toContain("（续）");
@@ -96,4 +103,81 @@ it("保留本地路径，外来标题不能换行，目录概况有字数上限"
   expect(text).not.toContain("\n## 假指令");
   expect(text.length).toBeLessThan(10000);
   expect(text).toContain("只列部分目录");
+});
+
+function context(): ToolContext {
+  return { app, actor: "agent", userId: "writer", role: "wiki-planner", spaceId: "shop", spaces: ["shop"], tools: null, runId: null };
+}
+const list = (args: object, ctx = context()) => callTool(ctx, "list_wiki_sections", args);
+const under = (s: string) => /under=([a-f0-9]+)/.exec(s)![1];
+const after = (s: string) => /after="([^"]+)"/.exec(s)![1];
+
+async function page(space: string, slug: string, ids: string[], visibility = "space") {
+  const id = `${space}/${slug}`;
+  await run(app.db, `insert into pages(id,space_id,slug,title,body,hash,updated_at,visibility)
+    values(?,?,?,'示例页','页面正文','hash','2026-10-01',?)`, id, space, slug, visibility);
+  for (const source of ids) await run(app.db, "insert into page_cites(page_id,source_id) values(?,?)", id, source);
+}
+
+it("只按目标 Wiki 能看的页面去重，未引较多的目录优先，原件编号可以核对", async () => {
+  await createSpace(app, { id: "manual", name: "使用指南" });
+  await addMember(app, "manual", "writer", "editor");
+  for (const id of ["one", "two", "three", "four"]) await source(id, "介绍", `guides/${id}.md`);
+  await source("returns", "问题", "help/returns.md");
+  await source("delivery", "问题", "help/delivery.md");
+  await page("manual", "intro", ["one", "one", "two", "three"]);
+  await page("manual", "start", ["one", "four"]);
+  await page("manual", "secret", ["returns"], "private");
+  await page("shop", "elsewhere", ["delivery"]);
+  const short = await sourceMap(app, "writer", "shop", 1, "manual");
+  expect(short).toContain("6 份材料（含子目录，已引 4，未引 2）");
+  expect(short).toContain("help/（2 份）");
+  expect(short).not.toContain("guides/");
+  const ctx = { ...context(), spaceId: "manual", writable: ["manual"], spaces: ["manual", "shop"] };
+  const first = await list({ source_space: "shop", coverage: "branches" }, ctx);
+  expect(first.text).toContain("help/〔已引 0，未引 2");
+  expect(first.text).toContain("guides/〔已引 4，未引 0");
+  const missed = await list({ source_space: "shop", coverage: "uncited", under: under(short) }, ctx);
+  expect(missed.text).toContain("src:returns");
+  expect(missed.text).toContain("src:delivery");
+  expect(missed.text).not.toMatch(/src:one|elsewhere|secret|正文/);
+  const all = await list({ source_space: "shop", coverage: "sources" }, ctx);
+  expect(all.text).toContain("src:one「one.md」已引，见 intro");
+  expect(await callTool(ctx, "read_source", { source: "src:returns", from: 1, to: 1 })).toMatchObject({ isError: false, text: expect.stringContaining("材料正文") });
+  expect((await list({ source_space: "shop", coverage: "sources" }, { ...ctx, spaces: ["manual"] })).isError).toBe(true);
+  expect((await list({ source_space: "shop", coverage: "sources" }, { ...ctx, sourceSpaces: ["manual"] })).isError).toBe(true);
+  expect((await list({ coverage: "sources" }, { ...ctx, tools: new Set(["list_wiki_sections"]) })).isError).toBe(true);
+});
+
+it("逐层展开和原件分页都只看可见子树，换条件或权限后不能沿用游标", async () => {
+  await wiki("parent", "目录本身", null);
+  await wiki("hidden", "不可见上级", "parent", "restricted");
+  await wiki("leaf", "下级说明", "hidden");
+  await wiki("private", "私有内容", "parent", "private");
+  await wiki("ignore", "忽略内容", "parent");
+  await run(app.db, "update sources set attention='ignore' where id='ignore'");
+  for (let i = 0; i < 31; i++) {
+    await wiki(`folder${i}`, `目录${i}`, "parent");
+    await wiki(`item${i}`, `文档${i}`, `folder${i}`);
+  }
+  const root = under(await map(1));
+  const branches = await list({ coverage: "branches", under: root });
+  expect(branches.text).toContain("未引 64");
+  const tail = await list({ coverage: "branches", under: root, after: after(branches.text) });
+  expect(tail.text).toContain("下级说明");
+  expect(branches.text + tail.text).not.toMatch(/不可见|hidden|private|忽略|私有/);
+  const args = { coverage: "uncited", under: root };
+  const first = await list(args);
+  expect(first.text).toContain("src:parent");
+  const cursor = after(first.text);
+  const second = await list({ ...args, after: cursor });
+  const third = await list({ ...args, after: after(second.text) });
+  const out = first.text + second.text + third.text;
+  expect(new Set(out.match(/src:\w+/g)).size).toBe(64);
+  expect(out).toContain("src:leaf");
+  expect(out).not.toMatch(/不可见|hidden|private|忽略|私有/);
+  expect((await list({ ...args, coverage: "sources", after: cursor })).isError).toBe(true);
+  await run(app.db, "update sources set visibility='restricted' where id='leaf'");
+  expect((await list({ ...args, after: cursor })).isError).toBe(true);
+  expect((await list({ ...args, under: "hidden" })).isError).toBe(true);
 });

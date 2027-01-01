@@ -10,6 +10,7 @@ import Skeleton from "../../../../ui/Skeleton.vue";
 import { formProblem, newSectionId, sectionMatches, sectionPatch, toForm, type Outline, type Section } from "../../lib/outline";
 import { usePageKinds } from "../../lib/outline-state";
 import OutlineFiling from "./OutlineFiling.vue";
+import OutlineOrganization from "./OutlineOrganization.vue";
 import OutlineStart from "./OutlineStart.vue";
 import OutlineStep from "./OutlineStep.vue";
 import SectionCard from "./SectionCard.vue";
@@ -20,8 +21,8 @@ import SectionMappings from "./SectionMappings.vue";
  * 目录提纲（docs/v2/context/wiki-outline.md）：有哪些栏目，各收什么、多少页、照哪页写；能写这个空间的人在这里改、加、删、排序。
  * 还没有提纲时给几种开始的办法；起草、样张还没走完时最上面说清轮到谁。只能读的人看到同样的内容，没有动作。
  */
-const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean }>();
-const emit = defineEmits<{ close: []; changed: []; plan: []; review: [id: string] }>();
+const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean; organizing?: boolean }>();
+const emit = defineEmits<{ close: []; changed: []; started: []; plan: []; review: [id: string] }>();
 const kinds = usePageKinds(() => props.space);
 const sections = computed(() => props.outline?.sections ?? []);
 const pageSize = 12;
@@ -119,6 +120,7 @@ async function move(i: number, by: 1 | -1) {
           <button v-if="editable" type="button" class="btn sm" :disabled="busy" @click="removeFile(p.id)">删掉这个文件</button>
         </div>
 
+        <OutlineOrganization v-if="editable && pages.length && !outline.problems.length" v-show="editing === null" :space="space" :outline="outline" :direct="organizing" @started="emit('started')" />
         <OutlineStart v-if="editable && !waiting && editing === null && !outline.problems.length" :space="space" :pages="pages.length" :manage="manage" :current="sections" @changed="emit('changed')" @add="edit(null)" />
         <p v-if="!editable && !sections.length" class="muted">这个空间还没有目录提纲。</p>
 
@@ -134,7 +136,7 @@ async function move(i: number, by: 1 | -1) {
           <form v-if="editing === s.id" class="editing" @submit.prevent="save">
             <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
             <SectionMappings v-model="form" :space="space" :before="before" />
-            <p v-if="form.folder !== s.folder && s.pages" class="small hint">换目录只管以后写的页，已有的 {{ s.pages }} 页不会挪过去。</p>
+            <p v-if="form.folder !== s.folder && s.pages" class="small hint">保存后可在“按提纲整理已有页面”里检查这 {{ s.pages }} 页。开始整理前，页面位置不变。</p>
             <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">保存</button></div>
           </form>
           <SectionCard v-else :space="space" :section="s" :kinds="kinds" :pages="s.pages" :sample-title="titleOf(s.sample)">

@@ -58,7 +58,7 @@ async function file() {
   if (!to || !data || !props.editable || busy.value || !selected.value.length || !selected.value.every(fits)) return;
   const pages = selected.value.map(({ slug, revision }) => ({ slug, revision }));
   if (!await confirmDialog(`将 ${pages.length} 页归入「${to.name}」？`, {
-    message: "只标记所属栏目。页面不搬家，正文、问法和原有引用保持原样。这些页仍需按栏目写法核对。", okText: "确认归栏",
+    message: "这次只标记所属栏目，保留路径、正文、问法和引用。开启自动整理后，助理会再检查页面位置。", okText: "确认归栏",
   }) || mine !== seq || to.id !== target.value) return;
   busy.value = true;
   error.value = "";

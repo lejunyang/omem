@@ -1,19 +1,22 @@
+import { checkedPage, installMoves, moveText, type Change } from "./pages/move-files.ts";
+import { moveIndex, type EditedPage } from "./pages/move-index.ts";
+import { pageConflict } from "./pages/revision.ts";
 import { rewriteLinks } from "./pages/links.ts";
 import { seqFlatMap, seqMap } from "../../core/seq.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
-import { holderAnchors, inheritAnchors, refreshAnchors } from "../sources/links/cite-anchors.ts";
+import { all, one, run, tx } from "../../core/db.ts";
+import { refreshAnchors } from "../sources/links/cite-anchors.ts";
 import { entryCite, entryCiteView, ORIGINAL_GONE, type EntryCiteView } from "../sources/shared/cites.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { spaceDir } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
+import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, shelvedFile, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
-import { listSections, sectionsToFollow } from "./outline/sections.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
+import { editableOutline, listSections, sectionsToFollow } from "./outline/sections.ts";
 import type { Section } from "./outline/schema.ts";
 
 export { remapPageLines } from "./pages/pull-links.ts";
@@ -231,104 +234,134 @@ export function fileChanges(root: string) {
  * section whose folder was emptied into one other folder follows it (outline/sections.ts), so new
  * pages are planned where the old ones went. All of it or nothing, in one commit.
  */
-export async function movePages(app: App, spaceId: string, input: PageMove[], opts: { actor?: string; userId?: string; message?: string } = {}) {
-  const moves = await expandMoves(app, spaceId, input);
-  if (!moves.length) throw new HttpError(400, "没有要移动的页面");
-  if (moves.length > 300) throw new HttpError(400, `一次最多移动 300 页（这次 ${moves.length} 页），分几次做`);
-  const froms = new Set<string>();
-  const tos = new Set<string>();
-  for (const m of moves) {
-    if (m.from === m.to) throw new HttpError(400, `${m.from} 已经在这个位置`);
-    if (m.from === "index" || m.to === "index") throw new HttpError(400, "index 是空间的首页，不能移动，也不能把别的页面改成 index");
-    if (froms.has(m.from)) throw new HttpError(400, `${m.from} 出现了两次`);
-    if (tos.has(m.to)) throw new HttpError(400, `两个页面要移到同一个位置：${m.to}`);
-    froms.add(m.from);
-    tos.add(m.to);
-    if (!existsSync(pageFile(app, spaceId, m.from))) throw new HttpError(404, `页面不存在：${spaceId}/${m.from}`);
-  }
-  const live = new Set((await all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId)).map((r) => r.slug));
-  for (const s of froms) live.delete(s);
-  for (const m of moves) {
-    if (live.has(m.to) || (existsSync(pageFile(app, spaceId, m.to)) && !froms.has(m.to))) throw new HttpError(409, `目标已有页面：${m.to}`);
-    const parts = m.to.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const dir = parts.slice(0, i).join("/");
-      if (live.has(dir) || tos.has(dir)) throw new HttpError(409, `${dir} 是一个页面，不能再作为目录放 ${m.to}`);
+export async function movePages(app: App, spaceId: string, input: PageMove[], opts: {
+  actor?: string; userId?: string; message?: string;
+  placements?: ReadonlyMap<string, { section: string; revision: string; guide?: boolean }>;
+  protectedSlugs?: ReadonlySet<string>;
+} = {}) {
+  return tx(app.db, async () => {
+    const moves = await expandMoves(app, spaceId, input);
+    if (!moves.length) throw new HttpError(400, "没有要移动的页面");
+    if (moves.length > 300) throw new HttpError(400, `一次最多移动 300 页（这次 ${moves.length} 页），分几次做`);
+    const { placements, userId, protectedSlugs } = opts;
+    const outline = placements && editableOutline(app, spaceId);
+    const map = new Map<string, string>(), tos = new Set<string>();
+    const rows = new Map((await all<{ slug: string; hash: string; visibility: string; masked: number }>(app.db,
+      `select slug, hash, visibility, exists(select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked','hidden')) masked
+       from pages where space_id = ?`, spaceId)).map(r => [r.slug, r]));
+    const live = new Set(rows.keys());
+    const hidden = userId ? await hiddenPrivate(app, userId, "page", moves.map(m => spaceId + "/" + m.from)) : new Set();
+    for (const m of moves) {
+      if (m.from === m.to && !placements) throw new HttpError(400, `${m.from} 已经在这个位置`);
+      if (m.from === "index" || m.to === "index") throw new HttpError(400, "index 是空间的首页，不能移动，也不能把别的页面改成 index");
+      if (map.has(m.from)) throw new HttpError(400, `${m.from} 出现了两次`);
+      if (tos.has(m.to)) throw new HttpError(400, `两个页面要移到同一个位置：${m.to}`);
+      if (!rows.has(m.from) || hidden.has(spaceId + "/" + m.from) || !existsSync(pageFile(app, spaceId, m.from)))
+        throw new HttpError(404, `页面不存在：${spaceId}/${m.from}`);
+      const placement = placements?.get(m.from);
+      if (placements && (!placement || placements.size !== moves.length || rows.get(m.from)?.visibility === "private" || rows.get(m.from)?.masked ||
+        rows.get(m.from)?.hash !== placement.revision || !outline?.sections.some(s => s.id === placement.section &&
+          m.to.startsWith(checkSlug(s.folder) + "/")))) throw pageConflict();
+      live.delete(m.from);
+      map.set(m.from, m.to);
+      tos.add(m.to);
     }
-    if ([...live, ...tos].some((s) => s.startsWith(m.to + "/"))) throw new HttpError(409, `${m.to} 是一个目录，不能作为页面路径`);
-  }
-  const sections = await sectionsToFollow(app, spaceId, moves, live, input.filter((m) => m.from.endsWith("/")).map((m) => checkSlug(m.from)));
-  const oldIds = moves.map((m) => `${spaceId}/${m.from}`);
-  const linkers = new Set((await all<{ from_id: string }>(app.db, `select distinct from_id from page_links where to_id in (${oldIds.map(() => "?").join(",")})`, ...oldIds)).map((r) => r.from_id));
-  // 1. Read everything first (a target may be another move's source).
-  const read = await seqMap(moves, async (m) => {
-    const { meta, body } = parsePage(readFileSync(pageFile(app, spaceId, m.from), "utf8"));
-    const was = await all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", `${spaceId}/${m.from}`);
-    const stored = await one<{ created_at: string; first_at: string | null }>(app.db,
-      "select p.created_at, s.first_at from pages p left join search_seen s on s.ref = 'page:' || p.id where p.id = ?", `${spaceId}/${m.from}`);
-    return { ...m, meta, body, was, anchors: await holderAnchors(app, `page:${spaceId}/${m.from}`), createdAt: stored?.created_at, firstAt: stored?.first_at };
+    const aliases = await all<{ alias: string; slug: string }>(app.db, "select alias, slug from page_aliases where space_id=?", spaceId);
+    const occupied = new Map(aliases.map(a => [a.alias, a.slug]));
+    for (const m of moves) {
+      if (live.has(m.to) || (existsSync(pageFile(app, spaceId, m.to)) && !map.has(m.to)) ||
+          existsSync(shelvedFile(app, spaceId, m.to)) || (m.from !== m.to && occupied.has(m.to) && (placements || occupied.get(m.to) !== m.from)))
+        throw new HttpError(409, `目标已有页面：${m.to}`);
+      const parts = m.to.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join("/");
+        if (live.has(dir) || tos.has(dir)) throw new HttpError(409, `${dir} 是一个页面，不能再作为目录放 ${m.to}`);
+      }
+      if ([...live, ...tos].some((s) => s.startsWith(m.to + "/"))) throw new HttpError(409, `${m.to} 是一个目录，不能作为页面路径`);
+    }
+
+    const sections = await sectionsToFollow(app, spaceId, moves, live, input.filter(m => m.from.endsWith("/")).map(m => checkSlug(m.from)), !!placements);
+    const changes: Change[] = sections.map(s => ({ ...s, root: dirname(s.file) }));
+    const edits: EditedPage[] = [], root = wikiDir(app, spaceId);
+    const renamed = new Map(moves.filter(m => m.from !== m.to).map(m => [m.from, m.to]));
+    const targets = new Map(renamed);
+    // 历史上多份文件可能声明过同一别名。跟随移动前实际能打开的目标，不能按本次移动顺序改派。
+    const active = new Map<string, Set<string>>();
+    for (const { alias, slug } of aliases) if (!rows.has(alias) && renamed.has(slug)) {
+      targets.set(alias, renamed.get(slug)!);
+      if (!active.has(slug)) active.set(slug, new Set());
+      active.get(slug)!.add(alias);
+    }
+    const sources = new Map(moves.map(m => [m.from, checkedPage(app, spaceId, m.from, rows.get(m.from)!.hash)]));
+    for (const { from, to } of moves) {
+      const source = sources.get(from)!, placement = placements?.get(from);
+      const meta: PageMeta = { ...source.meta };
+      if (placement && meta.visibility === "private") throw pageConflict();
+      if (placement?.guide) {
+        // 旧导读可能按专题命名。只借栏目确定新位置，不按普通页改它的栏目和类型。
+        if (meta.kind !== "index" && (!from.endsWith("/index") || !to.endsWith("/index")))
+          throw new HttpError(409, "移动目录导读必须保留原来的导读类型");
+      } else if (placement && meta.section !== placement.section) {
+        meta.section = placement.section;
+        delete meta.mappingRevision;
+      }
+      if (from !== to) {
+        const owned = active.get(from);
+        const prior = aliasesOf(meta).filter(a => owned?.has(a));
+        meta.aliases = [...new Set([...prior, ...owned ?? [], from])].filter(a => !tos.has(a) && !live.has(a));
+        if (!meta.aliases.length) delete meta.aliases;
+      }
+      const body = rewriteLinks(source.body, spaceId, { space: spaceId, map: targets, from, to });
+      const text = moveText(source, meta, body);
+      if (from === to && text === source.before.text) continue;
+      if (protectedSlugs?.has(from)) throw new HttpError(409, "页面有待审的整合稿，请先处理提议");
+      if (!tos.has(from)) changes.push({ file: source.file, before: source.before, text: null, root });
+      changes.push({ file: pageFile(app, spaceId, to), before: sources.get(to)?.before ?? null, text, root });
+      edits.push({ space: spaceId, from, to, text, hash: rows.get(from)!.hash });
+    }
+
+    type Linker = { id: string; space_id: string; slug: string; hash: string; body: string; visibility: string; masked: number };
+    const ids = [...targets.keys()].map(slug => spaceId + "/" + slug);
+    const linkers = ids.length ? await all<Linker>(app.db, `select id,space_id,slug,hash,body,visibility,
+      exists(select 1 from erasure_items e where e.kind='page' and e.ref=pages.id and e.state in ('rewrite','masked','hidden')) masked from pages
+      where id in (select from_id from page_links where to_id in (${ids.map(() => "?").join(",")}))`, ...ids) : [];
+    const unchanged: Linker[] = [];
+    let linksFixed = 0;
+    for (const row of linkers) {
+      const { slug, space_id: sp } = row;
+      if (sp === spaceId && map.has(slug)) continue;
+      const next = rewriteLinks(row.body, sp, { space: spaceId, map: targets, from: slug });
+      if (next === row.body) { unchanged.push(row); continue; }
+      if (row.visibility === "private" || row.masked || sp === spaceId && protectedSlugs?.has(slug) ||
+        sp !== spaceId && (placements || userId && !await can(app, userId, "wiki.write", sp))) {
+        // 不改越权页，旧路径由别名承接。交换路径时原址另有其主，不能让旧链指向别人。
+        const reused = new Map([...renamed].filter(([from]) => tos.has(from)));
+        if (reused.size && rewriteLinks(row.body, sp, { space: spaceId, map: reused, from: slug }) !== row.body)
+          throw new HttpError(409, "有无法改写的链接仍指向旧位置，不能复用路径");
+        unchanged.push(row);
+        continue;
+      }
+      const page = checkedPage(app, sp, slug, row.hash);
+      const text = moveText(page, page.meta, rewriteLinks(page.body, sp, { space: spaceId, map: targets, from: slug }));
+      changes.push({ file: page.file, before: page.before, text, root: wikiDir(app, sp) });
+      edits.push({ space: sp, from: slug, to: slug, hash: row.hash, text });
+      linksFixed++;
+    }
+    const folders = sections.filter(f => f.from !== f.to);
+    const followed = sections.map(f => f.from !== f.to ? `栏目「${f.name}」的目录跟着改成 ${f.to}/` : `更新栏目「${f.name}」的样张路径`).join("，");
+    await moveIndex(app, spaceId, edits, unchanged);
+    if (outline) editableOutline(app, spaceId, outline.base);
+    const verify = installMoves(app, changes, [opts.message ?? `${opts.actor ?? "agent"}: move ${moves.length} pages in ${spaceId}`, followed].filter(Boolean).join("；"));
+    const installed = placements && editableOutline(app, spaceId);
+    if (sections.length) {
+      await audit(app, userId ?? opts.actor ?? "agent", "wiki.outline", spaceId, { sections: sections.map(f => f.id), why: followed });
+      await app.emit({ type: "changed", entity: "space", id: spaceId });
+    }
+    for (const p of edits) await app.emit({ type: "changed", entity: "page", id: p.space + "/" + p.to, spaceId: p.space });
+    verify();
+    if (installed) editableOutline(app, spaceId, installed.base);
+    return { moved: moves, linksFixed, sections: folders.map(({ id, name, from, to }) => ({ id, name, from, to })) };
   });
-  const root = wikiDir(app, spaceId);
-  const map = new Map(moves.map((m) => [m.from, m.to]));
-  const followed = sections.map((f) => `栏目「${f.name}」的目录跟着改成 ${f.to}/`).join("，");
-  const files = fileChanges(root);
-  let linksFixed = 0;
-  try {
-    await withinTx(app.db, async () => {
-      // 2. Old files and index rows out, new files in.
-      for (const r of read) {
-        files.before(pageFile(app, spaceId, r.from));
-        rmSync(pageFile(app, spaceId, r.from));
-        await removeIndex(app, `${spaceId}/${r.from}`);
-        // A reused path must get the incoming page's observation, including never having been found.
-        await run(app.db, "delete from search_seen where ref = ?", `page:${spaceId}/${r.to}`);
-      }
-      for (const r of read) {
-        const aliases = [...new Set([...(r.meta.aliases ?? []), r.from])].filter((a) => a !== r.to && !tos.has(a));
-        const meta: PageMeta = { ...r.meta, aliases };
-        // A moved page's own links to other moved pages are fixed too.
-        const body = rewriteLinks(r.body, spaceId, { space: spaceId, map, from: r.from, to: r.to });
-        const file = pageFile(app, spaceId, r.to);
-        files.before(file);
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, serializePage(meta, body));
-        await indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), undefined, r.createdAt);
-        if (r.firstAt) await run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
-        // The page did not change, so what it cited was checked as long ago as before the move.
-        for (const c of r.was) await run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ? and coalesce(entry_id, '') = ?", c.hash, `${spaceId}/${r.to}`, c.source_id, c.entry_id ?? "");
-        await inheritAnchors(app, `page:${spaceId}/${r.to}`, r.anchors);
-      }
-      for (const r of read) pruneEmptyDirs(dirname(pageFile(app, spaceId, r.from)), root);
-      // A page's open questions (wiki/questions.ts) go with it.
-      for (const m of moves) await run(app.db, "update wiki_questions set page = ? where space_id = ? and page = ?", m.to, spaceId, m.from);
-      // 3. Other pages that link to a moved page.
-      for (const id of linkers) {
-        const sp = id.slice(0, id.indexOf("/"));
-        const slug = id.slice(sp.length + 1);
-        if (sp === spaceId && map.has(slug)) continue;
-        const file = pageFile(app, sp, slug);
-        if (!existsSync(file)) continue;
-        const { meta, body } = parsePage(readFileSync(file, "utf8"));
-        const next = rewriteLinks(body, sp, { space: spaceId, map, from: slug });
-        if (next === body) continue;
-        files.before(file);
-        await savePageEdit(app, sp, slug, meta, next);
-        linksFixed++;
-      }
-      // 4. Outline sections whose folder moved.
-      for (const f of sections) {
-        files.before(f.file);
-        writeFileSync(f.file, f.text);
-      }
-      if (sections.length) await audit(app, opts.userId ?? opts.actor ?? "agent", "wiki.outline", spaceId, { sections: sections.map((f) => f.id), why: followed });
-    });
-  } catch (e) {
-    files.undo();
-    throw e;
-  }
-  commitLibrary(app.libraryDir, [opts.message ?? `${opts.actor ?? "agent"}: move ${moves.length} pages in ${spaceId}`, followed].filter(Boolean).join("；"));
-  if (sections.length) await app.emit({ type: "changed", entity: "space", id: spaceId });
-  return { moved: moves, linksFixed, sections: sections.map(({ id, name, from, to }) => ({ id, name, from, to })) };
 }
 
 /**

@@ -27,7 +27,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       // 目录提纲的目录：栏目名、什么时候看、多少页（outline/pages.ts），有提纲的空间才有。
       { id: "pages.outline", slots: ["environment"], inputs: { environment: "WikiOutlineEnvironmentInput" }, order: 5, condition: { tools: [["list_pages"]], predicate: "pages.outline" } },
     ] },
-    write: { tools: ["write_page", "correct_page", "move_page", "confirm_page", "submit_outline", "save_wiki_section", "review_reply_outcomes"], check: "checkPageWrite", review: "submit_page_check" },
+    write: { tools: ["write_page", "correct_page", "move_page", "submit_organization", "propose_page_merge", "confirm_page", "submit_outline", "save_wiki_section", "review_reply_outcomes"], check: "checkPageWrite", review: "submit_page_check" },
     origin: { refs: ["[[slug]]", "src:<id>#Lx-Ly"], reader: "pageAsOf" },
     version: ["git"],
     maintenance: ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-sweep", "distill"],

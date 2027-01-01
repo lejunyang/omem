@@ -19,7 +19,8 @@ import { syncLintPages } from "../upkeep.ts";
 import { draftOutlineTask, OUTLINE_TOOLS, plannerAI, planSections, samplePages, skippedText } from "../outline/planning.ts";
 import type { PlannedPage, Skipped } from "../outline/schema.ts";
 import { editableOutline, listSections } from "../outline/sections.ts";
-import { sectionIndex } from "../outline/browse.ts";
+import { inspectOrganization } from "../organize/inspect.ts";
+import { organizeByOutline } from "../organize/execute.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
 
 // --------------------------------------------------------------------- wiki
@@ -67,7 +68,7 @@ export async function planWiki(ctx: RunContext) {
       existing.length
         ? `已有页面（${existing.length} 页，路径里的 / 是目录）：\n${existing.length > 80 ? `${folderOverview(existing)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看某个目录里的页面。` : existing.map((p) => `- ${p.slug}「${p.title}」`).join("\n")}`
         : "目前还没有页面。",
-      ...(sourceIds?.length ? [] : await seqMap(sources, async id => `材料空间 ${id}：\n${await sourceMap(ctx.app, userId, id)}`)),
+      ...(sourceIds?.length ? [] : await seqMap(sources, async id => `材料空间 ${id}：\n${await sourceMap(ctx.app, userId, id, 120, spaceId)}`)),
       chatBlock,
     ].filter(Boolean).join("\n\n"),
     [spaceId],
@@ -157,15 +158,18 @@ export async function organizeWiki(ctx: RunContext) {
   const userId = await wikiWriter(ctx);
   const input = ctx.run.input as { round?: number };
   await syncWiki(ctx.app, spaceId);
-  const before = await listPages(ctx.app, spaceId);
-  const sections = listSections(ctx.app, spaceId);
-  const needs = organizeNeeds(before, sections);
-  if (!needs.loose.length && !needs.crowded.length && !needs.unnamed.length) return { quiet: true, moved: 0, summary: "目录已经整齐" };
+  const scan = await inspectOrganization(ctx.app, spaceId);
+  if (scan.sections.length || ctx.run.input.pass || ctx.run.output.directoryBatch)
+    return organizeByOutline(ctx, userId, scan);
+  if (ctx.run.input.base && ctx.run.input.base !== scan.base) throw new Error("页面已有变化，请重新查看目录");
+  const before = scan.heads;
+  const needs = organizeNeeds(before);
+  if (!ctx.run.input.focus && !needs.loose.length && !needs.crowded.length && !needs.unnamed.length) return { quiet: true, moved: 0, summary: "目录已经整齐" };
   const titles = new Map(before.map((p) => [p.slug, p.title]));
   const line = (slug: string) => `- ${slug}「${titles.get(slug)}」`;
   const task = [
     `这个空间的 Wiki 现有目录：\n${folderOverview(before)}`,
-    sections.length ? `按目录提纲归入现有栏目，保留栏目路径，在栏目下组织子目录。\n${sectionIndex(sections, s => `- ${s.name}（${s.folder}/，${s.kind}）${s.collect || s.answers}`, 3200, false)}` : "",
+    ctx.run.input.focus ? `发起人的整理要求：${ctx.run.input.focus}` : "",
     needs.loose.length ? `顶层有 ${needs.loose.length} 页没放进目录（index 不算）：\n${needs.loose.slice(0, 80).map(line).join("\n")}${needs.loose.length > 80 ? `\n…另有 ${needs.loose.length - 80} 页` : ""}` : "",
     needs.crowded.length
       ? `直接放了很多页的目录：${needs.crowded.map((c) => `${c.folder}/（${c.count}）`).join("、")}。先处理 ${needs.crowded[0].folder}/：用 list_pages(folder="${needs.crowded[0].folder}", direct=true, limit=${ORGANIZE_PAGES}) 读标题和摘要，按主题拆成子目录。这一轮最多处理 ${ORGANIZE_PAGES} 页，没处理完的留给下一轮。`
@@ -177,7 +181,7 @@ export async function organizeWiki(ctx: RunContext) {
     .filter(Boolean)
     .join("\n\n");
   const r = await agent(ctx, "wiki-organizer", spaceId, task, [spaceId]);
-  const after = await listPages(ctx.app, spaceId);
+  const after = (await inspectOrganization(ctx.app, spaceId)).heads;
   const now = new Set(after.map((p) => p.slug));
   // Pages that left their path, and folders that got a title of their own.
   const again = organizeNeeds(after, listSections(ctx.app, spaceId));

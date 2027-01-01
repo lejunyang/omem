@@ -72,7 +72,7 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
     if (names.includes("confirm_page")) {
       const days = /(\d+) 天/.exec(await call("read_source", { source: "README.md" }))?.[1];
       for (const [, slug] of prompt.matchAll(/^- (\S+?\/\S+?)：/gm)) {
-        const [title, body] = PAGES[slug] ?? PAGES[slug.replace("规则/", "rules/")], stale = /(\d+) 天/.exec(body);
+        const [title, body] = PAGES[slug] ?? PAGES[slug.replace("规则/", "rules/").replace("steps/主管/", "steps/")], stale = /(\d+) 天/.exec(body);
         if (!stale || stale[1] === days) await call("confirm_page", { page: slug });
         else await call("write_page", { base: await base(slug), page: slug, title, kind: "guide", summary: `${title}看这里`, body: `${body.replace("7 天", `${days} 天`)}[退款说明](src:README.md#L1-L1)`, reason: "期限改了" });
       }
@@ -90,13 +90,23 @@ export async function wikiWorld(scenario: Scenario): Promise<PromptResponse> {
       await say(await call("submit_plan", { pages }));
       return end;
     }
+    if (names.includes("submit_organization")) {
+      const batch = /批次码 ([0-9a-f]{12})/.exec(prompt)?.[1];
+      const pages = [...prompt.matchAll(/^(\d+)\. (\S+?)「/gm)];
+      const group = (move: boolean) => pages.filter(([, , slug]) => (slug === "steps/second") === move).map(([, n]) => Number(n));
+      const moved = group(true), kept = group(false);
+      await say(await call("submit_organization", { batch,
+        groups: moved.length ? [{ pages: moved, section: "steps", folder: "主管", reason: "另列转交步骤" }] : [],
+        keep: kept.length ? [{ pages: kept, reason: "保留已有入口" }] : [] }));
+      return end;
+    }
     if (names.includes("move_page")) {
       await say(await call("move_page", { moves: [{ from: "rules/", to: "规则/" }], reason: "目录名用中文" }));
       return end;
     }
     const page = /^页面：(\S+?)「/m.exec(prompt)?.[1];
     if (page && names.includes("write_page")) {
-      const [title, body] = PAGES[page.replace("规则/", "rules/")];
+      const [title, body] = PAGES[page.replace("规则/", "rules/").replace("steps/主管/", "steps/")];
       if (process.env.FAKE_MISQUOTE && page === "cases/first") {
         await say(await call("write_page", { base: await base(page), page, title, kind: "guide", summary: title, body: "签收后 7 天内，买家可以自己申请退款。[退款说明](src:README.md#L2-L2)" }));
         return end;

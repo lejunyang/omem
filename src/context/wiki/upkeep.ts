@@ -26,7 +26,10 @@ import { awaitsRewrite } from "../shared/erased.ts";
 import { wikiWritesItself } from "./auto-writing.ts";
 import { isWikiKnowledgePage } from "./checks.ts";
 import { sectionRechecks } from "./outline/pages.ts";
-import { listSections } from "./outline/sections.ts";
+import { listSections, readOutline } from "./outline/sections.ts";
+import { inspectOrganization } from "./organize/inspect.ts";
+import { organizationDue } from "./organize/batches.ts";
+import { outlineHeld } from "./outline/state.ts";
 import { APPEND_ONLY, changedPages, organizeNeeds, staleDetail, type Page } from "./store.ts";
 
 /** The periodic check waits for the changed original to settle. */
@@ -198,14 +201,21 @@ export async function runWikiUpkeep(app: App, at = Date.now(), onlySpace?: strin
         }
       }
     }
-    // 2. Pages without a fitting folder.
+    // 2. 有提纲检查归属和版本。没有提纲时沿用顶层散页和拥挤目录的判断。
     if (wikiWritesItself(app) && space.settings.autoOrganize !== false && !await busy(app, "wiki-organize", spaceId)) {
       const last = await lastRun(app, "wiki-organize", spaceId);
-      const idle = last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
+      const definition = readOutline(app, spaceId);
+      if (definition.problems.length) continue;
+      const outlined = !!definition.sections.length;
+      const idle = !outlined && last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
       if (!last || at - Date.parse(last.at) >= (idle ? ORGANIZE_IDLE_GAP_MS : ORGANIZE_GAP_MS)) {
-        const needs = organizeNeeds(await all<{ slug: string; title: string }>(app.db, "select slug,title from pages where space_id = ? order by slug", spaceId), listSections(app, spaceId));
-        if (needs.loose.length || needs.crowded.length) {
-          const r = await createRun(app, { kind: "wiki-organize", spaceId, userId, title: needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`, input: { auto: true } });
+        if (outlined && (await outlineHeld(app, spaceId) || await busy(app, "wiki-write", spaceId) || await busy(app, "wiki-plan", spaceId))) continue;
+        const scan = await inspectOrganization(app, spaceId);
+        const pending = outlined ? await organizationDue(app, scan) : 0;
+        const needs = organizeNeeds(scan.heads);
+        if (outlined ? pending : needs.loose.length || needs.crowded.length) {
+          const title = outlined ? `按提纲检查 Wiki 目录（${pending} 页）` : needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`;
+          const r = await createRun(app, { kind: "wiki-organize", spaceId, userId, title, input: { auto: true } });
           made.push({ kind: "wiki-organize", spaceId, runId: r.id });
         }
       }
@@ -263,7 +273,7 @@ export function startWikiUpkeep(app: App, opts: { debounceMs?: number; everyMs?:
     } finally { running = false; }
   };
   const onEvent = (e: { type: string; entity?: string }) => {
-    if (e.type !== "changed" || e.entity !== "source" || armed) return;
+    if (e.type !== "changed" || !["source", "space", "page"].includes(e.entity ?? "") || armed) return;
     armed = setTimeout(() => {
       armed = undefined;
       dbEvent(() => tick());
