@@ -6,7 +6,6 @@ import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { git } from "../../../../src/core/git.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../../src/core/users.ts";
 import { reconcileRows } from "../../../../src/context/search/rows/store.ts";
 import { convertSections } from "../../../../src/context/wiki/outline/convert.ts";
 import { sectionPages } from "../../../../src/context/wiki/outline/pages.ts";
@@ -25,8 +24,8 @@ const fields: SectionField[] = [
 ];
 const section: Omit<Section, "id"> = { name: "家电", folder: "appliances", kind: "page", when: "问家里电器的型号和保修", answers: "哪台电器还在保修",
   collect: "", skip: "", readers: [], body: "## 保修日期\n\n## 价格\n\n## 放在\n\n## 型号", fields, order: 1 };
-const page = (slug: string, title: string, body: string, meta: object = {}) =>
-  writePage(app, space, slug, { meta: { title, section: "appliances", ...meta }, body }, { commit: false, userId: "owner", base: pageBase(app, space, slug) });
+const page = (slug: string, title: string, body: string, meta: object = {}, at = space) =>
+  writePage(app, at, slug, { meta: { title, section: "appliances", ...meta }, body }, { commit: false, userId: "owner", base: pageBase(app, at, slug) });
 const record = (date: string, price: string, room: string) => `## 保修日期\n${date}\n\n## 价格\n${price}\n\n## 放在\n${room}\n\n## 型号\nA-1 银色`;
 
 beforeEach(async () => {
@@ -84,15 +83,15 @@ it("条件对不上字段时说清，不当成没有结果；没写字段的栏�
   expect((await list({ fields: [{ name: "价格", from: "1" }] })).text).toContain("它没有写 fields");
 });
 
-it("别人看不到的页面不列，也不算进没写好的页数", async () => {
-  await createUser(app, { id: "reader", name: "小林" });
-  await addMember(app, space, "reader", "reader");
-  await page("appliances/fridge", "冰箱", record("2027-03-01", "3200", "厨房"));
-  await page("appliances/secret", "没写全的", "还没整理");
-  await run(app.db, "update pages set visibility='private' where id=?", space + "/appliances/secret");
+it("仅私下的页面不给别人列，也不算进没写好的页数", async () => {
+  const at = "personal", mine = { spaceId: at, spaces: [at] };
+  await saveSection(app, at, "appliances", section, "owner");
+  await page("appliances/fridge", "冰箱", record("2027-03-01", "3200", "厨房"), {}, at);
+  await page("appliances/secret", "没写全的", "还没整理", {}, at);
+  await run(app.db, "update pages set visibility='private' where id=?", at + "/appliances/secret");
   const filter = { fields: [{ name: "保修日期", from: "2027-01-01" }] };
-  expect((await list(filter)).text).toContain("另有 1 页没写好这几项");
-  const shown = (await list(filter, { userId: "reader" })).text;
+  expect((await list(filter, mine)).text).toContain("另有 1 页没写好这几项");
+  const shown = (await list(filter, { ...mine, role: "guest" })).text;
   expect(slugs(shown)).toEqual(["fridge"]);
   expect(shown).not.toContain("没写好");
 });

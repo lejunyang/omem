@@ -91,8 +91,8 @@ it("权限按打开的人算：看不到的不列，也不说有几条；空间�
   await upsertItem(app, undefined, { spaceId: space, title: "退款里的私事", userId: "owner", status: "open", visibility: "private" } as never, "user");
   await run(app.db, "update items set visibility='private' where title='退款里的私事'");
   const shown = (user: string) => open(user).then(r => r.json().contents.find((c: { kind: string }) => c.kind === "items").rows.map((r: { title: string }) => r.title).sort());
-  expect(await shown("")).toEqual(["退款到账慢要查", "退款里的私事"].sort());
-  expect(await shown("reader")).toEqual(["退款到账慢要查"]);
+  // 仅私下的在共享空间里谁打开都不列。
+  for (const user of ["", "reader"]) expect(await shown(user)).toEqual(["退款到账慢要查"]);
   const both = await list({}, { view: undefined, userId: "reader" });
   expect(both).toContain("退款到账慢要查");
   expect(both).not.toMatch(/私事|还有/);
