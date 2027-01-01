@@ -7,6 +7,7 @@ import { spaceOthersOptions } from "../../../lib/session-others";
 import { kindLabel, loadSpaces, state, toast } from "../../../store";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { codeIndexLabel } from "../../sources/lib/code-index";
+import SearchPlanEntry from "../../search/components/SearchPlanEntry.vue";
 import CodeIndexPanel from "../../sources/components/CodeIndexPanel.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Icon from "../../../ui/Icon.vue";
@@ -446,6 +447,11 @@ onMounted(() => {
               <span v-else class="muted small">还没有，第一次交办时建。</span>
             </div>
             <RepoLessons v-if="featureOn('coding', 'repo-lessons') && editing.kind === 'repo' && (!state.me || state.me.role === 'owner')" :key="editing.id" :space="editing.id" />
+          </div>
+
+          <div v-if="editing.kind !== 'worktree'" class="sp-sec">
+            <h4>检索方式</h4>
+            <SearchPlanEntry :space="editing.id" :name="editing.name" />
           </div>
 
           <ModuleSlot v-if="editing.kind !== 'personal' && editing.kind !== 'worktree'" place="space-settings" v-slot="{ component, title }">

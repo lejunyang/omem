@@ -83,7 +83,7 @@ describe("检索方式分层", () => {
   it("搜索工具按对话所在的空间，点名一个空间就按那个空间的，并说明哪些没查", async () => {
     await save("shop", { kinds: { chat: { days: 30 }, memory: false } });
     const inShop = await ask("shop");
-    expect(inShop).toContain("（按设好的检索方式，不查记忆，点名要查才查；聊天只要最近 30 天的，更早的不在结果里。）");
+    expect(inShop).toContain("（按设好的检索方式，没查记忆，聊天只查了最近 30 天的。不等于没有：要用就点名种类、给起始日期再查。）");
     expect(inShop).toContain("chat:shop");
     expect(inShop).not.toContain("chat:old");
     expect(inShop).not.toContain("退款当天到账");
@@ -168,5 +168,10 @@ describe("检索方式分层", () => {
       { key: "rerank", label: "重排", before: null, after: "不重排" },
     ]);
     expect(planGaps({ kinds: { chat: { weight: 2 } } })).toBe("");
+    // 只问某几类时，只说和它们有关的：大类说的也算，别的种类不提。
+    const kinds = { memory: false, sources: { days: 90 }, code: false } as const;
+    expect(planGaps({ kinds }, ["pages"])).toBe("");
+    expect(planGaps({ kinds }, ["chat"])).toBe("按设好的检索方式，材料只查了最近 90 天的");
+    expect(planGaps({ kinds }, ["sources"])).toBe("按设好的检索方式，没查代码，材料只查了最近 90 天的");
   });
 });

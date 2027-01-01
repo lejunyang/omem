@@ -13,6 +13,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { hitFilter, visibleHits } from "../../kernel/identity/visibility.ts";
 import { browserContext, browserContextSchema } from "../../context/search/browser/browser-context.ts";
+import { planGaps } from "../../context/search/plan/change.ts";
 import { planFor } from "../../context/search/plan/layers.ts";
 import { search } from "../../context/search/search.ts";
 import { entryResolver } from "../../context/sources/shared/access.ts";
@@ -58,7 +59,8 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
     const entryOf = entryResolver(app);
     // 选了一个空间就按那个空间的检索方式，没选或选了几个按本人个人空间的，和在私聊里问助手一样。
     const from = o.space && o.space !== "*" && !o.space.includes(",") ? o.space : personalSpaceId(who(req));
-    const found = await visibleHits(app, who(req), await search(app, o.q, { ...await planFor(app, { spaceId: from, asked: o.kinds?.split(",") }), userId: who(req), spaces, only: o.kinds?.split(","), limit: o.limit ?? 30, perSource: 2, visible: await hitFilter(app, who(req), entryOf), entries: true }), entryOf);
+    const only = o.kinds?.split(","), plan = await planFor(app, { spaceId: from, asked: only });
+    const found = await visibleHits(app, who(req), await search(app, o.q, { ...plan, userId: who(req), spaces, only, limit: o.limit ?? 30, perSource: 2, visible: await hitFilter(app, who(req), entryOf), entries: true }), entryOf);
     let objects, partial = false;
     const scope = o.kinds === "pages" || o.kinds === "sources" ? o.kinds : !o.kinds ? "all" : undefined;
     if (o.objects && scope && !branch) {
@@ -70,6 +72,8 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
         partial = true;
       }
     } else if (o.object_cursor) throw new HttpError(409, "当前查询范围不支持续查对象入口");
-    return { hits: await presentHits(app, found, o.q), branch, objects, ...(partial && { objectsIncomplete: true }) };
+    // 看不到的空间怎么设的不说。
+    const gaps = !permitted || permitted.includes(from) ? planGaps(plan, only) : "";
+    return { hits: await presentHits(app, found, o.q), branch, objects, ...(partial && { objectsIncomplete: true }), ...(gaps && { gaps }) };
   }));
 }
