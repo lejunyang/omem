@@ -19,7 +19,7 @@ export {
   notReached, taskForFinding, JOINABLE, joinTask, taskList, followDepth, thirdFixText, deferTask, tasksFromRuling, gitDirOf, commitTaskNumbers, commitsByTask,
   listCheckpoints, startHeads, recordCheckpoint, recordOutsideChanges, headsAt, settleCodingRound, commitTask, attributeCommits, lastRound,
 } from "./store.ts";
-export { type Patch, WORKTREE, workPatches, fileAt } from "./patches.ts";
+export { type Patch, WORKTREE, workPatches, fileAt, checkoutOf } from "./patches.ts";
 export { scheduleRevert, scheduleWorkRevert, revertLabel, revertsCleanly, applyReverts } from "./reverts.ts";
 
 /**

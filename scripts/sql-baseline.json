@@ -449,7 +449,7 @@
       }
     },
     "json_extract": {
-      "count": 693,
+      "count": 695,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -682,6 +682,7 @@
         "src/loops/coding/tasks/code-chain.ts": 10,
         "src/loops/coding/tasks/code-works.ts": 11,
         "src/loops/coding/tasks/store.ts": 1,
+        "src/loops/coding/tour/auto.ts": 2,
         "src/loops/designs/assess.ts": 2,
         "src/loops/designs/changes.ts": 1,
         "src/loops/designs/http.ts": 2,
@@ -1356,7 +1357,7 @@
       }
     },
     "insert or replace": {
-      "count": 29,
+      "count": 28,
       "files": {
         "src/context/search/vectors/embedding-index.ts": 2,
         "src/context/search/vectors/embeddings.ts": 1,
@@ -1364,7 +1365,6 @@
         "src/context/sources/links/duplicates.ts": 1,
         "src/context/sources/work.ts": 1,
         "src/context/wiki/distill.ts": 1,
-        "src/context/wiki/pages/storage.ts": 1,
         "src/kernel/agent/backends/cloud-probe.ts": 1,
         "src/kernel/agent/credentials/credential-confirm.ts": 1,
         "src/kernel/agent/host/hosted.ts": 1,
@@ -1777,7 +1777,7 @@
       }
     },
     "other-sqlite": {
-      "count": 72,
+      "count": 71,
       "files": {
         "src/context/items/work/evidence.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
@@ -1791,7 +1791,6 @@
         "src/context/sources/store.ts": 2,
         "src/context/sources/work.ts": 3,
         "src/context/wiki/distill.ts": 2,
-        "src/context/wiki/pages/storage.ts": 1,
         "src/core/db.ts": 1,
         "src/core/spaces.ts": 1,
         "src/kernel/agent/backends/cloud-probe.ts": 1,

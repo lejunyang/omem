@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { Api, type Folder, type Run } from "./api";
-import { askSshHost, connect, Status } from "./connect";
+import { connect, Status } from "./connect";
 import { Connection } from "./connection";
 import { ChatView } from "./chat-view";
 import { activeFolder } from "./project";
@@ -8,15 +8,18 @@ import { Current } from "./current";
 import { ChangedFiles } from "./changes";
 import { Delegate } from "./delegate";
 import { Design, DesignItem, OUTSIDE } from "./design";
+import { Links, openFolder } from "./links";
 import { Progress } from "./progress";
 import { RunItem, Runs } from "./runs";
 import { Workbench } from "./review";
 import { TaskItem, Tasks } from "./tasks";
+import { Tours } from "./tour";
+import type { Range } from "./tour-data";
 
 /**
  * omem in VS Code (docs/v2/adapters/ide.md): delegations and their progress, review findings on the code,
  * questions and fix points on a selection, starting a fix or a new delegation, and a task-driven
- * delegation's tasks and checkpoints (tasks.ts). Everything goes through omem's HTTP API, as the
+ * delegation's tasks and checkpoints (tasks.ts), and the code tour (tour.ts). Everything goes through omem's HTTP API, as the
  * web page does.
  */
 export async function activate(context: vscode.ExtensionContext) {
@@ -30,12 +33,15 @@ export async function activate(context: vscode.ExtensionContext) {
   const changed = new ChangedFiles();
   const tasks = new Tasks(api, current, context.workspaceState, changed);
   const design = new Design(api, current, tasks);
+  const tours = new Tours(api, current, tasks);
+  bench.noted = () => tours.due();
   const delegate = new Delegate(api, current);
   const progress = new Progress(api, current, () => {
     runs.refresh();
     void bench.load().catch(fail);
     void tasks.load().catch(fail);
     void design.load().catch(fail);
+    void tours.load().catch(fail);
   });
   let root: string | undefined;
   current.onDidChange(() => {
@@ -55,8 +61,8 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     }));
   const runOf = (arg: unknown) => (arg instanceof RunItem ? arg.work?.latestId : typeof arg === "string" ? arg : current.run?.id);
-  const openWeb = (runId: string) => {
-    const uri = api.conn.web(`/runs/${runId}`);
+  const openWeb = (runId: string, page = `/runs/${runId}`) => {
+    const uri = api.conn.web(page);
     if (uri) void vscode.env.openExternal(uri);
     else void vscode.window.showInformationMessage(`连配对的设备时，网页在本机终端里用 omem peer open ${api.conn.peer} 打开，再到“运行”里找这次交办`);
   };
@@ -73,6 +79,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.registerWebviewViewProvider("omem.chat", chat),
     bench,
     progress,
+    tours,
     vscode.window.registerTreeDataProvider("omem.runs", runs),
     vscode.window.registerTreeDataProvider("omem.review", bench),
     vscode.window.registerTreeDataProvider("omem.tasks", tasks),
@@ -144,12 +151,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await current.work(id);
     const { folders } = await api.get<{ folders: Folder[] }>(`/api/runs/${id}/folders`);
     if (!folders.length) return void vscode.window.showWarningMessage("这次交办的工作区已经释放了");
-    const f = folders.length === 1 ? folders[0] : (await vscode.window.showQuickPick(folders.map((x) => ({ label: x.space, description: x.path, f: x })), { title: "打开哪个仓库" }))?.f;
-    if (!f) return;
-    let uri = api.conn.uri(f.path);
-    if (!uri && (await askSshHost(true))) uri = api.conn.uri(f.path);
-    if (!uri) return void vscode.window.showWarningMessage(`工作区在 omem 那台机器上（${f.path}），要填 SSH 主机名才能用 Remote-SSH 打开`);
-    await vscode.commands.executeCommand("vscode.openFolder", uri, { forceNewWindow: !!vscode.workspace.workspaceFolders?.length });
+    await openFolder(api, folders);
   });
   cmd("omem.openWeb", async (arg) => {
     const id = runOf(arg);
@@ -232,6 +234,29 @@ export async function activate(context: vscode.ExtensionContext) {
     if (uri) void vscode.env.openExternal(uri);
     else void vscode.window.showInformationMessage(`连配对的设备时，网页在本机终端里用 omem peer open ${api.conn.peer} 打开，再到“方案”里找《${design.data.title}》`);
   });
+  // The code tour: read here a piece at a time; the background and where the notes go are on the web page.
+  cmd("omem.tour.open", (key: string) => tours.open(key));
+  cmd("omem.tour.range", (range: Range) => tours.diff(range, "可以略读"));
+  cmd("omem.tour.next", (arg) => tours.move(1, arg));
+  cmd("omem.tour.previous", (arg) => tours.move(-1, arg));
+  cmd("omem.tour.read", (arg) => tours.read(arg, true));
+  cmd("omem.tour.unread", (arg) => tours.read(arg, false));
+  cmd("omem.tour.try", (arg) => tours.tryWithout(arg));
+  cmd("omem.tour.offer", (key, index) => tours.offer(key, index));
+  cmd("omem.tour.ask", (reply: vscode.CommentReply) => tours.ask(tours.keyOf(reply), reply.text));
+  cmd("omem.tour.fix", (reply: vscode.CommentReply) => tours.note(tours.keyOf(reply), "fix", reply.text));
+  cmd("omem.tour.toAuthor", (reply: vscode.CommentReply) => tours.note(tours.keyOf(reply), "ask", reply.text));
+  cmd("omem.tour.removeNote", (arg) => tours.remove(arg));
+  cmd("omem.tour.keep", (arg) => tours.keep(arg, true));
+  cmd("omem.tour.unkeep", (arg) => tours.keep(arg, false));
+  cmd("omem.tour.write", () => tours.write());
+  cmd("omem.tour.web", async (step?: unknown) => {
+    const run = current.run;
+    if (!run) return;
+    // The page opens where this reader is.
+    if (typeof step === "string" && tours.data?.tour) await tours.change({ do: "step", step });
+    openWeb(run.id, `/code/${run.rounds[0]}?tab=tour`);
+  });
   cmd("omem.changes.openAll", () => changed.openAll());
   cmd("omem.changes.clear", () => changed.clear());
   cmd("omem.checkpoint.step", async (arg) => {
@@ -261,8 +286,11 @@ export async function activate(context: vscode.ExtensionContext) {
     await started(run, "已交办");
   });
 
-  await reconnect();
-  return { api, status, current, chat, bench, runs, delegate, tasks, changed, design };
+  const links = new Links(api, current, tours, context.globalState, (view) => showWork(view));
+  context.subscriptions.push(vscode.window.registerUriHandler(links));
+  await (links.ready = reconnect());
+  void links.resume().catch(fail);
+  return { api, status, current, chat, bench, runs, delegate, tasks, changed, design, tours, links };
 }
 
 export function deactivate() {}

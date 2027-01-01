@@ -8,6 +8,8 @@ import { readProcess } from "../../../context/search/read-process.ts";
 import { json, localStamp, now } from "../../../core/util.ts";
 import { reqStatuses } from "../../../context/items/work/requirements.ts";
 import { codeDesigns, type CodeDesignSummary } from "../extension-points.ts";
+import { tourInfo, type TourInfo } from "../tour/mode.ts";
+import { getRun } from "../../../kernel/agent/run/runs.ts";
 
 /**
  * Coding work as the owner follows it (docs/v2/loops/coding/coding-work.md): one entry per delegation or branch
@@ -72,6 +74,7 @@ export type CodeWorkDetail = CodeWork & {
   artifacts: number;
   /** The check before coding (agents/pre-check.ts). */
   preCheck: PreCheck | null;
+  tour: TourInfo;
   /** The design this work is based on (src/designs), if any. */
   design: CodeDesignSummary | null;
 };
@@ -215,7 +218,7 @@ export async function codeWork(app: App, runId: string, visibleTo?: WorkFilter["
   const roundList = rounds.map((x, i) => ({ id: x.id, round: x.round ?? i + 1, status: x.status, title: x.title, verdict: x.verdict, createdAt: x.created_at, finishedAt: x.finished_at }));
   const artifacts = (await all<{ n: number }>(app.db, "select count(*) n from run_artifacts where work_id = ?", root.id))[0]?.n ?? 0;
   const design = await codeDesigns().detail(app, root.id);
-  return { ...work, task: root.task ?? "", roundList, points: await featurePoints(app, work.reqs.map((n) => n.id)), artifacts, preCheck: await preCheckOf(app, root.id), design };
+  return { ...work, task: root.task ?? "", roundList, points: await featurePoints(app, work.reqs.map((n) => n.id)), artifacts, preCheck: await preCheckOf(app, root.id), design, tour: await tourInfo(app, await getRun(app, root.id)) };
 }
 
 /** Cleanup needs every delegation. A single latest-round lookup needs only one row. */

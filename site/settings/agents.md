@@ -435,6 +435,7 @@ description: 排查示例商城报警的步骤。收到支付、下单接口的�
 | `business-analyst` | 编码前检查：会碰到什么、以前出过什么问题 |
 | `tech-designer` | 写方案，也评估别人的方案 |
 | `coder` | 在独立工作区实现 |
+| `coding-tour` | 写代码导读，讲清每段代码做什么、为什么 |
 | `reviewer` | 功能评审 |
 | `review-lead` | 评审负责人：选评审项、汇总裁决 |
 | `review-business`、`review-arch`、`review-history`、`review-simplify`、`review-style` | 业务、架构、历史、精简、规范五个评审项 |

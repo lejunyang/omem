@@ -24,6 +24,13 @@ function checkoutAt(dir: string, wt: WorktreeRef, tip: string): string | undefin
   return (at.find((w) => w.path === wt.path) ?? at[0])?.path;
 }
 
+/** Where an editor finds the files a change ends at: the work's own workspace, or another checkout of that commit. */
+export function checkoutOf(dir: string, wt: WorktreeRef, to: string): string | undefined {
+  const here = existsSync(wt.path);
+  if (to === WORKTREE) return here ? workDirOf(wt) : undefined;
+  return here && git(wt.path, ["rev-parse", "HEAD"]).stdout.trim() === to ? workDirOf(wt) : checkoutAt(dir, wt, to);
+}
+
 /** One task's change: its commits (one diff when they follow each other, else one per commit). */
 function taskPatch(dir: string, shas: string[]): string {
   if (!shas.length) return "";
