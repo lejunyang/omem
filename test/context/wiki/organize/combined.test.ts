@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { one, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { upsertSource } from "../../../src/context/sources/store.ts";
-import { proposeCombinedPage, proposePageMerges } from "../../../src/context/wiki/proposals/merge.ts";
-import { addQuestions, getQuestion } from "../../../src/context/wiki/questions.ts";
-import { pageContext, pageVersion, readPage, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { listProposals } from "../../../src/kernel/proposals/repository.ts";
-import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../src/kernel/proposals/service.ts";
-import type { Proposal, ProposalAction } from "../../../src/kernel/proposals/types.ts";
-import { testApp } from "../../helpers.ts";
+import { one, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { proposeCombinedPage, proposePageMerges } from "../../../../src/context/wiki/proposals/merge.ts";
+import { addQuestions, getQuestion } from "../../../../src/context/wiki/questions.ts";
+import { pageContext, pageVersion, readPage, syncWiki, writePage } from "../../../../src/context/wiki/store.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { listProposals } from "../../../../src/kernel/proposals/repository.ts";
+import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../../src/kernel/proposals/service.ts";
+import type { Proposal, ProposalAction } from "../../../../src/kernel/proposals/types.ts";
+import { testApp } from "../../../helpers.ts";
 
 const space = "project-a", keep = "guide/main", merge = "old/note", userId = "owner";
 const lead = { userId: "lead", runId: null };
@@ -41,6 +41,20 @@ async function pair() {
     title: "差旅申请与补交", summary: "申请流程和例外", reason: "补齐凭证遗失的处理办法", body: "出差前先申请，凭证遗失时补交说明。[说明](./details.md)" };
   return { left, right, input, source };
 }
+
+it("旧地址指向冲突或文件头漏记有效别名时，说明原因，不归档或改派书签", async () => {
+  const { input } = await pair();
+  await run(app.db, "update page_aliases set slug=? where space_id=? and alias='former'", keep, space);
+  await expect(proposeCombinedPage(app, input)).rejects.toThrow("旧地址归属有冲突");
+  expect((await readPage(app, space, "former")).slug).toBe(keep);
+  await run(app.db, "update page_aliases set slug=? where space_id=? and alias='former'", merge, space);
+  await proposeCombinedPage(app, input);
+  const proposal = (await proposals())[0];
+  await run(app.db, "insert into page_aliases(space_id,alias,slug) values(?,?,?)", space, "prior", merge);
+  await expect(decide(proposal, "adopt")).rejects.toMatchObject({ status: 409 });
+  expect((await readPage(app, space, "prior")).slug).toBe(merge);
+  expect((await readPage(app, space, merge)).slug).toBe(merge);
+});
 
 it("详情列出整合稿、遗漏行段和超额问法，采纳前不动原稿，撤销只移回原有问题", async () => {
   const { left, right, input } = await pair();

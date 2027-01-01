@@ -129,6 +129,7 @@ const LABELS: Record<string, string> = {
   "tracking.receipt": "核对业务验收回执", "tracking.receipt.choice": "设置本轮验收回执的发送方式",
   "tracking.direct": "团队跟踪的通知要不要先确认", "tracking.post": "团队跟踪在群里发了通知", "tracking.push-here": "团队跟踪改由这台设备发", "tracking.settings": "团队跟踪设置", "tracking.source": "团队跟踪的来源",
   "mentions.self": "改自己的“有人找你”设置", "decision-thresholds.self": "改自己的判断门槛",
+  "wiki.organize": "按提纲整理 Wiki 目录",
   "wiki.definition.edit": "编辑 Wiki 口径", "wiki.definitions.sync": "同步 Wiki 口径文件", "wiki.definitions.migrate": "把已有口径转入 Wiki",
   "wiki.source.tighten": "收紧了一类来源的新页面名额", "wiki.source.loosen": "放开了一类来源的新页面名额",
 };

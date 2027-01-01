@@ -16,7 +16,7 @@ import { checkPageWrite, isWikiKnowledgePage, mermaidIssues } from "../checks.ts
 import { fieldKinds } from "../outline/field-list.ts";
 import { checkSectionWrite } from "../outline/inspection.ts";
 import { checkedPage } from "../pages/move-files.ts";
-import { aliasesOf, APPEND_ONLY, checkSlug, pageExists, serializePage, shelvedFile, type PageMeta } from "../pages/storage.ts";
+import { aliasesOf, APPEND_ONLY, checkSlug, pageExists, serializePage, shelvedFile, validSlug, type PageMeta } from "../pages/storage.ts";
 import { evidenceText, publishedText, rewriteLinks } from "../pages/links.ts";
 import { checkAttachments, promotionLinks, promotionReaders } from "./links.ts";
 
@@ -49,7 +49,27 @@ async function writer(app: App, { spaceId, runId, userId }: CombinedInput) {
   return mergeAccess(app, spaceId, userId);
 }
 
-async function current(app: App, space: string, slug: string, hash: string) {
+/** 同批只读一次别名索引。文件头和索引必须双向一致，否则合并会改派或丢掉仍在使用的地址。 */
+export async function mergeAddresses(app: App, space: string) {
+  const owners = new Map<string, string>(), counts = new Map<string, number>();
+  for (const r of await all<{ alias: string; slug: string }>(app.db,
+    "select alias,slug from page_aliases where space_id=?", space)) {
+    owners.set(r.alias, r.slug);
+    counts.set(r.slug, 1 + (counts.get(r.slug) ?? 0));
+  }
+  return (slug: string, meta: PageMeta) => {
+    const claims = new Set(aliasesOf(meta));
+    if (owners.has(slug) || claims.size !== (counts.get(slug) ?? 0)) return false;
+    for (const path of [slug, ...claims]) {
+      if (validSlug(path) !== path || existsSync(shelvedFile(app, space, path))) return false;
+      if (path !== slug && (owners.get(path) !== slug || pageExists(app, space, path))) return false;
+    }
+    return true;
+  };
+}
+
+async function current(app: App, space: string, slug: string, hash: string,
+  consistent: Awaited<ReturnType<typeof mergeAddresses>>) {
   if (checkSlug(slug) !== slug) throw new HttpError(400, "请使用目录中页面的完整路径");
   const id = space + "/" + slug;
   const row = await one<{ hash: string; created_at: string; kind: string; visibility: string }>(app.db, `select hash,created_at,kind,visibility from pages
@@ -59,11 +79,7 @@ async function current(app: App, space: string, slug: string, hash: string) {
   const page = checkedPage(app, space, slug, hash);
   if (row.visibility !== "space" || page.meta.visibility || !fieldKinds.includes(row.kind) || !isWikiKnowledgePage(space, slug, row.kind))
     throw new HttpError(422, "只能合并本空间公开的 Wiki 知识页");
-  for (const alias of [slug, ...aliasesOf(page.meta)]) {
-    if (checkSlug(alias) !== alias || existsSync(shelvedFile(app, space, alias))) throw conflict();
-    const existing = await one<{ slug: string }>(app.db, "select slug from page_aliases where space_id=? and alias=?", space, alias);
-    if (alias === slug ? existing : existing?.slug !== slug || pageExists(app, space, alias)) throw conflict();
-  }
+  if (!consistent(slug, page.meta)) throw new HttpError(409, "旧地址归属有冲突。先按用途分别归位，保留两份正文。本批不再提交这两页的整合稿。");
   return { ...page, id, slug, createdAt: row.created_at, kind: row.kind };
 }
 
@@ -190,8 +206,9 @@ export async function prepareCombined(app: App, input: CombinedInput, prior?: Co
   const { spaceId: space, userId, runId, keepHash, mergeHash } = input;
   const home = await writer(app, input);
   if (input.keep === input.merge || !input.body.trim() || !input.reason.trim()) throw new HttpError(400, "请指定两篇不同的页面，写清合并理由和整合正文");
-  const keep = await current(app, space, input.keep, keepHash);
-  const merge = await current(app, space, input.merge, mergeHash);
+  const consistent = await mergeAddresses(app, space);
+  const keep = await current(app, space, input.keep, keepHash, consistent);
+  const merge = await current(app, space, input.merge, mergeHash, consistent);
   if (keep.kind !== merge.kind && keep.kind !== "page" && merge.kind !== "page") throw new HttpError(422, "这两篇页面的类型不兼容");
   const base = { space, slug: keep.slug }, pair = new Set([keep.slug, merge.slug]);
   const readers = [...new Set([userId, ...await promotionReaders(app, space)])];

@@ -1,20 +1,20 @@
-import "../../../src/main.ts";
+import "../../../../src/main.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
-import { all, run, tx } from "../../../src/core/db.ts";
-import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
-import { createRun, getRun, setRunOutput, type Run } from "../../../src/kernel/agent/run/runs.ts";
-import * as runner from "../../../src/kernel/agent/run/runner.ts";
-import { organizeWiki } from "../../../src/context/wiki/jobs/pages.ts";
-import { getQuestion, addQuestions } from "../../../src/context/wiki/questions.ts";
-import { inspectOrganization, organizationQuery, organizationReview } from "../../../src/context/wiki/organize/inspect.ts";
-import { batchKey, nextBatch, organizationDue, type Batch } from "../../../src/context/wiki/organize/batches.ts";
-import { planSchema, resolvePlan } from "../../../src/context/wiki/organize/plan.ts";
-import { applyOrganization } from "../../../src/context/wiki/organize/apply.ts";
-import { saveSection } from "../../../src/context/wiki/outline/sections.ts";
-import { readPage, writePage, resolveSlug, pageExists } from "../../../src/context/wiki/store.ts";
-import { runWikiUpkeep } from "../../../src/context/wiki/upkeep.ts";
-import { testApp } from "../../helpers.ts";
+import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
+import { all, run, tx } from "../../../../src/core/db.ts";
+import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
+import { createRun, getRun, setRunOutput, type Run } from "../../../../src/kernel/agent/run/runs.ts";
+import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import { organizeWiki } from "../../../../src/context/wiki/jobs/pages.ts";
+import { getQuestion, addQuestions } from "../../../../src/context/wiki/questions.ts";
+import { inspectOrganization, organizationQuery, organizationReview } from "../../../../src/context/wiki/organize/inspect.ts";
+import { batchKey, nextBatch, organizationDue, type Batch } from "../../../../src/context/wiki/organize/batches.ts";
+import { planSchema, resolvePlan } from "../../../../src/context/wiki/organize/plan.ts";
+import { applyOrganization } from "../../../../src/context/wiki/organize/apply.ts";
+import { saveSection } from "../../../../src/context/wiki/outline/sections.ts";
+import { readPage, writePage, resolveSlug, pageExists } from "../../../../src/context/wiki/store.ts";
+import { runWikiUpkeep } from "../../../../src/context/wiki/upkeep.ts";
+import { testApp } from "../../../helpers.ts";
 
 const space = "travel", userId = "owner";
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -96,6 +96,24 @@ it("已在栏目下的六个平铺页会触发；工具提交一批，未决问�
   expect(await organizationDue(app, await scan())).toBe(1);
   await saveSection(app, space, "rules", { folder: "new-rules" }, userId);
   expect(await organizationDue(app, await scan())).toBe(7);
+});
+
+it("发任务前识别旧地址冲突，标出不能整合的页，不显示冲突地址", async () => {
+  for (const slug of ["old/a", "old/b"]) await writePage(app, space, slug, {
+    meta: { title: "申请说明", section: "rules", aliases: ["legacy-ticket"] }, body: "先看适用条件。",
+  }, { commit: false });
+  const first = await readPage(app, space, "legacy-ticket");
+  const role = vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
+    expect(input.task).not.toContain("legacy-ticket");
+    expect(input.task.match(/旧地址冲突，只归位/g)).toHaveLength(1);
+    const job = await getRun(app, input.runId!), batch = job.output.directoryBatch as Batch;
+    await setRunOutput(app, job.id, { directoryPlan: { batch: batchKey(batch),
+      groups: [{ pages: [1, 2], section: "rules", reason: "两篇都需要保留" }] } });
+    return { text: "先归位", profileId: "fake" } as never;
+  });
+  expect(await execute(await start())).toMatchObject({ moved: 2, remaining: 0 });
+  expect(role).toHaveBeenCalledTimes(1);
+  expect((await readPage(app, space, "legacy-ticket")).slug).toBe("rules/" + first.slug.split("/").at(-1));
 });
 
 it("多批后只复查仍在栏目外的旧入口，可与主导读共存，不循环重试", async () => {
