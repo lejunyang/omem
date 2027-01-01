@@ -41,6 +41,8 @@ beforeAll(async () => {
   await page("refund/seven-days", "七天无理由", "## 生效日期\n2026-12-01\n\n## 规则\n签收七天内能退。");
   await page("refund/coupon", "券不退", "## 生效日期\n2026-06-01\n\n## 规则\n用掉的券不退。");
   await page("refund/partial", "部分退款", "## 规则\n按商品退。");
+  // 建栏目以前就有的，还没归栏；目录说明页不用归。
+  for (const slug of ["refund/old-rule", "refund/index", "other/rule"]) await writePage(app, space, slug, { meta: { title: slug }, body: "按商品退。" }, { commit: false, userId: "owner" });
   await writeWorkFile(app, { spaceId: space, path: "数据/口径/示例系统/refund_orders.md", text: "# 退款单 refund_orders\n- 别名：退款" });
   await upsertItem(app, undefined, { spaceId: space, title: "退款到账慢要查", userId: "owner", status: "open" }, "user");
   await upsertItem(app, undefined, { spaceId: space, title: "退款文案已经改完", userId: "owner", status: "done" }, "user");
@@ -68,7 +70,8 @@ it("打开“退款”一栏看得到页面、口径和进行中的事项，能�
   expect(text).toMatch(/事项（标题含“退款”，进行中）：\n- item:\w+「退款到账慢要查」进行中/);
   expect(text).not.toMatch(/退款文案已经改完|换首页的图/);
 
-  const { section, total, pages, contents } = (await open()).json();
+  const { section, total, unfiled, pages, contents } = (await open()).json();
+  expect(unfiled).toBe(1);
   expect({ name: section.name, total, slugs: pages.map((p: { slug: string }) => p.slug) })
     .toEqual({ name: "退款", total: 3, slugs: ["refund/coupon", "refund/partial", "refund/seven-days"] });
   expect(pages[1].fields).toEqual([{ name: "生效日期", state: "empty" }]);
@@ -91,6 +94,10 @@ it("权限按打开的人算：看不到的不列，也不说有几条；空间�
   await upsertItem(app, undefined, { spaceId: space, title: "退款里的私事", userId: "owner", status: "open", visibility: "private" } as never, "user");
   await run(app.db, "update items set visibility='private' where title='退款里的私事'");
   const shown = (user: string) => open(user).then(r => r.json().contents.find((c: { kind: string }) => c.kind === "items").rows.map((r: { title: string }) => r.title).sort());
+  // 没开“看事项”的成员看不到别人的，有几条也不说。
+  expect(await shown("reader")).toEqual([]);
+  expect(await list({}, { userId: "reader" })).toContain("事项（标题含“退款”，进行中）：没有");
+  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('reader','items.view','space',?,'allow',?,'owner')", space, new Date().toISOString());
   // 仅私下的在共享空间里谁打开都不列。
   for (const user of ["", "reader"]) expect(await shown(user)).toEqual(["退款到账慢要查"]);
   const both = await list({}, { view: undefined, userId: "reader" });

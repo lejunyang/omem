@@ -1,6 +1,5 @@
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { readObjects } from "../../../kernel/modules/context-reads.ts";
-import { shownText } from "../../shared/addresses/visibility.ts";
 import { visibleRefText } from "../../sources/tools/resolve.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import type { selection } from "../../../kernel/modules/context-selection.ts";
@@ -174,8 +173,5 @@ export async function readPageFields(ctx: ToolContext, id: string, slug: string,
     await recordSearchOpen(ctx.app, ctx.runId, ref);
     await markCarried(ctx.app, ctx.runId, [ref]);
   }
-  // 和读整页一样，材料引用给编号。
-  for (const r of result.records) for (const v of r.values) if (typeof v.value === "string")
-    v.value = (await shownText(ctx.app, v.value, readersFor(ctx), ctx.spaces, { holder: ref, footer: false })).text;
   return visibleRefText(ctx, JSON.stringify(result));
 }

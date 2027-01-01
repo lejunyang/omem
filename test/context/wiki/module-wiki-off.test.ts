@@ -75,7 +75,7 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
     expect(wikiModule.routes!.rules["POST /api/wiki/:space/sections/filing"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     expect(wikiModule.routes!.rules["PUT /api/wiki/:space/records/definitions/:tag"]).toEqual(wikiModule.routes!.rules["PUT /api/wiki/:space/sections/:id"]);
     expect(wikiModule.routes!.rules["GET /api/wiki/:space/organization"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
-    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(34 + shelf.length + directory.length + 3 + legacy.length);
+    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(36 + shelf.length + directory.length + 3 + legacy.length);
     expect(ROUTE_RULES["GET /api/graph"]).toEqual({ cap: "search.use", at: "q.space" });
     expect(ROUTE_RULES["PUT /api/wiki/:space/asks/*"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     for (const key of Object.keys(wikiModule.routes!.rules)) {

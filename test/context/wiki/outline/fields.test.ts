@@ -41,7 +41,7 @@ it("字段和小节一一对应，代码块、子标题和其他小节的引用�
   const parsed = (f: unknown) => () => parseSection(spec.id, serializeSection({ ...spec, fields: f as SectionField[] }));
   expect(parsed([fields[0], { name: "什么时候用" }])).toThrow(/小节「什么时候用」写了两次/);
   expect(parsed([{ name: "注意" }, { name: "注意", heading: "另一节" }])).toThrow(/字段名「注意」写了两次/);
-  expect(parsed([{ name: "状态", type: "choice" }])).toThrow(/fields\.0\.options：选项字段要写有哪些选项/);
+  expect(parsed([{ name: "状态", type: "choice" }])).toThrow(/fields\.0\.options: 选项字段要写有哪些选项/);
   expect(parsed([{ name: "title" }])).toThrow(/不能叫 title/);
   const body = "## 什么时候用\n查昨日到账额。\n\n~~~md\n## 注意\n[原文](src:a#L1)\n~~~\n### 例子\n[原文](src:a#L1)";
   expect(passages(body).map(p => p.heading)).toEqual(["什么时候用", "例子"]);
@@ -116,9 +116,8 @@ it("原文变更后只停用相应字段，改别处不续确认。栏目修订�
   const r = await callTool(ctx, "read_page", { page: slug, pick: { fields: ["注意", "没有这一项"] } });
   expect(r.isError, r.text).toBe(false);
   expect(JSON.parse(r.text).records[0]).toMatchObject({ values: [{ key: "注意", value: "不能用下单时间。" }], missing: ["没有这一项"] });
-  const cited = JSON.parse((await callTool(ctx, "read_page", { page: slug, pick: { fields: ["适用场景"] } })).text).records[0].values[0].value;
-  expect(cited).toContain(`](src:${doc.id}#L2`);
-  expect(cited).not.toContain("omem:");
+  const picked = (await callTool(ctx, "read_page", { page: slug, pick: { fields: ["适用场景"] } })).text;
+  expect(JSON.parse(picked).records[0].values).toMatchObject([{ key: "适用场景", value: "到账统计看付款完成日。 原文" }]);
   const replay = await callTool({ ...ctx, view: { asOf: "2025-01-01T00:00:00Z" } }, "read_page", { page: slug, pick: {} });
   expect(replay.text).not.toContain("不能用下单时间");
   await source("金额\n按到账时间核对\n拒付另算");

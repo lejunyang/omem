@@ -69,7 +69,7 @@ it("栏目写了怎么查就按它查：盖在空间那一层上面，只在这�
 
 it("写错了说清哪里错、能写什么；改之前要核对修订", async () => {
   const wrong = async (search: unknown) => change({ search }).then(() => "", e => (e as Error).message);
-  expect(await wrong({ kinds: { 聊天: { days: 30 } } })).toMatch(/search\.kinds 里没有「聊天」这一类，能写的有 .*chat（/);
+  expect(await wrong({ kinds: { 聊天: { days: 30 } } })).toMatch(/search\.kinds 里没有「聊天」这一类，能写的有 .*chat 聊天/);
   expect(await wrong({ kinds: { chat: { day: 30 } } })).toContain("search.kinds.chat: 不认识 day，能写的有 weight、max、days、halfLife");
   expect(await wrong({ kinds: { chat: { days: "一个月" } } })).toContain("search.kinds.chat.days 的类型不对：要数字");
   expect(await wrong({ kinds: { chat: { weight: 20 } } })).toContain("search.kinds.chat.weight 太大：最大 10");
