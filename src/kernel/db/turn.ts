@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Db } from "./sync.ts";
+import { tokenize } from "./sql-dialect/lexer.ts";
 
 /**
  * Whose turn it is (docs/v2/kernel/db/async-db.md §3). Queries run on other threads, so a function waits at every one of
@@ -105,8 +106,37 @@ const within = (t: Turn | null | undefined): Turn => { while (t?.parent && t.ove
 /** The turn this code runs in; null outside any. What a turn that is over left running is in whatever that one was part of. */
 export const currentTurn = (): Turn | null => { const t = within(store.getStore()); return t === root ? null : t; };
 
+// Only the turn at the root holds other writers back. Include its nested calls, but
+// start fresh when it gives up the turn to wait for the network and takes it again.
+let live: { started: number; settled: number; last: string; sample: boolean; site?: { stack?: string } } | undefined;
+
+/** Only the operation and a simple table name, never values, comments, or the SQL itself. */
+function operation(sql: string) {
+  const tokens = tokenize(sql.slice(0, 1024)).tokens.filter(t => t.kind !== "space" && t.kind !== "comment");
+  const verb = tokens[0]?.text.toLowerCase();
+  if (!verb || !["select", "insert", "replace", "delete", "update", "with"].includes(verb)) return "sql";
+  const i = tokens.findIndex(t => t.kind === "keyword" && /^(from|into|update)$/i.test(t.text));
+  const name = tokens[i + 1];
+  return i >= 0 && name?.kind === "identifier" && /^[a-z_][a-z_0-9]{0,62}$/i.test(name.text) ? `${verb} ${name.text}` : verb;
+}
+
+/** Synchronous even if no database request can get through. A slow turn can be sampled
+ * at its next query without taking a stack for each query in the normal case. */
+export function heldTurn(minMs: number, sample = false) {
+  const t = root.child;
+  if (!t || !live) return;
+  const heldMs = Math.floor(performance.now() - t.since);
+  if (heldMs < minMs) return;
+  if (sample) live.sample = true;
+  return { since: t.since, heldMs, waiting: root.line.length, started: live.started, settled: live.settled,
+    latest: operation(live.last), transaction: !!txOver(deepest(t)), from: t.from?.stack, site: live.site?.stack };
+}
+
+function deepest(t: Turn) { while (t.child) t = t.child; return t; }
+
 function hold(parent: Turn, t: Turn) {
   parent.child = t;
+  if (parent === root && turnWatch.seen) live = { started: 0, settled: 0, last: "", sample: false };
   t.parent = parent;
   t.held = true;
   t.since = performance.now();
@@ -123,7 +153,7 @@ function release(t: Turn) {
   const parent = t.parent!;
   t.held = false;
   t.loose = true;
-  if (parent === root) seen(t);
+  if (parent === root) { live = undefined; seen(t); }
   t.asked = 0;
   parent.child = null;
   parent.busy--;
@@ -248,8 +278,14 @@ export async function inTurn<T>(t: Turn, name: string, send: () => Promise<T>): 
   if (waits) { await waits; if (t.child) return asPart(); }
   t.busy++;
   t.last = name;
+  const work = live;
+  if (work) {
+    work.started++;
+    work.last = name;
+    if (work.sample) { work.site = here(inTurn); work.sample = false; }
+  }
   try { return await send(); }
-  finally { t.busy--; t.check(); }
+  finally { if (work) work.settled++; t.busy--; t.check(); }
 }
 
 /** The transaction this code runs in, if it is on `db`. */

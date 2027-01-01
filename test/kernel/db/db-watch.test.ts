@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { all, dbRead, dbThreads, dbTurn, oneAtATime, exec, one, openDb, run, startDbThreads, stopDbThreads, type Db } from "../../../src/core/db.ts";
+import { all, dbAfter, dbRead, dbThreads, dbTurn, oneAtATime, exec, one, openDb, run, startDbThreads, stopDbThreads, type Db } from "../../../src/core/db.ts";
 import { dbStats, resetDbStats, startDbWatch, takeDbWindow } from "../../../src/kernel/base/diagnostics/db-watch.ts";
 import { Readers } from "../../../src/kernel/db/engine.ts";
 import { threadWatch } from "../../../src/kernel/db/threads.ts";
-import { turnWatch } from "../../../src/kernel/db/turn.ts";
+import { currentTurn, inTurn, turnWatch } from "../../../src/kernel/db/turn.ts";
 
 let dir: string, db: Db;
 beforeEach(async () => {
@@ -16,10 +16,47 @@ beforeEach(async () => {
   await exec(db, "create table n(id integer primary key, v integer not null)");
   await run(db, "insert into n(id, v) values(1, 0)");
 });
-afterEach(async () => { threadWatch.spent = turnWatch.seen = turnWatch.again = undefined; vi.restoreAllMocks(); await stopDbThreads(db); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+afterEach(async () => { resetDbStats(); threadWatch.spent = turnWatch.seen = turnWatch.again = undefined; vi.restoreAllMocks(); await stopDbThreads(db); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 /** Counts for about as long as asked, whatever the machine. */
 const slowly = async (ms: number) => { const t = performance.now(); await all(db, SLOW, 200_000); const each = performance.now() - t; return Math.max(200_000, Math.round((200_000 * ms) / each)); };
 const SLOW = "with recursive c(x) as (select 1 union all select x + 1 from c where x < ?) select count(*) n from c";
+
+it("占用期间就能看出单次等待、连续查询和排队，诊断本身不查库", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const read = vi.spyOn(dbThreads(db)!, "read");
+  resetDbStats();
+  vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+  startDbWatch();
+  let releaseFirst!: () => void, releaseNext!: () => void;
+  const first = new Promise<void>(r => { releaseFirst = r; });
+  const next = new Promise<void>(r => { releaseNext = r; });
+  const work = dbTurn(async () => {
+    await inTurn(currentTurn()!, "select 'sensitive' from n where id = 98765", () => first);
+    await dbTurn(() => inTurn(currentTurn()!, "select v from n where who = ? -- private", () => next));
+  });
+  const waiting = dbAfter(() => {});
+  try {
+    expect(dbStats().holding).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(dbStats().holding).toMatchObject({ started: 1, settled: 0, waiting: 1, latest: "select n" });
+    expect(warn.mock.calls).toHaveLength(1);
+    releaseFirst();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(dbStats().holding).toMatchObject({ started: 2, settled: 1, waiting: 1, latest: "select n" });
+    expect(warn.mock.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(warn.mock.calls).toHaveLength(2);
+    expect(JSON.stringify([dbStats().holding, warn.mock.calls])).not.toMatch(/sensitive|98765|private/);
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    releaseFirst();
+    releaseNext();
+    await Promise.all([work, waiting]);
+    resetDbStats();
+    vi.useRealTimers();
+  }
+  expect(dbStats().holding).toBeUndefined();
+}, 10_000);
 
 it("a few slow queries at once do not keep the small ones waiting", async () => {
   const size = await slowly(1500), over: string[] = [];
