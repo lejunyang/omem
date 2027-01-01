@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.ts";
-import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
+import { type SearchOptions, search } from "../../context/search/search.ts";
 import { findObjects, modes, type ObjectResults } from "../../context/search/objects/lookup.ts";
 import { forAssistant } from "../../context/search/objects/present.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
@@ -75,13 +75,8 @@ async function codeVersionHead(ctx: ToolContext, hits: { type: string; sourceKin
   return lines.length ? `代码来自：\n${lines.join("\n")}\n\n` : "";
 }
 
-const sourceKinds: Record<string, HitType[]> = {
-  all: ["chunk", "page", "memory", "symbol", "requirement"],
-  sources: ["chunk", "symbol"],
-  pages: ["page"],
-  memories: ["memory"],
-  requirements: ["requirement"],
-};
+/** What each `scope` asks for (plan/scope.ts has the names). */
+const scopes: Record<string, string[]> = { sources: ["sources"], pages: ["pages"], memories: ["memory"], requirements: ["requirements"] };
 
 /** Only restricted embedders need the provenance of material delivered to the agent. */
 async function querySourceSpaces(ctx: ToolContext) {
@@ -155,9 +150,8 @@ export function registerSourceSearchTools() {
         observe,
         sourceSpaces: await querySourceSpaces(ctx),
         spaces: searchedSpaces,
-        types: sourceKinds[a.scope ?? "all"],
+        only: a.source_kind ? [a.source_kind, ...((a.scope ?? "all") === "all" ? ["pages", "memory", "requirements"] : [])] : scopes[a.scope ?? "all"],
         limit: a.limit ?? 12,
-        sourceKinds: a.source_kind ? [a.source_kind] : undefined,
         ...(underSpace ? { under: { space: underSpace, node: a.under! } } : {}),
         ...(onBranch ? {} : { overlays: await runOverlays(ctx) }),
       }, true);
@@ -186,7 +180,7 @@ export function registerSourceSearchTools() {
         unlisted = !extra.complete;
         if (extra.ids.length) {
           if (searchedSpaces) searchedSpaces = [...new Set([...searchedSpaces, ...extra.spaces])];
-          const more = await seqFlatMap(await search(ctx.app, a.query, { observe, spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }), async (h) => {
+          const more = await seqFlatMap(await search(ctx.app, a.query, { observe, spaces: extra.spaces, sourceIds: extra.ids, only: [a.source_kind ?? "sources"], routes: { symbol: false }, limit: a.limit ?? 12, userId: reader }), async (h) => {
               const access = h.sourceId ? await readerAccess(ctx.app, reader, h.sourceId) : null;
               if (!access) return [];
               if (access.kind === "doc" && access.allowed === "check") return [{ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）" }];
@@ -653,7 +647,7 @@ export function registerRecallTool() {
       const view = ctx.view;
       // Keep hit metadata for accounting after all recall filters have narrowed the returned memories.
       const hits = query
-        ? await viewSearch(ctx, query, { spaces: sp, types: ["memory"], limit: folder !== undefined || a.agent || a.tag || a.subject ? 100 : 20, includeHistory: a.include_history })
+        ? await viewSearch(ctx, query, { spaces: sp, only: ["memory"], limit: folder !== undefined || a.agent || a.tag || a.subject ? 100 : 20, includeHistory: a.include_history })
         : [];
       let mems = query
         ? await seqMap(hits, (h) => getMemory(ctx.app, h.id))

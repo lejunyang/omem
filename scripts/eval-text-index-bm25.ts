@@ -74,7 +74,7 @@ async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
       candidateIds = hits.map(h=>h.id);
       ranked = [...new Set(hits.map(hit => uriOf.get(hit.data.source_id)!).filter(Boolean))].slice(0, 50);
     } else {
-      const hits = await search(app, q.text, { userId: "owner", types: ["chunk"], limit: 50, perSource: 1, routes: { fts: 0.5, vector, asks: vector, symbol: false, plugins: false }, record: false, rerank: false });
+      const hits = await search(app, q.text, { userId: "owner", only: ["sources"], limit: 50, perSource: 1, routes: { fts: 0.5, vector, asks: vector, symbol: false, plugins: false }, record: false, rerank: false });
       ranked = hits.map(hit => uriOf.get(hit.sourceId!)!).filter(Boolean);
     }
     const ms = performance.now() - start; elapsed += ms; timings.push(ms);

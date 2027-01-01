@@ -64,7 +64,7 @@ export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<R
         continue;
       }
       const result = await askAs(app, userId, c.question, spaces, {
-        limit: 50, routes: { ...opts.routes, uses: !!opts.experience, findings: false }, rerank: opts.rerank,
+        limit: 50, routes: { ...opts.routes, uses: !!opts.experience, findings: false }, rerank: opts.rerank === false ? false : undefined,
         conversationId, experienceBefore: opts.experience ? c.asOf : undefined,
       });
       if (result.late.length) {

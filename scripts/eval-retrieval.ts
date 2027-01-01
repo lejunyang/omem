@@ -79,7 +79,7 @@ try {
   for (const q of queries) {
     const t = performance.now();
     const hits = await search(app, q.text, {
-      userId: "owner", types: ["chunk"], limit: 50, perSource: 1,
+      userId: "owner", only: ["sources"], limit: 50, perSource: 1,
       routes: { fts: vectorOnly ? false : ftsWeight, symbol: !vectorOnly, uses: false, findings: false, plugins: false },
     });
     times.push(performance.now() - t);

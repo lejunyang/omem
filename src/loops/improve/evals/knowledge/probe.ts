@@ -1,6 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { seqMap } from "../../../../core/seq.ts";
-import { listSources, SOURCE_KINDS } from "../../../../context/sources/store.ts";
+import { listSources } from "../../../../context/sources/store.ts";
 import { findObjects, isPage, modes } from "../../../../context/search/objects/lookup.ts";
 import { contextActive } from "../../../../kernel/modules/context-state.ts";
 import { askAs, spacesOf } from "../../worlds/retrieval/run.ts";
@@ -31,7 +31,7 @@ export async function lookup(app: App, input: Lookup): Promise<Probe> {
     // Never send private questions to plugin retrievers. Exclude the original answer even if it was captured as a material.
     const plain = input.arm === "text";
     const output = await askAs(app, input.user, input.query, spaces, {
-      limit: 50, types: ["chunk", "symbol", "page", "memory"], sourceKinds: SOURCE_KINDS.filter(k => k !== "conversation"),
+      limit: 50, only: ["sources", "pages", "memory"], kinds: { conversation: false },
       routes: { uses: false, findings: false, plugins: false, ...(plain ? { vector: false, asks: false, symbol: false } : {}) },
       rerank: plain ? false : undefined,
     });

@@ -4,6 +4,7 @@ import { all, type Db, iterate } from "../../../core/db.ts";
 import { seqMap } from "../../../core/seq.ts";
 import { json } from "../../../core/util.ts";
 import { readProcess } from "../read-process.ts";
+import { andNot, type SkipRule } from "../context-off.ts";
 import { storedScore } from "../vectors/vector-codec.ts";
 import type { RowPart, RowPlace } from "./kinds.ts";
 
@@ -20,11 +21,13 @@ export type NearQuery = {
   history?: boolean;
   /** 只在这些条目里找：一条只读查询，列 id。 */
   among?: { sql: string; params: SQLInputValue[] };
+  /** 不要的（context-off.ts），这里只用来去掉太旧的。 */
+  skip?: readonly SkipRule[];
   /** 比这个还远的不要。 */
   floor?: number;
   prefer?: NearPreference;
 };
-export type RowHit = { kind: string; item: string; part: RowPart; text: string; place: RowPlace; score: number };
+export type RowHit = { kind: string; item: string; part: RowPart; at: string; text: string; place: RowPlace; score: number };
 
 const OLDER = 0.07, HALF_LIFE_DAYS = 14, ELSEWHERE = 0.05;
 function farther(row: { space_id: string; at: string }, p: NearPreference) {
@@ -46,8 +49,10 @@ export async function scanRows(db: Db, q: Float32Array, o: NearQuery, drop?: (it
   if (!o.history) where.push("live = 1");
   if (o.spaces) { where.push(`space_id ${inJson}`); params.push(JSON.stringify(o.spaces)); }
   if (o.among) { where.push(`item in (${o.among.sql})`); params.push(...o.among.params); }
+  const skip = andNot(o.skip ?? [], { kind: "kind", at: "at" });
+  params.push(...skip.params);
   const lanes = o.lanes.map(l => ({ kinds: new Set(l.kinds), parts: new Set<string>(l.parts), limit: l.limit, best: new Map<string, { id: number; item: string; score: number }>() }));
-  for await (const r of iterate<Scored>(db, `select id,kind,item,part,space_id,at,embedding from search_rows where ${where.join(" and ")}`, ...params)) {
+  for await (const r of iterate<Scored>(db, `select id,kind,item,part,space_id,at,embedding from search_rows where ${where.join(" and ")}${skip.sql}`, ...params)) {
     let score = storedScore(q, r.embedding);
     if (score === -Infinity) continue;
     if (o.prefer) score -= farther(r, o.prefer);
@@ -68,11 +73,11 @@ export async function scanRows(db: Db, q: Float32Array, o: NearQuery, drop?: (it
     }
     return kept.slice(0, l.limit);
   });
-  const rows = new Map((await all<{ id: number; kind: string; item: string; part: RowPart; text: string; place: string | null }>(db,
-    `select id,kind,item,part,text,place from search_rows where id ${inJson}`, JSON.stringify([...new Set(picked.flat().map(h => h.id))]))).map(r => [r.id, r]));
+  const rows = new Map((await all<{ id: number; kind: string; item: string; part: RowPart; at: string; text: string; place: string | null }>(db,
+    `select id,kind,item,part,at,text,place from search_rows where id ${inJson}`, JSON.stringify([...new Set(picked.flat().map(h => h.id))]))).map(r => [r.id, r]));
   return picked.map(list => list.flatMap(({ id, score }) => {
     const r = rows.get(id);
-    return r ? [{ kind: r.kind, item: r.item, part: r.part, text: r.text, place: json<RowPlace>(r.place, {}), score }] : [];
+    return r ? [{ kind: r.kind, item: r.item, part: r.part, at: r.at, text: r.text, place: json<RowPlace>(r.place, {}), score }] : [];
   }));
 }
 

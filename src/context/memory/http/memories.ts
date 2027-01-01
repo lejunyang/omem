@@ -43,7 +43,7 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
     const readable = o.space ? undefined : ids ?? undefined;
     const filters = { viewer: who(req), spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review };
     if (!o.q) return listMemories(app, { ...filters, limit: 5000 });
-    const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, types: ["memory"], limit: 100, includeHistory: filters.status !== "active" });
+    const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, only: ["memory"], limit: 100, includeHistory: filters.status !== "active" });
     // One lookup applies the same filters as the ordinary list. Keep the order of the search hits.
     const matches = await listMemories(app, { ...filters, ids: hits.map(h => h.id) });
     const byId = new Map(matches.map(m => [m.id, m]));

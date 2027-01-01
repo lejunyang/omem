@@ -116,7 +116,7 @@ async function itemLines(app: App, userId: string, input: TriageInput, spaces: s
 async function hitLines(app: App, text: string, spaces: string[] | null, userId: string) {
   try {
     const { search } = await import("../../context/search/search.ts");
-    const hits = await search(app, truncate(text, 300), { userId, ...(spaces ? { spaces } : {}), types: ["memory", "page"], limit: LIMITS.hits });
+    const hits = await search(app, truncate(text, 300), { userId, ...(spaces ? { spaces } : {}), only: ["memory", "pages"], limit: LIMITS.hits });
     return hits.map((h) => `- [${h.type === "memory" ? "记忆" : "页面"}] ${truncate(h.title || h.path, 50)}：${truncate(h.snippet.replace(/\s+/g, " "), 90)}`);
   } catch (e) {
     console.warn("[omem] 分诊时检索相关资料失败：", (e as Error).message);

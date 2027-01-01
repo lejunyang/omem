@@ -1,5 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { now } from "../../../../core/util.ts";
+import { routeWeights } from "../../../../context/search/plan/plan.ts";
+import { searchScope } from "../../../../context/search/plan/scope.ts";
 import { embeddingStatus } from "../../../../context/search/vectors/embeddings.ts";
 import { checkAccess, type AccessCheck } from "./access.ts";
 import { judgePool, RELEVANT, type Judge, type Judgments } from "./judgments.ts";
@@ -68,7 +70,7 @@ async function warnings(app: App, figures: ConfigFigures[], configs: RetrievalCo
   else {
     if (vectors.pending) out.push(`还有 ${vectors.pending} 段没有向量，用到向量的配置分数偏低。`);
     for (const [i, c] of configs.entries())
-      if (c.search?.routes?.vector !== false && (c.search?.types ?? ["chunk"]).includes("chunk") && !figures[i].via["语义"]) out.push(`“${c.label}”没有一条结果来自向量，先查向量模型能不能用。`);
+      if (routeWeights(c.search?.routes).vector && searchScope({ only: c.search?.only }).materials && !figures[i].via["语义"]) out.push(`“${c.label}”没有一条结果来自向量，先查向量模型能不能用。`);
   }
   for (const f of figures) if (f.late.length) out.push(`“${f.label}”有 ${f.late.length} 题重跑一次后还是缺了一路（${[...new Set(f.late.flatMap((l) => l.parts))].join("、")}），这些题的顺序不可信。`);
   return out;

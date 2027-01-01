@@ -75,7 +75,7 @@ export async function draftUnanswerable(app: App, passages: readonly Passage[], 
       task(`出一道读这段材料的人很自然会接着问、但这段材料没有回答的题：同一件事的另一个数字、条件、时间、负责的人或原因。${ALONE}`, `{"question": "问题"}`)].join("\n\n"));
     const question = text(told?.question);
     if (!question) return null;
-    const hits = await seqFlatMap(await search(app, question, { ...scope, types: ["chunk"], limit: LOOK, record: false, visible: async id => await sourceVisible(app, scope.userId, id) === true }), async h => { const said = h.sourceId && h.lineStart ? await citedText(app, { source: h.sourceId, from: h.lineStart, to: h.lineEnd ?? h.lineStart }) : null; return said ? [`${await flagged(app, h.sourceId!, h.lineStart!, h.lineEnd ?? h.lineStart!)}${said}`] : []; });
+    const hits = await seqFlatMap(await search(app, question, { ...scope, only: ["sources"], routes: { symbol: false }, limit: LOOK, record: false, visible: async id => await sourceVisible(app, scope.userId, id) === true }), async h => { const said = h.sourceId && h.lineStart ? await citedText(app, { source: h.sourceId, from: h.lineStart, to: h.lineEnd ?? h.lineStart }) : null; return said ? [`${await flagged(app, h.sourceId!, h.lineStart!, h.lineEnd ?? h.lineStart!)}${said}`] : []; });
     if (!hits.length) return question;
     const known = await ask<{ answered?: unknown }>(`查有没有答案：${question}`, () => {
       const { note, put } = fence();

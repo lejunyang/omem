@@ -300,7 +300,7 @@ watch(linkQuery, (v) => {
   clearTimeout(linkTimer);
   if (!v.trim()) return void (linkHits.value = []);
   linkTimer = setTimeout(async () => {
-    const r = await get<{ hits: typeof linkHits.value }>(`/api/search?q=${encodeURIComponent(v.trim())}&space=*&types=requirement&limit=12`).catch(() => ({ hits: [] }));
+    const r = await get<{ hits: typeof linkHits.value }>(`/api/search?q=${encodeURIComponent(v.trim())}&space=*&kinds=requirements&limit=12`).catch(() => ({ hits: [] }));
     linkHits.value = r.hits.filter((h) => h.id !== selectedId.value);
   }, 250);
 });

@@ -3,7 +3,7 @@ import { MysqlTextIndex } from "./mysql/mysql-text-index.ts";
 import { dbBackend } from "../../core/db.ts";
 import { SQLiteTextIndex } from "./sqlite-text-index.ts";
 import { postgresTextSwitch } from "./postgres/postgres-text-switch.ts";
-import type { ClassRule } from "../../kernel/modules/context-classes.ts";
+import type { SkipRule } from "./context-off.ts";
 import { reindexTextBatch } from "./text-reindex.ts";
 
 /** 材料的片段，和其余内容的行（rows/）。 */
@@ -25,16 +25,13 @@ export type TextVisibility = {
   among?: { sql: string; params: (string | number)[] };
   /** Chunks only: originals readable through a share entry, searched besides `spaces` (none of the rest of their space). */
   entrySources?: EntrySource[];
-  /**
-   * Chunks only: closed subclasses to leave out before the limit (search/context-off.ts), by rules on the source's
-   * kind and uri. Absent while every kind is on.
-   */
-  excludeClasses?: readonly ClassRule[];
+  /** Left out before the limit (search/context-off.ts): kinds that are off or were not asked for, what is too old. */
+  skip?: readonly SkipRule[];
 };
 export type TextQuery = { terms: string[]; spaces?: string[]; limit: number; visibility?: TextVisibility; weights?: [number, number] };
 export type TextData = {
-  chunk: { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; stitle: string; line_start: number; line_end: number; text: string; attention: string | null; hash: string };
-  row: { id: number; kind: string; item: string; part: string; space_id: string; place: string | null };
+  chunk: { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; stitle: string; line_start: number; line_end: number; text: string; attention: string | null; hash: string; at: string };
+  row: { id: number; kind: string; item: string; part: string; space_id: string; at: string; place: string | null };
 };
 export type TextMatch<K extends TextKind> = { id: string; rank: number; score: number; data: TextData[K] };
 export type TextBatch = { after: string; limit: number };

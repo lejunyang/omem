@@ -50,7 +50,7 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   const ranked = async (type: "chunk" | "page", weight: number, by: "vector" | "findings" | { origin: string; near: number } = "vector", kinds: readonly string[] = KINDS) => {
     const from = typeof by === "string" ? undefined : by;
     const hits = await visibleHits(app, o.userId, await search(app, o.about, {
-      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), types: [type], sourceKinds: [...kinds],
+      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), only: type === "page" ? ["pages"] : kinds,
       routes: { fts: false, text: false, symbol: false, plugins: false, vector: by === "vector", asks: by === "vector", findings: by === "findings", uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
     }));
     return { weight, hits: past ? (await past.hits(hits)).slice(0, POOL) : hits };

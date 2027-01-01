@@ -33,10 +33,6 @@ if ${hasFiles} then
 end if;`;
     return `${clear}\n${fill}`;
   }
-  if (name.startsWith("asks_")) {
-    return source.replaceAll("json_each(new.asks)", () => "json_table(new.asks,'$[*]' columns(value longtext path '$'))")
-      .replace("))); update", ")) j); update");
-  }
   return source.replaceAll("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", now)
     .replaceAll("json_array_length(", "json_length(").replaceAll("json_extract(new.added,'$[#-1]", "json_value(new.added,'$[last]")
     .replaceAll("new.next", 'new."next"');

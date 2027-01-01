@@ -10,7 +10,7 @@ import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { untilAbort } from "../../core/util.ts";
 import { embedders, retrievers, rerankers, type RegisteredReranker } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import type { CallContext, RetrievalKind, RetrievalRef } from "../../kernel/modules/plugins/types.ts";
-import type { Hit, HitType, SearchOptions } from "./search.ts";
+import type { Hit, SearchOptions } from "./search.ts";
 
 type Status = { lastMs: number; lastError: string | null };
 const recent = new WeakMap<object, Status>();
@@ -65,14 +65,14 @@ async function memberSearchAccess(app: App, userId: string) {
   return { spaces: access.spaces.map(s => s.id), allows: (id: string, k: RetrievalKind) => !!access.source(viewCap[k], id) };
 }
 
-export async function retrieve(app: App, query: string, opts: SearchOptions, types: Set<HitType>, excluded: Set<string>): Promise<Retrieved[]> {
+export async function retrieve(app: App, query: string, opts: SearchOptions, asked: ReadonlySet<RetrievalKind>, excluded: Set<string>): Promise<Retrieved[]> {
   const { userId } = opts;
   const access = opts.shared ?? await memberSearchAccess(app, userId);
   const scope = access.spaces.filter(id => (!opts.spaces || opts.spaces.includes(id)) && !excluded.has(id));
   const routes = await Promise.all(app.config.search.retrievers.map(async cfg => dbTurn(async () => {
     const entry = retrievers.get(cfg.provider);
     if (!entry) return;
-    const requested = kinds.filter(k => types.has(k) && (!cfg.kinds || cfg.kinds.includes(k)));
+    const requested = kinds.filter(k => asked.has(k) && (!cfg.kinds || cfg.kinds.includes(k)));
     const spaces = scope.filter(id => requested.some(k => access.allows(id, k)) && (!cfg.spaces || cfg.spaces.includes(id)) && (!entry.spaces.length || entry.spaces.includes(id)));
     if (!spaces.length || !requested.length) return;
     const allowedKinds = requested.filter(k => spaces.some(id => access.allows(id, k)));
