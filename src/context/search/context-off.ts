@@ -25,8 +25,8 @@ const skipped = (rules: readonly SkipRule[], record: ClassRecord & { at: string 
   matchesClassRule(rule, record) && !unless?.some(r => matchesClassRule(r, record)) && (!before || record.at < before));
 
 export const sourceColumns = (alias: string) => ({ kind: `${alias}.kind`, uri: `${alias}.uri`, at: `${alias}.updated_at` });
-/** 片段连着它的材料（chunks c join sources s）时用的列。 */
-export const PASSAGE = sourceColumns("s");
+/** 片段连着它的材料（chunks c join sources s）时用的列。群聊看那一段里最晚的一条消息：常有人说话的群，自己的更新时间总是今天。 */
+export const PASSAGE = { ...sourceColumns("s"), at: "coalesce(c.at, s.updated_at)" };
 
 /**
  * 向量扫描里跳过不要的片段：只在一行的分数够进前 K 时才问它属于哪份材料（主键查一次，记下），
