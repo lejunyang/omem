@@ -43,7 +43,7 @@ import { memberToolAccess, trimTools } from "../../identity/tools.ts";
 import { readersFor } from "../../identity/run-subjects.ts";
 import { listAgentSpecs, DEFAULT_SPEC_TOOLS, hiddenGroupMembers, skillsOutsideScope, type AgentSpec, type McpServerSpec } from "../prompt/specs.ts";
 import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/skills/skill-suggest.ts";
-import { DIRECT_ALL, expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
+import { DIRECT_ALL, expandTools, SEARCH_PLAN_TOOLS, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
 import { GUEST_ROLES, roleOverlay, packagedRoleText } from "../prompt/builtin-roles.ts";
 import { guestCommandsNote, guestToolForbidden } from "../prompt/guest-policy.ts";
 import { agentToolEnv, backendEnv, backendPath } from "../../../agents/tool-cli.ts";
@@ -331,7 +331,7 @@ export async function prepareRun(
   const planBatch = input.runId && !input.shadow && extensions("decisionPlan").find(p => p.proposer === roleName &&
     (!p.handling || (!spec && !input.guestTurn && input.addTools?.includes(p.handling.tool))));
   if (planBatch && planBatch.handling) tools.add("propose_decision_plan");
-  if (!planChat) tools.delete("save_decision_plan");
+  if (!planChat) for (const t of ["save_decision_plan", ...SEARCH_PLAN_TOOLS]) tools.delete(t);
   if (!planBatch) tools.delete("propose_decision_plan");
   if (!planChat && !planBatch) tools.delete("read_decision_plan");
   if (input.guestTurn || spec || roleName !== "assistant" || input.shadow || input.scene?.chat !== true)

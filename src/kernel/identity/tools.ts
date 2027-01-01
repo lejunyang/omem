@@ -52,6 +52,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   // notifies the person the run is for, about their own items; staying quiet only hides that run's answer.
   notify: "ask.send", stay_quiet: "ask.send",
   read_decision_plan: "ask.send", save_decision_plan: "ask.send", propose_decision_plan: "ask.send",
+  // The handlers check who may see and set which place; whoever may not gets a proposal to whoever may.
+  read_search_plan: "search.use", try_search_plan: "search.use", save_search_plan: "search.use",
   // Hand-ins of runs a member's 关注 starts as him (channels/listen-member.ts): the handlers take them only from their own run kind.
   listen_triage: "ask.send", first_look_outcome: "ask.send",
   // Judging where material belongs: the archivist's runs (the owner's) and a 整理 run, a member's too over their own

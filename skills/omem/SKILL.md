@@ -76,6 +76,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `proposals` | 统一读取提议、提出内容晋升；人工决定走网页或卡片 | [references/proposals.md](references/proposals.md) |
 | `web` | 外部搜索与读取正文，结果用于找线索 | [references/web.md](references/web.md) |
 | `read` | 查找与阅读材料：空间列表、检索、读材料和目录、代码符号、聊天会话 | [references/sources.md](references/sources.md) |
+| `search-plan` | 检索方式：搜索时先看哪类、哪类不查、只看多久以内的，拿真实问题试过再存（只给主助手） | 同上 |
 | `collect` | 收进材料：导入网址和飞书文档、笔记、工作文件、整理一批材料、按目录读知识库 | 同上 |
 | `curate` | 空间与材料治理：建空间、接仓库、空间关联、关注程度与标注、材料归档 | 同上 |
 | `memory` | 查、写、更正、撤回记忆，记忆目录 | [references/memory.md](references/memory.md) |

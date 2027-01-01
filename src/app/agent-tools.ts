@@ -5,6 +5,7 @@ import { registerSuperviseReportTool, registerLongTaskTools } from "../loops/sup
 import { registerRepositoryTools } from "../loops/coding/tools/spaces.ts";
 import { registerAccessTools } from "../kernel/tools/access.ts";
 import { registerSourceSearchTools, registerSourceScanTools } from "./tools/search.ts";
+import { registerSearchPlanTools } from "../context/search/tools/plan.ts";
 import { registerPeerTools } from "../kernel/tools/peers.ts";
 import { registerFindToDeleteTool } from "../context/erasure/tools/find.ts";
 import { registerSourceOutlineTool, registerAttentionTools } from "../context/sources/tools/catalog.ts";
@@ -76,6 +77,7 @@ function registerBuiltInTools() {
   registerRepositoryTools();
   registerAccessTools();
   registerSourceSearchTools();
+  registerSearchPlanTools();
   registerPeerTools();
   registerSourceOutlineTool();
   registerSourceScanTools();
