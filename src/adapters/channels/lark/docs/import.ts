@@ -18,6 +18,7 @@ import { larkActing } from "../lark-cli.ts";
 import { type LarkDocMeta, normalizeDocUrl, fetchDoc, label, type Ctx, localize } from "./content.ts";
 import { newMediaCost, noteMediaCost } from "./media.ts";
 import { docLinks, childPages, findLarkDoc, rewriteDocUrls, rewriteLinks } from "./links.ts";
+import type { WikiCrawl, WikiNode } from "./lark-wiki.ts";
 import { larkConfig } from "../module/config.ts";
 
 export const MISSING_PREFIX = "lark_doc_missing:reader:";
@@ -93,6 +94,19 @@ export async function refreshLarkWikiLocation(app: App, id: string) {
   if (node) await linkWikiSource(app, node.nodeToken, id);
   if (meta.wikiMetadataError) throw new Error(meta.wikiMetadataError);
   return meta;
+}
+
+/** A split directory keeps its own originals. Check only the requested space and the same
+ * accessible directory that an import would use, never every copy of this document. */
+export async function wikiPageCaptured(app: App, crawl: Pick<WikiCrawl, "spaceId" | "wikiSpaceId">, url: string, node: WikiNode) {
+  const hasCopy = async (space: string) => !!(await findLarkDoc(app, space, url)
+    ?? (node.objToken ? await findLarkDoc(app, space, `${new URL(url).origin}/docx/${node.objToken}`) : undefined));
+  if (await hasCopy(crawl.spaceId)) return true;
+  if (!crawl.wikiSpaceId || node.spaceId !== crawl.wikiSpaceId || node.nodeType === "shortcut") return false;
+  const home = await kbHomeFor(app, {
+    wikiSpaceId: node.spaceId, wikiNodeToken: node.nodeToken, wikiParentNodeToken: node.parentNodeToken,
+  }, crawl.spaceId, larkActing()?.userId);
+  return !!home?.dir && home.space !== crawl.spaceId && await hasCopy(home.space);
 }
 
 export async function importLarkDocument(app: App, spaceId: string, input: string, opts: ImportOpts = {}): Promise<LarkDocResult> {

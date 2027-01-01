@@ -16,6 +16,7 @@ import { configSchema } from "../../../../../src/core/config.ts";
 import { listNotifications } from "../../../../../src/kernel/asks/notify.ts";
 import { runPeerCommand } from "../../../../../src/kernel/peers/peer-exec.ts";
 import { createSpace, findSpace } from "../../../../../src/core/spaces.ts";
+import { setDirHome } from "../../../../../src/context/sources/intake/kb-home.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";
@@ -276,6 +277,30 @@ describe("feishu knowledge bases: reading and digesting", () => {
     expect(Object.fromEntries(splitBudget([kb("a", "normal"), kb("b", "normal"), kb("c", "normal")], 2))).toEqual({ a: 1, b: 1, c: 0 });
     expect(Object.fromEntries(splitBudget([kb("f", "low", 8), kb("h", "high"), kb("n", "normal")], 10))).toEqual({ f: 8, h: 2, n: 0 });
     expect(Object.fromEntries(splitBudget([kb("f", "normal", 50)], 10))).toEqual({ f: 10 });
+  });
+
+  it("目录分到其他空间后，整库续读跳过该空间的原文，也能发现它下面的新页", async () => {
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    await createSpace(app, { id: "project-b", name: "项目 B", kind: "project" });
+    const space = "kb-a";
+    const calls = fakeLark({ kbs: [{ id: space, name: "项目手册" }], nodes: {
+      guide: { space, title: "使用说明" },
+      detail: { space, title: "订单", parent: "guide" },
+      extra: { space, title: "订单变更", parent: "detail" },
+    } });
+    await discoverKnowledgeBases(app);
+    await kbAction(app, space, { action: "map", space: "project-a" });
+    await setDirHome(app, "guide", "project-b");
+    for (const token of ["guide", "detail"]) {
+      await importLarkDocument(app, "project-a", `${ORIGIN}/wiki/${token}`, { depth: 0 });
+    }
+    calls.length = 0;
+    const result = await readKnowledgeDaily(app, { limit: 5 });
+    expect(result.results[0]).toMatchObject({ known: 2, read: 1, failed: 0, done: true });
+    expect(calls.filter(c => c[1] === "+fetch")).toHaveLength(1);
+    const stored = await all(app.db, "select space_id from sources where kind = 'doc' and deleted_at is null");
+    expect(stored.map(s => s.space_id)).toEqual(["project-b", "project-b", "project-b"]);
   });
 
   it("reads each knowledge base's share, passes over pages the space has, gives a finished one's share to the others; what was read waits for the digest", async () => {
