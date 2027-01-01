@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { get, onServerEvent, onServerResync, post } from "../../../api";
-import Icon from "../../../ui/Icon.vue";
-import Skeleton from "../../../ui/Skeleton.vue";
-import { fmtTime, toast } from "../../../store";
-import { filesOf, rangeName, SKIM, WHY, type TourRange, type TourSkim, type TourView } from "../lib/tour";
+import { get, onServerEvent, onServerResync, post } from "../../../../api";
+import Icon from "../../../../ui/Icon.vue";
+import Skeleton from "../../../../ui/Skeleton.vue";
+import { fmtTime, toast } from "../../../../store";
+import { filesOf, rangeName, SKIM, WHY, type NotesChange, type TourNotes, type TourRange, type TourSkim, type TourView } from "../../lib/tour";
+import TourFinish from "./TourFinish.vue";
 import TourSegment from "./TourSegment.vue";
+import TourTalk from "./TourTalk.vue";
 
 /**
  * The run page's “导读” tab (docs/v2/loops/coding/code-tour.md): the background on one screen, then
  * the change a step at a time in the order it is easiest to follow, each piece of code beside what it
- * does and why, then what can be skimmed. Written only when someone presses the button. It shows the
+ * does and why, then what can be skimmed. Each piece can be asked about and marked as understood, and the
+ * last page gathers what the reader noted; all of that is theirs and stays when the tour is written anew. Written only when someone presses the button. It shows the
  * change it was written for; when the code has moved on since, it says so and offers a new one.
  */
-const props = defineProps<{ runId: string; rootId: string; canWrite: boolean; spaceName: (id: string) => string }>();
+const props = defineProps<{ runId: string; rootId: string; canWrite: boolean; canFix: boolean; spaceName: (id: string) => string }>();
+const emit = defineEmits<{ started: [runId: string] }>();
 const data = ref<TourView | null>(null);
 const failed = ref<string | null>(null);
 let seq = 0;
@@ -22,20 +26,26 @@ async function load() {
   try {
     const r = await get<TourView>(`/api/runs/${props.runId}/tour`);
     if (request !== seq) return;
+    // Back where this reader left off, here or in the editor.
+    const first = !data.value;
     data.value = r;
     failed.value = null;
+    if (first && r.notes?.step && order.value.includes(r.notes.step)) at.value = r.notes.step;
   } catch (e) {
     if (request === seq) failed.value = (e as Error).message;
   }
 }
 const at = ref("bg");
 watch(() => props.rootId, () => { data.value = null; at.value = "bg"; });
-watch(() => props.runId, () => void load(), { immediate: true });
 const off = onServerEvent((e) => {
   if (e.type === "run" && e.runId === data.value?.running?.id) {
     if (e.status === "failed") toast("代码导读没有写完，可以再生成一次", "error");
     void load();
-  } else if (e.type === "changed" && (e as { entity?: string; id?: string }).entity === "code-task" && (e as { id?: string }).id === props.rootId) void load();
+  } else if (e.type === "changed" && (e as { id?: string }).id === props.rootId) {
+    const entity = (e as { entity?: string }).entity;
+    if (entity === "code-task") void load();
+    else if (entity === "code-tour") void loadNotes();
+  } else if (waiting.value && ((e.type === "run" && ["done", "failed", "cancelled"].includes(e.status)) || (e.type === "conversation" && e.conversationId === notes.value?.conversationId))) void loadNotes();
 });
 const offResync = onServerResync(() => void load());
 onBeforeUnmount(() => { ++seq; off(); offResync(); });
@@ -54,26 +64,61 @@ async function write() {
   }
 }
 
+// ---- what this reader makes of it -------------------------------------------------------------------
+const notes = computed(() => data.value?.notes ?? null);
+const waiting = computed(() => !!notes.value?.questions.some((q) => q.answer.state === "waiting"));
+let notesSeq = 0;
+/** The newest answer wins: a change made here is not undone by a list asked for before it. */
+async function takeNotes(request: Promise<TourNotes>): Promise<boolean> {
+  const n = ++notesSeq, run = props.runId;
+  try {
+    const r = await request;
+    if (n === notesSeq && run === props.runId && data.value) data.value = { ...data.value, notes: r };
+    return true;
+  } catch (e) {
+    toast((e as Error).message, "error");
+    return false;
+  }
+}
+const loadNotes = () => (data.value?.tour ? takeNotes(get<TourNotes>(`/api/runs/${props.runId}/tour/notes`)) : Promise.resolve(false));
+const change = (c: NotesChange) => takeNotes(post<TourNotes>(`/api/runs/${props.runId}/tour/notes`, c));
+const putting = ref(false);
+async function question(text: string, key?: string) {
+  if (putting.value) return;
+  putting.value = true;
+  await takeNotes(post<TourNotes>(`/api/runs/${props.runId}/tour/questions`, { text, ...(key ? { key } : {}) }));
+  putting.value = false;
+}
+const author = computed(() => (data.value?.branchReview ? "作者" : "编码 Agent"));
+const pieceAt = (s: string, i: number) => notes.value?.pieces.find((p) => p.step === s && p.index === i);
+const readOf = (s: string) => { const list = notes.value?.pieces.filter((p) => p.step === s) ?? []; return list.length > 0 && list.every((p) => p.read); };
+const readCount = computed(() => notes.value?.pieces.filter((p) => p.read).length ?? 0);
+const about = (key: string | undefined) => ({ questions: notes.value?.questions.filter((q) => q.key === (key ?? null)) ?? [], items: notes.value?.items.filter((x) => !!key && x.key === key) ?? [] });
+const noted = computed(() => notes.value?.items.filter((x) => !x.sent).length ?? 0);
+
 const tour = computed(() => data.value?.tour ?? null);
 const files = computed(() => filesOf(data.value?.patches ?? []));
 const multi = computed(() => new Set((data.value?.patches ?? []).map((p) => p.space)).size > 1);
 const fileOf = (r: TourRange) => files.value.get(`${r.space}:${r.file}`);
 const stepAt = computed(() => tour.value?.steps.findIndex((s) => s.id === at.value) ?? -1);
 const step = computed(() => tour.value?.steps[stepAt.value] ?? null);
-watch(tour, (t) => { if (t && at.value !== "bg" && at.value !== "skim" && !t.steps.some((s) => s.id === at.value)) at.value = "bg"; });
-const order = computed(() => ["bg", ...(tour.value?.steps.map((s) => s.id) ?? []), "skim"]);
+watch(tour, (t) => { if (t && !["bg", "skim", "end"].includes(at.value) && !t.steps.some((s) => s.id === at.value)) at.value = "bg"; });
+const order = computed(() => ["bg", ...(tour.value?.steps.map((s) => s.id) ?? []), "skim", "end"]);
+watch(() => props.runId, () => void load(), { immediate: true });
 const body = ref<HTMLElement | null>(null);
-async function go(id: string) {
+async function go(id: string, key?: string) {
   at.value = id;
+  if (notes.value && notes.value.step !== id) void change({ do: "step", step: id });
   await nextTick();
-  body.value?.scrollIntoView({ block: "start" });
+  (key ? document.getElementById(`tour-${key}`) ?? body.value : body.value)?.scrollIntoView({ block: "start" });
 }
 const move = (by: number) => go(order.value[order.value.indexOf(at.value) + by]);
 
 const whys = computed(() => tour.value?.steps.flatMap((s) => s.segments.flatMap((g) => g.why.map((w) => ({ w, g, step: s })))) ?? []);
 const counts = computed(() => (Object.keys(WHY) as (keyof typeof WHY)[]).map((k) => ({ k, n: whys.value.filter((x) => x.w.source === k).length })).filter((x) => x.n));
-/** What nobody said why: to be asked of whoever wrote it. */
-const questions = computed(() => whys.value.filter((x) => x.w.source === "none"));
+/** To be asked of whoever wrote it: what nobody said why, and what the reader added. */
+const toAsk = computed(() => notes.value?.items.filter((x) => x.kind === "ask" && !x.sent) ?? []);
+const stepOf = (key: string | null) => notes.value?.pieces.find((p) => p.key === key)?.step;
 const groups = computed(() => {
   const m = new Map<TourSkim["reason"], TourSkim[]>();
   for (const s of tour.value?.skim ?? []) m.set(s.reason, [...(m.get(s.reason) ?? []), s]);
@@ -102,8 +147,10 @@ const canWriteNow = computed(() => props.canWrite && !!data.value && !data.value
         <div class="cols">
           <nav class="rail" aria-label="导读的步骤">
             <button type="button" :class="{ on: at === 'bg' }" :aria-current="at === 'bg' ? 'step' : undefined" @click="go('bg')"><span class="no">·</span>背景</button>
-            <button v-for="(s, i) in tour.steps" :key="s.id" type="button" :class="{ on: at === s.id }" :aria-current="at === s.id ? 'step' : undefined" @click="go(s.id)"><span class="no">{{ i + 1 }}</span><span>{{ s.title }}</span></button>
+            <button v-for="(s, i) in tour.steps" :key="s.id" type="button" :class="{ on: at === s.id }" :aria-current="at === s.id ? 'step' : undefined" @click="go(s.id)"><span class="no" :class="{ read: readOf(s.id) }"><Icon v-if="readOf(s.id)" name="check" :size="14" aria-label="看懂了" /><template v-else>{{ i + 1 }}</template></span><span>{{ s.title }}</span></button>
             <button type="button" :class="{ on: at === 'skim' }" :aria-current="at === 'skim' ? 'step' : undefined" @click="go('skim')"><span class="no">·</span>可以略读</button>
+            <button type="button" :class="{ on: at === 'end' }" :aria-current="at === 'end' ? 'step' : undefined" @click="go('end')"><span class="no">·</span><span>收尾<span v-if="noted" class="muted small"> {{ noted }} 条</span></span></button>
+            <p v-if="notes" class="muted small prog">看懂 {{ readCount }} / {{ notes.pieces.length }} 段</p>
           </nav>
           <div ref="body" class="body">
             <template v-if="at === 'bg'">
@@ -120,21 +167,28 @@ const canWriteNow = computed(() => props.canWrite && !!data.value && !data.value
                 <h3>先看这几处</h3>
                 <ul class="plain"><li v-for="(w, i) in tour.background.watch" :key="i">{{ w.text }}<button v-if="w.step && tour.steps.some((s) => s.id === w.step)" class="lnk" @click="go(w.step)">第 {{ tour.steps.findIndex((s) => s.id === w.step) + 1 }} 步 →</button></li></ul>
               </section>
-              <section v-if="tour.background.missing.length || questions.length" class="card pad sec">
+              <section v-if="tour.background.missing.length || toAsk.length" class="card pad sec">
                 <template v-if="tour.background.missing.length"><h3>要求了，代码里没有</h3><ul class="plain"><li v-for="m in tour.background.missing" :key="m">{{ m }}</li></ul></template>
-                <template v-if="questions.length"><h3>要问作者的</h3><ul class="plain"><li v-for="(x, i) in questions" :key="i">{{ x.w.text }}<button class="lnk" @click="go(x.step.id)">{{ name(x.g) }}</button></li></ul></template>
+                <template v-if="toAsk.length"><h3>要问{{ author }}的</h3><ul class="plain"><li v-for="x in toAsk" :key="x.id">{{ x.text }}<button v-if="x.where && stepOf(x.key)" class="lnk" @click="go(stepOf(x.key)!, x.key!)">{{ name(x.where) }}</button></li></ul></template>
               </section>
               <section class="card pad sec">
                 <h3>这份导读有多少依据</h3>
                 <p class="small"><span v-for="c in counts" :key="c.k" class="count"><span class="badge" :class="WHY[c.k].cls">{{ WHY[c.k].text }}</span> {{ c.n }} 条</span></p>
                 <p class="muted small">标“有记录”和“编码者自述”的，引文都逐字核对过。{{ tour.lines }} 行改动，{{ tour.covered === tour.lines ? "每一行都讲到或列在可以略读里" : `${tour.lines - tour.covered} 行没讲到，列在“可以略读”的最前面` }}。写于 {{ fmtTime(tour.at) }}。</p>
               </section>
+              <section v-if="notes" class="card whole" aria-label="问整个改动">
+                <TourTalk :asks="[]" :author="author" :busy="putting" v-bind="about(undefined)" @change="change" @ask="question" />
+              </section>
             </template>
 
             <template v-else-if="step">
               <header class="sh"><h3>{{ stepAt + 1 }}. {{ step.title }}</h3><p v-if="step.about">{{ step.about }}</p><p v-if="step.tags.length" class="tags"><span v-for="t in step.tags" :key="t" class="badge">{{ t }}</span></p></header>
-              <TourSegment v-for="(g, i) in step.segments" :key="`${step.id}-${i}`" :seg="g" :file="fileOf(g)" :run-id="runId" :repo="multi ? spaceName(g.space) : undefined" :fresh="!data.stale" />
+              <TourSegment v-for="(g, i) in step.segments" :key="`${step.id}-${i}`" :seg="g" :file="fileOf(g)" :run-id="runId" :id="`tour-${pieceAt(step.id, i)?.key ?? i}`" :read="pieceAt(step.id, i)?.read" :repo="multi ? spaceName(g.space) : undefined" :fresh="!data.stale">
+                <TourTalk v-if="pieceAt(step.id, i)" :piece-key="pieceAt(step.id, i)!.key" :read="pieceAt(step.id, i)!.read" :asks="g.ask ?? []" :author="author" :space="g.space" :busy="putting" :hint="g.shape && ['merge', 'remove'].includes(g.shape.verdict) ? g.shape.text : undefined" v-bind="about(pieceAt(step.id, i)!.key)" @change="change" @ask="question" />
+              </TourSegment>
             </template>
+
+            <TourFinish v-else-if="at === 'end' && notes" :run-id="runId" :tour="tour" :notes="notes" :branch-review="data.branchReview" :can-fix="canFix" :author="author" :name="name" :change="change" @go="go" @started="(id) => emit('started', id)" />
 
             <template v-else>
               <section v-if="tour.missed.length" class="card pad sec missed">
@@ -151,7 +205,7 @@ const canWriteNow = computed(() => props.canWrite && !!data.value && !data.value
 
             <footer class="foot">
               <button v-if="at !== 'bg'" class="btn" @click="move(-1)">上一步</button><span class="spacer" />
-              <button v-if="at !== 'skim'" class="btn primary" @click="move(1)">{{ at === "bg" ? "开始读" : "下一步" }}</button>
+              <button v-if="at !== 'end'" class="btn primary" @click="move(1)">{{ at === "bg" ? "开始读" : "下一步" }}</button>
             </footer>
           </div>
         </div>
@@ -174,6 +228,8 @@ const canWriteNow = computed(() => props.canWrite && !!data.value && !data.value
 .rail button:hover { background: var(--hover); }
 .rail button.on { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font-weight: 600; }
 .no { color: var(--muted); font-variant-numeric: tabular-nums; }
+.no.read { color: var(--ok); }
+.prog { margin: 6px 10px 0; }
 .body { display: grid; gap: 14px; min-width: 0; scroll-margin-top: 12px; }
 .sec { display: grid; gap: 8px; }
 .sec h3, .sh h3 { margin: 0; font-size: 15px; font-weight: 650; }
@@ -200,6 +256,7 @@ cite { display: block; font-style: normal; }
   .cols { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .rail { position: static; display: flex; gap: 6px; max-height: none; overflow-x: auto; }
   .rail button { flex: none; width: auto; max-width: 220px; border: 1px solid var(--line); }
+  .prog { flex: none; align-self: center; margin: 0 4px; white-space: nowrap; }
   .cmp { grid-template-columns: minmax(0, 1fr); }
   .cmp dd { padding: 0 0 8px; border: 0; }
 }

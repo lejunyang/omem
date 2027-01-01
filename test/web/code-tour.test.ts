@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { splitPatch } from "../../web/src/lib/patch.ts";
-import { rangeName, slicePatch } from "../../web/src/modules/coding/lib/tour.ts";
+import { commentsText, rangeName, roundText, slicePatch, type TourItem } from "../../web/src/modules/coding/lib/tour.ts";
 
 const patch = [
   "diff --git a/refund.ts b/refund.ts", "index 1111111..2222222 100644", "--- a/refund.ts", "+++ b/refund.ts",
@@ -26,5 +26,22 @@ describe("the code a tour shows beside a paragraph", () => {
     expect(rangeName({ space: "shop-api", file: "refund.ts" })).toBe("refund.ts");
     expect(rangeName({ space: "shop-api", file: "refund.ts", start: 3, end: 9 })).toBe("refund.ts:3–9");
     expect(rangeName({ space: "shop-api", file: "refund.ts", start: 3, end: 3 })).toBe("refund.ts:3");
+  });
+});
+
+describe("what the last page hands on", () => {
+  const item = (kind: TourItem["kind"], text: string, start?: number): TourItem => ({ id: text, kind, text, key: null, sent: null, where: start ? { space: "shop-api", file: "refund.ts", start, end: start } : null });
+  const items = [item("fix", "和导入那份合在一起", 4), item("fix", "文案统一用“退款”"), item("ask", "部分发货怎么算？", 9)];
+
+  it("gives the next round numbered changes, and questions apart from them", () => {
+    const text = roundText(items, rangeName);
+    expect(text).toMatch(/\[1\] refund\.ts:4：和导入那份合在一起\n\n\[2\] 文案统一用“退款”/);
+    expect(text).toMatch(/不一定要改代码[^]*- refund\.ts:9：部分发货怎么算？$/);
+    expect(roundText(items.slice(2), rangeName)).not.toContain("要改的");
+    expect(roundText([], rangeName)).toBe("");
+  });
+
+  it("gives a colleague one comment for each place", () => {
+    expect(commentsText(items, rangeName).split("\n\n")).toEqual(["`refund.ts:4`\n和导入那份合在一起", "文案统一用“退款”", "`refund.ts:9`\n部分发货怎么算？"]);
   });
 });

@@ -6,7 +6,8 @@ export type WhySource = "record" | "self" | "guess" | "none";
 export type Why = { source: WhySource; text: string; quote?: string; label?: string; ref?: string };
 /** How the code is written, apart from what it does: needed as it is, could be merged or left out, worth a question. */
 export type Shape = { verdict: "needed" | "merge" | "remove" | "ask"; text: string };
-export type Segment = Range & { what: string; why: Why[]; shape?: Shape };
+/** `ask`: questions a reader is likely to have here, ready to be put with one press. */
+export type Segment = Range & { what: string; why: Why[]; shape?: Shape; ask?: string[] };
 /** `tags`: the requirement points, design decisions and tasks a step is about. */
 export type Step = { id: string; title: string; about?: string; tags: string[]; segments: Segment[] };
 export type Background = {

@@ -261,6 +261,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/runs/:id/task-diff": cap("code.review.view", "run:p.id"),
   "GET /api/runs/:id/reviews": cap("code.review.view", "run:p.id"),
   "GET /api/runs/:id/tour": cap("code.review.view", "run:p.id"),
+  "GET /api/runs/:id/tour/notes": cap("code.review.view", "run:p.id"),
   "GET /api/runs/:id/latest-state": CODE_RUN,
   "GET /api/runs/:id/prior": CODE_RUN,
   "GET /api/runs/:id/inherited-split": CODE_RUN,

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import DiffFile from "../../../ui/diff/DiffFile.vue";
-import { refAction } from "../../../lib/refs";
-import { openCitation } from "../../../store";
-import type { DiffEntry } from "../../../lib/patch";
-import { rangeName, SHAPE, slicePatch, WHY, type TourSegment, type TourWhy } from "../lib/tour";
+import DiffFile from "../../../../ui/diff/DiffFile.vue";
+import { refAction } from "../../../../lib/refs";
+import { openCitation } from "../../../../store";
+import type { DiffEntry } from "../../../../lib/patch";
+import { rangeName, SHAPE, slicePatch, WHY, type TourSegment, type TourWhy } from "../../lib/tour";
 
 /** One piece of code in the tour: what it does, why and where that was said, beside its lines of the diff. */
-const props = defineProps<{ seg: TourSegment; file?: DiffEntry; runId: string; repo?: string; fresh: boolean }>();
+const props = defineProps<{ seg: TourSegment; file?: DiffEntry; runId: string; repo?: string; fresh: boolean; read?: boolean }>();
 const lines = computed(() => (props.file ? slicePatch(props.file, props.seg) : []));
 const where = computed(() => `${props.repo ? `${props.repo} · ` : ""}${rangeName(props.seg)}`);
 /** Lines of the file as it is now: once the code has moved on they no longer say where this was. */
@@ -20,7 +20,7 @@ const source = (w: TourWhy) => {
 </script>
 
 <template>
-  <article class="seg">
+  <article class="seg" :class="{ read }">
     <div class="note" :data-ask-label="`导读 · ${where}`">
       <p class="what">{{ seg.what }}</p>
       <div v-for="(w, i) in seg.why" :key="i" class="why">
@@ -34,6 +34,7 @@ const source = (w: TourWhy) => {
       <DiffFile v-if="lines.length" class="diff" :run-id="runId" :space="seg.space" :lines="lines" :expandable="false" />
       <p v-else class="muted small gone">这份导读没有存下这段代码。</p>
     </div>
+    <div class="under"><slot /></div>
   </article>
 </template>
 
@@ -47,6 +48,8 @@ blockquote { margin: 0; padding-left: 10px; border-left: 2px solid var(--line-st
 cite { display: block; font-style: normal; }
 .shape { padding-top: 10px; border-top: 1px dashed var(--line-strong); }
 .code { min-width: 0; }
+.seg.read { border-color: var(--ok); }
+.under { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--line); }
 .fn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 12px; background: var(--sunken); border-bottom: 1px solid var(--line); }
 .fn .mono { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .diff { max-height: 560px; overflow: auto; }

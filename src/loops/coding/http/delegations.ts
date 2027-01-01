@@ -40,6 +40,15 @@ const ownOrGlobal = async (app: App, req: FastifyRequest, id: string) => {
   if (!await can(app, who(req), "code.delegate")) await ownRun(app, req, id);
 };
 
+/** Whose reading of a code tour it is, and which of its repositories they may see. */
+const tourReader = async (app: App, req: FastifyRequest) => {
+  const id = (req.params as { id: string }).id, userId = who(req);
+  const { workRootOf } = await import("../tasks/code-tasks.ts");
+  if (!await canAccessRun(app, userId, await workRootOf(app, id), "code.review.view")) throw new HttpError(404, "交办不存在");
+  return [app, id, { userId, spaces: await spacesWithCapability(app, userId, "code.review.view") }] as const;
+};
+const tour = () => import("../tour/tour.ts");
+
 // 关掉编码仍能读已有记录，也能经通用运行接口停止旧队列。
 export function registerDelegationHistory(server: FastifyInstance, app: App) {
   server.post("/api/runs/:id/cancel", async (req) => {
@@ -156,12 +165,9 @@ export function registerDelegationHistory(server: FastifyInstance, app: App) {
     };
   });
   // The code tour (tour/tour.ts): the last one written, with the change it explains.
-  server.get("/api/runs/:id/tour", async (req) => dbRead(async () => {
-    const id = (req.params as { id: string }).id;
-    const { workRootOf } = await import("../tasks/code-tasks.ts");
-    if (!await canAccessRun(app, who(req), await workRootOf(app, id), "code.review.view")) throw new HttpError(404, "交办不存在");
-    return (await import("../tour/tour.ts")).readTour(app, id, await spacesWithCapability(app, who(req), "code.review.view"));
-  }));
+  server.get("/api/runs/:id/tour", async (req) => dbRead(async () => (await tour()).readTour(...await tourReader(app, req))));
+  // What this reader marked, asked and noted in it: their own, for the page and the editor alike.
+  server.get("/api/runs/:id/tour/notes", async (req) => dbRead(async () => (await tour()).readNotes(...await tourReader(app, req))));
   // Later work on the branch a review's findings were handed to (review-fix.ts fixed_by), and the newest
   // work on the branch after this one: an older review shows its findings' latest state and points
   // questions and fixes at that code.
@@ -541,6 +547,24 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
     await ownRun(app, req, id);
     const b = q(z.object({ note: z.string().max(4000).optional() }), req.body ?? {});
     return (await import("../tour/tour.ts")).requestTour(app, id, { ...b, userId: who(req) });
+  });
+  server.post("/api/runs/:id/tour/notes", async (req) => {
+    const id = z.string().min(1).max(40), text = z.string().trim().min(1).max(4000);
+    const b = q(z.discriminatedUnion("do", [
+      z.object({ do: z.literal("step"), step: z.string().max(20) }),
+      z.object({ do: z.literal("read"), key: id, on: z.boolean() }),
+      z.object({ do: z.literal("add"), kind: z.enum(["fix", "ask"]), text, key: id.optional() }),
+      z.object({ do: z.literal("edit"), id, text }),
+      z.object({ do: z.literal("remove"), id }),
+      z.object({ do: z.literal("keep"), id, on: z.boolean() }),
+      z.object({ do: z.literal("sent"), ids: z.array(id).max(500), run: id }),
+      z.object({ do: z.literal("draft"), text: z.string().max(60_000) }),
+    ]), req.body);
+    return (await tour()).changeTourNotes(...await tourReader(app, req), b);
+  });
+  server.post("/api/runs/:id/tour/questions", async (req) => {
+    const b = q(z.object({ text: z.string().trim().min(1).max(4000), key: z.string().max(40).optional() }), req.body);
+    return (await tour()).questionTour(...await tourReader(app, req), b);
   });
   // Re-review a branch review (agents/rereview.ts): the branch moved, the author answered, the owner has more to say.
   server.post("/api/runs/:id/rereview", async (req) => {

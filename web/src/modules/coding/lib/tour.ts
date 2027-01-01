@@ -4,7 +4,7 @@ import { splitPatch, type DiffEntry } from "../../../lib/patch.ts";
 export type TourRange = { space: string; file: string; start?: number; end?: number; side?: "old" };
 export type TourWhy = { source: "record" | "self" | "guess" | "none"; text: string; quote?: string; label?: string; ref?: string };
 export type TourShape = { verdict: "needed" | "merge" | "remove" | "ask"; text: string };
-export type TourSegment = TourRange & { what: string; why: TourWhy[]; shape?: TourShape };
+export type TourSegment = TourRange & { what: string; why: TourWhy[]; shape?: TourShape; ask?: string[] };
 export type TourStep = { id: string; title: string; about?: string; tags: string[]; segments: TourSegment[] };
 export type TourSkim = TourRange & { reason: "moved" | "generated" | "binary" | "docs" | "tests" | "wiring"; note?: string; by: "host" | "agent" };
 export type Tour = {
@@ -14,8 +14,16 @@ export type Tour = {
 };
 export type TourView = {
   mode: "off" | "manual"; why: string | null; running: { id: string; status: string } | null; reviewing: boolean; stale: boolean;
-  tour: Tour | null; patches: { space: string; patch: string }[];
+  tour: Tour | null; patches: { space: string; patch: string }[]; branchReview: boolean; notes: TourNotes | null;
 };
+/** What this reader marked, asked and noted (src/loops/coding/tour/notes.ts). `key`: the piece it belongs to now, null once that code is gone. */
+export type TourQuestion = { id: string; at: string; text: string; key: string | null; where: TourRange | null; kept: boolean; conversationId: string; answer: { state: "waiting" | "answered" | "failed"; text: string } };
+export type TourItem = { id: string; kind: "fix" | "ask"; text: string; key: string | null; where: TourRange | null; sent: string | null };
+export type TourNotes = { step: string | null; draft: string | null; conversationId: string | null; pieces: { step: string; index: number; key: string; read: boolean }[]; questions: TourQuestion[]; items: TourItem[] };
+export type NotesChange =
+  | { do: "step"; step: string } | { do: "read"; key: string; on: boolean } | { do: "add"; kind: TourItem["kind"]; text: string; key?: string }
+  | { do: "edit"; id: string; text: string } | { do: "remove"; id: string } | { do: "keep"; id: string; on: boolean }
+  | { do: "sent"; ids: string[]; run: string } | { do: "draft"; text: string };
 
 /** Where a reason comes from, told apart by words as well as colour. */
 export const WHY: Record<TourWhy["source"], { text: string; cls: string; title: string }> = {
@@ -30,6 +38,19 @@ export const SHAPE: Record<TourShape["verdict"], { text: string; cls: string }> 
 export const SKIM: Record<TourSkim["reason"], string> = { moved: "原样搬动", generated: "生成的", binary: "没有文字", docs: "文档", tests: "测试", wiring: "照规矩接线" };
 
 export const rangeName = (r: TourRange) => `${r.file}${r.start ? `:${r.start}${r.end && r.end !== r.start ? `–${r.end}` : ""}` : ""}`;
+const placed = (x: TourItem, name: (r: TourRange) => string) => (x.where ? `${name(x.where)}：` : "");
+/** What the reader noted, as the request of the next round. Questions are answered there, not turned into changes. */
+export function roundText(items: TourItem[], name: (r: TourRange) => string): string {
+  const fixes = items.filter((x) => x.kind === "fix"), asks = items.filter((x) => x.kind === "ask");
+  return [
+    fixes.length ? `本人读完代码导读后要改的：\n\n${fixes.map((x, i) => `[${i + 1}] ${placed(x, name)}${x.text}`).join("\n\n")}` : "",
+    asks.length ? `下面几个问题在交结果的说明里逐条回答，不一定要改代码：\n\n${asks.map((x) => `- ${placed(x, name)}${x.text}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+/** The same for a colleague's branch: comments to copy, one for each place. omem sends none of them. */
+export const commentsText = (items: TourItem[], name: (r: TourRange) => string) =>
+  items.map((x) => `${x.where ? `\`${name(x.where)}\`\n` : ""}${x.text}`).join("\n\n");
+
 export const filesOf = (patches: TourView["patches"]) => new Map(patches.flatMap((p) => splitPatch(p.patch).map((f) => [`${p.space}:${f.name}`, f] as const)));
 
 /**

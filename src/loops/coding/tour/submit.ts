@@ -41,6 +41,7 @@ export const tourSchema = z.object({
         verdict: z.enum(["needed", "merge", "remove", "ask"]).describe("needed 必要 / merge 可以合并 / remove 可以删 / ask 值得问一句"),
         text: z.string().trim().min(1).max(400).describe("理由"),
       }).optional().describe("写法上的结论：看着啰嗦、重复、多余的才写"),
+      ask: z.array(z.string().trim().min(1).max(120)).max(3).default([]).describe("读到这里多半会问的，两三个，写成读的人的口气；讲解里已经答了的不写"),
     })).min(1).max(12),
   })).max(30).optional(),
   drop_steps: z.array(z.string().max(8)).max(30).optional().describe("去掉之前交过的这几步"),
@@ -87,7 +88,7 @@ export async function submitTour(app: App, ctx: { runId: string | null; userId: 
   for (const s of a.steps ?? []) {
     const segments = (await seqMap(s.segments, async (x): Promise<Segment | null> => {
       const at = place(x, s.id);
-      return at && { ...at, what: x.what, why: await reasons(x.why, `${s.id} ${rangeText(at, multi)}`), ...(x.shape ? { shape: x.shape } : {}) };
+      return at && { ...at, what: x.what, why: await reasons(x.why, `${s.id} ${rangeText(at, multi)}`), ...(x.shape ? { shape: x.shape } : {}), ...(x.ask.length ? { ask: x.ask } : {}) };
     })).filter((x) => x !== null);
     draft.steps = draft.steps.filter((old) => old.id !== s.id);
     if (segments.length) draft.steps.push({ id: s.id, title: s.title, ...(s.about ? { about: s.about } : {}), tags: s.tags, segments });

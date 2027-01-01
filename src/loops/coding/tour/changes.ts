@@ -168,6 +168,17 @@ export function touchesChange(f: FileChange, r: Range): boolean {
     : b.added.length ? b.newStart <= end && b.newEnd >= r.start! : b.newStart >= r.start! && b.newStart - 1 <= end);
 }
 
+/** What a range changes, line by line with its sign: added lines, and the ones taken out where it is. Empty lines say nothing. */
+export function changedLines(f: FileChange, r: Range): string[] {
+  const end = r.end ?? r.start ?? Infinity, start = r.start ?? 0;
+  return f.blocks.flatMap((b) => {
+    if (r.side === "old") return lineNumbers(b.oldStart, b.removed).filter((l) => inside(l.n, r)).map((l) => `-${l.text}`);
+    const added = lineNumbers(b.newStart, b.added).filter((l) => inside(l.n, r)).map((l) => `+${l.text}`);
+    const here = added.length > 0 || (!b.added.length && b.newStart >= start && b.newStart - 1 <= end);
+    return here ? [...b.removed.map((l) => `-${l}`), ...added] : [];
+  }).filter((l) => l.slice(1).trim());
+}
+
 export type Coverage = { total: number; covered: number; missing: Range[] };
 /**
  * What of the change `ranges` leave out. Added lines that say anything are counted one by one; code taken out goes

@@ -24,14 +24,15 @@ const { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } = await i
 const { createBranchReview } = await import("../../../../src/loops/coding/code.ts");
 const { checkoutBranch } = await import("../../../../src/loops/coding/run/worktrees.ts");
 const { addTask, listTasks, updateTask } = await import("../../../../src/loops/coding/tasks/code-tasks.ts");
-const { readTour, requestTour } = await import("../../../../src/loops/coding/tour/tour.ts");
+const { changeTourNotes, questionTour, readNotes, readTour, requestTour } = await import("../../../../src/loops/coding/tour/tour.ts");
 const { reasonsBrief, tourMode } = await import("../../../../src/loops/coding/tour/mode.ts");
 const { callTool } = await import("../../../../src/agents/tools.ts");
-const { dbLater, run: sql } = await import("../../../../src/core/db.ts");
+const { all, dbLater, run: sql } = await import("../../../../src/core/db.ts");
 const { createSpace, getSpace, updateSpace } = await import("../../../../src/core/spaces.ts");
 const { testApp } = await import("../../../helpers.ts");
 
 const app = await testApp();
+const mine = { userId: "owner", spaces: null };
 afterAll(() => app.db.close());
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -78,7 +79,7 @@ const numbered = (task: string, label: string) => new RegExp(`### (E\\d+) ${labe
 describe("the code tour of a colleague's branch", () => {
   it("is written when asked for, checks every quotation and every changed line, and keeps the change it explains", async () => {
     const r = await reviewed();
-    expect(await readTour(app, r.id, null)).toMatchObject({ mode: "manual", why: null, running: null, tour: null, patches: [] });
+    expect(await readTour(app, r.id, mine)).toMatchObject({ mode: "manual", why: null, running: null, tour: null, patches: [] });
     const t = await requestTour(app, r.id, { userId: "owner" });
     expect(t).toMatchObject({ kind: "coding-tour", parentId: r.id });
     // Asked again while one waits: the same one.
@@ -109,7 +110,7 @@ describe("the code tour of a colleague's branch", () => {
     expect(answers[0]).toMatch(/还有 3 行改动没讲到[^]*lines\.ts/);
     expect(answers[1]).toContain("导读写完了");
 
-    const seen = await readTour(app, r.id, null);
+    const seen = await readTour(app, r.id, mine);
     expect(seen).toMatchObject({ why: null, running: null, stale: false, reviewing: false, tour: { early: false, covered: 8, lines: 8, missed: [], skim: [] } });
     expect(seen.patches[0].patch).toContain("openOnly");
     const [s1, s2] = seen.tour!.steps;
@@ -122,7 +123,7 @@ describe("the code tour of a colleague's branch", () => {
     expect(seen.tour!.background.why[0]).toMatchObject({ source: "record", label: expect.stringContaining("提交") });
     expect((await getRun(app, r.id)).output.tour).toMatchObject({ runId: t.id, steps: 2 });
     // Someone who may not read the repository gets none of its code.
-    expect(await readTour(app, r.id, ["personal"])).toMatchObject({ patches: [], tour: { steps: [], missed: [] } });
+    expect(await readTour(app, r.id, { ...mine, spaces: ["personal"] })).toMatchObject({ patches: [], tour: { steps: [], missed: [] } });
   });
 
   it("is not kept when it ends without a background or steps, and the one before stays", async () => {
@@ -131,7 +132,7 @@ describe("the code tour of a colleague's branch", () => {
     write = async () => {};
     await expect(work(t.id)).rejects.toThrow(/导读没有写完/);
     await sql(app.db, "update runs set status = 'failed' where id = ?", t.id);
-    expect(await readTour(app, r.id, null)).toMatchObject({ tour: null, running: null, why: null });
+    expect(await readTour(app, r.id, mine)).toMatchObject({ tour: null, running: null, why: null });
   });
 
   it("is off where the instance, the repository or the delegation says so", async () => {
@@ -152,6 +153,68 @@ describe("the code tour of a colleague's branch", () => {
       app.config.agents.tour.mode = "manual";
       await updateSpace(app, "shop-api", { settings: { tour: null } });
     }
+  });
+});
+
+describe("what a reader makes of a tour", () => {
+  const shipped = { file: "refund.ts", what: "按没发货的行数算", why: [{ source: "guess", text: "可能是按行退" }], ask: ["部分发货怎么算？"] };
+  const which = { file: "lines.ts", what: "去掉发过货的行", why: [{ source: "none", text: "部分发货的行要不要算？" }] };
+  const tourOf = async (id: string, steps: object[]) => {
+    const t = await requestTour(app, id, { userId: "owner" });
+    write = async (_role, hand) => void await hand({ background: { problem: "整单退款会多退。" }, steps, skim: [] });
+    await work(t.id);
+  };
+
+  it("is theirs alone, and is found again by the code when the tour is written anew", async () => {
+    const r = await reviewed();
+    await tourOf(r.id, [{ id: "S1", title: "金额", segments: [shipped] }, { id: "S2", title: "哪些行", segments: [which] }]);
+    const first = (await readTour(app, r.id, mine));
+    expect(first).toMatchObject({ branchReview: true, tour: { steps: [{ segments: [{ ask: ["部分发货怎么算？"] }] }, {}] } });
+    const [a, b] = first.notes!.pieces;
+    // Nothing says why: raised for the author without anyone writing it down.
+    expect(first.notes!.items).toMatchObject([{ kind: "ask", text: "部分发货的行要不要算？", key: b.key }]);
+
+    await changeTourNotes(app, r.id, mine, { do: "read", key: a.key, on: true });
+    await changeTourNotes(app, r.id, mine, { do: "add", kind: "fix", key: b.key, text: "写在一起" });
+    await changeTourNotes(app, r.id, mine, { do: "edit", id: first.notes!.items[0].id, text: "部分发货的行按比例算吗？" });
+    const now = await changeTourNotes(app, r.id, mine, { do: "step", step: "S2" });
+    expect(now).toMatchObject({ step: "S2", pieces: [{ read: true }, { read: false }], items: [{ kind: "fix", text: "写在一起" }, { kind: "ask", text: "部分发货的行按比例算吗？" }] });
+    expect(await readNotes(app, r.id, { userId: "someone", spaces: null })).toMatchObject({ step: null, pieces: [{ read: false }, { read: false }], items: [{ kind: "ask" }] });
+
+    // Cut up differently, in another order: what was understood still is, and the note stays with its code.
+    await tourOf(r.id, [{ id: "S1", title: "哪些行", segments: [which] }, { id: "S2", title: "金额", segments: [{ ...shipped, start: 1, end: 2 }, { ...shipped, start: 3, end: 3 }] }]);
+    const again = await readNotes(app, r.id, mine);
+    expect(again.pieces.map((p) => p.read)).toEqual([false, true, true]);
+    expect(again.items[0]).toMatchObject({ text: "写在一起", key: again.pieces[0].key });
+    // Taken back for one half only.
+    expect((await changeTourNotes(app, r.id, mine, { do: "read", key: again.pieces[2].key, on: false })).pieces.map((p) => p.read)).toEqual([false, true, false]);
+    await expect(changeTourNotes(app, r.id, mine, { do: "read", key: "gone", on: true })).rejects.toThrow(/导读已经重写/);
+
+    const sent = await changeTourNotes(app, r.id, mine, { do: "sent", ids: again.items.map((i) => i.id), run: "r_next" });
+    expect(sent.items.every((i) => i.sent === "r_next")).toBe(true);
+  });
+
+  it("asks in one conversation with the code and the reasons at hand, and keeps the answers beside it", async () => {
+    const r = await reviewed();
+    await tourOf(r.id, [{ id: "S1", title: "金额", segments: [shipped] }, { id: "S2", title: "哪些行", segments: [which] }]);
+    const [a] = (await readNotes(app, r.id, mine)).pieces;
+    const one = await questionTour(app, r.id, mine, { text: "部分发货怎么算？", key: a.key });
+    const two = await questionTour(app, r.id, mine, { text: "/new 那整单取消呢？" });
+    expect(two.questions).toMatchObject([{ key: a.key, answer: { state: "waiting" } }, { key: null, where: null, answer: { state: "waiting" } }]);
+    expect(two.questions[1].conversationId).toBe(one.questions[0].conversationId);
+    const messages = await all<{ id: string; text: string; meta: string }>(app.db, "select id, text, meta from messages where conversation_id = ? order by created_at, id", one.conversationId!);
+    expect(messages[0].text).toMatch(/^部分发货怎么算？[^]*refund\.ts[^]*只回答，不改代码/);
+    const context = JSON.parse(messages[0].meta).context as string;
+    for (const part of ["整单退款会多退。", "+  return openOnly(lines).length;", "推测：可能是按行退"]) expect(context).toContain(part);
+
+    const { addMessage } = await import("../../../../src/kernel/agent/session/threads.ts");
+    await addMessage(app, one.conversationId!, "assistant", "按行算，发了一部分也算没发完。", null, { replyTo: [messages[0].id] });
+    const kept = await changeTourNotes(app, r.id, mine, { do: "keep", id: two.questions[0].id, on: true });
+    expect(kept.questions[0]).toMatchObject({ kept: true, answer: { state: "answered", text: "按行算，发了一部分也算没发完。" } });
+    // A new tour is told what the reader had to ask, so it says it itself.
+    await tourOf(r.id, [{ id: "S1", title: "金额", segments: [shipped] }]);
+    expect(asked.at(-1)!.task).toMatch(/留在讲解里的[^]*部分发货怎么算？[^]*按行算，发了一部分也算没发完/);
+    expect(asked.at(-1)!.task).not.toContain("整单取消");
   });
 });
 
@@ -189,13 +252,13 @@ describe("the code tour of a delegation", () => {
       await hand({ background: { problem: "已经发出的货也退了。" }, steps: [{ id: "S1", title: "金额按行算", segments: [{ file: "refund.ts", what: "只数没发货的行", why: [{ source: "record", text: "只有一处用，没有抽函数", quote: "只有这一处用", ref }] }] }] });
     };
     await work(t.id);
-    const seen = await readTour(app, root.id, null);
+    const seen = await readTour(app, root.id, mine);
     expect(seen.tour!.steps[0].segments[0].why).toMatchObject([{ source: "self", label: "T1 编码时记下的原因" }]);
     // Written while the round was still under review, and says so.
     expect(seen).toMatchObject({ stale: false, reviewing: true, tour: { early: true } });
 
     change("export const refundAmount = () => 1;\n", "评审后再改");
-    expect((await readTour(app, root.id, null)).stale).toBe(true);
+    expect((await readTour(app, root.id, mine)).stale).toBe(true);
   });
 
   it("neither asks for reasons nor keeps them when it is off", async () => {

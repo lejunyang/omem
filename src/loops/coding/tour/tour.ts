@@ -20,7 +20,9 @@ import { roundsOf } from "../tasks/code-works.ts";
 import { coverage, fileChanges, hostSkim, movedCode, rangeText, type FileChange, type Patch } from "./changes.ts";
 import { collectEvidence, simplifyFindings, type Stretch } from "./evidence.ts";
 import { tourMode } from "./mode.ts";
-import { draftOf, draftRanges, savedTour, saveMaterial, saveTour, type Material } from "./store.ts";
+import { applyChange, changeNotes, notesOf, notesView, type NotesChange } from "./notes.ts";
+import { answersOf, askTour } from "./questions.ts";
+import { draftOf, draftRanges, savedTour, saveMaterial, saveTour, type Material, type Saved } from "./store.ts";
 import type { Tour } from "./format.ts";
 
 /**
@@ -95,33 +97,68 @@ export async function requestTour(app: App, runId: string, opts: { userId: strin
   });
 }
 
-/** The tour as the page shows it. `spaces`: the repositories the reader may see (null: all). */
-export async function readTour(app: App, runId: string, spaces: string[] | null) {
-  const rootId = await workRootOf(app, runId);
-  const root = await getRun(app, rootId);
-  const last = await lastRound(app, rootId);
-  const may = (r: { space: string }) => !spaces || spaces.includes(r.space);
+/** Who reads the tour: the repositories they may see (null: all) decide what of it exists for them. */
+type Reader = { userId: string; spaces: string[] | null };
+function visibleTour(app: App, rootId: string, { spaces }: Reader): Saved | null {
   const saved = savedTour(app, rootId);
-  const tour = saved && {
-    ...saved.tour,
-    repos: saved.tour.repos.filter(may),
-    steps: saved.tour.steps.map((s) => ({ ...s, segments: s.segments.filter(may) })).filter((s) => s.segments.length),
-    skim: saved.tour.skim.filter(may),
-    missed: saved.tour.missed.filter(may),
-  };
-  const stale = !!saved && (await seqMap((await worktreesOf(app, rootId)).filter(may), async (wt) => {
-    const then = saved.tour.repos.find((r) => r.space === wt.space);
+  if (!saved || !spaces) return saved;
+  const may = (r: { space: string }) => spaces.includes(r.space), { tour } = saved;
+  return { patches: saved.patches.filter(may), tour: {
+    ...tour, repos: tour.repos.filter(may), skim: tour.skim.filter(may), missed: tour.missed.filter(may),
+    steps: tour.steps.map((s) => ({ ...s, segments: s.segments.filter(may) })).filter((s) => s.segments.length),
+  } };
+}
+/** Whether the code went on after the tour was written. */
+async function goneOn(app: App, rootId: string, { tour }: Saved) {
+  return (await seqMap(await worktreesOf(app, rootId), async (wt) => {
+    const then = tour.repos.find((r) => r.space === wt.space);
     const dir = then && then.to !== WORKTREE ? await gitDirOf(app, wt) : null;
     const now = dir ? await endOf(app, rootId, wt, dir) : "";
     return !!now && now !== then!.to;
   })).some(Boolean);
+}
+const notesFor = async (app: App, rootId: string, saved: Saved, userId: string) => {
+  const notes = notesOf(app, rootId, userId), answers = await answersOf(app, notes), view = notesView(saved, notes);
+  return { ...view, questions: view.questions.map((q) => ({ ...q, answer: answers[q.id] })) };
+};
+
+/** The tour as the page shows it, with what this reader marked, asked and noted. */
+export async function readTour(app: App, runId: string, reader: Reader) {
+  const rootId = await workRootOf(app, runId);
+  const root = await getRun(app, rootId);
+  const last = await lastRound(app, rootId);
+  const saved = visibleTour(app, rootId, reader);
   const going = await workingTour(app, rootId);
   return {
     mode: await tourMode(app, root), why: await notNow(app, root, last), running: going ?? null,
     // Code said to be still under review: what it ends up as may differ.
-    reviewing: roundStage(last) !== "ended", stale,
-    tour, patches: saved?.patches.filter(may) ?? [],
+    reviewing: roundStage(last) !== "ended", stale: !!saved && await goneOn(app, rootId, saved), branchReview: isBranchReview(root),
+    tour: saved?.tour ?? null, patches: saved?.patches ?? [], notes: saved && await notesFor(app, rootId, saved, reader.userId),
   };
+}
+
+async function readerNotes(app: App, runId: string, reader: Reader) {
+  const rootId = await workRootOf(app, runId), saved = visibleTour(app, rootId, reader);
+  if (!saved) throw new HttpError(404, "还没有代码导读");
+  return { rootId, saved };
+}
+const notesChanged = async (app: App, rootId: string) => app.emit({ type: "changed", entity: "code-tour", id: rootId, spaceId: (await getRun(app, rootId)).spaceId ?? undefined });
+export async function readNotes(app: App, runId: string, reader: Reader) {
+  const { rootId, saved } = await readerNotes(app, runId, reader);
+  return notesFor(app, rootId, saved, reader.userId);
+}
+/** Marks, questions and notes are the reader's own: no one else sees them, and their other windows follow. */
+export async function changeTourNotes(app: App, runId: string, reader: Reader, change: NotesChange) {
+  const { rootId, saved } = await readerNotes(app, runId, reader);
+  changeNotes(app, rootId, reader.userId, (n) => applyChange(n, saved, change));
+  await notesChanged(app, rootId);
+  return notesFor(app, rootId, saved, reader.userId);
+}
+export async function questionTour(app: App, runId: string, reader: Reader, q: { text: string; key?: string }) {
+  const { rootId, saved } = await readerNotes(app, runId, reader);
+  await askTour(app, { root: await getRun(app, rootId), last: await lastRound(app, rootId), saved, userId: reader.userId, ...q, stale: await goneOn(app, rootId, saved) });
+  await notesChanged(app, rootId);
+  return notesFor(app, rootId, saved, reader.userId);
 }
 
 const SHOWN_DIFF = 90_000;
@@ -133,15 +170,23 @@ function filesText(files: FileChange[], multi: boolean) {
   }).join("\n");
 }
 
-async function tourTask(app: App, root: Run, rounds: Run[], m: Material, note?: string) {
+/** Answers the reader kept with the old tour: said once already, so the new one should say them itself. */
+async function keptAnswers(app: App, rootId: string, userId: string) {
+  const notes = notesOf(app, rootId, userId), kept = notes.questions.filter((q) => q.kept).slice(-20);
+  const answers = kept.length ? await answersOf(app, { ...notes, questions: kept }) : {};
+  return kept.filter((q) => answers[q.id]?.state === "answered").map((q) => `- ${q.place ? `${q.place.file}：` : ""}${q.text}\n\n${truncate(answers[q.id].text, 1500).replace(/^/gm, "  ")}`);
+}
+
+async function tourTask(app: App, root: Run, rounds: Run[], m: Material, userId: string, note?: string) {
   const files = fileChanges(m.patches), moved = movedCode(files), multi = m.repos.length > 1;
   const aside = hostSkim(files);
-  const findings = await simplifyFindings(app, rounds.map((r) => r.id));
+  const findings = await simplifyFindings(app, rounds.map((r) => r.id)), kept = await keptAnswers(app, root.id, userId);
   const diff = m.patches.map((p) => `${multi ? `### ${p.space}\n\n` : ""}\`\`\`diff\n${p.patch}\n\`\`\``).join("\n\n");
   const how = m.repos.map((r) => `- ${r.space}：\`git diff ${r.from.slice(0, 12)}${r.to === WORKTREE ? "" : ` ${r.to.slice(0, 12)}`} -- <文件>\``).join("\n");
   return [
     `给「${root.title}」写代码导读。改动已经写完，你只读代码，写给没参与的人看。`,
     note ? `## 本人这次的要求\n\n${note}` : "",
+    kept.length ? `## 读的人上次问过、留在讲解里的\n\n代码还在的，把答案写进那一段；这里的回答不是原话，不能当出处引用：\n\n${kept.join("\n")}` : "",
     `## 依据\n\n原因只能引用这里的编号、\`src:\` 材料或仓库文件里的注释、文档和测试。引文逐字核对。\n\n${m.evidence.map((e) => `### ${e.id} ${e.label}${e.by === "self" ? "（编码 Agent 自己写的）" : ""}\n\n${truncate(e.text, 6000)}`).join("\n\n")}`,
     `## 改动的文件\n\n冒号后是改动后的行号。每一行都要讲到，或者放进可以略读。\n\n${filesText(files.filter((f) => !aside.some((a) => a.space === f.space && a.file === f.path)), multi)}`,
     aside.length ? `## 宿主已经放进可以略读的文件\n\n生成的、只挪了位置的、没有文字的，不用再写：\n\n${aside.map((a) => `- ${rangeText(a, multi)}`).join("\n")}` : "",
@@ -182,7 +227,7 @@ export async function runTour(ctx: RunContext) {
       addTools: ["submit_tour"],
       spaceId: run.spaceId!,
       spaces,
-      task: await tourTask(app, root, rounds, material, run.input.note as string | undefined),
+      task: await tourTask(app, root, rounds, material, userId, run.input.note as string | undefined),
       runId: run.id,
       ...reviewWorkspace(app, rootId, snap ? worktrees.map((w) => ({ ...w, path: snap.dirs[w.space], slot: undefined })) : worktrees, snap?.cwd),
       signal: ctx.signal,

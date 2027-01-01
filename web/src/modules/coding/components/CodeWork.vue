@@ -25,7 +25,7 @@ import QuoteDock from "../../runs/components/QuoteDock.vue";
 import ReviewRounds from "./ReviewRounds.vue";
 import ReviewSummary from "./ReviewSummary.vue";
 import RoundPhases from "./RoundPhases.vue";
-import TourView from "./TourView.vue";
+import TourView from "./tour/TourView.vue";
 import RunArtifacts from "../../runs/components/RunArtifacts.vue";
 import PreCheckCard from "./PreCheckCard.vue";
 import { ApiError } from "../../../api";
@@ -489,7 +489,7 @@ const ctx = computed(() => detail.value?.context ?? null);
       </template>
 
       <template v-else-if="tab === 'tour'">
-        <TourView :run-id="run.id" :root-id="work.rootId" :can-write="canEdit" :space-name="spaceName" />
+        <TourView :run-id="run.id" :root-id="work.rootId" :can-write="canEdit" :can-fix="canFix" :space-name="spaceName" @started="(id) => emit('open', id)" />
       </template>
 
       <template v-else-if="tab === 'design' && design">
