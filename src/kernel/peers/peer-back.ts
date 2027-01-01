@@ -85,8 +85,12 @@ function onLines(socket: Duplex, each: (msg: Record<string, unknown>) => void, h
 
 const send = (socket: Duplex, msg: Record<string, unknown>) => socket.writable && socket.write(JSON.stringify(msg) + "\n");
 
-const refuse = (socket: Duplex, status: string, text = "") =>
-  void socket.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\n${text}`);
+function refuse(socket: Duplex, status: string, text = "") {
+  // A peer can stop waiting before the reply reaches it. No stream owns this socket yet.
+  if (socket.destroyed || socket.writableEnded) return;
+  socket.once("error", () => socket.destroy());
+  socket.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\n${text}`);
+}
 
 const switched = (socket: Duplex, proto: string) => socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: ${proto}\r\n\r\n`);
 

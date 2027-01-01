@@ -1,4 +1,6 @@
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -6,11 +8,11 @@ import { ask } from "../../../src/kernel/agent/jobs.ts";
 import { waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { saveConfig } from "../../../src/core/config.ts";
 import { addPeer, findPeer, invite, peerJson } from "../../../src/kernel/peers/peers.ts";
-import { backState, openBack, setServeBack } from "../../../src/kernel/peers/peer-back.ts";
+import { attachPeerBack, backState, openBack, setServeBack } from "../../../src/kernel/peers/peer-back.ts";
 import { userForToken } from "../../../src/core/users.ts";
 import { boot } from "../../../src/main.ts";
 import { cleanupFetched, fetchPeer } from "../../../src/kernel/peers/pull.ts";
-import { readyHome, sqliteOnly } from "../../helpers.ts";
+import { readyHome, sqliteOnly, testApp } from "../../helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {
@@ -36,6 +38,24 @@ async function until(what: () => boolean, ms = 10_000) {
 }
 
 describe("calling back a device that dials out", () => {
+  it("handles a disconnected peer while closing a refused stream", async () => {
+    const app = await testApp(), server = createServer();
+    app.config.token = "test-local";
+    attachPeerBack(app, server);
+    const socket = new PassThrough({ autoDestroy: false });
+    try {
+      server.emit("upgrade", { url: "/api/peer/back/stream", headers: {}, socket }, socket, Buffer.alloc(0));
+      await until(() => socket.writableEnded);
+      expect(socket.read().toString()).toMatch(/^HTTP\/1\.1 401 /);
+      const error = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+      expect(() => socket.emit("error", error)).not.toThrow();
+      expect(socket.destroyed).toBe(true);
+    } finally {
+      socket.destroy();
+      app.db.close();
+    }
+  });
+
   it("lets the devices it reaches call it: requests, the raw stream, its ACP agent; off revokes", async () => {
     // The laptop reaches the relay directly and the server only through the relay; neither reaches it.
     const laptop = await node("laptop", { agents: { profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } });
