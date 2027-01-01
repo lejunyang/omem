@@ -11,6 +11,7 @@ import { type Address, hrefFor } from "../../shared/addresses/address.ts";
 import { markdownLinks, replaceLinks, changeHref, citationOf } from "../../shared/addresses/markdown.ts";
 import { sourceForReaders } from "../../shared/addresses/resolve.ts";
 import { bindSourceAddress, sourceAddress } from "../../shared/addresses/source.ts";
+import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
 import type { Source } from "../../sources/store.ts";
 import { evidenceText } from "../pages/links.ts";
 import { acceptsDefinitions } from "../outline/records.ts";
@@ -79,6 +80,24 @@ export async function definitionEvidence(app: App, space: string, input: string,
   if (!input.includes("omem:")) return input;
   const readers = await definitionAudience(app, space, userIds);
   return evidenceText(app, input, { readers, spaces: await definitionSpaces(app, space, limit) });
+}
+
+/** 文件用可读地址写依据，索引留着原编号。换成同一种写法再逐字比，认不出的地址照原样，不猜。 */
+export async function sameDefinition(app: App, file: string, index: string) {
+  const plain = async (body: string) => {
+    // Windows 上的 Git 合并后可能写成 CRLF。
+    const text = await evidenceText(app, body.replace(/\r\n?/g, "\n"));
+    const links = markdownLinks(text).filter(l => l.href.startsWith("src:")), ids = new Map<string, string>();
+    for (const link of links) {
+      const ref = citationOf(link)?.ref;
+      if (ref && !ids.has(ref)) ids.set(ref, await canonicalSourceId(app, ref));
+    }
+    return replaceLinks(text, links, link => {
+      const c = citationOf(link);
+      if (c) return changeHref(link, "src:" + ids.get(c.ref) + (c.lineStart ? `#L${c.lineStart}-L${c.lineEnd}` : ""));
+    });
+  };
+  return await plain(file) === await plain(index);
 }
 
 export async function readDefinitionBody(app: App, source: Source) {

@@ -449,7 +449,7 @@
       }
     },
     "json_extract": {
-      "count": 695,
+      "count": 696,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -616,6 +616,7 @@
         "src/kernel/db/migrations/0322-0346/0325.ts": 1,
         "src/kernel/db/migrations/0322-0346/0327.ts": 1,
         "src/kernel/db/migrations/0322-0346/0330.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0345.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 5,

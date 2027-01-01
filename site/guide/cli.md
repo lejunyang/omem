@@ -76,7 +76,7 @@ omem wiki lint shop                                     # 材料变化后检查�
 omem wiki organize shop                                 # 把顶层散落或过满目录里的页面整理进子目录
 omem wiki move shop cases/ kb/cases/                    # 移动页面或目录（旧路径自动保留为别名）
 omem wiki export shop .repo-review/wiki                 # 导出为仓库内可直接阅读的 Markdown
-omem wiki definitions shop                             # 预检当前空间可接管的口径
+omem wiki definitions shop                             # 预检可接管的口径，以及归属或文件丢了、能照原文修好的
 omem wiki definitions shop --apply <revision>          # 用预检返回的修订写入 Wiki
 omem wiki definitions shop --sync --path 数据/口径/报表/订单.md  # 预检本地改稿，同步时追加 --apply <revision>
 
@@ -313,7 +313,7 @@ git -c credential.helper='!omem git-credential' clone <本轮Git地址>
 直接填 SSH 主机名时，对方不用启动服务。来源端在数据目录的 `tmp/pull-ssh/` 暂存密文，连接中断后按已收到的字节继续。预览或来源目录只读时直接传加密流，断开后重新下载。
 
 - **合并范围**：数据库（材料、记忆、事项、会话、运行、评审、规则等）必拉；知识库（`library/`）、原始附件（`files/`）、Git 代码仓库与交办工作区可按需勾选。
-- **增量与冲突处理**：双方各自新增的记录都会保留，同一记录按更新时间取较新版；聊天材料追加缺失行并自动换算引用行号；Wiki 与技能走 Git 合并，冲突时保留本机版本并将远端另存为 `.remote.md`；物理删除不跨机传播。
+- **增量与冲突处理**：双方各自新增的记录都会保留，同一记录按更新时间取较新版；聊天材料追加缺失行并自动换算引用行号；Wiki 与技能走 Git 合并，冲突时保留本机版本并将远端另存为 `.remote.md`；数据口径以更新较晚的一版为正文，另一份放在旁边；物理删除不跨机传播。
 - **安全隔离**：本机配置、密钥、API 令牌、采集游标和本地模型不会被打乱；检索索引与向量在本机按材料重新构建。新拉过来的定时任务和任务规则默认停用，避免两台机器重复执行或重复发消息。
 
 ## 环境变量

@@ -148,6 +148,8 @@ export async function mergeRows(app: App, pair: Pair, apply: boolean) {
     stmt(db, "update conversations set space_id = ? where space_id = ?"));
   await table("data_queries", stmt(db, "select count(*) n from data_queries where space_id = ?"),
     stmt(db, "update data_queries set space_id = ? where space_id = ?"));
+  // moveDefinitions 已把归属和文件一起迁到目标空间。
+  await table("definition_files", stmt(db, "select count(*) n from definition_files where space_id = ?"));
   await table("designs", stmt(db, "select count(*) n from designs where space_id = ?"),
     stmt(db, "update designs set space_id = ? where space_id = ?"));
   await table("digest_jobs", stmt(db, "select count(*) n from digest_jobs where space_id = ?"),

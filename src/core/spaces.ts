@@ -368,7 +368,7 @@ export async function unrelateSpaces(app: App, a: string, b: string, by: "owner"
 }
 
 /** Rows that say who may see a space or how it relates to others, and bookkeeping: they go with it. */
-const SPACE_BOOKKEEPING = new Set(["source_addresses", "space_members", "change_log", "metrics", "vector_log", "page_reads", "page_helps", "git_commit_cursors", "pulled_repositories", "batch_results"]);
+const SPACE_BOOKKEEPING = new Set(["source_addresses", "space_members", "change_log", "metrics", "vector_log", "page_reads", "page_helps", "git_commit_cursors", "pulled_repositories", "batch_results", "definition_files"]);
 /** PostgreSQL's full-text rows go with the passage, page or memory they are of, and searches take the space from there. */
 const TEXT_ROWS = /^(?:chunks|pages|memories|reqs)_(?:text|bm25|pg_textsearch)$/;
 const CONTENT_LABEL: Record<string, string> = { sources: "材料", chunks: "材料切块", pages: "Wiki 页面", memories: "记忆", items: "事项", runs: "运行", conversations: "对话", rules: "规则", schedules: "定时任务", designs: "方案", req_nodes: "需求", repo_lessons: "仓库约定", plugin_records: "插件记录", symbols: "代码符号", code_refs: "代码引用" };
@@ -441,6 +441,7 @@ export async function deleteSpace(app: App, id: string) {
   await run(app.db, "delete from space_members where space_id = ?", id);
   await run(app.db, "delete from git_commit_cursors where space_id = ?", id);
   await run(app.db, "delete from batch_results where space_id = ?", id);
+  await run(app.db, "delete from definition_files where space_id = ?", id);
   await run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
   await run(app.db, "delete from spaces where id = ?", id);
   const dir = spaceDir(app, id);
