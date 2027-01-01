@@ -29,7 +29,7 @@ const unbounded = new Set([
   "path", "args", "resource", "url", "url_key", "source_key", "lark_doc_subscriptions.link",
   "git_commit_cursors.branch", "pulled_repositories.checkout", "mock_set_sites.host_pattern", "mock_set_sites.path_prefix",
   "uidesign_pairs.page", "uidesign_pairs.root", "learned_command_troubles.pattern", "external_item_links.subjects",
-  "ask_vectors.ask", "search_uses.text", "operation_facts.op", "outlet_deliveries.ref", "kv.value",
+  "search_uses.text", "operation_facts.op", "outlet_deliveries.ref", "kv.value",
   "audit_events.target", "remote_recordings.target", "uidesign_checks.target", "pair_notes.ref",
   "platform_watches.target", "item_provider_targets.target", "external_item_links.external_key",
   "capture_settings.target", "owner_choices.target", "flow_objects.key", "plugin_hook_deliveries.key",

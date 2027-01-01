@@ -26,7 +26,7 @@ export function excludedTables(schema: CheckSchema): Set<string> {
 }
 const installedTriggers = (schema: CheckSchema) => schema.triggers.length > 0 && schema.triggers.every(n => implementedTriggers.has(n));
 const triggerIdentityKeys:Record<string,string[]>={
-  ask_vectors:['target_type','target_id','ask'], code_task_run_history:['work_id','seq','run_id'],
+  code_task_run_history:['work_id','seq','run_id'],
   mock_set_sites:['set_id','host_pattern','path_prefix'], search_seen:['ref'],
   change_log:[], situation_feedback:[], vector_log:[],
 };

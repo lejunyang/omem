@@ -54,7 +54,7 @@ export const sourceFiles: Record<string, [string, string][]> = {
       "api.ts", "asks.ts", "local-models.ts", "present.ts", "providers.ts", "read-process.ts",
       "read-worker.ts", "rerank.ts", "scan-lines.ts", "search-log.ts", "search.ts", "sqlite-text-index.ts",
       "text-index.ts", "text-reindex.ts", "tokenize.ts", "trace.ts"),
-    ...group("search", "context/search/asks", "ask-vectors.ts", "asks-backfill.ts"),
+    ...group("search", "context/search/asks", "asks-backfill.ts"),
     ...group("search", "context/search/browser",
       "browser-context-query.ts", "browser-context-worker.ts", "browser-context.ts", "browser-url.ts"),
     ...group("search", "context/search/mysql", "mysql-text-index.ts"),

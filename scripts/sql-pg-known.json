@@ -64,26 +64,16 @@
         "chunks_fts_idx",
         "chunks_fts_docsize",
         "chunks_fts_config",
-        "memories_fts",
-        "memories_fts_data",
-        "memories_fts_idx",
-        "memories_fts_docsize",
-        "memories_fts_config",
-        "pages_fts",
-        "pages_fts_data",
-        "pages_fts_idx",
-        "pages_fts_docsize",
-        "pages_fts_config",
-        "reqs_fts",
-        "reqs_fts_data",
-        "reqs_fts_idx",
-        "reqs_fts_docsize",
-        "reqs_fts_config"
+        "rows_fts",
+        "rows_fts_data",
+        "rows_fts_idx",
+        "rows_fts_docsize",
+        "rows_fts_config"
       ],
       "evidence": [
         "src/core/spaces.ts:278"
       ],
-      "why": "spaceContent 逐表检查 space_id；这21张 FTS/影子/内部表没有该列，不进入内容统计"
+      "why": "spaceContent 逐表检查 space_id；这11张 FTS/影子/内部表没有该列，不进入内容统计"
     },
     {
       "hash": "ae22c789988421547acebdbd773f789fad1e9dcc97687064ef9a0580db178331",

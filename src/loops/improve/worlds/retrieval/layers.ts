@@ -1,4 +1,7 @@
 import type { App } from "../../../../core/app.ts";
+import { routeWeights, type Route } from "../../../../context/search/plan/plan.ts";
+import { searchScope } from "../../../../context/search/plan/scope.ts";
+import { searchKinds } from "../../../../context/search/rows/kinds.ts";
 import { RELEVANT, type Judged, type Judgments } from "./judgments.ts";
 import { evidenceOf } from "./metrics.ts";
 import { sameEvidence, type Found } from "./passages.ts";
@@ -16,9 +19,13 @@ export type ConfigLayers = { key: string; kept: number; lost: Record<Loss, numbe
 export type Layers = { relevant: number; lanes: LaneFigures[]; configs: ConfigLayers[] };
 
 const place = (e: Judged, found: readonly Found[]) => found.slice(0, DEPTH).findIndex((f) => sameEvidence(e, f));
-const routeOf = (lane: RetrievalConfig) => Object.entries(lane.search!.routes!).find(([, on]) => on)![0] as keyof NonNullable<NonNullable<RetrievalConfig["search"]>["routes"]>;
+const routeOf = (lane: RetrievalConfig) => Object.entries(lane.search!.routes!).find(([, on]) => on)![0] as Route;
 /** Whether a configuration uses this route at all. */
-const uses = (c: RetrievalConfig, lane: RetrievalConfig) => c.search?.routes?.[routeOf(lane)] !== false && (!c.search?.types || lane.search!.types!.some((t) => c.search!.types!.includes(t)));
+const uses = (c: RetrievalConfig, lane: RetrievalConfig) => {
+  const scope = searchScope({ only: c.search?.only });
+  return routeWeights(c.search?.routes)[routeOf(lane)] > 0 && lane.search!.only!.some((name) =>
+    name === "sources" ? scope.materials : name === "code" ? scope.code : searchKinds().some((d) => d.kind === name && scope.rows(d).length > 0));
+};
 
 /**
  * Recall, ranking, and what is cut, each by itself. The routes are searched one at a time; a configuration is run again
