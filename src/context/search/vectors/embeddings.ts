@@ -251,23 +251,19 @@ async function encode(app: App, e: Writer, texts: string[], kind: Kind, write: t
 async function encode(app: App, e: EmbeddingProvider, texts: string[], kind: Kind): Promise<Float32Array[] | null>;
 async function encode(app: App, e: EmbeddingProvider & Partial<Writer>, texts: string[], kind: Kind, write = false) {
   const at = Date.now();
-  let changed = false;
-  const send = async (part: string[]) => {
-    const rows = await encodeBatch(e, part, kind, app.config.embeddings.timeoutMs);
-    changed = !await stillSelected(app, e);
-    if (!changed && e.maxBatch) await checkIndexDimensions(app, e.id, rows[0].length, write);
-    return rows;
-  };
+  const send = (part: string[]) => encodeBatch(e, part, kind, app.config.embeddings.timeoutMs);
   const failed = (error: string) => {
     recent.set(app, { ...recent.get(app), lastMs: Date.now() - at, lastError: error, ...(write && { writeError: error }) });
     if (write) pauseEncoding(app);
   };
   try {
-    const rows = write ? await encodeEach(texts, EMBEDDING_TEST_TEXT, send) : await send(texts);
-    if (changed) return null;
+    const rows: (Float32Array | Error)[] = write ? await encodeEach(texts, EMBEDDING_TEST_TEXT, send) : await send(texts);
+    if (!await stillSelected(app, e)) return null;
+    const made = rows.find((r): r is Float32Array => !(r instanceof Error));
+    if (made && e.maxBatch) await checkIndexDimensions(app, e.id, made.length, write);
     recent.set(app, { ...(write ? {} : recent.get(app)), lastMs: Date.now() - at, lastError: null });
     if (write) {
-      const none = rows.every((r) => r instanceof Error), inRow = none ? (refusals.get(app) ?? 0) + (e.refused?.retrying ? 0 : rows.length) : 0;
+      const inRow = made ? 0 : (refusals.get(app) ?? 0) + (e.refused?.retrying ? 0 : rows.length);
       refusals.set(app, inRow);
       if (inRow >= HARDLY) failed((rows[0] as Error).message);
     }
@@ -432,6 +428,7 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
 }
 
 // The rest register theirs with the kind (rows/kinds.ts).
+// `left` is looked up when it is called: its file and this one import each other, and loading may have begun there, with nothing in it defined yet.
 encodeInTurn({ id: "chunks", label: "材料片段", step: embedPending, left: (app, spaces) => pendingChunks(app, spaces) });
 // Taken from here, so that whoever runs them has the queues as well.
 export { encodeAll, startEncoding } from "./encode-turns.ts";
