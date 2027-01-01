@@ -49,7 +49,7 @@ describe("SQLite text index with entry originals", () => {
     expect(only.length).toBeGreaterThan(0);
     expect(sourceOf(only)).toEqual(new Set([original]));
     // Pages, memories and requirements never take entry originals.
-    for (const kind of ["page", "memory", "requirement"] as const) expect(await sqlite.query(kind, { terms: q, spaces: [], limit: 100, visibility: { entrySources } })).toEqual([]);
+    expect(await sqlite.query("row", { terms: q, spaces: [], limit: 100, visibility: { entrySources } })).toEqual([]);
   });
 
   it("keeps the excluded spaces out except for the original", async () => {
@@ -96,7 +96,7 @@ async function sameAsSqlite(index: TextIndexBackend, kind: TextKind, args: Parti
 async function rebuild(index: TextIndexBackend, db: Db, kind: TextKind) {
   let after = "";
   for (;;) {
-    const r = await reindexTextBatch(app, index, kind, { job: "full", after, limit: 50 }, db);
+    const r = await reindexTextBatch(db, index, kind, { after, limit: 50 });
     if (r.done) return;
     after = r.nextCursor;
   }
@@ -113,7 +113,7 @@ describe.skipIf(!!pgReason)("PostgreSQL rankings with entry originals", () => {
     fixture = withTextPostgres(async (index, db) => {
       await copyTextMainTables(app.db, db);
       const bm25 = new PostgresBm25TextIndex(db);
-      for (const kind of ["chunk", "page"] as const) { await bm25.create(kind); await rebuild(index, db, kind); await rebuild(bm25, db, kind); }
+      for (const kind of ["chunk", "row"] as const) { await bm25.create(kind); await rebuild(index, db, kind); await rebuild(bm25, db, kind); }
       backends = [["ts_rank", index], ["bm25", bm25]];
       ready(); await gate;
     }).catch(fail);
@@ -121,7 +121,7 @@ describe.skipIf(!!pgReason)("PostgreSQL rankings with entry originals", () => {
   }, 60000);
   afterAll(async () => { release?.(); await fixture; }, 30000);
   it("returns the SQLite set before LIMIT for every profile", async () => {
-    for (const [, index] of backends) for (const args of profiles()) { await sameAsSqlite(index, "chunk", args); await sameAsSqlite(index, "page", args); }
+    for (const [, index] of backends) for (const args of profiles()) { await sameAsSqlite(index, "chunk", args); await sameAsSqlite(index, "row", args); }
   });
 });
 
@@ -132,7 +132,7 @@ describe.skipIf(!!pgReason || !runtime)("pg_textsearch with entry originals", ()
       await copyTextMainTables(app.db, db);
       const index = new PostgresPgTextsearchIndex(db);
       await index.create("chunk");
-      const owners = await index.owners("chunk", "", 1000, false);
+      const owners = await index.owners("chunk", "", 1000);
       await index.put("chunk", owners.map(r => ({ id: r.id, spaceId: r.spaceId, titleTerms: terms(r.title), bodyTerms: terms(r.body) })));
       for (const args of profiles()) await sameAsSqlite(index, "chunk", args);
     });

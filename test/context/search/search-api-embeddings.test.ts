@@ -268,7 +268,7 @@ it.each(["packed", "float", "memory"])("已有 %s 向量时，同名服务改变
   const old = new Float32Array([1, 0, 0]);
   if (format === "memory") {
     const memory = await remember(app, { kind: "fact", spaceId: "personal", content: "这条记忆已经有旧向量。" });
-    await run(app.db, "update memories set embedding=? where id=?", new Uint8Array(old.buffer), memory.id);
+    await run(app.db, "update search_rows set embedding=? where item=?", new Uint8Array(old.buffer), memory.id);
   } else {
     await run(app.db, "update chunks set embedding=? where id=(select min(id) from chunks)", format === "packed" ? pack(old) : new Uint8Array(old.buffer));
   }

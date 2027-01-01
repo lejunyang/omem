@@ -26,7 +26,7 @@ afterEach(resetEmbedder);
 const embedAll = async (app: App) => { while (await embedRows(app, undefined, 16, encode)) { /* 一批一批 */ } };
 const rows = (app: App, item: string) => all<{ kind: string; part: string; live: number; title: string; text: string; ready: number }>(app.db,
   "select kind, part, live, title, text, embedding is not null ready from search_rows where item = ? order by id", item);
-const ids = async (app: App, q: string, more = {}) => (await search(app, q, { userId: "owner", types: ["page", "memory"], ...more })).map(h => h.id);
+const ids = async (app: App, q: string, more = {}) => (await search(app, q, { userId: "owner", only: ["pages", "memory"], ...more })).map(h => h.id);
 const page = (app: App, slug: string, title: string, body: string, asks: string[] = []) => writePage(app, "personal", slug, { meta: { title, summary: "一句话摘要。", asks }, body }, { commit: false });
 
 describe("一份索引：内容的行", () => {
@@ -44,7 +44,7 @@ describe("一份索引：内容的行", () => {
     expect(seen).toContain("网关手册\n网关证书过期时先换证书。");
     expect(seen).toContain("网关怎么换证书");
     expect(seen.some(t => t.includes("运维"))).toBe(false);
-    const hits = await search(app, "为什么总是连不上网关", { userId: "owner", types: ["page", "memory"] });
+    const hits = await search(app, "为什么总是连不上网关", { userId: "owner", only: ["pages", "memory"] });
     expect(hits.find(h => h.id === p.id)?.via).toContain("页面语义");
     expect(hits.find(h => h.id === m.id)?.via).toContain("记忆语义");
     app.db.close();

@@ -64,8 +64,10 @@ describe("the snapshot a pull takes", async () => {
       // Kept to the device: tokens, key-value state. The schema version travels.
       expect(await count("api_tokens")).toBe(0);
       expect(await sqliteOne(snap, "pragma user_version")).toEqual(await sqliteOne(A.db, "pragma user_version"));
-      // Full-text tables come empty: the merge indexes what it takes.
-      expect(await count("memories_fts_docsize")).toBe(0);
+      // What a search looks through comes empty: the merge indexes what it takes.
+      expect((await one<{ n: number }>(A.db, "select count(*) n from search_rows"))!.n).toBeGreaterThan(0);
+      expect(await count("search_rows")).toBe(0);
+      expect(await count("rows_fts_docsize")).toBe(0);
       expect(await count("chunks_fts_docsize")).toBe(0);
       const manifest = readManifest(fetched)!;
       expect(manifest.since).toBeNull();

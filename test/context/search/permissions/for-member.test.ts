@@ -131,7 +131,9 @@ it("核对扫描窗口、检索摘要和记忆版本链的出处，截断时不�
   await add("window.md", "上文".padEnd(100, "○") + "\n" + body("黑土交接", 285));
   await add("snippet.md", body("青石进度", 348));
   await add("short.md", "桥梁验收" + open + link);
-  await writePage(app, "shop", "guide", { meta: { title: "海角流程", summary: body("海角流程", 488) }, body: "海角流程" }, { commit: false });
+  await writePage(app, "shop", "guide", { meta: { title: "出海须知", summary: body("海角流程", 488) }, body: "见摘要。" }, { commit: false });
+  // Found by a stretch of its body, a page shows less of its summary before that stretch.
+  await writePage(app, "shop", "steps", { meta: { title: "河湾步骤", summary: body("河湾步骤", 188) }, body: "河湾步骤" }, { commit: false });
   const outdated = await add("old.md", "岩口方案");
   const corrected = await add("new.md", body("修订说明", 188));
   await addSourceNote(app, { sourceId: outdated.id, by: "owner", kind: "outdated", note: "已更新", ref: `src:${corrected.id}#L1` });
@@ -147,10 +149,11 @@ it("核对扫描窗口、检索摘要和记忆版本链的出处，截断时不�
     await read("search", { query: "青石进度", scope: "sources" }),
     await read("search", { query: "北坡施工", scope: "memories" }),
     await read("search", { query: "海角流程", scope: "pages" }),
+    await read("search", { query: "河湾步骤", scope: "pages" }),
     await read("search", { query: "岩口方案", scope: "sources" }),
     (await read("recall", { subject: "月度安排", include_history: true })).split("\n").filter(s => s.includes("版本链")).join("\n"),
   ];
-  const keys = ["白沙工期", "黑土交接", "紫云公告", "青石进度", "北坡施工", "海角流程", "修订说明", "东山排班"];
+  const keys = ["白沙工期", "黑土交接", "紫云公告", "青石进度", "北坡施工", "海角流程", "河湾步骤", "修订说明", "东山排班"];
   await assign(false);
   const borrowed = await samples();
   for (const text of borrowed) expect(text).toContain("[内部说明](src:");

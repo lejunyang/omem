@@ -250,7 +250,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     expect(Number((await one<{ n: number }>(main.db, "select count(*) n from chunks where source_id=?", added.id))!.n)).toBeGreaterThan(0);
     const hits = await queryText(main, "pg-import", "chunk", { terms: queryTerms("退款审批"), spaces: ["personal"], limit: 50 });
     expect(hits.length).toBeGreaterThan(0);
-    expect((await queryText(main, "pg-import", "memory", { terms: queryTerms("主管签字"), spaces: ["personal"], limit: 5 })).map(m => m.id)).toContain(memoryId);
+    expect((await queryText(main, "pg-import", "row", { terms: queryTerms("主管签字"), spaces: ["personal"], limit: 5, visibility: { rowKinds: ["memory"] } })).map(m => m.data.item)).toContain(memoryId);
     const index = new MemoryIndex();
     await index.prepare(main, ["personal"]);
     expect((await index.search(main, new Float32Array([1, 0, 0, 0]), ["personal"], 3)).map(h => h.chunkId)).toContain(embedded);

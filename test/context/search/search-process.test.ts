@@ -52,7 +52,7 @@ it("serves HTTP search on another SQL worker and reports both processes", async 
     const slow = reader.request({ op: "sql", sql: "with recursive x(n) as (values(0) union all select n+1 from x where n < 1000000000) select sum(n) from x", params: [] }, 15_000);
     const stopped = expect(slow).rejects.toThrow("检索进程已停止");
     try {
-      const result = await server.inject("/api/search?types=chunk&q=" + encodeURIComponent("退款申请"));
+      const result = await server.inject("/api/search?kinds=sources&q=" + encodeURIComponent("退款申请"));
       expect(result.statusCode).toBe(200);
       expect(result.json().hits).toEqual([expect.objectContaining({ sourceId: source.id })]);
       const pids = readProcessPids(app).filter(p => p.lane === "sql").map(p => p.pid);
@@ -76,7 +76,7 @@ it("serves HTTP search on another SQL worker and reports both processes", async 
     expect((await server.inject("/api/search?q=" + ref)).json().objects).toBeUndefined();
     const withRef = (await server.inject("/api/search?objects=exact&q=" + ref)).json();
     expect(withRef.objects.entries).toMatchObject([{ id: source.id, from: 1, to: 1, label: "材料" }]);
-    expect((await server.inject("/api/search?types=memory&objects=usage&q=" + ref)).json().objects).toBeUndefined();
+    expect((await server.inject("/api/search?kinds=memory&objects=usage&q=" + ref)).json().objects).toBeUndefined();
     expect((await server.inject("/api/search?objects=exact&object_cursor=invalid&q=" + ref)).statusCode).toBe(409);
   } finally { await server.close(); app.db.close(); }
 });
@@ -108,13 +108,13 @@ it("records bounded query context and per-stage timings on the calling run", asy
   try {
     await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
     const r = await createRun(app, { userId: "owner", kind: "ask", title: "示例检索" });
-    const hits = await searchRun.run(r.id, () => search(app, "退款", { userId: "owner", spaces: ["personal"], types: ["chunk"] }));
+    const hits = await searchRun.run(r.id, () => search(app, "退款", { userId: "owner", spaces: ["personal"], only: ["sources"] }));
     expect(hits.length).toBeGreaterThan(0);
     const row = (await one<{ data: string }>(app.db, "select data from run_events where run_id=? and type='search'", r.id))!;
     expect(JSON.parse(row.data)).toMatchObject({ query: "退款", spaces: 1, partial: false, stages: { fts: { status: "ok" }, "fts.sql": { status: "ok" } } });
     expect(searchLatency(app)[0]).not.toHaveProperty("query");
     expect(JSON.parse(row.data).selection).toEqual({ inspected: 1, merged: 0, capped: 0, beforeLimit: 1, returned: 1, windowFull: false });
-    const hidden = await search(app, "退款", { userId: "owner", spaces: ["personal"], types: ["chunk"], visible: async () => false });
+    const hidden = await search(app, "退款", { userId: "owner", spaces: ["personal"], only: ["sources"], visible: async () => false });
     expect(hidden).toEqual([]);
     expect(searchLatency(app).at(-1)?.selection?.inspected).toBe(0);
   } finally { closeReadProcess(app); app.db.close(); }
@@ -126,7 +126,7 @@ it("keeps full-text hits when the independent vector channel times out", async (
   const timeout = vi.spyOn(readProcess(app, "vector"), "request").mockRejectedValue(new SearchTimeout());
   try {
     const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "退款", text: "退款申请经审核后提交" });
-    const hits = await search(app, "退款", { userId: "owner", types: ["chunk"] });
+    const hits = await search(app, "退款", { userId: "owner", only: ["sources"] });
     expect(hits.map((h) => h.sourceId)).toContain(src.id);
     expect(searchLatency(app).at(-1)).toMatchObject({ partial: true, stages: { vector: { status: "timeout" }, fts: { status: "ok" } } });
   } finally { timeout.mockRestore(); closeReadProcess(app); app.db.close(); }

@@ -13,6 +13,9 @@ import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { researchTasks } from "../../../../src/adapters/web-search/research.ts";
 import { reviewTask } from "../../../../src/context/profiles/profile-jobs.ts";
 import { search } from "../../../../src/context/search/search.ts";
+import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
+import { remember } from "../../../../src/context/memory/store.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
 import * as readProcess from "../../../../src/context/search/read-process.ts";
 import * as textIndex from "../../../../src/context/search/text-index.ts";
 import * as textQuery from "../../../../src/context/search/text-query.ts";
@@ -25,17 +28,22 @@ const at = "2026-01-01T00:00:00.000Z";
 it("检索构造的只读 SQL 在临时库执行，各类全文查询保留生成端调用位置", async () => {
   const app = await fixture();
   const source = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "example:search", title: "sampleIdentifier", text: "sampleIdentifier 示例材料" });
+  // What is found is read back by its own kind: one of each.
+  await writePage(app, "personal", "sample", { meta: { title: "示例页" }, body: "sampleIdentifier 示例页" }, { commit: false });
+  await remember(app, { spaceId: "personal", kind: "fact", content: "sampleIdentifier 示例记忆" });
+  await saveReqs(app, [{ op: "add", kind: "page", title: "示例需求", body: "sampleIdentifier" }], { by: "user", label: "本人" }, { canRead: () => {}, canWrite: () => {}, defaultSpace: "personal" });
   // The production reader crosses a process boundary. Execute the same read queries in this fixture
   // so the recording contains their builders; worker behavior remains in search-process.test.ts.
   const query = vi.spyOn(readProcess, "searchRows").mockImplementation(async <T>(app: App, _stage: string, sql: string, ...params: SQLInputValue[]) => all<T>(app.db, sql, ...params));
-  // The four full-text queries go through the text index; run the backend's own implementation in this fixture for the same reason.
+  // The full-text queries go through the text index; run the backend's own implementation in this fixture for the same reason.
   const text = vi.spyOn(textQuery, "queryText").mockImplementation((async (app: App, _stage: string, kind: textIndex.TextKind, args: textIndex.TextQuery) => await (await textIndex.textIndex(app)).query(kind, args)) as typeof textQuery.queryText);
   try {
-    const hits = await search(app, "sampleIdentifier", { userId: "owner", spaces: ["personal"], types: ["chunk", "page", "memory", "symbol", "requirement"] });
+    const hits = await search(app, "sampleIdentifier", { userId: "owner", spaces: ["personal"], only: ["sources", "pages", "memory", "requirements"] });
     expect(hits.map(h => h.sourceId)).toContain(source.id);
-    expect(text.mock.calls.map(call => call[2]).sort()).toEqual(["chunk", "memory", "page", "requirement"]);
+    expect(hits.map(h => h.type).sort()).toEqual(["chunk", "memory", "page", "requirement"]);
+    expect(text.mock.calls.map(call => call[2]).sort()).toEqual(["chunk", "row"]);
     expect(query.mock.calls.length + text.mock.calls.length).toBeGreaterThan(3);
-    expect(await search(app, "absentIdentifier", { userId: "owner", spaces: ["personal"], types: ["memory"] })).toEqual([]);
+    expect(await search(app, "absentIdentifier", { userId: "owner", spaces: ["personal"], only: ["memory"] })).toEqual([]);
   } finally { query.mockRestore(); text.mockRestore(); readProcess.closeReadProcess(app); }
 });
 

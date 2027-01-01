@@ -63,7 +63,7 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     expect(share!.link(`src:${docx}#L2-L3`)).toBe(`https://omem.example.com/#/sources/${wiki}?from=2&to=3`);
     expect(await share!.save()).toBeNull();
     // Search finds only the wiki copy; merging again finds nothing; the docx row is a tombstone with its text.
-    expect([...new Set((await search(app, "退款 已发货", { userId: "owner", spaces: ["personal"], types: ["chunk"] })).map((h) => h.sourceId))]).toEqual([wiki]);
+    expect([...new Set((await search(app, "退款 已发货", { userId: "owner", spaces: ["personal"], only: ["sources"] })).map((h) => h.sourceId))]).toEqual([wiki]);
     expect(await mergeDuplicateDocs(app, { dryRun: false })).toMatchObject({ pairs: 0, merged: 0 });
     expect(await one(app.db, "select deleted_at is not null gone, length(text) > 0 kept from sources where id = ?", docx)).toEqual({ gone: 1, kept: 1 });
     expect(JSON.parse((await one<{ detail: string }>(app.db, "select detail from source_aliases where alias_id = ?", docx))!.detail)).toMatchObject({ notes: [expect.objectContaining({ from: [3, 3], to: [3, 3] })] });

@@ -195,7 +195,7 @@ describe("显式 id 和读写工具", () => {
     const scanned = await callTool(tool(app), "scan", { terms: ["refund"], space: "personal" });
     expect(scanned.text).toContain(plainId);
     expect(scanned.text).not.toContain(def);
-    expect(await ids(app, { sourceKinds: ["work"] })).toEqual([plainId]);
+    expect(await ids(app, { only: ["work"] })).toEqual([plainId]);
     syncModules({});
     expect((await listSources(app, { spaceId: "personal", kind: "work" })).sources.map(s => s.id).sort()).toEqual([def, plainId].sort());
   });

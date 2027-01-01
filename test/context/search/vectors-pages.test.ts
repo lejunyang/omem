@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { all, one, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
+import { pendingRows } from "../../../src/context/search/rows/embed.ts";
 import { search } from "../../../src/context/search/search.ts";
-import { embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { vectorCounts } from "../../../src/context/search/vectors/embedding-index.ts";
-import { pageSections, pendingPages } from "../../../src/context/search/vectors/page-vectors.ts";
+import { pageSections } from "../../../src/context/wiki/pages/search-rows.ts";
 import { pageBase, deletePage, movePages, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
+type App = Awaited<ReturnType<typeof testApp>>;
 // Two ways to say the same thing share an axis; everything else is on the other one.
 const seen: string[] = [];
 const embedder = { id: "test:pages", async embed(texts: string[]) { seen.push(...texts); return texts.map((t) => new Float32Array(/证书过期|连不上网关/.test(t) ? [1, 0] : [0, 1])); } };
@@ -20,31 +22,35 @@ async function setup() {
   setEmbedderForTests(embedder);
   return app;
 }
+const embedAll = async (app: App) => { while (await embedPendingRows(app)) { /* a batch at a time */ } };
+const count = async (app: App, where = "1 = 1") => (await one<{ n: number }>(app.db, `select count(*) n from search_rows where ${where}`))!.n;
 afterEach(resetEmbedder);
 
 describe("page vectors", () => {
   it("cuts a page at its headings and keeps the lines of every stretch", () => {
     const body = ["开头一段。", "", "## 部署", filler("部署"), "## 排查", "网关证书过期时先换证书。", "```", "# 不是标题", "```"].join("\n");
-    const parts = pageSections("网关手册", "怎么部署和排查网关。", body), lines = body.split("\n");
-    expect(parts[0]).toMatchObject({ from: 0, text: "网关手册\n怎么部署和排查网关。" });
-    expect(parts.slice(1).every((p) => p.text.startsWith("网关手册\n") && p.text.length < 1600)).toBe(true);
+    const parts = pageSections(body), lines = body.split("\n");
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((p) => p.text.length < 1600)).toBe(true);
     // Every line once, in order.
-    expect(parts.slice(1).flatMap((p) => lines.slice(p.from - 1, p.to))).toEqual(lines);
+    expect(parts.flatMap((p) => lines.slice(p.from - 1, p.to))).toEqual(lines);
     expect(parts.at(-1)).toMatchObject({ heading: "排查", to: lines.length });
     expect(parts.at(-1)!.text).toContain("证书过期");
     // An address of a material says nothing about what the passage is about.
-    expect(pageSections("网关手册", "", "先换证书。[记录](src:abc123#L1-L4)")[1].text).toBe("网关手册\n先换证书。[记录]");
+    expect(pageSections("先换证书。[记录](src:abc123#L1-L4)")).toEqual([{ heading: "", from: 1, to: 1, text: "先换证书。[记录]" }]);
   });
 
   it("finds a page by what one stretch of its body says, and shows that stretch", async () => {
     const app = await setup();
     const page = await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: `## 部署\n${filler("部署")}\n## 排查\n网关证书过期时先换证书，再重启。` }, { commit: false });
     await writePage(app, "personal", "other", { meta: { title: "报销", summary: "怎么报销。" }, body: filler("报销") }, { commit: false });
-    expect(await pendingPages(app)).toBe(2);
-    expect((await vectorCounts(app)).pending).toBeGreaterThanOrEqual(2);
-    while (await embedPendingPages(app)) {}
-    expect(await pendingPages(app)).toBe(0);
-    const [hit] = await search(app, "为什么连不上网关", { userId: "owner", types: ["page"] });
+    // The title with the summary, and every stretch.
+    expect(await count(app, `item = '${page.id}'`)).toBe(3);
+    expect(await pendingRows(app)).toBe(await count(app));
+    expect((await vectorCounts(app)).pending).toBe(await count(app));
+    await embedAll(app);
+    expect(await pendingRows(app)).toBe(0);
+    const [hit] = await search(app, "为什么连不上网关", { userId: "owner", only: ["pages"] });
     expect(hit).toMatchObject({ id: page.id, section: "排查" });
     expect(hit.via).toContain("页面语义");
     expect(hit.snippet).toContain("部署和排查。");
@@ -56,14 +62,14 @@ describe("page vectors", () => {
     const app = await setup();
     const body = (last: string) => `## 部署\n${filler("部署")}\n## 排查\n${last}`;
     await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("先看日志。") }, { commit: false });
-    while (await embedPendingPages(app)) {}
+    await embedAll(app);
     const first = seen.length;
-    expect(first).toBeGreaterThanOrEqual(3);
+    expect(first).toBe(3);
     await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("网关证书过期时先换证书。") }, { base: pageBase(app, "personal", "gateway"), commit: false });
-    expect(await pendingPages(app)).toBe(1);
-    // Until it is made again the page is still found by what it said before.
-    expect((await one<{ n: number }>(app.db, "select count(*) n from page_vectors"))!.n).toBe(1);
-    while (await embedPendingPages(app)) {}
+    expect(await pendingRows(app)).toBe(1);
+    // Until it is made the page is still found by the stretches that stayed as they were.
+    expect(await count(app, "embedding is not null")).toBe(first - 1);
+    await embedAll(app);
     expect(seen.slice(first)).toEqual([expect.stringContaining("证书过期")]);
     app.db.close();
   });
@@ -74,22 +80,27 @@ describe("page vectors", () => {
       writePage(app, "personal", slug, { meta: { title }, body }, { commit: false });
     await save("guide", "使用须知", "请查看[手册](./details.md)。");
     await save("details", "网关手册", "网关证书过期时先换证书。");
-    while (await embedPendingPages(app)) {}
-    const vectors = async () => (await all<{ page_id: string; sections: string }>(app.db,
-      "select page_id, sections from page_vectors order by page_id")).map(v => [v.page_id, v.sections]);
+    await embedAll(app);
+    const vectors = async () => (await all<{ item: string; part: string; vector: string }>(app.db,
+      "select item, part, hex(embedding) vector from search_rows order by item, id")).map(v => [v.item, v.part, v.vector]);
     const original = await vectors();
-    expect(original).toHaveLength(2);
+    expect(original.map(v => v.slice(0, 2))).toEqual([["personal/details", "title"], ["personal/details", "body"], ["personal/guide", "title"], ["personal/guide", "body"]]);
+    const [title, gateway, guide] = original.map(v => v[2]);
+    expect(gateway).not.toBe(guide);
     const move = () => movePages(app, "personal", [{ from: "guide", to: "details" }, { from: "details", to: "docs/gateway" }]);
     await expect(tx(app.db, async () => { await move(); throw Error("回滚换址"); })).rejects.toThrow("回滚换址");
     expect(await vectors()).toEqual(original);
-    expect(await pendingPages(app)).toBe(0);
+    expect(await pendingRows(app)).toBe(0);
     await move();
-    expect(await vectors()).toEqual([["personal/details", original[1][1]], ["personal/docs/gateway", original[0][1]]]);
-    expect(await pendingPages(app)).toBe(1);
+    expect(await vectors()).toEqual([
+      ["personal/details", "title", guide], ["personal/details", "body", ""],
+      ["personal/docs/gateway", "title", title], ["personal/docs/gateway", "body", gateway],
+    ]);
+    expect(await pendingRows(app)).toBe(1);
     seen.length = 0;
-    while (await embedPendingPages(app)) {}
+    await embedAll(app);
     expect(seen).toEqual([expect.stringContaining("docs/gateway.md")]);
-    expect(await pendingPages(app)).toBe(0);
+    expect(await pendingRows(app)).toBe(0);
     app.db.close();
   });
 
@@ -98,19 +109,19 @@ describe("page vectors", () => {
     await createSpace(app, { id: "elsewhere", name: "项目 B", kind: "project" });
     await writePage(app, "elsewhere", "gateway", { meta: { title: "网关手册" }, body: "网关证书过期时先换证书。" }, { commit: false });
     await writePage(app, "personal", "notes", { meta: { title: "随手记" }, body: "网关证书过期时先换证书。" }, { commit: false });
-    while (await embedPendingPages(app)) {}
-    const found = async (spaces?: string[]) => (await search(app, "为什么连不上网关", { userId: "owner", types: ["page"], spaces })).filter((h) => h.via.includes("页面语义")).map((h) => h.id).sort();
+    await embedAll(app);
+    const found = async (spaces?: string[]) => (await search(app, "为什么连不上网关", { userId: "owner", only: ["pages"], spaces })).filter((h) => h.via.includes("页面语义")).map((h) => h.id).sort();
     expect(await found()).toEqual(["elsewhere/gateway", "personal/notes"]);
     expect(await found(["personal"])).toEqual(["personal/notes"]);
     const before = seen.length;
     await movePages(app, "personal", [{ from: "notes", to: "notes/gateway" }]);
-    expect(await pendingPages(app)).toBe(0);
+    expect(await pendingRows(app)).toBe(0);
     expect(seen).toHaveLength(before);
     expect(await found()).toEqual(["elsewhere/gateway", "personal/notes/gateway"]);
-    while (await embedPendingPages(app)) {}
+    await embedAll(app);
     expect(await found(["personal"])).toEqual(["personal/notes/gateway"]);
     await deletePage(app, "personal", "notes/gateway");
-    expect((await all<{ page_id: string }>(app.db, "select page_id from page_vectors")).map((r) => r.page_id)).toEqual(["elsewhere/gateway"]);
+    expect(await all(app.db, "select distinct item from search_rows")).toEqual([{ item: "elsewhere/gateway" }]);
     expect(await found(["personal"])).toEqual([]);
     app.db.close();
   });

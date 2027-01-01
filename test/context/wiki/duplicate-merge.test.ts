@@ -58,7 +58,7 @@ it("夜间任务按阅读量提议，手工补充后采纳，旧地址和版本�
   const keep = await writePage(app, space, "guide/main", { meta: { title: "差旅报销办理流程图", aliases: ["current"] }, body: "## 办理\n差旅报销先填表。" }, { commit: false });
   await writePage(app, space, "index", { meta: { title: "目录" }, body: "[[first]] 和 [[guide/main]]" }, { commit: false });
   await run(app.db, "insert into page_reads(space_id,slug,day,n) values(?,?,?,?)", space, keep.slug, new Date(night).toISOString().slice(0, 10), 4);
-  const hits = async () => (await search(app, "差旅报销", { userId: "lead", spaces: [space], types: ["page"], routes: { vector: false, asks: false }, rerank: false })).map(h => h.path).sort();
+  const hits = async () => (await search(app, "差旅报销", { userId: "lead", spaces: [space], only: ["pages"], routes: { vector: false, asks: false }, rerank: false })).map(h => h.path).sort();
   expect(await hits()).toEqual([keep.slug, old.slug]);
   await ensureDefaultSchedules(app);
   expect(await triggerSchedule(app, "wiki-resolve")).toBe(true);
