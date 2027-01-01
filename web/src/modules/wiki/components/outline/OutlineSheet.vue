@@ -9,6 +9,8 @@ import SideSheet from "../../../../ui/SideSheet.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
 import { formProblem, listsKind, newSectionId, sectionMatches, sectionPatch, toForm, type Outline, type Section } from "../../lib/outline";
 import { useContentKinds, usePageKinds } from "../../lib/outline-state";
+import { sectionPath } from "../../lib/wikiTree";
+import { pageRoute } from "../../../../lib/wiki-references";
 import OutlineFiling from "./OutlineFiling.vue";
 import OutlineOrganization from "./OutlineOrganization.vue";
 import OutlineStart from "./OutlineStart.vue";
@@ -17,12 +19,13 @@ import SectionCard from "./SectionCard.vue";
 import SectionContents from "./SectionContents.vue";
 import SectionForm from "./SectionForm.vue";
 import SectionFields from "./SectionFields.vue";
+import SectionSearch from "./SectionSearch.vue";
 
 /**
  * 目录提纲（docs/v2/context/wiki-outline.md）：有哪些栏目，各收什么、多少页、照哪页写；能写这个空间的人在这里改、加、删、排序。
  * 还没有提纲时给几种开始的办法；起草、样张还没走完时最上面说清轮到谁。只能读的人看到同样的内容，没有动作。
  */
-const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean; organizing?: boolean }>();
+const props = defineProps<{ space: string; outline: Outline | null; error: string; editable: boolean; manage: boolean; pages: { slug: string; title: string }[]; adding?: boolean; organizing?: boolean; /** 打开时直接改这一栏。 */ focus?: string }>();
 const emit = defineEmits<{ close: []; changed: []; started: []; plan: []; review: [id: string] }>();
 const kinds = usePageKinds(() => props.space);
 const contentKinds = useContentKinds();
@@ -63,6 +66,13 @@ async function edit(s: Section | null) {
 const cancel = async () => { if (await discard()) editing.value = null; };
 const close = async () => { if (await discard()) emit("close"); };
 onMounted(() => { if (props.adding && props.editable) void edit(null); });
+// 提纲是打开以后才读的，读到了再打开要改的那一栏。
+watch(() => props.editable && props.focus && props.outline ? props.focus : "", (id) => {
+  const i = sections.value.findIndex(s => s.id === id);
+  if (i < 0) return;
+  offset.value = Math.floor(i / pageSize) * pageSize;
+  void edit(sections.value[i]);
+}, { immediate: true });
 
 async function act(step: () => Promise<unknown>, done: string) {
   busy.value = true;
@@ -139,15 +149,19 @@ async function move(i: number, by: 1 | -1) {
             <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
             <SectionFields v-model="form" :space="space" :before="before" />
             <SectionContents v-model="form" :space="space" />
+            <SectionSearch v-model="form" />
             <p v-if="form.folder !== s.folder && s.pages" class="small hint">保存后可在“按提纲整理已有页面”里检查这 {{ s.pages }} 页。开始整理前，页面位置不变。</p>
             <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">保存</button></div>
           </form>
           <SectionCard v-else :space="space" :section="s" :kinds="kinds" :pages="s.pages" :sample-title="titleOf(s.sample)">
-            <template v-if="editable" #actions>
+            <template #actions>
+              <router-link class="btn ghost sm" :to="pageRoute(space, sectionPath(s.id))">打开</router-link>
+              <template v-if="editable">
               <button v-if="sections.length > 1 && !search" type="button" class="btn ghost sm icon up" :disabled="busy || i === 0" :aria-label="`把${s.name}往前排`" title="往前排" @click="move(i, -1)"><Icon name="down" :size="14" /></button>
               <button v-if="sections.length > 1 && !search" type="button" class="btn ghost sm icon" :disabled="busy || i === sections.length - 1" :aria-label="`把${s.name}往后排`" title="往后排" @click="move(i, 1)"><Icon name="down" :size="14" /></button>
               <button type="button" class="btn ghost sm icon" :disabled="busy" :aria-label="`删除${s.name}`" title="删除" @click="remove(s)"><Icon name="trash" :size="14" /></button>
               <button type="button" class="btn sm" @click="edit(s)">改</button>
+              </template>
             </template>
           </SectionCard>
         </div>
@@ -157,6 +171,7 @@ async function move(i: number, by: 1 | -1) {
           <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
           <SectionFields v-model="form" :space="space" :before="null" />
           <SectionContents v-model="form" :space="space" />
+          <SectionSearch v-model="form" />
           <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">加上</button></div>
         </form>
       </template>

@@ -17,6 +17,7 @@ import WikiCoverage from "../components/WikiCoverage.vue";
 import OutlineEntry from "../components/outline/OutlineEntry.vue";
 import OutlineHome from "../components/outline/OutlineHome.vue";
 import OutlineSheet from "../components/outline/OutlineSheet.vue";
+import SectionOpen from "../components/outline/SectionOpen.vue";
 import GateSheet from "../components/gate/GateSheet.vue";
 import ShelfEntry from "../components/shelf/ShelfEntry.vue";
 import ShelfNote from "../components/shelf/ShelfNote.vue";
@@ -32,9 +33,10 @@ import { fmtTime, openCitation, relTime, state, toast } from "../../../store";
 import { capIn } from "../../../lib/caps";
 import { bilingual } from "../../../lib/bilingual";
 import { useWikiPage } from "../lib/wiki-page";
+import { navTarget } from "../lib/wikiTree";
 
 const {
-  router, space, slug, canRead, canWrite, canReview, viewer, records, record, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
+  router, space, slug, canRead, canWrite, canReview, viewer, records, record, section, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
   draft, startEdit, saveEdit, editProblem, resumeEdit, priorDraft, savingEdit, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
   lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
   loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
@@ -188,6 +190,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <p v-else>{{ bilingual("你没有这个空间的 Wiki 阅读权限。", "You cannot read the Wiki in this space.") }}</p>
       </div>
       <WikiRecord v-else-if="record" :key="viewer + slug" :space="space" :slug="slug" :rows="records.records" :busy="records.busy" :version="records.version" :error="records.error" @refresh="records.refresh" @rendered="onRendered" />
+      <SectionOpen v-else-if="section" :key="viewer + section" :id="section" :space="space" :slugs="slugs" :editable="canWrite" @edit="outline.edit(section)" />
       <div v-else-if="((spaceLoading || records.busy) && !pages.length && !records.tree.length) || pageLoading" class="page-loading"><Skeleton variant="text" :rows="12" /></div>
       <OutlineHome v-else-if="!pages.length && !page && !records.tree.length" :space="space" :name="spaceName" :outline="outline.data" :error="outline.error" :editable="canWrite" :manage="outline.manage" :running="runs.length" @changed="outline.load" @plan="planOpen = true" @open="outline.open" @review="proposalId = $event" />
       <div v-else-if="notFound" class="empty">
@@ -200,7 +203,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <h1>{{ spaceName }}</h1>
         <div v-if="topFolders.length" class="cards">
           <div v-for="f in topFolders" :key="f.folder" class="card pad pcard folder-card">
-            <router-link v-if="f.slug" :to="`/wiki/${space}/${f.slug}`" class="fname"><Icon name="folder" :size="15" />{{ f.title }}</router-link>
+            <router-link v-if="navTarget(f)" :to="`/wiki/${space}/${navTarget(f)}`" class="fname"><Icon name="folder" :size="15" />{{ f.title }}</router-link>
             <span v-else class="fname"><Icon name="folder" :size="15" />{{ f.title }}</span>
             <span class="muted small">{{ f.count }} 页<template v-if="f.stale"> · {{ f.stale }} 页材料已变化</template></span>
             <router-link v-for="c in f.children.filter((x) => x.folder === undefined && x.slug).slice(0, 4)" :key="c.slug" :to="`/wiki/${space}/${c.slug}`" class="small sub">{{ c.title }}</router-link>
@@ -331,7 +334,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
     </aside>
 
     <ProposalDetail v-if="canRead && proposalId" :target="{ kind: OUTLINE_KIND, id: proposalId }" @close="returnToOutline" @changed="returnToOutline" @list="router.push('/evolution')" />
-    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="viewer" :space="space" :outline="outline.full" :organizing="outline.sheet === 'organize'" @started="loadSpace" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
+    <OutlineSheet v-else-if="outline.sheet" @review="proposalId = $event" :key="viewer" :space="space" :outline="outline.full" :organizing="outline.sheet === 'organize'" :focus="outline.focus" @started="loadSpace" :error="outline.error" :editable="canWrite" :manage="outline.manage" :pages="pages" :adding="outline.sheet === 'new'" @close="outline.close" @changed="outline.load" @plan="planOpen = true" />
     <GateSheet v-if="gateOpen" :key="space" :space="space" :pages="pages" @close="gateOpen = false" />
     <WikiAttention v-if="staleOpen" :editable="canWrite" :space="space" :pages="stalePageList" :titles="titles" :upkeep="upkeep" @check="lint" @close="staleOpen = false" />
     <WikiQuestions v-if="canReview && questionsOpen" :key="viewer" :space="space" :editable="canWrite" :can-read="canRead" @close="closeQuestions" @open="openQuestionPage" />

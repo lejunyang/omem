@@ -6,6 +6,12 @@ export type NavNode = {
 };
 export type NavRow = { key: string; depth: number; node: NavNode; open: boolean; isFolder: boolean };
 
+/** 一栏自己那一页的路径。 */
+export const sectionPath = (id: string) => `~sections/${id}`;
+export const sectionOf = (slug: string) => /^~sections\/([a-z0-9-]+)$/.exec(slug)?.[1];
+/** 点名字打开的是什么：写了字段或现查内容的栏目打开它自己那一页，别的打开页面。 */
+export const navTarget = (n: NavNode) => (n.opens && n.section ? sectionPath(n.section) : n.slug);
+
 /** Folder paths above a page: `a/b/c` → `a`, `a/b`. */
 export function ancestors(slug: string): string[] {
   const parts = slug.split("/");
@@ -16,6 +22,17 @@ export function ancestors(slug: string): string[] {
 export function navAncestors(nodes: NavNode[], current: string): string[] {
   const route = ancestors(current);
   if (!current.startsWith("~")) return route;
+  const section = sectionOf(current);
+  if (section) {
+    const above = (list: NavNode[]): string[] | undefined => {
+      for (const n of list) {
+        if (n.section === section) return [];
+        const rest = above(n.children);
+        if (rest) return [n.folder!, ...rest];
+      }
+    };
+    return above(nodes) ?? [];
+  }
   const root = current.split("/")[0];
   function find(list: NavNode[]): string[] | undefined {
     for (const node of list) {

@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch, type Ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent } from "../../../api";
 import { state } from "../../../store";
@@ -51,6 +51,9 @@ export function useWikiOutline(page: { space: () => string; canRead: () => boole
     note: computed(() => data.value && entryNote(data.value, manage.value)),
     sheet,
     organize: () => void router.push({ query: { ...route.query, outline: "organize" } }),
+    /** 从栏目自己那一页点“改这一栏”。 */
+    edit: (section: string) => void router.push({ query: { ...route.query, outline: `edit:${section}` } }),
+    focus: computed(() => /^edit:(.+)$/.exec(sheet.value)?.[1]),
     full: computed(() => outline.value && "sections" in outline.value ? outline.value : null),
     close() {
       const { outline: _, ...rest } = route.query;
@@ -63,16 +66,21 @@ export function useWikiOutline(page: { space: () => string; canRead: () => boole
 
 /** 栏目里能列哪些现查的内容。`under`：要不要选目录，不能按目录挑的没有这一项。 */
 export type ContentKind = { kind: string; label: string; statuses?: string[]; under?: boolean; hint?: string; off?: true };
-const contentKinds = ref<ContentKind[]>([]);
-let asked = false;
 /** 各类的名字和条件，整站取一次。 */
-export function useContentKinds() {
-  if (!asked) {
-    asked = true;
-    get<ContentKind[]>("/api/wiki/contents").then(list => { contentKinds.value = list; }, () => { asked = false; });
-  }
-  return contentKinds;
+function once<T>(path: string) {
+  const list = ref([]) as Ref<T[]>;
+  let asked = false;
+  return () => {
+    if (!asked) {
+      asked = true;
+      get<T[]>(path).then(rows => { list.value = rows; }, () => { asked = false; });
+    }
+    return list;
+  };
 }
+export const useContentKinds = once<ContentKind>("/api/wiki/contents");
+/** 在一栏里怎么查，能分别说的各类。`in`：它算在哪一大类里。 */
+export const useSearchKinds = once<{ name: string; label: string; in: string[] }>("/api/wiki/search-kinds");
 
 export type PageKind = { kind: string; label: string; describe: string };
 /** 空间能用的页面类型；列不出来时照存着的名字显示。 */

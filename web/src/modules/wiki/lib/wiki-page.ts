@@ -8,7 +8,7 @@ import type { CheckRecord } from "../components/WikiChecks.vue";
 import type { WikiQuestion } from "../components/WikiQuestions.vue";
 import { promptDialog } from "../../../lib/dialog";
 import { shelvePage, type Shelved } from "./shelf";
-import type { NavNode } from "./wikiTree";
+import { navTarget, sectionOf, type NavNode } from "./wikiTree";
 import { accessKey, capIn, featureOn } from "../../../lib/caps";
 import { resolveReference } from "../../../lib/cite-click";
 import { pageHref, pageRoute } from "../../../lib/wiki-references";
@@ -56,6 +56,8 @@ export function useWikiPage() {
   const nav = ref<NavNode[]>([]);
   const records = reactive(useRecordTree(space, viewer, computed(() => canRead.value && listed.value), nav));
   const record = computed(() => recordPath(slug.value));
+  /** 打开的是一个栏目自己的那一页。 */
+  const section = computed(() => sectionOf(slug.value));
   const pages = ref<PageSummary[]>([]);
   const aliases = ref<string[]>([]);
   const stalePageList = ref<StalePage[]>([]);
@@ -205,7 +207,7 @@ export function useWikiPage() {
     editing.value = false;
     version.value = null;
     notFound.value = false;
-    if (record.value) {
+    if (record.value || section.value) {
       page.value = null;
       pageLoading.value = false;
       toc.value = [];
@@ -295,7 +297,7 @@ export function useWikiPage() {
 
   // Old paths of moved pages count as existing, so a link to one is not shown as missing.
   const slugs = computed(() => [...pages.value.map((p) => p.slug), ...aliases.value]);
-  const currentSlug = computed(() => record.value ? slug.value : page.value?.slug ?? "");
+  const currentSlug = computed(() => record.value || section.value ? slug.value : page.value?.slug ?? "");
   const hasHome = computed(() => pages.value.some((p) => p.slug === "index"));
   const staleSources = computed(() => page.value?.context.sources.filter((s) => s.stale || s.deleted) ?? []);
   const titles = computed(() => Object.fromEntries(pages.value.map((p) => [p.slug, p.title])));
@@ -319,7 +321,7 @@ export function useWikiPage() {
     return parts.map((_, i) => {
       const path = parts.slice(0, i + 1).join("/");
       const f = folders.value.find((x) => x.path === path);
-      return { title: f?.title ?? parts[i], slug: f?.slug };
+      return { title: f?.title ?? parts[i], slug: f && navTarget(f) };
     });
   });
   const topFolders = computed(() => records.tree.filter((n) => n.folder !== undefined));
@@ -367,6 +369,6 @@ export function useWikiPage() {
     draft, startEdit, saveEdit, editProblem, resumeEdit, priorDraft, savingEdit, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
     lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
     loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
-    topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate, records, record,
+    topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate, records, record, section,
   };
 }

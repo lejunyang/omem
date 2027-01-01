@@ -8,7 +8,10 @@ import { changesText, draftsChange, draftsProblem, toDraft, type Draft, type Pla
 import { managesSpace, useOutline, usePageKinds } from "../../lib/outline-state";
 import OutlineStep from "./OutlineStep.vue";
 import SectionCard from "./SectionCard.vue";
+import SectionContents from "./SectionContents.vue";
+import SectionFields from "./SectionFields.vue";
 import SectionForm from "./SectionForm.vue";
+import SectionSearch from "./SectionSearch.vue";
 
 /**
  * 提议页里的一份目录提纲：一个栏目一张卡，带打算写的页和依据的材料。能决定的人可以去掉栏目和页、改字，
@@ -64,7 +67,12 @@ const step = computed(() => (outline.value?.progress?.proposalId === props.propo
       <div v-if="d.off" class="card pad gone small"><span class="grow"><s>{{ d.from.name }}</s>　不要这个栏目</span><button type="button" class="btn ghost sm" @click="d.off = false">放回来</button></div>
       <div v-else class="card pad">
         <template v-if="open === d.from.id">
-          <SectionForm v-model="d.form" :kinds="kinds" />
+          <div class="forms">
+            <SectionForm v-model="d.form" :kinds="kinds" />
+            <SectionFields v-model="d.form" :space="space" :before="null" />
+            <SectionContents v-model="d.form" :space="space" />
+            <SectionSearch v-model="d.form" />
+          </div>
           <div v-if="d.pages.length" class="field pages">
             <span>打算写的页，第一页先写成样张</span>
             <div v-for="(p, i) in d.pages" :key="p.slug" class="planned">
@@ -140,6 +148,11 @@ const step = computed(() => (outline.value?.progress?.proposalId === props.propo
   flex: 1 1 200px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.forms {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
 }
 .pages {
   margin: 14px 0;

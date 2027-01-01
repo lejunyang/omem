@@ -2,15 +2,15 @@
 import { computed } from "vue";
 import { openCitation } from "../../../../store";
 import Markdown from "../../../../ui/Markdown.vue";
-import { contentText, fieldText, recheckText, type Section } from "../../lib/outline";
-import { useContentKinds, type PageKind } from "../../lib/outline-state";
+import { contentText, fieldText, recheckText, searchText, type Section } from "../../lib/outline";
+import { useContentKinds, useSearchKinds, type PageKind } from "../../lib/outline-state";
 
 /** 一个栏目，读的样子：回答什么、什么时候看、收什么不收什么；模板和几条规定收起来。`sampleTitle`：照着写的那页的标题。 */
 const props = defineProps<{ space: string; section: Section; kinds: PageKind[]; sampleTitle?: string; pages?: number }>();
-const contentKinds = useContentKinds();
+const contentKinds = useContentKinds(), searchKinds = useSearchKinds();
 const facts = computed(() => {
   const s = props.section;
-  return [["什么时候看", s.when], ["收什么", s.collect], ["不收什么", s.skip], ["写给谁看", s.readers.join("、")], ["另外列出", (s.contents ?? []).map(c => contentText(c, contentKinds.value)).join("、")]].filter(([, v]) => v);
+  return [["什么时候看", s.when], ["收什么", s.collect], ["不收什么", s.skip], ["写给谁看", s.readers.join("、")], ["另外列出", (s.contents ?? []).map(c => contentText(c, contentKinds.value)).join("、")], ["怎么查", searchText(s.search, searchKinds.value)]].filter(([, v]) => v);
 });
 const rules = computed(() => {
   const s = props.section;
