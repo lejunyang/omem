@@ -92,12 +92,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false },
     ],
   },
-  // wiki-organizer.md：move_page / write_page。
+  // wiki-organizer.md：按提纲分批整理，正文整合先过材料和记忆可见性检查。
   {
     id: "wiki-organize",
     roles: ["wiki-organizer"],
     runs: ["wiki-organize"],
     reads: [
+      { kind: "sources", required: false }, { kind: "memory", required: false },
       { kind: "pages", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "skills", required: false },
     ],

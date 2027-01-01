@@ -38,7 +38,7 @@ export function useOutline(space: () => string, on: () => boolean, full: () => b
   return { outline, error, load };
 }
 
-/** Wiki 页用的：上面的提纲，加上开着没开着（地址里的 `?outline=1`，直接新加一个栏目是 `new`）。`empty`：还没有页面；`plan`：打开“规划”的弹窗。 */
+/** Wiki 页用的：上面的提纲，加上开着没开着（地址里的 `?outline=1`，新建栏目用 `new`，检查已有页用 `organize`）。`empty`：还没有页面；`plan`：打开“规划”的弹窗。 */
 export function useWikiOutline(page: { space: () => string; canRead: () => boolean; empty: () => boolean; plan: () => void }) {
   const route = useRoute(), router = useRouter();
   const sheet = computed(() => page.canRead() && typeof route.query.outline === "string" ? route.query.outline : "");
@@ -50,6 +50,7 @@ export function useWikiOutline(page: { space: () => string; canRead: () => boole
     data, error, load, manage, open,
     note: computed(() => data.value && entryNote(data.value, manage.value)),
     sheet,
+    organize: () => void router.push({ query: { ...route.query, outline: "organize" } }),
     full: computed(() => outline.value && "sections" in outline.value ? outline.value : null),
     close() {
       const { outline: _, ...rest } = route.query;

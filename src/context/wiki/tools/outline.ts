@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
-import { wikiSpace } from "../../../kernel/tools/turn.ts";
+import { materialReadScope, wikiSpace } from "../../../kernel/tools/turn.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { submitProposal } from "../../../kernel/proposals/service.ts";
+import { visibleRefText } from "../../sources/tools/resolve.ts";
+import { materialCoverage } from "../reader.ts";
 import { sectionResults } from "../outline/browse.ts";
 import { outlineSets } from "../outline/templates.ts";
 import { takeGate } from "../outline/gate.ts";
@@ -39,14 +41,27 @@ export function registerWikiOutlineTools() {
   def({
     name: "list_wiki_sections",
     write: false,
-    description: "看空间目录提纲里的栏目：回答什么、收什么、不收什么、多少页；传 section 看一个栏目的全文，包括页面模板。改栏目之前先看。",
+    description: "看空间目录提纲里的栏目：回答什么、收什么、不收什么、多少页；传 section 看一个栏目的全文，包括页面模板。改栏目之前先看。另可用 coverage 按材料目录核对本空间 Wiki 引过哪些原件。",
     schema: z.object({ space: z.string().optional(), section: sectionIdSchema.optional().describe("栏目 id，看这一个的全文"),
       query: z.string().trim().min(1).max(200).optional().describe("按栏目名、路径、用途、问法或用户筛选，匹配整个提纲"),
+      coverage: z.enum(["branches", "uncited", "sources"]).optional().describe("材料覆盖情况。branches 列下一级目录，uncited 列分支内未引用原件，sources 列全部原件。传 after 翻页"),
+      source_space: z.string().min(1).optional().describe("coverage 的材料空间，默认与目标 Wiki 的 space 相同"),
+      under: z.string().min(1).max(64).optional().describe("coverage 返回的分支编号，省略从根目录看"),
       template: z.string().min(1).max(600).optional().describe("只看可用模板，* 表示全部。看一个栏目全文时传它所属的模板键"),
       preview: sectionPatch.optional().describe("传要改的字段，按已有页面试算差异和依据，传空对象看当前缺项"),
       after: z.string().min(1).max(500).optional().describe("上次列出或预览返回的下一批起点，保持查询条件") }),
     handler: async (ctx, a) => {
       const id = await wikiSpace(ctx, a.space);
+      if (a.coverage) {
+        if (a.section || a.query || a.template || a.preview || ctx.view) throw new HttpError(400, "材料覆盖查询不能和栏目、模板、预览或回放一起使用");
+        const source = a.source_space ?? id, scope = materialReadScope(ctx);
+        const selected = ctx.plugin ? await (await import("../../../kernel/modules/plugins/registry.ts")).pluginSourceSpaces(ctx.app, ctx.plugin, ctx.userId) : null;
+        if (ctx.role === "guest" || ctx.role === "gatekeeper" || ctx.tools && !ctx.tools.has("read_source")
+          || scope && !scope.includes(source) || selected && !selected.includes(source))
+          throw new HttpError(403, "本次任务不能查看这个空间的原件");
+        return visibleRefText(ctx, await materialCoverage(ctx.app, readersFor(ctx), source, id, { ...a, coverage: a.coverage }));
+      }
+      if (a.under || a.source_space) throw new HttpError(400, "查材料请指定 coverage");
       if (a.template) {
         if (a.preview || ctx.view) throw new HttpError(400, "预览和回放不能查看模板");
         const sets = outlineSets().filter(set => a.template === "*" || set.key === a.template);
