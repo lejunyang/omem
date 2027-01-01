@@ -42,6 +42,20 @@ async function pair() {
   return { left, right, input, source };
 }
 
+it("旧地址指向冲突或文件头漏记有效别名时，说明原因，不归档或改派书签", async () => {
+  const { input } = await pair();
+  await run(app.db, "update page_aliases set slug=? where space_id=? and alias='former'", keep, space);
+  await expect(proposeCombinedPage(app, input)).rejects.toThrow("旧地址归属有冲突");
+  expect((await readPage(app, space, "former")).slug).toBe(keep);
+  await run(app.db, "update page_aliases set slug=? where space_id=? and alias='former'", merge, space);
+  await proposeCombinedPage(app, input);
+  const proposal = (await proposals())[0];
+  await run(app.db, "insert into page_aliases(space_id,alias,slug) values(?,?,?)", space, "prior", merge);
+  await expect(decide(proposal, "adopt")).rejects.toMatchObject({ status: 409 });
+  expect((await readPage(app, space, "prior")).slug).toBe(merge);
+  expect((await readPage(app, space, merge)).slug).toBe(merge);
+});
+
 it("详情列出整合稿、遗漏行段和超额问法，采纳前不动原稿，撤销只移回原有问题", async () => {
   const { left, right, input } = await pair();
   const version = (await pageContext(app, space, merge, { history: true })).history[0].hash;
