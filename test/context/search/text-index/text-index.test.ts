@@ -11,7 +11,7 @@ import { upsertSource, deleteSource, purgeSource, purgeSources, reindexSource } 
 import { mergeSources } from "../../../../src/context/sources/links/duplicates.ts";
 import { pageBase, writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../../../../src/context/wiki/store.ts";
 import { remember, updateMemoryText, replaceMemoryAsks, supersede, retract, reindexMemory } from "../../../../src/context/memory/store.ts";
-import { saveReqs, reindexReq } from "../../../../src/context/items/work/requirements.ts";
+import { saveReqs, reindexReqs } from "../../../../src/context/items/work/requirements.ts";
 import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
 import { closeReadProcess } from "../../../../src/context/search/read-process.ts";
 import { matchQuery } from "../../../../src/context/search/tokenize.ts";
@@ -22,30 +22,30 @@ vi.mock("../../../../src/core/util.ts", async importOriginal => ({
   newId: (prefix: string) => `${prefix}fixture${String(++sequence.value).padStart(6, "0")}`,
   now: () => "2026-01-02T00:00:00.000Z",
 }));
-// About 4 MB of JSON (mostly the four indexes' full vocabularies), kept gzipped.
+// A few MB of JSON (mostly both indexes' full vocabularies), kept gzipped.
 const baselineFile = new URL("../../../fixtures/text-index-baseline.json.gz", import.meta.url);
 const words = ["退款 refundPayment json_extract", "事务 sqlQuery sync_key", "权限 accessToken user_id", "页面 wikiPage source_id", "订单 orderTotal item_count"];
 const queries = ["退款", "refundPayment", "json_extract", "sqlQuery", "refund", "refun", "订单 事务", "accessToken user_id", "wikiPage", "不存在的词 zzznone", ""];
-const profiles: Omit<SearchOptions, "userId">[] = [{}, { spaces: ["project-a"] }, { types: ["chunk"], sourceKinds: ["note"] }, { types: ["page"] }, { types: ["memory"], includeHistory: true }, { types: ["requirement"] }, { spaces: ["project-b"], types: ["chunk", "memory"] }];
+const profiles: Omit<SearchOptions, "userId">[] = [{}, { spaces: ["project-a"] }, { only: ["note"] }, { only: ["pages"] }, { only: ["memory"], includeHistory: true }, { only: ["requirements"] }, { spaces: ["project-b"], only: ["sources", "memory"] }];
 
-/** Capture FTS membership AND every token/position: contentless tables do not retain their text. */
+/** Capture FTS membership AND every token/position: contentless tables do not retain their text. With the rows their numbers stand for. */
 async function indexState(app: Awaited<ReturnType<typeof sqliteTestApp>>) {
   const result: Record<string, unknown> = {};
-  for (const table of ["chunks_fts", "pages_fts", "memories_fts", "reqs_fts"]) {
+  for (const table of ["chunks_fts", "rows_fts"]) {
     result[table] = await all(app.db, `select rowid,* from ${table} order by rowid`);
     await exec(app.db, `create virtual table temp.tokens using fts5vocab(main, '${table}', instance)`);
     result[`${table}-terms`] = await all(app.db, "select * from temp.tokens order by doc,col,offset,term");
     await exec(app.db, "drop table temp.tokens");
   }
-  for (const table of ["page_rowids", "memory_rowids", "req_rowids"]) result[table] = await all(app.db, `select * from ${table} order by rowid`);
+  result.search_rows = await all(app.db, "select id,kind,item,part,space_id,live,title,also,text from search_rows order by id");
   return result;
 }
 
 async function rawCandidates(app: Awaited<ReturnType<typeof sqliteTestApp>>) {
   return seqMap(queries, async query => {
     const match = matchQuery(query);
-    return [query, ...await seqMap(["chunks", "pages", "memories", "reqs"] as const, async (table, i) => match ? await all(app.db,
-      `select rowid id,bm25(${table}_fts,${[4,4,2,3][i]},1) score from ${table}_fts where ${table}_fts match ? order by bm25(${table}_fts,${[4,4,2,3][i]},1) limit 60`, match) : [])];
+    return [query, ...await seqMap(["chunks_fts", "rows_fts"], async table => match ? await all(app.db,
+      `select rowid id,bm25(${table},4,1) score from ${table} where ${table} match ? order by bm25(${table},4,1)`, match) : [])];
   });
 }
 
@@ -103,7 +103,7 @@ describe("SQLite text index compatibility", () => {
       await reindexMemory(app, memories[8]);
       await save([{ op: "edit", id: requirements[0], change: "correct", title: "更新需求退款", body: "sqlQuery" }, { op: "delete", id: requirements[2], change: "correct" }]);
       await save([{ op: "restore", id: requirements[2] }]);
-      await reindexReq(app, requirements[4]);
+      await reindexReqs(app, [requirements[4]]);
       captured.updated = { index: await indexState(app), raw: await rawCandidates(app), search: await results(app) };
       const remote = await sqliteTestApp();
       const fetched = join(app.home, "fetched");
@@ -118,7 +118,7 @@ describe("SQLite text index compatibility", () => {
         cpSync(remote.libraryDir, join(fetched, "library"), { recursive: true });
         cpSync(remote.filesDir, join(fetched, "files"), { recursive: true });
         const beforePull = await indexState(app);
-        const mainTables = () => seqMap(["sources", "chunks", "memories", "pages", "req_nodes"], table => all(app.db, `select * from ${table} order by id`));
+        const mainTables = () => seqMap(["sources", "chunks", "memories", "pages", "req_nodes", "search_rows"], table => all(app.db, `select * from ${table} order by id`));
         const mainBefore = await mainTables();
         await mergeLibrary(app, fetched, { dryRun: true, log: () => {} });
         expect(await indexState(app)).toEqual(beforePull);
@@ -126,7 +126,7 @@ describe("SQLite text index compatibility", () => {
         const originalPut = SQLiteTextIndex.prototype.put;
         const failedPull = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementation(async function(this: import("../../../../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) {
           await originalPut.call(this, kind, records);
-          if (kind === "memory") throw new Error("pull index failed");
+          if (kind === "row") throw new Error("pull index failed");
         });
         try { await expect(() => mergeLibrary(app, fetched, { dryRun: false, preferRemote: true, log: () => {} })).rejects.toThrow("pull index failed"); }
         finally { failedPull.mockRestore(); }
@@ -141,7 +141,7 @@ describe("SQLite text index compatibility", () => {
   }, 90_000);
 });
 
-// These SQL expressions are the original seven query contracts, kept independently of the backend.
+// These SQL expressions are what each query asks for, kept independently of the backend.
 describe("TextIndex boundary", () => {
   it("returns exactly the original ranks and BM25 scores for structured query filters", async () => {
     const app = await sqliteTestApp();
@@ -157,21 +157,30 @@ describe("TextIndex boundary", () => {
       const { queryTerms } = await import("../../../../src/context/search/tokenize.ts");
       const index = await textIndex(app), terms = queryTerms("退款 refundPayment");
       const match = matchQuery("退款 refundPayment")!;
-      const cases: { kind: import("../../../../src/context/search/text-index.ts").TextKind; args: import("../../../../src/context/search/text-index.ts").TextQuery; sql: string; params: (string | number)[] }[] = [
-        { kind: "chunk", args: { terms, spaces: ["personal"], limit: 7, visibility: { sourceKinds: ["note"], sourceIds: sources.slice(0, 20), includeIgnored: true } }, sql: "select c.id,bm25(chunks_fts,4,1) score from chunks_fts f join chunks c on c.id=f.rowid join sources s on s.id=c.source_id where chunks_fts match ? and c.space_id in (?) and s.kind in (?) and c.source_id in (select value from json_each(?)) and s.deleted_at is null order by bm25(chunks_fts,4,1) limit ?", params: [match, "personal", "note", JSON.stringify(sources.slice(0, 20)), 7] },
-        { kind: "page", args: { terms, spaces: ["personal"], limit: 7 }, sql: "select p.id,bm25(pages_fts,4,1) score from pages_fts f join page_rowids r on r.rowid=f.rowid join pages p on p.id=r.page_id where pages_fts match ? and p.space_id in (?) order by bm25(pages_fts,4,1) limit ?", params: [match, "personal", 7] },
-        { kind: "memory", args: { terms, spaces: ["personal"], limit: 7 }, sql: "select m.id,bm25(memories_fts,2,1) score from memories_fts f join memory_rowids r on r.rowid=f.rowid join memories m on m.id=r.memory_id where memories_fts match ? and m.space_id in (?) and m.status='active' order by bm25(memories_fts,2,1) limit ?", params: [match, "personal", 7] },
-        { kind: "memory", args: { terms, spaces: ["personal"], limit: 8, visibility: { ignoreRunId: "excluded-run" } }, sql: "select m.id,bm25(memories_fts,2,1) score from memories_fts f join memory_rowids r on r.rowid=f.rowid join memories m on m.id=r.memory_id where memories_fts match ? and m.space_id in (?) and m.status='active' and coalesce(m.run_id,'') != ? order by bm25(memories_fts,2,1) limit 8", params: [match, "personal", "excluded-run"] },
-        { kind: "page", args: { terms, spaces: ["personal"], limit: 4, visibility: { asOf: "2026-01-03", excludeIds: ["personal/rank-0"] } }, sql: "select p.id,bm25(pages_fts,4,1) score from pages_fts f join page_rowids r on r.rowid=f.rowid join pages p on p.id=r.page_id where pages_fts match ? and p.space_id in (select value from json_each(?)) and p.updated_at <= ? and p.id not in (select value from json_each(?)) order by bm25(pages_fts,4,1) limit 4", params: [match, '["personal"]', "2026-01-03", '["personal/rank-0"]'] },
-        { kind: "memory", args: { terms, spaces: ["personal"], limit: 4, visibility: { asOf: "2026-01-03", excludeIds: memoryIds.slice(0, 3) } }, sql: "select m.id,bm25(memories_fts,2,1) score from memories_fts f join memory_rowids r on r.rowid=f.rowid join memories m on m.id=r.memory_id where memories_fts match ? and m.space_id in (select value from json_each(?)) and (m.created_at <= ? and (m.status='active' or (m.status='superseded' and coalesce((select n.created_at from memories n where n.id=m.superseded_by),m.updated_at)>?) or (m.status='retracted' and coalesce(m.valid_to,m.updated_at)>?))) and m.id not in (select value from json_each(?)) order by bm25(memories_fts,2,1) limit 4", params: [match, '["personal"]', "2026-01-03", "2026-01-03", "2026-01-03", JSON.stringify(memoryIds.slice(0, 3))] },
-      ];
       await saveReqs(app, [{ op: "add", kind: "page", title: "退款", body: "refundPayment" }], { by: "user", label: "本人" }, { canRead: () => {}, canWrite: () => {}, defaultSpace: "personal" });
-      cases.push({ kind: "requirement", args: { terms, spaces: ["personal"], limit: 7 }, sql: "select q.id,bm25(reqs_fts,3,1) score from reqs_fts f join req_rowids r on r.rowid=f.rowid join req_nodes q on q.id=r.node_id where reqs_fts match ? and q.status='active' and q.space_id in (?) order by bm25(reqs_fts,3,1) limit ?", params: [match, "personal", 7] });
-      await run(app.db, "update memories set run_id='excluded-run' where id=?", memoryIds[0]);
+      // One no longer in force, and one said earlier than the rest.
+      await retract(app, memoryIds[0]);
+      await run(app.db, "update memories set created_at='2025-12-01T00:00:00.000Z' where id=?", memoryIds[1]);
+      await reindexMemory(app, memoryIds[1]);
+      type Case = { kind: import("../../../../src/context/search/text-index.ts").TextKind; args: import("../../../../src/context/search/text-index.ts").TextQuery; sql: string; params: (string | number)[] };
+      const rows = (args: Pick<Case["args"], "limit" | "visibility">, where: string, ...params: string[]): Case => ({ kind: "row", args: { terms, spaces: ["personal"], ...args },
+        sql: `select r.id,bm25(rows_fts,4,1) score from rows_fts f join search_rows r on r.id=f.rowid where rows_fts match ? and r.space_id in (?) and ${where} order by bm25(rows_fts,4,1) limit ?`, params: [match, "personal", ...params, args.limit] });
+      const cases: Case[] = [
+        { kind: "chunk", args: { terms, spaces: ["personal"], limit: 7, visibility: { sourceKinds: ["note"], sourceIds: sources.slice(0, 20), includeIgnored: true } }, sql: "select c.id,bm25(chunks_fts,4,1) score from chunks_fts f join chunks c on c.id=f.rowid join sources s on s.id=c.source_id where chunks_fts match ? and c.space_id in (?) and s.kind in (?) and c.source_id in (select value from json_each(?)) and s.deleted_at is null order by bm25(chunks_fts,4,1) limit ?", params: [match, "personal", "note", JSON.stringify(sources.slice(0, 20)), 7] },
+        rows({ limit: 7, visibility: { rowKinds: ["pages"] } }, "r.kind in (?) and r.live=1", "pages"),
+        rows({ limit: 7, visibility: { rowKinds: ["pages", "requirements"] } }, "r.kind in (?,?) and r.live=1", "pages", "requirements"),
+        rows({ limit: 7, visibility: { rowKinds: ["memory"] } }, "r.kind in (?) and r.live=1", "memory"),
+        rows({ limit: 50, visibility: { rowKinds: ["memory"], history: true } }, "r.kind in (?)", "memory"),
+        rows({ limit: 7, visibility: { rowParts: ["title", "ask"] } }, "r.part in (?,?) and r.live=1", "title", "ask"),
+        rows({ limit: 4, visibility: { rowKinds: ["memory"], among: { sql: "select id from memories where id not in (select value from json_each(?))", params: [JSON.stringify(memoryIds.slice(1, 4))] } } },
+          "r.kind in (?) and r.live=1 and r.item not in (select value from json_each(?))", "memory", JSON.stringify(memoryIds.slice(1, 4))),
+        rows({ limit: 7, visibility: { skip: [{ kind: "pages" }, { kind: "memory", before: "2026-01-02T00:00:00.000Z" }] } }, "r.live=1 and r.kind<>? and (r.kind<>? or r.at>=?)", "pages", "memory", "2026-01-02T00:00:00.000Z"),
+      ];
       for (const c of cases) {
         const original = (await all<{ id: string | number; score: number }>(app.db, c.sql, ...c.params)).map((r, rank) => ({ id: String(r.id), score: r.score, rank }));
         const actual = await index.query(c.kind, c.args);
         expect(actual.map(({ id, score, rank }) => ({ id, score, rank }))).toEqual(original);
+        expect(original).not.toHaveLength(0);
         expect(await queryText(app, "compatibility", c.kind, c.args)).toEqual(actual);
       }
       const { similarMemories } = await import("../../../../src/context/memory/quality.ts");
@@ -179,7 +188,8 @@ describe("TextIndex boundary", () => {
       expect(neighbors.length).toBeGreaterThan(0);
       expect(Object.keys(neighbors[0]).sort()).toEqual(["content", "id", "score", "space_id"]);
       expect(await index.query("chunk", { terms, spaces: [], limit: 7 })).toEqual([]);
-      expect(await index.query("page", { terms: [], limit: 7 })).toEqual([]);
+      expect(await index.query("row", { terms, limit: 7, visibility: { rowKinds: [] } })).toEqual([]);
+      expect(await index.query("row", { terms: [], limit: 7 })).toEqual([]);
     } finally { closeReadProcess(app); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   }, 60_000);
 
@@ -217,7 +227,7 @@ describe("TextIndex boundary", () => {
     } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   }, 60_000);
 
-  it("rebuilds all kinds in bounded batches while preserving mappings and token positions", async () => {
+  it("rebuilds both kinds in bounded batches, with the same row numbers and token positions", async () => {
     const app = await sqliteTestApp();
     try {
       const { textIndex } = await import("../../../../src/context/search/text-index.ts");
@@ -227,11 +237,11 @@ describe("TextIndex boundary", () => {
       await remember(app, { spaceId: "personal", kind: "fact", subject: "退款", content: "refundPayment 退款", tags: ["标签"] });
       const req = await saveReqs(app, [{ op: "add", key: "root", kind: "system", title: "订单" }, { op: "add", key: "child", parent: "$root", kind: "page", title: "退款", body: "refundPayment" }], { by: "user", label: "本人" }, { canRead: () => {}, canWrite: () => {}, defaultSpace: "personal" });
       const before = await indexState(app);
-      const tables = { chunk: "chunks_fts", page: "pages_fts", memory: "memories_fts", requirement: "reqs_fts" };
-      for (const kind of ["chunk", "page", "memory", "requirement"] as const) {
+      const tables = { chunk: "chunks_fts", row: "rows_fts" };
+      for (const kind of ["chunk", "row"] as const) {
         await exec(app.db, `drop table ${tables[kind]}`);
         await index.create(kind);
-        expect((await index.reindex(kind, { job: "full", after: "", limit: 1 })).scanned).toBe(1);
+        expect((await index.reindex(kind, { after: "", limit: 1 })).scanned).toBe(1);
         await index.rebuild(kind);
       }
       expect(await indexState(app)).toEqual(before);
@@ -239,13 +249,13 @@ describe("TextIndex boundary", () => {
       const parent = req.keys.root;
       await saveReqs(app, [{ op: "edit", id: parent, change: "correct", title: "新版订单" }], { by: "user", label: "本人" }, { canRead: () => {}, canWrite: () => {}, defaultSpace: "personal" });
       const edited = await indexState(app);
-      await index.rebuild("requirement");
+      await index.rebuild("row");
       expect(await indexState(app)).toEqual(edited);
-      expect((await index.query("requirement", { terms: ["新版"], limit: 20 })).map(r => r.id)).toContain(child);
+      expect((await index.query("row", { terms: ["新版"], limit: 20 })).map(r => r.data.item).sort()).toEqual([child, parent].sort());
     } finally { closeReadProcess(app); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
-  it("rolls back a failed batch and rebuilds missing page mappings after reopening", async () => {
+  it("rolls back a failed batch, and a rebuild after reopening takes in what was missing but not what words do not look through", async () => {
     let app = await sqliteTestApp();
     const home = app.home;
     try {
@@ -253,22 +263,24 @@ describe("TextIndex boundary", () => {
       const { SQLiteTextIndex } = await import("../../../../src/context/search/sqlite-text-index.ts");
       const { App } = await import("../../../../src/core/app.ts");
       for (let i = 0; i < 3; i++) await writePage(app, "personal", `resume-${i}`, { meta: { title: "退款", asks: ["怎样检查退款"] }, body: "退款" }, { commit: false });
-      rmSync(join(spaceDir(app, "personal"), "wiki", "resume-0.md"));
-      await (await textIndex(app)).remove("page", ["personal/resume-2"]);
+      const rows = (await all<{ id: number }>(app.db, "select id from search_rows order by id")).map(r => r.id);
+      expect(rows).toHaveLength(9);
+      await run(app.db, "update search_rows set part='note' where id=?", rows[1]);
+      await (await textIndex(app)).remove("row", [String(rows[8])]);
       const before = await indexState(app);
       const original = SQLiteTextIndex.prototype.put;
       const spy = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementationOnce(async function(this: import("../../../../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) { await original.call(this, kind, records); throw new Error("batch failed"); });
-      try { await expect(async () => await (await textIndex(app)).reindex("page", { job: "full", after: "", limit: 2 })).rejects.toThrow("batch failed"); }
+      try { await expect(async () => await (await textIndex(app)).reindex("row", { after: "", limit: 2 })).rejects.toThrow("batch failed"); }
       finally { spy.mockRestore(); }
       expect(await indexState(app)).toEqual(before);
-      const result = await (await textIndex(app)).reindex("page", { job: "full", after: "", limit: 2 });
-      expect(result).toEqual({ scanned: 2, indexed: 1, nextCursor: "personal/resume-1", done: false });
+      const result = await (await textIndex(app)).reindex("row", { after: "", limit: 2 });
+      expect(result).toEqual({ scanned: 2, indexed: 1, nextCursor: String(rows[1]), done: false });
       app.db.close();
       app = await App.open(home);
-      expect(await all(app.db, "select * from page_rowids where page_id='personal/resume-2'")).toEqual([]);
-      await (await textIndex(app)).rebuild("page");
-      expect(await all(app.db, "select * from page_rowids where page_id='personal/resume-0'")).toEqual([]);
-      expect(await all(app.db, "select * from page_rowids where page_id='personal/resume-2'")).toHaveLength(1);
+      const indexed = async () => (await all<{ id: number }>(app.db, "select rowid id from rows_fts order by rowid")).map(r => r.id);
+      expect(await indexed()).toEqual(rows.filter((_, i) => i !== 1 && i !== 8));
+      await (await textIndex(app)).rebuild("row");
+      expect(await indexed()).toEqual(rows.filter((_, i) => i !== 1));
     } finally { closeReadProcess(app); app.db.close(); rmSync(home, { recursive: true, force: true }); }
   });
 });

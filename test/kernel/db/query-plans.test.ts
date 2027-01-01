@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
+import { chatsToRecut, nextToRecut, planRecut, recutSome } from "../../../src/context/sources/chunk-index.ts";
 import { adoptPending } from "../../../src/context/sources/intake/archive.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
 import * as db from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
@@ -81,4 +83,26 @@ it("finds the material waiting to be filed from the routes that wait, not from e
     expect(plan.join("\n")).toMatch(/SEARCH s USING INDEX sqlite_autoindex_sources_\d \(id=\?\)/);
     expect(plan.join("\n")).not.toMatch(/SCAN s\b/);
   } finally { all.mockRestore(); app.db.close(); }
+});
+
+it("finds the chats to cut again, and that one is still as it was read, without reading past their texts", async () => {
+  const app = await testApp();
+  try {
+    const { id } = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_plan", title: "退款群", text: "能退吗\n能退" });
+    await db.run(app.db, "update sources set chat_cut = 0 where id = ?", id);
+    const plan = (await planRecut(app, id))!, one = vi.spyOn(db, "one");
+    const all = vi.spyOn(db, "all");
+    expect([await chatsToRecut(app), await nextToRecut(app)]).toEqual([1, id]);
+    await recutSome(app, plan, 9);
+    const asked = [...one.mock.calls, ...all.mock.calls].filter(([, sql]) => /\bfrom sources\b/.test(sql)).map(([, sql, ...params]) => [sql, params as string[]] as const);
+    vi.restoreAllMocks();
+    expect(asked).toHaveLength(3);
+    for (const [sql, params] of asked) {
+      const how = await expectIndex(app, sql, params, /SEARCH sources (EXISTS )?USING COVERING INDEX sources_chat_cut \(chat_cut=\? AND kind=\? AND deleted_at=\?/, ["sources_chat_cut"], "sources");
+      if (how !== null) expect(how).not.toContain("TEMP B-TREE");
+    }
+  } finally {
+    vi.restoreAllMocks();
+    app.db.close();
+  }
 });

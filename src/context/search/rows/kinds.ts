@@ -2,6 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import type { ContextId } from "../../../kernel/modules/context-types.ts";
 import type { KindPlan } from "../plan/plan.ts";
+import { encodeInTurn } from "../vectors/encode-turns.ts";
 import type { Hit, HitType } from "../search.ts";
 
 /** 一条内容凭哪几种文字被找到（docs/v2/context/retrieval-index.md 第 3.1 节）。`name` 只按原名对，不切词也不算向量。 */
@@ -87,9 +88,14 @@ export type SearchKind = {
 
 const kinds = new Map<string, SearchKind>();
 
-/** 提供方在自己写库的文件里登记一次。 */
+/** 提供方在自己写库的文件里登记一次。后台补向量时，这一类和别的类轮流（vectors/encode-turns.ts）。 */
 export function registerSearchKind(def: SearchKind) {
   kinds.set(def.kind, def);
+  encodeInTurn({
+    id: def.kind, label: def.label, on: () => openKinds(def.kind).length > 0,
+    step: async (app, size) => (await import("../vectors/embeddings.ts")).embedPendingRows(app, size, [def.kind]),
+    left: async (app, spaces) => (await import("./embed.ts")).pendingRows(app, def.kind, spaces),
+  });
 }
 export const searchKinds = (): readonly SearchKind[] => [...kinds.values()];
 export function searchKind(kind: string): SearchKind {

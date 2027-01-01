@@ -6,7 +6,7 @@ import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 import { catalogChanged, catalogSourceChanged } from "../catalog.ts";
 import { ownLevelRank } from "../intake/attention.ts";
-import { moveAnchors } from "./cite-anchors.ts";
+import { aliasTargets, canonicalSourceId, moveAnchors } from "./cite-anchors.ts";
 import { convergeEntriesOnMerge } from "../shared/entries.ts";
 
 /**
@@ -29,23 +29,12 @@ export type DuplicatePair = { spaceId: string; docx: { id: string; title: string
 
 const TOKEN = /\/(docx|wiki|docs)\/([A-Za-z0-9_-]+)/;
 
-/** Resolve merged references together, following the last of up to five indexed merge steps. */
-export async function aliasTargets(app: App, ids: string[]) {
-  const rows = await all<{ original: string; target: string }>(app.db, `with recursive chain(original,target,depth) as (
-    select alias_id,source_id,1 from source_aliases where alias_id in (select value from json_each(?))
-    union all select c.original,a.source_id,c.depth+1 from chain c
-      join source_aliases a on a.alias_id=c.target where c.depth<5
-  ) select original,target from chain order by depth`, JSON.stringify(ids));
-  return new Map(rows.map(row => [row.original, row.target]));
-}
+export { aliasTargets, canonicalSourceId };
 
 /** Where an old source id now lives, or null when it is not an alias. */
 export async function aliasTarget(app: App, id: string): Promise<string | null> {
   return (await aliasTargets(app, [id])).get(id) ?? null;
 }
-
-/** The id to use for a source reference: its merge target when it was merged, else itself. */
-export const canonicalSourceId = async (app: App, id: string) => await aliasTarget(app, id) ?? id;
 
 /** /docx/ copies of docs that also have a /wiki/ copy in the same space (same document id or knowledge-base node). */
 export async function findDuplicateDocs(app: App, space?: string): Promise<DuplicatePair[]> {
@@ -74,9 +63,9 @@ export async function findDuplicateDocs(app: App, space?: string): Promise<Dupli
   return out;
 }
 
-/** Tables whose rows point at a source by `source_id` and are moved to the kept copy (the index is dropped instead). */
+/** Tables whose rows point at a source by `source_id` and are moved to the kept copy (the index is dropped instead). A definition's file is its own: the kept one has another. */
 export async function refTables(app: Pick<App, "db">) {
-  const skip = new Set(["sources", "chunks", "symbols", "code_refs", "source_notes", "source_aliases", "source_routes", "cite_anchors"]);
+  const skip = new Set(["sources", "chunks", "symbols", "code_refs", "source_notes", "source_aliases", "source_routes", "cite_anchors", "definition_files"]);
   return (await all<{ name: string }>(app.db, "select m.name from sqlite_master m join pragma_table_info(m.name) p on p.name = 'source_id' where m.type = 'table'"))
     .map((r) => r.name).filter((n) => !skip.has(n) && !n.includes("_fts"));
 }

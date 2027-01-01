@@ -1,4 +1,3 @@
-import { seqEach } from "../../core/seq.ts";
 import { readableSourceQuery, restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
 import { prepareArchive, finishArchive, movable, moveSource } from "./intake/archive.ts";
 import { applyAttentionRules, effectiveLevel, relocateNotes } from "./intake/attention.ts";
@@ -13,13 +12,10 @@ import { forgetVersions, keepVersion } from "./versions.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx, stmt } from "../../core/db.ts";
 import { HttpError, json, newId, now, sameJson, sha256, sliceLines } from "../../core/util.ts";
-import { terms } from "../search/tokenize.ts";
-import { textIndex, type TextRecord } from "../search/text-index.ts";
 import { dropSourceRows, indexSourceRows } from "../search/rows/materials.ts";
 import { readProcess } from "../search/read-process.ts";
-import { vectorIndex } from "../search/vectors/vectors.ts";
-import { sourceDisplaySchema } from "../../kernel/modules/plugins/catalog/formats.ts";
-import { chatWindows, chunkSource } from "./chunk.ts";
+import { CHAT_CUT } from "./chunk.ts";
+import { addChunks, chunksOf, clearChunks, patchChat } from "./chunk-index.ts";
 import { labelPattern } from "../../kernel/identity/capture/labels.ts";
 import { materialBlock } from "../../kernel/identity/capture/blocks.ts";
 import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
@@ -200,7 +196,8 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
     ? (input.previousText !== undefined && sha256(input.previousText.replace(/\r\n?/g, "\n")) === existing.hash ? input.previousText.replace(/\r\n?/g, "\n") : await sourceText(app, id))
     : null;
   await withinTx(app.db, async () => {
-    const patched = chatBefore !== null && await patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
+    const patched = chatBefore !== null && await patchChat(app, { id, ...input }, chatBefore, text);
+    const cut = input.kind === "chat" ? CHAT_CUT : 0;
     if (existing) {
       if (!patched) await clearIndex(app, id);
       if (existing.kind === "doc" && existing.hash !== hash) await forgetDirectLines(app.db, id);
@@ -211,7 +208,7 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
       }
       await run(
         app.db,
-        "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key) where id=?",
+        "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key), chat_cut=coalesce(?, chat_cut) where id=?",
         input.kind,
         input.title,
         input.mime ?? null,
@@ -220,12 +217,13 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
         JSON.stringify(meta),
         at,
         originKeyOf(input),
+        patched ? null : cut,
         id,
       );
     } else {
       await run(
         app.db,
-        "insert into sources(id,space_id,kind,uri,title,mime,hash,text,meta,captured_at,updated_at,origin_key) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert into sources(id,space_id,kind,uri,title,mime,hash,text,meta,captured_at,updated_at,origin_key,chat_cut) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         id,
         input.spaceId,
         input.kind,
@@ -238,13 +236,14 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
         at,
         at,
         originKeyOf(input),
+        cut,
       );
       // Another month of a chat kept 仅私下, or a file sent in it, is so from the start (context/shared/range.ts), and
       // what its owner's capture settings keep 仅私下 (intake/capture-scope.ts).
       await run(app.db, `update sources set visibility = 'private', visibility_at = ? where id = ? and (? = 'private' or exists (select 1 from sources c
         where c.space_id = ? and c.uri = ? and c.kind = 'chat' and c.visibility = 'private' and c.id <> sources.id))`, at, id, String(input.meta?.captureScope ?? ""), input.spaceId, input.uri.replace(/[@/].*$/, ""));
     }
-    if (!patched) await writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
+    if (!patched) await writeIndex(app, { id, ...input, text });
     if (before !== null) await relocateNotes(app, id, before, text);
     if (existing) await relocateAnchors(app, id, text);
   });
@@ -258,79 +257,30 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
 }
 
 /** Chunks, full-text rows, symbols and references for one source, and the rows it is found by when it is (caller holds the transaction). */
-async function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri: string, title: string, text: string, meta?: Record<string, unknown>) {
-  const display = meta?.parser && meta.display ? sourceDisplaySchema.safeParse(meta.display).data : undefined;
-  const { chunks, outline } = chunkSource(kind, uri, title, text, display);
-  const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
-  const records: TextRecord[] = [];
-  await seqEach(chunks, async (c, i) => {
-    const r = await insChunk.run(id, spaceId, i, c.kind, c.title, c.path, c.lineStart, c.lineEnd, c.text);
-    records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${c.title} ${c.path} ${uri}`), bodyTerms: terms(c.text) });
-  });
-  await (await textIndex(app)).put("chunk", records);
+async function writeIndex(app: App, s: { id: string; spaceId: string; kind: SourceKind; uri: string; title: string; text: string; meta?: Record<string, unknown> }) {
+  const { id, spaceId } = s, { chunks, outline } = chunksOf(s);
+  await addChunks(app, s, chunks);
   if (outline) {
     const insSym = stmt(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,signature,exported) values(?,?,?,?,?,?,?,?,?)");
     for (const s of outline.symbols) await insSym.run(id, spaceId, s.name, s.qname, s.kind, s.lineStart, s.lineEnd, s.signature, s.exported ? 1 : 0);
     const insRef = stmt(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
     for (const r of outline.refs) await insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
   }
-  await indexSourceRows(app, id, { kind, uri });
-}
-
-/**
- * Reindex a chat whose text went from `before` to `text` without clearing it: chat windows (chunk.ts
- * chatWindows) depend only on the line count, so a window whose place and lines are unchanged keeps its
- * row, its vector and its full-text entry; only the others are deleted and written again. The result
- * is the rows writeIndex would write. A big chat grows by a line per message, and clearing it cost a
- * delete of thousands of rows and a full re-embedding each time. False (nothing done) when the stored
- * chunks are not what chunkChat made of `before`, the chat shrank, or nothing would be kept: the
- * caller rebuilds it whole then. Inside the caller's transaction.
- */
-async function patchChatIndex(app: App, id: string, spaceId: string, uri: string, title: string, before: string, text: string): Promise<boolean> {
-  const old = before.split("\n");
-  const lines = text.split("\n");
-  if (lines.length < old.length) return false;
-  const rows = await all<{ id: number; space_id: string; ord: number; kind: string; title: string; path: string; line_start: number; line_end: number }>(
-    app.db, "select id, space_id, ord, kind, title, path, line_start, line_end from chunks where source_id = ? order by ord", id);
-  const was = chatWindows(old);
-  if (rows.length !== was.length || rows.some((r, i) => r.ord !== i || r.space_id !== spaceId || r.kind !== "message" || r.title !== title || r.path !== "" || r.line_start !== was[i][0] || r.line_end !== was[i][1])) return false;
-  // changedUpTo[k]: how many of the first k old lines differ in the new text.
-  const changedUpTo = new Int32Array(old.length + 1);
-  for (let k = 0; k < old.length; k++) changedUpTo[k + 1] = changedUpTo[k] + (old[k] === lines[k] ? 0 : 1);
-  const now = chatWindows(lines);
-  const keep = now.map(([a, b], i) => i < rows.length && rows[i].line_start === a && rows[i].line_end === b && b <= old.length && changedUpTo[b] === changedUpTo[a - 1]);
-  if (!keep.some(Boolean)) return false;
-  const gone = rows.filter((r) => !keep[r.ord]).map((r) => r.id);
-  if (gone.length) {
-    vectorIndex().forget(gone);
-    await (await textIndex(app)).remove("chunk", gone.map(String));
-    const del = stmt(app.db, "delete from chunks where id = ?");
-    for (const g of gone) await del.run(g);
-  }
-  const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
-  const records: TextRecord[] = [];
-  await seqEach(now, async ([a, b], i) => {
-    if (keep[i]) return;
-    const body = lines.slice(a - 1, b).join("\n");
-    const r = await insChunk.run(id, spaceId, i, "message", title, "", a, b, body);
-    records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${title}  ${uri}`), bodyTerms: terms(body) });
-  });
-  await (await textIndex(app)).put("chunk", records);
-  return true;
+  await indexSourceRows(app, id, s);
 }
 
 /** Rebuild one stored source's index from its text, inside the caller's transaction (merging libraries). */
 export async function reindexSource(app: App, id: string) {
   const s = await one<{ space_id: string; kind: string; uri: string; title: string; text: string; meta: string; deleted_at: string | null }>(app.db, "select space_id, kind, uri, title, text, meta, deleted_at from sources where id = ?", id);
   await clearIndex(app, id);
-  if (s && !s.deleted_at) await writeIndex(app, id, s.space_id, s.kind as SourceKind, s.uri, s.title, s.text, json(s.meta, {}));
+  if (!s || s.deleted_at) return dropSourceRows(app, id);
+  await writeIndex(app, { id, spaceId: s.space_id, kind: s.kind as SourceKind, uri: s.uri, title: s.title, text: s.text, meta: json(s.meta, {}) });
+  // The row may have come from another device, and say how the chat was cut there.
+  if (s.kind === "chat") await run(app.db, "update sources set chat_cut = ? where id = ?", CHAT_CUT, id);
 }
 
 async function clearIndex(app: App, id: string) {
-  const rows = await all<{ id: number }>(app.db, "select id from chunks where source_id = ?", id);
-  vectorIndex().forget(rows.map((r) => r.id));
-  await (await textIndex(app)).remove("chunk", rows.map(r => String(r.id)));
-  await run(app.db, "delete from chunks where source_id = ?", id);
+  await clearChunks(app, id);
   await run(app.db, "delete from symbols where source_id = ?", id);
   await run(app.db, "delete from code_refs where source_id = ?", id);
 }

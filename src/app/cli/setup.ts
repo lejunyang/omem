@@ -57,7 +57,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         return;
       }
       if (component === "embeddings") {
-        const { embedPending, embedPendingFindings, embedPendingRows, embedPendingUses } = await import("../../context/search/vectors/embeddings.ts");
+        const { encodeAll } = await import("../../context/search/vectors/embeddings.ts");
         const named = setup.EMBEDDINGS.find((e) => e.id === (o.model ?? "bge-small-zh"));
         let model = o.model ?? named!.repo;
         if (named) model = o.osdk !== false && setup.osdkAvailable() ? setup.osdkEmbedding(named) : named.repo;
@@ -68,14 +68,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
           return console.log(`将清除 ${change.clear} 个向量、重算 ${change.rebuild} 条。确认后用相同参数加 --confirm-rebuild ${change.token} 再运行。`);
         if (change) await replaceIndex(app, change.to);
         app.config.embeddings = embeddings;
-        let n = 0;
-        for (let k = await embedPending(app, 64); k; k = await embedPending(app, 64)) {
-          n += k;
-          process.stderr.write(`\r已生成 ${n} 个片段的向量…`);
-        }
-        while (await embedPendingRows(app, 64)) {}
-        while (await embedPendingUses(app, 64)) {}
-        while (await embedPendingFindings(app, 64)) {}
+        await encodeAll(app, 64, (n) => process.stderr.write(`\r已算好 ${n} 条向量…`));
         await saveConfig(app.config, app.home);
         // model-id-ok: 向量模型名，不是 Agent 的模型
         console.log(`\n向量检索已开启（${model}）。之后新增的材料由服务在后台补齐向量。`);

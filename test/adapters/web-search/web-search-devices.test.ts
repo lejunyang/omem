@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  embeddingDraft, embeddingPatch, embeddingProblem, embeddingStatusLine, isModelChange, modelChangeMessage, rerankDraft, rerankPatch,
+  embeddingBacklog, embeddingDraft, embeddingPatch, embeddingProblem, embeddingStatusLine, isModelChange, modelChangeMessage, rerankDraft, rerankPatch,
   rerankProblem, rerankScoresText, sameValue, spacesLine, type EmbeddingStatus,
 } from "../../../web/src/modules/search/lib/search-settings.ts";
 import { effectiveText, levelOf, withSource } from "../../../web/src/modules/peers/lib/accept-work.ts";
@@ -47,14 +47,35 @@ describe("the vector and rerank cards (web/src/lib/search-settings.ts)", () => {
   });
 
   it("writes the status in one line, a failure in red", () => {
-    const base: EmbeddingStatus = { provider: "api", kind: "api", model: "embed-small", dimensions: 512, plugin: null, name: null, lastMs: 120, lastError: null, pending: 0, excludedSpaces: [], excludedReason: null, state: "ready" };
+    const base: EmbeddingStatus = { provider: "api", kind: "api", model: "embed-small", dimensions: 512, plugin: null, name: null, lastMs: 120, lastError: null, pending: 0, queues: [], excludedSpaces: [], excludedReason: null, state: "ready" };
     expect(embeddingStatusLine(base)).toEqual({ text: "在用 embed-small · 512 维，上一次 120 ms", bad: false });
-    expect(embeddingStatusLine({ ...base, state: "failed", lastError: "HTTP 401", pending: 20 }).text).toBe("最近一次调用出错：HTTP 401，还有 20 条没算向量，后台在补");
+    expect(embeddingStatusLine({ ...base, state: "failed", lastError: "HTTP 401", pending: 20 }).text).toBe("最近一次调用出错：HTTP 401");
     expect(embeddingStatusLine({ ...base, state: "off" }).text).toBe("");
+    // Chats to be cut again, with and without vectors, until there are none.
+    expect(embeddingStatusLine({ ...base, pending: 20, recut: 1234 }).text).toBe("在用 embed-small · 512 维，上一次 120 ms，还有 20 条没算向量，后台在补，还有 1,234 个群聊等着重新分段");
+    expect(embeddingStatusLine({ ...base, state: "off", recut: 3 })).toEqual({ text: "还有 3 个群聊等着重新分段", bad: false });
+    expect(embeddingStatusLine({ ...base, recut: 0 })).toEqual(embeddingStatusLine(base));
     const stored = embeddingStatusLine({ ...base, embedded: { chunks: 1200, memories: 34, total: 1234 } });
     expect(stored).toEqual({ text: "在用 embed-small · 512 维，上一次 120 ms，已有 1,234 个向量", bad: false, title: "材料分块 1,200 个，记忆 34 个" });
     expect(spacesLine(["shop", "x"], new Map([["shop", "示例商城"]]))).toBe("只用于这些空间：示例商城、x");
     expect(spacesLine([], new Map())).toBe("");
+  });
+
+  it("lists what has no vector yet by kind, and what the service would not take", () => {
+    const base: EmbeddingStatus = {
+      provider: "api", kind: "api", model: "embed-small", dimensions: 512, plugin: null, name: null, lastMs: 120, lastError: null, excludedSpaces: [], excludedReason: null, state: "ready",
+      pending: 1_354, queues: [
+        { id: "pages", label: "Wiki 页", pending: 353 }, { id: "memories", label: "记忆", pending: 1, refused: 1, reason: "HTTP 400 内容不合规" }, { id: "asks", label: "问法", pending: 0 },
+        { id: "chunks", label: "材料片段", pending: 1_000, refused: 2, reason: "HTTP 400 内容不合规" },
+      ],
+    };
+    expect(embeddingBacklog(base)).toEqual({
+      left: [{ id: "pages", text: "Wiki 页 353" }, { id: "memories", text: "记忆 1" }, { id: "chunks", text: "材料片段 1,000" }],
+      refused: ["服务不收其中的记忆 1 条、材料片段 2 条，隔一阵单独再试：HTTP 400 内容不合规"],
+    });
+    expect(embeddingBacklog({ ...base, state: "paused" }).left).toHaveLength(3);
+    for (const state of ["off", "unavailable", "model-changed"] as const) expect(embeddingBacklog({ ...base, state })).toEqual({ left: [], refused: [] });
+    expect(embeddingBacklog(null)).toEqual({ left: [], refused: [] });
   });
 
   it("replaces the whole rerank api object and leaves out what is empty", () => {

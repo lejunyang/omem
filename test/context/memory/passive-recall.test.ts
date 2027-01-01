@@ -6,7 +6,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { markUsed, recallStats, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
 import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { remember, updateMemoryText } from "../../../src/context/memory/store.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 async function setup() {
@@ -24,16 +24,15 @@ async function setup() {
     spec: (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二发布前要先跑回归测试。", agent: "reviewer" })).id,
   };
   await embedPending(app);
-  while (await embedPendingMemories(app)) {}
+  while (await embedPendingRows(app)) {}
   return { app, ids };
 }
 
 describe("passive recall", () => {
-  it("正文向量同分时按空间和写入顺序召回，更新向量后顺序不变", async () => {
+  it("一样近的按写入顺序召回，更新向量后顺序不变", async () => {
     const { app, ids } = await setup();
-    for (const id of [ids.elsewhere, ids.other, ids.deploy]) {
-      await run(app.db, "update memories set embedding=(select embedding from memories where id=?) where id=?", ids.deploy, id);
-    }
+    const same = (await one<{ e: Uint8Array }>(app.db, "select embedding e from search_rows where item = ?", ids.deploy))!.e;
+    for (const id of [ids.elsewhere, ids.other, ids.deploy]) await run(app.db, "update search_rows set embedding = ? where item = ?", same, id);
     const hits = await passiveRecall(app, { text: "项目 A 周二发布前要做什么？", spaces: ["proj", "personal"], userId: "owner",
       exclude: new Set([ids.pref, ids.unreviewed, ids.spec]), threshold: 0, limit: 3 });
     expect(hits.map(h => h.memory.id)).toEqual([ids.deploy, ids.other, ids.elsewhere]);
@@ -111,19 +110,20 @@ describe("passive recall", () => {
   it("re-embeds edited memories, resets on a model change, and stays off without vectors", async () => {
     const { app, ids } = await setup();
     await updateMemoryText(app, ids.other, { content: "小王的生日改成四月一日。" });
-    expect((await one<{ e: Uint8Array | null }>(app.db, "select embedding e from memories where id = ?", ids.other))?.e).toBeNull();
+    expect((await one<{ e: Uint8Array | null }>(app.db, "select embedding e from search_rows where item = ?", ids.other))?.e).toBeNull();
     app.config.embeddings.model = "new-model";
     setEmbedderForTests(fakeEmbedder("local:new-model"));
-    const before = (await one<{ n: number }>(app.db, "select count(*) n from memories where embedding is not null"))!.n;
+    const vectors = async (which: "null" | "not null") => (await one<{ n: number }>(app.db, `select count(*) n from search_rows where embedding is ${which}`))!.n;
+    const before = await vectors("not null");
     await embedPending(app);
-    expect((await one<{ n: number }>(app.db, "select count(*) n from memories where embedding is not null"))?.n).toBe(before);
+    expect(await vectors("not null")).toBe(before);
     const { modelChange, replaceIndex } = await import("../../../src/context/search/vectors/embedding-index.ts");
     const preview = (await modelChange(app, app.config))!;
     expect(preview.clear).toBe(before);
     await replaceIndex(app, preview.to);
-    expect((await one<{ n: number }>(app.db, "select count(*) n from memories where embedding is not null"))?.n).toBe(0);
-    while (await embedPendingMemories(app)) {}
-    expect((await one<{ n: number }>(app.db, "select count(*) n from memories where embedding is null"))?.n).toBe(0);
+    expect(await vectors("not null")).toBe(0);
+    while (await embedPendingRows(app)) {}
+    expect(await vectors("null")).toBe(0);
     app.config.memory.passive.enabled = false;
     expect(await passiveRecall(app, { text: "项目 A 周二发布前要做什么？", spaces: null, userId: "owner", threshold: 0 })).toEqual([]);
     app.config.memory.passive.enabled = true;
@@ -178,7 +178,7 @@ describe("looking at existing memories before writing", () => {
     const pairs = await sameTopicPairs(app, [ids.deploy]);
     expect(pairs.map((p) => [p.a.id, p.b.id])).not.toContainEqual([ids.deploy, ids.elsewhere]);
     const dup = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前先跑回归测试。" });
-    while (await embedPendingMemories(app)) {}
+    while (await embedPendingRows(app)) {}
     expect((await sameTopicPairs(app, [dup.id])).some((p) => p.b.id === ids.deploy || p.a.id === ids.deploy)).toBe(true);
   });
 });

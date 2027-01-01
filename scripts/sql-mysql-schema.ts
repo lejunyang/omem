@@ -126,9 +126,9 @@ function indexes(table: CheckTable, defs: string[], lengths: Record<string, numb
       if (!digest) continue;
     }
     // 普通索引保留能放下的连续左侧列，只有无界文本用前缀。
-    // MySQL 的普通索引包含全表。向量状态统计先按有无向量取行，再按空间、状态等原来的键筛选。
+    // MySQL 的普通索引包含全表。找还没有向量的行、统计有多少，都先按有无向量取行，再按空间、状态等原来的键筛选。
     const vector = ["chunks", "search_rows"].includes(table.name)
-      && ["space_id", "status"].includes(parts[0].name!) && condition?.match(/\bembedding is (?:not )?null\b/i)?.[0];
+      && ["space_id", "status", "kind"].includes(parts[0].name!) && condition?.match(/\bembedding is (?:not )?null\b/i)?.[0];
     const terms: string[] = vector ? [`(${vector})`] : [];
     let bytes = vector ? 4 : 0;
     // 问法存成 JSON 文本，前两个字符足以定位空数组，原查询仍比较全文。

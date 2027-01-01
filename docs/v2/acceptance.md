@@ -69,6 +69,7 @@ Wiki 导航、引用与导出（`test/context/wiki/pages/`、`test/context/searc
 - 旧稿用 `omem wiki links project-a` 预检，不写文件和地址。传预检修订应用，保留页头、日期、原件和旧行段的核对状态。改稿、重名或撤权后重试旧预检不得覆盖。不确定的目标保留原样。第二次预检不重复转换。
 - 把已引用的原件移到另一团队空间，在两边都放入同名材料。旧路径只在用户和任务都能读两边时打开原件。用 `--moved-only` 只改迁出的材料路径，保留代码示例和过期锚点，撤权后旧预检不能写入。
 - 用同目录、父目录、跨空间、中文、空格、括号、小节、材料行号、代码示例和表格中的转义链接验证保存与回读。移动起点或目标后反链正确。已引用的标题被新文件复用时仍指向原件。合并设备时先对应原件和分享条目，再换算聊天行号。
+- 助手用 `read_page` 读到的材料引用是 `src:` 编号，网页和文件里仍是路径，没权限的引用不露编号和名字。照编号或路径写法改一个字存回去，文件只差那一个字。草稿、核对、收起的页、冻结评测和检索摘录里看到的也是编号（`short-ids.test.ts`）。
 - 桌面和手机在 Wiki 预览中点相对链接，继续从抽屉打开下一页，关闭后草稿还在。复制页链或原文行段后可重开。没有 Wiki 上下文的 `.md` 仍作文件路径。已撤权的原件不在正文、抽屉或反链露出路径。
 - `omem wiki export project-a ./handbook --include-space project-b --recipient reader-a --dry-run --json` 不落盘。实际导出换目录后，两个同名页、材料和口径仍按清单打开。目标不可带出时只在预检报告列出源文件位置。
 
@@ -304,9 +305,9 @@ Wiki 目录提纲（`test/context/wiki/outline/`）：
 
 | 验收点 | 实际办法 | 结果 |
 | --- | --- | --- |
-| 旧行为基准 | `test/context/search/text-index/text-index.test.ts` 固定120材料/240片段/120页面/120记忆/120需求，11问×7过滤，初始、删改后和拉取后三个阶段的快照 | 231 组候选 id、顺序、分数和索引成员、全部词位、三张映射逐行相同 |
-| 写入与查询 | 走新增/编辑/删除/清除/重定向/问法/祖先改名/pull；七个原查询与接口对照 | 完全相同；旧版撤回、取代保留映射和索引 |
-| 建索引和批次 | 删索引后重建。模拟页面缺文件、缺映射、批次失败和 pull 失败，再打开库重试 | 失败批次的问法和索引一起回滚，pull 失败时合并的主表也回滚。全量重建补齐缺失的映射 |
+| 旧行为基准 | `test/context/search/text-index/text-index.test.ts` 固定120材料/240片段/120页面/120记忆/120需求，11问×7过滤，初始、删改后和拉取后三个阶段的快照 | 231 组候选 id、顺序和分数，两份索引（材料片段、检索行）的成员和全部词位，检索行本身，逐行相同 |
+| 写入与查询 | 走新增/编辑/删除/清除/重定向/问法/祖先改名/pull；八种过滤条件逐条和直接写的 SQL 对照 | 完全相同；撤回、取代的记忆留在索引里，只有查历史时才出现 |
+| 建索引和批次 | 删索引后重建。模拟索引里少一行、多出不按词找的一行、批次失败和 pull 失败，再打开库重试 | 失败的批次整批回滚，pull 失败时合并的主表也回滚。全量重建补齐缺的行，不按词找的不进索引 |
 | 公开检索 | 固定种子7的T2Retrieval子集17,086篇/400问，前后独立库只开全文 | nDCG@10 69.01 → 69.01；Recall@10 67.47、Recall@50 78.17、MRR@10 79.78不变 |
 | 规模与检查 | 68,344材料/片段；`npm run typecheck`、相关测试、SQL清单、`npm run build` | 规模建库284 → 252秒，全文查询同一量级；原样命令与结果见 [C期报告](kernel/db/text-index-sqlite-report.md) |
 
@@ -317,18 +318,18 @@ Wiki 目录提纲（`test/context/wiki/outline/`）：
 | 验收点 | 办法与预期 |
 | --- | --- |
 | 独立 DDL | `node scripts/sql-pg-text-schema.ts` 再生成与 `schema/postgres/text-index.sql` 逐字节一致；临时 PG 完整基线装好后 create 四类索引，重复安装零错误 |
-| 同夹具对照 | `test/context/search/text-index/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段、120 页面、120 记忆、120 需求，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
-| 过滤 | 排除空间、材料类型/id、显式与继承忽略档、历史状态、排除记录/运行、页面与记忆 as-of，空名单和组合条件；小 LIMIT 结果等于完整过滤候选的前缀 |
-| 生命周期与回滚 | 四类 put 替换、新增、remove、full 重建按业务 id 对照；删除主表与索引后抛错一起回滚；缺页面文件清索引，失败批次回滚页面 asks 与已写索引后重试 |
-| 查询契约 | 默认与自定义权重比例；同分按业务主键排序；中文双字、标识符、停词、引号/反斜线/OR 操作符转义；变音符差异单列，不放宽主夹具的集合断言 |
+| 同夹具对照 | `test/context/search/text-index/text-index-postgres.test.ts` 复用 C 期虚构数据：240 片段，120 页面、120 记忆、120 需求共 720 个检索行，11 问 × 7 档；完整候选 id 集合相同，前 10/60 重合逐问列在报告 |
+| 过滤 | 排除空间、材料类型/id、显式与继承忽略档、历史状态、只看哪几类和哪几部分、只在点名的几条里找，空名单和组合条件；小 LIMIT 结果等于完整过滤候选的前缀 |
+| 生命周期与回滚 | 两份索引的 put 替换、新增、remove、重建按行号对照；删除主表与索引后抛错一起回滚；重建时清掉不按词找的行，失败的批次整批回滚后重试 |
+| 查询契约 | 默认与自定义权重比例；同分按写入的先后排；中文双字、标识符、停词、引号/反斜线/OR 操作符转义；变音符差异单列，不放宽主夹具的集合断言 |
 | 公开评测 | `scripts/eval-text-index-postgres.ts` 默认不开 PG，`--postgres` 用临时实例取全文候选；固定 T2 子集报告原始排序和现有融合、预算 60/120/240、建索引/查询耗时，详见 [D 期报告](kernel/db/text-index-postgres-report.md) |
 | 词位与区域设置核对 | `scripts/text-index-pg-token-audit.ts`：种子7抽200文档/100问，环境、C、C.UTF-8三库逐词及位置对照，记录丢词/拆词/改写/额外词和前20项；查询侧同样核对。`test/context/search/text-index/text-index-pg-token-audit.test.ts` 验同id的文档与问题分别对齐 |
 | 排序与向量测量 | `--rank-sweep` 默认关闭，测11个排序表达式、匹配全集/前240集合和必要的两个直接词位变体；`--vector` 使用BGE-small-zh-v1.5 q8，全文权重0.5。`test/context/search/text-index/text-index-eval.test.ts` 验真实钩子、直接词位及离线模型缺失后继续全文；数字和复现见 D 期报告文末。主脚本42.68分钟，PG进程/目录清理完成 |
 | 纯 SQL BM25 | `test/context/search/text-index/text-index-bm25.test.ts` 在 maintained/computed 两种统计下复用 D 期候选、过滤、生命周期和回滚夹具；词频、df、长度统计也回滚；原始分数按 id 与 SQLite 对照到 1e-9；独立长页面夹具写17,000词（原单次68,000参数），分批写入与删除后统计归还通过。`node scripts/sql-pg-bm25-schema.ts` 逐字节核对独立 DDL |
 | BM25完整测量 | `scripts/eval-text-index-bm25.ts` 同一17,086篇/400问、预算240；原始全文与BGE q8融合的nDCG/Recall/MRR及平均/P95，批量建库、容量和各1000次写入；`--sql-only`、`--extension-only` 复验。数字见报告文末；54.62分钟，36文件450通过 |
-| 三后端共用读路径 | D期、纯SQL BM25及扩展夹具的候选集合、全部过滤、完整载荷、生命周期和回滚原断言通过；扩展覆盖四类材料，显式字段权重按比例归一化。`test/context/search/text-index/text-index-pg-textsearch.test.ts` 与原扩展片段夹具共同验证 |
+| 三后端共用读路径 | D期、纯SQL BM25及扩展夹具的候选集合、全部过滤、完整载荷、生命周期和回滚原断言通过；扩展覆盖材料片段和检索行，显式字段权重按比例归一化。`test/context/search/text-index/text-index-pg-textsearch.test.ts` 与原扩展片段夹具共同验证 |
 | 排序选择与权限 | `test/context/search/text-index/text-index-ranking.test.ts`：PG16/17/18、扩展、慢题开关、向量及四种配置的96种组合；配置默认auto且不传入连接参数。真实PG验证已安装/可安装、普通读者USAGE和缺CREATE EXTENSION权限 |
-| 旧索引与重启 | `test/context/search/text-index/text-index-switch.test.ts`：后台每批100（限500），查询持续走旧索引；同事务双写、批次失败后游标与索引回滚，真实重启PG后从游标继续，四类完成后切换并删旧表。中途改目标、改回旧排序取消及三排序切换均通过；四张表已存在但没有完成记录时也必须全量建立。真实并发写者先锁页面主表行，重建沿用相同锁顺序，验证完成时无死锁 |
+| 旧索引与重启 | `test/context/search/text-index/text-index-switch.test.ts`：后台每批100（限500），查询持续走旧索引；同事务双写、批次失败后游标与索引回滚，真实重启PG后从游标继续，两份都完成后切换并删旧表。中途改目标、改回旧排序取消及三排序切换均通过；两张表已存在但没有完成记录时也必须全量建立。真实并发写者先锁检索行，重建沿用相同锁顺序，验证完成时无死锁 |
 | 检查与服务状态 | `setup database --check` 打印排序/理由/强制回退，不安装扩展或建索引，不保存配置；只读启动检测也不建元数据表。实际getEmbedder返回不可用时走SQL BM25；强制失效只记一条回退事故，服务状态可读 |
 | 扩展慢题 | `scripts/eval-text-index-pg-plans.ts` 对原六题取EXPLAIN ANALYZE/BUFFERS，固定缺统计的复现；刷新统计后完整400问复验平均/P95/nDCG与最慢10问，采用正式后端query方法。数字见报告末节 |
 | BM25并发写 | `scripts/bench-text-index-writes.ts`：一个和四个写者各1000篇，比较吞吐、单篇平均/P95和10ms锁采样；N/总长度对实际表。分片前后数据见报告，16片df/语料与词频一起回滚 |
@@ -847,7 +848,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 
 ## 云端向量、重排和插件向量（2026-11-21）
 
-- 使用本机假 HTTP 服务响应 `/embeddings`：检查正常、429 后成功、5xx、超时、条数和维度错误，核对批量与重试次数；失败整批不落库，查询返回无向量，后台状态保留积压。
+- 使用本机假 HTTP 服务响应 `/embeddings`：检查正常、429 后成功、5xx、超时、条数和维度错误，核对批量与重试次数；整批都没成时不落库，查询返回无向量，后台状态保留积压。
 - 在总时限内模拟首次连接或读取超时，第二次恢复。核对同一批向量只写入一次；连续传输超时则最多尝试三次，状态保留脱敏后的错误。
 - 让假服务返回 400、429 或 503，再模拟读取错误正文提前超时。400 只请求一次，持续 429 或 503 在预算充足时各请求三次。查询均退回无向量，最近错误保留对应的 HTTP 状态码。
 - 用 AI 服务商 id 引用 secrets 中的密钥；请求 Authorization 正确，检测、设置、提供者状态和日志不含密钥。环境变量与旧 `openai` 配置仍可用。检测和保存时用 `null` 清除服务商、地址或维度，检查实际 Authorization、请求路径和请求体，重新加载后仍使用新设置。
@@ -2612,6 +2613,9 @@ pnpm run dev                # 打开 http://localhost:5173
 - 将仓库关联到已有项目空间：保留该空间里的文档、笔记和聊天；同步只移除已删除的仓库文件。不同仓库不可覆盖原关联。
 - 设置 → 空间：仓库空间切换“仓库目录检出的分支”，目录里有没提交的改动时拒绝；切换后新的交办从这条分支切出。空的空间可以删除，有内容的“删除空间”不可点、悬停说明还有什么；个人空间没有这个按钮（`test/kernel/identity/spaces.test.ts`）。
 - 合并业务空间（`test/app/space-merge.test.ts`）。主人先预演再执行，核对各表行数。页面重名或原空间有运行时拒绝。中断后重试，材料只移动一次，旧链接按目标空间权限打开，知识库接着原进度读。
+- 合并带数据口径的空间（`test/app/space-merge-definitions.test.ts`）。合并后口径能打开、能改、能再合并一次，正文里的链接改到新空间，别的空间引用它的口径也能打开。中途失败时文件和归属都在原处。两边有同名口径时打开的是目标那份，被并掉的正文和旁边的文件都找得到。
+- 两台设备各有一份口径时拉取和整份恢复（`test/kernel/peers/entries/definitions.test.ts`）。拉完能打开、能改，依据换成本机的编号。两边都改过时用较新的一版，另一份在旁边。没同步的手改不动。本机彻底删掉的，对方再传来也不带回正文。
+- 归属丢了，或者文件没跟着空间搬走时，用 `omem wiki definitions project-a` 预检再应用，两种情况都能修好。正文和索引对不上的只列出来（`test/context/wiki/records/definition.test.ts`）。
 - 没有远端的仓库（比如新建的空仓库）确认交办：工作分支能快进时合进它切出来的分支（仓库目录检出着 main 就在那里快进，文件跟着变）；main 上有交办之外的提交时不合，确认说明里写清改动留在哪条分支（`test/loops/coding/git/code-land-local.test.ts`）。
 - 新建空仓库（`connect_repository` 带 `create: true`、`omem space add <名> --init`、设置 → 新建空间勾“新建一个空仓库”）：只给名字时建在数据目录的 repos/<名字>，给绝对路径时那里要不存在或是空目录；仓库在 main 上有一次空提交，建好的仓库空间可以直接交办编码。目录不空、名字带路径、空间 id 已存在、目标空间已关联仓库时报错，不建任何东西（`test/kernel/identity/spaces.test.ts`）。
 - 登记后用返回的 id 交办编码；未关联空间的失败提示指向 connect_repository。受限运行或其他用户不能创建空间或操作服务器仓库。
@@ -5672,9 +5676,14 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - 真机在临时工作目录只发“只回复两个字：收到”，对比 Node `stdio: ignore`、继承非终端 stdin、显式 `/dev/null`、关闭的 Node 管道和空普通文件；分别前置 `-C` 或只用进程 cwd，再对比内联提示和让它读提示文件。检查帮助里的 `-p -`、省略 `-p` 的值及区域设置。记录每次退出码和输出，结束后通过现有 OpenAPI 删除此次创建的会话并核对不存在，删除试验目录。
 - CLI 2.37.1 实测：`ignore` / `/dev/null` / 非终端继承输入可报读取失败，Node 管道报原生输入桥不接纳 socket；空普通文件成功。`LANG` / `LC_ALL` 为 `C` 或不设置时，空文件同样返回“收到”。修复后的 `runDoubaoCli` 用 `GPT 6.1 Sol / high / ask_risky` 走长提示文件分支，返回“收到”，随后删除会话成功。试验还出现共享服务连接中断及一次 90 秒取消，完整组合和输出放在交付产物。Windows 真机未跑。
 
-### 向量已有数量
+### 向量已有数量和还差多少
 
 - 给库内分块和有效记忆各生成向量，关闭提供者后 /api/search/providers 的 embeddings.embedded 仍分别计数及合计。工作区分块不计入，pending 不变。用 EXPLAIN QUERY PLAN 核对 chunks_vector_space、memories_embedded，不扫向量大表。
+- 片段积压几千条时改一页 Wiki、记一条记忆，它们在头几批里就有向量。另一个空间也有积压时，两个空间轮着算。设置页按类列出还差多少，差 0 的不列；关掉记忆这一类后不再算，也不列。
+- 让假服务不收其中一段：别的都有向量，设置页写着服务不收哪一类的几条和理由。10 分钟后它单独再试一次，再不收就隔一小时。记忆改过正文的马上再试。
+- 让假服务什么都不收，或者停掉它：请求停 30 秒，不把哪一段记成不收；恢复后接着算。正在算时关掉服务，那一批不写，也没有新请求。
+
+对应自动化：`test/context/search/vectors/encode-turns.test.ts`、`encode-batches.test.ts`、`encode-backlog.test.ts`。
 
 ### 重排检测配置
 
@@ -6423,7 +6432,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 写作与核查角色补问法 | wiki-writer、distill-scout、file-scout、dreamer、memory-reviewer 获得 add_asks；复核后给真实记忆补问法，改写或拆分使用返回的新 id，sw 提案不补；草稿带 asks，页面按 wiki-writing 写问法与适用范围 | test/kernel/agent/role-tools.test.ts、test/kernel/agent/prompt-budget.test.ts |
 | 记忆适用范围写法 | _common.md 与 memory.md 同步要求经验、知识类记忆首句后写适用范围，说明对象与相近症状的适用或排除条件，可带 0–3 条 asks；宁可不记等门槛保持 | test/kernel/agent/prompt-budget.test.ts；人工核对两份“写法”一致 |
 | 按技能直接写口径条目 | data-sources 模板含“用途和适用场景”“问法”小节，问法包括不带表名的业务问题，别名和适用问题改写成用户会说的话，与两个 scout 和沉淀批次要求一致 | 对照 skills/library/data-sources/SKILL.md、src/context/wiki/roles/distill-scout.md、src/context/wiki/roles/file-scout.md 与 src/context/wiki/distill.ts |
-| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算，无问法顺序和分数不变 | test/kernel/asks/asks-search.test.ts |
+| 问法向量、被动召回和任务经验 | 每条独立向量，所属对象取最高分；模型清空可重算；没有问法时，页面的顺序和分数不变，记忆只多出凭自己正文的一份 | test/kernel/asks/asks-search.test.ts |
 | 补写开关、批量、排序及失败重试 | 默认关；每批最多 20、默认每日最多 5 批；页面近 30 天未打开、记忆近 30 天未实际引用优先，同档更新时间降序；被首页链接的冷页面、带过没引用的记忆仍进优先档；排队只登记运行，模型正常结束或开始处理后失败才计次；两次没写成跳过，重启后仍保留；dry-run 仅列候选 | test/kernel/asks/asks-backfill.test.ts |
 | 取消补写不消耗尝试次数 | 60 个页面和记忆连续两轮排队后立即取消，第三轮及重启后仍全数入选；运行中取消无论模型返回还是抛错，均保留此前次数；排队和运行中不重复排 | test/kernel/asks/asks-backfill.test.ts |
 | 补写等待与停机恢复 | strict 范围唯一后端满载时，真实 runRole 连续两次抛 ResumeRunAt，取消后页面和记忆仍可入选；开始处理后重排、启动前等空位超时均不计次；stopWorker 后会话断开且 signal 未取消也不计次 | test/kernel/asks/asks-backfill-lifecycle.test.ts、test/kernel/asks/asks-backfill.test.ts |
@@ -7133,7 +7142,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 ## 回答前带上什么、检索多的三路（2026-12-26，docs/v2/context/recall.md）
 
-自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/context/search/findings test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
+自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/context/search/vectors test/context/search/findings test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
 
 | 编号 | 做法 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -7142,6 +7151,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-3 | 用访客、和看不到某份材料的成员各问一次 | 访客没有这一段；成员的列表和检索结果里都没有那份材料 | 测试覆盖 |
 | cr-4 | 一个人问过并引用了一份材料，另一个人换个说法问同一件事 | 检索结果里那份材料排得靠前，命中方式写着“以往用过”；关掉设置里的“检索时参考以往用上的材料”后恢复原来的排序 | 测试覆盖，真实库待验 |
 | cr-5 | 只记得页面正文里某一节讲的事，换个说法搜 | 命中那一页，标题后面写着是哪一节，摘要后面是那一节的原文 | 测试覆盖，真实库待验 |
+| cr-5a | 一条没写过问法的记忆，换成没有相同字词的说法去搜；再搜一条写过问法、问法更像的 | 第一条找得到，命中方式写着“记忆语义”；第二条还排在前面，写着“问法语义”和对上的那条问法。没选的空间、被更正的、别人设成仅私下的搜不到，关掉记忆以后都不出现 | 测试覆盖（`test/context/search/vectors/memories.test.ts`），真实库待验 |
 | cr-6 | 从旧库升级 | 近三个月检索过、又引用或打开过材料的记录进了 `search_uses`；页面和这些问法的向量在后台补，补的时候新材料照常先算 | 测试覆盖迁移，真实库的耗时待看 |
 | cr-7 | 让主助手把一件调查交给某个档案办，打开那次运行 | 任务正文后面有“可能用得上的材料和页面”，正文里已经写了编号的不重复列；编码交办没有这一段 | 测试覆盖，真实库待验 |
 | cr-8 | 过两周看数据页的“知识用上了没有” | 线索和自动带的记忆各有一行，写着带了几条、用上几条；打开过的材料和页面、回答里引用过的都算用上 | 测试覆盖（`test/kernel/agent/injection-uses.test.ts`），真实比例上线后看 |
@@ -7240,3 +7250,18 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | rs-5 | 选“每项各开一个” | 和以前一样，每项一个会话 | 测试覆盖 |
 | rs-6 | `share_review` 带两个问题编号 | 返回两个正文文件；正文分块，没有 `src:`、`mem:`，末尾的链接打开分享页就停在这一条，并标出来 | 测试覆盖，演示数据看过 1440 和 390 宽 |
 | rs-7 | 流程写 `repeat: { from, every: done, auto: 2 }`，每轮三段 | 接连自己开两轮，第三轮先问；确认后重新数 | 测试覆盖 |
+
+## 群聊按字数分段（2027-01-02，docs/v2/architecture.md“群聊怎么分段”）
+
+自动化：`npx vitest run test/context/sources/chunk.test.ts test/context/sources/chat test/context/search/findings/search-findings.test.ts test/context/search/search-present.test.ts test/kernel/identity/connections/chat-readers.test.ts test/kernel/peers/pull.test.ts`。
+
+| 编号 | 做法 | 预期 | 状态 |
+| --- | --- | --- | --- |
+| cs-1 | 开着向量，挑一个消息多的群，用自己的话搜聊到中途的一件事 | 命中聊到它的那几行，点开停在对的位置 | 测试覆盖，真实库待验 |
+| cs-2 | 搜一条很长的消息末尾的内容，比如贴进来的一段日志 | 命中那条消息，摘要里就是末尾那几句 | 测试覆盖 |
+| cs-3 | 群里来一条新消息；再把早先的一条改掉 | 第一次只换最后一段，第二次只换有它的那几段；其余的段编号和向量都没变 | 测试覆盖 |
+| cs-4 | 从旧库升级后启动，过两分钟看 设置 → 检索与记忆 → 向量检索 | 状态那一行写着“还有 N 个群聊等着重新分段”，数字慢慢变小，做完就不显示；中途重启接着做 | 测试覆盖，真实库的耗时待看 |
+| cs-5 | 向量选“不用”时升级 | 照样重新分段，不等向量 | 测试覆盖 |
+| cs-6 | 重新分段以后，打开以前引用过群聊的 Wiki 页和整理结果 | 引用还指着原来那几行，按整理结果也找得到 | 测试覆盖 |
+| cs-7 | 只能看进群以后消息的成员，搜一条他看得到的长消息的末尾 | 摘要里是末尾那几句，他进群以前的话不出现 | 测试覆盖 |
+| cs-8 | 一件事在群里连着聊了十几条，搜它 | 相邻的两段都命中时各列一条，一个群最多三条；一条长消息里有好几处对得上时只列一条 | 测试覆盖，真实库待看 |

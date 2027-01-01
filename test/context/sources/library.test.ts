@@ -68,9 +68,9 @@ describe("memories", () => {
     ]);
     expect(chain[0].validTo).toBe(chain[1].validFrom);
     await expect(() => supersede(app, m1.id, { content: "again" })).rejects.toThrow(/已不是当前有效/);
-    const active = await search(app, "项目A 预算", { userId: "owner", types: ["memory"] });
+    const active = await search(app, "项目A 预算", { userId: "owner", only: ["memory"] });
     expect(active.map((h) => h.id)).toEqual([m2.id]);
-    const all = await search(app, "项目A 预算", { userId: "owner", types: ["memory"], includeHistory: true });
+    const all = await search(app, "项目A 预算", { userId: "owner", only: ["memory"], includeHistory: true });
     expect(all).toHaveLength(2);
   });
 });
@@ -104,7 +104,7 @@ describe("wiki", () => {
     await upsertSource(app, { spaceId: "personal", kind: "code", uri: "a.ts", title: "a.ts", text: "export const a = 2;\n" });
     expect((await pageContext(app, "personal", "overview")).sources[0].stale).toBe(true);
     expect((await listPages(app, "personal")).find((p) => p.slug === "overview")!.staleSources).toBe(1);
-    expect((await search(app, "整体 概览", { userId: "owner", types: ["page"] }))[0].path).toBe("overview");
+    expect((await search(app, "整体 概览", { userId: "owner", only: ["pages"] }))[0].path).toBe("overview");
     expect((await readPage(app, "personal", "overview")).meta.title).toBe("概览");
     await expect(() => writePage(app, "personal", "../escape", { meta: { title: "x" }, body: "" })).rejects.toThrow();
   });

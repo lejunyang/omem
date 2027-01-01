@@ -1,34 +1,66 @@
 import type { App } from "../../../core/app.ts";
-import { one } from "../../../core/db.ts";
+import { seqEvery } from "../../../core/seq.ts";
+import { all, one } from "../../../core/db.ts";
 import { mergedPage } from "../../../core/spaces.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
-import { sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { visibleSourceIds } from "../../../kernel/identity/visibility.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { entryCite, entryCiteOpen } from "../../sources/shared/cites.ts";
-import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
+import { aliasTargets } from "../../sources/links/cite-anchors.ts";
 import { isDefinitionPath } from "../../metrics/definitions.ts";
 import { addressOf, hrefFor, sourceRange, type Address } from "./address.ts";
-import { movedSource, sourceAddress, sourceAt } from "./source.ts";
+import { evidence, withoutLines } from "./markdown.ts";
+import { movedSource, sourceAddress, sourcesAt } from "./source.ts";
 
 type Original = { id: string; space_id: string; kind: string; uri: string; visibility: string; deleted_at: string | null };
 
-/** 链接从来不扩大阅读范围。分享链接保留入口身份，不把原件 id 或所属空间交给接收者。 */
-export async function sourceForReaders(app: App, ref: string, readers: readonly string[], spaces?: readonly string[] | null) {
-  if (!readers.length || !contextActive("sources")) return null;
-  const id = await canonicalSourceId(app, ref);
-  const original = await one<Original>(app.db, "select id, space_id, kind, uri, visibility, deleted_at from sources where id=?", id);
-  const entry = !original ? await entryCite(app, ref) : null;
-  const row = original ?? entry?.original;
-  if (!row || row.deleted_at || closedClassOf("sources", row)) return null;
-  const space = entry?.entry.spaceId ?? row.space_id;
-  if (spaces && !spaces.includes(space)) return null;
+/** `id` 是引用该写的编号：经分享来的是入口，不是原件。 */
+type Material = { id: string; space: string; original: Original };
+
+/** 链接从来不扩大阅读范围。分享链接保留入口身份，不把原件 id 或所属空间交给接收者。原件一起查，读不到的不在结果里。 */
+export async function sourcesForReaders(app: App, refs: readonly string[], readers: readonly string[], spaces?: readonly string[] | null) {
+  const found = new Map<string, Material>();
+  if (!refs.length || !readers.length || readers.some(r => !r) || !contextActive("sources")) return found;
+  const kept = await aliasTargets(app, refs), idOf = (ref: string) => kept.get(ref) ?? ref;
+  const rows = new Map((await all<Original>(app.db,
+    "select id, space_id, kind, uri, visibility, deleted_at from sources where id in (select value from json_each(?))",
+    JSON.stringify(refs.map(idOf)))).map(r => [r.id, r]));
+  const open = (row: Original, space: string) => !row.deleted_at && !closedClassOf("sources", row) && (!spaces || spaces.includes(space));
+  let originals = [...rows.values()].filter(r => open(r, r.space_id));
   for (const reader of readers) {
-    if (!reader || !await can(app, reader, "sources.view", space)) return null;
-    if ((entry ? await entryCiteOpen(app, reader, entry) : await sourceVisible(app, reader, id)) !== true) return null;
+    const seen = await visibleSourceIds(app, reader, originals);
+    originals = originals.filter(r => seen.has(r.id));
   }
-  return { id: entry?.entry.id ?? row.id, space, original: row };
+  for (const ref of refs) {
+    const original = rows.get(idOf(ref)), entry = original ? null : await entryCite(app, ref);
+    if (original && originals.includes(original)) found.set(ref, { id: original.id, space: original.space_id, original });
+    if (entry?.original && open(entry.original, entry.entry.spaceId) && await seqEvery(readers, async reader =>
+      await can(app, reader, "sources.view", entry.entry.spaceId) && await entryCiteOpen(app, reader, entry) === true))
+      found.set(ref, { id: entry.entry.id, space: entry.entry.spaceId, original: entry.original });
+  }
+  return found;
+}
+export const sourceForReaders = async (app: App, ref: string, readers: readonly string[], spaces?: readonly string[] | null) =>
+  (await sourcesForReaders(app, [ref], readers, spaces)).get(ref) ?? null;
+
+/** 材料和口径的地址按同一批读者一起核，一页几十处引用只查一轮。按去掉行段的地址返回，读不到的不在结果里。 */
+export async function evidenceFor(app: App, addresses: readonly Address[], readers: readonly string[], spaces?: readonly string[] | null) {
+  const asked = new Map(addresses.filter(a => evidence(a) && (!spaces || spaces.includes(a.space)) &&
+    (a.kind === "sources" || contextActive("definitions"))).map(a => [withoutLines(a), a]));
+  const refs = await sourcesAt(app, [...asked.values()]), found = new Map<string, Material>();
+  const materials = await sourcesForReaders(app, [...new Set(refs.values())], readers, spaces);
+  for (const [key, a] of asked) {
+    const material = materials.get(refs.get(key) ?? "");
+    if (!material) continue;
+    const direct = material.id === material.original.id;
+    if (material.space !== a.space && (!direct || await movedSource(app, a) !== material.id ||
+      !await seqEvery(readers, reader => can(app, reader, "sources.view", a.space)))) continue;
+    const def = material.original.kind === "work" && isDefinitionPath(material.original.uri);
+    if (!direct || def === (a.kind === "definitions")) found.set(key, material);
+  }
+  return found;
 }
 
 /** 只在读者能按地址重新打开时提供复制入口。 */
@@ -70,21 +102,9 @@ export async function resolveAddress(app: App, a: Address, readers: readonly str
   const space = a.space;
   if (spaces && !spaces.includes(space)) return null;
   if (a.kind === "sources" || a.kind === "definitions") {
-    if (!contextActive("sources") || a.kind === "definitions" && !contextActive("definitions")) return null;
-    const range = sourceRange(a.fragment);
-    if (!range) return null;
-    const ref = await sourceAt(app, a);
-    if (!ref) return null;
-    const material = await sourceForReaders(app, ref, readers, spaces);
-    if (!material) return null;
-    if (material.space !== space) {
-      if (material.id !== material.original.id || await movedSource(app, a) !== material.id) return null;
-      for (const reader of readers) if (!await can(app, reader, "sources.view", space)) return null;
-    }
-    const def = material.original.kind === "work" && isDefinitionPath(material.original.uri);
-    if (material.id === material.original.id && def !== (a.kind === "definitions")) return null;
+    const range = sourceRange(a.fragment), material = range && (await evidenceFor(app, [a], readers, spaces)).get(withoutLines(a));
     // 历史引用可能已移动到较短的新版。范围在写入时校验，回看时交给原件锚点判断。
-    return { type: "source" as const, space: material.space, id: material.id, ...range };
+    return material ? { type: "source" as const, space: material.space, id: material.id, ...range } : null;
   }
   if (a.fragment) return null;
   const { visibleRecords } = await import("./records.ts");

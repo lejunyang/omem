@@ -108,7 +108,7 @@ describe("judging a pool", () => {
     const app = await library(), { file, judgments } = store(), q = [query("报销标准")], seen: Candidate[][] = [];
     await travel(app);
     const textOf = (f: Found, asked: string) => passageText(app, f, asked, 2000);
-    const chunks: RetrievalConfig = { key: "chunks", label: "只看材料", search: { types: ["chunk"] } };
+    const chunks: RetrievalConfig = { key: "chunks", label: "只看材料", search: { only: ["sources"] } };
     const first = await runConfig(app, q, chunks);
     const one_ = await judgePool(judgments, q, [first], { judge: byAnswer(seen), by: "人", text: textOf });
     expect(one_).toEqual({ pooled: 4, added: 4, left: 0 });
@@ -175,7 +175,7 @@ describe("running a configuration", () => {
     for (let i = 0; i < 10; i++) await run(app.db, "insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, results) values(?,?,'r','owner','answer','报销','h',?)", `l${i}`, new Date(Date.now() - i * 1000).toISOString(), shown);
     app.config.rerank.enabled = true;
     setRerankerForTests((_q, passages) => passages.map((p) => (p.includes("600 元") ? 0.9 : 0.5)));
-    const plain = await search(app, "报销标准", { userId: "owner", spaces: ["personal"], types: ["page"], rerank: false, record: false, countNotes: false });
+    const plain = await search(app, "报销标准", { userId: "owner", spaces: ["personal"], only: ["pages"], rerank: false, record: false, countNotes: false });
     const state = () => seqMap(["search_log", "source_note_hits", "run_events", "runs", "memory_recalls", "source_access"], (t) => all(app.db, `select * from ${t}`));
     const before = await state(), first = await runConfig(app, q, now), second = await runConfig(app, q, now);
     const order = (r: typeof first) => r.answers.map((a) => a.found);
@@ -184,7 +184,7 @@ describe("running a configuration", () => {
     expect(first.answers[0].found.slice(0, 2).every((f) => f.rerank === 0.9)).toBe(true);
     expect(first.answers.flatMap((a) => a.late)).toEqual([]);
     // The same search by the assistant's own tool path: the page weighs 0.7 of what it does outside an answer.
-    const { hits } = await askAs(app, "owner", "报销标准", ["personal"], { types: ["page"], rerank: false });
+    const { hits } = await askAs(app, "owner", "报销标准", ["personal"], { only: ["pages"], rerank: false });
     expect(hits[0].score).toBeCloseTo(plain[0].score * 0.7, 10);
     // The settings are as they were.
     expect(app.config.rerank.timeoutMs).not.toBe(120_000);
@@ -333,7 +333,7 @@ describe("the report", () => {
     const app = await library(), { file, judgments } = store();
     await travel(app);
     const q = [...Array.from({ length: 12 }, (_, i) => query(`报销标准 ${i}`)), query("报销标准是多少", { group: "user" }), query("火星基地", { group: "none", spaces: null })];
-    const configs: RetrievalConfig[] = [now, { ...now, key: "same", label: "一样的设置" }, { key: "memories", label: "只搜记忆", search: { types: ["memory"] } }];
+    const configs: RetrievalConfig[] = [now, { ...now, key: "same", label: "一样的设置" }, { key: "memories", label: "只搜记忆", search: { only: ["memory"] } }];
     const r = await measure(app, { world: "w1", queries: q, configs, judgments, judge: byAnswer(), by: "人", reader: "nobody" });
     expect(r.judged).toMatchObject({ left: 0, by: { 人: r.judged.added } });
     expect(r.compared[0]).toMatchObject({ b: "same", ndcg10: { mean: 0, told: false }, shared10: 1, same10: 13 });
@@ -353,7 +353,7 @@ describe("the report", () => {
   it("without a judge still tells how the configurations differ", async () => {
     const app = await library(), { judgments } = store();
     await travel(app);
-    const r = await measure(app, { world: "w1", queries: [query("报销标准")], configs: [now, { key: "memories", label: "只搜记忆", search: { types: ["memory"] } }], judgments });
+    const r = await measure(app, { world: "w1", queries: [query("报销标准")], configs: [now, { key: "memories", label: "只搜记忆", search: { only: ["memory"] } }], judgments });
     expect(r.judged).toMatchObject({ added: 0, left: 6 });
     expect(r.layers).toBeNull();
     expect(r.compared[0].shared10).toBeCloseTo(1 / 6, 10);
@@ -372,7 +372,7 @@ describe("the script", () => {
     closeReadProcess(app);
     app.db.close();
     apps.splice(0);
-    writeFileSync(join(dir, "configs.json"), JSON.stringify([{ key: "pages", label: "只搜页面", search: { types: ["page"], rerank: false } }]));
+    writeFileSync(join(dir, "configs.json"), JSON.stringify([{ key: "pages", label: "只搜页面", search: { only: ["pages"], rerank: false } }]));
     writeFileSync(join(dir, "queries.jsonl"), JSON.stringify({ text: "报销", group: "agent", spaces: ["personal"] }) + "\n");
     const measured = (at: string) => {
       const md = execFileSync(process.execPath, ["scripts/eval-world-retrieval.ts", "--home", home, "--evals", dir, "--world", at.slice(0, 10), "--configs", join(dir, "configs.json"), "--queries", join(dir, "queries.jsonl"), "--at", at], { encoding: "utf8" }).trim();

@@ -35,7 +35,7 @@ import { dropSyncTriggers, pauseImportedLongTasks, paged, prepareData, preparedS
 import { historiesApart, learnRewritings, stagedHistory, type Apart } from "./library-history.ts";
 import { takeOwnFiles, takeOwnTables } from "./pull-own.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
-import { now } from "../../core/util.ts";
+import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart, type ReceivedSnapshot } from "./pull-transfer.ts";
 export { fetchRemote, fetchPeer, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
 
@@ -57,8 +57,13 @@ export type PeerErasure = {
   /** Goes on with what takes time (records, files, wiping what is due). */
   finish(app: App): Promise<void>;
 };
+/**
+ * Library files the database also keeps a record of. Called before a merge, for what this side has; what it returns
+ * is called once both the database and the library are merged, and gives back the conflicts still to be looked at.
+ */
+export type PeerFiles = (app: App) => Promise<(came: { conflicts: string[]; preferRemote: boolean; log: (s: string) => void }) => Promise<string[]>>;
 declare module "../modules/extension-points.ts" {
-  interface ExtensionPoints { peerErasure: PeerErasure; peerRebuildText: (app: App) => Promise<void> }
+  interface ExtensionPoints { peerErasure: PeerErasure; peerFiles: PeerFiles; peerRebuildText: (app: App) => Promise<void> }
 }
 const erasures = () => registeredExtensions("peerErasure").map((r) => r.handler);
 /** After a merge, by whoever waits for it: a backup's directory has no service of its own to go on with the deletions. */
@@ -167,7 +172,7 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
   mkdirSync(backup, { recursive: true });
   // Previous texts are local files. The backup needs them beside the database that names them.
   const replaced = ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos", "source-versions"];
-  const moved: string[] = [];
+  const moved: string[] = [], reworded: string[] = [];
   let replacing = false;
   try {
     for (const name of replaced)
@@ -244,6 +249,13 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
             const changes = Object.entries(row).filter(([c, v]) => c !== "_rowid" && (t !== "sources" || c === "meta") && typeof v === "string" && relocate(v, paths) !== v);
             if (changes.length) await run(db, `update ${t} set ${changes.map(([c]) => `${c} = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => relocate(v as string, paths)), row._rowid);
           }
+        // A work file's text, like the pages and definition files above.
+        if (paths.size) for await (const row of paged(db, "sources", "id,case when kind = 'work' then text else '' end as text", 128)) {
+          const text = relocate(row.text as string, paths);
+          if (text === row.text) continue;
+          await run(db, "update sources set text = ?, hash = ? where id = ?", text, sha256(text), row.id);
+          reworded.push(String(row.id));
+        }
         await localize(db, "main");
         await pauseImportedLongTasks(db);
         await run(db, "update rules set enabled = 0");
@@ -277,7 +289,9 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
       const after = resolveSettings(fields, await readSettingsRecord(app, manifest.id, OWNER));
       await changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, after);
     }
-    // What was deleted here on purpose stays deleted, whatever the copy it is replaced by.
+    for (const id of reworded) await tx(app.db, () => reindexSource(app, id));
+    for (const { handler } of registeredExtensions("peerFiles")) await (await handler(app))({ conflicts: [], preferRemote: true, log: () => {} });
+    // What was deleted here on purpose stays deleted, whatever the copy it is replaced by. Last: a file goes with its record.
     if (old) for (const e of erasures()) await e.replaced(app, old);
   } finally { old?.close(); app.db.close(); }
   return backup;
@@ -414,6 +428,7 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
     await dropSyncTriggers(remote);
     for (const e of erasures()) deletions.push(await e.incoming(app, { db: remote, dir, libraryDir: lib, filesDir: files, assets }));
   }
+  const records = opts.dryRun ? [] : await seqMap(registeredExtensions("peerFiles"), (r) => r.handler(app));
   // Attachments first: they are named by their content, so they are right whatever happens next, and
   // a later step that fails does not send tens of thousands of them over the network again.
   if (!opts.dryRun && assets) tally("files").added = await installAttachments(assets, app.filesDir);
@@ -564,6 +579,7 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
     if (report.wiki.merged) learnRewritings(app.libraryDir, history);
     for (const d of deletions) await d.merged();
     commitLibrary(app.libraryDir, "pull: apply deletions");
+    for (const settle of records) report.wiki.conflicts = await settle({ conflicts: report.wiki.conflicts, preferRemote: !!opts.preferRemote, log });
     const limit = { bytes: 8 * 1024 * 1024, skipped: 0 };
     for (const s of await listSpaces(app)) await syncWiki(app, s.id, limit);
     if (limit.skipped) log(`${limit.skipped} 个 Wiki 文件超过 8 MiB，文件已保留，本次未更新它们的全文索引`);

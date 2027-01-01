@@ -2,64 +2,6 @@
 begin;
 -- PostgreSQL 手写触发器函数源；由 sql-pg-schema.ts 拼入产物。
 
--- asks_memories_delete
-create function omem_compat.asks_memories_delete() returns trigger language plpgsql as $$
-begin
-  delete from ask_vectors where target_type='memory' and target_id=old.id;
-  return null;
-end $$;
-
--- asks_memories_insert
-create function omem_compat.asks_memories_insert() returns trigger language plpgsql as $$
-begin
-  delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from omem_compat.json_each(new.asks));
-  update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;
-  insert into ask_vectors(target_type,target_id,space_id,ask)
-          select 'memory',new.id,new.space_id,value from omem_compat.json_each(new.asks) q
-          where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);
-  return null;
-end $$;
-
--- asks_memories_update
-create function omem_compat.asks_memories_update() returns trigger language plpgsql as $$
-begin
-  delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from omem_compat.json_each(new.asks));
-  update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id;
-  insert into ask_vectors(target_type,target_id,space_id,ask)
-          select 'memory',new.id,new.space_id,value from omem_compat.json_each(new.asks) q
-          where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);
-  return null;
-end $$;
-
--- asks_pages_delete
-create function omem_compat.asks_pages_delete() returns trigger language plpgsql as $$
-begin
-  delete from ask_vectors where target_type='page' and target_id=old.id;
-  return null;
-end $$;
-
--- asks_pages_insert
-create function omem_compat.asks_pages_insert() returns trigger language plpgsql as $$
-begin
-  delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from omem_compat.json_each(new.asks));
-  update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;
-  insert into ask_vectors(target_type,target_id,space_id,ask)
-          select 'page',new.id,new.space_id,value from omem_compat.json_each(new.asks) q
-          where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);
-  return null;
-end $$;
-
--- asks_pages_update
-create function omem_compat.asks_pages_update() returns trigger language plpgsql as $$
-begin
-  delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from omem_compat.json_each(new.asks));
-  update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id;
-  insert into ask_vectors(target_type,target_id,space_id,ask)
-          select 'page',new.id,new.space_id,value from omem_compat.json_each(new.asks) q
-          where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);
-  return null;
-end $$;
-
 -- change_memory_insert
 create function omem_compat.change_memory_insert() returns trigger language plpgsql as $$
 begin
@@ -869,18 +811,6 @@ end $$;
 create trigger archive_rules_sync_insert after insert on archive_rules for each row execute function omem_compat.archive_rules_sync_insert();
 
 create trigger archive_rules_sync_update after update on archive_rules for each row execute function omem_compat.archive_rules_sync_update();
-
-create trigger asks_memories_delete after delete on memories for each row execute function omem_compat.asks_memories_delete();
-
-create trigger asks_memories_insert after insert on memories for each row execute function omem_compat.asks_memories_insert();
-
-create trigger asks_memories_update after update of asks,space_id on memories for each row execute function omem_compat.asks_memories_update();
-
-create trigger asks_pages_delete after delete on pages for each row execute function omem_compat.asks_pages_delete();
-
-create trigger asks_pages_insert after insert on pages for each row execute function omem_compat.asks_pages_insert();
-
-create trigger asks_pages_update after update of asks,space_id on pages for each row execute function omem_compat.asks_pages_update();
 
 create trigger asks_sync_insert after insert on asks for each row execute function omem_compat.asks_sync_insert();
 

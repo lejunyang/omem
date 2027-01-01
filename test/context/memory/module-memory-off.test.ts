@@ -36,7 +36,7 @@ import { nearMemories, passiveRecall, memoriesNearWrite } from "../../../src/con
 import { markUsed, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
 import { organizeMemories, reviewMemories, scheduleMemoryReview, scheduleMemoryOrganize } from "../../../src/context/memory/jobs/review.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
-import { embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPendingRows, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["memory"] } };
@@ -277,9 +277,9 @@ it("prepareRun 和假 ACP 的真实运行入口在关闭时没有经验和被动
   const current = await supersede(app, old.id, { content: "项目 A 每周二发布。", createdBy: "user" });
   setEmbedderForTests(fakeEmbedder());
   app.config.embeddings.provider = "local";
-  await embedPendingMemories(app);
+  await embedPendingRows(app);
   await recordRecalls(app, [current.id], { runId: "old-run" });
-  const stored = async () => ({ memories: await all(app.db, "select * from memories order by id"), recalls: await all(app.db, "select * from memory_recalls order by id"),
+  const stored = async () => ({ memories: await all(app.db, "select * from memories order by id"), rows: await all(app.db, "select * from search_rows order by id"), recalls: await all(app.db, "select * from memory_recalls order by id"),
     folders: await all(app.db, "select * from memory_folders order by path"), rejections: await all(app.db, "select * from memory_rejections order by id") });
   const before = await stored();
   app.db.close();

@@ -28,6 +28,7 @@ export const v346: readonly string[] = [
   create index search_rows_item on search_rows(kind, item);
   create index search_rows_space on search_rows(space_id, kind);
   create index search_rows_pending on search_rows(kind, id) where embedding is null and live = 1;
+  create index search_rows_embedded on search_rows(space_id) where embedding is not null;
   create virtual table rows_fts using fts5(title, body, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 2");
   drop trigger asks_pages_insert;
   drop trigger asks_pages_update;

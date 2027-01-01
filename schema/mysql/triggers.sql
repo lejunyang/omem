@@ -6,40 +6,6 @@ begin
   insert into omem_mock_revision_keys(set_id,revision) values(new.set_id,new.revision) on duplicate key update revision=new.revision;
 end//
 
-create trigger asks_memories_update after update on memories for each row
-begin
-  if (not (old.asks <=> new.asks) or not (old.space_id <=> new.space_id)) then
-    delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_table(new.asks,'$[*]' columns(value longtext path '$')) j); update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id; insert into ask_vectors(target_type,target_id,space_id,ask) select 'memory',new.id,new.space_id,value from json_table(new.asks,'$[*]' columns(value longtext path '$')) q where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);
-  end if;
-end//
-
-create trigger asks_memories_insert after insert on memories for each row
-begin
-  delete from ask_vectors where target_type='memory' and target_id=new.id and ask not in (select value from json_table(new.asks,'$[*]' columns(value longtext path '$')) j); update ask_vectors set space_id=new.space_id where target_type='memory' and target_id=new.id; insert into ask_vectors(target_type,target_id,space_id,ask) select 'memory',new.id,new.space_id,value from json_table(new.asks,'$[*]' columns(value longtext path '$')) q where not exists (select 1 from ask_vectors v where v.target_type='memory' and v.target_id=new.id and v.ask=q.value);
-end//
-
-create trigger asks_pages_update after update on pages for each row
-begin
-  if (not (old.asks <=> new.asks) or not (old.space_id <=> new.space_id)) then
-    delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_table(new.asks,'$[*]' columns(value longtext path '$')) j); update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id; insert into ask_vectors(target_type,target_id,space_id,ask) select 'page',new.id,new.space_id,value from json_table(new.asks,'$[*]' columns(value longtext path '$')) q where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);
-  end if;
-end//
-
-create trigger asks_pages_insert after insert on pages for each row
-begin
-  delete from ask_vectors where target_type='page' and target_id=new.id and ask not in (select value from json_table(new.asks,'$[*]' columns(value longtext path '$')) j); update ask_vectors set space_id=new.space_id where target_type='page' and target_id=new.id; insert into ask_vectors(target_type,target_id,space_id,ask) select 'page',new.id,new.space_id,value from json_table(new.asks,'$[*]' columns(value longtext path '$')) q where not exists (select 1 from ask_vectors v where v.target_type='page' and v.target_id=new.id and v.ask=q.value);
-end//
-
-create trigger asks_memories_delete after delete on memories for each row
-begin
-  delete from ask_vectors where target_type='memory' and target_id=old.id;
-end//
-
-create trigger asks_pages_delete after delete on pages for each row
-begin
-  delete from ask_vectors where target_type='page' and target_id=old.id;
-end//
-
 create trigger pages_created_at before insert on pages for each row
 begin
   if (new.created_at is null) then
@@ -274,31 +240,31 @@ begin
   end if;
 end//
 
-create trigger change_memory_update after update on memories for each row follows asks_memories_update
+create trigger change_memory_update after update on memories for each row
 begin
   if (not (old.content <=> new.content) or not (old.status <=> new.status) or find_in_set('change_memory_update',@omem_update_of)) then
     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z'));
   end if;
 end//
 
-create trigger change_memory_insert after insert on memories for each row follows asks_memories_insert
+create trigger change_memory_insert after insert on memories for each row
 begin
   insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z'));
 end//
 
-create trigger change_page_delete after delete on pages for each row follows asks_pages_delete
+create trigger change_page_delete after delete on pages for each row
 begin
   insert into change_log(entity, entity_id, space_id, op, at) values ('page', old.id, old.space_id, 'delete', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z'));
 end//
 
-create trigger change_page_update after update on pages for each row follows asks_pages_update
+create trigger change_page_update after update on pages for each row
 begin
   if (not (old.hash <=> new.hash) or not (old.title <=> new.title) or find_in_set('change_page_update',@omem_update_of)) then
     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z'));
   end if;
 end//
 
-create trigger change_page_insert after insert on pages for each row follows asks_pages_insert
+create trigger change_page_insert after insert on pages for each row
 begin
   insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z'));
 end//

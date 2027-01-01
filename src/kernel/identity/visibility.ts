@@ -2,7 +2,7 @@ import { capabilityAccess, spacesWithCapability, type Capability } from "./capab
 import type { App } from "../../core/app.ts";
 import { all, one, run, dbTurn } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
-import { seqEvery } from "../../core/seq.ts";
+import { seqEvery, seqFilter } from "../../core/seq.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { can, hasAllSpaces, isOwner, itemTargets, spacePredicate, spacesWith } from "./permissions.ts";
 import { docAccessOf } from "./visibility/doc-access.ts";
@@ -178,6 +178,15 @@ export async function sourceVisible(app: App, userId: string, sourceId: string):
   const r = await rowOf(app, sourceId);
   if (!r || !await can(app, userId, "sources.view", r.space_id)) return false;
   return originalLimits(app, userId, r);
+}
+
+/** Those of many sources this person reads now: their space, then `sourceVisible` being true ("check" is not), asked once for all. */
+export async function visibleSourceIds(app: App, userId: string, sources: readonly Pick<Row, "id" | "space_id">[]): Promise<Set<string>> {
+  if (!sources.length) return new Set();
+  const spaces = new Set(await seqFilter(new Set(sources.map(s => s.space_id)), id => can(app, userId, "sources.view", id)));
+  const hidden = await hiddenPrivate(app, userId, "source", sources.map(s => s.id));
+  const ids = sources.filter(s => spaces.has(s.space_id) && !hidden.has(s.id)).map(s => s.id);
+  return !ids.length || await isOwner(app, userId) ? new Set(ids) : readableSourceIds(app, userId, ids);
 }
 
 /**

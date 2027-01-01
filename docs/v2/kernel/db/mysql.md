@@ -69,7 +69,7 @@
 | `path`、`git_commit_cursors.branch`、`pulled_repositories.checkout` | 路径、分支名和检出目录由用户或仓库决定 |
 | `mock_set_sites.host_pattern`、`mock_set_sites.path_prefix`、`uidesign_pairs.page`、`uidesign_pairs.root` | 站点匹配模式、路径、页面地址和 CSS 选择器 |
 | `pages.asks`、`memories.asks` | 问法列表，回填按空数组筛选 |
-| `ask_vectors.ask`、`search_uses.text`、`learned_command_troubles.pattern` | 自由问法、最长 500 字的检索文本和最长 400 字的错误模式 |
+| `search_uses.text`、`learned_command_troubles.pattern` | 最长 500 字的检索文本和最长 400 字的错误模式 |
 | `operation_facts.op`、`outlet_deliveries.ref` | 命令操作键可达 300 字符，通知回执可达 500 字符 |
 | `audit_events.target`、`remote_recordings.target`、`uidesign_checks.target` | 浏览器审计带网址路径，录制保存起始地址，界面检查还会拼入场景名 |
 | `pair_notes.ref`、`capture_settings.target`、`owner_choices.target` | 提醒引用带空间和页面路径，采集设置和选择记录接受 200 字符的目标 |

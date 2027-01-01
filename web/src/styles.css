@@ -1466,6 +1466,18 @@ a.pg-out { color: var(--accent); }
 .sr-bad {
   color: var(--danger);
 }
+/* 还没算的向量，一类一项。 */
+.sr-left {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
 .sr-ok {
   color: var(--ok);
 }
