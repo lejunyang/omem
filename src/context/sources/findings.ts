@@ -8,6 +8,7 @@ import { validateItemRefs } from "../items/work/evidence.ts";
 import { findItem } from "../items/store.ts";
 import { canWrite } from "../../core/users.ts";
 import { anchorHolder } from "./links/cite-anchors.ts";
+import { reindexFindings } from "./finding-rows.ts";
 
 /**
  * 整理结果 (docs/v2/context/source-findings.md): what a few lines of one source said, written once by the
@@ -179,6 +180,7 @@ async function insertRow(app: App, input: FindingInput, refs: LineRef[], w: Writ
     id, first.sourceId, chatId, threadId, input.kind, input.itemId ?? null, input.topic?.trim() || null, input.summary.trim(),
     JSON.stringify(refs.map((r) => r.ref)), JSON.stringify(await people(app, input.people ?? [])), w.runId, w.by, extra.reason ?? null, extra.retracted ? 1 : 0, extra.revises ?? null, at, at);
   await anchorHolder(app, `sf:${id}`);
+  await reindexFindings(app, id);
   return id;
 }
 
@@ -233,6 +235,7 @@ export async function reviseFinding(app: App, id: string, change: { patch?: Find
     const at = now();
     const done = await run(app.db, "update source_findings set superseded_at = ?, superseded_by = ?, updated_at = ? where id = ? and superseded_at is null", at, fresh, at, old.id);
     if (!Number(done.changes)) throw new HttpError(409, `整理结果 ${id} 刚被别人修订过，重读后再改`);
+    await reindexFindings(app, old.id);
     return fresh;
   });
 }

@@ -13,6 +13,7 @@ import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { personalSpaceOwner, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { conditionHolds, OPS } from "../../../kernel/base/conditions.ts";
+import { moveFindings } from "../finding-rows.ts";
 import { getSource, originKeyOf, purgeSource, sourceText, type UpsertInput } from "../store.ts";
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
@@ -418,6 +419,7 @@ export async function moveSource(app: App, id: string, target: string, reason: s
       await run(app.db, "update sources set space_id=? where id=?", target, id);
     }
     for (const table of ["chunks", "symbols", "code_refs"]) await run(app.db, `update ${table} set space_id=? where source_id=?`, target, id);
+    await moveFindings(app, id, target);
     await run(app.db, `insert into source_routes(source_id,origin_space,mode,reason,rule_id,decision_hash,pending) values(?,?,?,?,?,?,0)
       on conflict(source_id) do update set mode=excluded.mode,reason=excluded.reason,rule_id=excluded.rule_id,decision_hash=excluded.decision_hash,pending=0,verdict=null,suggested='[]'`, id, s.spaceId, mode, reason, ruleId ?? null, s.hash);
     await run(app.db, "insert into source_moves(source_id,from_space,to_space,reason,at,mode,detail) values(?,?,?,?,?,?,?)", id, s.spaceId, target, reason, now(), mode, JSON.stringify(detail ?? {}));

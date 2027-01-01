@@ -6,12 +6,12 @@ import type { TurnLead, TurnLeadsInput } from "../../../kernel/agent/session/lea
 import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
 import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
+import { NOTED } from "../../sources/finding-rows.ts";
 import { SOURCE_KINDS } from "../../sources/store.ts";
 import { plainText } from "../present.ts";
 import { type Hit, search } from "../search.ts";
 import { noteTurnWords, recordCandidates } from "../search-log.ts";
 import { usedIn } from "../uses/uses.ts";
-import { NOTED } from "../vectors/finding-vectors.ts";
 
 /**
  * What a chat turn opens with (docs/v2/context/recall.md): the materials and Wiki pages closest in meaning to what

@@ -20,6 +20,9 @@ import { materialBlock } from "../identity/capture/blocks.ts";
 import { registeredExtensions } from "../modules/extension-points.ts";
 import { reindexMemory } from "../../context/memory/store.ts";
 import { reindexReqs } from "../../context/items/work/requirements.ts";
+import { rowKind } from "../../context/search/rows/kinds.ts";
+import { reconcileRows } from "../../context/search/rows/store.ts";
+import { moveFindings } from "../../context/sources/finding-rows.ts";
 import { reindexSource } from "../../context/sources/store.ts";
 import { refTables } from "../../context/sources/links/duplicates.ts";
 import { catalogChanged } from "../../context/sources/catalog.ts";
@@ -223,7 +226,6 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
         await run(db, "delete from search_rows");
         await run(db, "delete from search_uses");
         await run(db, "delete from search_candidates");
-        await run(db, "update source_findings set embedding = null where embedding is not null");
         for (const s of await all<{ id: string; root_path: string }>(db, "select id, root_path from spaces where root_path is not null"))
           await run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = null where id = ?", s.id);
         // The old checkouts moved to the backup. Only checkouts restored here confer access.
@@ -464,6 +466,7 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
         await run(db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", cur.space_id, cur.uri, m.id);
         await run(db, "update sources set space_id = ? where id = ?", m.destination, m.id);
         for (const table of ["chunks", "symbols", "code_refs"]) await run(db, `update ${table} set space_id = ? where source_id = ?`, m.destination, m.id);
+        await moveFindings({ db }, m.id, m.destination);
         moved++;
       }
       let blocked = 0;
@@ -542,6 +545,8 @@ async function mergeDatabase(app: App, fetched: Fetched | string, remote: Db, db
             else await reindexReqs(app, ids);
           }
         }
+        // Many of these and few that changed, but what the other side blanked is not to be found here any longer either.
+        await reconcileRows(app, Infinity, [rowKind("findings")]);
       }
     });
   } catch (e) {

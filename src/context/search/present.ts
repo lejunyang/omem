@@ -8,7 +8,7 @@ import { all } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
 import type { Hit } from "./search.ts";
 import { terms } from "./tokenize.ts";
-import { NOTED } from "./vectors/finding-vectors.ts";
+import { NOTED } from "../sources/finding-rows.ts";
 
 /** [start, end) offsets into a string. */
 export type Range = [number, number];

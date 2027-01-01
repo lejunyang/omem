@@ -6,6 +6,7 @@ import { ERASED } from "../../kernel/base/message-origins.ts";
 import { json, now } from "../../core/util.ts";
 import { anchorHolder } from "../sources/links/cite-anchors.ts";
 import { reindexMemory } from "../memory/store.ts";
+import { reindexFindings } from "../sources/finding-rows.ts";
 import { CARRIERS } from "./cited.ts";
 import { standing } from "./evidence.ts";
 import { itemsOf, waits } from "./rows.ts";
@@ -44,6 +45,7 @@ export async function settle(app: App, erasureId: string, quiet = false): Promis
     else if (row) {
       await set(carrier.blank(row));
       if (kind === "memory") await reindexMemory(app, String(id));
+      if (kind === "finding") await reindexFindings(app, String(id));
       if (kind === "finding" || kind === "profile") for (const ref of Object.values(left).flat()) await readAgain(app, ref, again);
     }
     await run(app.db, "update erasure_items set state = 'erased', updated_at = ? where erasure_id = ? and kind = ? and ref = ?", now(), erasureId, i.kind, i.ref);

@@ -15,9 +15,7 @@ import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
 import { chunkSkip, type SkipRule } from "../context-off.ts";
-import { embedFindings } from "./finding-vectors.ts";
 import { embedRows } from "../rows/embed.ts";
-import { embedUses } from "../uses/uses.ts";
 import { untilAbort } from "../../../core/util.ts";
 
 /**
@@ -209,15 +207,12 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
   return rows.length;
 }
 
-/** The rows of pages, memories and the rest (rows/), past questions (uses/uses.ts) and reading results (finding-vectors.ts), with the same provider and model gate. Up to `batch` of them. */
-export const embedPendingRows = (app: App, batch = 32) => embedWith(app, batch, embedRows);
-export const embedPendingUses = (app: App, batch = 32) => embedWith(app, batch, embedUses);
-export const embedPendingFindings = (app: App, batch = 32) => embedWith(app, batch, embedFindings);
-async function embedWith(app: App, batch: number, step: typeof embedRows): Promise<number> {
+/** Rows (rows/), with the same provider and model gate as passages. Up to `batch` of them. */
+export async function embedPendingRows(app: App, batch = 32): Promise<number> {
   const e = await writer(app);
   if (!e) return 0;
   const size = Math.max(1, Math.min(app.config.embeddings.batch, e.maxBatch ?? Infinity));
-  return step(app, e.spaces, batch, async (texts) => {
+  return embedRows(app, e.spaces, batch, async (texts) => {
     const out: Float32Array[] = [];
     for (let i = 0; i < texts.length; i += size) {
       const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, 2000)), "passage", true);

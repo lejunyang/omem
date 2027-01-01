@@ -7,8 +7,11 @@ import type { Hit, HitType } from "../search.ts";
 export type RowPart = "title" | "body" | "ask" | "note" | "used" | "name";
 /** 切词进关键词索引的几种。整理结果和旧问题只按意思找。 */
 export const wordedPart = (part: string) => part === "title" || part === "body" || part === "ask";
-/** 正文的一段在原文里的小节和行号（从 1 开始）。 */
-export type RowPlace = { heading?: string; from?: number; to?: number };
+/**
+ * 正文的一段在原文里的小节和行号（从 1 开始）。`source`：这几行在哪份材料里，条目自己不是那份材料时才写；
+ * `others`：它还依据别的材料，只看得到这一份的人不该看到它写了什么。
+ */
+export type RowPlace = { heading?: string; from?: number; to?: number; source?: string; others?: boolean };
 export type IndexRow = {
   part: RowPart;
   text: string;
@@ -46,7 +49,8 @@ export type SearchKind = {
   items(app: App, ids: readonly string[]): Promise<IndexItem[]>;
   /**
    * 现在该收的全部条目：一条只读查询，列 id 和 version。version 要包含会改变这几行的一切，
-   * 切法变了就改其中的规则号，旧行会自己重建。
+   * 切法变了就改其中的规则号，旧行会自己重建。写成能直接套条件的简单查询，不要分组、去重：只查几条时用得上索引，
+   * 一个 id 列出几次没关系，version 一样就行。
    */
   versions: string;
   /** 搜索结果里的类型。结果的来路按关键词找到时写 `label`，按意思找到时写 `meaning`，是问法对上的另写。 */
@@ -62,19 +66,29 @@ export type SearchKind = {
   open(app: App, found: ReadonlyMap<string, Found | undefined>, ctx: OpenContext): Promise<Map<string, OpenHit>>;
 };
 
-const kinds = new Map<string, SearchKind>();
+/** 只写行的一类，不能单独拿来查：它是找别的东西的一路，如凭整理结果和旧问题找材料。 */
+export type RowKind = Pick<SearchKind, "kind" | "classes" | "items" | "versions">;
+
+const written = new Map<string, RowKind>(), kinds = new Map<string, SearchKind>();
 
 /** 提供方在自己写库的文件里登记一次。 */
+export function registerRowKind(def: RowKind) {
+  written.set(def.kind, def);
+}
 export function registerSearchKind(def: SearchKind) {
+  registerRowKind(def);
   kinds.set(def.kind, def);
 }
-export const searchKinds = (): readonly SearchKind[] => [...kinds.values()];
-export function searchKind(kind: string): SearchKind {
-  const def = kinds.get(kind);
+function registered<T>(from: ReadonlyMap<string, T>, kind: string): T {
+  const def = from.get(kind);
   if (!def) throw new Error(`没有登记检索种类 ${kind}`);
   return def;
 }
+export const rowKinds = (): readonly RowKind[] => [...written.values()];
+export const rowKind = (kind: string): RowKind => registered(written, kind);
+export const searchKinds = (): readonly SearchKind[] => [...kinds.values()];
+export const searchKind = (kind: string): SearchKind => registered(kinds, kind);
 /** 一个提供方写进行里的全部种类。 */
-export const writtenKinds = (def: SearchKind): string[] => [def.kind, ...(def.classes?.() ?? [])];
+export const writtenKinds = (def: RowKind): string[] => [def.kind, ...(def.classes?.() ?? [])];
 /** 其中现在开着的。父种类关着时全关。 */
 export const openKinds = (kind: string): string[] => (contextActive(kind) ? writtenKinds(searchKind(kind)).filter(contextActive) : []);

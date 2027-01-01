@@ -7,7 +7,7 @@ import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { openingLeads } from "../../../src/context/search/opening/opening.ts";
-import { embedPending, embedPendingRows, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-inputs.ts";
 import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
 import { unpackCandidates } from "../../../src/context/search/candidates.ts";
@@ -185,7 +185,7 @@ describe("what a turn opens with", () => {
       await searchRun.run(r.id, () => recordSearch(app, "它自己搜的", undefined, []));
       for (const id of [runbook, code]) await recordSearchOpen(app, r.id, `src:${id}`);
       await finishSearchLog(app, r.id);
-      while (await embedPendingUses(app)) {}
+      while (await embedPendingRows(app)) {}
       return leads.map((l) => l.ref);
     };
     await ready(app);
@@ -211,8 +211,7 @@ describe("what a turn opens with", () => {
     await work("agent", { task: "查一下为什么连不上网关" });
     expect((await all(app.db, "select 1 from search_uses")).length).toBe(kept);
     // A group: what was asked much like it there, by whoever; not what was unlike it, nor in another group.
-    await run(app.db, "update search_uses set origin = 'chat:oc_team', text = '连不上网关', embedding = null where id = (select min(id) from search_uses)");
-    while (await embedPendingUses(app)) {}
+    await run(app.db, "update search_uses set origin = 'chat:oc_team' where id = (select min(id) from search_uses)");
     const asked = async (over: Partial<TurnLeadsInput>) => (await ask(app, { origin: "chat:oc_team", pages: false, limit: 1, ...over })).map((l) => l.ref);
     expect(await asked({})).toEqual([`src:${runbook}`]);
     expect(await asked({ about: "网关怎么了" })).toEqual([`src:${runbook}`]);

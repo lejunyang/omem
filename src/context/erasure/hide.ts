@@ -6,6 +6,8 @@ import { personalSpaceId } from "../../core/users.ts";
 import { channelErasures, erasureOf, type ChannelErasure } from "../../kernel/channels/erasure-points.ts";
 import { addBlocks, chatAddress, materialRef, type BlockKind } from "../../kernel/identity/capture/blocks.ts";
 import { reindexMemory } from "../memory/store.ts";
+import { reindexUses } from "../search/uses/uses.ts";
+import { reindexFindings } from "../sources/finding-rows.ts";
 import { deleteSourceInTransaction, originKeyOf, reindexSource } from "../sources/store.ts";
 import { versionFile } from "../sources/versions.ts";
 import { eraseRight } from "./access.ts";
@@ -203,10 +205,10 @@ async function freeRow(app: App, hold: Hold, c: Cited, gone: Gone) {
   await reindex(app, c);
 }
 
-/** A vector is of the words as they were: made again from what is left. */
+/** What it is found by is of the words as they were: made again from what is left. */
 async function reindex(app: App, c: Cited) {
   if (c.kind === "memory") await reindexMemory(app, c.id);
-  if (c.kind === "finding") await run(app.db, "update source_findings set embedding = null where id = ?", c.id);
+  if (c.kind === "finding") await reindexFindings(app, c.id);
 }
 
 /** Every address the deleted materials could come back by. */
@@ -253,7 +255,9 @@ export async function unhide(app: App, erasureId: string): Promise<{ sources: st
   const back = await giveBack(app, erasureId);
   for (const [id, lines] of back.lines) await uncoverLines(app, id, lines);
   for (const id of back.sources) await reindexSource(app, id);
-  for (const id of back.memories) await reindexMemory(app, id);
+  await reindexMemory(app, ...back.memories);
+  await reindexFindings(app, ...back.findings);
+  await reindexUses(app, [...back.uses].map(Number));
   for (const p of back.pages) await restorePage(app, p);
   await run(app.db, "delete from capture_blocks where erasure_id = ?", erasureId);
   return { sources: [...back.sources, ...back.lines.keys()], pages: back.pages.length > 0 };

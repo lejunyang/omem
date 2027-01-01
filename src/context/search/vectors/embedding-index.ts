@@ -5,7 +5,6 @@ import { HttpError } from "../../../core/util.ts";
 import { one, run, tx } from "../../../core/db.ts";
 import { searchBase } from "../api.ts";
 import { vectorIndex } from "./vectors.ts";
-import { embeddedFindings, pendingFindings } from "./finding-vectors.ts";
 import { embeddedRows, pendingRows } from "../rows/embed.ts";
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 
@@ -46,21 +45,21 @@ async function count(app: App, sql: string, spaces?: readonly string[]) {
 export async function pendingVectorCount(app: App, spaces?: readonly string[]) {
   const scope = spaceFilter(spaces);
   return await count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + scope, spaces)
-    + await pendingRows(app, spaces) + await pendingFindings(app, spaces) + (spaces ? 0 : await count(app, "search_uses where embedding is null"));
+    + await pendingRows(app, spaces);
 }
 /** Stored vectors in the knowledge library, independent of whether the provider is enabled. */
 export async function embeddedVectorCounts(app: App) {
   const chunks = await count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'");
-  const rows = await embeddedRows(app), uses = await count(app, "search_uses where embedding is not null"), findings = await embeddedFindings(app);
-  return { chunks, rows, uses, findings, total: chunks + rows + uses + findings };
+  const rows = await embeddedRows(app);
+  return { chunks, rows, total: chunks + rows };
 }
 export async function vectorCounts(app: App, spaces?: readonly string[]) {
   const pending = await pendingVectorCount(app, spaces);
   const scope = spaceFilter(spaces);
   const clear = await count(app, "chunks indexed by chunks_vector_space where embedding is not null")
-    + await embeddedRows(app) + await count(app, "search_uses where embedding is not null") + await embeddedFindings(app);
+    + await embeddedRows(app);
   const rebuild = pending + await count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'" + scope, spaces)
-    + await embeddedRows(app, spaces) + await embeddedFindings(app, spaces) + (spaces ? 0 : await count(app, "search_uses where embedding is not null"));
+    + await embeddedRows(app, spaces);
   return { pending, clear, rebuild };
 }
 
@@ -93,8 +92,6 @@ export async function replaceIndex(app: App, id: string) {
   await tx(app.db, async () => {
     await run(app.db, "update chunks set embedding=null where embedding is not null");
     await run(app.db, "update search_rows set embedding=null where embedding is not null");
-    await run(app.db, "update search_uses set embedding=null where embedding is not null");
-    await run(app.db, "update source_findings set embedding=null where embedding is not null");
     await run(app.db, "insert or replace into kv(key,value) values('vector_log_floor',(select coalesce(max(seq),0) from vector_log))");
     await run(app.db, "delete from vector_log");
     await run(app.db, "delete from kv where key='embedding_dimensions'");

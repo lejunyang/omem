@@ -1,9 +1,10 @@
 // ESM 只执行一次：先登记常驻声明，再绑定首批实现，最后严格校验每个声明槽。
 import "./context-list.ts";
-// 统一检索里能找到的几类。
+// 统一检索里能找到的几类，和帮着找材料的几路。
 import "../context/wiki/pages/search-rows.ts";
 import "../context/memory/search-rows.ts";
 import "../context/items/work/search-rows.ts";
+import "../context/sources/finding-rows.ts";
 import { bindMemoryInjections } from "../context/memory/injection.ts";
 import { bindSkillInjections } from "../context/skills/injection.ts";
 import { bindOpeningInjection } from "../context/search/opening/injection.ts";

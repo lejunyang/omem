@@ -7,6 +7,7 @@ import { getSpace } from "../../core/spaces.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
 import { HttpError, json, now, sameJson, sha256 } from "../../core/util.ts";
 import { catalogSourceChanged } from "./catalog.ts";
+import { moveFindings } from "./finding-rows.ts";
 import { deleteSource, findSourceByUri, getSource, purgeSource, sourceText, upsertSource, type Source } from "./store.ts";
 import { checkDefinitionWrite, isCatalogPath, isDefinitionPath } from "../metrics/definitions.ts";
 import * as definitionWiki from "../wiki/records/definitions.ts";
@@ -325,6 +326,7 @@ export async function moveWorkFile(app: App, id: string, target: string, reason:
     if (there) await purgeSource(app, there.id);
     await run(app.db, "update sources set space_id = ?, uri = ?, title = case when title = ? then ? else title end where id = ?", target, uri, oldName, uri.split("/").pop() ?? oldName, id);
     await run(app.db, "update chunks set space_id = ? where source_id = ?", target, id);
+    await moveFindings(app, id, target);
     if (fromDefinition) await removeDefinition(app, id);
     if (targetDefinition && current.visibility === "space") {
       const publish = await definitionWiki.definitionPublisher(app, target, scope.evidenceSpaces, scope.readers);

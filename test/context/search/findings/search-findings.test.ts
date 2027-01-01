@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../../../src/app/module-code.ts";
 import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
@@ -7,13 +7,14 @@ import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, personalSpaceId } from "../../../../src/core/users.ts";
 import { recordFinding, reviseFinding, type FindingInput } from "../../../../src/context/sources/findings.ts";
-import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { moveSource } from "../../../../src/context/sources/intake/archive.ts";
+import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { openingLeads } from "../../../../src/context/search/opening/opening.ts";
 import { presentHits } from "../../../../src/context/search/present.ts";
+import { reconcileRows } from "../../../../src/context/search/rows/store.ts";
 import { search } from "../../../../src/context/search/search.ts";
-import { embedPending, embedPendingFindings, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { embeddedVectorCounts, pendingVectorCount } from "../../../../src/context/search/vectors/embedding-index.ts";
-import { pendingFindings } from "../../../../src/context/search/vectors/finding-vectors.ts";
 import { hitFilter } from "../../../../src/kernel/identity/visibility.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -38,14 +39,16 @@ async function setup() {
   const note = (input: Partial<FindingInput> & { summary: string; refs: string[] }) => recordFinding(app, { kind: "result", ...input }, { userId: "owner", runId: null, by: "ingest" });
   return { app, chat, secret, note };
 }
-const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingRows(app)) {} while (await embedPendingFindings(app)) {} };
+const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingRows(app)) {} };
+const rows = (app: App) => all<{ item: string; space_id: string; title: string; text: string; place: string; embedded: number }>(app.db,
+  "select item, space_id, title, text, place, embedding is not null embedded from search_rows where kind = 'findings' order by id");
 const found = async (app: App, userId: string, query: string, extra: object = {}) =>
   (await search(app, query, { userId, visible: await hitFilter(app, userId), only: ["sources"], ...extra })).filter((h) => h.via.includes("整理结果"));
-afterEach(resetEmbedder);
+afterEach(() => { resetEmbedder(); vi.useRealTimers(); });
 
 describe("materials by what was noted when they were read", () => {
   it("brings back the lines a sentence cites, the sentence first", async () => {
-    const { app, chat, note } = await setup();
+    const { app, chat, secret, note } = await setup();
     await note({ summary: "付款回调超时是网关升级引起的，回滚后恢复。", refs: [`src:${chat}#L1-L3`] });
     await note({ summary: "网关证书已经换好。", refs: [`src:${chat}#L64`], topic: "证书" });
     await note({ summary: "下周的排班已经定了。", refs: [`src:${chat}#L4`] });
@@ -58,7 +61,8 @@ describe("materials by what was noted when they were read", () => {
     expect(hits[0]).not.toHaveProperty("said");
     expect((await presentHits(app, hits, "付款回调超时怎么处理"))[0].display.text).toContain("回滚后恢复");
     // Turned off; another kind of material; another space.
-    for (const extra of [{ routes: { findings: false } }, { only: ["doc"] }, { spaces: ["personal"] }]) expect(await found(app, "lin", "付款回调超时怎么处理", extra)).toEqual([]);
+    for (const extra of [{ routes: { findings: false } }, { only: ["doc"] }, { spaces: ["personal"] }, { sourceIds: [secret] }]) expect(await found(app, "lin", "付款回调超时怎么处理", extra)).toEqual([]);
+    expect((await found(app, "lin", "付款回调超时怎么处理", { sourceIds: [chat] })).length).toBe(2);
     app.db.close();
   });
 
@@ -108,6 +112,7 @@ describe("materials by what was noted when they were read", () => {
     await upsertSource(app, { spaceId: "team", kind: "doc", uri: "docs/pay", title: "支付手册", text: "# 支付手册\n\n改成五秒了。" });
     await ready(app);
     expect((await found(app, "lin", "付款回调超时怎么处理")).map((h) => h.snippet.split("：")[1].split("\n")[0])).toEqual(["付款回调超时是网关升级引起的。"]);
+    expect((await rows(app)).map((r) => r.text)).toEqual(["付款回调超时的门槛是三秒。", "付款回调超时是网关升级引起的。"]);
     await reviseFinding(app, fixed, { retract: true, reason: "也不对" }, w);
     await ready(app);
     expect(await found(app, "lin", "付款回调超时怎么处理")).toEqual([]);
@@ -118,16 +123,34 @@ describe("materials by what was noted when they were read", () => {
     const { app, note } = await setup();
     const long = Array.from({ length: 80 }, (_, i) => `## 第 ${i} 节\n\n这一节说的是别的事情，写得长一些，好让它自己成为一片，不和前后的内容放在一起。`).join("\n\n");
     const doc = (await upsertSource(app, { spaceId: "team", kind: "doc", uri: "docs/pay", title: "支付手册", text: "回调超过三秒算超时。" })).id;
-    const id = await note({ summary: "付款回调超时的门槛是三秒。", refs: [`src:${doc}#L1`] });
+    await note({ summary: "付款回调超时的门槛是三秒。", refs: [`src:${doc}#L1`] });
     await upsertSource(app, { spaceId: "team", kind: "doc", uri: "docs/pay", title: "支付手册", text: `${long}\n\n回调超过三秒算超时。` });
     await ready(app);
     const [hit] = await found(app, "lin", "付款回调超时怎么处理");
     expect(hit.lineEnd).toBe(long.split("\n").length + 2);
-    await run(app.db, "update source_findings set created_at = ? where id = ?", new Date(Date.now() - 91 * 86_400_000).toISOString(), id);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 91 * 86_400_000 });
     expect(await found(app, "lin", "付款回调超时怎么处理")).toEqual([]);
     // Its vector goes, and is not made again.
-    expect(await embedPendingFindings(app)).toBe(0);
-    expect([(await one<{ n: number }>(app.db, "select count(*) n from source_findings where embedding is not null"))!.n, await pendingFindings(app)]).toEqual([0, 0]);
+    await reconcileRows(app);
+    expect([await rows(app), await pendingVectorCount(app)]).toEqual([[], 0]);
+    app.db.close();
+  });
+
+  it("goes where its material goes, and with it", async () => {
+    const { app, chat, note } = await setup();
+    await note({ summary: "付款回调超时是网关升级引起的。", refs: [`src:${chat}#L1-L3`] });
+    await ready(app);
+    await moveSource(app, chat, "closed", "归到项目里");
+    const moved = await rows(app);
+    expect(moved).toMatchObject([{ space_id: "closed", embedded: 1 }]);
+    const look = async (userId: string, spaces: string[]) => (await found(app, userId, "付款回调超时怎么处理", { spaces })).map((h) => h.sourceId);
+    expect([await look("mei", ["closed"]), await look("mei", ["team"]), await look("lin", ["closed", "team"])]).toEqual([[chat], [], []]);
+    await reconcileRows(app);
+    expect(await rows(app)).toEqual(moved);
+    await deleteSource(app, chat);
+    expect(await look("mei", ["closed"])).toEqual([]);
+    await reconcileRows(app);
+    expect(await rows(app)).toEqual([]);
     app.db.close();
   });
 
@@ -139,7 +162,7 @@ describe("materials by what was noted when they were read", () => {
     expect(await pendingVectorCount(app)).toBe(1);
     await ready(app);
     expect(await pendingVectorCount(app)).toBe(0);
-    expect(await embeddedVectorCounts(app)).toMatchObject({ findings: before.findings + 1, total: before.total + 1 });
+    expect(await embeddedVectorCounts(app)).toMatchObject({ rows: before.rows + 1, total: before.total + 1 });
     app.db.close();
   });
 
@@ -150,7 +173,6 @@ describe("materials by what was noted when they were read", () => {
     const leads = await openingLeads(app, { runId: null, about: "付款回调超时怎么处理", problem: "付款回调超时怎么处理", origin: null, continuing: false, spaceId: "team", readable: null, userId: "lin", materials: true, pages: true, exclude: new Set(), conversationId: null, limit: 8 });
     const day = new Date().toISOString().slice(5, 10);
     expect(leads.map((l) => l.text)).toEqual([expect.stringMatching(new RegExp(`^src:${chat}#L1-L\\d+「值班群」（聊天，${day}）：整理结果（${day}）：付款回调超时是网关升级引起的，回滚后恢复。$`))]);
-    expect(await all(app.db, "select id from source_findings where embedding is null")).toEqual([]);
     app.db.close();
   });
 });

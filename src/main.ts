@@ -17,7 +17,7 @@ import { useProcessZone } from "./core/util.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { consumerActive, contextActive } from "./kernel/modules/context-state.ts";
-import { embedPending, embedPendingFindings, embedPendingRows, embedPendingUses } from "./context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows } from "./context/search/vectors/embeddings.ts";
 import { reconcileRows } from "./context/search/rows/store.ts";
 import { readProcess } from "./context/search/read-process.ts";
 import { fitRerankProcesses } from "./context/search/rerank.ts";
@@ -316,10 +316,6 @@ async function start(app: App, opts: BootOptions) {
         try {
           while ((await embedPending(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
           while ((await embedPendingRows(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          // A first pass over reading results, past questions and every page takes hours: a minute of it at a time, so that new materials come first.
-          const until = Date.now() + 60_000;
-          while (Date.now() < until && (await embedPendingFindings(app)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while (Date.now() < until && (await embedPendingUses(app)) > 0) await new Promise((r) => setTimeout(r, 10));
         } catch (e) {
           console.warn("[omem] 向量化失败：", (e as Error).message);
         }

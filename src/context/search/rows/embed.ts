@@ -3,14 +3,14 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { seqEach } from "../../../core/seq.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { pack } from "../vectors/vector-codec.ts";
-import { searchKinds, writtenKinds } from "./kinds.ts";
+import { rowKinds, writtenKinds } from "./kinds.ts";
 import { meaningOf } from "./store.ts";
 
 /** 还没有向量、又该有的行。`name` 只按原名对，空行没有可算的。 */
 const PENDING = "embedding is null and live = 1 and part <> 'name' and (title <> '' or text <> '')";
 const inJson = "in (select value from json_each(?))";
 /** 关着的种类不算，打开以后接着补。 */
-const active = () => JSON.stringify(searchKinds().filter(k => contextActive(k.kind)).flatMap(writtenKinds).filter(contextActive));
+const active = () => JSON.stringify(rowKinds().filter(k => contextActive(k.kind)).flatMap(writtenKinds).filter(contextActive));
 const scope = (spaces?: readonly string[]) => (spaces ? ` and space_id ${inJson}` : "");
 const scoped = (spaces?: readonly string[]) => (spaces ? [JSON.stringify(spaces)] : []);
 

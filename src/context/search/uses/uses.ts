@@ -1,10 +1,12 @@
-import { seqEach, seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, type Db, iterate, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
 import { runDataSince } from "../../../kernel/base/retention.ts";
-import { readProcess } from "../read-process.ts";
-import { pack, storedScore } from "../vectors/vector-codec.ts";
+import { searchRows } from "../read-process.ts";
+import { registerRowKind } from "../rows/kinds.ts";
+import { nearRows } from "../rows/near.ts";
+import { indexItems } from "../rows/store.ts";
+import { nearPassages } from "../vectors/near-passages.ts";
 
 /**
  * What earlier questions came to rest on (docs/v2/context/recall.md): the words a turn searched with, and
@@ -23,82 +25,89 @@ const OPENED = 0.3;
 const HALF_LIFE_DAYS = 30;
 const PER_TURN = 12;
 
+const inJson = "in (select value from json_each(?))";
+
+// An item is a turn and has a row for each thing it searched with, so that a turn counts once, by the one nearest the question.
+// In no space: a question may be about any, and a provider kept to some of them is given none.
+registerRowKind({
+  kind: "uses",
+  versions: "select run_id id, '1' version from search_uses",
+  items: async (app, ids) => {
+    const turns = new Map<string, { at: string; texts: string[] }>();
+    for (const r of await all<{ run_id: string; at: string; text: string }>(app.db, `select run_id, at, text from search_uses where run_id ${inJson} order by id`, JSON.stringify(ids))) {
+      const turn = turns.get(r.run_id) ?? { at: r.at, texts: [] };
+      turn.texts.push(r.text);
+      turns.set(r.run_id, turn);
+    }
+    return [...turns].map(([id, { at, texts }]) => ({ id, kind: "uses", spaceId: "", at, title: "", rows: texts.map((text) => ({ part: "used" as const, text })) }));
+  },
+});
+
 /** One turn's searches, once it is over. A turn that cited and opened nothing says nothing. */
 export async function recordUses(app: App, use: SearchUse) {
   const cited = [...new Set(use.cited)].slice(0, PER_TURN);
   const opened = [...new Set(use.opened)].filter((id) => !cited.includes(id)).slice(0, PER_TURN);
   if (!cited.length && !opened.length) return;
-  const at = now(), had = new Set((await all<{ text: string }>(app.db, "select text from search_uses where run_id = ?", use.runId)).map((r) => r.text));
-  for (const text of new Set(use.texts.map((t) => t.trim().slice(0, 500)).filter(Boolean)))
-    if (!had.has(text)) await run(app.db, "insert into search_uses(run_id, user_id, conversation_id, origin, at, text, cited, opened) values(?,?,?,?,?,?,?,?)",
-      use.runId, use.userId, use.conversationId, use.origin ?? null, at, text, JSON.stringify(cited), JSON.stringify(opened));
+  await withinTx(app.db, async () => {
+    const at = now(), had = new Set((await all<{ text: string }>(app.db, "select text from search_uses where run_id = ?", use.runId)).map((r) => r.text));
+    for (const text of new Set(use.texts.map((t) => t.trim().slice(0, 500)).filter(Boolean)))
+      if (!had.has(text)) await run(app.db, "insert into search_uses(run_id, user_id, conversation_id, origin, at, text, cited, opened) values(?,?,?,?,?,?,?,?)",
+        use.runId, use.userId, use.conversationId, use.origin ?? null, at, text, JSON.stringify(cited), JSON.stringify(opened));
+    await indexItems(app, "uses", [use.runId]);
+  });
 }
-
-/** The next `limit` texts without a vector (embeddings.ts `embedPendingUses`). A provider kept to some spaces gets none: a question may be about any. */
-export async function embedUses(app: App, spaces: readonly string[] | undefined, limit: number, encode: (texts: string[]) => Promise<Float32Array[] | null>): Promise<number> {
-  if (spaces) return 0;
-  const rows = await all<{ id: number; text: string }>(app.db, "select id, text from search_uses where embedding is null order by id limit ?", limit);
-  if (!rows.length) return 0;
-  const vectors = await encode(rows.map((r) => r.text));
-  if (!vectors) return 0;
-  await tx(app.db, () => seqEach(rows, (r, i) => run(app.db, "update search_uses set embedding = ? where id = ? and text = ?", pack(vectors[i]), r.id, r.text)));
-  return rows.length;
-}
-
-export const anyUses = async (app: App) => !!await one(app.db, "select 1 from search_uses where embedding is not null limit 1");
+/** After the words of these were changed where they are kept. */
+export const reindexUses = async (app: App, ids: readonly number[]) =>
+  indexItems(app, "uses", (await all<{ run_id: string }>(app.db, `select distinct run_id from search_uses where id ${inJson}`, JSON.stringify(ids))).map((r) => r.run_id));
 
 /** The experience arm only compares a reader's own identified turns. No text or answers are read here. */
 export const hasExperience = async (app: App, reader: string, at: string) => !!await one(app.db,
-  "select 1 from search_uses where user_id = ? and at < ? and conversation_id is not null and conversation_id != '' and embedding is not null limit 1", reader, at);
+  `select 1 from search_uses u where user_id = ? and at < ? and conversation_id is not null and conversation_id != ''
+    and exists (select 1 from search_rows r where r.kind = 'uses' and r.item = u.run_id and r.embedding is not null) limit 1`, reader, at);
 
-export type UseOptions = { reader?: string; limit: number; at: string; spaces?: readonly string[]; /** This conversation's own turns are left out: what they used is in it already. */ conversationId?: string | null; /** Only what came from this place, this near at least. */ from?: { origin: string; near: number } };
-/** A material used before, by the passage of it nearest the question now. */
-export type UseHit = { sourceId: string; chunkId: number; score: number };
+export type UseOptions = {
+  limit: number; spaces?: readonly string[];
+  /** This conversation's own turns are left out: what they used is in it already. */
+  conversationId?: string | null;
+  /** Only what came from this place, this near at least. */
+  from?: { origin: string; near: number };
+  /** Evaluation: as it stood then, and only other conversations of this reader. */
+  past?: { at: string; reader: string };
+};
 
-/** In the read process. */
-export async function scanUses(db: Db, q: Float32Array, opts: UseOptions): Promise<UseHit[]> {
-  if (opts.spaces?.length === 0) return [];
-  const near: { id: number; run: string; score: number }[] = [], { from } = opts;
-  for await (const r of iterate<{ id: number; run_id: string; embedding: Uint8Array }>(db,
-    `select id, run_id, embedding from search_uses where ${opts.reader ? "user_id = ? and conversation_id is not null and conversation_id != '' and " : ""}${from ? "origin = ? and " : ""}embedding is not null and at < ? and conversation_id is not ?`, ...(opts.reader ? [opts.reader] : []), ...(from ? [from.origin] : []), opts.at, opts.conversationId ?? "")) {
-    const score = storedScore(q, r.embedding);
-    if (score >= (from?.near ?? NEAR)) near.push({ id: r.id, run: r.run_id, score });
-  }
-  near.sort((a, b) => b.score - a.score);
+/** Materials used before, each by the passage of it nearest the question now, the most used first. */
+export async function useMatches(app: App, q: Float32Array, o: UseOptions): Promise<number[]> {
+  const { from, past } = o, at = past?.at ?? now();
+  const where: string[] = [], params: string[] = [];
+  const only = (sql: string, ...values: string[]) => { where.push(sql); params.push(...values); };
+  if (from) only("origin = ?", from.origin);
+  if (past) only("user_id = ? and at < ? and conversation_id is not null and conversation_id != ''", past.reader, past.at);
+  if (o.conversationId) only("conversation_id is not ?", o.conversationId);
+  const [near] = await nearRows(app, q, {
+    lanes: [{ kinds: ["uses"], parts: ["used"], limit: NEIGHBOURS }], floor: from?.near ?? NEAR,
+    among: where.length ? { sql: `select run_id id from search_uses where ${where.join(" and ")}`, params } : undefined,
+  });
   // Nothing much like it was asked before: what the less alike ones used would be a guess.
   if (!near.length || (!from && near[0].score < NEAREST)) return [];
-  // A turn counts once, by the search of it nearest the question.
-  const turns = new Map<string, (typeof near)[number]>();
-  for (const n of near) {
-    if (!turns.has(n.run)) turns.set(n.run, n);
-    if (turns.size >= NEIGHBOURS) break;
-  }
+  const used = new Map((await searchRows<{ run_id: string; text: string; at: string; cited: string; opened: string }>(app, "uses.turns",
+    `select run_id, text, at, cited, opened from search_uses where run_id ${inJson} and at < ?`, JSON.stringify(near.map((n) => n.item)), at)).map((u) => [`${u.run_id} ${u.text}`, u]));
   const weights = new Map<string, number>();
-  const used = new Map((await all<{ id: number; at: string; cited: string; opened: string }>(db, "select id, at, cited, opened from search_uses where id in (select value from json_each(?))",
-    JSON.stringify([...turns.values()].map((t) => t.id)))).map((r) => [r.id, r]));
-  for (const t of turns.values()) {
-    const u = used.get(t.id)!;
-    const age = (Date.parse(opts.at) - Date.parse(u.at)) / 86400_000;
-    const w = Math.max(0.05, t.score - 0.3) ** 4 * 0.5 ** (age / HALF_LIFE_DAYS);
+  for (const n of near) {
+    const u = used.get(`${n.item} ${n.text}`);
+    if (!u) continue;
+    const age = (Date.parse(at) - Date.parse(u.at)) / 86400_000;
+    const w = Math.max(0.05, n.score - 0.3) ** 4 * 0.5 ** (age / HALF_LIFE_DAYS);
     const cited = json<string[]>(u.cited, []);
     for (const id of cited) weights.set(id, (weights.get(id) ?? 0) + w);
     for (const id of json<string[]>(u.opened, [])) if (!cited.includes(id)) weights.set(id, (weights.get(id) ?? 0) + w * OPENED);
   }
-  const ranked = [...weights].sort((a, b) => b[1] - a[1]);
-  const open = new Set((await all<{ id: string; space_id: string }>(db, "select id, space_id from sources where id in (select value from json_each(?)) and deleted_at is null",
-    JSON.stringify(ranked.map(([id]) => id)))).filter((r) => !opts.spaces || opts.spaces.includes(r.space_id)).map((r) => r.id));
-  return seqFlatMap(ranked.filter(([id]) => open.has(id)).slice(0, opts.limit), async ([sourceId, score]) => {
-    let best: { id: number; score: number } | null = null;
-    for await (const c of iterate<{ id: number; embedding: Uint8Array | null }>(db, "select id, embedding from chunks where source_id = ? order by ord", sourceId)) {
-      const s = storedScore(q, c.embedding);
-      if (!best || s > best.score) best = { id: c.id, score: s };
-    }
-    return best ? [{ sourceId, chunkId: best.id, score }] : [];
-  });
+  const ranked = [...weights].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const open = new Set((await searchRows<{ id: string }>(app, "uses.sources", `select id from sources where id ${inJson} and deleted_at is null${o.spaces ? ` and space_id ${inJson}` : ""}`,
+    JSON.stringify(ranked), ...(o.spaces ? [JSON.stringify(o.spaces)] : []))).map((r) => r.id));
+  const sources = ranked.filter((id) => open.has(id)).slice(0, o.limit);
+  const passages = new Map((await nearPassages(app, q, sources)).map((p) => [p.sourceId, p.chunkId]));
+  return sources.flatMap((id) => passages.get(id) ?? []);
 }
-
-export const useMatches = (app: App, q: Float32Array, opts: UseOptions) =>
-  readProcess(app, "vector").request<UseHit[]>({ op: "search-uses", vector: q, options: opts }, 30_000);
 
 /** Materials a conversation's earlier turns cited or opened. */
 export const usedIn = async (app: App, conversationId: string) =>
@@ -106,5 +115,11 @@ export const usedIn = async (app: App, conversationId: string) =>
     .flatMap((r) => [...json<string[]>(r.cited, []), ...json<string[]>(r.opened, [])]));
 
 /** Kept as long as the searches themselves (kernel/base/retention.ts). */
-export const pruneUses = async (app: App, at = Date.now()) =>
-  Number((await run(app.db, "delete from search_uses where id in (select id from search_uses where at < ? order by at limit 2000)", runDataSince(at))).changes);
+export async function pruneUses(app: App, at = Date.now()): Promise<number> {
+  const old = await all<{ id: number; run_id: string }>(app.db, "select id, run_id from search_uses where at < ? order by at limit 2000", runDataSince(at));
+  if (old.length) await tx(app.db, async () => {
+    await run(app.db, `delete from search_uses where id ${inJson}`, JSON.stringify(old.map((u) => u.id)));
+    await indexItems(app, "uses", old.map((u) => u.run_id));
+  });
+  return old.length;
+}

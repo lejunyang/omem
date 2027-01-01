@@ -142,13 +142,9 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
         const { idleAt } = job, idle = idleAt ? async (ids: string[]) => (await idleMemories(db, ids.map(id => ({ id })), idleAt)).map(m => m.id) : undefined;
         result = await measure("near-rows", () => scanRows(db, job.vector, job.query, idle));
       }
-      else if (job.op === "search-uses") {
-        const { scanUses } = await import("./uses/uses.ts");
-        result = await measure("search-uses", async () => scanUses(db, job.vector, job.options));
-      }
-      else if (job.op === "finding-vectors") {
-        const { scanFindings } = await import("./vectors/finding-vectors.ts");
-        result = await measure("finding-vectors", async () => scanFindings(db, job.vector, job.options));
+      else if (job.op === "near-passages") {
+        const { scanPassages } = await import("./vectors/near-passages.ts");
+        result = await measure("near-passages", () => scanPassages(db, job.vector, job.sources));
       }
       else if (job.op === "browser-context") {
         // The browser reuses this worker for related pages with a much shorter search deadline.

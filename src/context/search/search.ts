@@ -6,9 +6,8 @@ import { type Found, type OpenContext, type RowPart, type SearchKind, searchKind
 import { nearRows } from "./rows/near.ts";
 import { anyRows } from "./rows/store.ts";
 import { ROWS_PER_ITEM, wordItems } from "./rows/words.ts";
-import { anyUses, useMatches } from "./uses/uses.ts";
+import { useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
-import { anyFindings, findingMatches } from "./vectors/finding-vectors.ts";
 import { type PlanPatch, type Route, routeWeights } from "./plan/plan.ts";
 import { type Scope, type ScopeInput, searchScope } from "./plan/scope.ts";
 import { snippet } from "./snippet.ts";
@@ -24,6 +23,7 @@ import { searchRows } from "./read-process.ts";
 import { recordSelection, searchStage, traceSearch, type TraceOptions } from "./trace.ts";
 import { withoutPrivate } from "../../kernel/identity/visibility/private.ts";
 import { spacesWithCapabilityFor, visibleHitsFor } from "../../kernel/identity/visibility/readers.ts";
+import { findingMatches } from "../sources/finding-rows.ts";
 import { refsVisible } from "../sources/findings.ts";
 import { entryResolver } from "../sources/shared/access.ts";
 import { type Candidate } from "./candidates.ts";
@@ -31,7 +31,6 @@ import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } fro
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
 import { andNot, PASSAGE } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
-import { now } from "../../core/util.ts";
 
 export type HitType = "chunk" | "page" | "memory" | "symbol" | "requirement";
 export type Hit = {
@@ -65,7 +64,7 @@ export type Hit = {
   hash?: string;
   /** Its place in each lane that found it (for the record of what a search chose from, candidates.ts; not returned). */
   places?: Record<string, number>;
-  /** What was noted of these lines when they were read (vectors/finding-vectors.ts), the first line of `snippet`. For the reranker; not returned: whoever hides the snippet hides this. */
+  /** What was noted of these lines when they were read (sources/finding-rows.ts), the first line of `snippet`. For the reranker; not returned: whoever hides the snippet hides this. */
   said?: string;
   /** Replay (agents/replay-view.ts): the document or page changed after the question's time. */
   later?: boolean;
@@ -427,7 +426,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   }
 
   // The same rows by meaning, what questions put like this one came to rest on before (uses/uses.ts), and passages by
-  // what was noted when they were read (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
+  // what was noted when they were read (sources/finding-rows.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
   if ((route.vector || route.asks || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
     let made: Promise<Float32Array | null> | undefined;
@@ -445,17 +444,17 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         rank(lanes[i].route, list);
       }
     }
-    if (route.uses && app.config.search.uses && scope.materials && !opts.shared && !kept && await anyUses(app)) {
+    if (route.uses && app.config.search.uses && scope.materials && !opts.shared && !kept && await anyRows(app, ["uses"], ["used"])) {
       const q = await vector();
       const used = q ? await searchStage("uses.lookup", () => useMatches(app, q, {
-        limit: 24, at: opts.experienceBefore ?? now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
-        ...(opts.experienceBefore ? { reader: opts.userId } : {}),
+        limit: 24, spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom,
+        past: opts.experienceBefore ? { at: opts.experienceBefore, reader: opts.userId } : undefined,
       })).catch(() => []) : [];
-      if (used.length) rank("uses", await rankedPassages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
+      if (used.length) rank("uses", await rankedPassages("uses.hydrate", used, "以往用过"));
     }
-    if (route.findings && scope.materials && !opts.shared && await anyFindings(app)) {
+    if (route.findings && scope.materials && !opts.shared && await anyRows(app, ["findings"], ["note"])) {
       const q = await vector();
-      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, closed: scope.skip.filter(rule => !rule.before) })).catch(() => []) : [];
+      const read = q ? await searchStage("findings.lookup", () => findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, skip: scope.skip })).catch(() => []) : [];
       const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
       if (read.length) rank("findings", (await rankedPassages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
         said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));

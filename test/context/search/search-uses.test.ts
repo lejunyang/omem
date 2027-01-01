@@ -11,7 +11,7 @@ import { askAs } from "../../../src/loops/improve/worlds/retrieval/run.ts";
 import { searchRun } from "../../../src/context/search/trace.ts";
 import { pruneCandidates, unpackCandidates } from "../../../src/context/search/candidates.ts";
 import { pruneUses } from "../../../src/context/search/uses/uses.ts";
-import { embedPending, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { createRun, type RunKind } from "../../../src/kernel/agent/run/runs.ts";
 import { hitFilter } from "../../../src/kernel/identity/visibility.ts";
 import { testApp } from "../../helpers.ts";
@@ -37,16 +37,17 @@ async function setup() {
     secret: await doc("closed", "docs/keys", "密钥清单", "密钥放在保险柜。") };
 }
 /** One turn that searched, opened and answered. */
-async function turn(app: App, userId: string, query: string, use: { cites?: string[]; opens?: string[]; conversationId?: string; kind?: RunKind }) {
-  const r = await createRun(app, { kind: use.kind ?? "ask", title: query, spaceId: "team", userId, input: use.conversationId ? { conversationId: use.conversationId } : {} });
+async function turn(app: App, userId: string, query: string | string[], use: { cites?: string[]; opens?: string[]; conversationId?: string; kind?: RunKind }) {
+  const queries = [query].flat();
+  const r = await createRun(app, { kind: use.kind ?? "ask", title: queries[0], spaceId: "team", userId, input: use.conversationId ? { conversationId: use.conversationId } : {} });
   await beginSearchLog(app, { id: r.id, kind: r.kind, input: {}, userId, spaceId: "team" });
-  await searchRun.run(r.id, () => recordSearch(app, query, undefined, []));
+  for (const q of queries) await searchRun.run(r.id, () => recordSearch(app, q, undefined, []));
   for (const id of use.opens ?? []) await recordSearchOpen(app, r.id, `src:${id}`);
   await recordSearchCites(app, r.id, (use.cites ?? []).map((id) => `见 [材料](src:${id}#L1)。`).join("\n"));
   await finishSearchLog(app, r.id);
   return r.id;
 }
-const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingUses(app)) {} };
+const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingRows(app)) {} };
 const found = async (app: App, userId: string, query: string, extra: object = {}) =>
   (await search(app, query, { userId, visible: await hitFilter(app, userId), only: ["sources"], ...extra })).filter((h) => h.via.includes("以往用过")).map((h) => h.sourceId);
 afterEach(() => { resetEmbedder(); setRerankerForTests(null); });
@@ -62,6 +63,15 @@ describe("materials past questions came to rest on", () => {
     expect(await found(app, "lin", "有点像")).toEqual([]);
     expect(await found(app, "lin", "页面打不开", { routes: { uses: false } })).toEqual([]);
     expect(await found(app, "lin", "页面打不开", { spaces: ["personal"] })).toEqual([]);
+    app.db.close();
+  });
+
+  it("counts a turn once, by the nearest of what it searched with", async () => {
+    const { app, cited, opened } = await setup();
+    await turn(app, "mei", ["连不上怎么办", "还是连不上", "换个网关也连不上"], { cites: [opened] });
+    for (const q of ["连不上别的", "今天连不上"]) await turn(app, "mei", q, { cites: [cited] });
+    await ready(app);
+    expect(await found(app, "lin", "页面打不开")).toEqual([cited, opened]);
     app.db.close();
   });
 
@@ -148,6 +158,7 @@ describe("materials past questions came to rest on", () => {
     expect(await pruneUses(app)).toBe(0);
     expect(await pruneUses(app, Date.now() + 91 * 86_400_000)).toBe(1);
     expect(await found(app, "lin", "页面打不开")).toEqual([]);
+    expect(await all(app.db, "select text from search_rows where kind = 'uses'")).toEqual([]);
     app.db.close();
   });
 });
