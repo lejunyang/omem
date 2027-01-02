@@ -10,7 +10,8 @@ export type Route = keyof typeof ROUTES;
 
 /**
  * 按意思找明显强于按词找，所以两种都有时，材料按词的只算半份，它仍然决定得了原名、少见的词和代码标识符。
- * 问法是别人替这页想的问题，写得不准时会把不相干的页顶上来，也算半份。
+ * 问法是别人替这页想的问题，写得不准时会把不相干的页顶上来，也算半份。一页的正文和问法都是它的意思，两路都找到时
+ * 不相加，只算分高的那一路。
  */
 export const DEFAULT_ROUTES: Record<Route, number> = { fts: 0.5, text: 1, vector: 1, asks: 0.5, names: 1, symbol: 1, findings: 1, uses: 1, plugins: 1 };
 
