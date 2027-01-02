@@ -14,7 +14,7 @@ export type Leak = { query: string; type: string; id: string; why: string };
 /** `withheld`: results the person who asked got and this one may not see. None, and the check had nothing to catch. */
 export type AccessCheck = { reader: string; returned: number; withheld: number; leaks: Leak[] };
 
-const VIEW: Record<Hit["type"], Capability> = { chunk: "sources.view", symbol: "sources.view", page: "wiki.view", memory: "memories.view", requirement: "requirements.view" };
+const VIEW: Record<Hit["type"], Capability> = { chunk: "sources.view", symbol: "sources.view", page: "wiki.view", memory: "memories.view", requirement: "requirements.view", item: "items.view", profile: "sources.view" };
 type Thing = { type: Hit["type"]; id: string; spaceId: string; /** It came with a title and a hint only. */ titleOnly?: boolean };
 
 /**
@@ -27,7 +27,8 @@ async function barred(app: App, reader: string, t: Thing): Promise<string | null
   const own = async (space: string) => !!await one(app.db, "select 1 from spaces where id = ? and kind = 'personal' and owner_id = ?", space, reader);
   if (t.type !== "chunk" && t.type !== "symbol") {
     const kept = t.type === "page" ? await one<{ space_id: string }>(app.db, "select space_id from pages where id = ? and visibility = 'private'", t.id)
-      : t.type === "memory" ? await one<{ space_id: string }>(app.db, "select space_id from memories where id = ? and visibility = 'private'", t.id) : undefined;
+      : t.type === "memory" ? await one<{ space_id: string }>(app.db, "select space_id from memories where id = ? and visibility = 'private'", t.id)
+      : t.type === "item" ? await one<{ space_id: string }>(app.db, "select space_id from items where id = ? and visibility = 'private'", t.id) : undefined;
     return kept && !await own(kept.space_id) ? "别人设成了仅私下" : null;
   }
   const s = await one<{ space_id: string; visibility: string; meta: string; settings: string }>(app.db, "select s.space_id, s.visibility, s.meta, p.settings from sources s join spaces p on p.id = s.space_id where s.id = ?", entry?.originalId ?? t.id);

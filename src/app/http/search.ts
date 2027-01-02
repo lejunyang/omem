@@ -1,8 +1,6 @@
 import { seqFlatMap } from "../../core/seq.ts";
 import { dbRead } from "../../core/db.ts";
 import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
-import { findObjects, modes } from "../../context/search/objects/lookup.ts";
-import { forWeb } from "../../context/search/objects/present.ts";
 import { presentHits } from "../../context/search/present.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -41,8 +39,7 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
     return { hits: await lookupId(app, o.id, who(req)) };
   });
   server.get("/api/search", async (req) => dbRead(async () => {
-    const o = q(z.object({ q: z.string().min(1), space: z.string().optional(), kinds: z.string().optional(), limit: z.coerce.number().optional(),
-      objects: z.enum(modes).optional(), object_cursor: z.string().min(1).max(128).optional(), branch: z.string().optional() }), req.query);
+    const o = q(z.object({ q: z.string().min(1), space: z.string().optional(), kinds: z.string().optional(), limit: z.coerce.number().optional(), branch: z.string().optional() }), req.query);
     // A business space covers its descendants and repositories, unless a branch of one repository is asked for.
     const requested = o.space && o.space !== "*" ? (o.branch ? o.space.split(",") : [...new Set(await seqFlatMap(o.space.split(","), (id) => knowledgeFamily(app, id)))]) : null;
     const permitted = await spacesWithCapability(app, who(req), "search.use");
@@ -61,19 +58,8 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
     const from = o.space && o.space !== "*" && !o.space.includes(",") ? o.space : personalSpaceId(who(req));
     const only = o.kinds?.split(","), plan = await planFor(app, { spaceId: from, asked: only });
     const found = await visibleHits(app, who(req), await search(app, o.q, { ...plan, userId: who(req), spaces, only, limit: o.limit ?? 30, perSource: 2, visible: await hitFilter(app, who(req), entryOf), entries: true }), entryOf);
-    let objects, partial = false;
-    const scope = o.kinds === "pages" || o.kinds === "sources" ? o.kinds : !o.kinds ? "all" : undefined;
-    if (o.objects && scope && !branch) {
-      try {
-        objects = forWeb(await findObjects({ app, readers: [who(req)], spaces },
-          { query: o.q, scope, mode: o.objects, cursor: o.object_cursor }));
-      } catch (e) {
-        if (e instanceof HttpError && e.status === 409) throw e;
-        partial = true;
-      }
-    } else if (o.object_cursor) throw new HttpError(409, "当前查询范围不支持续查对象入口");
     // 看不到的空间怎么设的不说。
     const gaps = !permitted || permitted.includes(from) ? planGaps(plan, only) : "";
-    return { hits: await presentHits(app, found, o.q), branch, objects, ...(partial && { objectsIncomplete: true }), ...(gaps && { gaps }) };
+    return { hits: await presentHits(app, found, o.q), branch, ...(gaps && { gaps }) };
   }));
 }

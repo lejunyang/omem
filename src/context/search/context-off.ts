@@ -5,26 +5,26 @@ import { dbBackend, one as asyncOne, type Db } from "../../core/db.ts";
 import { one as syncOne } from "../../kernel/db/sync.ts";
 import { type ClassColumns, classExclusion, type ClassRecord, type ClassRule, matchesClassRule } from "../../kernel/modules/context-classes.ts";
 
-/** 不进候选的一条规则：属于它的都不要。`before`：其中早于那时的才不要；`unless`：其中属于这些的照要。 */
-export type SkipRule = ClassRule & { before?: string; unless?: readonly ClassRule[] };
+/** 不进候选的一条规则：属于它的都不要。`before`：其中早于那时的才不要；`unless`：其中属于这些的照要；`keep`：这几份材料照要。 */
+export type SkipRule = ClassRule & { before?: string; unless?: readonly ClassRule[]; keep?: readonly string[] };
 
-/** ` and not (…)` 接在已有条件后面；没有要去掉的时是空串。`at` 是这一行的时间在哪一列。 */
-export function andNot(rules: readonly SkipRule[], columns: ClassColumns & { at?: string }): { sql: string; params: string[] } {
-  const plain = (r: SkipRule) => !r.before && !r.unless;
+/** ` and not (…)` 接在已有条件后面；没有要去掉的时是空串。`at` 是这一行的时间在哪一列，`id` 是材料编号在哪一列。 */
+export function andNot(rules: readonly SkipRule[], columns: ClassColumns & { at?: string; id?: string }): { sql: string; params: string[] } {
+  const plain = (r: SkipRule) => !r.before && !r.unless && !r.keep;
   const closed = classExclusion(rules.filter(plain), columns);
   let sql = closed ? ` and ${closed.sql}` : "";
   const params = [...(closed?.params ?? [])];
-  for (const { before, unless, ...rule } of rules.filter(r => !plain(r))) {
+  for (const { before, unless, keep, ...rule } of rules.filter(r => !plain(r))) {
     const other = classExclusion([rule], columns)!, kept = unless && classExclusion(unless, columns);
-    sql += ` and (${[other.sql, ...(kept ? [`not (${kept.sql})`] : []), ...(before ? [`${columns.at} >= ?`] : [])].join(" or ")})`;
-    params.push(...other.params, ...(kept?.params ?? []), ...(before ? [before] : []));
+    sql += ` and (${[other.sql, ...(kept ? [`not (${kept.sql})`] : []), ...(before ? [`${columns.at} >= ?`] : []), ...(keep ? [`${columns.id} in (select value from json_each(?))`] : [])].join(" or ")})`;
+    params.push(...other.params, ...(kept?.params ?? []), ...(before ? [before] : []), ...(keep ? [JSON.stringify(keep)] : []));
   }
   return { sql, params };
 }
-const skipped = (rules: readonly SkipRule[], record: ClassRecord & { at: string }) => rules.some(({ before, unless, ...rule }) =>
-  matchesClassRule(rule, record) && !unless?.some(r => matchesClassRule(r, record)) && (!before || record.at < before));
+const skipped = (rules: readonly SkipRule[], record: ClassRecord & { id: string; at: string }) => rules.some(({ before, unless, keep, ...rule }) =>
+  matchesClassRule(rule, record) && !unless?.some(r => matchesClassRule(r, record)) && !keep?.includes(record.id) && (!before || record.at < before));
 
-export const sourceColumns = (alias: string) => ({ kind: `${alias}.kind`, uri: `${alias}.uri`, at: `${alias}.updated_at` });
+export const sourceColumns = (alias: string) => ({ kind: `${alias}.kind`, uri: `${alias}.uri`, at: `${alias}.updated_at`, id: `${alias}.id` });
 /** 片段连着它的材料（chunks c join sources s）时用的列。群聊看那一段里最晚的一条消息：常有人说话的群，自己的更新时间总是今天。 */
 export const PASSAGE = { ...sourceColumns("s"), at: "coalesce(c.at, s.updated_at)" };
 
@@ -38,7 +38,7 @@ export function chunkSkip(db: Db, rules: readonly SkipRule[] | undefined): Chunk
   if (!rules?.length) return undefined;
   const seen = new Map<number, boolean>();
   const one = dbBackend(db) === "sqlite" ? syncOne : asyncOne;
-  type Source = { kind: string; uri: string; at: string };
+  type Source = { id: string; kind: string; uri: string; at: string };
   return (chunkId) => {
     const cached = seen.get(chunkId);
     if (cached !== undefined) return cached;
@@ -47,7 +47,7 @@ export function chunkSkip(db: Db, rules: readonly SkipRule[] | undefined): Chunk
       seen.set(chunkId, skip);
       return skip;
     };
-    const row = one<Source>(db, `select s.kind, s.uri, ${PASSAGE.at} at from chunks c join sources s on s.id = c.source_id where c.id = ?`, chunkId);
+    const row = one<Source>(db, `select s.id, s.kind, s.uri, ${PASSAGE.at} at from chunks c join sources s on s.id = c.source_id where c.id = ?`, chunkId);
     return row instanceof Promise ? row.then(remember) : remember(row);
   };
 }

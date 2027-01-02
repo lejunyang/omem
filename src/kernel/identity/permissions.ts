@@ -220,6 +220,9 @@ export async function resourceSpace(app: App, kind: "source" | "item" | "design"
 }
 
 type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string; visibility?: string };
+/** What decides who may see an item: whose it is, where, and whether it was kept to themselves. */
+export const itemTargets = async (app: App, ids: readonly string[]) => new Map(ids.length ? (await all<{ id: string; spaceId: string; userId: string; status: string; visibility: string }>(app.db,
+  "select id,space_id spaceId,coalesce(user_id,'owner') userId,status,visibility from items where id in (select value from json_each(?))", JSON.stringify(ids))).map(r => [r.id, r] as const) : []);
 export async function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null, access?: Awaited<ReturnType<typeof capabilityAccess>>): Promise<boolean> {
   if (disabledModuleCapability(perm)) return false;
   if (target && typeof target === "object") {
@@ -232,8 +235,8 @@ export async function can(app: App, userId: string, perm: Perm | Capability, tar
     }
     if (target.kind === "run") return canAccessRun(app, userId, target.id, perm);
     if (target.kind === "item") {
-      const item = await one<{ spaceId: string; userId: string; status: string; visibility: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status,visibility from items where id=?", target.id);
-      return !!item && await can(app, userId, perm, item);
+      const item = (await itemTargets(app, [target.id])).get(target.id);
+      return !!item && await can(app, userId, perm, item, access);
     }
     const space = await resourceSpace(app, target.kind, target.id);
     if (!space || (target.kind === "source" && await sourceVisible(app, userId, target.id) !== true)) return false;

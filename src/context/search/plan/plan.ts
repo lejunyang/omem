@@ -3,7 +3,7 @@
  * 0 或 false 是不用它。全局、空间、栏目和这一次各写一份 `PlanPatch`，只写和上一层不同的。
  */
 export const ROUTES = {
-  fts: "材料按词", text: "页面、记忆等按词", vector: "按意思", asks: "问法", symbol: "代码符号",
+  fts: "材料按词", text: "页面、记忆等按词", vector: "按意思", asks: "问法", names: "按原名", symbol: "代码符号",
   findings: "整理结果", uses: "以往用过", plugins: "插件",
 } as const;
 export type Route = keyof typeof ROUTES;
@@ -12,7 +12,7 @@ export type Route = keyof typeof ROUTES;
  * 按意思找明显强于按词找，所以两种都有时，材料按词的只算半份，它仍然决定得了原名、少见的词和代码标识符。
  * 问法是别人替这页想的问题，写得不准时会把不相干的页顶上来，也算半份。
  */
-export const DEFAULT_ROUTES: Record<Route, number> = { fts: 0.5, text: 1, vector: 1, asks: 0.5, symbol: 1, findings: 1, uses: 1, plugins: 1 };
+export const DEFAULT_ROUTES: Record<Route, number> = { fts: 0.5, text: 1, vector: 1, asks: 0.5, names: 1, symbol: 1, findings: 1, uses: 1, plugins: 1 };
 
 /**
  * 一类内容怎么查：算几份，一次最多几条，只要最近多少天的。`halfLife`：份量有一半看新旧，过这么多天这一半就减半，

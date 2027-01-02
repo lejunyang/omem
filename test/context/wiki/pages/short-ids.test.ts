@@ -240,7 +240,7 @@ it("检索给助手的页面摘录也带编号，读不到的和读整页时一�
   const open = await doc("换货流程"), hidden = await doc("赔付标准");
   await put("指南/换货", `换货前先核对库存[依据](${at("换货流程", "#L1")})，赔付上限另有标准[标准](${at("赔付标准", "#L2")})。`);
   await setVisibility(app, hidden.id, "restricted", ["writer"]);
-  const search = async (userId: string) => (await callTool({ ...ctx, userId }, "search", { query: "换货前先核对库存", scope: "pages" })).text;
+  const search = async (userId: string) => (await callTool({ ...ctx, userId }, "search", { query: "换货前先核对库存", kinds: ["pages"] })).text;
   expect(await search("writer")).toContain(`换货前先核对库存[依据](src:${open.id}#L1)，赔付上限另有标准[标准](src:${hidden.id}#L2)。`);
   const text = await search("helper");
   expect(text).toContain(`换货前先核对库存[依据](src:${open.id}#L1)，赔付上限另有标准（引用已失效或本次不可见）。`);

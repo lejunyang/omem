@@ -10,7 +10,7 @@ import { hiddenPrivateFor } from "../../../kernel/identity/visibility/readers.ts
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { isDefinitionPath } from "../../metrics/definitions.ts";
-import { suppressed } from "../../search/objects/catalog.ts";
+import { suppressed } from "../../sources/guard.ts";
 import { encodePath, hrefFor, safeSpace, sourceRange, type Address } from "../../shared/addresses/address.ts";
 import { changeHref, markdownLinks, proseMask, type MarkdownLink } from "../../shared/addresses/markdown.ts";
 import { notesOf } from "../../sources/intake/attention.ts";

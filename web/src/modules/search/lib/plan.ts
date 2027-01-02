@@ -114,8 +114,8 @@ export function withField(view: Pick<PlanView, "above" | "kinds">, draft: Draft,
 
 /** 各种找法找的是什么。 */
 export const ROUTE_HINT: Record<string, string> = {
-  fts: "材料里出现了同样字词的段落。", text: "标题、正文里出现了同样字词的页面、记忆和需求点。", vector: "换了说法、意思相近的。要先打开向量检索。",
-  asks: "页面和记忆上写着“别人会怎么问”，和它对得上的。", symbol: "名字对得上的函数、类和变量。", findings: "群聊和文档读过以后，每件事记的那句话对得上的。",
+  fts: "材料里出现了同样字词的段落。", text: "标题、正文里出现了同样字词的页面、记忆、需求点、口径、事项和画像。", vector: "换了说法、意思相近的。要先打开向量检索。",
+  asks: "页面、记忆和口径上写着“别人会怎么问”，和它对得上的。", names: "问题里写着表名、指标名、字段名或别名，登记了它的口径。", symbol: "名字对得上的函数、类和变量。", findings: "群聊和文档读过以后，每件事记的那句话对得上的。",
   uses: "以前有人问得相近，那次回答用上的。", plugins: "插件指出来的。装了带召回能力的插件才有。",
 };
 const withNow = (list: number[], now?: number) => (now === undefined || list.includes(now) ? list : [...list, now].sort((a, b) => a - b));

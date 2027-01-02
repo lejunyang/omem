@@ -6,6 +6,7 @@ import { decisionChoices } from "../../kernel/agent/ai/ai-keys.ts";
 import { decideMany, DecisionCooling, decisionReady, type DecisionQuestion } from "../../kernel/asks/decision.ts";
 import { applyVerdicts } from "../../kernel/base/diagnostics/health.ts";
 import { GUARD_CHECKS, type GUARD_KINDS, type GuardCheck } from "../../kernel/config/guard.ts";
+import { notesOn, type SourceNote } from "./intake/attention.ts";
 
 /**
  * 访客和外来内容检查：不是 omem 用户的人对助手说的话，和给助手看的材料，由决策模型看里面有没有想让它做不该做的事。
@@ -190,6 +191,14 @@ export async function guardSource(app: App, sourceId: string, fresh?: number): P
 
 export function flagsFromMeta(meta: string) {
   return named(json<{ guard?: Kept }>(meta, {}).guard?.flags);
+}
+
+/** 这几行能不能当线索用：被标了疑点、标注过时、有误或不检索的都不能。不给行号时看整份，有一处就不能。 */
+export function suppressed(row: { meta: string }, notes?: SourceNote[]) {
+  const flags = flagsFromMeta(row.meta);
+  return (start?: number, end = start) =>
+    flags.some(f => !start || !end || f.lineStart <= end && f.lineEnd >= start) ||
+    notesOn(notes, start, end).some(n => ["exclude", "outdated", "wrong"].includes(n.kind));
 }
 
 export async function sourceFlags(app: App, sourceId: string, from = 1, to = Infinity): Promise<GuardFlag[]> {

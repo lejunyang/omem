@@ -2,6 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, json, now, sameJson } from "../../../core/util.ts";
 import { isCatalogPath, isDefinitionPath } from "../../metrics/definitions.ts";
+import { indexItems } from "../../search/rows/store.ts";
 import type { Source } from "../store.ts";
 import { manifestSchema, mergeProduct, type Manifest, type ProductInput } from "./manifest.ts";
 import { verifyLinks } from "./links.ts";
@@ -23,20 +24,15 @@ function decode(value: string | null, space: string) {
   return m.success ? m.data : null;
 }
 
-/** Match only the current, readable incarnation. Never copy file or run references into search terms. */
-export async function productTerms(app: App, space: string, readable: ReadonlyMap<string, number>) {
-  const results = new Map<string, Pick<Manifest, "question" | "scope">>();
-  if (readable.size) {
-    const rows = await all<{ source_id: string; writes: number; manifest: string }>(app.db,
-      `select p.source_id,p.writes,p.manifest from work_products p join sources s on s.id=p.source_id and s.hash=p.source_hash
-       where p.manifest is not null and s.space_id=? and s.kind='work' and s.deleted_at is null`, space);
-    for (const row of rows) {
-      if (readable.get(row.source_id) !== row.writes) continue;
-      const m = decode(row.manifest, space);
-      if (m) results.set(row.source_id, { question: m.question, scope: m.scope });
-    }
-  }
-  return results;
+/** 各份产出眼下这一版写明要回答的问题和范围，没有写的是空的。里面的文件和运行引用不给。 */
+export async function productTerms(app: App, ids: readonly string[]) {
+  const rows = await all<{ id: string; space_id: string; updated_at: string; meta: string; writes: number; manifest: string }>(app.db,
+    `select s.id,s.space_id,s.updated_at,s.meta,p.writes,p.manifest from work_products p join sources s on s.id=p.source_id and s.hash=p.source_hash
+     where p.manifest is not null and s.kind='work' and s.deleted_at is null and s.id in (select value from json_each(?))`, JSON.stringify(ids));
+  return rows.map(r => {
+    const m = (json<{ writes?: number }>(r.meta, {}).writes ?? 0) === r.writes ? decode(r.manifest, r.space_id) : null;
+    return { id: r.id, spaceId: r.space_id, at: r.updated_at, asks: m ? [m.question, m.scope] : [] };
+  });
 }
 
 export async function prepareProduct(app: App, o: { space: string; uri: string; before?: Source; value?: ProductInput;
@@ -65,4 +61,5 @@ export async function saveProduct(app: App, s: Source, prior: Awaited<ReturnType
   await run(app.db, `insert into work_products(source_id,source_hash,writes,first_run,first_at,last_run,last_at,manifest)
     values(?,?,?,?,?,?,?,?)`, s.id, s.hash, Number(s.meta.writes ?? 0), first, firstAt, runId, at,
     prior.manifest ? JSON.stringify({ space: s.spaceId, data: prior.manifest }) : null);
+  await indexItems(app, "sources", [s.id]);
 }

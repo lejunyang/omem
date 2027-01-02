@@ -27,7 +27,7 @@ describe("memories reach agents with their citations as they read now", () => {
     // Lines inserted above the cited passage: it moved from L2-4 to L5-7.
     await code("src/refund-search.ts", `import { issueRefund } from "./pay";\n// 退款入口\n\n${refund}`);
 
-    const found = (await callTool(ctx, "search", { query: "退款 订单 已支付", scope: "memories" })).text;
+    const found = (await callTool(ctx, "search", { query: "退款 订单 已支付", kinds: ["memory"] })).text;
     expect(found).toContain(`记忆 ${m.id}`);
     expect(found).toContain(`src:${id}#L5-L7`);
     expect(found).not.toContain(`src:${id}#L2-L4`);
@@ -43,7 +43,7 @@ describe("memories reach agents with their citations as they read now", () => {
 
     // The passage itself changed: marked, with no footer (a current memory keeps no passage).
     await code("src/refund-search.ts", refund.replace("issueRefund(order.id)", "issueRefund(order.id, true)"));
-    const again = (await callTool(ctx, "search", { query: "退款 订单 已支付", scope: "memories" })).text;
+    const again = (await callTool(ctx, "search", { query: "退款 订单 已支付", kinds: ["memory"] })).text;
     expect(again).toContain(`src:${id}#L2-L4（材料已改）`);
     expect(again).not.toContain("as_cited");
   });

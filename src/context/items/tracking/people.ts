@@ -6,7 +6,7 @@ import { now } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import type { ExternalItem, PluginPerson } from "../../../kernel/modules/plugins/types.ts";
 import { addPerson, joinableLine, mayFollow, personOn } from "../members/people.ts";
-import { addItemEvent, findItem, getItem, isClosed, type Item } from "../store.ts";
+import { addItemEvent, findItem, getItem, isClosed, type Item, reindexItems } from "../store.ts";
 import { childIds, rootOf, writeParent } from "../tree.ts";
 import { pluginOf } from "./login.ts";
 import { trackingOf } from "./settings.ts";
@@ -82,8 +82,10 @@ export async function assignOwners(app: App, spaceId: string) {
     const { userId, unmatched } = await ownerOf(app, matchers.get(plugin)!, ext, r.user_id, r.item_id);
     const item = await getItem(app, r.item_id);
     if (item.userId !== userId) await handTo(app, item, userId);
-    if (item.detail === externalDetail(ext, !unmatched) && item.detail !== externalDetail(ext, unmatched))
+    if (item.detail === externalDetail(ext, !unmatched) && item.detail !== externalDetail(ext, unmatched)) {
       await run(app.db, "update items set detail=?, updated_at=? where id=?", externalDetail(ext, unmatched), now(), item.id);
+      await reindexItems(app, item.id);
+    }
   }
 }
 

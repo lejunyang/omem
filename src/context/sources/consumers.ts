@@ -7,8 +7,8 @@ export const consumers: readonly ConsumerDeclaration[] = [
     id: "sources.products", roles: [], runs: [],
     files: ["products/manifest.ts", "products/links.ts", "products/read.ts", "products/store.ts"],
     reads: [{ kind: "sources", required: true }, { kind: "definitions", required: false }, { kind: "items", required: false },
-      { kind: "pages", required: false }, { kind: "memory", required: false }],
-    writes: [{ kind: "sources", required: true }],
+      { kind: "pages", required: false }, { kind: "memory", required: false }, { kind: "search", required: false }],
+    writes: [{ kind: "sources", required: true }, { kind: "search", required: false }],
   },
   // jobs/ingest.ts / ingest.md：材料专门整理；画像、页面、记忆、事项是可选产物。
   {

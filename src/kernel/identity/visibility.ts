@@ -4,7 +4,7 @@ import { all, one, run, dbTurn } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { seqEvery, seqFilter } from "../../core/seq.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { can, hasAllSpaces, isOwner, spacePredicate, spacesWith } from "./permissions.ts";
+import { can, hasAllSpaces, isOwner, itemTargets, spacePredicate, spacesWith } from "./permissions.ts";
 import { docAccessOf } from "./visibility/doc-access.ts";
 import { hiddenPrivate, isHiddenPrivate, privateFilter, withoutPrivate } from "./visibility/private.ts";
 
@@ -292,18 +292,25 @@ async function hitVisible(app: App, userId: string, sourceId: string, entryOf?: 
 }
 
 
+/** What it takes to see each type of search hit. A type not listed here is given to nobody. */
+export const HIT_VIEW: Readonly<Record<string, Capability>> = {
+  chunk: "sources.view", symbol: "sources.view", page: "wiki.view", memory: "memories.view", requirement: "requirements.view", item: "items.view", profile: "sources.view",
+};
+
 /**
  * Search hits as this person may see them: restricted and 仅私下 ones they may not see dropped; Feishu documents
  * whose access is not known yet keep their title and are checked in the background unless knownOnly is set.
  */
 export async function visibleHits<H extends { id?: string; sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, found: H[], entryOf?: EntryOf, knownOnly = false): Promise<H[]> {
-  const hits = await withoutPrivate(app, userId, found, async id => !!await entryOf?.(id));
+  const capOf = (h: H) => HIT_VIEW[h.type ?? "chunk"];
+  const hits = await withoutPrivate(app, userId, found.filter(capOf), async id => !!await entryOf?.(id));
   if (await hasAllSpaces(app, userId)) return hits;
   const access = await capabilityAccess(app, userId);
-  const types: Record<string, Capability> = { page: "wiki.view", memory: "memories.view", requirement: "requirements.view" };
+  const items = await itemTargets(app, hits.flatMap(h => h.type === "item" && h.id ? [h.id] : []));
   const out: H[] = [];
   for (const h of hits) {
-    if (h.spaceId && !access.source(types[h.type ?? ""] ?? "sources.view", h.spaceId)) continue;
+    // Whose it is counts for an item, not its space alone.
+    if (h.type === "item" ? !items.has(h.id ?? "") || !await can(app, userId, "items.view", items.get(h.id!), access) : h.spaceId && !access.source(capOf(h), h.spaceId)) continue;
     const { sourceId } = h;
     if (!sourceId) {
       out.push(h);

@@ -14,7 +14,7 @@ import { archiveSearches } from "./search-archive.ts";
 import { searchRun } from "./trace.ts";
 import { recordUses } from "./uses/uses.ts";
 
-export type SearchResult = { list?: "entry" | "related"; revision?: string; kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[]; lineStart?: number; lineEnd?: number };
+export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[]; lineStart?: number; lineEnd?: number };
 type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<string> };
 type Turn = {
   userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string>; opened: Set<string>;
@@ -130,8 +130,7 @@ export async function recordCandidates(app: App, kind: CandidateKind, shown: num
 }
 
 /** Called after retrieval: never reads the database or changes a result. */
-export async function recordSearch(app: App, query: string, spaces: string[] | undefined, hits: Hit[],
-  objects?: import("./objects/lookup.ts").ObjectResults) {
+export async function recordSearch(app: App, query: string, spaces: string[] | undefined, hits: Hit[]) {
   const runId = searchRun.getStore();
   if (runId) observers.get(app)?.get(runId)?.search(query);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
@@ -139,15 +138,6 @@ export async function recordSearch(app: App, query: string, spaces: string[] | u
   try {
     const id = randomUUID();
     const results: SearchResult[] = hits.slice(0, 10).map((h, i) => ({ kind: h.type, ref: searchResultRef(h), space: h.spaceId, rank: i + 1, score: h.score, via: h.via, ...(h.lineStart ? { lineStart: h.lineStart, lineEnd: h.lineEnd ?? h.lineStart } : {}) }));
-    if (objects) {
-      // Track independently ranked lists without storing titles, snippets, hints or continuations.
-      for (const [list, matches] of [["entry", objects.entries], ["related", objects.related]] as const)
-        for (const [i, m] of matches.entries()) {
-          const page = m.type === "page" || m.type === "case";
-          results.push({ list, kind: page ? "page" : "chunk", ref: (page ? "page:" : "src:") + m.id,
-            space: m.space, revision: m.revision, rank: i + 1, score: 0, via: [m.matched], lineStart: m.from, lineEnd: m.to });
-        }
-    }
     await run(app.db, `insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, spaces, results, top_score)
       values(?,?,?,?, 'answer',?,?,?,?,?)`, id, now(), runId, turn.userId, query.slice(0, 500), createHash("sha256").update(query).digest("hex"), spaces?.length ?? turn.spaces, JSON.stringify(results), hits[0]?.score ?? null);
     const refs = new Set(results.map(h => h.ref));

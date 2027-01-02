@@ -23,24 +23,22 @@ function onlineHits(hits: PeerHit[]) {
 export const mayReadOnline = (ctx: ToolContext) => !ctx.view && !ctx.shadow && ctx.role !== "guest" && ctx.commandHomeUser !== null && !ctx.incomingWork;
 
 /** Ordinary search, including a member's or Wiki writer's. Only the selected subscriptions see this query. */
-export async function searchReferences(ctx: ToolContext, query: string, spaces: string[] | undefined, opts: { scope?: string; source_kind?: string; limit?: number }) {
-  if (!mayReadOnline(ctx) || opts.scope === "requirements") return "";
+export async function searchReferences(ctx: ToolContext, query: string, spaces: string[] | undefined, opts: { types: readonly RemoteTarget["type"][]; /** 材料只要这几种。 */ kinds?: readonly string[]; limit?: number }) {
+  if (!mayReadOnline(ctx) || !opts.types.length) return "";
   const { listSubscriptions, peerSearch } = await import("../peers/federation.ts");
   const access = accessFor(ctx);
-  const types = (["source", "page", "memory"] as const).filter(type =>
-    opts.source_kind ? type === "source" : !opts.scope || opts.scope === "all" || opts.scope === (type === "memory" ? "memories" : type + "s"));
   const allowed = new Map<string, readonly RemoteTarget["type"][]>();
   const subscriptions = await seqFilter(await listSubscriptions(ctx.app), async s => {
     if (s.mode !== "cite" || (spaces && !spaces.includes(s.localSpace)) ||
         !await seqEvery(access.readers, u => can(ctx.app, u, "search.use", s.localSpace))) return false;
-    const visible = await seqFilter(types, t => allowedReference(ctx.app, access, s.localSpace, t));
+    const visible = await seqFilter(opts.types, t => allowedReference(ctx.app, access, s.localSpace, t));
     allowed.set(s.localSpace, visible);
     return visible.length > 0;
   });
   if (!subscriptions.length) return "";
   const limit = Math.min(12, opts.limit ?? 6);
   const r = await peerSearch(ctx.app, query, { subscriptions, limit: Math.min(30, limit * 3) });
-  const selected = r.hits.filter(h => h.reference && allowed.get(h.localSpace)?.includes(h.type) && (!opts.source_kind || h.kind === opts.source_kind));
+  const selected = r.hits.filter(h => h.reference && allowed.get(h.localSpace)?.includes(h.type) && (h.type !== "source" || !opts.kinds || opts.kinds.includes(h.kind ?? "")));
   // The remote request can outlive a local grant or subscription.
   const hits = await seqFilter(selected.slice(0, limit), async h =>
     await seqEvery(access.readers, u => can(ctx.app, u, "search.use", h.localSpace)) &&

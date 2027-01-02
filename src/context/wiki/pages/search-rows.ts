@@ -25,8 +25,8 @@ const plain = (text: string) => excerptText(text)
   .trim();
 
 /** 正文按标题和长度切成几段，带着小节名和行号（从 1 开始）。整篇一个向量，等于什么都没讲。 */
-export function pageSections(body: string): (Required<RowPlace> & { text: string })[] {
-  const out: (Required<RowPlace> & { text: string })[] = [], lines = body.split("\n");
+export function pageSections(body: string) {
+  const out: (Required<Omit<RowPlace, "warn">> & { text: string })[] = [], lines = body.split("\n");
   let from = 0, size = 0, heading = "", fence = false;
   const close = (end: number) => {
     const text = plain(lines.slice(from, end).join("\n"));
@@ -57,7 +57,7 @@ registerSearchKind({
   kind: "pages",
   classes: () => contextClassPorts("pages").map(p => p.kind),
   versions: "select id, '2:' || hash version from pages",
-  type: "page", label: "知识页", meaning: "页面语义",
+  type: "page", label: "知识页", meaning: "页面语义", lead: true,
   // 摘要后面跟着最贴近问题的那一段。
   open: async (app, found, { query, keepWholeRefs }) => new Map((await searchRows<PageRow>(app, "pages.open",
     "select id,space_id,slug,title,summary,kind,body,asks,updated_at from pages where id in (select value from json_each(?))", JSON.stringify([...found.keys()])))

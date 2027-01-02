@@ -285,7 +285,7 @@ describe("plugins", () => {
     const initial = await turn();
     expect((await callTool(initial, "list_sources", {})).isError).toBe(false);
     expect((await callTool(initial, "read_source", { source: own })).text).toContain("Choose a return date.");
-    expect((await callTool(initial, "search", { query: "return", scope: "sources" })).text).toContain(related);
+    expect((await callTool(initial, "search", { query: "return", kinds: ["sources"] })).text).toContain(related);
     await expect(() => save(["missing"])).rejects.toThrow("不可选");
     const member = await createUser(app, { name: "学习者" });
     await expect(() => savePluginSettings(app, "english", fields, member.id, "english", { materialSpaces: ["personal"] })).rejects.toThrow("不可选");
@@ -301,7 +301,7 @@ describe("plugins", () => {
     expect((await callTool(ctx, "list_sources", { space: "english", recent_days: 1 })).text).toContain(own);
     expect((await callTool(ctx, "search", { query: "return", space: "english" })).text).toContain(own);
     expect((await callTool(ctx, "read_source", { source: related })).isError).toBe(true);
-    expect((await callTool(ctx, "search", { query: "return", scope: "sources" })).text).toContain(selected);
+    expect((await callTool(ctx, "search", { query: "return", kinds: ["sources"] })).text).toContain(selected);
     expect((await callTool(ctx, "remember", { space: "personal", kind: "preference", content: "学习者更喜欢用英文安排短途旅行。" })).isError).toBe(true);
     await save([]);
     expect((await callTool(ctx, "list_sources", { recent_days: 1 })).text).toContain(own);

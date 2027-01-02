@@ -32,14 +32,17 @@ export async function invalidateRecalledLines(app: App, id: string, space: strin
     "select page_id,line_start,line_end from page_cites where source_id=? and line_start is not null", id)) {
     if (hit(p.line_start, p.line_end ?? p.line_start)) await mark("page:" + p.page_id, p.line_start, p.line_end ?? p.line_start);
   }
-  const needle = `%src:${id.replace(/[!_%]/g, "!$&")}#L%`;
+  const needle = `%src:${id.replace(/[!_%]/g, "!$&")}#L%`, staleFacts: string[] = [];
   for (const r of await all<{ id: string; refs: string; prefix: string }>(app.db, `
     select id, refs, 'sf:' prefix from source_findings where retracted=0 and superseded_at is null and cast(refs as text) like ? escape '!'
     union all select id, refs, 'pf:' prefix from profile_facts where retracted=0 and superseded_at is null and cast(refs as text) like ? escape '!'`, needle, needle)) {
     const refs = json<string[]>(r.refs, []).map(parseLineRef);
     for (const ref of refs) if (ref?.sourceId === id && hit(ref.from, ref.to)) {
       await mark(r.prefix + r.id, ref.from, ref.to);
-      if (r.prefix === "pf:") await run(app.db, "update profile_facts set stale_at=?, updated_at=? where id=? and stale_at is null", at, at, r.id);
+      if (r.prefix === "pf:") {
+        await run(app.db, "update profile_facts set stale_at=?, updated_at=? where id=? and stale_at is null", at, at, r.id);
+        staleFacts.push(r.id);
+      }
     }
     // The normal revision chain, not a destructive edit. Retire a finding for all consumers
     // only when every cited line is itself withdrawn (a changed quote in a reply isn't enough).
@@ -64,6 +67,7 @@ export async function invalidateRecalledLines(app: App, id: string, space: strin
     withdrawnMemories.push(m.id);
   }
   await indexItems(app, "memory", withdrawnMemories);
+  await indexItems(app, "profiles", staleFacts);
   // An item (task or line) citing these lines keeps its own words; its timeline says what to look at again.
   for (const it of await all<{ id: string; source_refs: string }>(app.db,
     "select id, source_refs from items where cast(source_refs as text) like ? escape '!'", needle)) {

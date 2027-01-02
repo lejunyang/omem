@@ -10,6 +10,7 @@ import { readableSourceIdsFor, spacesWithCapabilityFor } from "../../kernel/iden
 import { classify, closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
+import { indexItems } from "../search/rows/store.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { PEOPLE_DIR, personEmail, personSlug, WORK_STATE_SPACE } from "../work/work-state.ts";
 import { findItem, isClosed } from "../items/store.ts";
@@ -18,6 +19,7 @@ import { chatFollowChoices } from "../items/work/chat-follow-state.ts";
 import { checkLineRefs, listFindings, refsVisible, readerIds, visibleFindingItem, parseLineRef, type Finding, type LineRef, type SourceReaders, type Writer } from "./findings.ts";
 import { sourceText } from "./store.ts";
 import { recordHref, recordTag } from "../shared/addresses/record.ts";
+import { erasing } from "../shared/erased.ts";
 import { flagsFromMeta } from "./guard.ts";
 import { effectiveLevel, notesOf, notesOn } from "./intake/attention.ts";
 
@@ -228,7 +230,7 @@ export async function subjectName(app: App, subject: string, readers: SourceRead
 }
 
 /** 通讯录名字不依赖任何私聊里记录的发送者备注。 */
-async function personName(app: App, key: string) {
+export async function personName(app: App, key: string) {
   const row = key.includes("@")
     ? await one<{ name: string }>(app.db, "select name from lark_people where lower(email) = ? and name != ''", key)
     : await larkPerson(app, key);
@@ -368,6 +370,7 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
       const done = await run(app.db, "update profile_facts set superseded_at = ?, superseded_by = ?, updated_at = ? where id = ? and superseded_at is null", at, id, at, old.id);
       if (!Number(done.changes)) throw new HttpError(409, `画像事实 ${old.id} 刚被修订过，重读后再改`);
       await anchorHolder(app, `pf:${id}`);
+      await indexItems(app, "profiles", [id, old.id]);
       return { id, subject, action: "revised" as const };
     });
   }
@@ -381,6 +384,7 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
       JSON.stringify(merged), itemId, input.kindCode ?? null, at, same.id);
     // Seen again as it is now: a cited passage that had changed is the one it rests on from here.
     await refreshAnchors(app, `pf:${same.id}`);
+    await indexItems(app, "profiles", [same.id]);
     return { id: same.id, subject, action: "merged" };
   }
   const there = (await rivals(app, subjects, input.aspect, topic, itemId, w))[0];
@@ -390,6 +394,7 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
   await run(app.db, `insert into profile_facts(id,subject,aspect,topic,text,refs,run_id,"by",item_id,kind_code,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, subject, input.aspect, topic, text, JSON.stringify(refs), w.runId, w.by, itemId, input.kindCode ?? null, at, at);
   await anchorHolder(app, `pf:${id}`);
+  await indexItems(app, "profiles", [id]);
   return { id, subject, action: "added" };
 }
 
@@ -405,6 +410,7 @@ export async function retractProfileFact(app: App, id: string, reason: string, w
     const done = await run(app.db, "update profile_facts set superseded_at = ?, superseded_by = ?, updated_at = ? where id = ? and superseded_at is null", at, fresh, at, old.id);
     if (!Number(done.changes)) throw new HttpError(409, `画像事实 ${id} 刚被修订过，重读后再改`);
     await anchorHolder(app, `pf:${fresh}`);
+    await indexItems(app, "profiles", [fresh, old.id]);
     return fresh;
   });
 }
@@ -457,30 +463,35 @@ type VisibleProfile = {
   facts: Omit<ProfileFact, "by" | "itemId">[];
 };
 
-/** 空间里的协作画像。缺少任何一份依据，或者混入另一个空间的资料，都不作为该空间的资料入口。 */
-export async function spaceProfileRecords(app: App, readers: readonly string[], spaces: readonly string[], tag?: string) {
-  if (!readers.length || !spaces.length || !contextActive("people") || !contextActive("sources")) return [];
+/**
+ * 空间里的协作画像。缺少任何一份依据，或者混入另一个空间的资料，都不作为该空间的资料入口。
+ * `spaces` 为空时是这些读者都能看的全部空间；`facts`：只看这几条事实。
+ */
+export async function spaceProfileRecords(app: App, readers: readonly string[], spaces: readonly string[] | null, { tag, facts }: { tag?: string; facts?: readonly string[] } = {}) {
+  if (!readers.length || !contextActive("people") || !contextActive("sources")) return [];
   const permitted = await spacesWithCapabilityFor(app, readers, "sources.view");
-  const scope = new Set(spaces.filter(s => !permitted || permitted.includes(s)));
-  if (!scope.size) return [];
+  const within = spaces && permitted ? spaces.filter(s => permitted.includes(s)) : spaces ?? permitted;
+  const scope = within && new Set(within);
+  if (scope && !scope.size) return [];
   // A copied link names just one profile. Narrow the candidate subjects before reading the
   // sources. Keep all collisions and check scope, readers, current evidence and erasures below.
   let subjects: string[] = [];
-  if (tag && scope.size === 1) {
+  if (tag && scope?.size === 1) {
     const [space] = scope;
     const keys = await all<{ subject: string }>(app.db, "select distinct subject from profile_facts");
     subjects = keys.map(k => k.subject).filter(key => recordTag(space, "profiles", key) === tag);
     if (!subjects.length) return [];
   }
   const rows = await all<Row>(app.db, `select * from profile_facts f
-    where (? = 1 or subject = ?) and superseded_at is null and retracted=0 and stale_at is null
-      and not exists(select 1 from erasure_items e where e.kind='profile' and e.ref=f.id and e.state in ('rewrite','masked','hidden'))
+    where (? = 1 or subject = ?)${facts ? " and f.id in (select value from json_each(?))" : ""} and superseded_at is null and retracted=0 and stale_at is null
+      and not ${erasing("profile", "f.id")}
       and not exists(select 1 from cite_anchors a where a.holder='pf:' || f.id and a.state in ('changed','gone'))
-    order by updated_at desc, id`, subjects.length === 1 ? 0 : 1, subjects[0] ?? "");
+    order by updated_at desc, id`, subjects.length === 1 ? 0 : 1, subjects[0] ?? "", ...(facts ? [JSON.stringify(facts)] : []));
+  if (!rows.length) return [];
   // 材料只是换了行时，用锚点的现行位置查标注和打开依据。
   type Moved = { holder: string; source_id: string; line_start: number; line_end: number; cur_start: number; cur_end: number };
   const moved = new Map((await all<Moved>(app.db, `select holder,source_id,line_start,line_end,cur_start,cur_end
-    from cite_anchors where holder like 'pf:%' and state='moved' and cur_start is not null and cur_end is not null`))
+    from cite_anchors where holder in (select value from json_each(?)) and state='moved' and cur_start is not null and cur_end is not null`, JSON.stringify(rows.map(r => `pf:${r.id}`))))
     .map(a => [[a.holder, a.source_id, a.line_start, a.line_end].join("/"), a] as const));
   const pending = rows.flatMap(row => {
     if (row.subject.startsWith("chat:") && !contextActive("chats")) return [];
@@ -511,10 +522,10 @@ export async function spaceProfileRecords(app: App, readers: readonly string[], 
     const docs = await all<Evidence>(app.db,
       `select id, space_id, kind, uri, title, meta, attention, attention_by, node_level, node_level_by
        from sources s where id in (select value from json_each(?)) and deleted_at is null and visibility='space'
-       and space_id in (select value from json_each(?))
-       and not exists(select 1 from erasure_items e where e.kind='source' and e.ref=s.id and e.state in ('rewrite','masked','hidden'))`,
-      JSON.stringify(batch), JSON.stringify([...scope]));
-    for (const doc of docs) if (scope.has(doc.space_id) && !closedClassOf("sources", doc) && effectiveLevel(doc).level !== "ignore")
+       ${scope ? "and space_id in (select value from json_each(?))" : ""}
+       and not ${erasing("source", "s.id")}`,
+      JSON.stringify(batch), ...(scope ? [JSON.stringify([...scope])] : []));
+    for (const doc of docs) if (!closedClassOf("sources", doc) && effectiveLevel(doc).level !== "ignore")
       sources.set(doc.id, doc);
   }
   if (!sources.size) return [];

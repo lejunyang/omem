@@ -61,7 +61,7 @@
 - 问主分支上的代码，回答末尾一行“依据：最新代码（日期）”，正文没有分支名和提交号；查的是别的分支，正文说明是哪个分支。
 - 远端有新提交、索引落后：排一次同步；同步失败后一小时内再读同一个仓库，不再重复排。
 
-Wiki 导航、引用与导出（`test/context/wiki/pages/`、`test/context/search/objects/`、`test/kernel/peers/entries/addresses.test.ts`）：
+Wiki 导航、引用与导出（`test/context/wiki/pages/`、`test/kernel/peers/entries/addresses.test.ts`）：
 
 - 大库能分别翻到最后一个目录和最后一篇顶层页。按问法查到深层页，换成紧凑列表仍有路径、同名数和过期提示。只读角色能查口径、成果和过程文件。人物、群聊、工作线只从可读空间的有效记录命中，换读者或撤权后旧游标不能用。标题含换行或外部链接时，目录和搜索给同一地址。改名后保留旧入口，换成错误种类或未知后缀时不给记录。
 - 合并空间后改名，分别从旧书签、记忆和 `read_page` 读原来一节。能读目标者到新页，撤权后打不开。重用旧空间编号后不跳新空间。检查有编号列表、行内标签示例、代码块的正文，反向链接只统计实际页链。
@@ -5956,11 +5956,14 @@ Linux 本机另以新实现检查两个目标站点：默认出口符合预期�
 - `test/loops/flows/flow-follow.test.ts` 和 `test/loops/improve/meeting-outcomes.test.ts` 核对迟到的聊天与会议、改回原值、撤回原话和追加无关消息。有效卡片仍可决定，失效卡片不能写截止或发改期通知。
 - `test/context/items/lines/commitments.test.ts` 和 `test/loops/flows/requests/policy.test.ts` 验证原话唯一、先确认后复查、跨页补采、撤销、换人再交回和关闭后重开。只给日期不猜时刻，复查不发消息。事项私聊看得到承诺，跨用户或设备读取不带个人字段。
 - `test/loops/improve/knowledge-delivery.test.ts` 读同一份材料的错段、部分行和完整行。核对后端未回报、只回报一段与完整回报。模拟压缩、换会话、旧摘要引用落在截断之后、撤权、改稿和模块停用。`test/kernel/agent/acp/handover.test.ts` 经假 ACP 验证更换会话后收到原行段。
-- `test/context/metrics/table-identity.test.ts` 验证带粒度的表声明、口径清单的示例、写法统计和可见范围。旧稿用斜线分隔表类型和粒度时，核对标题、文件名和明确声明的完整表名，排除接口和报表。`definition-review.test.ts` 核对字段与条件混写的提示。`test/context/search/objects/objects.test.ts` 验证共用关联字段时仍能按用途找到正确条目，点名表或只问列名保持精确匹配。限制阅读或标成有误后不再显示对应示例。桌面和手机用业务词、完整表名、同名短称和缺项分别筛选，点回原件。
+- `test/context/metrics/table-identity.test.ts` 验证带粒度的表声明、口径清单的示例、写法统计和可见范围。旧稿用斜线分隔表类型和粒度时，核对标题、文件名和明确声明的完整表名，排除接口和报表。`definition-review.test.ts` 核对字段与条件混写的提示。`test/context/search/rows/definitions.test.ts` 验证几张表共用关联字段时几张都找得到，点名的表排第一。限制阅读或标成有误后不再显示对应示例。桌面和手机用业务词、完整表名、同名短称和缺项分别筛选，点回原件。
 - `test/context/metrics/definition-review.test.ts` 验证存量缺项给建议，新引用按当前读者、空间和行号检查。只改问法或别名不能推迟事实确认日。撤回共享入口、改动原行和追加无关内容分别检查，不用另一行的修改恢复已过时依据。
 - `test/context/metrics/definition-fields.test.ts` 和 `test/kernel/modules/context/context-reads.test.ts` 验证同一字段两个用途按行回查，转义竖线、重名表头、缺列、代码示例和待确认项不串入字段。事件和指标可按原引用读取，别名不注册成表。
-- `test/context/search/objects/objects.test.ts` 覆盖完整表名、短名、字段、用途、重复问法、三页续查、改稿、撤权、联合读者、停用和一层引用。原文检索不因入口改变次序。冻结副本上验证入口不能替代原文依据。
-- 用同一问题切换口径、Wiki 和案例、工作成果，入口回第一组，原文顺序不变。只有工作成果可按当前清单的问题和范围找到报告，过期、改版、过程记录和数据源目录不能借此命中。知识回归整组使用同一种方法。
+- `test/context/search/rows/definitions.test.ts` 覆盖完整表名、短名、别名、字段、问法、按意思找、改稿、换空间、撤权、仅私下、删除、停用和分享条目。口径由自己的行找到，不再当片段收第二遍。
+- `test/context/search/rows/items.test.ts` 和 `test/context/search/rows/profiles.test.ts` 验证事项、工作线和画像进普通搜索，改名、收尾、换空间、撤掉依据以后搜不到旧的，平时每样最多一条。
+- `test/context/search/plan/search-tool.test.ts` 验证 `search` 按种类查、只要某天以后的。这一轮打不开的种类不给，访客只看共享空间里的工作线和画像，贴地址时不去搜。
+- `test/context/sources/citations/cited-by.test.ts` 验证搜到的材料写明哪些页面和口径引用了这几行，行段不重叠的、读者看不到的、改过以后对不准的都不列，材料上面多出几行时照新位置对，群聊接着往下长照样列。
+- 在网页的“只看”里换一类，结果只剩那一类。报告按当前清单写的问题和范围也找得到，过期、改版、过程记录和数据源目录不能借此命中。知识回归整组使用同一种方法。
 - `test/loops/improve/knowledge-eval.test.ts` 覆盖同名错段、等价依据、全量找齐、干扰、调试和保留隔离、普通检索与工作专查、核实前试跑、旧报告复核和冻结库实跑。手机与电脑从报告打开题目，核实后另建一组并比较两次名次。
 - 先收一道多轮题，再把其中两问作为诊断包导入。预览两道，写入两道独立知识草稿，重复导入跳过两道，原题和默认重答集不变。分别验证同一任务、同一多轮题不能拆到调试和保留两边。同一聊天里的不同任务可分开。
 - 引用第二行，先标第一行过时，分数仍可用。再标第二行，旧报告提示核实，独立建题不能直接取用。诊断题导入和工作文件专查只返回标记类型，不带批注或其他空间的提示。

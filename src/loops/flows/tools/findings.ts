@@ -197,7 +197,7 @@ export function registerFindingTools() {
     schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
     handler: async (ctx, a) => {
       requireContextOpen("people", "读画像");
-      const { recordTarget, recordGuest, visibleRecords } = await import("../../../context/search/objects/records.ts");
+      const { recordTarget, recordGuest, visibleRecords } = await import("../../../context/shared/addresses/records.ts");
       const target = await recordTarget(ctx, a.subject, "profiles");
       if (target || recordGuest(ctx)) {
         if (ctx.view || a.include_stale) throw new HttpError(400, "画像链接和访客只读当前有效事实");

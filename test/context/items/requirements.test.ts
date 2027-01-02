@@ -126,7 +126,7 @@ describe("requirement trees", () => {
     expect((await callTool(ctx, "req_read", { id: pay.id })).text).toMatch(/不能访问空间 pay/);
     const read = await callTool(ctx, "req_read", { id: filter.id });
     expect(read.text).toMatch(/时间线[\s\S]*新建（req-splitter）/);
-    const found = await callTool(ctx, "search", { query: "退款原因筛选", scope: "requirements" });
+    const found = await callTool(ctx, "search", { query: "退款原因筛选", kinds: ["requirements"] });
     expect(found.text).toContain(`需求点 ${filter.id}`);
   });
 

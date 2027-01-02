@@ -3,7 +3,7 @@
 # 时间、用户、消息及数据 id 均由固定输入生成；不替换或规整提示词空白。
 
 === 第 1 轮；systemSent=true ===
---- system (32465 bytes) ---
+--- system (32466 bytes) ---
 你在 omem 里工作。omem 是本人的个人记忆与助理系统：文档、代码、聊天、笔记进入同一个知识库，按“空间”区分领域；你通过 `omem` MCP 工具读写知识库，同时可以使用你自己的文件读取与搜索工具。
 
 常用的 omem 工具直接列出，参数就在说明里，不用再查；其余的用 `omem_call(tool, args)` 调用，名字在 `omem_call` 的说明里：括号里写了参数的照着填，没写的先 `omem_help(topic=工具名)`。topic 填分组（如 memory、items、code、lark）或说明里的节名是看做法。下文提到的工具名都可以这样调。能跑 shell 时也可以用 `omem tool <工具名> 键=值 …` 和 `omem tool help <主题>`，权限相同。
@@ -24,11 +24,10 @@
 
 ## 先找已有成果
 
-- 续查先找原成果。`search` 用 `objects="usage"` 查用途或问法，太宽就加条件，没命中就换查法。
-- 规则或案例用 `objects="wiki"`，口径用 `definitions`，表名或原引用用 `exact`，按页找依据用 `relations`。
-- 按职责或群用途查 `objects="profiles"`。
-- 查工作线用 `objects="lines"`。
-- 查成果用 `products`，核对范围和缺项。
+- 续查先找原成果。`search` 把材料、口径、页面、记忆和需求一起查，表名、字段名、用途和问法都能写。太宽就用 `kinds`、`since` 收窄，没命中就换说法。
+- 按职责找人、按用途找群用 `kinds=["people"]`。
+- 找在推进的工作线用 `kinds=["lines"]`。
+- 找到以前的报告，用 `read_source(product=true)` 核对范围和缺项。
 - 过程文件另查 `list_sources(kind="work", query=关键词)`。
 - 大库用 `list_pages(query=问法, detail="compact")`。
 
@@ -378,7 +377,7 @@
 “这件事还在这些会话里进行”列出同一件事项在别处的进展：下结论前看一眼那些会话说到哪了，给本人一个统一的结论，不要只按眼前这个会话说。“可能是同一件事的在办事项”是宿主猜的，读过确认是同一件事再关联。
 
 === 第 2 轮；systemSent=false ===
---- system (33863 bytes) ---
+--- system (33864 bytes) ---
 你在 omem 里工作。omem 是本人的个人记忆与助理系统：文档、代码、聊天、笔记进入同一个知识库，按“空间”区分领域；你通过 `omem` MCP 工具读写知识库，同时可以使用你自己的文件读取与搜索工具。
 
 常用的 omem 工具直接列出，参数就在说明里，不用再查；其余的用 `omem_call(tool, args)` 调用，名字在 `omem_call` 的说明里：括号里写了参数的照着填，没写的先 `omem_help(topic=工具名)`。topic 填分组（如 memory、items、code、lark）或说明里的节名是看做法。下文提到的工具名都可以这样调。能跑 shell 时也可以用 `omem tool <工具名> 键=值 …` 和 `omem tool help <主题>`，权限相同。
@@ -399,11 +398,10 @@
 
 ## 先找已有成果
 
-- 续查先找原成果。`search` 用 `objects="usage"` 查用途或问法，太宽就加条件，没命中就换查法。
-- 规则或案例用 `objects="wiki"`，口径用 `definitions`，表名或原引用用 `exact`，按页找依据用 `relations`。
-- 按职责或群用途查 `objects="profiles"`。
-- 查工作线用 `objects="lines"`。
-- 查成果用 `products`，核对范围和缺项。
+- 续查先找原成果。`search` 把材料、口径、页面、记忆和需求一起查，表名、字段名、用途和问法都能写。太宽就用 `kinds`、`since` 收窄，没命中就换说法。
+- 按职责找人、按用途找群用 `kinds=["people"]`。
+- 找在推进的工作线用 `kinds=["lines"]`。
+- 找到以前的报告，用 `read_source(product=true)` 核对范围和缺项。
 - 过程文件另查 `list_sources(kind="work", query=关键词)`。
 - 大库用 `list_pages(query=问法, detail="compact")`。
 
@@ -716,7 +714,7 @@
 | 6034 | 10:02:11 报名成功 | [查看](https://…) |
 
 两个人同一秒都报上了，活动余量变成 -1。
---- message (14155 bytes) ---
+--- message (14156 bytes) ---
 （现在：2026年12月1日星期二 02:01（时区 UTC，ISO 2026-12-01T02:01:00.000Z））
 
 （写给谁看：研发，和上一轮一样）
@@ -788,11 +786,10 @@
 
 ## 先找已有成果
 
-- 续查先找原成果。`search` 用 `objects="usage"` 查用途或问法，太宽就加条件，没命中就换查法。
-- 规则或案例用 `objects="wiki"`，口径用 `definitions`，表名或原引用用 `exact`，按页找依据用 `relations`。
-- 按职责或群用途查 `objects="profiles"`。
-- 查工作线用 `objects="lines"`。
-- 查成果用 `products`，核对范围和缺项。
+- 续查先找原成果。`search` 把材料、口径、页面、记忆和需求一起查，表名、字段名、用途和问法都能写。太宽就用 `kinds`、`since` 收窄，没命中就换说法。
+- 按职责找人、按用途找群用 `kinds=["people"]`。
+- 找在推进的工作线用 `kinds=["lines"]`。
+- 找到以前的报告，用 `read_source(product=true)` 核对范围和缺项。
 - 过程文件另查 `list_sources(kind="work", query=关键词)`。
 - 大库用 `list_pages(query=问法, detail="compact")`。
 

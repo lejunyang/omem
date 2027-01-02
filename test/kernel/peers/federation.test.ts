@@ -223,7 +223,7 @@ describe("sharing between servers", async () => {
     const ref = hits.find(h => h.type === "source")!.reference!;
     expect(found.text).toContain("src:" + ref);
     expect((await callTool({ ...ctx, role: "guest" }, "search", query)).text).not.toContain(ref);
-    expect((await callTool(ctx, "search", { ...query, scope: "pages" })).text).not.toContain(ref);
+    expect((await callTool(ctx, "search", { ...query, kinds: ["pages"] })).text).not.toContain(ref);
     expect((await callTool({ ...ctx, spaces: ["project"] }, "search", query)).text).not.toContain(ref);
     const writer = { ...ctx, role: "wiki-writer" };
     expect((await callTool(writer, "search", query)).text).toContain(ref);

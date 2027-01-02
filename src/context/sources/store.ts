@@ -12,6 +12,7 @@ import { forgetVersions, keepVersion } from "./versions.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx, stmt } from "../../core/db.ts";
 import { HttpError, json, newId, now, sameJson, sha256, sliceLines } from "../../core/util.ts";
+import { dropSourceRows, indexSourceRows } from "../search/rows/materials.ts";
 import { readProcess } from "../search/read-process.ts";
 import { CHAT_CUT } from "./chunk.ts";
 import { addChunks, chunksOf, clearChunks, patchChat } from "./chunk-index.ts";
@@ -255,7 +256,7 @@ export async function upsertSource(app: App, input: UpsertInput, opts?: { forget
   return { id, status: existing ? "updated" : "created" };
 }
 
-/** Chunks, full-text rows, symbols and references for one source (caller holds the transaction). */
+/** Chunks, full-text rows, symbols and references for one source, and the rows it is found by when it is (caller holds the transaction). */
 async function writeIndex(app: App, s: { id: string; spaceId: string; kind: SourceKind; uri: string; title: string; text: string; meta?: Record<string, unknown> }) {
   const { id, spaceId } = s, { chunks, outline } = chunksOf(s);
   await addChunks(app, s, chunks);
@@ -265,13 +266,14 @@ async function writeIndex(app: App, s: { id: string; spaceId: string; kind: Sour
     const insRef = stmt(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
     for (const r of outline.refs) await insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
   }
+  await indexSourceRows(app, id, s);
 }
 
 /** Rebuild one stored source's index from its text, inside the caller's transaction (merging libraries). */
 export async function reindexSource(app: App, id: string) {
   const s = await one<{ space_id: string; kind: string; uri: string; title: string; text: string; meta: string; deleted_at: string | null }>(app.db, "select space_id, kind, uri, title, text, meta, deleted_at from sources where id = ?", id);
   await clearIndex(app, id);
-  if (!s || s.deleted_at) return;
+  if (!s || s.deleted_at) return dropSourceRows(app, id);
   await writeIndex(app, { id, spaceId: s.space_id, kind: s.kind as SourceKind, uri: s.uri, title: s.title, text: s.text, meta: json(s.meta, {}) });
   // The row may have come from another device, and say how the chat was cut there.
   if (s.kind === "chat") await run(app.db, "update sources set chat_cut = ? where id = ?", CHAT_CUT, id);
@@ -294,6 +296,7 @@ export async function deleteSource(app: App, id: string) {
 export async function deleteSourceInTransaction(app: App, id: string) {
   await removeDefinition(app, id);
   await clearIndex(app, id);
+  await dropSourceRows(app, id);
   await run(app.db, "delete from work_products where source_id=?", id);
   await run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
   await forgetVersions(app, id);
@@ -306,6 +309,7 @@ export async function purgeSource(app: App, id: string) {
   await tx(app.db, async () => {
     await removeDefinition(app, id);
     await clearIndex(app, id);
+    await dropSourceRows(app, id);
     await run(app.db, "delete from sources where id = ?", id);
     await forgetVersions(app, id);
     await forgetDirectLines(app.db, id);
@@ -326,6 +330,7 @@ export async function purgeSources(app: App, ids: string[], budgetMs = Infinity)
     for (const id of ids) {
       await removeDefinition(app, id);
       await clearIndex(app, id);
+      await dropSourceRows(app, id);
       await run(app.db, "delete from sources where id = ?", id);
       await forgetVersions(app, id);
       await forgetDirectLines(app.db, id);

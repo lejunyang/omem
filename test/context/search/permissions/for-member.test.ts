@@ -79,7 +79,7 @@ it("按本轮受益人检查单份材料，借登录、换回本人和解除授�
 
 it("去重、计数和截断之前排掉受限材料，更正原文和记忆引用也不能带出", async () => {
   const { visible, hidden, twin, memory, read } = f;
-  const find = (limit: number) => read("search", { space: "shop", query: word, scope: "sources", limit });
+  const find = (limit: number) => read("search", { space: "shop", query: word, kinds: ["sources"], limit });
   const search = await find(1);
   const source = await read("read_source", { source: visible.id });
   const list = await read("list_sources", { space: "shop", query: word, limit: 1 });
@@ -146,11 +146,11 @@ it("核对扫描窗口、检索摘要和记忆版本链的出处，截断时不�
     await read("scan", { terms: ["白沙工期"] }),
     await read("scan", { terms: ["黑土交接"], context: 1 }),
     await read("scan", { terms: ["紫云公告"] }),
-    await read("search", { query: "青石进度", scope: "sources" }),
-    await read("search", { query: "北坡施工", scope: "memories" }),
-    await read("search", { query: "海角流程", scope: "pages" }),
-    await read("search", { query: "河湾步骤", scope: "pages" }),
-    await read("search", { query: "岩口方案", scope: "sources" }),
+    await read("search", { query: "青石进度", kinds: ["sources"] }),
+    await read("search", { query: "北坡施工", kinds: ["memory"] }),
+    await read("search", { query: "海角流程", kinds: ["pages"] }),
+    await read("search", { query: "河湾步骤", kinds: ["pages"] }),
+    await read("search", { query: "岩口方案", kinds: ["sources"] }),
     (await read("recall", { subject: "月度安排", include_history: true })).split("\n").filter(s => s.includes("版本链")).join("\n"),
   ];
   const keys = ["白沙工期", "黑土交接", "紫云公告", "青石进度", "北坡施工", "海角流程", "河湾步骤", "修订说明", "东山排班"];
@@ -203,7 +203,7 @@ it("跨空间检索排除受限对话和飞书权限未知的文档，已有可�
   const doc = await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "report", title: token, text: token + "核对表", meta: { documentId: "doc_example" } });
   await setVisibility(app, doc.id, "lark-access");
   const results = async () => [
-    await read("search", { space: "*", query: token, scope: "sources" }),
+    await read("search", { space: "*", query: token, kinds: ["sources"] }),
     await read("scan", { space: "*", terms: [token], limit: 1 }),
     await read("list_sources", { space: "*", query: token, limit: 1 }),
   ];
@@ -255,7 +255,7 @@ it("代办时双方的仅私下内容都不可用，隐藏记忆不占分页名�
 it("分享条目按两人能看到的原件判断，撤回后不复用旧命中", async () => {
   const { app, original, share, ask, read } = f;
   const entry = await share();
-  const search = () => read("search", { space: "shop", query: "二次确认", scope: "sources" });
+  const search = () => read("search", { space: "shop", query: "二次确认", kinds: ["sources"] });
   expect(await search()).toContain(entry.id);
   expect(await read("read_source", { source: entry.id })).toContain("大额退款");
   await setVisibility(app, original.id, "restricted");
@@ -266,7 +266,7 @@ it("分享条目按两人能看到的原件判断，撤回后不复用旧命中"
   await run(app.db,
     "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'sources.view','space','shop','deny',?,'owner')",
     member, new Date().toISOString());
-  const throughOther = await read("search", { space: "*", query: "二次确认", scope: "sources", limit: 1 });
+  const throughOther = await read("search", { space: "*", query: "二次确认", kinds: ["sources"], limit: 1 });
   expect(throughOther).toContain(alternate.id);
   expect(throughOther).not.toContain(entry.id);
   await run(app.db, "delete from member_capability_overrides where user_id=? and scope_id='shop'", member);
@@ -281,7 +281,7 @@ it("回放不得用冻结副本或上次授权时的缓存绕过受限材料", a
   const frozen = new FrozenPack({ sources: [{ id: hidden.id, spaceId: "shop", uri: "old.md", title: "旧版", kind: "note",
     hash: "historical", capturedAt: at, updatedAt: at, lines: 1, role: "read", ranges: [[1, 1]], segments: [{ from: 1, text: "受限副本" }], whole: true }] });
   const view = { asOf: "2099-01-01T00:00:00.000Z", cache: new Map(), frozen };
-  const search = () => read("search", { space: "shop", query: word, scope: "sources", limit: 1 }, { view });
+  const search = () => read("search", { space: "shop", query: word, kinds: ["sources"], limit: 1 }, { view });
   await assign(false);
   expect(await read("read_source", { source: hidden.id }, { view })).toContain("受限副本");
   expect(await search()).toContain(hidden.id);

@@ -6,9 +6,18 @@
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
-import type { Hit } from "./search.ts";
+import { classify } from "../../kernel/modules/context-classes.ts";
+import { ITEM_STATUS, type ItemStatus } from "../items/store.ts";
+import type { Hit, HitType } from "./search.ts";
 import { terms } from "./tokenize.ts";
 import { NOTED } from "./vectors/finding-vectors.ts";
+
+const LABELS: Record<HitType, string> = { chunk: "材料", symbol: "材料", page: "页面", memory: "记忆", requirement: "需求点", item: "事项", profile: "画像" };
+type Named = Pick<Hit, "type" | "kind" | "sourceKind" | "uri">;
+/** 口径是材料的一种、工作线是事项的一种，读它们要看的不一样，单独说。 */
+const finer = (h: Named) => h.kind === "lines" ? "工作线" : h.type === "chunk" && classify("sources", { kind: h.sourceKind, uri: h.uri }).includes("definitions") ? "口径" : undefined;
+/** 一条结果是什么。 */
+export const hitLabel = (h: Named) => finer(h) ?? LABELS[h.type];
 
 /** [start, end) offsets into a string. */
 export type Range = [number, number];
@@ -22,6 +31,8 @@ export type HitDisplay = {
   place: string;
   /** The original's address, shortened (host and path), for links; empty for files and chats. */
   link: string;
+  /** What it is, when its type alone does not say (口径, 工作线). */
+  label?: string;
 };
 export type PresentedHit = Hit & { display: HitDisplay };
 
@@ -194,10 +205,12 @@ export async function presentHits(app: App, hits: Hit[], query: string): Promise
     } else if (h.type === "symbol") {
       place = h.path;
     } else if (h.type === "requirement") {
-      place = "需求点";
+      place = LABELS.requirement;
+    } else if (h.type === "item") {
+      place = ITEM_STATUS[h.status as ItemStatus];
     }
     const e = excerpt(raw, needles);
-    const plainTitle = plainText(title);
-    return { ...h, display: { title: plainTitle, titleMarks: markRanges(plainTitle, needles), text: e.text, marks: e.marks, place, link: shortLink(h.uri) } };
+    const plainTitle = plainText(title), label = finer(h);
+    return { ...h, display: { title: plainTitle, titleMarks: markRanges(plainTitle, needles), text: e.text, marks: e.marks, place, link: shortLink(h.uri), ...(label ? { label } : {}) } };
   });
 }

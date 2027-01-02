@@ -3,7 +3,7 @@ import { all, one, run, stmt, withinTx } from "../../../core/db.ts";
 import { seqEach } from "../../../core/seq.ts";
 import { terms } from "../tokenize.ts";
 import { textIndex, type TextRecord } from "../text-index.ts";
-import { type IndexItem, type IndexRow, type SearchKind, searchKind, searchKinds, wordedPart, writtenKinds } from "./kinds.ts";
+import { type IndexItem, type IndexRow, type SearchKind, searchKind, searchKinds, versionsOf, wordedPart, writtenKinds } from "./kinds.ts";
 
 /** 一行最多这么多字。算向量时标题也算在内。 */
 export const ROW_CHARS = 2000;
@@ -41,7 +41,7 @@ async function indexBatch(app: App, def: SearchKind, ids: string[]) {
   if (!ids.length) return;
   await withinTx(app.db, async () => {
     const wanted = new Map((await def.items(app, ids)).map(i => [i.id, i]));
-    const versions = new Map((await all<{ id: string; version: string }>(app.db, `select v.id, v.version from (${def.versions}) v where v.id ${inJson}`, JSON.stringify(ids))).map(r => [r.id, r.version]));
+    const versions = new Map((await all<{ id: string; version: string }>(app.db, `select v.id, v.version from (${versionsOf(def)}) v where v.id ${inJson}`, JSON.stringify(ids))).map(r => [r.id, r.version]));
     const had = new Map<string, Stored[]>();
     for (const r of await rowsOf(app, def, ids)) had.set(r.item, [...(had.get(r.item) ?? []), r]);
     const gone: number[] = [], worded: Worded[] = [];
@@ -118,11 +118,11 @@ export async function renameItem(app: App, kind: string, from: string, to: strin
 export async function reconcileRows(app: App, until = Infinity): Promise<number> {
   let touched = 0;
   for (const def of searchKinds()) {
-    const mine = JSON.stringify(writtenKinds(def));
+    const mine = JSON.stringify(writtenKinds(def)), versions = versionsOf(def);
     for (const stale of [
-      `select v.id from (${def.versions}) v left join (select item, min(version) lo, max(version) hi from search_rows where kind ${inJson} group by item) r
+      `select v.id from (${versions}) v left join (select item, min(version) lo, max(version) hi from search_rows where kind ${inJson} group by item) r
         on r.item = v.id where r.item is null or r.lo <> v.version or r.hi <> v.version order by v.id desc`,
-      `select distinct r.item id from search_rows r where r.kind ${inJson} and not exists (select 1 from (${def.versions}) v where v.id = r.item)`,
+      `select distinct r.item id from search_rows r where r.kind ${inJson} and not exists (select 1 from (${versions}) v where v.id = r.item)`,
     ]) {
       const ids = (await all<{ id: string }>(app.db, stale, mine)).map(r => r.id);
       for (let i = 0; i < ids.length; i += BATCH) {

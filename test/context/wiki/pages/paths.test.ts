@@ -11,7 +11,6 @@ import { registerWikiRoutes } from "../../../../src/context/wiki/http/pages.ts";
 import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { moveSource } from "../../../../src/context/sources/intake/archive.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
-import { findObjects } from "../../../../src/context/search/objects/lookup.ts";
 import { addressOf, hrefFor, hrefFrom, sourceRange } from "../../../../src/context/shared/addresses/address.ts";
 import { markdownLinks } from "../../../../src/context/shared/addresses/markdown.ts";
 import { sourceAddress, sourceAt } from "../../../../src/context/shared/addresses/source.ts";
@@ -114,13 +113,10 @@ it("旧稿经工具发布为相对页链与可读依据，显示、查找、回�
   expect((await callTool(ctx, "read_page", { page: remote })).text).toContain("其他空间的规则");
   expect((await callTool({ ...ctx, spaces: ["team"] }, "read_page", { page: remote })).isError).toBe(true);
   expect((await callTool(ctx, "read_page", { page: remote.replace("规则/", "找不到/") })).isError).toBe(true);
-  const found = await findObjects(audience, { query: "omem://spaces/team/wiki/指南/出款.md", mode: "relations" });
-  expect(found.entries).toMatchObject([{ id: page.id, href: "omem://spaces/team/wiki/指南/出款.md" }]);
-  expect(found.related).toMatchObject([{ id: source.id, href }]);
+  // 地址不拿来搜：说清该用哪个工具打开。
   const pasted = await callTool(ctx, "search", { query: href });
-  expect(pasted.isError, pasted.text).toBe(false);
-  expect(pasted.text).toContain(href);
-  expect((await findObjects(audience, { query: href, mode: "exact" })).entries).toMatchObject([{ id: source.id, from: 2, to: 3, href }]);
+  expect(pasted.isError).toBe(true);
+  expect(pasted.text).toContain("read_source");
   expect((await where(href)).json()).toEqual({ id: source.id, type: "source", space: "team", from: 2, to: 3 });
   expect((await where(remote, "reader")).statusCode).toBe(404);
   expect((await where(remote + "#例外")).json()).toMatchObject({ space: "other", slug: "规则/到账时限", fragment: "例外" });
@@ -204,7 +200,6 @@ it("同名不猜，改名和地址复用后仍认原件，撤权与删除都不�
   expect((await callTool({ ...ctx, userId: "reader" }, "read_page", { page: "指南/旧版" })).text).not.toContain("旧指南");
   await deleteSource(app, old.id);
   expect(await resolve(oldLink)).toBeNull();
-  expect((await findObjects(audience, { mode: "exact", query: oldLink })).entries).toEqual([]);
 });
 
 it("已绑定的旧地址跟随原件跨空间移动，仍须能读两边，不能换成同名材料", async () => {
@@ -217,7 +212,6 @@ it("已绑定的旧地址跟随原件跨空间移动，仍须能读两边，不�
   expect(await resolve(href, ["writer", "reader"])).toBeNull();
   expect((await where(href, "reader")).statusCode).toBe(404);
   expect((await where(href)).json()).toMatchObject({ id: source.id, space: "other", fromSpace: "team" });
-  expect(await findObjects(audience, { mode: "exact", query: href })).toMatchObject({ entries: [{ id: source.id }] });
   expect((await callTool(ctx, "read_source", { source: href })).text).toContain("两天后到账");
   for (const spaces of [["team"], ["other"]]) {
     expect(await resolveAddress(app, addressOf(href)!, ["writer"], spaces)).toBeNull();
@@ -264,5 +258,5 @@ it("网页写入不接受越界行或其他空间同名兜底，口径和文件�
   expect((await callTool(ctx, "read_source", { source: file })).text).toContain("检查说明");
   expect((await callTool(ctx, "read_source", { source: file, space: "other" })).isError).toBe(true);
   expect((await callTool({ ...ctx, view: {} }, "read_source", { source: file })).isError).toBe(true);
-  expect((await findObjects(audience, { mode: "definitions", query: definition })).entries).toMatchObject([{ id: def.id, type: "definition" }]);
+  expect((await callTool(ctx, "search", { query: "未支付金额怎么核实", kinds: ["definitions"] })).text).toContain(`口径 ${def.id}`);
 });

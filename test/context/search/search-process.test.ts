@@ -72,12 +72,6 @@ it("serves HTTP search on another SQL worker and reports both processes", async 
       closeReadProcess(app);
       await stopped;
     }
-    const ref = encodeURIComponent("src:" + source.id + "#L1-L1");
-    expect((await server.inject("/api/search?q=" + ref)).json().objects).toBeUndefined();
-    const withRef = (await server.inject("/api/search?objects=exact&q=" + ref)).json();
-    expect(withRef.objects.entries).toMatchObject([{ id: source.id, from: 1, to: 1, label: "材料" }]);
-    expect((await server.inject("/api/search?kinds=memory&objects=usage&q=" + ref)).json().objects).toBeUndefined();
-    expect((await server.inject("/api/search?objects=exact&object_cursor=invalid&q=" + ref)).statusCode).toBe(409);
   } finally { await server.close(); app.db.close(); }
 });
 
