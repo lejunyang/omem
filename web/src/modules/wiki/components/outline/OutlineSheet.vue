@@ -146,14 +146,14 @@ async function move(i: number, by: 1 | -1) {
         </div>
         <div v-for="{ s, i } in shown" :key="s.id" class="item">
           <form v-if="editing === s.id" class="editing" @submit.prevent="save">
-            <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
+            <SectionForm v-model="form" :kinds="kinds" :pages="pages" :sections="sections" :editing="s.id" />
             <SectionFields v-model="form" :space="space" :before="before" />
             <SectionContents v-model="form" :space="space" />
             <SectionSearch v-model="form" />
             <p v-if="form.folder !== s.folder && s.pages" class="small hint">保存后可在“按提纲整理已有页面”里检查这 {{ s.pages }} 页。开始整理前，页面位置不变。</p>
             <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="cancel">取消</button><button class="btn sm primary" :disabled="busy">保存</button></div>
           </form>
-          <SectionCard v-else :space="space" :section="s" :kinds="kinds" :pages="s.pages" :sample-title="titleOf(s.sample)">
+          <SectionCard v-else :space="space" :sections="sections" :section="s" :kinds="kinds" :pages="s.pages" :sample-title="titleOf(s.sample)">
             <template #actions>
               <router-link class="btn ghost sm" :to="pageRoute(space, sectionPath(s.id))">打开</router-link>
               <template v-if="editable">
@@ -168,7 +168,7 @@ async function move(i: number, by: 1 | -1) {
 
         <form v-if="editing === NEW" class="item editing" @submit.prevent="save">
           <h3>新加一个栏目</h3>
-          <SectionForm v-model="form" :kinds="kinds" :pages="pages" />
+          <SectionForm v-model="form" :kinds="kinds" :pages="pages" :sections="sections" />
           <SectionFields v-model="form" :space="space" :before="null" />
           <SectionContents v-model="form" :space="space" />
           <SectionSearch v-model="form" />

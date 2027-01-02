@@ -451,7 +451,11 @@ export function registerSourceSearchTools() {
       const output = await visibleRefText(ctx, `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${revision}${origin}${evidenceNote}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${numbered}${more}`);
       const direct = !asReader && !view && !ctx.shadow && ctx.role !== "guest" && s.visibility !== "private" &&
         r.lineEnd >= r.lineStart && !flagged && readers.length === 1;
-      await noteRead(ctx, range, s.updatedAt, undefined, direct ? returnedRange(s, output, numbered) : undefined);
+      const stamp = direct ? returnedRange(s, output, numbered) : undefined;
+      await noteRead(ctx, range, s.updatedAt, undefined, stamp);
+      if (stamp && ctx.role === "wiki-planner" && r.text.trim())
+        await import("../../context/wiki/planning/coverage.ts").then(m => m.recordPlanningRead(ctx, s, stamp))
+          .catch(() => console.warn("[omem] 未能保存 Wiki 调查进度"));
       return output;
     },
   });

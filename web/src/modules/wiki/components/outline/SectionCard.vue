@@ -6,11 +6,12 @@ import { contentText, fieldText, recheckText, searchText, type Section } from ".
 import { useContentKinds, useSearchKinds, type PageKind } from "../../lib/outline-state";
 
 /** 一个栏目，读的样子：回答什么、什么时候看、收什么不收什么；模板和几条规定收起来。`sampleTitle`：照着写的那页的标题。 */
-const props = defineProps<{ space: string; section: Section; kinds: PageKind[]; sampleTitle?: string; pages?: number }>();
+const props = defineProps<{ space: string; section: Section; sections?: Section[]; kinds: PageKind[]; sampleTitle?: string; pages?: number }>();
 const contentKinds = useContentKinds(), searchKinds = useSearchKinds();
 const facts = computed(() => {
-  const s = props.section;
-  return [["什么时候看", s.when], ["收什么", s.collect], ["不收什么", s.skip], ["写给谁看", s.readers.join("、")], ["另外列出", (s.contents ?? []).map(c => contentText(c, contentKinds.value)).join("、")], ["怎么查", searchText(s.search, searchKinds.value)]].filter(([, v]) => v);
+  const s = props.section, source = props.sections?.find(other => other.id === s.templateFrom);
+  return [["文章写法", s.templateFrom ? source ? `沿用「${source.name}」（${source.folder}/）` : "沿用其他栏目" : ""], ["什么时候看", s.when], ["收什么", s.collect], ["不收什么", s.skip], ["写给谁看", s.readers.join("、")],
+    ["另外列出", (s.contents ?? []).map(c => contentText(c, contentKinds.value)).join("、")], ["怎么查", searchText(s.search, searchKinds.value)]].filter(([, v]) => v);
 });
 const rules = computed(() => {
   const s = props.section;

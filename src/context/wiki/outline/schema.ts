@@ -60,6 +60,7 @@ export type SectionContent = z.output<typeof sectionContent>;
 
 /** 可以不写的规定。 */
 const rules = {
+  templateFrom: sectionIdSchema.describe("沿用本空间另一栏的文章写法，填栏目 id。引用时不另填 body、kind、limits 和 fields"),
   contents: z.array(sectionContent).min(1).max(12).describe("打开这一栏时现查出来的内容，和页面列在一起"),
   fields: sectionFields.describe("这一栏的页面要写明什么：每项是页面里的一个小节。写了才能按它的值筛页面"),
   search: planPatch.describe("在这一栏里查时和平时不一样的地方，如 {kinds: {definitions: {weight: 2}, chat: {days: 30}}} 是口径算两份、聊天只看最近 30 天。写法同检索方式"),
@@ -68,18 +69,29 @@ const rules = {
   sample: text(300).min(1).describe("照着写的那一页的路径"),
 };
 /** 栏目文件的字段：frontmatter 加正文（模板）。 */
-export const sectionSchema = z.object({
+const sectionData = z.object({
   ...fields, ...z.object(rules).partial().shape, order: fields.order.optional(),
-  collect: fields.collect.default(""), skip: fields.skip.default(""), readers: fields.readers.default([]), kind: fields.kind.default("guide"),
+  collect: fields.collect.default(""), skip: fields.skip.default(""), readers: fields.readers.default([]), kind: fields.kind.optional(), body: fields.body.optional(),
 });
+function checkWriting(s: z.output<typeof sectionData>, ctx: z.RefinementCtx) {
+  if (!s.templateFrom && !s.body) ctx.addIssue({ code: "custom", path: ["body"], message: "写明文章模板，或用 templateFrom 指定本空间的栏目" });
+  if (s.templateFrom && (s.body || s.kind || s.fields || s.limits))
+    ctx.addIssue({ code: "custom", path: ["templateFrom"], message: "引用写法时不能另填 body、kind、fields 或 limits" });
+}
+export const sectionSchema = sectionData.superRefine(checkWriting);
+export type Section = z.output<typeof sectionData> & { id: string; body: string; kind: string };
+export function sectionDefaults(id: string, s: z.output<typeof sectionData>): Section {
+  const { name, answers, collect, skip, readers, when, kind, body, ...other } = s;
+  return { id, name, answers, collect, skip, readers, when, kind: kind ?? "guide", body: body ?? "", ...other };
+}
 /** 改一个栏目时给的字段：没给的保持原样，可以不写的规定填 null 就是去掉。 */
 export const sectionPatch = z.object({
-  ...fields, contents: rules.contents.nullable(),
+  ...fields, templateFrom: rules.templateFrom.nullable(), templateBase: z.string().regex(/^[a-f0-9]{64}$/).describe("预览或选择写法时看到的来源栏目修订"),
+  contents: rules.contents.nullable(),
   fields: sectionFields.nullable().describe("整组替换，没改的也要带上"), search: rules.search.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
 }).partial();
-export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改 fields、contents 或 search 时必填") });
+export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改 templateFrom、fields、contents 或 search 时必填") });
 export type SectionPatch = z.output<typeof sectionPatch>;
-export type Section = z.output<typeof sectionSchema> & { id: string };
 
 /** 提纲提议的种类名。 */
 export const OUTLINE_KIND = "wiki-outline";
@@ -94,7 +106,7 @@ export type PlannedPage = z.output<typeof plannedPage>;
 
 export const outlineSchema = z.object({
   space: z.string().min(1),
-  sections: z.array(sectionSchema.omit({ order: true }).extend({ id: sectionIdSchema, pages: z.array(plannedPage).max(3).default([]).describe("打算写的两三页，第一页先写成样张；空间已有页面时不填") }))
+  sections: z.array(sectionData.omit({ order: true }).extend({ id: sectionIdSchema, pages: z.array(plannedPage).max(3).default([]).describe("打算写的两三页，第一页先写成样张；空间已有页面时不填") }).superRefine(checkWriting))
     .min(1).optional().describe("首次起草用，建议先列三到六个栏目，按先后排"),
   edits: z.array(z.strictObject({
     action: z.enum(["add", "update", "remove"]),
@@ -108,7 +120,7 @@ export type OutlineChange = {
   spaceId: string; questions: string[];
   sections: (Section & { pages: PlannedPage[] })[];
   /** 局部调整时 sections 只含新增和修改后的栏目，before 只含修改或明确删除的栏目。 */
-  revision?: { base: string; before: Section[] };
+  revision?: { base: string; before: Section[]; affected?: string[] };
 };
 /** 决定的人改过的栏目。去掉几个都行，剩一个也收：三到六个只是建议。 */
 export const editedOutline = z.object({ sections: z.array(outlineSchema.shape.sections.unwrap().element).min(1, "至少留一个栏目") });

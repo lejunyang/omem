@@ -1,4 +1,4 @@
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -100,6 +100,10 @@ it("does not hand wrong pages back when fix is off", async () => {
     expect(paused.row).toMatchObject({ verdict: "wrong", fixRun: null });
     expect(paused.done.output).toMatchObject({ fixing: 0 });
   } finally { app.config.wiki.autoWrite = true; }
+  await updateSpace(app, "project", { settings: { wikiAutoWrite: false } });
+  try {
+    expect((await audit("cite")).row).toMatchObject({ verdict: "wrong", fixRun: null });
+  } finally { await updateSpace(app, "project", { settings: { wikiAutoWrite: true } }); }
 }, 120000);
 
 it("does not schedule when disabled, empty, queued or running", async () => {
@@ -172,7 +176,7 @@ it("exposes owner routes, settings round trips, page titles and a validated read
   expect(result).toHaveProperty("waiting");
   expect(JSON.stringify(result)).not.toContain('"findings"');
   expect(peerCommands.quality.schema.safeParse({ shell: "anything" }).success).toBe(false);
-  expect(await all(app.db, "select * from quality_audits")).toHaveLength(5);
+  expect(await all(app.db, "select * from quality_audits")).toHaveLength(6);
 });
 
 it("audits levels in the page audit's run via ACP, offers owner suggestions, and reports separate accuracy", async () => {

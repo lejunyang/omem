@@ -13,7 +13,7 @@ import { importText } from "../../../src/context/sources/import.ts";
 import { generateWiki } from "../../../src/context/wiki/generate.ts";
 import { nominate } from "../../../src/context/wiki/distill.ts";
 import { pageChecks } from "../../../src/context/wiki/verify.ts";
-import { pageExists, writePage } from "../../../src/context/wiki/store.ts";
+import { pageBase, pageExists, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = await testApp();
@@ -116,6 +116,7 @@ it("lets a checked distillation writer read the numbered query evidence over ACP
 }, 60000);
 
 it("supports plan-only HTTP and CLI entry with the same scope defaults", async () => {
+  const index = pageBase(app, "project", "index");
   const response = await server.inject({ method: "POST", url: "/api/wiki/project/plan", payload: { focus: "只规划", autoWrite: false } });
   expect(response.statusCode).toBe(200);
   const web = response.json();
@@ -126,6 +127,17 @@ it("supports plan-only HTTP and CLI entry with the same scope defaults", async (
     expect(plan.status, plan.error ?? "").toBe("done");
     expect(await listRuns(app, { parentId: plan.id })).toHaveLength(0);
   }
+  expect(pageBase(app, "project", "index")).toBe(index);
+  const result = await server.inject({ method: "GET", url: "/api/wiki/project/planning?run=" + web.id });
+  expect(result.statusCode).toBe(200);
+  const { plan } = result.json();
+  expect(plan).toMatchObject({ id: web.id, status: "done", pages: [{ slug: "overview", scheduled: false }] });
+  const forged = await server.inject({ method: "POST", url: "/api/wiki/project/planning/write",
+    payload: { runId: web.id, revision: plan.revision, slugs: ["forged"] } });
+  expect(forged.statusCode).toBe(400);
+  const branches = await server.inject({ method: "GET", url: "/api/wiki/project/planning/branches" });
+  expect(branches.statusCode).toBe(200);
+  expect(branches.json()).toMatchObject({ sourceSpace: "project", branches: expect.any(Array) });
 }, 60000);
 
 it("exposes the entry to the assistant, keeps writers separate, and rejects a removed target scope", async () => {

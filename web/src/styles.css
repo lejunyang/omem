@@ -851,13 +851,31 @@ input[type="number"].input::-webkit-outer-spin-button {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 16px;
+  padding: 12px;
   overflow-x: auto;
   text-align: center;
 }
+.prose .mermaid-tools:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.prose .mermaid-view {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
 .prose .mermaid-box svg {
+  display: block;
+  margin: auto;
   max-width: 100%;
   height: auto;
+}
+/* Mermaid's embedded stylesheet otherwise lets the arrow cross the label. */
+.prose .mermaid-view .edgeLabel rect.background {
+  fill: var(--panel) !important;
+  opacity: 1 !important;
 }
 /* A diagram that did not draw: the reason and a retry, then its source as code (left-aligned, not a broken layout). */
 .prose .mermaid-box.failed {

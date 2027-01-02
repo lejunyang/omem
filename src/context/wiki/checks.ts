@@ -1,3 +1,4 @@
+import { oldKey, type OldLinks } from "./planning/old-links.ts";
 import { evidenceText } from "./pages/links.ts";
 /**
  * Checks the host makes on a Wiki page an agent writes (write_page), before it is saved. Only what can
@@ -14,6 +15,8 @@ import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { liveId, readReference } from "../../kernel/peers/live-citations.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { isIndex, isWikiKnowledgePage } from "./pages/kind.ts";
+import { promotionReaders, teamPage } from "./proposals/links.ts";
+import { resolveAddress } from "../shared/addresses/resolve.ts";
 import { searchKind, writtenKinds } from "../search/rows/kinds.ts";
 import { findByWords } from "../search/rows/words.ts";
 import { queryTerms } from "../search/tokenize.ts";
@@ -66,11 +69,13 @@ async function target(app: App, spaceId: string, link: string): Promise<{ space:
  * Entries a rewritten home or folder page lost: pages it linked to that still exist and that the new
  * text neither links to nor reaches through the index page of a folder holding them.
  */
-export async function lostEntries(app: App, spaceId: string, slug: string, kind: string | undefined, before: string, after: string) {
+export async function lostEntries(app: App, spaceId: string, slug: string, kind: string | undefined, before: string, after: string,
+  scope: Pick<PageInput, "readable" | "writer"> = { readable: null }) {
   if (!isIndex(slug, kind)) return [];
   const key = (t: { space: string; slug: string }) => `${t.space}:${t.slug}`;
   const now = new Set((await seqMap(extractLinks(after, { space: spaceId, slug }), (l) => target(app, spaceId, l))).filter((t): t is { space: string; slug: string } => !!t).map(key));
   const lost: { link: string; space: string; slug: string; title: string }[] = [];
+  let audience: string[] | undefined, personal: boolean | undefined;
   for (const l of extractLinks(before, { space: spaceId, slug })) {
     const t = await target(app, spaceId, l);
     if (!t || now.has(key(t)) || (t.space === spaceId && t.slug === slug)) continue;
@@ -78,6 +83,15 @@ export async function lostEntries(app: App, spaceId: string, slug: string, kind:
     let reached = false;
     for (let d = folderOf(t.slug); d && !reached; d = folderOf(d)) reached = now.has(`${t.space}:${d}/index`);
     if (reached || lost.some((x) => key(x) === key(t))) continue;
+    // 提醒会露出标题，补回还会把链接重新发布。两次提交之间，用户和权限都可能变化。
+    if ((scope.readable && !scope.readable.includes(t.space)) || (scope.writer?.spaces && !scope.writer.spaces.includes(t.space))) continue;
+    audience ??= await promotionReaders(app, spaceId);
+    if (scope.writer && !audience.includes(scope.writer.userId)) audience.push(scope.writer.userId);
+    personal ??= (await findSpace(app, spaceId))?.kind === "personal";
+    const accessible = personal
+      ? await resolveAddress(app, { kind: "wiki", space: t.space, path: t.slug }, audience)
+      : await teamPage(app, t, audience);
+    if (!accessible) continue;
     const title = (await one<{ title: string }>(app.db, "select title from pages where id = ?", `${t.space}/${t.slug}`))?.title ?? t.slug;
     lost.push({ link: t.space === spaceId ? t.slug : `${t.space}:${t.slug}`, ...t, title });
   }
@@ -115,7 +129,7 @@ async function sameElsewhere(app: App, spaceId: string, source: { id: string; sp
 }
 
 /** Who writes the page (write_page): a share entry they cite they must read through the entry, within the run's spaces. */
-export type PageWriter = { userId: string; spaces: string[] | null };
+export type PageWriter = { userId: string; spaces: string[] | null; old?: OldLinks; strictScope?: boolean };
 
 /** Whether the writer may read the entry (sources/shared/access.ts `resolveEntry`): its state they may know, its text they may read. */
 async function writerReads(app: App, writer: PageWriter, c: EntryCite) {
@@ -137,7 +151,7 @@ async function writerReads(app: App, writer: PageWriter, c: EntryCite) {
  * limits), never by the original's personal space.
  */
 async function entryIssues(app: App, c: { ref: string; lineStart: number | null; lineEnd: number | null }, e: EntryCite, shared: boolean, pageReaders: string[], writer?: PageWriter): Promise<Issue[]> {
-  if (writer && !await writerReads(app, writer, e)) return [{ kind: "cite-missing", text: `找不到材料 src:${c.ref}：用 search / read_source 拿到材料 id 再引用` }];
+  if (writer && !writer.old?.has(oldKey(c)) && !await writerReads(app, writer, e)) return [{ kind: "cite-missing", text: `找不到材料 src:${c.ref}：用 search / read_source 拿到材料 id 再引用` }];
   const ref = `src:${e.entry.id}`;
   if (e.state === "revoked") return [{ kind: "cite-revoked", text: `${ref} 的${ENTRY_REVOKED}：换成现有的依据或去掉这条引用` }];
   if (e.state === "gone") return [{ kind: "cite-deleted", text: `${ref} 的${ORIGINAL_GONE}：换成现有的依据或去掉这条引用` }];
@@ -197,7 +211,7 @@ export async function citeIssues(app: App, spaceId: string, body: string, writer
     // Resolved the way the page index resolves it (an id, a merged id, a path in this space or anywhere).
     const ref = await resolveSourceRef(app, spaceId, c.ref);
     const s = ref ? await one<{ id: string; space_id: string; uri: string; title: string; hash: string; text: string; deleted_at: string | null }>(app.db, "select id, space_id, uri, title, hash, text, deleted_at from sources where id = ?", ref.id) : null;
-    if (!s) {
+    if (!s || writer?.strictScope && writer.spaces && !writer.spaces.includes(s.space_id) && !writer.old?.has(oldKey(c))) {
       out.push({ kind: "cite-missing", text: `找不到材料 src:${c.ref}：用 search / read_source 拿到材料 id 再引用` });
       continue;
     }
@@ -294,7 +308,7 @@ export async function checkPageContent(app: App, input: PageInput) {
   let body = input.body;
   const fixes: string[] = [];
   if (input.before !== null) {
-    const lost = await lostEntries(app, input.spaceId, input.slug, input.kind, input.before, body);
+    const lost = await lostEntries(app, input.spaceId, input.slug, input.kind, input.before, body, input);
     if (lost.length && input.restoreLost) {
       body = restoreEntries(body, lost);
       fixes.push("lost-entries");

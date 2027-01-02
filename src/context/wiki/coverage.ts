@@ -12,7 +12,7 @@ import { levelSql } from "../sources/intake/level-sql.ts";
 import { citeCounts } from "../sources/links/cites.ts";
 import { docTokens } from "../sources/links/doc-links.ts";
 import { tightKinds } from "./distill/page-sources.ts";
-import { wikiWritesItself } from "./auto-writing.ts";
+import { allowsPageWriting, wikiWritesItself } from "./auto-writing.ts";
 import { generateWiki } from "./generate.ts";
 import { outlineHeld } from "./outline/state.ts";
 
@@ -103,7 +103,8 @@ export async function runCoverage(app: App, opts: { nightly: true } | { spaceId:
   const { coverage: { nightly, perSpace }, distill: { writing } } = app.config.wiki;
   const auto = "nightly" in opts;
   if (auto && !wikiWritesItself(app)) return [];
-  const spaces = auto ? await seqFilter(await listSpaces(app), async s => (writing.personal || s.kind !== "personal") && s.settings.autoOrganize !== false && !await outlineHeld(app, s.id)) : [await getSpace(app, opts.spaceId)];
+  const spaces = auto ? await seqFilter(await listSpaces(app), async s => allowsPageWriting(s) &&
+    (writing.personal || s.kind !== "personal") && s.settings.autoOrganize !== false && !await outlineHeld(app, s.id)) : [await getSpace(app, opts.spaceId)];
   if (!auto && ["repo", "worktree"].includes(spaces[0].kind)) throw new HttpError(400, "代码空间不运行重点文档补写");
   // 夜里补写的页面由规划或写作的运行建，来由都是推测；这类名额收紧时一晚少写一半（distill/page-sources.ts）。本人手动补写的不受影响。
   const tight = auto && await seqSome(["wiki-plan", "wiki-write"], async kind => (await tightKinds(app)).has(kind));

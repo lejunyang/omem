@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../src/main.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { ensureDefaultSchedules, listSchedules, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity, personalSpaceId, updateUser } from "../../../src/core/users.ts";
 import { __testHandlers, getRun, runUser } from "../../../src/kernel/agent/run/runs.ts";
 import { coverageFor, runCoverage } from "../../../src/context/wiki/coverage.ts";
@@ -150,10 +150,14 @@ describe("重点文档覆盖", () => {
 
   it("skips autoOrganize=false and code spaces at night; explicit manual runs still work in an opted-out space", async () => {
     await createSpace(app, { id: 'off', name: '项目 A' }); await createSpace(app, { id: 'repo', name: '仓库 A', kind: 'repo' });
+    await createSpace(app, { id: "manual", name: "项目 B" });
+    await updateSpace(app, "manual", { settings: { wikiAutoWrite: false, autoOrganize: true } });
+    await doc("manual-doc", "manual");
     await run(app.db, "update spaces set settings = '{\"autoOrganize\":false}' where id='off'");
     await doc('off-doc', 'off'); await doc('code-doc', 'repo'); await doc('allowed');
     expect((await runCoverage(app, { nightly: true })).flatMap((r) => r.sourceIds)).toEqual(['allowed']);
     expect((await runCoverage(app, { userId: "owner", spaceId: 'off' }))[0].sourceIds).toEqual(['off-doc']);
+    expect((await runCoverage(app, { userId: "owner", spaceId: "manual" }))[0].sourceIds).toEqual(["manual-doc"]);
     await expect(() => runCoverage(app, { userId: "owner", spaceId: 'repo' })).rejects.toThrow('代码空间');
   });
 

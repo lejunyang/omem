@@ -2,7 +2,7 @@
 
 空间的**目录提纲**规定 Wiki 收什么、栏目顺序、页面类型、目录路径和正文写法。栏目总数不限。新空间建议从三到六个栏目开始。一个栏目可以包含多个子目录，也可以单独为子目录指定栏目。旧路径和归栏分别维护，见[目录和引用](wiki-portability.md)。
 
-代码在 `src/context/wiki/outline/`：`schema.ts`（数据形状）、`sections.ts`（栏目文件）、`field-list.ts`、`fields.ts`、`values.ts` 和 `inspection.ts`（字段）、`contents.ts` 和 `open.ts`（现查的内容、打开一栏）、`search.ts` 和 `asked.ts`（在这一栏里查）、`convert.ts`（旧写法怎么换）、`templates.ts`（内置模板）、`pages.ts`（页面归哪个栏目、环境里的目录、复查）、`planning.ts`（规划和写作的任务文字、检查交回的计划）、`proposal.ts` 和 `revisions.ts`（提议）、`samples.ts`（样张和接着写的提问）、`state.ts`（自动规划要不要先等着）、`progress.ts`（走到哪一步，给网页看）、`gate.ts` 和 `sweep.ts`（该不该单独成页，见第 4 节）。工具在 `tools/outline.ts`，接口在 `http/outline.ts`。
+代码在 `src/context/wiki/outline/`：`schema.ts`（数据形状）、`sections.ts`（栏目文件）、`field-list.ts`、`fields.ts`、`values.ts` 和 `inspection.ts`（字段）、`contents.ts` 和 `open.ts`（现查的内容、打开一栏）、`search.ts` 和 `asked.ts`（在这一栏里查）、`writing.ts`（沿用另一栏的文章写法）、`convert.ts`（旧写法怎么换）、`templates.ts`（内置模板）、`pages.ts`（页面归哪个栏目、环境里的目录、复查）、`planning.ts`（规划和写作的任务文字、检查交回的计划）、`proposal.ts` 和 `revisions.ts`（提议）、`samples.ts`（样张和接着写的提问）、`state.ts`（自动规划要不要先等着）、`progress.ts`（走到哪一步，给网页看）、`gate.ts` 和 `sweep.ts`（该不该单独成页，见第 4 节）。工具在 `tools/outline.ts`，接口在 `http/outline.ts`。
 
 ## 1. 栏目文件
 
@@ -123,6 +123,8 @@ search:
 
 固定的九个字段换成中文名：`usage` 适用场景、`scope` 适用范围、`warning` 易混条件、`meaning` 含义、`grain` 统计粒度、`timezone` 业务时区、`filter` 筛选和去重、`join` 关联规则、`verification` 核对方法。页面上的 `mappingRevision` 不再用，留着也不起作用。场景包里的栏目模板、升级时还没决定的提纲提议不自动换，要改成新写法或重新起草。
 
+用 `templateFrom` 沿用别的栏写法的，文件里仍然只有引用。来源那一栏的 `mappings` 换成 `fields` 后，沿用的栏目读到的就是新的字段。它自己写过的 `definitions`、`views` 换成自己的 `contents`。
+
 ### 目录改名
 
 只改显示名时编辑栏目的 `name`，保留 `folder`。子目录按完整路径匹配栏目。没有对应栏目时用该目录 `index` 的标题，缺少标题才退回目录本身的名字。没有提纲时，目录整理可以给只有英文路径的中文目录补目录首页。
@@ -173,6 +175,27 @@ search:
 
 数据口径以提纲为准（[accepts.ts](../../../src/context/metrics/accepts.ts)）：有一个栏目的 `contents` 列了 `definitions` 就可写入，去掉最后一个时保留已发布正文。规划或更新插件模板不会改动已复制到空间的栏目。去掉展示位置不会修改画像和工作线的原记录。
 
+### 先调查业务，再决定写哪些页
+
+[规划预览](../../../src/context/wiki/planning/preview.ts)沿用 `wiki-plan`。已有页的网页入口默认请求 `autoWrite=false`。命令行用 `--no-write`，工具用 `auto_write=false`。这条路径只给调查工具与 `submit_plan`，不刷新代码索引、不起提议、不改首页和正文。规划记录和阅读进度照常保存。空库要写页仍先走提纲和样张。
+
+- 材料分支的 [阅读进度](../../../src/context/wiki/planning/coverage.ts) 按发起用户、目标 Wiki、材料空间分开。只有规划角色实际读到的非空原文才记录。目录标题、搜索命中和自述不计。记录只留版本与分支路径的摘要。`unread` 包含未读与已变，`changed` 只取已变。
+- [业务归属](../../../src/context/wiki/planning/domains.ts) 结合用户可见的上下级和相关空间，给规划者已有分工和最近的调查线索。`submit_plan.domains` 可交名称、别名、边界、主文归属、分支编号和下一步。编号按当前权限重查，归其他空间的主题不能以该业务名在本空间排写。业务判断和未查原因由规划者说明。
+- `GET /api/wiki/:space/planning` 查看本人最近的预览，可传 `run` 取指定运行。`GET /api/wiki/:space/planning/branches` 按 `under` 展开，按 `after` 翻页。`POST /api/wiki/:space/planning/write` 只接收 `runId`、`revision` 和 `slugs`。写作仍用原计划的身份、来源和页面要求。每批按实际选中的页创建写作与核对记录，过期或重复提交不排任务。
+- 选中的每一页各有一个写作任务。工具按运行的空间和目标路径限制写入，核稿时也只能修订本页。计划中的其他页面可以供调查，等发布后再链接。
+- 共享空间的自动关联跳过个人空间和临时工作区。原文行段按当前身份和分享入口提供，个别原件失效时只隐藏受影响的选题，提交时逐页重查。写作和核稿沿用这次调查的范围。
+- 默认来源以外的[旧页引用](../../../src/context/wiki/planning/old-evidence.ts)只核对已有页面及其确定的行段。按原运行上限、页面修订、分享入口、当前访问权和全体用户重新核验，不能借它检索另一个空间。明确指定来源空间或限制到指定原件时不附加旧依据。原来的跨空间 Wiki 链接可以保留，不附上对方页面正文。
+
+### 多个栏目使用同一套写法
+
+栏目文件的 `templateFrom` 引用本空间另一个栏目编号，文件里只留这一项，写法读的时候现取（[writing.ts](../../../src/context/wiki/outline/writing.ts)）。
+
+| 沿用 | 各栏自己写 |
+| --- | --- |
+| `kind`、`body`、`limits`、`fields` | 名称、目录、收录范围、读者、`contents`、`search`、`sample`、`recheck` |
+
+解除引用保留当下的有效写法。检查缺失、自引、循环和修订冲突，修改来源前可预览受影响的栏目。沿用时另外填了左边任何一项，存的时候退回。
+
 ### 调整已有提纲
 
 `generateWiki` 在起草时记下整份提纲的修订，已有栏目时必须写调整要求。规划者只交 `submit_outline(edits)`。每条指定一个编号和 `add`、`update` 或 `remove`。新增和修改复用单栏目校验，未列出的栏目不重写。删除最后一栏也要在提议中明示。
@@ -194,6 +217,8 @@ search:
 - [整理者](../../../src/context/wiki/roles/wiki-organizer.md)读取提纲、现有目录、导读和同题原文，通过 `submit_organization` 为每个编号指定栏目及相对目录，或给出保留理由。已设提纲时不给直接移动和写页工具。
 - [执行时](../../../src/context/wiki/organize/apply.ts)重查运行主体、权限、提纲、本批修订、字段要求和路径冲突。移动、栏目、别名、反向链接、检索索引、未决问题、进度和审计一起提交。保留原来的证据行段、分享入口和引用版本。出错回退本批，进度不前移。回退只清理本次新建的空目录，保留预建目录和前面批次还要恢复文件的目录。
 - 同空间移动会把页面向量和问法向量一同迁到新地址。标题、摘要、各段的内容指纹和行号完全匹配时更新索引版本。因改链等原因不匹配的页面保留原向量供查询，后台按原流程补算发生变化的段落。
+
+早期案例有些依赖路径识别。在提纲中从旧路径移到业务的案例栏目时，显式补记 `kind=case`，文件和索引一起修改。普通文章不能借移动变成案例。
 
 导读优先放在目录的 `index`。同一目录有多篇导读时，标明 `kind=index` 的可保留独立文件名。仅靠路径识别的目录首页必须保留 `/index`。
 
@@ -217,6 +242,8 @@ search:
 **套用内置模板的空间**也先出样张。空间有提纲、一页都没有、也没有栏目写了 `sample` 时，第一次规划交回来的计划里每个栏目只先写第一页，之后和上面第 3、4 步走同一套代码（`outline/samples.ts`），只是其余的页来自这次规划交的计划。目录说明页不算页。点名写某几页（`generateWiki` 传 `pages`）不受影响。
 
 样张写好、有人确认之前，每晚的自动补写都不动这个空间（`outlineHeld`）。
+
+单个空间可设 `settings.wikiAutoWrite=false`。调度前先把该空间的页面与案例提名标为暂缓，保留明确要求写的提名。重点文档和未决问题在分配当晚额度前排除这个空间。抽检保留结果，暂停自动交回改稿。空间的代码同步、目录整理、材料变更检查及其他种类的提名各自决定。
 
 进展不另外建表：提议在 `proposals`，这一批样张是一次生成（`wiki-gen:<id>`，`samples` 记它来自哪份提议或哪次规划），写作运行的 `input.sample` 标明是样张，提问的处理是 `wiki-outline-samples`。
 

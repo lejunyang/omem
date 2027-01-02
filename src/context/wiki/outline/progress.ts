@@ -35,7 +35,7 @@ export async function outlineProgress(app: App, spaceId: string, userId: string)
   const last = await lastOutline(app, spaceId);
   if (last && OPEN.has(last.state)) return { step: "proposed", ...await proposal(last.id) };
   const run = await one<{ id: string; status: string; input: string; created_at: string }>(app.db, "select id, status, input, created_at from runs where kind = 'wiki-plan' and space_id = ? order by created_at desc limit 1", spaceId);
-  const drafting = !!run && run.created_at > (last?.created_at ?? "") && (await isNewWiki(app, spaceId) || JSON.parse(run.input).outline === true);
+  const drafting = !!run && !JSON.parse(run.input).preview && run.created_at > (last?.created_at ?? "") && (await isNewWiki(app, spaceId) || JSON.parse(run.input).outline === true);
   if (drafting && (run.status === "queued" || run.status === "running")) return { step: "drafting", runId: run.id };
   if (drafting && run.status !== "done") return { step: "failed", runId: run.id };
   if (listSections(app, spaceId).length) {

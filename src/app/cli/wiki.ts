@@ -33,8 +33,10 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
     .description("调查空间并规划目录，随后逐页写作")
     .option("-f, --focus <text>", "重点或用户")
     .option("--no-write", "只规划不写")
+    .option("--branch <keys...>", "只调查所选材料分支，填本空间查到的 under")
     .action(async (sp, o) => {
-      const r = await runJob((app, userId) => generateWiki(app, { userId, spaceId: sp, focus: o.focus, autoWrite: o.write }), { stream: false, children: true });
+      const r = await runJob((app, userId) => generateWiki(app, { userId, spaceId: sp, focus: o.focus, autoWrite: o.write, branches: o.branch }), { stream: false, children: true });
+      if (!o.write) console.log(`规划运行 ${r.id}。可在 Wiki 的“规划/更新目录”里选择要写的页。`);
       console.log((r.output as { summary?: string }).summary ?? "");
     });
   wiki

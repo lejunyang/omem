@@ -174,6 +174,23 @@ it("只收本批编号，禁止冒用子栏目、案例和别名；原地归栏�
   expect((await readPage(app, space, item.slug)).meta).toMatchObject({ kind: "concept", section: "train" });
 });
 
+it("按旧路径识别的案例改放业务子目录后，原件和索引仍按案例读取", async () => {
+  await saveSection(app, space, "issues", { name: "车票排查", folder: "rules/rail/排查", templateFrom: "cases",
+    answers: "扣款后找不到票", when: "查故障" }, userId);
+  await put("cases/paid", "已扣款没出票", "cases", "reference", "核对订单和支付流水。");
+  const s = await scan(), job = await start();
+  const { batch } = await nextBatch(app, s, job.id, true);
+  expect(s.pages[0].example).toBe(true);
+  const plan = planSchema.parse({ batch: batchKey(batch), groups: [{ pages: [1], section: "issues", reason: "办理车票时遇到的问题" }] });
+  await setRunOutput(app, job.id, { directoryBatch: batch, directoryPlan: plan });
+  expect(await applyOrganization(app, job.id, space, userId)).toMatchObject({ moved: 1 });
+  const target = "rules/rail/排查/paid";
+  expect(await resolveSlug(app, space, "cases/paid")).toBe(target);
+  expect((await readPage(app, space, target)).meta).toMatchObject({ kind: "case", section: "issues" });
+  expect((await scan()).pages).toMatchObject([{ slug: target, kind: "case", example: true, flags: [] }]);
+  expect(await all(app.db, "select kind from pages where space_id=? and slug=?", space, target)).toEqual([{ kind: "case" }]);
+});
+
 it("交回后页面或提纲发生变化，整批中止，事务失败也不推进检查进度", async () => {
   await put("old/one", "第一条", "rules");
   await put("old/two", "第二条", "rules");

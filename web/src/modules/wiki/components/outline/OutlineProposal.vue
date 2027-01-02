@@ -4,7 +4,7 @@ import { toast } from "../../../../store";
 import type { Proposal } from "../../../improve/lib/proposals";
 import Icon from "../../../../ui/Icon.vue";
 import RichText from "../../../../ui/RichText.vue";
-import { changesText, draftsChange, draftsProblem, toDraft, type Draft, type PlannedPage, type ProposedSection } from "../../lib/outline";
+import { changesText, chooseWriting, draftPreview, draftsChange, draftsProblem, toDraft, type Draft, type PlannedPage, type ProposedSection } from "../../lib/outline";
 import { managesSpace, useOutline, usePageKinds } from "../../lib/outline-state";
 import OutlineStep from "./OutlineStep.vue";
 import SectionCard from "./SectionCard.vue";
@@ -31,7 +31,13 @@ function drop(d: Draft) {
   if (open.value === d.from.id) open.value = null;
 }
 /** 收起时看的是改过的样子。 */
-const shown = (d: Draft) => draftsChange([{ ...d, off: false }]).sections[0];
+const sections = computed(() => draftPreview(drafts.value));
+const shown = (d: Draft) => sections.value.find(s => s.id === d.from.id)!;
+function edit(d: Draft) {
+  // 来源栏目可能刚在这份草稿里改过，打开时取它现在的写法。
+  if (d.form.templateFrom) chooseWriting(d.form, sections.value, d.form.templateFrom);
+  open.value = d.from.id;
+}
 function reset() {
   drafts.value = change.value.sections.map(toDraft);
   open.value = null;
@@ -68,7 +74,7 @@ const step = computed(() => (outline.value?.progress?.proposalId === props.propo
       <div v-else class="card pad">
         <template v-if="open === d.from.id">
           <div class="forms">
-            <SectionForm v-model="d.form" :kinds="kinds" />
+            <SectionForm v-model="d.form" :kinds="kinds" :sections="sections" :editing="d.from.id" />
             <SectionFields v-model="d.form" :space="space" :before="null" />
             <SectionContents v-model="d.form" :space="space" />
             <SectionSearch v-model="d.form" />
@@ -83,10 +89,10 @@ const step = computed(() => (outline.value?.progress?.proposalId === props.propo
           </div>
           <div class="row"><span class="spacer" /><button type="button" class="btn sm" @click="open = null">改好了，收起</button></div>
         </template>
-        <SectionCard v-else :space="space" :section="shown(d)" :kinds="kinds" sample-title="看这一页">
+        <SectionCard v-else :space="space" :sections="sections" :section="shown(d)" :kinds="kinds" sample-title="看这一页">
           <template v-if="editable" #actions>
             <button v-if="left > 1" type="button" class="btn ghost sm" @click="drop(d)">去掉</button>
-            <button type="button" class="btn sm" @click="open = d.from.id">改</button>
+            <button type="button" class="btn sm" @click="edit(d)">改</button>
           </template>
           <div v-if="d.pages.length" class="todo">
             <span class="small muted">打算写的页</span>

@@ -1,6 +1,7 @@
 import { checkedPage, installMoves, moveText, type Change } from "./pages/move-files.ts";
 import { moveIndex, type EditedPage } from "./pages/move-index.ts";
 import { pageConflict } from "./pages/revision.ts";
+import { needsCaseKind } from "./pages/kind.ts";
 import { rewriteLinks } from "./pages/links.ts";
 import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -316,6 +317,8 @@ export async function movePages(app: App, spaceId: string, input: PageMove[], op
       } else if (placement && meta.section !== placement.section) {
         meta.section = placement.section;
       }
+      if (placement && !placement.guide && outline?.sections.some(s => s.id === placement.section && s.kind === "case")
+          && needsCaseKind(spaceId, from, to, meta.kind)) meta.kind = "case";
       if (from !== to) {
         const owned = active.get(from);
         const prior = aliasesOf(meta).filter(a => owned?.has(a));
