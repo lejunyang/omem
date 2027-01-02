@@ -134,7 +134,8 @@ describe("chats of an earlier cut", () => {
     let lines = talk(200);
     const id = await save(app, "oc_busy", lines);
     await cutAsBefore(app, id, VECTOR);
-    const some = async () => recutSome(app, (await planRecut(app, id))!, 5);
+    // So few at a time that it is not through before the last change, whichever of the two writes first: from then on a change only cuts its own segment again.
+    const some = async () => recutSome(app, (await planRecut(app, id))!, 3);
     for (let round = 0; await chatsToRecut(app) && round < 100; round++) {
       if (round < 12) {
         lines = [...lines.map((l, i) => (i === (round * 37) % 200 ? line(i, `，第 ${round} 次改`) : l)), ...talk(1, lines.length)];

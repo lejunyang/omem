@@ -345,17 +345,24 @@ describe("answers in groups and where thinking bubbles go", async () => {
 
   it("只 @ 机器人时带上最近的群聊，引用原文只作参考，访客仍由门卫把关", async () => {
     const chat = "oc_mention_only", sender = "ou_owner";
-    const lastPrompt = () => JSON.parse(readFileSync(promptLog, "utf8").trim().split("\n").at(-1)!) as string;
+    const log = () => (existsSync(promptLog) ? readFileSync(promptLog, "utf8").split("\n").filter(Boolean) : []);
+    let seen = log().length;
+    /** All that was asked since the last look: the summary of another conversation may come after it. */
+    const asked = () => {
+      const all = log(), now = all.slice(seen);
+      seen = all.length;
+      return now.map((l) => JSON.parse(l) as string).join("\n");
+    };
     await send(event({ chat, sender, id: "om_context", text: "测试环境什么时候恢复？", atBot: false }));
     await send(event({ chat, sender, id: "om_bare", text: " \n " }));
-    expect(lastPrompt()).toContain("测试环境什么时候恢复");
+    expect(asked()).toContain("测试环境什么时候恢复");
     expect(answerTo("om_bare")?.content).toContain("追问");
     for (const [id, from] of [["om_bare_reply", sender], ["om_bare_guest", "ou_bare_guest"]]) {
       const e = event({ id, chat, sender: from, text: "" });
       Object.assign(e.message, { parent_id: "om_quoted" });
       await send(e);
       expect(answerTo(id)?.content).toContain(`<at id=${from}></at>`);
-      expect(lastPrompt()).toContain("/new 项目 A 的排期");
+      expect(asked()).toContain("/new 项目 A 的排期");
     }
     const guest = await guestRun("om_bare_guest");
     expect(guest.input.context).toContain("/new 项目 A 的排期");
