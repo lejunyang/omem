@@ -99,7 +99,8 @@ describe("dedicated question replacement APIs", async () => {
     const m = await supersede(app, original.id, { content: "核对版本再检查声明", asks: [ask] });
     await run(app.db, "update memories set reviewed_at='2026-12-01',review_verdict='rewrite',reviewed_by='reviewer',review_note='原结论' where id=?", m.id);
     await run(app.db, "update search_rows set embedding=? where item=? and part='body'", new Uint8Array([1, 2, 3]), m.id);
-    const body = () => all(app.db, "select id,text,version,hex(embedding) vector from search_rows where item=? and part='body'", m.id);
+    const body = async () => (await all<{ id: number; text: string; version: string; embedding: Uint8Array }>(app.db, "select id,text,version,embedding from search_rows where item=? and part='body'", m.id))
+      .map(({ embedding, ...row }) => ({ ...row, vector: [...embedding] }));
     const [{ version: _, ...indexed }] = await body();
     const before = (await one<Record<string, unknown>>(app.db, "select * from memories where id=?", m.id))!;
     const history = await memoryHistory(app, m.id);
@@ -111,7 +112,7 @@ describe("dedicated question replacement APIs", async () => {
     expect({ ...after, asks: before.asks, updated_at: before.updated_at }).toEqual(before);
     expect((await memoryHistory(app, m.id)).map(x => x.id)).toEqual(history.map(x => x.id));
     expect(await one(app.db, "select count(*) n from memories")).toEqual(count);
-    expect(await body()).toMatchObject([{ ...indexed, vector: "010203" }]);
+    expect(await body()).toMatchObject([{ ...indexed, vector: [1, 2, 3] }]);
     expect(await questions(m.id)).toEqual([{ text: nextAsk }]);
     expect(await worded(m.id)).toHaveLength(1);
     expect((await server.inject({ method: "PUT", url, payload: { asks: [] } })).json()).toEqual({ asks: [] });

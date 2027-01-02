@@ -181,7 +181,7 @@ describe.skipIf(!!reason)("pg_textsearch TextIndex", () => {
       { id: "9101", spaceId: "project-a", titleTerms: terms("退款 café refundPayment the"), bodyTerms: [] },
       { id: "9102", spaceId: "project-a", titleTerms: [], bodyTerms: terms("退款 café refundPayment the") },
     ];
-    for (const record of records) await run(db, "insert into search_rows(id,kind,item,part,space_id,at,title) values(?,'pages',?,'body',?,'2026-01-01','')", Number(record.id), `project-a/${record.id}`, record.spaceId);
+    for (const record of records) await run(db, "insert into search_rows(id,kind,item,part,space_id,at,version,text) values(?,'pages',?,'body',?,'2026-01-01','','')", Number(record.id), `project-a/${record.id}`, record.spaceId);
     await index.put("row", records);
     expect((await index.query("row", { terms: ["the"], weights: [4, 1], limit: 10 })).map(r => r.id)).toEqual(["9101", "9102"]);
     expect((await index.query("row", { terms: ["the"], weights: [1, 4], limit: 10 })).map(r => r.id)).toEqual(["9102", "9101"]);
