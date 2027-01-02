@@ -43,10 +43,10 @@ export function definitionFile(app: App, location: Location, create = false) {
   return file;
 }
 
-export async function definitionBinding(app: App, id: string): Promise<Binding | null> {
-  const row = await one<{ space_id: string; uri: string; file_hash: string; index_hash: string }>(app.db,
-    "select space_id,uri,file_hash,index_hash from definition_files where source_id=?", id);
-  return row ? { space: row.space_id, uri: row.uri, hash: row.file_hash, index: row.index_hash } : null;
+export async function definitionBinding(app: App, id: string): Promise<Binding & { at: string } | null> {
+  const row = await one<{ space_id: string; uri: string; file_hash: string; index_hash: string; updated_at: string }>(app.db,
+    "select space_id,uri,file_hash,index_hash,updated_at from definition_files where source_id=?", id);
+  return row ? { space: row.space_id, uri: row.uri, hash: row.file_hash, index: row.index_hash, at: row.updated_at } : null;
 }
 
 export type DefinitionRow = Location & { id: string; text: string; hash: string; visibility: string; updatedAt: string; deleted: boolean;
