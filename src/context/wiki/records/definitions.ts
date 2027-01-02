@@ -32,7 +32,7 @@ export async function useWikiDefinitions(app: App, space: string, user: string) 
 
 export async function checkDefinitionHome(app: App, space: string) {
   if (!await available(app, space) || !acceptsDefinitions(app, space))
-    throw new HttpError(409, "这个空间未收录数据口径。请按材料和业务归属查找已启用的空间，或在目录提纲中为相应栏目打开「收录数据口径」。");
+    throw new HttpError(409, "这个空间未收录数据口径。请按材料和业务归属查找已启用的空间，或在目录提纲里给相应栏目的“打开时另外列出”加上“口径”。");
 }
 
 /** 在一批正文里复用授权和地址。只有原件身份、受众和原有行号都能保留时才改写链接。 */
