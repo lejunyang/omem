@@ -300,7 +300,7 @@ if (serveOnly || !only || only.some(name => ["wiki-section", "wiki-section-field
   const section = "rules";
   for (const [slug, title, summary, body] of [
     ["receipts", "退款到账日期", "对账按实际到账日，不按申请日", "## 什么时候用\n\n对账按实际到账日统计。\n\n## 生效日期\n\n2026-10-08\n\n## 适用渠道\n\n都算\n\n## 注意事项\n\n原路退回可能晚一天到账。"],
-    ["parts", "部分发货退款", "只退已经发出的那几行，没发货的走取消", "## 什么时候用\n\n部分发货时只退未发的部分。\n\n## 生效日期\n\n2026-12-01\n\n## 适用渠道\n\n商城"],
+    ["parts", "部分发货退款", "还没发货的几件先退，已发的等退货", "## 什么时候用\n\n部分发货时只退未发的部分。\n\n## 生效日期\n\n2026-12-01\n\n## 适用渠道\n\n商城"],
     ["cost", "退回运费", "已发货的包裹单独算运费", "## 适用渠道\n\n小店\n\n## 注意事项\n\n已发货的包裹单独算运费。"],
   ]) await writePage(app, "shop", "refund/" + slug, { meta: { title, summary, kind: "guide", section }, body }, { actor: "user" });
   await saveSection(app, "shop", section, { ...opt, fields: [

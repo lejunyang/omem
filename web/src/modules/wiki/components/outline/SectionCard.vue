@@ -23,8 +23,7 @@ const rules = computed(() => {
     <header>
       <h3>{{ section.name }}</h3>
       <span v-if="pages !== undefined" class="muted small nowrap" title="按页面中记录的栏目统计，不含目录页、口径、画像和工作线">{{ `已归栏 ${pages} 页` }}</span>
-      <span class="spacer" />
-      <slot name="actions" />
+      <span v-if="$slots.actions" class="acts"><slot name="actions" /></span>
     </header>
     <p class="answers">{{ section.answers }}</p>
     <dl class="small">
@@ -70,6 +69,13 @@ h3 {
 }
 .nowrap {
   white-space: nowrap;
+}
+/* 摆不下时整组换到下一行，不单独掉一个按钮。 */
+.acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 .sec p {
   margin: 0;

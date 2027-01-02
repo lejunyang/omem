@@ -36,7 +36,8 @@ export function registerItemContents() {
       const rows = await seen(input, undefined, input.where.status ? ITEM[input.where.status] : "active");
       return rows && { rows: rows.slice(0, input.limit).map(i => ({
         ref: "item:" + i.id, title: i.title, status: itemStatus[i.status], updatedAt: i.updatedAt,
-        note: [kindLabel[i.kind], i.dueAt && `截止 ${zonedParts(i.dueAt, input.app.config.timezone).date}`].filter(Boolean).join("，"),
+        // 普通事项的类别叫“待办”，和“进行中”放在一起看着矛盾。
+        note: [i.kind !== "todo" && kindLabel[i.kind], i.dueAt && `截止 ${zonedParts(i.dueAt, input.app.config.timezone).date}`].filter(Boolean).join("，"),
       })) };
     },
   });

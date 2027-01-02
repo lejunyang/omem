@@ -176,7 +176,7 @@ h1 { font: 700 32px/1.35 var(--serif); letter-spacing: -.01em; margin: 0 0 10px;
 /* 旁边摆得下时不用跳。 */
 .jump { display: none; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; }
-.day { width: 150px; }
+.filters .day { width: 150px; }
 .num { width: 110px; }
 .words { flex: 1 1 160px; max-width: 240px; min-width: 0; }
 .filters button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }

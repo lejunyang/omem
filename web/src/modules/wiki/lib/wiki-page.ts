@@ -302,13 +302,13 @@ export function useWikiPage() {
   const staleSources = computed(() => page.value?.context.sources.filter((s) => s.stale || s.deleted) ?? []);
   const titles = computed(() => Object.fromEntries(pages.value.map((p) => [p.slug, p.title])));
   const pageStale = computed(() => !!page.value && stalePageList.value.some((p) => p.slug === page.value!.slug));
-  type Folder = { path: string; title: string; slug?: string; count: number; depth: number };
+  type Folder = { path: string; title: string; slug?: string; /** 点它的名字打开哪里。 */ to?: string; count: number; depth: number };
   const folders = computed(() => {
     const out: Folder[] = [];
     const walk = (ns: NavNode[], depth: number) => {
       for (const n of ns) {
         if (n.folder === undefined) continue;
-        out.push({ path: n.folder, title: n.title, slug: n.slug, count: n.count ?? 0, depth });
+        out.push({ path: n.folder, title: n.title, slug: n.slug, to: navTarget(n), count: n.count ?? 0, depth });
         walk(n.children, depth + 1);
       }
     };
@@ -321,7 +321,7 @@ export function useWikiPage() {
     return parts.map((_, i) => {
       const path = parts.slice(0, i + 1).join("/");
       const f = folders.value.find((x) => x.path === path);
-      return { title: f?.title ?? parts[i], slug: f && navTarget(f) };
+      return { title: f?.title ?? parts[i], slug: f?.to };
     });
   });
   const topFolders = computed(() => records.tree.filter((n) => n.folder !== undefined));

@@ -27,7 +27,7 @@ const options = computed(() => [
 <template>
   <div v-if="moduleOn('wiki') && (list?.length || modelValue)" class="section-pick small" title="对话或运行开头列的材料，先从这一栏里挑，别处的照样有">
     <span class="muted">先看栏目</span>
-    <UiSelect :model-value="modelValue ?? ''" size="sm" :variant="variant" :disabled="disabled" :options="options" :aria-label="`${of}先看哪个栏目`" @change="v => emit('update:modelValue', v)" />
+    <UiSelect :model-value="modelValue ?? ''" size="sm" :width="variant === 'inline' ? undefined : '240px'" :variant="variant" :disabled="disabled" :options="options" :aria-label="`${of}先看哪个栏目`" @change="v => emit('update:modelValue', v)" />
   </div>
 </template>
 
