@@ -12,7 +12,9 @@ import { mergeSources } from "../../../../src/context/sources/links/duplicates.t
 import { pageBase, writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../../../../src/context/wiki/store.ts";
 import { remember, updateMemoryText, replaceMemoryAsks, supersede, retract, reindexMemory } from "../../../../src/context/memory/store.ts";
 import { saveReqs, reindexReqs } from "../../../../src/context/items/work/requirements.ts";
+import { reconcileRows } from "../../../../src/context/search/rows/store.ts";
 import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
+import { textIndex } from "../../../../src/context/search/text-index.ts";
 import { closeReadProcess } from "../../../../src/context/search/read-process.ts";
 import { matchQuery } from "../../../../src/context/search/tokenize.ts";
 
@@ -39,6 +41,15 @@ async function indexState(app: Awaited<ReturnType<typeof sqliteTestApp>>) {
   }
   result.search_rows = await all(app.db, "select id,kind,item,part,space_id,live,title,also,text from search_rows order by id");
   return result;
+}
+
+/** After any number of writes, edits, moves and deletes the rows and their words are what starting over from the pages, memories and requirements would give. */
+async function sameFromScratch(app: Awaited<ReturnType<typeof sqliteTestApp>>, kept: Awaited<ReturnType<typeof indexState>>) {
+  expect(await reconcileRows(app)).toBe(0);
+  await run(app.db, "update search_rows set version = ''");
+  expect(await reconcileRows(app)).toBeGreaterThan(300);
+  await (await textIndex(app)).rebuild("row");
+  expect(await indexState(app)).toEqual(kept);
 }
 
 async function rawCandidates(app: Awaited<ReturnType<typeof sqliteTestApp>>) {
@@ -74,6 +85,11 @@ describe("SQLite text index compatibility", () => {
     const captured: Record<string, unknown> = {};
     const sources: string[] = [], memories: string[] = [], requirements: string[] = [];
     const save = (ops: Parameters<typeof saveReqs>[1]) => saveReqs(app, ops, { by: "user", label: "本人" }, { canRead: () => {}, canWrite: () => {}, defaultSpace: "project-a" });
+    const stage = async () => {
+      const state = { index: await indexState(app), raw: await rawCandidates(app), search: await results(app) };
+      await sameFromScratch(app, state.index);
+      return state;
+    };
     try {
       for (const id of ["project-a", "project-b"]) await createSpace(app, { id, name: id, kind: "project" });
       for (let i = 0; i < 120; i++) {
@@ -83,7 +99,7 @@ describe("SQLite text index compatibility", () => {
         memories.push((await remember(app, { spaceId, kind: "fact", subject: `${text} ${i}`, content: `${text} ${"结论 ".repeat(i % 6 + 1)}`, asks: [`怎样核对${text}`], tags: ["标签"], createdBy: "user" })).id);
         requirements.push((await save([{ op: "add", kind: "page", title: `${text} ${i}`, body: text, acceptance: `核对${text}` }])).done[0].id);
       }
-      captured.initial = { index: await indexState(app), raw: await rawCandidates(app), search: await results(app) };
+      captured.initial = await stage();
       await upsertSource(app, { spaceId: "project-a", kind: "note", uri: "fixture-0", title: "更新退款 refundPayment", text: "更新内容 json_extract" });
       await reindexSource(app, sources[2]);
       await deleteSource(app, sources[4]);
@@ -104,7 +120,7 @@ describe("SQLite text index compatibility", () => {
       await save([{ op: "edit", id: requirements[0], change: "correct", title: "更新需求退款", body: "sqlQuery" }, { op: "delete", id: requirements[2], change: "correct" }]);
       await save([{ op: "restore", id: requirements[2] }]);
       await reindexReqs(app, [requirements[4]]);
-      captured.updated = { index: await indexState(app), raw: await rawCandidates(app), search: await results(app) };
+      captured.updated = await stage();
       const remote = await sqliteTestApp();
       const fetched = join(app.home, "fetched");
       try {
@@ -133,7 +149,7 @@ describe("SQLite text index compatibility", () => {
         expect(await indexState(app)).toEqual(beforePull);
         expect(await mainTables()).toEqual(mainBefore);
         await mergeLibrary(app, fetched, { dryRun: false, preferRemote: true, log: () => {} });
-        captured.pulled = { index: await indexState(app), raw: await rawCandidates(app), search: await results(app) };
+        captured.pulled = await stage();
       } finally { remote.db.close(); rmSync(remote.home, { recursive: true, force: true }); }
       if (process.env.TEXT_INDEX_CAPTURE_BASELINE === "1") writeFileSync(baselineFile, gzipSync(JSON.stringify(captured), { level: 9 }));
       expect(comparable(captured)).toEqual(comparable(JSON.parse(gunzipSync(readFileSync(baselineFile)).toString("utf8"))));
@@ -152,7 +168,6 @@ describe("TextIndex boundary", () => {
         await writePage(app, "personal", `rank-${i}`, { meta: { title: "退款", summary: "refundPayment" }, body: `退款 ${"refundPayment ".repeat(i % 5 + 1)}` }, { commit: false });
         memoryIds.push((await remember(app, { spaceId: "personal", kind: "fact", subject: "退款", content: `退款 ${"refundPayment ".repeat(i % 5 + 1)}` })).id);
       }
-      const { textIndex } = await import("../../../../src/context/search/text-index.ts");
       const { queryText } = await import("../../../../src/context/search/text-query.ts");
       const { queryTerms } = await import("../../../../src/context/search/tokenize.ts");
       const index = await textIndex(app), terms = queryTerms("退款 refundPayment");
@@ -202,7 +217,6 @@ describe("TextIndex boundary", () => {
       const mine = await seqMap(Array.from({ length: 9 }), async (_, i) => (await upsertSource(app, { spaceId: "personal", kind: i % 3 ? "doc" : "note", uri: `mine-${i}`, title: "别的事", text: `${"别的 说明 ".repeat(20 + i)}${text(i)}` })).id);
       await deleteSource(app, mine[1]);
       await run(app.db, "update sources set attention = 'ignore' where id = ?", mine[2]);
-      const { textIndex } = await import("../../../../src/context/search/text-index.ts");
       const { queryTerms } = await import("../../../../src/context/search/tokenize.ts");
       const terms = queryTerms("退款 refundPayment"), match = matchQuery("退款 refundPayment")!;
       // Ranked joined, as it was written before: the same passages in the same order, few or many of them wanted.
@@ -230,7 +244,6 @@ describe("TextIndex boundary", () => {
   it("rebuilds both kinds in bounded batches, with the same row numbers and token positions", async () => {
     const app = await sqliteTestApp();
     try {
-      const { textIndex } = await import("../../../../src/context/search/text-index.ts");
       const index = await textIndex(app);
       await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "full", title: "退款", text: "refundPayment 退款" });
       await writePage(app, "personal", "full", { meta: { title: "退款", asks: ["怎样检查退款"] }, body: "refundPayment 退款" }, { commit: false });
@@ -259,7 +272,6 @@ describe("TextIndex boundary", () => {
     let app = await sqliteTestApp();
     const home = app.home;
     try {
-      const { textIndex } = await import("../../../../src/context/search/text-index.ts");
       const { SQLiteTextIndex } = await import("../../../../src/context/search/sqlite-text-index.ts");
       const { App } = await import("../../../../src/core/app.ts");
       for (let i = 0; i < 3; i++) await writePage(app, "personal", `resume-${i}`, { meta: { title: "退款", asks: ["怎样检查退款"] }, body: "退款" }, { commit: false });
