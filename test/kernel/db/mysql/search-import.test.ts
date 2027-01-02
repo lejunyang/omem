@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findMysql, startMysql } from "../../../../scripts/sql-mysql-check.ts";
 import { freeLoopbackPort } from "../../../../scripts/sql-temp-server.ts";
-import { checkUpgraded, mysqlBefore, oldLibrary } from "../../../context/search/rows/old-tables.ts";
+import { checkUpgraded, mysqlBefore, oldLibrary, sinceRows } from "../../../context/search/rows/old-tables.ts";
 import { sqliteTestApp } from "../../../helpers.ts";
 import { structure } from "../../../mysql-test-db.ts";
 import { App } from "../../../../src/core/app.ts";
@@ -15,7 +15,7 @@ import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driv
 import { importSqlite, ImportStopped } from "../../../../src/kernel/db/sql-driver/import-sqlite.ts";
 import { initMysql, migrateMysql } from "../../../../src/kernel/db/sql-driver/mysql-schema.ts";
 import { mysqlDriver } from "../../../../src/kernel/db/sql-driver/open.ts";
-import { requiredVersion, schemaDir } from "../../../../src/kernel/db/sql-driver/schema.ts";
+import { schemaDir } from "../../../../src/kernel/db/sql-driver/schema.ts";
 import { reindexReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
 import { importText } from "../../../../src/context/sources/import.ts";
@@ -162,6 +162,12 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     expect(hits.map(h => h.data.item)).toEqual([memory]);
     expect(await index.query("row", { terms: ["报销"], spaces: ["other"], limit: 300 })).toHaveLength(202);
   });
+  it("一类材料都不要时，点名留下的那几份照样找得到", async () => {
+    const { source_id: source } = (await one<{ source_id: string }>(app.db, "select source_id from chunks where id=?", chunk))!;
+    const left = (keep: string[]) => index.query("chunk", { terms: ["步骤"], limit: 1, visibility: { skip: [{ kind: "note", keep }] } });
+    expect(await left([source])).toHaveLength(1);
+    expect(await left(["另一份"])).toHaveLength(0);
+  });
   it("一个空间的积压先算新写的，另留一份给最旧的", async () => {
     await driver.native(`insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text)
       with recursive seq(n) as (select 1 union all select n+1 from seq where n<200)
@@ -209,11 +215,9 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     const write = (name: string, sql: string) => writeFileSync(join(dir, name), sql);
     // 每版建了几样、搬完数据以后做什么。
     const versions = [["346-search-rows.sql", 1, 'create table "rows_text"'], ["347-findings-and-uses.sql", 0, "alter table"]] as const;
-    const script = (name: string) => readFileSync(join(schemaDir("mysql"), "migrations", name), "utf8");
+    const scripts = join(schemaDir("mysql"), "migrations"), script = (name: string) => readFileSync(join(scripts, name), "utf8");
     mkdirSync(dir);
-    for (const [name] of versions) write(name, script(name));
-    // 这以后的版本，新装的库里已经有了。
-    for (let version = 348; version <= requiredVersion(); version++) write(`${version}-later.sql`, "select 1;");
+    for (const name of readdirSync(scripts)) if (parseInt(name) > 345) write(name, sinceRows(script(name)));
     for (const [name, made, next] of versions) {
       write(name, script(name).slice(0, script(name).indexOf(next)) + "select 1 from absent;");
       await expect(migrateMysql(driver, server.dir)).rejects.toMatchObject({ errno: 1146 });

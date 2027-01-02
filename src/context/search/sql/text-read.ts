@@ -65,7 +65,7 @@ export function textRead(kind: TextKind, args: TextQuery, idSet: string) {
     if (!v.history) filter += " and r.live = 1";
     if (v.among) { filter += ` and r.item in (${v.among.sql})`; params.push(...v.among.params); }
   }
-  const skip = andNot(v.skip ?? [], kind === "chunk" ? PASSAGE : { kind: "r.kind", at: "r.at" });
+  const skip = andNot(v.skip ?? [], kind === "chunk" ? PASSAGE : { kind: "r.kind", at: "r.at" }, idSet);
   filter += skip.sql;
   params.push(...skip.params);
   return { columns: d.columns, join: d.join, filter, params, weights: args.weights ?? [d.weight, 1] };
