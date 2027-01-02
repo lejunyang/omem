@@ -75,9 +75,8 @@ const above = computed(() => (view.value ? draftOf({ patch: view.value.above, ro
 const others = computed(() => {
   const v = view.value!, d = draft.value, up = above.value!;
   const rerank = up.rerank ?? v.rerank ?? undefined;
-  const put = <K extends "rerank" | "here">(key: K, usual: number | undefined) => (value: number | null) => {
-    const { [key]: _, ...rest } = d;
-    draft.value = value === null || value === usual ? rest : { ...rest, [key]: value };
+  const put = (key: "rerank" | "here", usual: number | undefined) => (value: number | null) => {
+    draft.value = { ...d, [key]: value === null || value === usual ? undefined : value };
   };
   return [
     ...v.routes.map((r) => {
