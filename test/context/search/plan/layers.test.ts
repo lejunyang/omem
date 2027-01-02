@@ -173,10 +173,10 @@ describe("检索方式分层", () => {
     ]);
     expect(planGaps({ kinds: { chat: { weight: 2 } } })).toBe("");
     // 只问某几类时，只说和它们有关的：大类说的也算，别的种类不提。
-    const kinds = { memory: false, sources: { days: 90 }, code: false } as const;
-    expect(planGaps({ kinds }, ["pages"])).toBe("");
-    expect(planGaps({ kinds }, ["chat"])).toBe("按设好的检索方式，材料只查了最近 90 天的");
-    expect(planGaps({ kinds }, ["sources"])).toBe("按设好的检索方式，没查代码，材料只查了最近 90 天的");
+    const set = { memory: false, sources: { days: 90 }, code: false } as const;
+    expect(planGaps({ kinds: set }, ["pages"])).toBe("");
+    expect(planGaps({ kinds: set }, ["chat"])).toBe("按设好的检索方式，材料只查了最近 90 天的");
+    expect(planGaps({ kinds: set }, ["sources"])).toBe("按设好的检索方式，没查代码，材料只查了最近 90 天的");
     // 大类不查、里面有一类照查的，不能说成都没查；只问那一类时它查全了，没什么要说。
     const chatOnly = { sources: false, chat: { weight: 1 }, doc: { days: 30 } } as const;
     expect(planGaps({ kinds: chatOnly })).toBe("按设好的检索方式，没查材料（聊天除外）");

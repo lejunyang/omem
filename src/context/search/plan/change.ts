@@ -31,10 +31,10 @@ export type PlanChange = z.infer<typeof planChange>;
 
 /** `in`：它直接属于哪几类，没单独写的跟着它们。口径是工作文件，工作文件是材料；案例在工作文件里有，在知识页里也有。 */
 export type PlanKindName = { name: string; label: string; in: string[]; usual?: KindPlan };
-const MATERIALS: ReadonlySet<string> = new Set(SOURCE_KINDS);
 const holder = (parent: string, { kind, uriPrefix }: ClassRule) => parent !== "sources" ? parent : kind ?? (uriPrefix?.startsWith("work/") ? "work" : parent);
 /** 说得上名字的种类，只属于一类的跟在那一类后面。关着的不列。 */
 export function planKinds(): PlanKindName[] {
+  const materials: ReadonlySet<string> = new Set(SOURCE_KINDS);
   const out = new Map<string, PlanKindName>([["sources", { name: "sources", label: "材料", in: [] }]]);
   for (const { kind, label, usual } of searchKinds()) if (!out.has(kind) && openKinds(kind).length) out.set(kind, { name: kind, label, in: [], ...(usual ? { usual } : {}) });
   for (const kind of SOURCE_KINDS) out.set(kind, { name: kind, label: KIND_GROUPS[kind], in: ["sources"] });
@@ -43,7 +43,7 @@ export function planKinds(): PlanKindName[] {
     const whole = parent === "sources" && rules.length === 1 && Object.keys(rules[0]).length === 1 ? rules[0].kind : undefined;
     if (whole && !contextActive(kind)) out.delete(whole);
     // 和一种材料重名的点不到：工作近况那一页也叫 work。
-    if (whole || MATERIALS.has(kind) || !contextActive(kind) || !out.has(parent)) continue;
+    if (whole || materials.has(kind) || !contextActive(kind) || !out.has(parent)) continue;
     const at: PlanKindName = out.get(kind) ?? { name: kind, label: contextDeclaration(kind)?.declaration.label ?? kind, in: [] };
     at.in = [...new Set([...at.in, ...rules.map(r => holder(parent, r))])];
     out.set(kind, at);

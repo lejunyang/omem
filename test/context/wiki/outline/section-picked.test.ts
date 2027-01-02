@@ -70,7 +70,7 @@ it("群里用 /section 指定，之后这个群的对话都先看它", async () 
   const r = await createRun(app, { kind: "ask", spaceId: space, title: "问题", userId: "lin", input: {} });
   const prep = { tools: new Set(["read_source"]), recall: { sourceSpace: space, spaces: null, agent: null, own: "assistant", userId: "lin" }, contextBase: { readable: null }, profile: { id: "p" } } as unknown as PreparedRun;
   const turn = (t = thread) => recallForTurn(app, r.id, t.id, prep, { said: "退款多久到账", continuing: false, thread: t, context: {} as never,
-    messages: [{ id: "m1", threadId: t.id, role: "user", text: "退款多久到账", meta: {}, runId: null, createdAt: new Date().toISOString() }] });
+    messages: [{ id: "m1", role: "user", text: "退款多久到账", meta: {}, createdAt: new Date().toISOString() }] });
   asked.length = 0;
   await turn();
   await turn(await createThread(app, { spaceId: space, channel: "web", userId: "lin" }));
