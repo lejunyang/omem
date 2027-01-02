@@ -6,15 +6,17 @@ import { personalSpaceId } from "../../core/users.ts";
 import { channelErasures, erasureOf, type ChannelErasure } from "../../kernel/channels/erasure-points.ts";
 import { addBlocks, chatAddress, materialRef, type BlockKind } from "../../kernel/identity/capture/blocks.ts";
 import { reindexMemory } from "../memory/store.ts";
+import { isDefinitionPath } from "../metrics/definitions.ts";
 import { reindexUses } from "../search/uses/uses.ts";
 import { reindexFindings } from "../sources/finding-rows.ts";
 import { deleteSourceInTransaction, originKeyOf, reindexSource } from "../sources/store.ts";
 import { versionFile } from "../sources/versions.ts";
+import { bindDefinition, definitionBinding, definitionSnapshot, readableDefinition, replaceDefinition, unbindDefinition } from "../wiki/records/files.ts";
 import { eraseRight } from "./access.ts";
 import { coverLines, uncoverLines } from "./chats.ts";
 import { CARRIERS, type Cited } from "./cited.ts";
 import { goneOf, type Gone } from "./gone.ts";
-import { giveBack, type Hold, type Key } from "./held.ts";
+import { giveBack, type HeldDefinition, type Hold, type Key } from "./held.ts";
 import { hidePage, pageTexts, restorePage, type CiteGone } from "./pages.ts";
 import { chatBody, Passages, takeStored } from "./passages.ts";
 import { relatedRuns, sharesOf, touchable, type Plan } from "./plan.ts";
@@ -135,6 +137,7 @@ async function hideSource(app: App, hold: Hold, s: Source): Promise<string[]> {
     meta: JSON.stringify(Object.fromEntries(IDENTITY.flatMap((k) => (meta[k] === undefined ? [] : [[k, meta[k]]])))), deleted_at: at, updated_at: at,
   });
   await hideVersions(app, hold, s.id);
+  texts.push(...await hideDefinition(app, hold, s.id));
   await deleteSourceInTransaction(app, s.id);
   // A copy merged into this one kept its text.
   const merged = await all<{ id: string; text: string }>(app.db, "select s.id, s.text from source_aliases a join sources s on s.id = a.alias_id where a.source_id = ?", s.id);
@@ -153,6 +156,29 @@ async function hideSource(app: App, hold: Hold, s: Source): Promise<string[]> {
   await hold.remove("kv", "key = ?", `ingest_to:${s.id}`);
   await hold.remove("kv", "key >= 'ingest_read:' and key < 'ingest_read;' and key like ?", `%:${s.id}`);
   return texts;
+}
+/**
+ * A definition is a file of the library too (wiki/records/files.ts). One edited there and not synced yet goes along when
+ * the deletion comes from another device: refused, it would stop every pull. Deleted here, `removeDefinition` has the
+ * person look at the edit first.
+ */
+async function hideDefinition(app: App, hold: Hold, id: string): Promise<string[]> {
+  const bound = await definitionBinding(app, id), file = bound && definitionSnapshot(app, id, bound);
+  if (!file || !hold.quiet && sha256(file.text) !== bound.hash) return [];
+  const { at, hash, index } = bound, { text } = file;
+  await hold.keep("definition", id, { at, hash, index, text } satisfies HeldDefinition);
+  replaceDefinition(app, id, bound, file, null);
+  await unbindDefinition(app, id);
+  return [text];
+}
+/** As it was, an edit not synced yet included. A file that is there by now stays. */
+async function restoreDefinition(app: App, id: string, { at, hash, index, text }: HeldDefinition) {
+  const s = await one<{ space_id: string; uri: string }>(app.db, "select space_id, uri from sources where id = ?", id);
+  if (!s || !isDefinitionPath(s.uri)) return;
+  const loc = { space: s.space_id, uri: s.uri };
+  if (readableDefinition(app, id, loc) !== null) return;
+  replaceDefinition(app, id, loc, null, text);
+  await bindDefinition(app, id, { ...loc, hash, index }, at);
 }
 /** Earlier texts (sources/versions.ts). Each deletion can be undone independently of other copies. */
 async function hideVersions(app: App, hold: Hold, id: string) {
@@ -254,6 +280,7 @@ function spans(lines: ReadonlySet<number>): [number, number][] {
 export async function unhide(app: App, erasureId: string): Promise<{ sources: string[]; pages: boolean }> {
   const back = await giveBack(app, erasureId);
   for (const [id, lines] of back.lines) await uncoverLines(app, id, lines);
+  for (const [id, held] of back.definitions) await restoreDefinition(app, id, held);
   for (const id of back.sources) await reindexSource(app, id);
   await reindexMemory(app, ...back.memories);
   await reindexFindings(app, ...back.findings);
