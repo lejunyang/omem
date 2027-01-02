@@ -134,7 +134,7 @@ export function planDiff(before: PlanPatch, after: PlanPatch) {
   });
 }
 
-const UNSET: Record<keyof KindPlan, string> = { weight: "份数不再单独说", max: "不限几条", days: "不限几天", halfLife: "不按新旧往后排" };
+const UNSET: Record<keyof typeof kindNumbers, string> = { weight: "份数不再单独说", max: "不限几条", days: "不限几天", halfLife: "不按新旧往后排" };
 /** 只说这次要改的，不带这一层原来写了什么：看不到原来那份的人也能看。 */
 export function changeLines(change: PlanChange): PlanLine[] {
   const labels = new Map(planKinds().map(k => [k.name, k.label])), said = new Map(planLines(applyChange({}, change)).map(l => [l.key, l]));
@@ -143,7 +143,7 @@ export function changeLines(change: PlanChange): PlanLine[] {
     ...Object.entries(change.kinds ?? {}).map(([name, k]) => {
       const key = `kinds.${name}`, line = said.get(key), label = labels.get(name) ?? name;
       if (!k || k === true) return line ?? dropped(key, label);
-      const gone = Object.entries(k).flatMap(([field, v]) => v === null ? [UNSET[field as keyof KindPlan]] : []);
+      const gone = Object.entries(k).flatMap(([field, v]) => v === null ? [UNSET[field as keyof typeof UNSET]] : []);
       return { key, label, text: [...(line ? [line.text] : []), ...gone].join("，") };
     }),
     ...(Object.keys(change.routes ?? {}) as Route[]).map(name => said.get(`routes.${name}`) ?? dropped(`routes.${name}`, `找法：${ROUTES[name]}`)),
