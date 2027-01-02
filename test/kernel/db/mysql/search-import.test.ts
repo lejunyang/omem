@@ -21,6 +21,8 @@ import { remember } from "../../../../src/context/memory/store.ts";
 import { importText } from "../../../../src/context/sources/import.ts";
 import { textIndex, type TextIndex } from "../../../../src/context/search/text-index.ts";
 import { closeReadProcess, ReadProcess, SearchTimeout } from "../../../../src/context/search/read-process.ts";
+import { nextChunks } from "../../../../src/context/search/vectors/chunk-backlog.ts";
+import { Refused } from "../../../../src/context/search/vectors/encode-refused.ts";
 import { pack } from "../../../../src/context/search/vectors/vector-codec.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 
@@ -156,9 +158,18 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
       with recursive seq(n) as (select 1 union all select n+1 from seq where n<205)
       select 1000+n,'memory',concat('m',n),'body',if(n<203,'other','personal'),if(n=203,0,1),'1','1','','报销' from seq`);
     await index.put("row", Array.from({ length: 205 }, (_, i) => ({ id: String(1001 + i), spaceId: i < 202 ? "other" : "personal", titleTerms: ["报销", "报销"], bodyTerms: [] })));
-    const hits = await index.query("row", { terms: ["报销"], spaces: ["personal"], visibility: { rowKinds: ["memory"], among: { sql: "select id from memories where space_id=?", params: ["personal"] } }, limit: 1 });
+    const hits = await index.query("row", { terms: ["报销"], spaces: ["personal"], visibility: { rowKinds: ["memory"], among: { sql: "select id from memories where space_id=? and id not in (select value from json_each(?))", params: ["personal", '["另一条"]'] } }, limit: 1 });
     expect(hits.map(h => h.data.item)).toEqual([memory]);
     expect(await index.query("row", { terms: ["报销"], spaces: ["other"], limit: 300 })).toHaveLength(202);
+  });
+  it("一个空间的积压先算新写的，另留一份给最旧的", async () => {
+    await driver.native(`insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text)
+      with recursive seq(n) as (select 1 union all select n+1 from seq where n<200)
+      select c.source_id,c.space_id,n,'window',1,1,'' from seq join chunks c on c.id=${chunk}`);
+    const waiting = (await driver.native("select id from chunks where embedding is null order by id", [])).map(r => r.id);
+    const next = (await nextChunks(app, 32, new Refused())).map(r => r.id).sort((a, b) => a - b);
+    expect(next).toEqual([...waiting.slice(0, 4), ...waiting.slice(-28)]);
+    await driver.native("delete from chunks where embedding is null");
   });
   it("别处正占着写入的这一轮时，照样能查全文", async () => {
     let release = () => {};

@@ -81,8 +81,8 @@ describe("page vectors", () => {
     await save("guide", "使用须知", "请查看[手册](./details.md)。");
     await save("details", "网关手册", "网关证书过期时先换证书。");
     await embedAll(app);
-    const vectors = async () => (await all<{ item: string; part: string; vector: string }>(app.db,
-      "select item, part, hex(embedding) vector from search_rows order by item, id")).map(v => [v.item, v.part, v.vector]);
+    const vectors = async () => (await all<{ item: string; part: string; embedding: Uint8Array | null }>(app.db,
+      "select item, part, embedding from search_rows order by item, id")).map(v => [v.item, v.part, Buffer.from(v.embedding ?? []).toString("hex")]);
     const original = await vectors();
     expect(original.map(v => v.slice(0, 2))).toEqual([["personal/details", "title"], ["personal/details", "body"], ["personal/guide", "title"], ["personal/guide", "body"]]);
     const [title, gateway, guide] = original.map(v => v[2]);

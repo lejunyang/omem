@@ -5,7 +5,7 @@ import { sqliteTestApp } from "../../../helpers.ts";
 import { all, exec, run, tx, type Db } from "../../../../src/core/db.ts";
 import { SQLiteTextIndex } from "../../../../src/context/search/sqlite-text-index.ts";
 import { PostgresBm25TextIndex } from "../../../../src/context/search/postgres/postgres-bm25-text-index.ts";
-import { bm25Tables, bm25Schema, BM25_TERM_CHARS } from "../../../../src/context/search/postgres/postgres-bm25-schema.ts";
+import { bm25Tables, bm25Schema, bm25Shard, BM25_SHARDS, BM25_TERM_CHARS } from "../../../../src/context/search/postgres/postgres-bm25-schema.ts";
 import { reindexTextBatch } from "../../../../src/context/search/text-reindex.ts";
 import { queryTerms, terms } from "../../../../src/context/search/tokenize.ts";
 import type { TextKind, TextQuery } from "../../../../src/context/search/text-index.ts";
@@ -40,6 +40,20 @@ async function members(kind: TextKind) {
   const pg = (await all<{ id: number | string }>(db, `select id from ${bm25Tables[kind]} order by id`)).map(r => String(r.id)).sort();
   const sq = await all<{ id: number }>(app.db, `select rowid id from ${kind === "chunk" ? "chunks_fts" : "rows_fts"}`);
   expect(pg).toEqual(sq.map(r => String(r.id)).sort());
+}
+/** The counts kept next to the words are what counting the words again gives. */
+async function counted() {
+  const df = new Map<string, number>(), stats = Array.from({ length: BM25_SHARDS }, (_, shard) => ({ shard, documents: 0, total_length: 0 }));
+  for (const { id, term } of await all<{ id: number; term: string }>(db, "select id,term from rows_bm25_terms")) {
+    const key = `${bm25Shard(String(id))} ${term}`;
+    df.set(key, (df.get(key) ?? 0) + 1);
+  }
+  for (const { id, words } of await all<{ id: number; words: number }>(db, "select id,title_length+body_length words from rows_bm25")) {
+    const shard = stats[bm25Shard(String(id))];
+    shard.documents++; shard.total_length += words;
+  }
+  expect(new Map((await all<{ key: string; documents: number }>(db, "select shard||' '||term key,documents from rows_bm25_df")).map(r => [r.key, r.documents]))).toEqual(df);
+  expect(await all(db, "select shard,documents,total_length from rows_bm25_stats order by shard")).toEqual(stats);
 }
 async function compare(kind: TextKind, args: TextQuery) {
   const sq = await sqlite.query(kind, { ...args, limit: 1000 }), pg = await index.query(kind, { ...args, limit: 1000 });
@@ -91,7 +105,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
     const large = new PostgresBm25TextIndex(db, statistics); await large.create("row");
     const put = async (id: number, bodyTerms: string[]) => {
       for (const [database, backend] of [[oracleApp.db, oracle], [db, large]] as const) {
-        await run(database, "insert into search_rows(id,kind,item,part,space_id,at,title,text) values(?,'pages',?,'body','personal','2026-01-01','',?)", id, `personal/${id}`, bodyTerms.join(" "));
+        await run(database, "insert into search_rows(id,kind,item,part,space_id,at,version,text) values(?,'pages',?,'body','personal','2026-01-01','',?)", id, `personal/${id}`, bodyTerms.join(" "));
         await backend.put("row", [{ id: String(id), spaceId: "personal", titleTerms: [], bodyTerms }]);
       }
     };
@@ -119,7 +133,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
     try {
       // A run of letters and digits the tokenizer keeps whole (6,400 hex characters, which do not compress), past PostgreSQL's ~2.7 KB index row.
       const long = Array.from({ length: 100 }, (_, i) => createHash("sha256").update(String(i)).digest("hex")).join("");
-      await run(db, "insert into search_rows(id,kind,item,part,space_id,at,title,text) values(1,'pages','personal/long','body','personal','2026-01-01','',?)", long);
+      await run(db, "insert into search_rows(id,kind,item,part,space_id,at,version,text) values(1,'pages','personal/long','body','personal','2026-01-01','',?)", long);
       await expect((() => index.put("row", [{ id: "1", spaceId: "personal", titleTerms: [], bodyTerms: terms(long) }]))()).resolves.not.toThrow();
       expect((await all<{ n: number }>(db, "select max(length(term)) n from rows_bm25_terms"))[0].n).toBeLessThanOrEqual(BM25_TERM_CHARS);
       expect((await index.query("row", { terms: queryTerms(long), limit: 5 })).map(r => r.id)).toEqual(["1"]);
@@ -204,6 +218,21 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
       await index.put(kind, [record]); await sqlite.put(kind, [record]); await members(kind);
     }
   });
+  it("keeps the counts right when one call replaces, adds and repeats more records than are written together", async () => {
+    const rows = await all<{ id: number; space_id: string }>(db, "select id,space_id from rows_bm25 order by id limit 250");
+    const records = rows.map((r, i) => ({ id: String(r.id), spaceId: r.space_id, titleTerms: ["退款", "Refund"], bodyTerms: ["退款", `part${i % 7}`] }));
+    await counted();
+    await index.remove("row", records.slice(0, 120).map(r => r.id));
+    await counted();
+    await index.put("row", [{ ...records[0], bodyTerms: ["earlier"] }, ...records]);
+    await counted();
+    expect(await index.query("row", { terms: ["earlier"], limit: 5 })).toEqual([]);
+    expect(await index.query("row", { terms: ["part6"], limit: 100, visibility: { history: true } })).toHaveLength(35);
+    await index.remove("row", [...records.map(r => r.id), "999999"]);
+    await counted();
+    expect(await index.query("row", { terms: ["part6"], limit: 100, visibility: { history: true } })).toEqual([]);
+    await rebuild("row"); await members("row");
+  });
   it("leaves out the rows words do not look through when rebuilding, and keeps the old batch when one fails", async () => {
     for (const database of [app.db, db]) await run(database, "update search_rows set part='note' where item='project-a/guide-0' and part='title'");
     for (const kind of kinds) {
@@ -231,7 +260,7 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
       { id: "9101", spaceId: "project-a", titleTerms: terms("退款 café refundPayment the"), bodyTerms: [] },
       { id: "9102", spaceId: "project-a", titleTerms: [], bodyTerms: terms("退款 café refundPayment the") },
     ];
-    for (const record of records) await run(db, "insert into search_rows(id,kind,item,part,space_id,at,title) values(?,'pages',?,'body',?,'2026-01-01','')", Number(record.id), `project-a/${record.id}`, record.spaceId);
+    for (const record of records) await run(db, "insert into search_rows(id,kind,item,part,space_id,at,version,text) values(?,'pages',?,'body',?,'2026-01-01','','')", Number(record.id), `project-a/${record.id}`, record.spaceId);
     await index.put("row", records);
     expect((await index.query("row", { terms: ["the"], weights: [4, 1], limit: 10 })).map(r => r.id)).toEqual(["9101", "9102"]);
     expect((await index.query("row", { terms: ["the"], weights: [1, 4], limit: 10 })).map(r => r.id)).toEqual(["9102", "9101"]);

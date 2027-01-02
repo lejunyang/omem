@@ -292,7 +292,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   }, 120000);
 
   it("页面、记忆、需求点并成一份索引的那一版：记忆和问法的向量搬过来，换到一半的全文接着建", async () => {
-    const dir = home(pg.createDatabase("rows")), driver = postgresDriver(dir, loadConfig(dir));
+    const dir = home(pg.createDatabase("rows"), { textRanking: "bm25" }), driver = postgresDriver(dir, loadConfig(dir));
     try {
       await initSchema(driver, "ts_rank");
       await driver.nativeScript(readFileSync(join(schemaDir(), "text-index-bm25.sql"), "utf8"));

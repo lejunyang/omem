@@ -348,7 +348,8 @@ describe("vectors stored packed", () => {
         const plan = await sqlitePlan(app.db, sql, ...params), mysql = await mysqlPlan(app.db, sql, params), pg = await postgresPlan(app.db, sql, params, ["chunks_unembedded"]);
         if (plan) { expect(plan.join("\n")).toMatch(/SEARCH .*INDEX chunks_unembedded \(space_id/); expect(plan.join("\n")).not.toContain("TEMP B-TREE"); }
         if (mysql) { expect(mysql.rows.map((r) => r.key)).toContain("chunks_unembedded"); expect(mysql.rows.map((r) => r.Extra).join("\n")).not.toContain("filesort"); }
-        if (pg) { expect(usesIndex(pg, "chunks_unembedded"), pg).toBe(true); expect(pg).not.toMatch(/Sort|Seq Scan on chunks\b/); }
+        // PostgreSQL puts the few spaces in order itself, and takes the chunks in the order of their index.
+        if (pg) { expect(usesIndex(pg, "chunks_unembedded"), pg).toBe(true); expect(pg.replace("Sort Key: s.id", "").match(/Sort Key: .*|Seq Scan on chunks\b/), pg).toBeNull(); }
       }
       expect(await embedPending(app)).toBe(8);
       expect(await embedPending(app)).toBe(0);

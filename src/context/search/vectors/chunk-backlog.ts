@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one } from "../../../core/db.ts";
+import { all, dbBackend, one } from "../../../core/db.ts";
 import type { Refused } from "./encode-refused.ts";
 
 export type PendingChunk = { id: number; space_id: string; title: string; path: string; text: string };
@@ -17,11 +17,13 @@ async function spaceAfter(app: App, after: string, spaces?: readonly string[]) {
 }
 
 // 空间写成一段范围、按两列排，才会沿 (space_id, id) 的索引走。写成等值时 PostgreSQL 倒着扫主键，
-// 积压在前面的空间要先扫过后来写进别的空间的几十万行。只取编号，被退的积多了也翻得过去。
+// 积压在前面的空间要先扫过后来写进别的空间的几十万行。MySQL 只能写成等值：8.0.35 起，两头相等的一段
+// 倒着读出来是正着的（Bug #119198，8.4.11 和 9.7.2 才修好）。只取编号，被退的积多了也翻得过去。
+const inSpace = (app: App) => dbBackend(app.db) === "mysql" ? "space_id = ?1" : "space_id >= ?1 and space_id <= ?1";
 const newest = async (app: App, space: string, n: number) => (await all<{ id: number }>(app.db,
-  "select id from chunks indexed by chunks_unembedded where embedding is null and space_id >= ? and space_id <= ? order by space_id desc, id desc limit ?", space, space, n)).map((r) => r.id);
+  `select id from chunks indexed by chunks_unembedded where embedding is null and ${inSpace(app)} order by space_id desc, id desc limit ?2`, space, n)).map((r) => r.id);
 const oldest = async (app: App, space: string, before: number, n: number) => (await all<{ id: number }>(app.db,
-  "select id from chunks indexed by chunks_unembedded where embedding is null and space_id >= ? and space_id <= ? and id < ? order by space_id, id limit ?", space, space, before, n)).map((r) => r.id);
+  `select id from chunks indexed by chunks_unembedded where embedding is null and ${inSpace(app)} and id < ?2 order by space_id, id limit ?3`, space, before, n)).map((r) => r.id);
 
 /**
  * 下一批没有向量的片段：有积压的空间一个一个轮，一个不够就接着取下一个；同一空间里新写的先，留一小份给最旧的。
