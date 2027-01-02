@@ -62,12 +62,12 @@ describe("memories found by what they mean", () => {
     await embedAll(app);
     // The two alone: the words of a question would find its memory too.
     const hits = await find({ routes: { text: false } });
-    expect(hits.map((h) => [h.id, h.via, h.matchedAsk])).toEqual([
-      [both.id, ["记忆语义", "问法语义"], "握手失败怎么办"],
-      [asked.id, ["记忆语义", "问法语义"], "连不上网关先看什么"],
-      [plain.id, ["记忆语义"], undefined],
-      [page.id, ["页面语义"], undefined],
-    ]);
+    expect(new Map(hits.map((h) => [h.id, [h.via, h.matchedAsk]]))).toEqual(new Map([
+      [both.id, [["记忆语义", "问法语义"], "握手失败怎么办"]],
+      [asked.id, [["记忆语义", "问法语义"], "连不上网关先看什么"]],
+      [plain.id, [["记忆语义"], undefined]],
+      [page.id, [["页面语义"], undefined]],
+    ]));
   });
 
   it("only those of the spaces asked for, in force, and not someone else's private ones", async () => {

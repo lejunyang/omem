@@ -38,6 +38,9 @@ export type VectorChange = { op: "clear" };
  * graph proposes candidates and they are scored the same way. Changes since the graph was built are
  * replayed from the log: changed and removed rows are masked, current rows sit in a small in-memory
  * matrix next to it, and past a share of the space a new generation is built in the background.
+ *
+ * For the searches that leave some passages out, a space also keeps whose each passage is (materials.ts), followed
+ * from the same log.
  */
 export interface VectorIndex {
   /** Bring loaded spaces up to date and load these spaces (all when omitted) without blocking. */

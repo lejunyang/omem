@@ -7,7 +7,7 @@ import { nearRows } from "./rows/near.ts";
 import { anyRows } from "./rows/store.ts";
 import { placesAmong, ROWS_PER_ITEM, wordItems } from "./rows/words.ts";
 import { foundByRows } from "./rows/materials.ts";
-import { namedRows, type NamedRow, namePlaces } from "./rows/names.ts";
+import { isCalled, namedRows, type NamedRow, namePlaces, wholeName } from "./rows/names.ts";
 import { useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
 import { type PlanPatch, type Route, ROUTES, routeWeights } from "./plan/plan.ts";
@@ -157,6 +157,12 @@ const RRF_K = 60;
 const UNOPENED_PAGE_WEIGHT = 0.7;
 /** What is filed in the section asked in counts this much: the last of a route comes about where the first of what is filed elsewhere does. */
 const FILED = 2;
+/**
+ * A question that is nothing but a name or a title asks for what is called that: found by its words or its name, it
+ * counts this much. With one share, what two routes only brush stands above it. Not when more than `SEVERAL` are called
+ * that: `index` names nothing, and would fill the page.
+ */
+const NAMED = 2, SEVERAL = 5;
 /** Passages taken in by what was noted when they were read, for a search of the usual length. */
 const FINDINGS = 24;
 /** What a question is compared with by meaning: what an item says, and the questions it answers. */
@@ -269,15 +275,24 @@ async function markFiled(app: App, hits: readonly Ranked["hit"][], { space, id }
   for (const h of own) if (filed.has(h.id)) h.filed = true;
 }
 
-type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string };
-type Lane = { weight: number; items: readonly Ranked[] };
+/** `named`: the question is nothing but its name. */
+type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string; named?: boolean };
+/** `once`: routes that ask the same of a thing. Found by several of them it counts once, where it did best. */
+type Lane = { weight: number; items: readonly Ranked[]; once?: string };
+/** `thing`: what counts as one of that name. */
+function named(items: readonly Ranked[], called: (item: Ranked) => boolean, thing = (item: Ranked) => item.key): Ranked[] {
+  const own = new Set(items.filter(called)), few = new Set([...own].map(thing)).size <= SEVERAL;
+  return items.map((i) => (few && own.has(i) ? { ...i, named: true } : i));
+}
 
 /** Reciprocal rank fusion: robust, parameter-light, explains itself ("via"). */
 function fuse(lanes: readonly Lane[]): Hit[] {
-  const fused = new Map<string, Hit>();
-  for (const { weight, items } of lanes)
+  const fused = new Map<string, Hit>(), best = new Map<string, number>();
+  for (const { weight, items, once } of lanes)
     for (const item of items) {
-      const prev = fused.get(item.key), add = weight / (RRF_K + item.rank + 1);
+      const prev = fused.get(item.key), at = `${once} ${item.key}`, had = (once && best.get(at)) || 0;
+      const add = Math.max(0, (item.named ? NAMED : 1) * weight / (RRF_K + item.rank + 1) - had);
+      if (once) best.set(at, had + add);
       if (prev) {
         prev.score += add;
         prev.places![item.via] ??= item.rank;
@@ -394,7 +409,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     }
     if (first.size) lists.push({ route: by, items: [...first.values()] });
   };
-  const searchTerms = queryTerms(query);
+  const searchTerms = queryTerms(query), whole = wholeName(query), titled = (i: Ranked) => isCalled(i.hit.title, whole);
   const match = searchTerms.length > 0;
 
   const route = routeWeights(opts.routes);
@@ -462,8 +477,10 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
         ...underParams,
         ...closed.params,
       );
-      rank("symbol",
-        rows.map((r, i) => ({
+      const dotted = (name: string) => `.${name.toLowerCase().replace(/#|::/g, ".")}`;
+      const own = rows.filter((r) => dotted(r.qname).endsWith(dotted(whole)));
+      rank("symbol", named(
+        [...own, ...rows.filter((r) => !own.includes(r))].map((r, i) => ({
           key: `symbol:${r.source_id}#${r.qname}`,
           rank: i,
           via: "符号",
@@ -482,8 +499,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
             at: r.at,
             added: r.added,
           },
-        })),
-      );
+        })), (i) => i.rank < own.length));
     }
   }
 
@@ -525,7 +541,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     for (const def of defs) {
       const mine = new Set(writtenKinds(def)), top = (def.lead ? first : rest).filter(h => mine.has(h.kind)).slice(0, pool), hits = await readBack(def, top);
       const places = def.lead ? [...top.keys()] : placesAmong(first, top);
-      rank("text", top.flatMap(({ item }, i) => hits.has(item) ? [{ ...hits.get(item)!, rank: places[i], via: def.label }] : []));
+      rank("text", named(top.flatMap(({ item }, i) => hits.has(item) ? [{ ...hits.get(item)!, rank: places[i], via: def.label }] : []), titled));
     }
   }
 
@@ -534,7 +550,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     const seen: (NamedRow & Pick<Ranked, "key" | "hit">)[] = [];
     for (const def of defs) { const hits = await readBack(def, called); seen.push(...called.flatMap(h => hits.has(h.item) ? [{ ...h, ...hits.get(h.item)! }] : [])); }
     // Placed again among those this reader gets: others of the same name do not hold them back.
-    rank("names", namePlaces(seen).map(({ key, hit, rank }) => ({ key, hit, rank, via: "按原名" })));
+    const placed = namePlaces(seen), exact = new Set(placed.filter((h) => h.text === whole).map((h) => h.key));
+    rank("names", named(placed.map(({ key, hit, rank }) => ({ key, hit, rank, via: "按原名" })), (i) => exact.has(i.key)));
   }
 
   rank("vector", (await rankedPassages("vector", (await byPassage).map((v) => v.chunkId), "语义", without)).slice(0, most));
@@ -552,7 +569,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   rank("findings", (await rankedPassages("findings", noted.map((f) => f.chunkId), "整理结果")).map((r) =>
     said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
 
-  if (byWords) lists.unshift({ route: "fts", items: await byWords });
+  if (byWords) lists.unshift({ route: "fts", items: named(await byWords, titled, (i) => i.hit.sourceId!) });
 
   if (plugins) {
     const existing = lists.flatMap(l => l.items).filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
@@ -562,9 +579,11 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     for (const found of await plugins) rank("plugins", await hydrateRoute(app, opts, found, best, own, { ...reading, passages: (ids) => passages(ids, undefined, own) }));
   }
 
-  // Each route by its weight (plan/plan.ts); words of materials have their full say when nothing was found by meaning.
-  const hasVector = lists.some((l) => l.items[0]?.via === "语义");
-  const share = (by: Route) => (by === "fts" && !hasVector ? 1 : route[by]);
+  // Each route by its weight (plan/plan.ts).
+  const share = (by: Route) => route[by];
+  // What a page says and the questions it answers are both its meaning. Added up, a page would have three routes to be
+  // found by where a passage has two and a symbol one, and what all three only brush would stand above it.
+  const once = (by: Route) => (MEANT.some((l) => l.route === by) ? "meaning" : undefined);
   const shadow = await shadowedFiles(app, opts.spaces, ov.overlays);
   // A symbol hit and a chunk covering the same lines are the same evidence, and so are the pieces of one chat message.
   // Two segments of a chat are not: they only share the few messages that lead from one into the other (sources/chunk.ts).
@@ -647,7 +666,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   // Which of a kind that may only have a few come back is for the reranker to say: it is given some more of them.
   const some = scope.room(readOver ? 4 : 1);
   let out: Hit[];
-  if (!opts.whole) out = await settle(fuse(lists.map((l) => ({ weight: share(l.route), items: l.items }))), want, { lean, cap: opts.perSource ?? 3, room: some });
+  if (!opts.whole) out = await settle(fuse(lists.map((l) => ({ weight: share(l.route), items: l.items, once: once(l.route) }))), want, { lean, cap: opts.perSource ?? 3, room: some });
   else {
     const kept: Lane[] = [];
     for (const { weight, lanes } of apart(lists, share))

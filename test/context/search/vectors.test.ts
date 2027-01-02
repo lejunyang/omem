@@ -6,6 +6,7 @@ import * as db from "../../../src/core/db.ts";
 import { all, one, run, tx } from "../../../src/core/db.ts";
 import { MemoryIndex, pruneVectorLog, vectorIndex, type GraphOptions } from "../../../src/context/search/vectors/vectors.ts";
 import { buildGraph } from "../../../src/context/search/vectors/vector-graph-build.ts";
+import { GraphRows } from "../../../src/context/search/vectors/vector-graph.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 import { mysqlPlan, postgresPlan, queryPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
@@ -375,7 +376,7 @@ describe("graph spaces", () => {
     await createSpace(app, { id: "project-a", name: "项目 A", kind: "topic" });
     try {
       await run(app.db, "insert into kv(key, value) values('embedding_model', 'test:model')");
-      await fill(app, "personal", 800, spread);
+      await fill(app, "personal", 1000, spread);
       await fill(app, "project-a", 100, (i) => spread(i + 2000));
       const builds: string[] = [];
       // 逐项对比排名时固定 HNSW 插入顺序。并行建图偶尔会漏掉前十名里的候选。
@@ -392,8 +393,8 @@ describe("graph spaces", () => {
       expect(idx.counters).toMatchObject({ graphOpens: 1, graphBuilds: 1 });
       expect(readdirSync(dir).filter((f) => /\.g\d+\.(rows|hnsw)$/.test(f))).toHaveLength(2);
       // Eight bytes a row stay in memory for the graph space instead of its codes.
-      expect(idx.stats()).toMatchObject({ vectors: 900 });
-      expect(idx.stats().bytes).toBeLessThan(800 * 8 + 100 * (32 + 8) + 4096 * 40);
+      expect(idx.stats()).toMatchObject({ vectors: 1100 });
+      expect(idx.stats().bytes).toBeLessThan(1000 * 8 + 100 * (32 + 8) + 4096 * 40);
       for (const q of [spread(3), spread(400), spread(799), spread(2050)]) expect(await idx.search(app, q, both, 10)).toEqual(await fresh(app, q, both));
 
       // Changes after the build: masked in the graph, current rows beside it.
@@ -406,14 +407,19 @@ describe("graph spaces", () => {
       const extra = (await one<{ id: number }>(app.db, "select id from chunks where source_id = ?", src.id))!.id;
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(9002)), extra);
       await idx.prepare(app, both);
-      expect(idx.stats().vectors).toBe(900 - 2 + 1);
+      expect(idx.stats().vectors).toBe(1100 - 2 + 1);
       for (const q of [spread(9001), spread(20), spread(30), spread(40), spread(9002), spread(7)]) expect(await idx.search(app, q, both, 10)).toEqual(await fresh(app, q, both));
 
-      // Of a kind there is little of, the graph proposes next to nothing: that is found in its file. So is what came since.
+      // The graph proposes what is near, of any kind: it is asked for more when some are left out. Of a kind there is little of
+      // it would propose next to nothing: that is found in its file. What came since is beside both.
       const talk = (await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:a", title: "群", text: "x" })).id;
       await run(app.db, "update chunks set source_id = ? where id in (?, ?, ?)", talk, p[5], p[300], p[700]);
       await run(app.db, "update chunks set embedding = ? where source_id = ? and embedding is null", blob(spread(9003)), talk);
       await idx.prepare(app, both);
+      const asked = vi.spyOn(GraphRows.prototype, "candidates");
+      await idx.search(app, spread(5), ["personal"], 10);
+      const usual = asked.mock.calls[0][1];
+      asked.mockClear();
       const limited = async (kind: string, limit = 10) => {
         const skip = [{ kind }], scan = new MemoryIndex();
         await scan.prepare(app, ["personal"]);
@@ -422,7 +428,10 @@ describe("graph spaces", () => {
       };
       expect(await limited("note", 60)).toEqual(expect.arrayContaining([p[5], p[300], p[700]]));
       expect(await limited("note", 60)).toHaveLength(4);
+      expect(asked).not.toHaveBeenCalled();
       expect(await limited("chat")).not.toContain(p[5]);
+      expect(asked.mock.calls[0][1]).toBeGreaterThan(usual);
+      asked.mockRestore();
       expect((await idx.search(app, spread(9001), ["personal"], 1))[0].chunkId).toBe(p[10]);
       expect((await idx.search(app, spread(20), ["project-a"], 1))[0].chunkId).toBe(p[20]);
 

@@ -38,17 +38,17 @@ node scripts/eval-longmemeval.ts .scratch/bench/locomo/locomo_lme.json --recall
 | 全文（FTS5，中文双字 + 标识符拆分，BM25） | 69.01 | 67.47 | 78.17 | 79.78 | 41 ms |
 | 向量（bge-small-zh-v1.5 q8，暴力余弦） | 87.25 | 85.42 | 94.95 | 94.65 | 66 ms |
 | 全文 + 向量，等权 RRF | 84.90 | 83.35 | 94.53 | 92.89 | 110 ms |
-| 全文 + 向量，全文权重 0.5（默认） | 86.76 | 85.62 | **95.57** | 93.96 | 109 ms |
+| 全文 + 向量，全文权重 0.5（当时的默认） | 86.76 | 85.62 | **95.57** | 93.96 | 109 ms |
 | 全文 + 向量，全文权重 0.3 | 87.30 | 85.84 | 95.42 | 94.19 | 110 ms |
 
-结论：自然语言问题上向量明显强于全文；等权融合会被较弱的全文拖低。默认取 0.5：Recall@50（交给 Agent 的候选覆盖）最好，nDCG 与纯向量接近，同时保留全文对精确名称、罕见词和代码标识符的作用（T2 不考这些，所以没有继续往下调）。符号路线始终全权重。
+结论：自然语言问题上向量明显强于全文；等权融合会被较弱的全文拖低。当时默认取 0.5：Recall@50（交给 Agent 的候选覆盖）最好，nDCG 与纯向量接近，同时保留全文对精确名称、罕见词和代码标识符的作用（T2 不考这些，所以没有继续往下调）。符号路线始终全权重。2027-01-02 拿真实问题量过以后，全文权重改成了 1，见下面“并成一份索引，按词算几份”。
 
 复现：
 
 ```bash
 node scripts/bench/fetch.ts t2retrieval    # 生成 .scratch/bench/t2retrieval/corpus.jsonl / queries.jsonl
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2            # 全文
-node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector   # 融合
+node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector --fts-weight 0.5   # 融合
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector-only
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector --fts-weight 0.3
 ```
@@ -56,7 +56,7 @@ node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/
 `--home` 用独立的评测目录。复用时会核对文档 ID、标题和正文。换语料或向量模型要换空目录，旧库不会清空。向量没算完就停止，模型可用后用原命令继续。脚本只用本机向量和重排，不调用召回插件。
 
 - `--limit` 先截取问题，再排除没有正例的题。`queries` 是参与计分的题数，`withoutEvidence` 是排除的题数。问题集为空或全无正例时报错，有正例但没找到的题按零分算。
-- `--limit`、`--rerank-top`、`--rerank-tokens` 只接受正整数。融合时的全文权重 `--fts-weight` 可以是 0 或正的有限数，默认 0.5。参数缺值或数值不合法时，在打开评测库前报错。
+- `--limit`、`--rerank-top`、`--rerank-tokens` 只接受正整数。融合时的全文权重 `--fts-weight` 可以是 0 或正的有限数，默认 1。参数缺值或数值不合法时，在打开评测库前报错。
 - `avgMs`、`p95Ms` 统计每问调用 `search` 的耗时，含首次启动读进程，不含建库和补向量。
 - `partialQueries` 统计检索记录中有通道超时或报错的题数。开向量时看 `vectorQueries`（向量返回过候选），开重排时看 `rerankedQueries`（结果里至少一条有重排分）。这些题仍按实际返回的顺序计分。
 
@@ -138,6 +138,36 @@ node scripts/eval-recall-gate.ts corpus.jsonl pos.jsonl neg.jsonl --chars 120 --
 ```
 
 这条命令报出前两行的 nDCG@10 和“前 10 里有答案”，其余几个数是临时脚本量的，不在仓库里。
+
+### 并成一份索引，按词算几份（2027-01-02）
+
+页面、记忆、口径、事项和画像都进了一份索引，各有按词、按意思两路（[context/retrieval-index.md](context/retrieval-index.md)）。拿两个真实的库和公开集各量一遍，改前是 `70de4d559`，改后是 `bdb6648f1`，每次给 12 条，不带重排。
+
+真实问题取自检索记录和对话。“对”是那次真的打开或引用过的材料、页面，数字是其中排进前几名的比例。名字题是从库里抽的标题、记忆主题和函数名。
+
+| 题 | 题数 | 前 5，改前 → 改后 | 前 12，改前 → 改后 | MRR，改前 → 改后 |
+| --- | --- | --- | --- | --- |
+| 用户原话 | 190 | 9.2% → 11.9% | 13.6% → 17.0% | 0.120 → 0.154 |
+| 助手搜过的话 | 300 | 33.5% → 50.6% | 53.1% → 70.2% | 0.244 → 0.410 |
+| 　其中夹着标识符的 | 128 | 32.1% → 42.2% | 49.8% → 64.3% | 0.248 → 0.322 |
+| 页面标题 | 40 | 90.0% → 97.5% | 97.5% → 97.5% | 0.664 → 0.804 |
+| 文档标题 | 40 | 35.0% → 87.5% | 55.0% → 95.0% | 0.266 → 0.826 |
+| 记忆主题 | 40 | 20.0% → 100% | 32.5% → 100% | 0.164 → 0.832 |
+| 代码符号 | 40 | 10.0% → 100% | 77.5% → 100% | 0.100 → 1.000 |
+
+用户原话前 5 多对 16 题、少对 5 题，助手搜过的话多对 70 题、少对 15 题。
+
+只并索引、不改怎么合分时并没有变好：助手搜过的话在一个库里，前 5 从 40.3% 掉到 29.3%，搜代码符号前 12 从 77.5% 掉到 0。改了三处：
+
+- **正文和问法只算一次。** 一页能从按词、正文、问法三路得分，代码只有一路，名字完全对上的反而靠后。同一页两路都找到时只取高的。
+- **材料按词从半份改成一份。** 别的种类都有了两路，材料少半份就整片靠后。别的种类也降到半份的话，真实问题只追平改前。
+- **整句就是名字或标题时算两份。** 页面、文档、记忆、事项、口径和代码符号都一样，五个以上同名时不算。
+
+代价在公开集上：5,064 篇、200 个问题，向量用 bge-small-zh，nDCG@10 从 91.34 到 89.93，Recall@50 从 97.82 到 97.22。那份题是通用问答，没有项目里的名字、术语和代码。权重不变时，改前改后四个指标完全一样。
+
+- 用户原话的数低，是因为“对”算的是那一轮最后打开的材料，多数要换几种说法才找到，不是找不到的比例。
+- 助手搜过的话，答案是它从当时的结果里点开的，偏向字面对得上的，看升降时要打折。
+- 页面略降：一个库里 110 个页面答案，前 12 从 41.8% 到 40.9%，位置让给了材料。
 
 ### 重排（2026-11-04）
 

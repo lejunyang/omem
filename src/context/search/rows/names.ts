@@ -12,6 +12,10 @@ const PROBES = 3000, LONGEST = 32, SHORTEST = 8;
 /** 这么多条内容都有的名字（id、date 一类的字段）什么也指不出来。 */
 const COMMON = 60;
 
+/** 整句当成一个名字时是什么，写法和 `name` 行一样。代码里调用的写法去掉后面的括号。 */
+export const wholeName = (query: string) => definitionKey(query).replace(/\(\)$/, "");
+export const isCalled = (title: string, whole: string) => !!whole && definitionKey(title) === whole;
+
 /** 问题里每一段可能是名字的文字，写法和 `name` 行一样（definitionKey）。 */
 export function nameProbes(query: string): string[] {
   const said = query.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》]/g, "").replace(/\s*\.\s*/g, ".");

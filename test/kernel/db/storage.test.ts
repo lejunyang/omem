@@ -55,6 +55,7 @@ describe.skipIf(sqliteOnly("占用扫描按 SQLite 文件统计（dbstat、空�
     const r = scanStorage(app.home);
     expect(r.db.tables.find((t) => t.name === "sources")).toMatchObject({ module: "sources", rows: 3 });
     expect(r.db.tables.find((t) => t.name === "chunks_fts_data")?.module).toBe("fts");
+    expect(r.db.tables.find((t) => t.name === "search_rows")?.module).toBe("chunks");
     expect(r.db.sources.find((s) => s.category === "doc:url")).toMatchObject({ count: 1, textBytes: 300 });
     expect(r.db.sources.find((s) => s.category === "image:lark")?.count).toBe(1);
     expect(r.db.sources.find((s) => s.category === "doc")?.count).toBe(1);

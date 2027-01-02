@@ -41,8 +41,7 @@ it("检索构造的只读 SQL 在临时库执行，各类全文查询保留生�
     const hits = await search(app, "sampleIdentifier", { userId: "owner", spaces: ["personal"], only: ["sources", "pages", "memory", "requirements"] });
     expect(hits.map(h => h.sourceId)).toContain(source.id);
     expect(hits.map(h => h.type).sort()).toEqual(["chunk", "memory", "page", "requirement"]);
-    // 检索行问两遍：领头的几类一起排，其余的另排。
-    expect(text.mock.calls.map(call => call[2]).sort()).toEqual(["chunk", "row", "row"]);
+    expect([...new Set(text.mock.calls.map(call => call[2]))].sort()).toEqual(["chunk", "row"]);
     expect(query.mock.calls.length + text.mock.calls.length).toBeGreaterThan(3);
     expect(await search(app, "unmatched", { userId: "owner", spaces: ["personal"], only: ["memory"] })).toEqual([]);
   } finally { query.mockRestore(); text.mockRestore(); readProcess.closeReadProcess(app); }

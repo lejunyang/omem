@@ -9,10 +9,12 @@ export const ROUTES = {
 export type Route = keyof typeof ROUTES;
 
 /**
- * 按意思找明显强于按词找，所以两种都有时，材料按词的只算半份，它仍然决定得了原名、少见的词和代码标识符。
- * 问法是别人替这页想的问题，写得不准时会把不相干的页顶上来，也算半份。
+ * 按词和按意思各算一份，材料和别的种类一样：哪一边按词少半份，哪一边就整片排到后面去。公开的问答题上按意思更准，按词算半份
+ * 还能好一点；真实的问题里名字、术语和代码标识符多，算一份才找得全（docs/v2/evaluation.md）。
+ * 问法是别人替这页想的问题，写得不准时会把不相干的页顶上来，也算半份。一页的正文和问法都是它的意思，两路都找到时
+ * 不相加，只算分高的那一路。
  */
-export const DEFAULT_ROUTES: Record<Route, number> = { fts: 0.5, text: 1, vector: 1, asks: 0.5, names: 1, symbol: 1, findings: 1, uses: 1, plugins: 1 };
+export const DEFAULT_ROUTES: Record<Route, number> = { fts: 1, text: 1, vector: 1, asks: 0.5, names: 1, symbol: 1, findings: 1, uses: 1, plugins: 1 };
 
 /**
  * 一类内容怎么查：算几份，一次最多几条，只要最近多少天的。`halfLife`：份量有一半看新旧，过这么多天这一半就减半，

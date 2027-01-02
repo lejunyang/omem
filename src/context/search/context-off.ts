@@ -8,7 +8,7 @@ export type SkipRule = ClassRule & { before?: string; unless?: readonly ClassRul
 
 /**
  * ` and not (…)` 接在已有条件后面；没有要去掉的时是空串。`at` 是这一行的时间在哪一列，`id` 是材料编号在哪一列。
- * `idSet`：不经翻译、直接交给那种数据库的查询，给它自己“一个 JSON 数组参数里的编号”的写法。
+ * `idSet` 从一个 JSON 数组参数读出编号。接在不经翻译的语句后面时，要给那种数据库自己的写法。
  */
 export function andNot(rules: readonly SkipRule[], columns: ClassColumns & { at?: string; id?: string }, idSet = "(select value from json_each(?))"): { sql: string; params: string[] } {
   const plain = (r: SkipRule) => !r.before && !r.unless && !r.keep;
