@@ -43,7 +43,7 @@ v1 已能收材料、查资料和整理知识，也能通过飞书跟进事项�
 ```
 Space（空间/领域）
  ├─ Source（材料）     只读；文档、代码仓库、聊天、网页、图片
- │   └─ Chunk（片段） 检索单位：Markdown 按标题、代码按符号、聊天按会话窗口
+ │   └─ Chunk（片段） 检索单位：Markdown 按标题、代码按符号、聊天按字数在消息之间断开
  ├─ Page（Wiki 页）    Agent 维护的 Markdown；[[链接]] + 材料引用
  ├─ Memory（记忆）     一句话事实/约定/偏好/经验，带来源与有效期
  └─ Item（事项）       待办、等待回复、提醒、关注；状态机 + 时间线
@@ -102,11 +102,21 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/context/search/sqlite-text-index.ts` 维护；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，和其余几路同时查；切片先只按索引排名，再从最好的往下读回，直到范围内的够数；点名的空间一共不到 80 万段时，只给这几个空间的切片排名。游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
 2. 向量（可选）：本地 bge 中文模型（bge-small-zh / bge-base-zh / bge-m3，transformers.js，经 osdk 下载）或内置云端接口、插件向量提供者；SQLite 存 int8 量化后的向量；检索进程里小空间按空间存 int8 矩阵逐条比对（17 万片段常驻约 0.4GB），一万片段以上的空间有 usearch 的 HNSW 图索引，图和向量都在 `cache/vectors` 的文件里按需映射，图给出候选后按同一种打分重排（`src/context/search/vectors/vector-graph.ts`，见 evaluation.md 的“向量图索引对照”）。
 3. 符号名精确匹配（代码）。
-4. 页面和记忆（可选，跟着向量）：问法的向量（`src/context/search/asks/`），和页面正文按标题分段的向量（`src/context/search/vectors/page-vectors.ts`），两样取最近的合成一路。
+4. 页面和记忆（可选，跟着向量）：问法的向量（`src/context/search/asks/`）、记忆正文的向量，和页面正文按标题分段的向量（`src/context/search/vectors/page-vectors.ts`）。每个页面、每条记忆取最近的一个，合成一路（`src/context/search/vectors/near.ts`）。
 5. 以往用过的材料（可选，跟着向量）：相近的问题那时引用或打开过的（`src/context/search/uses/uses.ts`）。
 6. 整理结果（可选，跟着向量）：问题和精读时写下的那句话比，命中的是它引用的那几行原文（`src/context/search/vectors/finding-vectors.ts`）。后三路的做法和对照见 [context/recall.md](context/recall.md)。
 
 融合后可选重排（`src/context/search/rerank.ts`，默认关）：本地交叉编码器 bge-reranker-v2-m3（ONNX q8，transformers.js，经 osdk 别名 `rerank-m3` 下载）把问题和前 `rerank.top`（默认 20）条逐条打分重新排序，片段读整块（标题路径 + 正文，截到 `maxTokens`）。调用一个接一个排队，超过 `timeoutMs`（含排队）就在下一批前停下、保持融合顺序；模型在服务启动时装进 `rerank.processes`（默认 2）个子进程，`rerank.keepLoaded`（默认开）时一直留着，进程死了一分钟内补上，接连出错时等 1 到 30 分钟再补；关掉就按需加载、闲置五分钟释放。一次检索来时有几个进程闲着，就把候选按长短交错分给它们一起算，每个至少 8 条；有一份没算完，整次保持融合顺序。改模型、线程、长度或进程数马上重新安排，不用重启。T2Retrieval 子集 nDCG@10 86.61 → 91.58（evaluation.md）。对话前带上记忆默认不经重排（[context/recall.md](context/recall.md) 第 3 节）；开着重排又打开 `memory.passive.rerank` 时改为：余弦 ≥ 0.4 的最近 20 条交给重排，打分过 `rerank.passiveThreshold`（默认 0.5）的才带上。这一轮最多等重排 3 秒：从最像的开始打分，到点没排到的不带；一条都没排到时按余弦门槛，而且至少 0.7。每次怎么定的记在运行事件 `memories` 里，次数在 设置 → 检索与记忆。重排进程超时后不杀，让它把模型装完，十分钟还没回应才停掉。
+
+### 群聊怎么分段
+
+算向量只取一段的前 2,000 字（`src/context/search/vectors/embed-limit.ts`）。群聊照这个长度分段，bge-m3 和云端模型能读完整段。默认的 bge-small-zh 和 bge-base-zh 最多读 512 个 token，一段只有前 500 字左右能按意思搜到，后面的靠关键词。
+
+- **在消息之间断开**（`src/context/sources/chunk.ts`）：一段 1,400 字上下，连标题不超过 2,000 字。相邻两段重叠最后几条消息，不超过一段的五分之一。一条消息自己就放不下时切成几段，行号都是这一行。
+- **记下时间**：`chunks.at` 是段里最晚一条消息的时间（UTC）。认不出时间的段留空，别的材料也留空，看材料自己的更新时间。
+- **搜到以后**：相邻两段都命中时各列一条，同一条长消息的几段合成一条。摘录里看得到命中的那句，消息再长也不从头截。
+- **跟着正文改**（`src/context/sources/chunk-index.ts`）：来了新消息只重分最后一段，改了中间一条只重分有它的那几段。没变的段留着编号、向量和全文条目。
+- **换了分法**：`sources.chat_cut` 记着这个群聊是按哪一版分的，比代码里的 `CHAT_CUT` 旧就由后台重分（`src/context/sources/jobs/recut.ts`）。最近有消息的群先做，做完一个再做下一个。一次写一小片，写完让路。最近写的 600 段里有 300 段还没有向量就停下来等，没开向量时不等。停掉服务不丢进度，下次启动接着做。
 
 ### 回答时常搜到却没人打开的知识页
 
@@ -140,7 +150,7 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 
 示例中的维度和门槛需按所选模型调整。`dimensions` 可省略，支持变长向量的模型才填写。向量一次请求的 `batch` 为 1–256，默认 32；`timeoutMs` 默认 5000 ms（1–120000 ms）。旧 `provider: "openai"` 读取时归一成 `api`，原有 `url` 和 `apiKeyEnv` 继续有效。
 
-云端向量会收到材料分块、记忆正文和查询；云端重排会收到查询和候选正文。确认外发内容可接受后再启用。向量请求为 `POST <url>/embeddings`，包含 `model`、`input: string[]` 和可选 `dimensions`。宿主按批核对条数、索引、维度和有限数值，整批成功后归一化、落库；不保存半批结果。429、5xx 和超时最多试三次，退避也包含在总时限内。其他 4xx 直接记错误。查询失败退回没有向量的检索；写入失败保留积压，暂停 30 秒后再试，不切换模型。
+云端向量会收到材料分块、记忆正文和查询；云端重排会收到查询和候选正文。确认外发内容可接受后再启用。向量请求为 `POST <url>/embeddings`，包含 `model`、`input: string[]` 和可选 `dimensions`。宿主按批核对条数、索引、维度和有限数值，都对才归一化。429、5xx 和超时最多试三次，退避也包含在总时限内。其他 4xx 不重试。查询失败退回没有向量的检索。写入时服务只是不收其中几段，就找出这几段隔一阵单独再试，别的照常落库；整批都没成时保留积压，暂停 30 秒后再试，不切换模型（[后台怎么补](context/recall.md#向量在后台怎么补)）。
 
 本地、云端和插件向量共享同一组索引。改变模型、维度或服务地址会清空旧的分块和记忆向量，并重新排队。关闭向量保留索引。通过 `PUT /api/settings` 保存时先返回 HTTP 409 和 `{ confirmation: "embedding-model", clear, rebuild, pending, token, to }`，配置仍未生效；确认后用相同内容和 `?confirmEmbedding=<token>` 再保存。同名服务返回不同长度时，查询降级、写入暂停，旧向量保留。核对服务后可重新保存当前向量配置，确认数量后按新维度重建。这个确认也用于本地模型。命令行换本地模型使用 `--confirm-rebuild <token>`，setup 向导会列出数量再询问。
 
@@ -156,13 +166,13 @@ User（用户）           默认只有主人；登记的同事有自己的个�
 | `POST /api/search/rerank/test` | 未保存的 `rerank` 字段，云端字段放在 `api` 下 | `{ ok, results: [{ index, score }], elapsedMs, error }`；成功时按分数降序 |
 | `GET /api/search/providers` | 无 | `embeddings`、`rerank` 当前状态，以及 `embedders`、`retrievers`、`rerankers` 可选列表和 `config` |
 
-检测失败返回 `ok: false` 和最多 500 字符的脱敏错误。向量状态包含来源、模型、维度、最近耗时和错误、`pending` 积压、`excludedSpaces`、`excludedReason`；`state` 为 `off / idle / ready / failed / paused / unavailable / model-changed`。重排状态包含当前来源、插件名称、`lastProvider` 实际评分来源、`lastMs` 和 `lastError`。插件自己算向量的注册方法和升级处理见 [plugins.md](plugins.md#自己算向量)。
+检测失败返回 `ok: false` 和最多 500 字符的脱敏错误。向量状态包含来源、模型、维度、最近耗时和错误、`pending` 积压、按类拆开的 `queues`（`[{ id, label, pending, refused?, reason? }]`，关着的类不在里面）、`excludedSpaces`、`excludedReason`、`recut`（等着重新分段的群聊数）；`state` 为 `off / idle / ready / failed / paused / unavailable / model-changed`。重排状态包含当前来源、插件名称、`lastProvider` 实际评分来源、`lastMs` 和 `lastError`。插件自己算向量的注册方法和升级处理见 [plugins.md](plugins.md#自己算向量)。
 
 网页入口在 **设置 → 知识 → 检索与记忆**。`web/src/modules/settings/views/Search.vue` 同时挂载两张卡。两者都能选本机模型或云端接口。有对应插件时还会列出插件，云端配置可以先点“试一下”再保存。
 
 | 卡片 | 已接入的操作 | 实现 |
 | --- | --- | --- |
-| 向量检索 | 可以选“不用”。显示积压、错误和没有向量的空间。保存遇到 409 时列出清空和重算数量，点“换并重算”才带确认令牌重发 | `web/src/modules/search/components/EmbeddingSettings.vue` |
+| 向量检索 | 可以选“不用”。按类列出还差多少，显示错误、服务不收的条数和没有向量的空间。保存遇到 409 时列出清空和重算数量，点“换并重算”才带确认令牌重发 | `web/src/modules/search/components/EmbeddingSettings.vue` |
 | 重排 | 开启后选择来源，调整条数、长度和超时。记忆重排及本机和非本机的门槛在“对话前带上相关记忆”里单独设 | `web/src/modules/search/components/RerankSettings.vue` |
 
 ### 检索结果和材料范围

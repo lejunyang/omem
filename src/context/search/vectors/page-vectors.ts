@@ -5,6 +5,7 @@ import { all, type Db, iterate, one, run, tx } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { classExclusion, type ClassRule } from "../../../kernel/modules/context-classes.ts";
 import { readProcess } from "../read-process.ts";
+import type { Encode, Refused } from "./encode-refused.ts";
 import { nearestPacked, pack } from "./vector-codec.ts";
 
 /**
@@ -69,47 +70,58 @@ export async function checkMovedPageVectors(app: App, id: string, hash: string) 
 }
 
 /** Pages whose vectors are missing or were made of an earlier text. An id starts with the page's space: the index need not hold that too. */
-const pendingIds = async (app: App, spaces?: readonly string[]) =>
+export const pendingPages = async (app: App, spaces?: readonly string[]) =>
   (await all<{ id: string }>(app.db, "select p.id from pages p left join page_vectors v on v.page_id = p.id where v.hash is null or v.hash <> p.hash"))
-    .map((r) => r.id).filter((id) => !spaces || spaces.includes(id.slice(0, id.indexOf("/"))));
-export const pendingPages = async (app: App, spaces?: readonly string[]) => (await pendingIds(app, spaces)).length;
+    .filter(({ id }) => !spaces || spaces.includes(id.slice(0, id.indexOf("/")))).length;
+type PendingPage = { id: string; space_id: string; title: string; summary: string; body: string; hash: string };
+/** The latest of them. Which ones is told by the index, so that asking while there are none does not read every page for its date. */
+const latestPending = (app: App, spaces: readonly string[] | undefined, limit: number) => all<PendingPage>(app.db, `select id, space_id, title, summary, body, hash from pages
+  where id in (select p.id from pages p left join page_vectors v on v.page_id = p.id where v.hash is null or v.hash <> p.hash)${spaces ? ` and space_id in (${spaces.map(() => "?").join(",") || "null"})` : ""}
+  order by updated_at desc limit ?`, ...(spaces ?? []), limit);
 
 /**
- * Embed up to `limit` pages with `encode` (embeddings.ts, which holds the provider and the model's gate). A stretch
- * that reads as before keeps its vector: a page gains a question or a paragraph far more often than it is rewritten.
+ * Embed the latest pages with `encode` (embeddings.ts, which holds the provider and the model's gate), as many as have
+ * about `size` new stretches between them. A stretch that reads as before keeps its vector: a page gains a question or a
+ * paragraph far more often than it is rewritten.
  */
-export async function embedPages(app: App, spaces: readonly string[] | undefined, limit: number, encode: (texts: string[]) => Promise<Float32Array[] | null>): Promise<number> {
-  let done = 0;
-  for (const id of (await pendingIds(app, spaces)).slice(0, limit)) {
-    const page = await one<{ space_id: string; title: string; summary: string; body: string; hash: string }>(app.db, "select space_id, title, summary, body, hash from pages where id = ?", id);
-    if (!page) continue;
-    const sections = pageSections(page.title, page.summary, page.body);
-    const old = await one<{ sections: string; embedding: Uint8Array }>(app.db, "select sections, embedding from page_vectors where page_id = ?", id);
+export async function embedPages(app: App, spaces: readonly string[] | undefined, size: number, refused: Refused, encode: Encode): Promise<number> {
+  const said = (p: PendingPage) => `${p.id} ${p.hash}`;
+  const batch: { page: PendingPage; sections: ReturnType<typeof pageSections>; keys: string[]; known: Map<string, Uint8Array> }[] = [], texts = new Map<string, string>();
+  for (const page of refused.pick(await latestPending(app, spaces, size + refused.size), said, size)) {
+    if (texts.size >= size) break;
+    const sections = pageSections(page.title, page.summary, page.body), keys = sections.map((s) => keyOf(s.text));
+    const old = await one<{ sections: string; embedding: Uint8Array }>(app.db, "select sections, embedding from page_vectors where page_id = ?", page.id);
     const known = new Map<string, Uint8Array>();
     if (old) {
-      const was = json<Stored[]>(old.sections, []), size = was.length ? old.embedding.byteLength / was.length : 0;
-      if (Number.isInteger(size)) was.forEach((s, i) => known.set(s.key, old.embedding.subarray(i * size, (i + 1) * size)));
+      const was = json<Stored[]>(old.sections, []), bytes = was.length ? old.embedding.byteLength / was.length : 0;
+      if (Number.isInteger(bytes)) was.forEach((s, i) => known.set(s.key, old.embedding.subarray(i * bytes, (i + 1) * bytes)));
     }
-    const keys = sections.map((s) => keyOf(s.text));
-    const missing = [...new Set(keys.filter((k) => !known.has(k)))];
-    if (missing.length) {
-      const vectors = await encode(missing.map((k) => sections[keys.indexOf(k)].text));
-      if (!vectors) return done;
-      vectors.forEach((v, i) => known.set(missing[i], pack(v)));
-    }
-    const rows = keys.map((k) => known.get(k)!);
-    // A stored vector of another length is from a model that is gone: the whole page is made again next time.
-    if (rows.some((r) => r.byteLength !== rows[0].byteLength)) { await run(app.db, "delete from page_vectors where page_id = ?", id); continue; }
+    keys.forEach((k, i) => { if (!known.has(k)) texts.set(k, sections[i].text); });
+    batch.push({ page, sections, keys, known });
+  }
+  const vectors = texts.size ? await encode([...texts.values()]) : [];
+  if (!vectors) return 0;
+  const made = new Map([...texts.keys()].map((k, i) => [k, vectors[i]]));
+  for (const { page, sections, keys, known } of batch) {
+    const kept: { section: PageSection; key: string; row: Uint8Array }[] = [];
+    let error: Error | undefined;
+    keys.forEach((key, i) => {
+      const v = known.get(key) ?? made.get(key)!;
+      if (v instanceof Error) error = v; else kept.push({ section: sections[i], key, row: v instanceof Float32Array ? pack(v) : v });
+    });
     await tx(app.db, async () => {
       // Changed or removed while it was being embedded: left for the next round.
-      if ((await one<{ hash: string }>(app.db, "select hash from pages where id = ?", id))?.hash !== page.hash) return;
-      await run(app.db, "delete from page_vectors where page_id = ?", id);
-      await run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,?,?,?)", id, page.space_id, page.hash,
-        describeSections(sections, keys), Buffer.concat(rows));
+      if (!kept.length || (await one<{ hash: string }>(app.db, "select hash from pages where id = ?", page.id))?.hash !== page.hash) return;
+      await run(app.db, "delete from page_vectors where page_id = ?", page.id);
+      // A stored vector of another length is from a model that is gone: the whole page is made again next time.
+      if (kept.some((k) => k.row.byteLength !== kept[0].row.byteLength)) return;
+      // Without the stretches the service would not take it is found by the others, and still waits for those.
+      await run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,?,?,?)", page.id, page.space_id, error ? "" : page.hash,
+        describeSections(kept.map((k) => k.section), kept.map((k) => k.key)), Buffer.concat(kept.map((k) => k.row)));
     });
-    done++;
+    refused.note(said(page), error ?? null);
   }
-  return done;
+  return batch.length;
 }
 
 export const forgetPageVectors = async (app: App, id: string) => { await run(app.db, "delete from page_vectors where page_id = ?", id); };

@@ -45,7 +45,7 @@ export async function publishDraft(app: App, input: {
   const page = await writePage(app, spaceId, slug, {
     meta: { title: draft.title, summary: draft.summary, kind: draft.kind, section: draft.section, asks: draft.asks }, body: draft.body,
   }, {
-    base: draft.base, userId, spaces, old, replaceAsks: draft.replaceAsks, actor: "agent", runId,
+    base: draft.base, userId, spaces, old, edited: draft.edited, replaceAsks: draft.replaceAsks, actor: "agent", runId,
     message: `agent: ${existed ? "update" : "create"} ${spaceId}/${slug}${draft.reason ? " — " + draft.reason : ""} (run ${runId}, 核对 ${rounds} 轮${open ? `，${open} 条未解决` : ""})`,
   });
   return { page, existed };

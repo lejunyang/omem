@@ -77,6 +77,15 @@ it("counts every matching line but returns only the requested matches and contex
     rows: [{ matched: [1] }, { matched: [1] }], omittedSources: 1, omittedHits: 1,
   });
   expect((await callTool(ctx, "scan", { terms: ["无此词", "UnKnOwN"] })).text).toBe("0 个材料共 0 行命中；有效记忆 0 条。");
+  // 要得比上限多就按上限给，不退回去让助手重来。
+  await upsertSource(app, { spaceId: "personal", kind: "note", uri: "many", title: "示例", text: Array.from({ length: 450 }, (_, i) => `盘点 ${i}`).join("\n") });
+  request.mockClear();
+  const over = await callTool(ctx, "scan", { terms: ["盘点"], context: 9, limit: 1000 });
+  expect(over.isError).toBe(false);
+  expect(over.text).toContain("1 个材料共 450 行命中，显示前 400 行");
+  expect(over.text).toContain("L400: 盘点 396 ⏎ 盘点 397 ⏎ 盘点 398 ⏎ 盘点 399 ⏎ 盘点 400 ⏎ 盘点 401 ⏎ 盘点 402");
+  expect(over.text).not.toContain("L401:");
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ limit: 400, context: 3 }), 60_000);
   expect(reader.pids).toHaveLength(1);
 });
 

@@ -267,7 +267,8 @@ it("the page sent back is changed only where the audit pointed, and only that is
   expect(String(done.output.checkOnly)).toContain("（已按抽检改）");
   const page = await readPage(app, "project", slug);
   expect(page.meta.title).toBe("抽检示例");
-  expect(page.body.trim()).toMatch(/^示例正文（已按抽检改）\[材料\]\(omem:\/\/spaces\/project\/sources\/[^)]+#L1-L1\)$/);
+  // The untouched citation stays the way the file had it.
+  expect(page.body.trim()).toMatch(/^示例正文（已按抽检改）\[材料\]\(src:[\w-]+#L1-L1\)$/);
   // Re-checked with the changed passage only.
   const asked = (await all<{ input: string; output: string }>(app.db, "select input, output from runs where parent_id = ?", fix.id)).map((r) => r.input + r.output).join("\n");
   expect(asked + JSON.stringify(done.output)).toContain("只按抽检的意见改了几处");

@@ -7,6 +7,7 @@ import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { cancelRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { generateWiki } from "../wiki/generate.ts";
+import { evidenceText } from "../wiki/pages/links.ts";
 import { extractCites, readPage, resolveSlug, type Page } from "../wiki/pages/storage.ts";
 import { generationOf, noteWriteCheck, refusals } from "../wiki/verify.ts";
 import { repeats, standing } from "./evidence.ts";
@@ -149,16 +150,18 @@ async function queuePage(app: App, w: Waiting) {
 
 type Sent = { title: string; summary: string; body: string };
 /**
- * What `write_page` keeps of a page handed in by such a run; null for every other run. `refused`: what the writer is
+ * What `write_page` keeps of a page handed in by such a run, cited by id; null for every other run. `refused`: what the writer is
  * told instead. The second time a deleted passage comes back the run ends there and the page stays covered.
  */
-export async function coveredOnly(app: App, runId: string | null | undefined, page: Page | null, sent: Sent): Promise<(Sent & { written: string }) | { refused: string } | null> {
+export async function coveredOnly(app: App, runId: string | null | undefined, page: Page | null, sent: Sent, audience: Parameters<typeof evidenceText>[2]): Promise<(Sent & { written: string }) | { refused: string } | null> {
   if (!runId || !page) return null;
   const input = json<{ erased?: string[]; brief?: { slug: string } }>((await one<{ input: string }>(app.db, "select input from runs where id = ? and kind = 'wiki-write'", runId))?.input, {});
   if (!input.erased || input.brief?.slug !== page.slug) return null;
   const marks = new Set(input.erased), left = marksIn(sent.body).filter((m) => marks.has(m.mark)).length;
   if (left) return { refused: `还有 ${left} 段没有处理：“正在重写”那几段要连同标记换成新写的内容，撑不起一段就整段删掉。` };
-  const { body, written } = splice(page.body, sent.body, marks), fresh = (was: string | undefined, is: string) => (was?.includes(REMOVED) ? is.replaceAll(REMOVED, "") : was ?? "");
+  // Cited by id in both: the writer hands in ids, the page's file has paths.
+  const [stood, came] = await seqMap([page, sent], (p) => evidenceText(app, p.body, audience));
+  const { body, written } = splice(stood, came, marks), fresh = (was: string | undefined, is: string) => (was?.includes(REMOVED) ? is.replaceAll(REMOVED, "") : was ?? "");
   const title = fresh(page.meta.title, sent.title), summary = fresh(page.meta.summary, sent.summary);
   const erasures = [...new Set(marksIn(page.body).filter((m) => marks.has(m.mark)).map((m) => m.erasure))], prints = await printsFor(app, erasures);
   const kept = [...new Set((await seqFilter(written, (p) => repeats(app, prints, page.spaceId, p.text, refsOf(p.text)))).map((p) => p.n))];

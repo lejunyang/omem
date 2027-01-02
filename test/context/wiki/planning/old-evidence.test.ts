@@ -7,7 +7,7 @@ import { addMember, createUser } from "../../../../src/core/users.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { insertEntry, markRevoked } from "../../../../src/context/sources/shared/entries.ts";
-import { captureOldEvidence, oldEvidenceForPage, oldLinks, oldPlanCitation, type OldEvidence } from "../../../../src/context/wiki/planning/old-evidence.ts";
+import { captureOldEvidence, oldEvidenceForPage, oldLinks, oldPlanCitation, showExistingPage, type OldEvidence } from "../../../../src/context/wiki/planning/old-evidence.ts";
 import { draftOf } from "../../../../src/context/wiki/verify.ts";
 import { publishDraft } from "../../../../src/context/wiki/pages/publish.ts";
 import { pageExists, readPage, writePage } from "../../../../src/context/wiki/store.ts";
@@ -112,6 +112,31 @@ it("规划和写作可核对原行，不能搜整个空间，交稿和发布仍�
   expect(await open({ ...writer, role: "wiki-checker" })).toContain("到账需要两天");
   const saved = await publishDraft(app, { spaceId, slug, runId, userId, readSpaces: [spaceId], draft, rounds: 1, open: 0 });
   expect(saved.page.body).toBe("说明。\n" + original.body);
+});
+
+it("按助手读到的编号局部修改跨空间引用，只允许原行，发布保留原路径", async () => {
+  const ref = await source();
+  const { original, snapshot } = await prepare(ref);
+  const writer = await context(snapshot);
+  const link = `[规则](src:${ref}#L2)`;
+  const text = await open(writer);
+  const initial = await showExistingPage(app, original, [userId], [spaceId], { runId: writer.runId!, userId });
+  expect(initial.shown).toContain(link);
+  expect(initial.notes).toContain("到账需要两天");
+  expect(initial.notes).not.toContain("其他流程");
+  expect(text).toContain(`查看${link}。`);
+  expect(text).not.toContain("omem://spaces/billing/sources/");
+  const edit = (next: string) => callTool(writer, "write_page", {
+    page: slug, base: original.revision, edits: [{ old: `查看${link}。`, new: next }],
+  });
+  expect((await edit(`参考${link}和[补充](src:${ref}#L1)。`)).isError).toBe(true);
+  expect(await draftOf(app, writer.runId!)).toBeNull();
+  const changed = await edit(`参考${link}。`);
+  expect(changed.isError, changed.text).toBe(false);
+  const runId = writer.runId!, draft = (await draftOf(app, runId))!;
+  expect(draft.edited).toBe(true);
+  const result = await publishDraft(app, { spaceId, slug, runId, userId, readSpaces: [spaceId], draft, rounds: 1, open: 0 });
+  expect(result.page.body).toBe(original.body.replace("查看", "参考"));
 });
 
 it("无快照、超出创建范围、后来加入读者无权时都不补读，改写原页后也不能借新引用补读", async () => {

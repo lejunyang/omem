@@ -5,7 +5,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     id: "definitions", label: "口径", switchable: true,
     scopes: ["personal", "space"],
     // 与 sources 共用存储：数据/口径/ 下的工作文件（sources/work.ts 52、insights/search-funnel.ts 16），由提供方按路径分类区分。
-    storage: { subsetOf: [{ kind: "sources", tables: ["sources"], where: ["uri like 'work/数据/口径/%'"] }] },
+    // Wiki 里的正文文件由 wiki/records/files.ts 读写，归属在 definition_files。
+    storage: { tables: ["definition_files"], subsetOf: [{ kind: "sources", tables: ["sources"], where: ["uri like 'work/数据/口径/%'"] }] },
     object: {
       ref: "src", tool: "read_source", byName: true, key: "字段名", history: false, changes: "revision",
       fields: [
@@ -28,7 +29,6 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     read: { tools: ["search", "scan", "read_source"], search: true, injections: [] },
     write: { tools: ["write_file"], check: "checkDefinitionWrite" },
     origin: { refs: ["src:<id>#Lx-Ly"], reader: "readSource" },
-    // writeWorkFile 当前重写 sources 正文，没有独立文件或 Git 版本写入。
     version: ["latest"], maintenance: ["distill-scout", "wiki-write", "distill"], promotion: [],
     requires: ["sources"],
   },

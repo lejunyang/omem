@@ -104,6 +104,7 @@
     "implementation | review | write | items | src/loops/coding/review/review-chain.ts | - | 封装 write src/context/items/changes/changes.ts:addChange": 1,
     "implementation | review | write | items | src/loops/coding/review/review-chain.ts | - | 封装 write src/context/items/store.ts:addItemEvent": 1,
     "implementation | review | write | items | src/loops/coding/review/review-fix.ts | - | SQL write item_events": 1,
+    "implementation | search.indexes | read | chats | src/context/search/vectors/embeddings.ts | - | 封装 read src/context/sources/chunk-index.ts:chatsToRecut": 1,
     "implementation | search.indexes | write | memory | src/context/search/vectors/embedding-index.ts | - | SQL write memories": 1,
     "implementation | search.indexes | write | memory | src/context/search/vectors/embeddings.ts | - | SQL write memories": 1,
     "implementation | search.indexes | write | pages | src/context/search/text-reindex.ts | - | SQL write pages": 1,
@@ -144,5 +145,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1768
+  "ambiguities": 1763
 }

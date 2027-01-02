@@ -8,6 +8,8 @@ import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { createRun, getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { markdownLinks, replaceLinks } from "../../shared/addresses/markdown.ts";
+import { withoutMarks } from "../../sources/links/cite-anchors.ts";
 import { generateWiki } from "../generate.ts";
 import { isIndex } from "../pages/kind.ts";
 import { folderOf, listPages, pageExists, readPage, resolveSlug } from "../store.ts";
@@ -20,7 +22,11 @@ export type PageGate = { verdict: "keep" | "merge" | "drop"; /** merge：并进�
 export type HeldPage = PageGate & { mergeRun?: string; publishRun?: string };
 export const heldPage = (r: Pick<Run, "output">) => r.output.gate as HeldPage | undefined;
 
-const letters = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, "");
+/** 只比字。引用只留标题：角色看到的是编号，文件里是路径。 */
+function letters(quoted: string) {
+  const text = withoutMarks(quoted);
+  return replaceLinks(text, markdownLinks(text), l => (l.destination || l.syntax === "wiki" ? l.label : "")).replace(/[^\p{L}\p{N}]+/gu, "");
+}
 /** `路径`、`[[路径]]`、`[[空间:路径|标题]]` 都认，别的空间的页不认。 */
 const pageIn = async (app: App, spaceId: string, page = "") => {
   const path = page.trim().replace(/^\[\[|\]\]$/g, "").split("|")[0];

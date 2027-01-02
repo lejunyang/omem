@@ -16,7 +16,7 @@ import { questionOf, signalOf, SIGNAL_LABEL } from "../replay.ts";
 import { exampleReader, exampleRun, type HistoryRow } from "../study-user.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../replay-view.ts";
 import { toolList } from "../../../agents/tools.ts";
-import { addressOf } from "../../../context/shared/addresses/address.ts";
+import { addressOf, linesAsked } from "../../../context/shared/addresses/address.ts";
 import { citedPages } from "./page-refs.ts";
 import { pageAsOf, readPage } from "../../../context/wiki/store.ts";
 import { answerMessageIds, caseQuestions, originalTurn, resolveCaseRun, type CaseRange, type EvalTurn, type Original } from "./turns.ts";
@@ -149,8 +149,8 @@ async function readIn(app: App, tape: TapeEntry[], spaceId: string) {
       const ref = a.source.replace(/^src:/, "").replace(/#.*$/, "");
       if (ref.startsWith("mem:")) memories.add(ref.slice(4));
       else if (!ref.startsWith("msg:")) {
-        const from = typeof a.from === "number" ? a.from : 1;
-        addRange(sources, await canonicalSourceId(app, ref), from, typeof a.to === "number" ? a.to : from + 399);
+        const { from = 1, to = from + 399 } = linesAsked({ source: a.source, from: a.from, to: a.to });
+        addRange(sources, await canonicalSourceId(app, ref), from, to);
       }
     }
     if (e.name === "recall") for (const m of e.text.matchAll(/mem:(m[0-9a-z]{8,})/g)) memories.add(m[1]);

@@ -10,6 +10,7 @@ import { catalogChanged } from "../../context/sources/catalog.ts";
 import { vectorIndex } from "../../context/search/vectors/vectors.ts";
 import { checkSlug, fileChanges, spaceGuide } from "../../context/wiki/store.ts";
 import { mergeRows, moveBatch, planRows, sourceConflicts, type Pair } from "./rows.ts";
+import { moveDefinitions } from "./definitions.ts";
 import { moveWiki, pageConflicts } from "./pages.ts";
 import { changeConfig, settings } from "./settings.ts";
 
@@ -73,7 +74,7 @@ async function execute(app: App, state: Progress, actor: string) {
     const files = fileChanges(app.libraryDir);
     try {
       await tx(app.db, async () => {
-        await moveWiki(app, state, files);
+        await moveDefinitions(app, state, files, await moveWiki(app, state, files));
         await settings(app, state, files);
         await mergeRows(app, state, true);
         state = { ...state, phase: "delete" };

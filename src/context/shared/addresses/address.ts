@@ -81,5 +81,10 @@ export function sourceRange(fragment?: string): { from?: number; to?: number } |
   return from > 0 && Number.isSafeInteger(to) && to >= from ? { from, to } : null;
 }
 
+/** read_source 要读哪几行。没写 from、to 时按引用里带的行段。 */
+export function linesAsked(a: { source: string; from?: unknown; to?: unknown }): { from?: number; to?: number } {
+  const given = (n: unknown) => (typeof n === "number" ? n : undefined), from = given(a.from), to = given(a.to);
+  return from === undefined && to === undefined ? sourceRange(a.source.split("#")[1]) ?? {} : { from, to };
+}
 export const withRange = (a: Address, from?: number | null, to?: number | null) =>
   from == null ? a : { ...a, fragment: "L" + from + (to && to !== from ? "-L" + to : "") };

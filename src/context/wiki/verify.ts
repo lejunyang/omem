@@ -1,20 +1,9 @@
 /**
- * Writing a Wiki page with a second pair of eyes, and accounting for a whole generation.
- *
- *  - A writing run's page is a draft until it is checked: write_page keeps it in the run (draftTarget),
- *    the wiki-checker role reads it with the lines it cites and the code, and hands in what does not
- *    hold (submit_page_check). The writer gets that back and revises; a few rounds at most. Then the
- *    page is saved, with what was found and what is left recorded on it (pageChecks).
- *  - A generation (a plan's pages, or pages named to revise) is settled when its last writing run ends:
- *    a page that was not written is tried once more, and then one record of it is kept in the web's
- *    notifications — what was written and how much was fixed on the way. It is routine and pushes
- *    nothing; only a sentence the checker and the writer could not agree on over two rounds is told
- *    to the owner, with the day's other non-urgent things. What nobody could find out waits on its
- *    page as an open question (questions.ts): nobody is asked.
- *
- * The host's own checks on every write are in checks.ts. docs/v2/context/wiki-verify.md.
+ * 每次写作只交指定页的草稿。核对角色按材料复核，写作者按意见修订，最后记录解决了哪些问题。
+ * 一批写作完成后汇总结果，失败的页面最多再试一次。未决问题留在原页，遇到相关任务再问。
+ * 宿主的写入校验见 checks.ts，流程见 docs/v2/context/wiki-verify.md。
  */
-import { showOldDraft } from "./planning/old-evidence.ts";
+import { showExistingPage, showOldDraft } from "./planning/old-evidence.ts";
 import { seqFilter, seqFlatMap, seqMap } from "../../core/seq.ts";
 import { cleanAsks } from "../search/asks.ts";
 import { RunSetupError } from "../../kernel/runs/run-setup.ts";
@@ -28,6 +17,7 @@ import { all, one, run, withinTx } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
+import { shownText } from "../shared/addresses/visibility.ts";
 import { refsVisible } from "../sources/findings.ts";
 import { entryCite } from "../sources/shared/cites.ts";
 import { entryExcerpt, entryLines, quoted } from "./entry-lines.ts";
@@ -65,7 +55,7 @@ export const isWrong = (f: Finding) => FACT_KINDS.has(f.kind) && (f.impact ?? "w
 
 export type PageBrief = { slug: string; title: string; kind: string; question: string; asks?: string[]; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };
 export type Finding = { quote: string; kind: string; impact?: "wrong" | "ref" | "gap"; problem: string; basis: string; fix?: string; question?: string };
-export type Draft = { base?: string | null; slug: string; title: string; summary: string; kind: string; section?: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
+export type Draft = { base?: string | null; slug: string; title: string; summary: string; kind: string; section?: string; body: string; /** 在已发布的那一版上改了几处，不是重写。 */ edited?: boolean; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
 export type CheckRecord = {
   runId: string;
   at: string;
@@ -227,7 +217,8 @@ export async function checkPublished(ctx: RunContext, spaceId: string, page: { s
   readSpaces = await runReadScope(ctx.app, ctx.run.id, readSpaces);
   return stageResult(ctx, slot, `《${page.title}》核对`, async () => {
     const app = ctx.app;
-    const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body: page.body };
+    const { text: body } = await shownText(app, page.body, [userId], readSpaces, { holder: `page:${spaceId}/${page.slug}` });
+    const draft: Draft = { slug: page.slug, title: page.title, summary: page.summary, kind: page.kind, body };
     const brief: PageBrief = { slug: page.slug, title: page.title, kind: page.kind, question: page.summary || page.title, outline: "", entry_points: [] };
     const r = await check(ctx, spaceId, [await checkerTask(ctx, userId, spaceId, brief, draft, readSpaces, 1, [], "", [], true), focus].filter(Boolean).join("\n\n"), readSpaces, slot);
     if (!r.got && r.error) throw new Error(r.error);
@@ -366,7 +357,13 @@ export async function writeAndVerify(ctx: RunContext) {
     return { text: saved.result.text, skipped: missing ? { quiet: true, published: false, summary: missing } : null };
   };
   if (input.draftFrom && !await draftOf(app, ctx.run.id)) await setRunOutput(app, ctx.run.id, { draft: await draftOf(app, input.draftFrom) });
-  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(kept ? editTask({ slug: kept.slug, kind: brief.kind, title: kept.meta.title, summary: kept.meta.summary ?? "", body: kept.body }, instructions ?? "") : task, "wiki/initial");
+  const initial = async () => {
+    if (!kept) return task;
+    const view = await showExistingPage(app, kept, [userId], readSpaces, { runId: ctx.run.id, userId });
+    return [editTask({ slug: kept.slug, kind: brief.kind, title: kept.meta.title, summary: kept.meta.summary ?? "", body: view.shown },
+      instructions ?? ""), view.notes].filter(Boolean).join("\n\n");
+  };
+  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(await initial(), "wiki/initial");
   if (verify && !reply.skipped && !await draftOf(app, ctx.run.id)) reply = await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit");
   if (reply.skipped) return reply.skipped;
   if (!verify) {
@@ -417,7 +414,8 @@ export async function writeAndVerify(ctx: RunContext) {
       break;
     }
     raised += got.findings.length;
-    reply = await writer(reviseTask(draft, got.findings, round, !!kept), `wiki/revise/${round}`);
+    const view = ctx.run.input.oldEvidence ? await showOldDraft(app, ctx.run.id, userId, spaceId, draft, [userId], checkScope) : null;
+    reply = await writer(reviseTask(view ? { ...draft, body: view.shown } : draft, got.findings, round, !!kept), `wiki/revise/${round}`);
     if (reply.skipped) return reply.skipped;
   }
   // Raised before a revision and no longer there afterwards (roughly: an open one may be an old one still standing).

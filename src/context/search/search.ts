@@ -17,6 +17,7 @@ import { citeBoost, citeCounts } from "../sources/links/cites.ts";
 import { inlinePrefix } from "../sources/links/inline.ts";
 import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { SOURCE_KINDS } from "../sources/store.ts";
+import { pieces } from "../sources/chunk.ts";
 import { queryText } from "./text-query.ts";
 import { searchRows } from "./read-process.ts";
 import { recordSelection, searchStage, traceSearch, type TraceOptions } from "./trace.ts";
@@ -166,17 +167,25 @@ export async function withOverlays(app: App, spaces: string[] | undefined, allow
   return { spaces: undefined, exclude: [...all_.keys()].filter((id) => !ok.has(id)), overlays: allowed.filter((id) => all_.has(id)) };
 }
 
-/** Pick the most query-dense window of a chunk as a readable snippet. */
-export function snippet(text: string, query: string, size = 360, keepWholeRefs = false): string {
+/**
+ * Pick the most query-dense window of a chunk as a readable snippet. `inLines`: with long lines too. One longer than the
+ * snippet is looked into, and the first line picked for its words is in it, what comes before as far as there is room.
+ */
+export function snippet(text: string, query: string, size = 360, keepWholeRefs = false, inLines = false): string {
   if (text.length <= size) return text.trim();
-  const lines = text.split("\n");
-  let best = 0;
+  const lines: string[] = [], starts: number[] = [];
+  let at = 0;
+  for (const line of text.split("\n")) {
+    for (const part of inLines && line.length > size ? pieces(line, size / 4) : [line]) { lines.push(part); starts.push(at); at += part.length; }
+    at++;
+  }
+  let from = 0;
   // Spaces between lines separate terms. Count each line once, then slide a four-line sum.
   // If the first window contains every line, no later window can beat it.
-  if (lines.length > 4) {
+  if (inLines || lines.length > 4) {
     const qs = new Set(terms(query));
     const counts = lines.map((line) => terms(line).filter((t) => qs.has(t)).length);
-    let score = 0, bestScore = 0;
+    let best = 0, score = 0, bestScore = 0;
     for (let i = lines.length - 1; i >= 0; i--) {
       score += counts[i] - (counts[i + 4] ?? 0);
       if (score >= bestScore) { // Traversing backwards, keep the earlier window on ties.
@@ -184,9 +193,15 @@ export function snippet(text: string, query: string, size = 360, keepWholeRefs =
         bestScore = score;
       }
     }
+    from = Math.max(0, best - 1);
+    if (inLines && bestScore) {
+      let last = Math.min(best + 3, lines.length - 1);
+      while (!counts[last]) last--;
+      while (!counts[from] && starts[last] + lines[last].length - starts[from] > size) from++;
+    }
   }
-  const out = best > 1 ? lines.slice(best - 1).join("\n") : text;
-  return (best > 1 ? "…" : "") + inlinePrefix(out, size, keepWholeRefs).trim() + (out.length > size ? "…" : "");
+  const out = text.slice(starts[from]);
+  return (from ? "…" : "") + inlinePrefix(out, size, keepWholeRefs).trim() + (out.length > size ? "…" : "");
 }
 
 /**
@@ -279,7 +294,8 @@ function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["h
     sourceKind: r.kind,
     lineStart: r.line_start,
     lineEnd: r.line_end,
-    snippet: snippet(r.text, query, 360, keepWholeRefs),
+    // Several readers: each reference in it is checked for them, and one that lost its front would not be seen.
+    snippet: snippet(r.text, query, 360, keepWholeRefs, !keepWholeRefs),
     ...(r.attention ? { attention: r.attention } : {}),
     hash: r.hash,
   };
@@ -499,8 +515,8 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     if (vec.length) lists.push(await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
-  // Pages by their questions and their own text, memories by their questions (vectors/near.ts), what questions put
-  // like this one came to rest on before (uses/uses.ts), and passages by what was noted when they were read
+  // Pages and memories by their questions and their own text (vectors/near.ts), what questions put like this one
+  // came to rest on before (uses/uses.ts), and passages by what was noted when they were read
   // (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
   if ((route.vector || route.findings || opts.usesFrom || opts.experienceBefore) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
@@ -574,7 +590,12 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // Entries must be checked through their target. Filter before a hidden copy can claim the first
   // position, contribute its id to sameAs/elsewhere, or reach a reranker.
   const readable = opts.readers ? await visibleHitsFor(app, opts.readers, hits, entry ? entryResolver(app) : undefined) : hits;
-  // A symbol hit and a chunk covering the same lines are the same evidence.
+  // A symbol hit and a chunk covering the same lines are the same evidence, and so are the pieces of one chat message.
+  // Two segments of a chat are not: they only share the few messages that lead from one into the other (sources/chunk.ts).
+  const sameLines = (a: Hit, b: Hit) => {
+    const [from, to] = [Math.max(a.lineStart!, b.lineStart!), Math.min(a.lineEnd!, b.lineEnd!)];
+    return from <= to && (a.sourceKind !== "chat" || [a, b].some((h) => h.lineStart === from && h.lineEnd === to));
+  };
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
   const cap = opts.perSource ?? 3;
@@ -609,9 +630,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
       continue;
     }
     if (h.type === "chunk" || h.type === "symbol") {
-      const dup = out.find(
-        (o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && o.lineStart! <= h.lineEnd! && h.lineStart! <= o.lineEnd!,
-      );
+      const dup = out.find((o) => (o.type === "chunk" || o.type === "symbol") && o.sourceId === h.sourceId && sameLines(o, h));
       if (dup) {
         merged++;
         dup.score += h.score / 2;
