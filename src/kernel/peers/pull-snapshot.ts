@@ -34,12 +34,15 @@ const privateTables = [
   ...snapshotProviderTables,
 ];
 
+// 第 346 版并进了检索行（context/search/rows），由收的这边自己算。还没升级的设备照样会带来，跳过它们，不算两边对不上。
+const mergedTables = ["ask_vectors", "page_vectors", "page_rowids", "memory_rowids", "req_rowids"];
+
 type Table = { name: string; wr: number };
 const eligible = (t: Table, opts: PullSelection) => {
   if (t.name.startsWith("sqlite_") && t.name !== "sqlite_sequence") return false;
   if (t.name === "vector_log" || t.name === "conversation_sessions") return false;
   if (Object.hasOwn(OWN_TABLES, t.name)) return !!opts.own;
-  if (privateTables.includes(t.name)) return false;
+  if (privateTables.includes(t.name) || mergedTables.includes(t.name)) return false;
   // Virtual tables and their shadow tables are rebuilt by the destination text index.
   return !opts.strip || !["chunks", "symbols", "code_refs"].includes(t.name);
 };
@@ -66,8 +69,8 @@ async function writeRows(db: Db, out: RecordWriter, name: string, sql: string, s
   let batch: unknown[][] = [], bytes = 0;
   for await (const row of iterate(db, sql, ...since ? [since] : [])) {
     if (!keys) {
-      // These vector columns are rebuilt on this device even for a full restore.
-      keys = Object.keys(row).filter(k => k !== "embedding" || !["chunks", "source_findings"].includes(name));
+      // Vectors are made again on this device even for a full restore, and an older structure keeps them in other tables.
+      keys = Object.keys(row).filter(k => k !== "embedding");
       await out.record("table", name, keys);
     }
     batch.push(keys.map(k => {
@@ -165,7 +168,7 @@ export async function importDatabase(items: Items, version: number, selection: P
         insert = undefined;
         const table = allowed.get(value);
         if (!table) {
-          if (version > SCHEMA_VERSION) continue;
+          if (version > SCHEMA_VERSION || mergedTables.includes(value)) continue;
           throw new Error("快照包含未授权的表或两端模块不同");
         }
         if (value === "sqlite_sequence") await dbTurn(() => run(db, "delete from " + quote(value)));

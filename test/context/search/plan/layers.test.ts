@@ -45,7 +45,12 @@ describe("检索方式分层", () => {
     await remember(app, { spaceId: "shop", kind: "fact", subject: "退款", content: "退款当天到账" });
   });
   afterAll(() => app.db.close());
-  beforeEach(async () => { await run(app.db, "delete from decision_plan_layers"); registerSectionPlan(async () => undefined); });
+  beforeEach(async () => {
+    // 每一版指着它换下的那版，MySQL 逐行核对外键，先解开才删得掉。
+    await run(app.db, "update decision_plan_layers set replaces = null");
+    await run(app.db, "delete from decision_plan_layers");
+    registerSectionPlan(async () => undefined);
+  });
 
   it("都没改过时只多知道一个发起的空间，搜出来的和原来一字不差", async () => {
     expect(await planFor(app, { spaceId: "shop" })).toEqual({ home: "shop" });

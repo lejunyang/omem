@@ -129,6 +129,22 @@ it("取到合法批次后遇到非法表，关闭并删除临时库", async () =
   } finally { release(); app.db.close(); }
 });
 
+it("还没升级的设备多带来的几张旧表跳过，别的照收", async () => {
+  const app = await sqliteTestApp(), { dir, release } = importArea(app);
+  async function* records() {
+    yield ["table", "ask_vectors", ["id", "target_type", "target_id", "space_id", "ask"]];
+    yield ["rows", [[1, "memory", "m1", "personal", "退款走哪"]]];
+    yield ["table", "page_rowids", ["rid", "id"]];
+    yield ["table", "run_events", ["run_id", "seq", "at", "type", "data"]];
+    yield ["rows", [["sample", 1, "2026-01-01", "sample", "{}"]]];
+    yield ["end-database"];
+  }
+  try {
+    const { db } = await importDatabase(records(), 345, { parts: [] }, dir);
+    try { expect(await all(db, "select run_id, seq from run_events")).toEqual([{ run_id: "sample", seq: 1 }]); } finally { db.close(); }
+  } finally { release(); app.db.close(); }
+});
+
 it("编号映射超过缓存仍能换算引用，后批里的父记录可满足前批外键", async () => {
   const local = await sqliteTestApp(), remote = await sqliteTestApp();
   const { dir, release } = importArea(local);
