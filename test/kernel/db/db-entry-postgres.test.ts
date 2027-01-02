@@ -28,7 +28,7 @@ import { holdSnapshot } from "../../../src/kernel/peers/pull-held.ts";
 import { MemoryIndex } from "../../../src/context/search/vectors/vectors.ts";
 import { pack } from "../../../src/context/search/vectors/vector-codec.ts";
 import { generateMigration } from "../../../scripts/sql-pg-migration.ts";
-import { checkUpgraded, oldLibrary, postgresBefore, postgresShape } from "../../context/search/rows/old-tables.ts";
+import { checkUpgraded, oldLibrary, postgresBefore, postgresShape, sinceRows } from "../../context/search/rows/old-tables.ts";
 import { rested } from "../../helpers.ts";
 import { postgresSkipReason, startPostgres, type TestPostgres } from "../../postgres-instance.ts";
 
@@ -299,10 +299,13 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
       await driver.nativeScript(readFileSync(join(schemaDir(), "text-index-bm25.sql"), "utf8"));
       const shape = async () => (await driver.native(postgresShape)).map(row => row.x), installed = await shape();
       await driver.nativeScript([...postgresBefore, ...oldLibrary("'\\x0000803f00000000'"), "update omem_schema_version set version = 345"].join(";\n"));
-      expect((await migrateSchema(driver, { required: 347 })).applied).toEqual([346, 347]);
+      const scripts = mkdtempSync(join(tmpdir(), "omem-pg-scripts-")); homes.push(scripts);
+      mkdirSync(join(scripts, "migrations"));
+      copyFileSync(join(schemaDir(), "compat.sql"), join(scripts, "compat.sql"));
+      for (let version = 346; version <= SCHEMA_VERSION; version++) writeFileSync(migrationPath(version, scripts), sinceRows(readFileSync(migrationPath(version), "utf8")));
+      expect(await migrateSchema(driver, { dir: scripts })).toMatchObject({ from: 345, to: SCHEMA_VERSION });
       expect(await shape()).toEqual(installed);
       expect(await driver.native("select active, building, kind, cursor from text_index_state")).toEqual([{ active: "ts_rank", building: "bm25", kind: "row", cursor: "" }]);
-      await driver.native(`update omem_schema_version set version = ${SCHEMA_VERSION}`);
     } finally { await driver.close(); }
     const app = await open(dir);
     await checkUpgraded(app);
