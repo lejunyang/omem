@@ -117,7 +117,7 @@
 | 类别 | 命令 |
 | --- | --- |
 | **会话** | `/new`、`/topic`、`/status`、`/stop`、`/sessions`、`/resume`、`/link`、`/summary`、`/compact`、`/context`、`/idle` |
-| **选 AI 和处理者** | `/ai`、`/model`、`/agent`、`/as`、`/guest`、`/agents`、`/skills`、`/approve`、`/space`、`/mode`、`/watch` |
+| **选 AI 和处理者** | `/ai`、`/model`、`/agent`、`/as`、`/guest`、`/agents`、`/skills`、`/approve`、`/space`、`/section`、`/mode`、`/watch` |
 | **快捷** | `/remember`、`/todo`、`/search`、`/review`、`/复盘`、`/跟进`、`/演示`、`/演示结束`、`/runs`、`/whoami`、`/login`、`/help` |
 | **其他** | `/pair`、`/调研` |
 
@@ -132,6 +132,7 @@
 | `/model [模型名] [effort=low\|medium\|high]` | 换模型，`off` 恢复，`save` 记住 |
 | `/as <档案名> [任务]` | 换一个 Agent 档案来处理，`off` 恢复 |
 | `/context 群共用` | 群里的会话怎么分，还可以写 `按话题`、`话题独立` |
+| `/section <栏目名>` | 这个群或私聊的对话，开头列的材料先从 Wiki 的这一栏里挑，`off` 取消。别的空间的栏目写成 `空间id/栏目名` |
 | `/watch <档案> [all\|mention\|keyword:<正则>] [none\|draft\|auto]` | 让某个档案关注这个群，`off` 取消 |
 | `/login` | 给一个 5 分钟内有效的一次性登录链接 |
 

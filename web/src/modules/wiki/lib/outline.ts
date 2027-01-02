@@ -2,14 +2,31 @@
  * Wiki 目录提纲（docs/v2/context/wiki-outline.md）在网页上的样子：栏目的表单、存的时候发什么、走到哪一步怎么说。
  * 服务端在 src/context/wiki/outline/，接口在 src/context/wiki/http/outline.ts。
  */
-import { checkModes, fieldKinds, pageFields, sectionMatches as matchesFields, type PageField } from "../../../../../src/context/wiki/outline/field-list.ts";
-export { checkModes, fieldKinds, pageFields };
-export type Mapping = { field: PageField; heading: string; mode: keyof typeof checkModes };
-export const viewLabels = { profiles: "人物与群聊画像", lines: "工作线" };
-type SectionView = keyof typeof viewLabels;
-export const viewNames = (views?: SectionView[]) => views?.map(view => viewLabels[view]).join("、") ?? "";
+import { checkModes, fieldGaps, fieldKinds, fieldText, fieldTypes, sectionMatches as matchesFields, type FieldType } from "../../../../../src/context/wiki/outline/field-list.ts";
+import { FIELDS, type Field, type KindPlan, type PlanPatch } from "../../search/lib/plan.ts";
+export { checkModes, fieldGaps, fieldKinds, fieldText, fieldTypes };
+/** 栏目自己起名的一项：页面要写明什么、写成什么样、写在哪个小节（不写就是同名小节）。 */
+export type SectionField = { name: string; type: FieldType; options?: string[]; check: keyof typeof checkModes; heading?: string };
+/** 打开这一栏时现查的一类内容和条件。`under` 是材料目录的编号。 */
+export type SectionContent = { kind: string; where?: { title?: string | string[]; status?: string; days?: number; under?: string } };
+/** 一类内容和它的条件，给人看的一句。`labels` 是各类的名字，还没取到时先写编号。 */
+export function contentText({ kind, where }: SectionContent, labels: { kind: string; label: string }[]) {
+  const title = where?.title === undefined ? [] : [where.title].flat();
+  const how = [title.length && `标题含${title.map(t => `“${t}”`).join("或")}`, where?.status, where?.days && `${where.days} 天内改过`, where?.under && "选定目录下的"].filter(Boolean).join("，");
+  return (labels.find(l => l.kind === kind)?.label ?? kind) + (how ? `（${how}）` : "");
+}
+const SAID: Record<Field, (n: number) => string> = { weight: n => `算 ${n} 份`, max: n => `最多 ${n} 条`, days: n => `只看最近 ${n} 天`, halfLife: n => `旧的往后排（${n} 天）` };
+const kindText = (k: KindPlan | false) => k === false ? "不查" : FIELDS.flatMap(f => k[f] === undefined ? [] : [SAID[f](k[f])]).join("，");
+/** 在这一栏里怎么查，给人看的一句。找法、重排那几样页面上不列，只说写过。 */
+export const searchText = (plan: PlanPatch = {}, labels: { name: string; label: string }[]) => [
+  ...Object.entries(plan.kinds ?? {}).map(([name, k]) => `${labels.find(l => l.name === name)?.label ?? name}${kindText(k)}`),
+  ...(searchRest(plan) ? ["找法或重排另外写过"] : []),
+].join("；");
+export const searchRest = (plan: PlanPatch) => plan.routes !== undefined || plan.rerank !== undefined || plan.here !== undefined;
+/** 列了哪一类。列了口径的空间才收新的口径。 */
+export const listsKind = (s: Pick<Section, "contents">, kind: string) => !!s.contents?.some(c => c.kind === kind);
 export type Section = {
-  base?: string; mappings?: Mapping[]; definitions?: boolean; views?: SectionView[];
+  base?: string; fields?: SectionField[]; contents?: SectionContent[]; search?: PlanPatch;
   id: string; name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck?: number; limits?: { chars?: number }; sample?: string; order?: number; body: string;
 };
@@ -28,8 +45,8 @@ export function outlineSummary(o: Outline | OutlineSummary): OutlineSummary {
 export type OutlineSet = { key: string; name: string; plugin?: string; sections: (Section & { base: string })[] };
 
 export { templateSlots } from "../../../../../src/context/wiki/outline/field-list.ts";
-export function sectionMatches(section: Section, query: string, extra: string[] = []) {
-  return matchesFields(section, query, [...extra, section.definitions ? "收录数据口径" : "", viewNames(section.views)]);
+export function sectionMatches(section: Section, query: string, labels: { kind: string; label: string }[] = [], extra: string[] = []) {
+  return matchesFields(section, query, [...extra, ...(section.contents ?? []).map(c => contentText(c, labels))]);
 }
 export const OUTLINE_KIND = "wiki-outline";
 export const SAMPLES_ASK = "wiki-outline-samples";
@@ -38,33 +55,61 @@ export const SAMPLES_ASK = "wiki-outline-samples";
 
 /** `recheck` 是 null、`chars` 和 `sample` 空着，就是没有这项规定。 */
 export type SectionForm = {
-  mappings: Mapping[]; definitions: boolean; views: SectionView[];
+  fields: (SectionField & { options: string[]; heading: string })[];
+  contents: { kind: string; title: string[]; status: string; days: number; under: string }[];
+  search: PlanPatch;
   name: string; answers: string; collect: string; skip: string; readers: string[]; when: string;
   kind: string; folder: string; recheck: number | null; chars: number | ""; sample: string; body: string;
 };
 const NEW_BODY = "（开头一两句：这一页的结论）\n\n## 小节名\n\n（这一节写什么）";
 export function toForm(s: Section | null): SectionForm {
   return {
-    definitions: s?.definitions ?? false, views: [...(s?.views ?? [])],
-    mappings: (s?.mappings ?? []).map(m => ({ ...m })),
+    contents: (s?.contents ?? []).map(({ kind, where: w }) => ({ kind, title: w?.title === undefined ? [] : [w.title].flat(), status: w?.status ?? "", days: w?.days ?? 0, under: w?.under ?? "" })),
+    fields: (s?.fields ?? []).map(f => ({ ...f, options: [...f.options ?? []], heading: f.heading ?? "" })),
+    search: JSON.parse(JSON.stringify(s?.search ?? {})) as PlanPatch,
     name: s?.name ?? "", answers: s?.answers ?? "", collect: s?.collect ?? "", skip: s?.skip ?? "", readers: [...(s?.readers ?? [])], when: s?.when ?? "",
     kind: s?.kind ?? "guide", folder: s?.folder ?? "", recheck: s?.recheck ?? null, chars: s?.limits?.chars ?? "", sample: s?.sample ?? "", body: s?.body ?? NEW_BODY,
   };
+}
+const cleanFields = (rows: SectionForm["fields"]): SectionField[] => rows.map(({ name, type, options, check, heading }) => ({
+  name: name.trim(), type, ...(type === "choice" && { options: [...options] }), check, ...(heading.trim() && heading.trim() !== name.trim() && { heading: heading.trim() }),
+}));
+const cleanContents = (rows: SectionForm["contents"]): SectionContent[] => rows.map(({ kind, title, status, days, under }) => {
+  const where = { ...(title.length && { title: title.length === 1 ? title[0] : [...title] }), ...(status && { status }), ...(days && { days }), ...(under && { under }) };
+  return { kind, ...(Object.keys(where).length && { where }) };
+});
+/** 加了一类、还什么都没选的不存。 */
+function cleanSearch({ kinds, ...rest }: PlanPatch): PlanPatch | null {
+  const said = Object.entries(kinds ?? {}).filter(([, k]) => k === false || Object.keys(k).length);
+  const plan = { ...rest, ...(said.length && { kinds: Object.fromEntries(said) }) };
+  return Object.keys(plan).length ? plan : null;
+}
+/** 和存过的比改了哪几项，一项一句。 */
+export function fieldChanges(was: SectionField[] = [], form: SectionForm): string[] {
+  const now = cleanFields(form.fields).filter(f => f.name);
+  return [
+    ...was.flatMap(f => {
+      const next = now.find(n => n.name === f.name);
+      if (!next) return [`不再要求写${f.name}`];
+      return fieldText(next) === fieldText(f) ? [] : [`${f.name}：${fieldText(f)}，改为${fieldText(next)}`];
+    }),
+    ...now.filter(f => !was.some(w => w.name === f.name)).map(f => `加上${f.name}：${fieldText(f)}`),
+  ];
 }
 const cleanFolder = (folder: string) => folder.trim().replace(/^\/+|\/+$/g, "");
 function fields(f: SectionForm) {
   return {
     name: f.name.trim(), answers: f.answers.trim(), collect: f.collect.trim(), skip: f.skip.trim(), readers: f.readers, when: f.when.trim(),
     kind: f.kind, folder: cleanFolder(f.folder), body: f.body.trim(),
-    definitions: f.definitions, views: f.views.length ? [...f.views] : null,
-    mappings: f.mappings.length ? f.mappings.map(m => ({ ...m, heading: m.heading.trim() })) : null,
+    contents: f.contents.length ? cleanContents(f.contents) : null,
+    fields: f.fields.length ? cleanFields(f.fields) : null, search: cleanSearch(f.search),
     recheck: f.recheck, limits: f.chars === "" ? null : { chars: f.chars }, sample: f.sample || null,
   };
 }
 /** 存的时候只发改过的字段；去掉的规定发 null。`before` 为空是新加一个。 */
 export function sectionPatch(f: SectionForm, before: Section | null): Record<string, unknown> {
   const next = fields(f), was: Record<string, unknown> | null = before && fields(toForm(before));
-  return Object.fromEntries(Object.entries(next).filter(([k, v]) => (was ? JSON.stringify(v) !== JSON.stringify(was[k]) : v !== null && v !== false)));
+  return Object.fromEntries(Object.entries(next).filter(([k, v]) => (was ? JSON.stringify(v) !== JSON.stringify(was[k]) : v !== null)));
 }
 /** 还不能存的原因，一句话；能存就是空的。 */
 export function formProblem(f: SectionForm): string {
@@ -74,10 +119,14 @@ export function formProblem(f: SectionForm): string {
   if (!v.when) return "写一下什么时候该看这里";
   if (!v.folder) return "写一下页面放在哪个目录";
   if (!v.body) return "写一下每页分哪几节";
-  if (v.mappings) {
-    if (v.mappings.some(m => !m.heading || /[#\n\r]/.test(m.heading))) return "小节名填正文里的标题，不带井号";
-    if (new Set(v.mappings.map(m => m.heading.normalize("NFKC"))).size !== v.mappings.length) return "同一小节只能对应一个字段";
-    if (new Set(v.mappings.map(m => m.field)).size !== v.mappings.length) return "同一字段只能对应一个小节";
+  if (v.fields) {
+    if (v.fields.some(m => !m.name)) return "每一项都要起名，不用的可以去掉";
+    if (v.fields.some(m => /[#\n\r]/.test(m.name + (m.heading ?? "")))) return "名字和小节名不带井号";
+    const empty = v.fields.find(m => m.type === "choice" && !m.options?.length);
+    if (empty) return `“${empty.name}”要写有哪些选项`;
+    const twice = (key: (m: SectionField) => string) => new Set(v.fields!.map(m => key(m).normalize("NFKC"))).size !== v.fields!.length;
+    if (twice(m => m.name)) return "有两项同名";
+    if (twice(m => m.heading ?? m.name)) return "两项不能写在同一个小节";
   }
   if (f.chars !== "" && (!Number.isInteger(f.chars) || f.chars < 200)) return "字数填 200 以上的整数，不限就空着";
   return "";
@@ -105,10 +154,10 @@ export const toDraft = (from: ProposedSection): Draft => ({ from, off: false, fo
 
 /** 改过的样子。目录换了，打算写的页跟着换。 */
 function edited({ from, form, pages }: Draft): ProposedSection {
-  const { recheck, limits, sample, mappings, definitions, views, ...rest } = fields(form);
+  const { recheck, limits, sample, fields: asked, contents, search, ...rest } = fields(form);
   return {
-    id: from.id, ...rest, ...(definitions && { definitions }), ...(views && { views }),
-    ...(mappings && { mappings }), ...(recheck && { recheck }), ...(limits && { limits }), ...(sample && { sample }),
+    id: from.id, ...rest, ...(contents && { contents }), ...(search && { search }),
+    ...(asked && { fields: asked }), ...(recheck && { recheck }), ...(limits && { limits }), ...(sample && { sample }),
     pages: pages.map((p) => ({ ...p, title: p.title.trim(), who: p.who.trim(), slug: p.slug.startsWith(`${from.folder}/`) ? `${rest.folder}/${p.slug.slice(from.folder.length + 1)}` : p.slug })),
   };
 }

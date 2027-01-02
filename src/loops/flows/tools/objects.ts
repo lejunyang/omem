@@ -46,7 +46,7 @@ export function registerFlowTools() {
   moduleDef("flows")({
     name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。写 space: <空间 id> 就归那个空间，由那里的管理者改，不写是通用流程、需要改通用流程权限；by / gate 里写 { role: <角色编号> } 是团队跟踪设置里的角色；阶段写 tiers: [<级别编号>] 就只有那几级的事项才有这一段。",
     write: true, schema: z.object({ yaml: z.string().max(60000), why: z.string().max(600).optional().describe("复盘流程时写：凭哪几件事的哪几项要这样改") }), handler: async (ctx, a) => {
-      const { parseFlowForSave, listFlows } = await import("../definitions.ts"), f = await parseFlowForSave(ctx.app, a.yaml);
+      const { parseFlowForSave, listFlows } = await import("../definitions.ts"), f = await parseFlowForSave(ctx.app, a.yaml, ctx.userId);
       const current = listFlows(ctx.app).find(row => row.id === f.id);
       const writable = ctx.writable ?? ctx.spaces;
       if (writable && [f.space, current?.definition?.space].some(id => id && !writable.includes(id)))

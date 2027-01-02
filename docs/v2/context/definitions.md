@@ -49,7 +49,7 @@
 
 ### 口径正文、依据与权限
 
-- [栏目开关](../../../src/context/wiki/outline/records.ts)决定本空间能否新建和编辑。工作数据的口径入口按空间分开。进入 [Wiki 目录](../../../web/src/modules/wiki/components/WikiRecords.vue) 后，列表展示用途、完整表名和缺项，阅读和编辑都打开整篇。
+- [提纲里列了口径](../../../src/context/metrics/accepts.ts)的空间才能新建和编辑（栏目的 `contents` 写 `{ kind: definitions }`，见[现查的内容](wiki-outline.md#现查的内容)）。工作数据的口径入口按空间分开。进入 [Wiki 目录](../../../web/src/modules/wiki/components/WikiRecords.vue) 后，列表展示用途、完整表名和缺项，阅读和编辑都打开整篇。
 - [Markdown 文件](../../../src/context/wiki/records/files.ts)是正式正文，位于 `library/<空间>/definitions/<系统>/<对象>.md`。稳定的材料编号、旧路径、行段和版本供检索与原引用使用。索引保留可反查的文本，不能独立写第二份。正文中的可读地址与索引中的原编号对应同一行。
 - 归属记在 `definition_files` 表，一份材料一条，写明文件所在的空间和材料地址，以及上次写入时文件、索引各自的指纹。四项都对得上才能打开和编辑。没有归属的口径按旧稿处理，只读索引里的正文。
 - [保存](../../../src/context/wiki/records/definitions.ts)同时核对用户权限、工作修订和文件修订。写入、移动和删除跟随数据库事务，文件已有手改时拒绝覆盖。只有接管成功且用户能看 Wiki 口径的条目才从材料目录去重。受限稿件沿用原件的权限。

@@ -13,7 +13,7 @@ import { readableSourceHref, type resolveAddress } from "../../shared/addresses/
 import { getSource, sourceText } from "../../sources/store.ts";
 import { workRevision, writeWorkFile } from "../../sources/work.ts";
 import { readDefinitionBody, useWikiDefinitions } from "./definitions.ts";
-import { acceptsDefinitions } from "../outline/records.ts";
+import { acceptsDefinitions } from "../../metrics/accepts.ts";
 import { definitionBinding } from "./files.ts";
 import { profileDocument } from "./profile.ts";
 import { lineDocument } from "./line.ts";

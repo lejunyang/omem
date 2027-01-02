@@ -15,6 +15,7 @@ import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { restrictedSourceFilter } from "../../../../kernel/identity/visibility.ts";
 import { findUser, OWNER } from "../../../../core/users.ts";
+import { pickedSection } from "../../../../context/wiki/outline/asked.ts";
 import { q, who } from "../../../../kernel/http/request.ts";
 
 export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
@@ -113,8 +114,10 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({
       policy: z.enum(["ingest", "involved", "store", "skip"]).nullish(),
       guestSpec: z.string().min(1).nullish(),
-    }).refine(v => v.policy !== undefined || v.guestSpec !== undefined, "请指定 policy 或 guestSpec"), req.body);
+      section: z.string().min(1).max(200).nullish(),
+    }).refine(v => v.policy !== undefined || v.guestSpec !== undefined || v.section !== undefined, "请指定 policy、guestSpec 或 section"), req.body);
     const id = (req.params as { id: string }).id;
+    if (b.section !== undefined) await setChatSettings(app, "lark", id, { section: b.section ? (await pickedSection(app, who(req), b.section)).ref : undefined });
     if (b.guestSpec !== undefined) {
       if (!await isOwner(app, who(req))) throw new HttpError(403, "只有本人可以设置访客档案。");
       await setChatSettings(app, "lark", id, { guestSpec: b.guestSpec ?? undefined });

@@ -234,8 +234,7 @@ export async function prepareCombined(app: App, input: CombinedInput, prior?: Co
   if (errors.length) throw new HttpError(422, errors.map(i => i.text).join("\n"));
   const meta: PageMeta = { ...keep.meta, title, summary, aliases, asks: asks.slice(0, 8), updated: prior?.updated ?? now().slice(0, 10) };
   if (tags.length) meta.tags = tags;
-  delete meta.mappingRevision;
-  if (meta.section) meta.mappingRevision = await checkSectionWrite(app, space, keep.slug, keep.kind, meta.section, plain,
+  if (meta.section) await checkSectionWrite(app, space, keep.slug, keep.kind, meta.section, plain,
     await evidenceText(app, keep.body), userId);
   const questions = (await all<{ id: string }>(app.db, "select id from wiki_questions where space_id=? and page=? order by id", space, merge.slug)).map(r => r.id);
   const combined: Combined = { version, title, summary, body, runId, keepHash, mergeHash, updated: meta.updated!, questions,

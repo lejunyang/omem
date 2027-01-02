@@ -1,12 +1,5 @@
 import type { ContextDeclaration } from "../../kernel/modules/context-shape.ts";
 
-/** 普通 Wiki 页可以由栏目指明出处的字段。字段名固定，栏目里的小节名由维护者选。 */
-export const pageFields = {
-  usage: "适用场景", scope: "适用范围", warning: "易混条件", meaning: "含义",
-  grain: "统计粒度", timezone: "业务时区", filter: "筛选和去重", join: "关联规则", verification: "核对方法",
-} as const;
-export type PageField = keyof typeof pageFields;
-
 export const contextDeclarations: readonly ContextDeclaration[] = [
   {
     id: "pages", label: "页面", switchable: true,
@@ -16,11 +9,12 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       files: ["library/<空间>/wiki/*.md", "library/<空间>/shelved/*.md", "library/<空间>/sections/*.md"],
     },
     object: {
-      tool: "read_page", ref: "page", history: false, changes: "revision",
+      tool: "read_page", ref: "page", key: "栏目里写的字段名", history: false, changes: "revision",
       fields: [
         { id: "title", label: "标题", type: "text", compare: ["contains", "eq"], change: "source" },
         { id: "question", label: "常见问法", type: "text", many: true, compare: ["contains"], change: "source" },
-        ...Object.entries(pageFields).map(([id, label]) => ({ id, label, type: "text" as const, compare: ["contains"] as const, change: "source" as const })),
+        // 字段由栏目自己起名（outline/schema.ts），值的 key 是它的名字。
+        { id: "field", label: "栏目字段", type: "text", many: true, compare: ["contains"], change: "source" },
       ],
     },
     read: { tools: ["search", "list_pages", "read_page", "collect_eval_case", "find_eval_evidence", "submit_eval_evidence", "answer_wiki_question", "generate_wiki", "submit_plan", "submit_page_gate", "list_wiki_sections", "nominate_distill", "pair_note"], search: true, injections: [

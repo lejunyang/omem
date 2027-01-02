@@ -9,16 +9,16 @@ import { skillCandidates } from "../../../src/loops/improve/replay-skills.ts";
 import { roleState, roleTools, setRoleTools } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { handInTools, loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveRaw, saveSkill, setSkillStatus, skillHeld } from "../../../src/kernel/agent/prompt/specs.ts";
-import { expandTools } from "../../../src/agents/tool-help.ts";
+import { expandTools, SEARCH_PLAN_TOOLS } from "../../../src/agents/tool-help.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
 import { testApp } from "../../helpers.ts";
 
-it("只有主助手对话能保存判断方案，精读只能读和提议", async () => {
+it("只有主助手对话能保存判断方案和检索方式，精读只能读和提议判断方案", async () => {
   const { peerToolNames } = await import("../../../src/kernel/agent/host/peer-agent.ts");
   const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   const read = "read_decision_plan", save = "save_decision_plan", propose = "propose_decision_plan";
-  const plans = [read, save, propose];
+  const plans = [read, save, propose, ...SEARCH_PLAN_TOOLS];
   const selected = async (options: Parameters<typeof prepareRun>[1]) => {
     const prep = await prepareRun(app, options);
     const result = plans.filter(t => prep.tools.has(t));
@@ -26,12 +26,12 @@ it("只有主助手对话能保存判断方案，精读只能读和提议", asyn
     return result;
   };
   const chat = { actor: { role: "assistant" }, spaceId: "personal", runId: null, scene: { chat: true, kind: "ask" } } as const;
-  expect(await selected(chat)).toEqual([read, save]);
+  expect(await selected(chat)).toEqual([read, save, ...SEARCH_PLAN_TOOLS]);
   for (const role of ["member", "viewer", "observer"]) {
     const { id } = await createUser(app, { id: role, name: "小林", role });
     const tools = await selected({ ...chat, userId: id, spaceId: personalSpaceId(id) });
-    if (role === "member") expect(tools).toEqual([read, save]);
-    else expect(tools).not.toContain(save);
+    if (role === "member") expect(tools).toEqual([read, save, ...SEARCH_PLAN_TOOLS]);
+    else for (const t of [save, ...SEARCH_PLAN_TOOLS]) expect(tools).not.toContain(t);
   }
   expect(await selected({ ...chat, guestTurn: true })).toEqual([]);
   expect(await selected({ ...chat, scene: { chat: false, kind: "agent" } })).toEqual([]);

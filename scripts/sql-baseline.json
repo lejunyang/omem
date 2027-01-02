@@ -778,7 +778,7 @@
       }
     },
     "json_each": {
-      "count": 330,
+      "count": 332,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -836,6 +836,7 @@
         "src/context/shared/addresses/resolve.ts": 1,
         "src/context/shared/addresses/source.ts": 1,
         "src/context/sources/catalog.ts": 1,
+        "src/context/sources/content-lists.ts": 1,
         "src/context/sources/findings.ts": 2,
         "src/context/sources/intake/archive.ts": 1,
         "src/context/sources/intake/attention.ts": 2,
@@ -862,6 +863,7 @@
         "src/context/wiki/generate.ts": 1,
         "src/context/wiki/miss-leads.ts": 6,
         "src/context/wiki/miss-scout.ts": 1,
+        "src/context/wiki/outline/values.ts": 1,
         "src/context/wiki/pages/near.ts": 1,
         "src/context/wiki/pages/search-rows.ts": 2,
         "src/context/wiki/pages/storage.ts": 1,

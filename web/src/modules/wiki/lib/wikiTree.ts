@@ -1,9 +1,16 @@
 /** The Wiki folder tree as the navigation shows it (src/context/wiki/store.ts buildNav makes the nodes). */
 export type NavNode = {
   slug?: string; title: string; folder?: string; count?: number; stale?: number; keywords?: string; children: NavNode[];
-  section?: string; views?: ("definitions" | "profiles" | "lines")[];
+  /** 目录对应的栏目、放在它下面的几类记录。`opens`：点开是这一栏自己的一页。`keep`：还没有页面也留着。 */
+  section?: string; records?: { folder: string; title?: string }[]; opens?: true; keep?: true;
 };
 export type NavRow = { key: string; depth: number; node: NavNode; open: boolean; isFolder: boolean };
+
+/** 一栏自己那一页的路径。 */
+export const sectionPath = (id: string) => `~sections/${id}`;
+export const sectionOf = (slug: string) => /^~sections\/([a-z0-9-]+)$/.exec(slug)?.[1];
+/** 点名字打开的是什么：写了字段或现查内容的栏目打开它自己那一页，别的打开页面。 */
+export const navTarget = (n: NavNode) => (n.opens && n.section ? sectionPath(n.section) : n.slug);
 
 /** Folder paths above a page: `a/b/c` → `a`, `a/b`. */
 export function ancestors(slug: string): string[] {
@@ -15,6 +22,17 @@ export function ancestors(slug: string): string[] {
 export function navAncestors(nodes: NavNode[], current: string): string[] {
   const route = ancestors(current);
   if (!current.startsWith("~")) return route;
+  const section = sectionOf(current);
+  if (section) {
+    const above = (list: NavNode[]): string[] | undefined => {
+      for (const n of list) {
+        if (n.section === section) return [];
+        const rest = above(n.children);
+        if (rest) return [n.folder!, ...rest];
+      }
+    };
+    return above(nodes) ?? [];
+  }
   const root = current.split("/")[0];
   function find(list: NavNode[]): string[] | undefined {
     for (const node of list) {
@@ -31,15 +49,15 @@ export function navAncestors(nodes: NavNode[], current: string): string[] {
 /** 按提纲指定的位置插入记录，同一条只出现一次。没有对应的可见栏目时保留在顶层。 */
 export function withRecordFolders(nodes: NavNode[], records: NavNode[]): NavNode[] {
   const available = new Map(records.map(n => [n.folder!, n]));
-  const present = (node: NavNode) => !!node.slug || !!node.children.length;
+  const present = (node: NavNode) => !!node.slug || !!node.keep || !!node.children.length;
   function place(node: NavNode): NavNode {
     if (!node.folder) return node;
     const shown: NavNode[] = [];
-    for (const view of node.views ?? []) {
-      const r = available.get("~" + view);
+    for (const { folder, title } of node.records ?? []) {
+      const r = available.get(folder);
       if (!r) continue;
-      shown.push(view === "lines" ? { ...r, title: "进行中的工作线" } : view === "profiles" ? { ...r, title: "实时画像" } : r);
-      available.delete("~" + view);
+      shown.push(title ? { ...r, title } : r);
+      available.delete(folder);
     }
     let extra = shown.reduce((n, row) => n + (row.count ?? 0), 0);
     const children = node.children.map(child => {

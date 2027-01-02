@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, run, stmt } from "../../../core/db.ts";
 import { HttpError, newId, now, sha256 } from "../../../core/util.ts";
 import { clearPageSearchTarget, movePageSearchRecords } from "../../search/sql/page-move.ts";
-import { aliasesOf, indexPageLinks, indexPageText, parsePage, serializePage } from "./storage.ts";
+import { aliasesOf, indexPageLinks, indexPageText, parsePage, sectionIn, serializePage } from "./storage.ts";
 import { pageConflict } from "./revision.ts";
 import { followPendingMerges } from "./merge-paths.ts";
 
@@ -86,8 +86,8 @@ export async function moveIndex(app: App, space: string, edits: EditedPage[], un
     const hash = sha256(serializePage(meta, body));
     // 原地换栏目和修链接不是重写知识。保留原先的复查时间。
     const saved = edit.from === edit.to
-      ? await run(app.db, "update pages set body=?,hash=? where id=? and hash=?", body, hash, id, edit.hash)
-      : await run(app.db, "update pages set body=?,hash=?,updated_at=? where id=? and hash=?", body, hash, now(), id, edit.hash);
+      ? await run(app.db, "update pages set body=?,hash=?,section=? where id=? and hash=?", body, hash, sectionIn(meta), id, edit.hash)
+      : await run(app.db, "update pages set body=?,hash=?,section=?,updated_at=? where id=? and hash=?", body, hash, sectionIn(meta), now(), id, edit.hash);
     if (!saved.changes) throw pageConflict();
     if (edit.from !== edit.to) {
       for (const alias of aliasesOf(meta))

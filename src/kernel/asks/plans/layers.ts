@@ -1,11 +1,12 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, withinTx } from "../../../core/db.ts";
-import { HttpError, newId, now } from "../../../core/util.ts";
-import { audit, isOwner } from "../../identity/permissions.ts";
+import { all, one } from "../../../core/db.ts";
+import { HttpError } from "../../../core/util.ts";
+import { isOwner } from "../../identity/permissions.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import { sceneThreshold } from "../decision-log.ts";
 import type { DecisionPlan } from "../decision-plan.ts";
+import { layerHistory, type LayerBy, type LayerKind, type LayerPlace, type LayerRow, revertLayer, writeLayer } from "./versions.ts";
 
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
@@ -65,12 +66,10 @@ export const patchSchema = z.strictObject({
 });
 
 type Patch = z.infer<typeof patchSchema>;
-export type Target = { task: string; scope: "global" | "space" | "chat" | "member"; scope_id: string };
+export type Target = LayerPlace<"global" | "space" | "chat" | "member">;
 export type PlanChange = Target & { patch: Patch; reason: string };
-type Layer = PlanChange & {
-  id: string; by: "agent" | "user" | "proposal"; by_user: string; created_at: string; replaces: string | null;
-};
-type Row = Omit<Layer, "patch"> & { patch: string };
+type Row = LayerRow<Target["scope"]>;
+type Layer = Omit<Row, "patch"> & { patch: Patch };
 const layer = (row: Row): Layer => ({ ...row, patch: JSON.parse(row.patch) });
 
 /** 各层都套用完再拿掉停用题，单个会话恢复全局停用的题时保留原来的问法和位置。 */
@@ -125,27 +124,14 @@ export async function effectiveDecisionPlan(app: App, base: DecisionPlan, userId
   return { plan, locked, layers, disabled: disabled.map(q => ({ ...q, canEnable: memberId === null || q.disabledIn === "member" })) };
 }
 
-/** 替换和撤回都写 reverted_at。沿生效版的 replaces 回溯，链外的旧版才是被撤回的。 */
-export async function decisionPlanHistory(app: App, task: string, memberId: string | null, chatId?: string, spaceId?: string) {
-  type Version = Omit<Row, "task"> & { status: string; reverted_at: string | null; reverted_by: string | null };
-  const rows = await all<Version>(app.db, `select l.id,l.scope,l.scope_id,l.patch,l."by",l.by_user,l.reason,l.created_at,
-      l.status,l.replaces,l.reverted_at,r.actor as reverted_by
-    from decision_plan_layers l
-    left join audit_events s on s.action='decision-plan.save' and s.target=l.id
-    left join audit_events r on r.action='decision-plan.revert' and r.target=l.id
-    where l.task=? and ((l.scope='global' and l.scope_id=?) or (l.scope='chat' and l.scope_id=?)
-      or (l.scope='member' and l.scope_id=?) or (l.scope='space' and l.scope_id=?))
-    order by l.created_at desc,s.id desc limit 20`,
-  task, memberId === null ? "" : null, memberId === null ? chatId ?? null : null, spaceId ? null : memberId, spaceId ?? null);
-  const replaced = new Set<string>();
-  return rows.map(({ status, replaces, reverted_at, reverted_by, patch, ...fields }) => {
-    const version = { ...fields, patch: JSON.parse(patch) as Patch };
-    if (status !== "active" && !replaced.has(fields.id))
-      return { ...version, state: "reverted", reverted_at, reverted_by: reverted_by ?? undefined };
-    if (replaces) replaced.add(replaces);
-    return status === "active" ? { ...version, state: "active" } : { ...version, state: "replaced", replaced_at: reverted_at };
-  });
-}
+/** 本人看全局（和点名的会话），成员看自己的，点名空间时看那个空间的。 */
+export const decisionPlanHistory = (app: App, task: string, memberId: string | null, chatId?: string, spaceId?: string) =>
+  layerHistory<Patch>(app, task, [
+    ...(memberId === null ? [{ scope: "global", scope_id: "" }] : []),
+    ...(memberId === null && chatId ? [{ scope: "chat", scope_id: chatId }] : []),
+    ...(memberId !== null && !spaceId ? [{ scope: "member", scope_id: memberId }] : []),
+    ...(spaceId ? [{ scope: "space", scope_id: spaceId }] : []),
+  ], AUDIT);
 
 /** 同层恢复只消掉停用记录。会话恢复全局停用的题才需要在这一层保留 enable。 */
 function mergePatch(old: Patch, change: Patch, globalDisabled: string[]): Patch {
@@ -299,29 +285,10 @@ export async function preparePlanChange(app: App, change: Omit<PlanChange, "reas
 }
 
 export const undoWindow = 7 * 86400_000;
+const AUDIT = "decision-plan";
+const kept = (target: Target): LayerKind => ({ audit: AUDIT, check: app => checkCombinations(app, target) });
 
-export async function writePlanLayer(app: App, next: PlanChange & { replaces: string | null }, by: Layer["by"], userId: string) {
-  const { task, scope, scope_id, patch, reason, replaces } = next;
-  const id = newId("dpl"), at = now();
-  return withinTx(app.db, async () => {
-    if (replaces) await run(app.db, "update decision_plan_layers set status='reverted',reverted_at=? where id=?", at, replaces);
-    await run(app.db, `insert into decision_plan_layers(id,task,scope,scope_id,patch,status,"by",by_user,reason,created_at,replaces)
-      values(?,?,?,?,?,'active',?,?,?,?,?)`, id, task, scope, scope_id, JSON.stringify(patch), by, userId, reason, at, replaces);
-    await checkCombinations(app, next);
-    await audit(app, userId, "decision-plan.save", id, { task, scope, scope_id, by, reason });
-    return id;
-  });
-}
-
-export async function revertPlanLayer(app: App, target: Target, userId: string, reason: string, proposalLayer?: string) {
-  return withinTx(app.db, async () => {
-    const current = await one<Row>(app.db, `select id,replaces,created_at from decision_plan_layers
-      where task=? and scope=? and scope_id=? and status='active'`, target.task, target.scope, target.scope_id);
-    if (!current || proposalLayer && current.id !== proposalLayer) throw new HttpError(409, "这一版已经被替换或撤回");
-    if (Date.now() - Date.parse(current.created_at) > undoWindow) throw new HttpError(409, "修改已超过 7 天，不能撤回");
-    await run(app.db, "update decision_plan_layers set status='reverted',reverted_at=? where id=?", now(), current.id);
-    if (current.replaces) await run(app.db, "update decision_plan_layers set status='active',reverted_at=null where id=?", current.replaces);
-    await checkCombinations(app, target);
-    await audit(app, userId, "decision-plan.revert", current.id, { reason, restored: current.replaces });
-  });
-}
+export const writePlanLayer = (app: App, next: PlanChange & { replaces: string | null }, by: LayerBy, userId: string) =>
+  writeLayer(app, next, by, userId, kept(next));
+export const revertPlanLayer = (app: App, target: Target, userId: string, reason: string, proposalLayer?: string) =>
+  revertLayer(app, target, userId, reason, kept(target), { only: proposalLayer, within: undoWindow });

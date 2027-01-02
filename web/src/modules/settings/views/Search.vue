@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { featureOn } from "../../../lib/caps";
+import { featureOn, hostOwner } from "../../../lib/caps";
 import { computed, ref, watch } from "vue";
 import { aiLine } from "../../agent/lib/model-names";
 import { intIn, useBackends, useSettings, type ModelSource } from "../lib/ctx";
@@ -9,6 +9,7 @@ import EmbeddingSettings from "../../search/components/EmbeddingSettings.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Icon from "../../../ui/Icon.vue";
 import RerankSettings from "../../search/components/RerankSettings.vue";
+import SearchPlanEntry from "../../search/components/SearchPlanEntry.vue";
 import SearchProviders from "../../search/components/SearchProviders.vue";
 import SetCard from "../components/SetCard.vue";
 import ScheduleExtras from "../components/ScheduleExtras.vue";
@@ -114,6 +115,11 @@ function removeCompare(i: number) {
 
     <EmbeddingSettings v-if="config.embeddings" :source-line="sourceLine" />
     <RerankSettings v-if="config.rerank" :source-line="sourceLine" />
+
+    <SetCard v-if="hostOwner()" id="set-search-plan" title="检索方式">
+      <template #help>每类内容算几份、最多出几条、只看最近多久，搜索时照这里的来。空间还能在它的设置里单独改。也可以直接跟助理说，比如“查数先看口径，聊天只看最近一个月”，它会先拿最近真实的问题试给你看。</template>
+      <div class="set-pad"><SearchPlanEntry /></div>
+    </SetCard>
 
     <SetGate :keys="['search']" owner><SearchProviders /></SetGate>
 

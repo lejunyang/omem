@@ -12,6 +12,7 @@ import AssistantsSettings from "../../settings/components/AssistantsSettings.vue
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
 import PageNav from "../../../ui/PageNav.vue";
 import { usePageParts } from "../lib/page-parts";
+import SearchPlanEntry from "../../search/components/SearchPlanEntry.vue";
 import SharedQueries from "../../remote/components/SharedQueries.vue";
 import ShareSettings from "../../share/components/ShareSettings.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
@@ -67,6 +68,8 @@ const loginProviders = computed(() => acc.value?.providers.filter(provider => pr
 // Spaces this person manages (space.manage): their members, by user id. The owner does this in 设置 → 成员.
 type Member = { id: string; name: string; spaceRole: string };
 const managed = computed(() => (state.me && state.me.role !== "owner" ? state.spaces.filter((s) => s.kind !== "personal" && (state.me!.manages ?? []).includes(s.id)) : []));
+/** 私聊助理、网页里不选空间搜，用的都是自己的个人空间。主人的在空间页里改。 */
+const mine = computed(() => (state.me && state.me.role !== "owner" ? state.spaces.find((s) => s.kind === "personal" && (state.me!.manages ?? []).includes(s.id)) : undefined));
 const members = ref<Record<string, Member[]>>({});
 /** Plugins that receive a member's runs (GET /api/me `telemetry`); the owner grants these in 设置 → 插件, so it is not repeated for them. */
 const telemetry = computed(() => (state.me && state.me.role !== "owner" ? state.me.telemetry ?? [] : []));
@@ -552,6 +555,13 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             </div>
           </div>
           <div class="stack part" data-group="空间与分享">
+            <template v-if="mine">
+              <h2 class="section-title">我的个人空间</h2>
+              <div class="card pad stack tight">
+                <span>检索方式</span>
+                <SearchPlanEntry :space="mine.id" :name="mine.name" />
+              </div>
+            </template>
             <template v-if="managed.length">
               <h2 class="section-title">我管理的空间</h2>
               <div v-for="sp in managed" :key="sp.id" class="card pad stack">
@@ -568,6 +578,10 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
                   </div>
                   <UiSelect :model-value="sp.settings.sessionOthers ?? ''" size="sm" :aria-label="`${sp.name}的会话补充方式`"
                     :disabled="savingOthers.has(sp.id)" :options="spaceOthersOptions" @change="v => setSpaceOthers(sp.id, v)" />
+                </div>
+                <div class="stack tight feature">
+                  <span>检索方式</span>
+                  <SearchPlanEntry :space="sp.id" :name="sp.name" />
                 </div>
                 <div v-for="m in members[sp.id] ?? []" :key="m.id" class="row wrap member">
                   <span>{{ m.name }} <span class="muted small mono">{{ m.id }}</span></span>

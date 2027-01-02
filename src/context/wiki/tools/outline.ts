@@ -8,11 +8,13 @@ import { submitProposal } from "../../../kernel/proposals/service.ts";
 import { visibleRefText } from "../../sources/tools/resolve.ts";
 import { materialCoverage } from "../reader.ts";
 import { sectionResults } from "../outline/browse.ts";
+import { contentKinds } from "../outline/contents.ts";
 import { outlineSets } from "../outline/templates.ts";
 import { takeGate } from "../outline/gate.ts";
 import { previewSection } from "../outline/inspection.ts";
 import { sectionCounts } from "../outline/pages.ts";
 import { OUTLINE_KIND, outlineSchema, sectionIdSchema, sectionEdit, sectionPatch } from "../outline/schema.ts";
+import { searchProblem } from "../outline/search.ts";
 import { editableOutline, listSections, saveSection, sectionBase, serializeSection } from "../outline/sections.ts";
 
 // 目录提纲的工具（docs/v2/context/wiki-outline.md）：规划角色交提纲提议，对话里看栏目、改栏目，判断一页该不该单独成页。
@@ -21,7 +23,7 @@ const def = moduleDef("wiki");
 export function registerWikiOutlineTools() {
   def({
     name: "submit_outline",
-    description: "提交目录提纲的提议（只在任务要求交提纲的规划里使用）：首次起草填 sections，修改现有提纲只交 edits。由能管这个空间的人决定，采纳后才写进空间。",
+    description: "提交目录提纲的提议（只在任务要求交提纲的规划里使用）：首次起草填 sections，修改现有提纲只交 edits。由能管这个空间的人决定，采纳后才写进空间。contents 能列的有 " + contentKinds() + "。",
     write: true,
     schema: outlineSchema.omit({ space: true }),
     handler: async (ctx, a) => {
@@ -82,7 +84,9 @@ export function registerWikiOutlineTools() {
       if (a.section) {
         const s = sections.find(s => s.id === a.section);
         if (!s) throw new HttpError(404, `没有栏目 ${a.section}，请用 query 查找`);
-        return `栏目 ${s.id}，修订 ${sectionBase(s)}\n${serializeSection(s)}`;
+        // 手改的文件里种类写错了，那几条不起作用，也没有别处会说。
+        const wrong = searchProblem(s.search);
+        return `栏目 ${s.id}，修订 ${sectionBase(s)}\n${wrong && `（${wrong}，写错的不起作用。）\n`}${serializeSection(s)}`;
       }
       const counts = await sectionCounts(ctx.app, id);
       return sectionResults(sections.map(section => ({ section })), a, counts);
@@ -91,7 +95,7 @@ export function registerWikiOutlineTools() {
 
   def({
     name: "save_wiki_section",
-    description: "改目录提纲里的一个栏目，或者加一个。只写要改的字段，其余保持原样；对方在对话里说要改哪个栏目、加什么规定时用。已经写好的页面不会跟着改。",
+    description: "改目录提纲里的一个栏目，或者加一个。只写要改的字段，其余保持原样；对方在对话里说要改哪个栏目、加什么规定时用。已经写好的页面不会跟着改。contents 能列的有 " + contentKinds() + "。",
     write: true,
     schema: sectionEdit.extend({ space: z.string().optional(), id: sectionIdSchema.describe("栏目 id；没有这个 id 就是新加，要写全 name、answers、when、folder 和 body") }),
     handler: async (ctx, { space, id, base, ...patch }) => {

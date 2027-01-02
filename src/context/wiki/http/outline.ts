@@ -1,9 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { directoryKind, directoryRows } from "../outline/directory.ts";
+import { openSection } from "../outline/open.ts";
+import { fieldFilters } from "../outline/values.ts";
 import { editDefinition, wikiDocument, wikiRecords } from "../records/catalog.ts";
 import { dbRead } from "../../../core/db.ts";
+import { listSpaces } from "../../../core/spaces.ts";
+import { planKinds } from "../../search/plan/change.ts";
+import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
+import { contentList, contentLists } from "../../../kernel/modules/content-lists.ts";
 import { filePages, filingChange, filingQuery, filingReview } from "../outline/filing.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 import { generateWiki } from "../generate.ts";
@@ -12,7 +17,7 @@ import { sectionCounts } from "../outline/pages.ts";
 import { previewSection } from "../outline/inspection.ts";
 import { sectionEdit, sectionIdSchema, sectionPatch } from "../outline/schema.ts";
 import { samplesOfAsk } from "../outline/samples.ts";
-import { deleteSection, orderSections, readOutline, saveSection, sectionBase } from "../outline/sections.ts";
+import { deleteSection, listSections, orderSections, readOutline, saveSection, sectionBase } from "../outline/sections.ts";
 import { outlineProgress } from "../outline/progress.ts";
 import { startSweep } from "../outline/sweep.ts";
 import { addTemplateSections, applyOutlineSet, outlineSets } from "../outline/templates.ts";
@@ -22,12 +27,19 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
   server.get("/api/wiki/outlines", async () => outlineSets().map(set => ({
     ...set, sections: set.sections.map(s => ({ ...s, base: sectionBase(s) })),
   })));
+  // 栏目里能列哪些现查的内容，各能按什么条件挑。关着的也给出来，写过的栏目还认得出名字。
+  server.get("/api/wiki/contents", async () => [...contentLists()].map(([kind, { label, statuses, under, hint }]) =>
+    ({ kind, label, statuses, under: under?.needed, hint, ...(!contentList(kind) && { off: true }) })));
+  // 在一栏里怎么查，能分别说的各类内容。
+  server.get("/api/wiki/search-kinds", async () => planKinds().map(({ name, label, in: of }) => ({ name, label, in: of })));
+  // 群、规则和流程里选先看哪一栏时列的：他看得到的空间各有哪些栏目。
+  server.get("/api/wiki/sections", async req => dbRead(async () => {
+    const visible = await spacesWithCapability(app, who(req), "wiki.view");
+    return (await listSpaces(app)).filter(s => !visible || visible.includes(s.id))
+      .flatMap(s => listSections(app, s.id).map(x => ({ ref: `${s.id}/${x.id}`, space: s.name, name: x.name })));
+  }));
   // 样张写完的那个提问里，要看的是哪几页（提问卡片用）。
   server.get("/api/wiki/outline-samples", async (req) => samplesOfAsk(app, q(z.object({ ask: z.string().min(1) }), req.query).ask, who(req)));
-  server.get("/api/wiki/:space/directory/:kind", async req => {
-    const { space, kind } = q(z.object({ space: z.string(), kind: directoryKind }), req.params);
-    return dbRead(() => directoryRows(app, who(req), space, kind));
-  });
   server.get("/api/wiki/:space/records", async req => {
     const { space } = q(z.object({ space: z.string() }), req.params);
     return dbRead(() => wikiRecords(app, who(req), space));
@@ -57,6 +69,14 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
     filingReview(app, (req.params as { space: string }).space, who(req), q(filingQuery, req.query))));
   server.post("/api/wiki/:space/sections/filing", async req =>
     filePages(app, (req.params as { space: string }).space, who(req), q(filingChange, req.body)));
+  // 打开一栏。fields 是 JSON，写法和 list_pages 的一样。
+  server.get("/api/wiki/:space/sections/:id/open", async req => {
+    const { space, id } = req.params as { space: string; id: string };
+    const { fields } = q(z.object({ fields: z.string().max(4000).transform((s, ctx) => {
+      try { return JSON.parse(s) as unknown; } catch { ctx.addIssue({ code: "custom", message: "fields 要写成 JSON" }); return z.NEVER; }
+    }).pipe(fieldFilters).optional() }), req.query);
+    return dbRead(() => openSection(app, who(req), space, id, fields));
+  });
   server.post("/api/wiki/:space/sections/:id/preview", async req => {
     const { space, id } = req.params as { space: string; id: string };
     const { patch, after } = q(z.strictObject({ patch: sectionPatch, after: z.string().min(1).max(500).optional() }), req.body);

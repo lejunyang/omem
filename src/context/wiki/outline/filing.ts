@@ -8,6 +8,7 @@ import { commitLibrary } from "../../../core/git.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { classify, closedClassOf } from "../../../kernel/modules/context-classes.ts";
+import { indexItems } from "../../search/rows/store.ts";
 import { isIndex } from "../pages/kind.ts";
 import { installPage, pageConflict, requireRevision, snapshot, type Snapshot } from "../pages/revision.ts";
 import { checkSlug, pageFile, parsePage, serializePage } from "../pages/storage.ts";
@@ -28,15 +29,19 @@ export const filingChange = z.strictObject({
   pages: z.array(z.strictObject({ slug: z.string().min(1).max(500), revision: z.string().min(1).max(100) })).min(1).max(LIMIT),
 });
 
+/** 归栏时算案例还是普通知识页，都不是的不归。 */
+export function filedAs(space: string, p: { slug: string; kind: string }): "case" | "page" | undefined {
+  if (isIndex(p.slug, p.kind) || closedClassOf("pages", p)) return;
+  const classes = classify("pages", p);
+  return classes.length === 1 && classes[0] === "cases" ? "case" : applies(space, p.slug, p.kind) ? "page" : undefined;
+}
+
 async function inventory(app: App, space: string) {
   const { sections, base } = editableOutline(app, space);
   const ids = new Set(sections.map(s => s.id));
   const open = (await sectionPages(app, space, true)).flatMap(p => {
-    if (isIndex(p.slug, p.kind) || closedClassOf("pages", p)) return [];
-    const classes = classify("pages", p);
-    const example = classes.length === 1 && classes[0] === "cases";
-    if (!example && !applies(space, p.slug, p.kind)) return [];
-    return [{ ...p, example, filed: !!p.section && ids.has(p.section) }];
+    const as = filedAs(space, p);
+    return as ? [{ ...p, example: as === "case", filed: !!p.section && ids.has(p.section) }] : [];
   });
   return { base, sections, total: open.length, pending: open.filter(p => !p.filed) };
 }
@@ -69,7 +74,6 @@ function withSection(text: string, section: string) {
   const doc = YAML.parseDocument(front[1]);
   if (doc.errors.length || !YAML.isMap(doc.contents)) throw new HttpError(409, "页面头部格式有误，请先修复");
   doc.set("section", section);
-  doc.delete("mappingRevision");
   return `---\n${doc.toString()}---${front[2]}${text.slice(front[0].length)}`;
 }
 
@@ -103,8 +107,9 @@ export async function filePages(app: App, space: string, user: string, change: z
         for (const { file, id, prior, text, hash } of files) {
           const installed = installPage(file, id, prior, text);
           saved.push({ file, id, prior, installed });
-          await run(app.db, "update pages set hash=? where id=? and space_id=?", hash, id, space);
+          await run(app.db, "update pages set hash=?,section=? where id=? and space_id=?", hash, target.id, id, space);
         }
+        await indexItems(app, "pages", files.map(f => f.id));
         await audit(app, user, "wiki.outline.file", space, { section: target.id, pages: files.map(f => f.id) });
         editableOutline(app, space, change.base);
         for (const { file, id, installed } of saved) requireRevision(snapshot(file, id), installed.revision);

@@ -80,6 +80,7 @@ import { registerHomeRoutes } from "./home.ts";
 import { registerSystemRoutes } from "../../kernel/http/system.ts";
 import { registerDeviceRoutes, registerPeerRoutes } from "../../kernel/peers/http/routes.ts";
 import { registerQualityRoutes } from "./quality.ts";
+import { registerSearchPlanRoutes } from "../../context/search/http/plan.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerContextRoutes } from "./context.ts";
 import { registerPresetRoutes } from "./presets.ts";
@@ -382,6 +383,7 @@ async function registerApplication(server: FastifyInstance, app: App) {
   await registerPeerRoutes(server, app);
   registerQualityRoutes(server, app);
   registerSearchProviderRoutes(server, app);
+  registerSearchPlanRoutes(server, app);
   await registerSettingsRoutes(server, app);
   registerContextRoutes(server, app);
   registerPresetRoutes(server, app);

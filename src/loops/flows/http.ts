@@ -136,7 +136,7 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
   /** A definition in words, for the definitions page. In a team's flow the item's owner is whoever's item it is, not the reader. */
   const reading = async (f: FlowDefinition, userId: string) => {
     const tiers = await teamTiers(app, f), label = personLabel(app, await isOwner(app, userId), f.space);
-    return { ok: true, unavailableReferences: unavailableFlowReferences(f), unavailableChecks: (await gateSettingsForFlow(app, f.id)).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), space: f.space ?? null, hints: await teamHints(app, f), levels: [...tiers].map(([id, label]) => ({ id, label })),
+    return { ok: true, unavailableReferences: unavailableFlowReferences(f), unavailableChecks: (await gateSettingsForFlow(app, f.id)).unavailableChecks, id: f.id, name: f.name, description: f.description, repeat: f.repeat ?? null, repeatDescription: describeFlow(f), space: f.space ?? null, section: f.section ?? null, hints: await teamHints(app, f), levels: [...tiers].map(([id, label]) => ({ id, label })),
       stages: await seqMap(f.stages, async (s) => ({ id: s.id, name: s.name, ...await describeStage(s, label, f.space ? "事项主人" : undefined), needs: s.needs, ...(s.tiers ? { tiers: s.tiers.map((t) => tiers.get(t) ?? t) } : {}) })) };
   };
   // Read by whoever sees the flow, also when they may not change any.
@@ -145,7 +145,7 @@ export function registerFlowRoutes(server: FastifyInstance, app: App, who: (req:
     await requireFlowKeeper(app, who(req));
     const raw = body(z.object({ yaml: z.string().max(60000) }), req.body).yaml, userId = who(req);
     try {
-      const f = await parseFlowForSave(app, raw);
+      const f = await parseFlowForSave(app, raw, userId);
       // `refused`: it reads well, but is not theirs to save.
       return { ...await reading(f, userId), refused: await flowRefused(app, userId, f.id, f) };
     } catch (e) { return { ok: false, problem: (e as Error).message }; }

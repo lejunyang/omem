@@ -175,6 +175,8 @@ export type ChatSettings = {
   spec?: string;
   /** /guest: the profile that answers guests in this group. */
   guestSpec?: string;
+  /** /section: the Wiki outline section (`<space>/<id>`) the materials a turn opens with are picked from first. */
+  section?: string;
   /** Feishu posting scope for threads of this chat (watched chats). */
   lark?: { chats: string[] | null; draft?: boolean };
   /** Watched chats: which spec handles which messages, and how it may reply. */

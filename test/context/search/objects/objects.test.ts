@@ -64,8 +64,8 @@ it("个人空间按栏目收录口径，关闭后保留已发布的正文和检�
   expect(updated.id).toBe(first.id);
   expect((await open()).body).toBe(corrected);
 
-  const section = listSections(app, spaceId).find(s => s.definitions)!;
-  await saveSection(app, spaceId, section.id, { definitions: false }, userId, sectionBase(section));
+  const section = listSections(app, spaceId).find(s => s.contents)!;
+  await saveSection(app, spaceId, section.id, { contents: null }, userId, sectionBase(section));
   await expect(writeWorkFile(app, { ...input, base: updated.revision })).rejects.toThrow(/栏目/);
   await expect(writeWorkFile(app, { spaceId, path: "数据/口径/示例/手续费.md", text: "# 手续费" })).rejects.toThrow(/栏目/);
   expect((await open()).body).toBe(corrected);

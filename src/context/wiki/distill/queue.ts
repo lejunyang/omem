@@ -6,7 +6,7 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { wikiWritesItself } from "../auto-writing.ts";
 import { PAGE_WAITS, pagesWait } from "../outline/state.ts";
 import { questionsAsked } from "./demand.ts";
-import { acceptsDefinitions } from "../outline/records.ts";
+import { acceptsDefinitions } from "../../metrics/accepts.ts";
 import { dataEnabled, DATA_REVIEW } from "./data.ts";
 import { heldNominations } from "./held.ts";
 import type { NominationKind, NominationRow } from "./nominations.ts";

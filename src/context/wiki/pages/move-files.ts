@@ -37,10 +37,7 @@ export function moveText(page: ReturnType<typeof checkedPage>, meta: PageMeta, b
   if (!front) return serializePage(meta, "").trimEnd() + "\n\n" + text;
   const doc = YAML.parseDocument(front[1]);
   if (doc.errors.length || !YAML.isMap(doc.contents)) throw new HttpError(409, "页面头部格式有误，请先修复");
-  if (meta.section !== page.meta.section) {
-    doc.set("section", meta.section);
-    doc.delete("mappingRevision");
-  }
+  if (meta.section !== page.meta.section) doc.set("section", meta.section);
   if (meta.aliases !== page.meta.aliases) {
     if (meta.aliases?.length) doc.set("aliases", meta.aliases);
     else doc.delete("aliases");
