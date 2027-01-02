@@ -37,6 +37,8 @@ describe("在对话里和网页上改检索方式", () => {
   });
   afterAll(async () => { await server.close(); app.db.close(); });
   beforeEach(async () => {
+    // 每一版指着它换下的那版，MySQL 逐行核对外键，先解开才删得掉。
+    await run(app.db, "update decision_plan_layers set replaces = null");
     for (const table of ["decision_plan_layers", "proposals", "asks"]) await run(app.db, `delete from ${table}`);
   });
 
