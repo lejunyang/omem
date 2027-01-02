@@ -21,10 +21,12 @@ import { checkPublished, draftOf, writeAndVerify } from "../../../../src/context
 import { readPage, writePage } from "../../../../src/context/wiki/store.ts";
 import { FrozenPack } from "../../../../src/loops/improve/evals/frozen.ts";
 
-/** 助手读 Wiki 时材料引用显示编号，存回文件仍是可读路径（docs/v2/context/wiki-portability.md“发布与引用”）。 */
+/** 助手读 Wiki 时材料和口径的引用显示编号，存回文件仍是可读路径（docs/v2/context/wiki-portability.md“发布与引用”）。 */
 const app = await testApp();
 const server = Fastify();
 const ctx = { app, spaceId: "team", userId: "writer", spaces: ["team", "other"], actor: "agent" as const, tools: null, runId: null, role: "wiki-writer" };
+const payout = "omem://spaces/team/definitions/结算/出款.md";
+let payoutId = "";
 const at = (title: string, lines = "") => `omem://spaces/team/sources/文档/${title}.md${lines}`;
 const doc = (title: string, text = "先核对渠道\n两天后到账\n周末顺延") => upsertSource(app, { spaceId: "team", kind: "doc", uri: title, title, text });
 const rename = (id: string, title: string) => run(app.db, "update sources set title=? where id=?", title, id);
@@ -52,19 +54,19 @@ beforeAll(async () => {
   }
   await addMember(app, "team", "helper", "editor");
   await enableDefinitions(app, "team");
-  await upsertSource(app, { spaceId: "team", kind: "work", title: "出款", uri: "work/数据/口径/结算/出款.md", text: "# 出款\n种类：指标" });
+  payoutId = (await upsertSource(app, { spaceId: "team", kind: "work", title: "出款", uri: "work/数据/口径/结算/出款.md", text: "# 出款\n种类：指标" })).id;
   server.addHook("onRequest", async req => { (req as { userId?: string }).userId = "writer"; });
   registerWikiRoutes(server, app);
 });
 afterAll(async () => { await server.close(); await app.events.emit("close"); app.db.close(); });
 
-it("助手读到的材料引用是编号，行段照旧。网页和文件仍是路径，口径和页链不换", async () => {
+it("助手读到的材料和口径引用是编号，行段照旧，按编号都打得开。网页和文件仍是路径，页链不换", async () => {
   const source = await doc("售后流程");
-  const body = `两天后到账[依据](${at("售后流程", "#L2-L3")})，全文见[流程](${at("售后流程")})。口径是[出款](omem://spaces/team/definitions/结算/出款.md)，例外看[规则](./规则.md)。`;
+  const body = `两天后到账[依据](${at("售后流程", "#L2-L3")})，全文见[流程](${at("售后流程")})。口径是[出款](${payout}#L2)，例外看[规则](./规则.md)。`;
   await put("指南/退款", body);
   const text = await read("指南/退款");
-  expect(text).toContain(body.replaceAll(at("售后流程"), `src:${source.id}`));
-  expect(text).not.toMatch(/omem:\/\/spaces\/[^)\s]*\/sources\//);
+  expect(text).toContain(body.replaceAll(at("售后流程"), `src:${source.id}`).replace(payout, `src:${payoutId}`));
+  expect(text).not.toMatch(/omem:\/\/spaces\/[^)\s]*\/(sources|definitions)\//);
   expect(text).toMatch(/页面修订 p\w+/);
   const page = await server.inject({ url: "/api/wiki/team/page/" + encodeURI("指南/退款") });
   expect(page.json().body.trim()).toBe(body);
@@ -73,6 +75,7 @@ it("助手读到的材料引用是编号，行段照旧。网页和文件仍是�
   expect(opened.text).toContain("两天后到账\n");
   expect(opened.text).not.toContain("先核对渠道");
   expect(opened.text).not.toContain("omem://");
+  expect((await callTool(ctx, "read_source", { source: `src:${payoutId}#L2` })).text).toContain("种类：指标");
 });
 
 it("读不到的引用不露编号和名字。因为权限藏掉东西的页面不给修订", async () => {
@@ -111,9 +114,10 @@ it("读出来、改一个字、存回去，文件只差那一个字", async () =
   ].join("\n"));
   await rename(source.id, "新名");
   const before = file("指南/杂项"), text = await read("指南/杂项");
-  expect(text).not.toContain("/sources/");
+  expect(text).not.toMatch(/\/(sources|definitions)\//);
+  expect(text).toContain(`[出款](src:${payoutId})`);
   expect(text).toContain(`尖括号里的<src:${source.id}#L1>和带说明的[流程](<src:${source.id}#L1-L3> "说明")`);
-  for (const [was, now] of [["两天后", "三天后"], ["尖括号里的", "尖括号里头"], ["出款.md)。", "出款.md)！"]]) {
+  for (const [was, now] of [["两天后", "三天后"], ["尖括号里的", "尖括号里头"], ["[出款]", "[出款额]"]]) {
     const old = text.split("\n").find(l => l.includes(was))!;
     await edit("指南/杂项", [{ old, new: old.replace(was, now) }]);
     expect(file("指南/杂项")).toBe(before.replace(was, now));

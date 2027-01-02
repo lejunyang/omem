@@ -24,7 +24,7 @@ export async function visibleAddresses(app: App, body: string, readers: readonly
 }
 
 /**
- * 给助手看的正文：材料引用写成编号，和检索、记忆里的一样。口径、页面、画像和工作线仍是地址，读不到的只留说明。
+ * 给助手看的正文：材料和口径的引用写成编号，和检索、记忆里的一样，都能用 read_source 打开。页面、画像和工作线仍是地址，读不到的只留说明。
  * `holder` 是这份正文的锚点（`page:<空间>/<路径>`），给了就写材料现在的行号，标出改了和删了的。
  * `held` 认评测冻结时留了副本的材料，原件不在了也能按编号读。
  * `reviewed` 只认本次由宿主核过的完整链接（含行段）。值为入口编号，或 false 表示该链接须遮住。
@@ -40,7 +40,7 @@ export async function shownText(app: App, body: string, readers: readonly string
     const copy = link.target && copies?.get(withoutLines(link.target));
     const id = reviewed?.get(link.href) ?? idOf(link) ?? (copy && await held!(copy) ? copy : undefined);
     if (!id) hidden.push({ at: link.start, end: link.end, text: UNREADABLE });
-    else if (link.target?.kind === "sources") cites.push(citeById(link, id));
+    else if (evidence(link.target)) cites.push(citeById(link, id));
   }
   // 读不到的引用先等长盖住，不说它后来改没改。
   const now = await citeChangesIn(app, holder, changed(body, hidden.map(h => ({ ...h, text: "x".repeat(h.end - h.at) }))));
