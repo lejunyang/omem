@@ -107,6 +107,25 @@ it("uses the shortest queue at capacity and counts waiting against the deadline"
   await expect(next).resolves.toBe(11);
 });
 
+it("puts a query behind the one that began last: one at it for long may stay there until its deadline", async () => {
+  const pool = readProcess(app);
+  const stuck = expect(pool.request(sql(0), 5000)).rejects.toBeInstanceOf(SearchTimeout);
+  await vi.advanceTimersByTimeAsync(100);
+  const busy = Array.from({ length: sqlSize - 1 }, (_, i) => pool.request(sql(i + 1)));
+  await vi.advanceTimersByTimeAsync(10);
+  const next = pool.request(sql(11));
+  await tick();
+  for (const worker of workers.slice(1)) worker.reply();
+  await Promise.all(busy);
+  await tick();
+  const taken = workers.slice(1).find(w => w.jobs.length)!;
+  expect(taken.jobs[0].job).toEqual(sql(11));
+  taken.reply(11);
+  await expect(next).resolves.toBe(11);
+  await vi.advanceTimersByTimeAsync(5000);
+  await stuck;
+});
+
 it("没写明期限的查询线上等 5 秒，测试里放宽到 15 秒", async () => {
   const waited = async (setting: string | undefined) => {
     vi.stubEnv("OMEM_READ_WAIT_MS", setting); vi.resetModules();
