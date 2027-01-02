@@ -282,8 +282,10 @@ class ReadPool {
     const free = this.workers.filter(w => w.pending === 0);
     let worker = free.find(w => w.model !== null) ?? free.find(w => w.ready) ?? free.find(w => w.pid !== null) ?? free[0];
     if (!worker && this.workers.length < size) worker = this.add();
-    // As many wait for either: behind the one that began last. One at it for long is likely to stay at it until its deadline.
-    worker ??= this.workers.reduce((a, b) => b.pending < a.pending || b.pending === a.pending && b.busySince > a.busySince ? b : a);
+    // As many wait for either: behind the query that began last. One that has run for long is likely to run on until its
+    // deadline. Not so scoring, which takes about as long each time.
+    const late = this.lane !== "rerank";
+    worker ??= this.workers.reduce((a, b) => b.pending < a.pending || late && b.pending === a.pending && b.busySince > a.busySince ? b : a);
     const result = await worker.request<T>(job, budgetMs);
     // Scored: the model is in there now, whether or not this pool loaded it ahead.
     if (job.op === "rerank" && result) worker.model = rerankKey(job.config.rerank);
