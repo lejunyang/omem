@@ -5,7 +5,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { one } from "../../../src/core/db.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
+import { hitFilter, setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { search, type SearchOptions } from "../../../src/context/search/search.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { deleteSource, getSource, upsertSource } from "../../../src/context/sources/store.ts";
@@ -220,9 +220,11 @@ it("产出写明的问题和范围当作它的问法，报告正文里没有这�
   const id = source.slice(4);
   const found = async (query: string, more: Partial<SearchOptions> = {}) =>
     (await search(app, query, { userId: "owner", spaces: [spaceId], only: ["work"], ...more })).filter(h => h.sourceId === id);
+  // 正文和标题里的字照样找得到它，那时没有问法。
+  const asked = async (query: string) => (await found(query)).flatMap(h => h.matchedAsk ?? []);
   expect(await found(product.question)).toMatchObject([{ type: "chunk", matchedAsk: product.question }]);
   expect(await found(product.scope)).toMatchObject([{ matchedAsk: product.scope }]);
-  expect(await found("第三批")).toEqual([]);
+  expect(await asked("第三批")).toEqual([]);
   expect(await found(product.question, { only: ["pages"] })).toEqual([]);
   expect(await found(product.question, { readers: ["owner", "lin"] })).toHaveLength(1);
   // 一份报告只占一条：正文和问法都对上时也是。
@@ -234,19 +236,19 @@ it("产出写明的问题和范围当作它的问法，报告正文里没有这�
   expect(opened.text).toContain(product.question);
   const edit = await callTool(ctx(await job()), "write_file", { space: spaceId, path, content: "已核实第一批。", base });
   expect(edit.isError, edit.text).toBe(false);
-  expect(await found(product.question)).toHaveLength(1);
+  expect(await asked(product.question)).toEqual([product.question]);
   await setVisibility(app, id, "restricted", []);
-  expect(await found(product.question, { userId: "lin" })).toEqual([]);
+  expect(await found(product.question, { userId: "lin", visible: await hitFilter(app, "lin") })).toEqual([]);
   expect(await found(product.question, { readers: ["owner", "lin"] })).toEqual([]);
   await setVisibility(app, id, "space", []);
   const { addSourceNote } = await import("../../../src/context/sources/intake/attention.ts");
   await addSourceNote(app, { sourceId: before.id, kind: "outdated", note: "已由本月报告取代", by: "owner" });
-  expect(await found(product.question)).toEqual([]);
+  expect(await asked(product.question)).toEqual([]);
 });
 
 it("报告到期未清理，不再按它写明的问题推荐", async () => {
   const { product } = await initial();
-  const r = await writeWorkFile(app, { spaceId, path: "报告/渠道.md", text: "已核对",
+  const r = await writeWorkFile(app, { spaceId, path: "报告/十月.md", text: "已核对",
     expires: "2025-01-01", product: { ...product, question: "季度渠道结果" }, readers: ["owner"] });
   const hits = await search(app, "季度渠道结果", { userId: "owner", spaces: [spaceId], only: ["work"] });
   expect(hits.some(h => h.sourceId === r.id)).toBe(false);

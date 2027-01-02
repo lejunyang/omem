@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../../../src/app/context-list.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
+import { searchKinds } from "../../../../src/context/search/rows/kinds.ts";
 import { embeddingStatus, encodeAll, resetEmbedder, setEmbedderForTests, startEncoding } from "../../../../src/context/search/vectors/embeddings.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { settleContextState } from "../../../../src/kernel/modules/context-state.ts";
@@ -61,7 +62,8 @@ it("关掉的一类不算，也不算进还差多少，打开以后补上；算�
   await note("退款时限是七天。");
   settleContextState({ modules: [], off: [], disabled: ["memory"] });
   const status = await embeddingStatus(app);
-  expect(status.queues.map((q) => q.id).sort()).toEqual(["chunks", "findings", "pages", "requirements", "uses"]);
+  // 片段、整理结果、以往用过各一条，其余检索得到的一类一条。
+  expect(status.queues.map((q) => q.id).sort()).toEqual(["chunks", "findings", "uses", ...searchKinds().map((k) => k.kind).filter((kind) => kind !== "memory")].sort());
   expect(status.pending).toBe(300);
   await encodeAll(app);
   expect(sent.map((batch) => batch.length)).toEqual([...Array.from({ length: 9 }, () => 32), 12]);
