@@ -3,7 +3,7 @@ import { dbTurn } from "../../../core/db.ts";
 import { localStamp } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
-import { visibleRecords } from "../../search/objects/records.ts";
+import { visibleRecords } from "../../shared/addresses/records.ts";
 import { hrefFor, withRange } from "../../shared/addresses/address.ts";
 import { recordHref, recordTag } from "../../shared/addresses/record.ts";
 import { sourceForReaders } from "../../shared/addresses/resolve.ts";

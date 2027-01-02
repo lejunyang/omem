@@ -78,8 +78,11 @@ describe("检索方式分层", () => {
     expect((await planFor(app, { spaceId: "shop", since: ago(90) })).kinds).toEqual({ chat: false, sources: {}, memory: { weight: 2 } });
     await save("shop", { kinds: { chat: null, sources: false } });
     expect((await planFor(app, { spaceId: "shop", asked: ["chat"] })).kinds).toMatchObject({ sources: false, chat: { weight: 1 } });
-    // 隔着一层也算：口径是工作文件，工作文件是材料。
+    // 隔着一层也算：口径是工作文件，工作文件是材料。人物在知识页里的那些也打开。
     expect((await planFor(app, { spaceId: "shop", asked: ["definitions"] })).kinds).toMatchObject({ sources: false, definitions: { weight: 1 } });
+    await save("shop", { kinds: { sources: null, pages: false } });
+    expect((await planFor(app, { spaceId: "shop", asked: ["people"] })).kinds).toMatchObject({ pages: false, people: { weight: 1 } });
+    await save("shop", { kinds: { sources: false, pages: null } });
     expect(await found({ ...await planFor(app, { spaceId: "shop", asked: ["chat"] }), only: ["chat"], spaces: ["shop"] })).toEqual(["chat:shop", "chat:old"]);
   });
 
@@ -90,7 +93,7 @@ describe("检索方式分层", () => {
     expect(inShop).toContain("chat:shop");
     expect(inShop).not.toContain("chat:old");
     expect(inShop).not.toContain("退款当天到账");
-    expect(await ask("shop", { scope: "memories" })).toContain("退款当天到账");
+    expect(await ask("shop", { kinds: ["memory"] })).toContain("退款当天到账");
     expect(await ask("pay", { space: "shop" })).not.toContain("chat:old");
     for (const text of [await ask("pay", { space: "*" }), await ask("shop", { space: "pay" })]) expect(text).not.toContain("检索方式");
     expect(await ask("pay", { space: "*" })).toContain("chat:old");
@@ -165,8 +168,13 @@ describe("检索方式分层", () => {
     expect(kinds.find(k => k.name === "cases")).toMatchObject({ in: ["work", "pages"] });
     expect(kinds.find(k => k.name === "definitions")).toMatchObject({ label: "口径", in: ["work"] });
     expect(kinds.map(k => k.name)).not.toContain("chats");
-    expect(kinds.findIndex(k => k.name === "people")).toBe(kinds.findIndex(k => k.name === "pages") + 1);
-    expect(kindNames()).toMatch(/^sources 材料（其中 doc 文档、[^）]*、work 工作文件（其中 definitions 口径））、[^]*pages 知识页（其中 people /);
+    // 人物在知识页里有，画像里也有，不跟着哪一边，单独列。画像自己的名字不给人看，也写不进来。
+    expect(kinds.find(k => k.name === "people")).toMatchObject({ label: "人物与群画像", in: ["pages", "profiles"] });
+    expect(kinds.map(k => k.name)).not.toContain("profiles");
+    expect(() => changed({}, { kinds: { profiles: false } })).toThrow("没有「profiles」这一类，可以写的有：");
+    expect(kinds.findIndex(k => k.name === "lines")).toBe(kinds.findIndex(k => k.name === "items") + 1);
+    expect(kindNames()).toMatch(/^sources 材料（其中 doc 文档、[^）]*、work 工作文件（其中 definitions 口径））、/);
+    for (const text of ["、pages 知识页、", "、items 事项（其中 lines 工作线）", "、people 人物与群画像"]) expect(kindNames()).toContain(text);
     expect(planDiff({ kinds: { chat: { days: 30 } } }, { kinds: { chat: { days: 7, max: 3 }, code: false }, routes: { uses: false }, rerank: false })).toEqual([
       { key: "kinds.chat", label: "聊天", before: "只要最近 30 天的", after: "最多 3 条，只要最近 7 天的" },
       { key: "kinds.code", label: "代码", before: null, after: "不查" },
@@ -187,9 +195,9 @@ describe("检索方式分层", () => {
   });
 
   it("工具说明里的种类是现列的，关掉的不列", () => {
-    const said = () => toolSchemas(new Set(["try_search_plan", "save_search_plan"])).map(t => (t.inputSchema.properties as Record<string, { description: string }>).kinds.description);
-    expect(said()).toHaveLength(2);
-    for (const text of said()) expect(text).toContain(`键是种类：${kindNames()}。`);
+    const said = () => toolSchemas(new Set(["search", "try_search_plan", "save_search_plan"])).map(t => (t.inputSchema.properties as Record<string, { description: string }>).kinds.description);
+    expect(said()).toHaveLength(3);
+    for (const text of said()) expect(text).toContain(`：${kindNames()}。`);
     syncModules({ context: { disabled: ["definitions"] } });
     try {
       expect(planKinds().map(k => k.name)).not.toContain("definitions");

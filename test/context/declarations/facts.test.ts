@@ -91,7 +91,7 @@ describe("事实种类声明", () => {
 
   it("材料和检索不可关，检索支撑没有独立事实参加检索", () => {
     expect(facts.filter(fact => !fact.switchable).map(fact => fact.id).sort()).toEqual(["search", "sources"]);
-    expect(facts.filter(fact => fact.read.search).map(fact => fact.id).sort()).toEqual(["chats", "definitions", "memory", "pages", "sources"]);
+    expect(facts.filter(fact => fact.read.search).map(fact => fact.id).sort()).toEqual(["chats", "definitions", "memory", "pages", "people", "sources"]);
     for (const fact of facts) {
       expect(fact.promotion).toEqual([]);
       expect(fact.scopes).not.toContain("library");

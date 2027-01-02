@@ -7,8 +7,7 @@ import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import { takeCompaction, type Offered } from "../../../kernel/agent/runs/source-receipts.ts";
 import type { Restore, Restored } from "../../../kernel/agent/session/recovery.ts";
-import { permitted } from "../objects/catalog.ts";
-import { original } from "../objects/evidence.ts";
+import { original, permitted } from "../../sources/links/originals.ts";
 import { queryTerms } from "../tokenize.ts";
 
 const cited = (text: string) => new Set([...text.matchAll(/\bsrc:([\w-]+)/g)].map(m => m[1]));

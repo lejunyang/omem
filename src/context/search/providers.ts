@@ -3,7 +3,7 @@ import { z } from "zod";
 import { embeddingStatus } from "./vectors/embeddings.ts";
 import { rerankStatus } from "./rerank.ts";
 import type { App } from "../../core/app.ts";
-import { readableSourceIds } from "../../kernel/identity/visibility.ts";
+import { HIT_VIEW, readableSourceIds } from "../../kernel/identity/visibility.ts";
 import { hasAllSpaces } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
@@ -45,7 +45,6 @@ async function invoke<T>(app: App, entry: Entry, userId: string, space: string, 
 const ref = z.strictObject({ type: z.enum(["chunk", "page", "memory", "source"]), id: z.string().min(1).max(1024), score: z.number().finite().optional() });
 export type Retrieved = { via: string; refs: RetrievalRef[]; spaces: string[]; kinds: RetrievalKind[] };
 const kinds: RetrievalKind[] = ["chunk", "page", "memory"];
-const viewCap = { chunk: "sources.view", symbol: "sources.view", memory: "memories.view", page: "wiki.view", requirement: "requirements.view" } as const;
 export type ReadableHit = Pick<Hit, "type" | "spaceId" | "sourceId" | "sourceKind">;
 export type SharedSearchAccess = {
   spaces: string[];
@@ -58,11 +57,11 @@ export async function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, use
   const access = await capabilityAccess(app, userId);
   const ids = [...new Set(Array.from(hits).flatMap(h => h.sourceId ?? []))];
   const readable = ids.length ? await readableSourceIds(app, userId, ids) : new Set<string>();
-  return (h: ReadableHit) => !!access.source(viewCap[h.type], h.spaceId) && (!h.sourceId || readable.has(h.sourceId));
+  return (h: ReadableHit) => !!access.source(HIT_VIEW[h.type], h.spaceId) && (!h.sourceId || readable.has(h.sourceId));
 }
 async function memberSearchAccess(app: App, userId: string) {
   const access = await capabilityAccess(app, userId);
-  return { spaces: access.spaces.map(s => s.id), allows: (id: string, k: RetrievalKind) => !!access.source(viewCap[k], id) };
+  return { spaces: access.spaces.map(s => s.id), allows: (id: string, k: RetrievalKind) => !!access.source(HIT_VIEW[k], id) };
 }
 
 export async function retrieve(app: App, query: string, opts: SearchOptions, asked: ReadonlySet<RetrievalKind>, excluded: Set<string>): Promise<Retrieved[]> {

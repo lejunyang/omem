@@ -29,14 +29,16 @@ export const planChange = z.strictObject({
 });
 export type PlanChange = z.infer<typeof planChange>;
 
-/** `in`：它直接属于哪几类，没单独写的跟着它们。口径是工作文件，工作文件是材料；案例在工作文件里有，在知识页里也有。 */
+/** `in`：它直接属于哪几类，没单独写的跟着它们。口径是工作文件，工作文件是材料；案例在工作文件里有，在知识页里也有；人物在知识页里有，画像里也有。 */
 export type PlanKindName = { name: string; label: string; in: string[]; usual?: KindPlan };
 const holder = (parent: string, { kind, uriPrefix }: ClassRule) => parent !== "sources" ? parent : kind ?? (uriPrefix?.startsWith("work/") ? "work" : parent);
 /** 说得上名字的种类，只属于一类的跟在那一类后面。关着的不列。 */
 export function planKinds(): PlanKindName[] {
   const materials: ReadonlySet<string> = new Set(SOURCE_KINDS);
   const out = new Map<string, PlanKindName>([["sources", { name: "sources", label: "材料", in: [] }]]);
-  for (const { kind, label, usual } of searchKinds()) if (!out.has(kind) && openKinds(kind).length) out.set(kind, { name: kind, label, in: [], ...(usual ? { usual } : {}) });
+  // 画像没有自己的 context 种类，点名和设置都用 people，它自己的名字不列。
+  const open = searchKinds().filter(d => openKinds(d.kind).length), inner = open.filter(d => d.names && !contextDeclaration(d.kind));
+  for (const d of open) if (!out.has(d.kind) && !inner.includes(d)) out.set(d.kind, { name: d.kind, label: d.label, in: [], ...(d.usual ? { usual: d.usual } : {}) });
   for (const kind of SOURCE_KINDS) out.set(kind, { name: kind, label: KIND_GROUPS[kind], in: ["sources"] });
   for (const { kind, parent, rules } of contextClassPorts()) {
     // 正好是整整一种材料的（chats 就是 chat），用材料的叫法。
@@ -47,6 +49,11 @@ export function planKinds(): PlanKindName[] {
     const at: PlanKindName = out.get(kind) ?? { name: kind, label: contextDeclaration(kind)?.declaration.label ?? kind, in: [] };
     at.in = [...new Set([...at.in, ...rules.map(r => holder(parent, r))])];
     out.set(kind, at);
+  }
+  for (const d of inner) for (const name of d.names!.slice(1)) {
+    const at = out.get(name);
+    if (at) at.in.push(d.kind);
+    else out.set(name, { name, label: contextDeclaration(name)?.declaration.label ?? name, in: [] });
   }
   const all = [...out.values()], under = (name: string): PlanKindName[] => all.filter(k => k.in.length === 1 && k.in[0] === name).flatMap(k => [k, ...under(k.name)]);
   return all.filter(k => k.in.length !== 1).flatMap(k => [k, ...under(k.name)]);
@@ -84,10 +91,14 @@ export function applyChange(old: PlanPatch, change: PlanChange): PlanPatch {
   }) as PlanPatch;
 }
 
+/** 有不认得的种类就不收，说清能写哪些。`kept`：原来就写着的照收，它那一类可能刚关掉。 */
+export function checkKinds(names: readonly string[], kept: PlanPatch["kinds"] = {}) {
+  const known = planKinds(), strange = names.filter(name => !known.some(k => k.name === name) && kept[name] === undefined);
+  if (strange.length) throw new HttpError(400, `没有「${strange.join("」「")}」这一类，可以写的有：${kindNames(known)}`);
+}
 /** 并好的一份，名字都认得、和原来不一样才收。 */
 export function changed(old: PlanPatch, change: PlanChange): PlanPatch {
-  const known = planKinds(), strange = Object.keys(change.kinds ?? {}).filter(name => !known.some(k => k.name === name) && old.kinds?.[name] === undefined);
-  if (strange.length) throw new HttpError(400, `没有「${strange.join("」「")}」这一类，可以写的有：${kindNames(known)}`);
+  checkKinds(Object.keys(change.kinds ?? {}), old.kinds);
   const next = applyChange(old, change);
   if (sameJson(next, applyChange(old, {}))) throw new HttpError(400, "这样改和现在一样");
   return next;

@@ -9,6 +9,7 @@ import { audit, can } from "../../kernel/identity/permissions.ts";
 import { cancelRun } from "../../kernel/agent/run/runs.ts";
 import { scheduleIngest } from "../sources/jobs/ingest.ts";
 import { leftUnread } from "../sources/intake/chat-copies.ts";
+import { indexItems } from "../search/rows/store.ts";
 import { CARRIERS, onlyAbout } from "./cited.ts";
 import { dropHeld, heldTitles, Hold } from "./held.ts";
 import { block, fileHeld, GONE_TITLE, hide, unhide, type HideItem } from "./hide.ts";
@@ -93,6 +94,14 @@ export async function keepItems(app: App, id: string, items: readonly HideItem[]
   for (const i of items) await run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, space_id, state, detail, updated_at) values(?,?,?,?,?,?,?,?)
     on conflict(erasure_id, kind, ref) do update set class = excluded.class, state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at`,
     id, i.kind, i.ref, i.class, i.spaceId, i.state, JSON.stringify(i.detail ?? {}), now());
+  await reindexRecords(app, items);
+}
+
+/** 删除期间这几类不进检索（各自的 search-rows.ts 看 erasure_items）：登记了就去掉它们的行，撤回以后再补上。 */
+async function reindexRecords(app: App, items: readonly Pick<HideItem, "kind" | "ref">[]) {
+  const of = (kind: string) => items.flatMap(i => i.kind === kind ? [i.ref] : []);
+  await indexItems(app, "items", of("item"));
+  await indexItems(app, "profiles", of("profile"));
 }
 
 /** Runs reading nothing but what was deleted, or about to. */
@@ -135,6 +144,7 @@ export async function takeBack(app: App, e: Row, at: string, action: string) {
       if (c && "updated_at" in c.blank({})) await run(app.db, `update ${c.table} set updated_at = '' where id = ?`, i.ref);
     }
     await run(app.db, "update erasure_items set state = 'restored', updated_at = ? where erasure_id = ? and class <> 'beyond'", now(), e.id);
+    await reindexRecords(app, await itemsOf(app, e.id));
     await run(app.db, "update erasures set status = 'restored', restored_at = ?, sweep = null, updated_at = ? where id = ?", at, now(), e.id);
     await run(app.db, "delete from erasure_prints where erasure_id = ?", e.id);
     await audit(app, e.user_id, action, `erasure:${e.id}`, { count: back.sources.length });

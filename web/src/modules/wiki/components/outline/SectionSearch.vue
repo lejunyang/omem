@@ -15,7 +15,7 @@ const label = (name: string) => kinds.value.find(k => k.name === name)?.label ??
 /** 一类只写一行，别的行占着的不列。 */
 const options = (name: string) => [
   ...(kinds.value.some(k => k.name === name) ? [] : [{ value: name, label: `${name}（没有或已关闭）` }]),
-  ...kinds.value.filter(k => k.name === name || form.value.search.kinds?.[k.name] === undefined).map(k => ({ value: k.name, label: k.label, indent: k.in.length > 0 })),
+  ...kinds.value.filter(k => k.name === name || form.value.search.kinds?.[k.name] === undefined).map(k => ({ value: k.name, label: k.label, indent: k.in.length === 1 })),
 ];
 const choices = (field: Field, now?: number) => [{ value: null as number | null, label: "照平时" }, ...levels(field, now)];
 const free = computed(() => kinds.value.find(k => form.value.search.kinds?.[k.name] === undefined)?.name);

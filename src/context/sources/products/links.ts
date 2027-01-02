@@ -1,8 +1,8 @@
 import type { App } from "../../../core/app.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, json } from "../../../core/util.ts";
 import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { readableSourceIdsFor, spacesWithCapabilityFor } from "../../../kernel/identity/visibility/readers.ts";
-import { sourceFlags } from "../guard.ts";
+import { sourceFlags, suppressed } from "../guard.ts";
 import { notesOf, noteWarning, type SourceNote } from "../intake/attention.ts";
 import { getSource, sourceText, type Source } from "../store.ts";
 import { isDefinitionPath } from "../../metrics/definitions.ts";
@@ -23,6 +23,14 @@ export const expired = async (app: App, source: Pick<Source, "id" | "meta">) => 
   return !!meta.expiresAt && Date.parse(meta.expiresAt) <= Date.now() &&
     !(meta.process && !meta.keep && await workFileHeld(app, source.id, meta));
 };
+
+/** 凭名字、问法能指过去的：私密的、过期的、有疑点的都不算。标题和问法可能就出自有疑点的那几行，所以看整份。 */
+export async function pointable(app: App, files: readonly { id: string; meta: string; visibility: string }[]): Promise<Set<string>> {
+  const notes = await notesOf(app, files.map(f => f.id)), out = new Set<string>();
+  for (const f of files)
+    if (f.visibility !== "private" && !suppressed(f, notes.get(f.id))() && !await expired(app, { id: f.id, meta: json(f.meta, {}) })) out.add(f.id);
+  return out;
+}
 
 /** The file can still be useful for a historical question. Recheck before using it as current evidence. */
 export async function reuseNotice(app: App, source: Pick<Source, "id" | "meta"> & { kind: string },

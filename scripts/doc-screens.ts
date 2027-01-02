@@ -2766,7 +2766,7 @@ let demoEval = "", knowledgeCandidate = "";
     }
     const group = await saveCohort(app, "owner", { base: null, name: "退款金额和分摊规则", purpose: "debug", revisions });
     await runKnowledge(app, "owner", { cohort: group.id, arm: "text" });
-    await runKnowledge(app, "owner", { cohort: group.id, arm: "usage" });
+    await runKnowledge(app, "owner", { cohort: group.id, arm: "index" });
   }
   // An older answer: its outside lookup is only in the run's events, cut short, so it cannot be answered again.
   const c5 = await collectCase(app, await asked("测试群上周对回放结果是怎么说的？", "测试群里说回放脚本在测试环境跑通了，差额订单还有两笔没对上。", async (id) => {
@@ -3506,7 +3506,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
   { name: "wiki-shelved", path: "/wiki/shop/refund/old-flow", prepare: async (p) => { await p.getByRole("button", { name: /收起的 \d+ 页/ }).click(); await p.waitForTimeout(500); } },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },
-  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("加查对象、用途和问法").click(); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
+  { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
   { name: "wiki-peer-citation", path: "/wiki/shop/refund/amount", before: async p => {
     const id = "fed_0123456789abcdef01234567";
     await p.route("**/api/wiki/shop/page/refund/amount*", async route => {

@@ -8,6 +8,7 @@ import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";
 import { requireOwnSpace, seesPrivateIn, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { privateFilterFor } from "../../kernel/identity/visibility/readers.ts";
 import { emitOmem } from "../../loops/rules/omem-events.ts";
+import { indexItems } from "../search/rows/store.ts";
 import { anchorItemEvent } from "../sources/links/cite-anchors.ts";
 import { noteAutoOutcome } from "./work/auto-cases.ts";
 import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
@@ -31,6 +32,7 @@ export type LinePhase = "watching";
  * no reminders, until the owner keeps it (open) or not (cancelled).
  */
 export type ItemStatus = "open" | "waiting" | "snoozed" | "done" | "cancelled" | "expired" | "candidate";
+export const ITEM_STATUS: Record<ItemStatus, string> = { open: "进行中", waiting: "等待中", snoozed: "暂缓", done: "已完成", cancelled: "已取消", expired: "已过期", candidate: "候选" };
 export const CLOSED_STATUSES: readonly ItemStatus[] = ["done", "cancelled", "expired"];
 export const isClosed = (s: string) => (CLOSED_STATUSES as readonly string[]).includes(s);
 export type Item = {
@@ -116,6 +118,9 @@ export const toItem = (r: Row): Item => ({
   ...(r.visibility === "private" ? { visibility: "private" as const } : {}),
 });
 
+/** 标题、说明、状态、空间、范围变了，在同一个事务里调：改完马上搜得到，旧的搜不到。 */
+export const reindexItems = (app: App, ...ids: string[]) => indexItems(app, "items", ids);
+
 export async function findItem(app: App, id: string) {
   const row = await one<Row>(app.db, "select * from items where id = ?", id);
   return row && toItem(row);
@@ -150,8 +155,10 @@ export async function addItemEvent(app: App, itemId: string, kind: string, text:
   await anchorItemEvent(app, (await run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,?,?,?)", itemId, now(), kind, text, JSON.stringify(sourceRefs), actor, runId ?? null)).lastInsertRowid);
   // What it goes on from is 仅私下, so it is too, unless its person chose otherwise (context/shared/range.ts).
   const item = await one<{ space_id: string }>(app.db, "select space_id from items where id = ? and visibility = 'space' and visibility_by is null", itemId);
-  if (item && await writtenPrivate(app, item.space_id, sourceRefs, kind === "created" ? runId : null))
+  if (item && await writtenPrivate(app, item.space_id, sourceRefs, kind === "created" ? runId : null)) {
     await run(app.db, "update items set visibility = 'private', visibility_at = ? where id = ?", now(), itemId);
+    await reindexItems(app, itemId);
+  }
 }
 
 export type ItemInput = Partial<Omit<Item, "id" | "createdAt" | "updatedAt" | "closedAt" | "parentId" | "now" | "phase" | "phaseSince" | "watchUntil" | "visibility">> & { providerUrl?: string; note?: string; sourceRefsMode?: "merge" | "replace" | "remove"; expectedSourceRefs?: string[] };
@@ -226,6 +233,7 @@ export async function upsertItem(app: App, id: string | undefined, input: ItemIn
       );
       await itemFact(app, { id: newIdValue, kind, status, title: input.title!, parentId: null, spaceId: input.spaceId ?? "personal", userId: input.userId ?? "owner" }, null, actor, input.providerUrl);
       await addItemEvent(app, newIdValue, "created", input.note || `创建：${input.title}`, actor, input.sourceRefs ?? [], runId);
+      await reindexItems(app, newIdValue);
     });
     await app.emit({ type: "changed", entity: "item", id: newIdValue, spaceId: input.spaceId ?? "personal" });
     const made = await getItem(app, newIdValue);
@@ -279,6 +287,7 @@ export async function upsertItem(app: App, id: string | undefined, input: ItemIn
     if (input.remindAt && input.remindAt !== old.remindAt) await addItemEvent(app, id, "reminder-scheduled", `提醒：${input.remindAt}`, actor, input.sourceRefs ?? [], runId);
     if (mode !== "merge") await addItemEvent(app, id, "sources-corrected", JSON.stringify({ reason: input.note, mode, before: old.sourceRefs, after: nextRefs }), actor, [], runId);
     if (changes.length || input.note || JSON.stringify(nextRefs) !== JSON.stringify(old.sourceRefs)) await addItemEvent(app, id, changes.length ? "updated" : "note", [input.note, changes.join("；")].filter(Boolean).join("\n"), actor, mode === "remove" ? [] : input.sourceRefs ?? [], runId);
+    await reindexItems(app, id);
   });
   await app.emit({ type: "changed", entity: "item", id, spaceId: old.spaceId });
   // A description rewritten is graded again (items/tracking/classify.ts).
@@ -333,10 +342,11 @@ export async function itemAudienceFilter(app: App, opts: ItemAudience) {
 }
 
 /** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
-export async function listItems(app: App, opts: ItemAudience & { spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
+export async function listItems(app: App, opts: ItemAudience & { ids?: readonly string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
   const filter = await itemAudienceFilter(app, opts);
   const where: string[] = [filter.sql];
   const params: (string | number)[] = [...filter.params];
+  if (opts.ids) where.push("id in (select value from json_each(?))"), params.push(JSON.stringify(opts.ids));
   if (opts.parentId) where.push("parent_id = ?"), params.push(opts.parentId);
   if (opts.topLevel) where.push("parent_id is null");
   if (opts.spaceIds) { where.push(`space_id in (${opts.spaceIds.map(() => "?").join(",") || "NULL"})`); params.push(...opts.spaceIds); }

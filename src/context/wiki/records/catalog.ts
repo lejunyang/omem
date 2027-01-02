@@ -7,7 +7,7 @@ import { audit, can, requirePerm } from "../../../kernel/identity/permissions.ts
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { listDefinitions, parseDefinition, type Definition } from "../../metrics/definitions.ts";
 import { entryLines, filled } from "../../metrics/definition/markdown.ts";
-import { visibleRecords } from "../../search/objects/records.ts";
+import { visibleRecords } from "../../shared/addresses/records.ts";
 import { recordLabel, recordTag } from "../../shared/addresses/record.ts";
 import { readableSourceHref, type resolveAddress } from "../../shared/addresses/resolve.ts";
 import { getSource, sourceText } from "../../sources/store.ts";

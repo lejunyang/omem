@@ -70,6 +70,7 @@
 | `mock_set_sites.host_pattern`、`mock_set_sites.path_prefix`、`uidesign_pairs.page`、`uidesign_pairs.root` | 站点匹配模式、路径、页面地址和 CSS 选择器 |
 | `pages.asks`、`memories.asks` | 问法列表，回填按空数组筛选 |
 | `search_uses.text`、`learned_command_troubles.pattern` | 最长 500 字的检索文本和最长 400 字的错误模式 |
+| `search_rows.text` | 检索行可达 2,000 字，只有口径的名字按这一列找。`search_rows_name` 前面加 `part` 的前 8 个字符，代替部分索引的条件 |
 | `operation_facts.op`、`outlet_deliveries.ref` | 命令操作键可达 300 字符，通知回执可达 500 字符 |
 | `audit_events.target`、`remote_recordings.target`、`uidesign_checks.target` | 浏览器审计带网址路径，录制保存起始地址，界面检查还会拼入场景名 |
 | `pair_notes.ref`、`capture_settings.target`、`owner_choices.target` | 提醒引用带空间和页面路径，采集设置和选择记录接受 200 字符的目标 |
@@ -77,7 +78,7 @@
 | `flow_objects.key`、`plugin_hook_deliveries.key` | 流程对象的键可达 4,000 字符，回调幂等键可达 256 字节 |
 | `plugin_records.key`、`plugin_records.id` | 插件记录的键可达 200 字符，记录 ID 还会拼入插件、用户和集合 |
 
-基线声明的 491 个普通索引中，63 个在 55 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
+基线声明的 504 个普通索引中，66 个在 57 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
 
 具体是哪些以 `test/kernel/db/mysql/sql-mysql-check.test.ts` 里的清单为准，多一个测试就红。
 

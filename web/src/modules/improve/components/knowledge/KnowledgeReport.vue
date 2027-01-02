@@ -35,7 +35,6 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
       <div><strong>{{ report.totals.skipped }}</strong>未评分</div>
       <div><strong>{{ report.totals.p95Ms === null ? "—" : report.totals.p95Ms + " ms" }}</strong>检索耗时 P95</div>
     </div>
-    <p v-if="report.rows.some(r => r.result?.entries)" class="small muted">对象按入口在前、原文在后的顺序去重。标题和问法只计入口，原文和核对过的引用才计依据。</p>
     <p v-if="report.totals.negative" class="small muted">{{ report.totals.negative }} 道缺口题只核对干扰项。没有有效依据时，检索分数无法判断回答是否误用。</p>
     <div v-if="report.comparison" class="comparison small">
       <strong>{{ report.comparison.paired }} 道可比</strong> · 前 3 新增 {{ report.comparison.objects3.gains.length }} 道，退出 {{ report.comparison.objects3.losses.length }} 道 · 新找齐 {{ report.comparison.complete10.gains.length }} 道，退步 {{ report.comparison.complete10.losses.length }} 道
@@ -60,9 +59,6 @@ const resultWord = (r: Row) => !r.result ? skipped(r) : r.result.complete10 === 
           <template v-if="row.result && row.label && !row.label.key.gap">
             <div class="small">目标对象 <span v-if="row.previous" class="muted">{{ rank(row.previous.objectAt) }} → </span>{{ rank(row.result.objectAt) }}　
               首条有效依据 <span v-if="row.previous" class="muted">{{ rank(row.previous.firstAt) }} → </span>{{ rank(row.result.firstAt) }}</div>
-            <div v-if="row.result.entries" class="small muted">
-              单看入口 {{ rank(row.result.entryAt) }} · 单看原文 {{ rank(row.result.originalAt) }} · 补充 {{ row.result.linked || 0 }} 处引用
-            </div>
             <div v-for="(g,i) in row.label.key.required" :key="g.label" class="small" :class="(row.result.ranks[i] ?? 51) > 10 ? 'warn-text' : 'muted'">
               {{ g.label }} · <span v-if="row.previous">{{ rank(row.previous.ranks[i]) }} → </span>{{ rank(row.result.ranks[i]) }}
             </div>

@@ -9,7 +9,7 @@ type MemoryRow = { id: string; space_id: string; kind: string; subject: string; 
 registerSearchKind({
   kind: "memory",
   versions: "select id, '1:' || status || ':' || space_id || ':' || updated_at version from memories",
-  type: "memory", label: "记忆", meaning: "记忆语义",
+  type: "memory", label: "记忆", meaning: "记忆语义", lead: true,
   open: async (app, found, { query, history }) => new Map((await searchRows<MemoryRow>(app, "memories.open",
     `select id,space_id,kind,subject,content,status,asks,tags,created_at from memories where id in (select value from json_each(?)) ${history ? "" : "and status = 'active'"}`, JSON.stringify([...found.keys()])))
     .map(m => {

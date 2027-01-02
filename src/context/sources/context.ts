@@ -55,7 +55,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       subsetOf: [{ kind: "pages", tables: ["pages"], where: ["slug like 'people/%'", "kind = 'person'"] }],
     },
     read: {
-      tools: ["read_profile", "read_page"], search: false,
+      tools: ["read_profile", "read_page"], search: true,
       // 原入口可把 2400 字总预算改为 1800/1500/1200；条数依次为群、人、线，顺序和余量仍归提供方。
       injections: [
         {

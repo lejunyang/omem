@@ -4013,8 +4013,9 @@ create table "search_rows" (
   "place" longtext,
   "embedding" longblob,
   primary key ("id"),
-  key "search_rows_embedded" ((embedding is not null),"space_id"),
   key "search_rows_pending" ((embedding is null),"kind","id"),
+  key "search_rows_name" ("part"(8),"text"(191)),
+  key "search_rows_embedded" ((embedding is not null),"space_id"),
   key "search_rows_space" ("space_id","kind"),
   key "search_rows_item" ("kind","item")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
