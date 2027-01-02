@@ -69,7 +69,9 @@ export async function inspectSqlPlans(statements: Entry[]) {
         // An origin alone selects almost every attachment. A one-row existence probe is bounded.
         const originOnly = table === "stored_file_refs" && /\(origin=\?\)$/.test(detail)
           && !/^select 1 from stored_file_refs where origin in \([^)]+\) limit 1$/i.test(compact);
-        if (step[1] === "SCAN" || originOnly) record(table, detail);
+        // Most materials are open to their space: looked for by that, nearly all of them are read, each behind its whole text.
+        const openOnly = table === "sources" && / INDEX sources_visibility \(/.test(detail) && !/ COVERING /.test(detail);
+        if (step[1] === "SCAN" || originOnly || openOnly) record(table, detail);
         else {
           if (!searches.has(entry)) searches.set(entry, new Set());
           searches.get(entry)!.add(step[2].toLowerCase());

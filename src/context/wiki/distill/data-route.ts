@@ -17,12 +17,15 @@ type Route = {
 
 type Candidate = { id: string; space_id: string };
 
-/** 只匹配同类、同地址、同版本的公开副本。相同标题、表名、只重合几行都不能转移原引用。 */
+/**
+ * 只匹配同类、同地址、同版本的公开副本。相同标题、表名、只重合几行都不能转移原引用。
+ * 加号让 SQLite 从这一份出发按地址去找，不加它会先翻所有空间可见的材料，一份要三秒。
+ */
 async function copies(app: App, id: string) {
   return all<Candidate>(app.db, `select c.id,c.space_id from sources s join sources c
     on c.kind=s.kind and c.uri=s.uri and c.hash=s.hash and c.id<>s.id
     join spaces p on p.id=c.space_id and p.kind not in ('personal','worktree')
-    where s.id=? and s.deleted_at is null and c.deleted_at is null and c.visibility='space'
+    where s.id=? and s.deleted_at is null and c.deleted_at is null and +c.visibility='space'
     and coalesce(c.attention,'')<>'ignore' and coalesce(c.node_level,'')<>'ignore'`, id);
 }
 

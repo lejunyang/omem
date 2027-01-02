@@ -12,7 +12,7 @@ describe("大表查询计划", () => {
     const errors = newSqlPlanIssues(plans.issues);
     expect(errors, "新增大表扫描或无法生成计划的 SQL。检查索引和过滤条件，详见 docs/v2/dev-conventions.md\n" + errors.join("\n")).toEqual([]);
   }, 60_000);
-  it("按语句和出现次数检查整表、整索引遍历，放过索引定位和只读一行的存在性检查", async () => {
+  it("按语句和出现次数检查整表、整索引遍历和只按可见性找材料，放过索引定位和只读一行的存在性检查", async () => {
     const entry = { file: "src/query.ts", line: 10, function: "example", origin: "helper", kind: "select", unresolved: false } as const;
     const check = (sql: string) => inspectSqlPlans([{ ...entry, sql }]);
     const scan = (await check("select a.id from sources as a where length(a.title) > ? limit 1")).issues;
@@ -29,6 +29,9 @@ describe("大表查询计划", () => {
     expect(broad[0].message).toContain("SEARCH f USING PRIMARY KEY (origin=?)");
     expect((await check("select 1 from stored_file_refs where origin in ('sources','lark_messages') limit 1")).issues).toEqual([]);
     expect(await check("select f.name from stored_file_refs f where f.target=? and f.origin=?")).toEqual({ explained: 1, issues: [] });
+    const open = (await check("select s.title from sources s where s.id in (select value from json_each(?)) and s.visibility = 'space'")).issues;
+    expect(open[0].message).toContain("SEARCH s USING INDEX sources_visibility (visibility=?)");
+    expect((await check("select s.title from sources s where s.id in (select value from json_each(?)) and +s.visibility = 'space'")).issues).toEqual([]);
     expect((await check("select 1 from run_artifacts limit 1")).issues).toEqual([]);
     expect((await check("select missing_column from runs")).issues[0].key).toMatch(/^unplanned /);
     expect((await inspectSqlPlans([{ ...entry, sql: "select * from runs", unresolved: true }])).explained).toBe(0);

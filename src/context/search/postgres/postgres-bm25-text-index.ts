@@ -68,7 +68,11 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
           ` on conflict(term,shard) do update set documents=${t}_df.documents+excluded.documents`);
         for (const [shard, { documents, words, terms }] of changes) {
           const fewer = [...terms].filter(([, n]) => n < 0).map(([term]) => term);
-          if (fewer.length) await run(this.db, `delete from ${t}_df where shard=? and documents=0 and term in ${TEXT_SET}`, shard, JSON.stringify(fewer));
+          // Word by word in the statement. Given as one list, a table PostgreSQL has not counted yet has each word compared with every row.
+          for (let from = 0; from < fewer.length; from += 500) {
+            const some = fewer.slice(from, from + 500);
+            await run(this.db, `delete from ${t}_df where shard=? and documents=0 and term in (${some.map(() => "?").join(",")})`, shard, ...some);
+          }
           if (documents || words) await run(this.db, `update ${t}_stats set documents=documents+?,total_length=total_length+? where shard=?`, documents, words, shard);
         }
       }

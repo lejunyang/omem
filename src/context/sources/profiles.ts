@@ -519,10 +519,11 @@ export async function spaceProfileRecords(app: App, readers: readonly string[], 
   const sources = new Map<string, Evidence>();
   for (let i = 0; i < wanted.length; i += 500) {
     const batch = wanted.slice(i, i + 500);
+    // 加号让 SQLite 按编号取这几份：不加它会去翻所有空间可见的材料，几千份要一秒多，而搜索每次都走这里。
     const docs = await all<Evidence>(app.db,
       `select id, space_id, kind, uri, title, meta, attention, attention_by, node_level, node_level_by
-       from sources s where id in (select value from json_each(?)) and deleted_at is null and visibility='space'
-       ${scope ? "and space_id in (select value from json_each(?))" : ""}
+       from sources s where id in (select value from json_each(?)) and deleted_at is null and +visibility='space'
+       ${scope ? "and +space_id in (select value from json_each(?))" : ""}
        and not ${erasing("source", "s.id")}`,
       JSON.stringify(batch), ...(scope ? [JSON.stringify([...scope])] : []));
     for (const doc of docs) if (!closedClassOf("sources", doc) && effectiveLevel(doc).level !== "ignore")

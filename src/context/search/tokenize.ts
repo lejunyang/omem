@@ -43,6 +43,30 @@ export function terms(text: string): string[] {
   return out;
 }
 
+/**
+ * How many of a text's terms are among these, without making the others: every candidate of a search is looked through
+ * line by line for its snippet.
+ */
+export function termCounter(among: ReadonlySet<string>): (text: string) => number {
+  const all = [...among], words = all.filter((t) => !CJK.test(t)), starts = new Set(all.map((t) => t.charCodeAt(0)));
+  return (text) => {
+    let n = 0;
+    for (const [, run, word] of text.matchAll(SEGMENT)) {
+      if (run) {
+        if (run.length === 1) n += Number(among.has(run));
+        else for (let i = 0; i < run.length - 1; i++) if (starts.has(run.charCodeAt(i)) && among.has(run.slice(i, i + 2))) n++;
+        continue;
+      }
+      // A word that begins with a letter may go on in Chinese.
+      const some = CJK.test(word) ? all : words;
+      if (!some.length) continue;
+      const joined = word.toLowerCase().replace(/[_$]/g, "");
+      if (some.some((t) => joined.includes(t))) n += terms(word).filter((t) => among.has(t)).length;
+    }
+    return n;
+  };
+}
+
 export function indexText(text: string): string {
   return terms(text).join(" ");
 }

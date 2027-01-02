@@ -1,6 +1,10 @@
 import { pieces } from "../sources/chunk.ts";
 import { inlinePrefix } from "../sources/links/inline.ts";
-import { terms } from "./tokenize.ts";
+import { termCounter, terms } from "./tokenize.ts";
+
+/** One search cuts hundreds of these for the same query. */
+let last = { query: "", count: termCounter(new Set()) };
+const counting = (query: string) => (last.query === query ? last : (last = { query, count: termCounter(new Set(terms(query))) })).count;
 
 /**
  * Pick the most query-dense window of a chunk as a readable snippet. `inLines`: with long lines too. One longer than the
@@ -18,8 +22,7 @@ export function snippet(text: string, query: string, size = 360, keepWholeRefs =
   // Spaces between lines separate terms. Count each line once, then slide a four-line sum.
   // If the first window contains every line, no later window can beat it.
   if (inLines || lines.length > 4) {
-    const qs = new Set(terms(query));
-    const counts = lines.map((line) => terms(line).filter((t) => qs.has(t)).length);
+    const counts = lines.map(counting(query));
     let best = 0, score = 0, bestScore = 0;
     for (let i = lines.length - 1; i >= 0; i--) {
       score += counts[i] - (counts[i + 4] ?? 0);
