@@ -22,6 +22,8 @@ describe("检索方式", () => {
       { rerank: false },
     );
     expect(merged).toEqual({ routes: { uses: false }, kinds: { chat: { max: 3, days: 7 }, code: { weight: 2 } }, rerank: false, here: 1.3 });
+    // 没说份数，就还是不查。
+    expect(mergePlans({ kinds: { chat: false } }, { kinds: { chat: { max: 3 } } }).kinds).toEqual({ chat: { weight: 0, max: 3 } });
     expect(routeWeights({ uses: false, asks: 1, vector: true })).toEqual({ ...DEFAULT_ROUTES, uses: 0, asks: 1 });
   });
 

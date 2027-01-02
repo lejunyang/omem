@@ -291,14 +291,15 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     expect(await one(main.db, "select id from spaces where id='personal'")).toEqual({ id: "personal" });
   }, 120000);
 
-  it("页面、记忆、需求点并成一份索引的那一版：记忆和问法的向量搬过来，换到一半的全文接着建", async () => {
+  it("并成一份索引的那两版：原来有的向量都搬过来，换到一半的全文接着建", async () => {
+    // 开库后在后台按“有没有向量”挑排法，和下面装上假的向量服务不分先后，所以写明用哪种。
     const dir = home(pg.createDatabase("rows"), { textRanking: "bm25" }), driver = postgresDriver(dir, loadConfig(dir));
     try {
       await initSchema(driver, "ts_rank");
       await driver.nativeScript(readFileSync(join(schemaDir(), "text-index-bm25.sql"), "utf8"));
       const shape = async () => (await driver.native(postgresShape)).map(row => row.x), installed = await shape();
       await driver.nativeScript([...postgresBefore, ...oldLibrary("'\\x0000803f00000000'"), "update omem_schema_version set version = 345"].join(";\n"));
-      expect((await migrateSchema(driver, { required: 346 })).applied).toEqual([346]);
+      expect((await migrateSchema(driver, { required: 347 })).applied).toEqual([346, 347]);
       expect(await shape()).toEqual(installed);
       expect(await driver.native("select active, building, kind, cursor from text_index_state")).toEqual([{ active: "ts_rank", building: "bm25", kind: "row", cursor: "" }]);
       await driver.native(`update omem_schema_version set version = ${SCHEMA_VERSION}`);

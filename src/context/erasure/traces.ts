@@ -7,6 +7,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { archivedDays, archivedLines, archiveFile, writeArchive } from "../search/search-archive.ts";
+import { reindexUses } from "../search/uses/uses.ts";
 import { upsertSource } from "../sources/store.ts";
 import { onlyAbout } from "./cited.ts";
 import type { Hold } from "./held.ts";
@@ -196,8 +197,8 @@ async function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Promise
       if (next !== null) patch[x] = t.whole ? JSON.stringify(REMOVED) : next;
     }
     if (!Object.keys(patch).length || !await c.hold.patch(t.table, [Object.fromEntries(t.key.map((k) => [k, r[k]]))], patch)) continue;
-    // Its vector is of the words as they were: made again from what is left.
-    if (t.table === "search_uses") await run(app.db, "update search_uses set embedding = null where id = ?", r.id);
+    // What it is found by is of the words as they were: made again from what is left.
+    if (t.table === "search_uses") await reindexUses(app, [Number(r.id)]);
     count(s, t.table);
   }
   const last = rows.at(-1);

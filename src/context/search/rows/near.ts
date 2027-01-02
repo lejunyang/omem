@@ -21,6 +21,8 @@ export type NearQuery = {
   history?: boolean;
   /** 只在这些条目里找：一条只读查询，列 id。 */
   among?: { sql: string; params: SQLInputValue[] };
+  /** 排得上的条目里留哪些，截断之前一批批问：一条只读查询，第一个参数是这一批的编号，列 id。条件要连别的表、符合的又很多时用它，不用 `among`。 */
+  keep?: { sql: string; params: SQLInputValue[] };
   /** 不要的（context-off.ts），这里只用来去掉太旧的。 */
   skip?: readonly SkipRule[];
   /** 比这个还远的不要。 */
@@ -39,20 +41,19 @@ type Scored = { id: number; kind: string; item: string; part: RowPart; space_id:
 const inJson = "in (select value from json_each(?))";
 
 /**
- * 在读进程里：所有行扫一遍，几路各取各的。`drop` 在截断之前问哪些条目不要，只问排得上的，
- * 所以可以是一条贵的查询。
+ * 在读进程里：所有行扫一遍，几路各取各的。`drop` 和 `keep` 一样，在截断之前问，只问排得上的，
+ * 所以可以是一条贵的查询；它给的是不要的。
  */
 export async function scanRows(db: Db, q: Float32Array, o: NearQuery, drop?: (items: string[]) => Promise<Iterable<string>>): Promise<RowHit[][]> {
   if (o.spaces?.length === 0) return o.lanes.map(() => []);
-  const where = ["embedding is not null", `kind ${inJson}`, `part ${inJson}`];
-  const params: SQLInputValue[] = [[...new Set(o.lanes.flatMap(l => l.kinds))], [...new Set(o.lanes.flatMap(l => l.parts))]].map(l => JSON.stringify(l));
-  if (!o.history) where.push("live = 1");
-  if (o.spaces) { where.push(`space_id ${inJson}`); params.push(JSON.stringify(o.spaces)); }
-  if (o.among) { where.push(`item in (${o.among.sql})`); params.push(...o.among.params); }
-  const skip = andNot(o.skip ?? [], { kind: "kind", at: "at" });
-  params.push(...skip.params);
+  const [kinds, parts] = [o.lanes.flatMap(l => l.kinds), o.lanes.flatMap(l => l.parts)].map(l => JSON.stringify([...new Set(l)]));
+  const where = `embedding is not null and kind ${inJson}${o.spaces ? ` and space_id ${inJson}` : ""}`, skip = andNot(o.skip ?? [], { kind: "kind", at: "at" });
+  // 整张表走一遍，别的种类也要一行行跳过；照索引的先后取，行又散在各处。所以先从索引里列编号，再按编号顺着取。
+  const from = o.among ? `search_rows indexed by search_rows_item where ${where} and item in (${o.among.sql})`
+    : `search_rows where id in (select id from search_rows indexed by search_rows_embedded where ${where})`;
+  const params: SQLInputValue[] = [kinds, ...(o.spaces ? [JSON.stringify(o.spaces)] : []), ...(o.among?.params ?? []), parts, ...skip.params];
   const lanes = o.lanes.map(l => ({ kinds: new Set(l.kinds), parts: new Set<string>(l.parts), limit: l.limit, best: new Map<string, { id: number; item: string; score: number }>() }));
-  for await (const r of iterate<Scored>(db, `select id,kind,item,part,space_id,at,embedding from search_rows where ${where.join(" and ")}${skip.sql}`, ...params)) {
+  for await (const r of iterate<Scored>(db, `select id,kind,item,part,space_id,at,embedding from ${from} and part ${inJson}${o.history ? "" : " and live = 1"}${skip.sql}`, ...params)) {
     let score = storedScore(q, r.embedding);
     if (score === -Infinity) continue;
     if (o.prefer) score -= farther(r, o.prefer);
@@ -65,11 +66,12 @@ export async function scanRows(db: Db, q: Float32Array, o: NearQuery, drop?: (it
   }
   const picked = await seqMap(lanes, async (l) => {
     const order = [...l.best.values()].sort((a, b) => b.score - a.score || a.id - b.id);
-    if (!drop) return order.slice(0, l.limit);
+    if (!drop && !o.keep) return order.slice(0, l.limit);
     const kept: typeof order = [], step = Math.max(64, l.limit);
     for (let i = 0; i < order.length && kept.length < l.limit; i += step) {
-      const some = order.slice(i, i + step), out = new Set(await drop(some.map(h => h.item)));
-      kept.push(...some.filter(h => !out.has(h.item)));
+      const some = order.slice(i, i + step), items = some.map(h => h.item), out = new Set(await drop?.(items));
+      const stay = o.keep && new Set((await all<{ id: string }>(db, o.keep.sql, JSON.stringify(items), ...o.keep.params)).map(r => r.id));
+      kept.push(...some.filter(h => !out.has(h.item) && (!stay || stay.has(h.item))));
     }
     return kept.slice(0, l.limit);
   });

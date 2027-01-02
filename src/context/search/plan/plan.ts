@@ -16,11 +16,16 @@ export const DEFAULT_ROUTES: Record<Route, number> = { fts: 0.5, text: 1, vector
 
 /**
  * 一类内容怎么查：算几份，一次最多几条，只要最近多少天的。`halfLife`：份量有一半看新旧，过这么多天这一半就减半，
- * 所以再旧也还有一半。
+ * 所以再旧也还有一半；`added`：材料的新旧从收进来那天算，不看后来改没改。`routes`：只由这几路找它，不写是都找。
  */
-export type KindPlan = { weight?: number; max?: number; days?: number; halfLife?: number };
+export type KindPlan = { weight?: number; max?: number; days?: number; halfLife?: number; added?: boolean; routes?: readonly Route[] };
 export type PlanPatch = {
   routes?: Partial<Record<Route, number | boolean>>;
+  /**
+   * 按整份排，一份材料、一页只算一次：每类东西在每种找法里各排各的，只取前这么多份，再按名次合到一起。平时按段排；
+   * 每份只要一行、又同时查好几类时用它，一份长文档的很多段就挤不掉别的。
+   */
+  whole?: number;
   /** 按种类的名字（scope.ts）。小类写了的以小类为准，没写的用大类的。false 是不查。 */
   kinds?: Readonly<Record<string, KindPlan | false>>;
   /** 重排读几条，false 不重排。 */
@@ -35,7 +40,7 @@ export function routeWeights(patch: PlanPatch["routes"] = {}): Record<Route, num
   return out;
 }
 
-/** 后面的盖前面的，逐项盖。 */
+/** 后面的盖前面的，逐项盖：前面说了不查的，后面写明份数才算重新查，只说最多几条的还是不查。 */
 export function mergePlans(...layers: (PlanPatch | undefined)[]): PlanPatch {
   const out: PlanPatch = {};
   for (const layer of layers) {
@@ -43,9 +48,10 @@ export function mergePlans(...layers: (PlanPatch | undefined)[]): PlanPatch {
     if (layer.routes) out.routes = { ...out.routes, ...layer.routes };
     if (layer.kinds) {
       const kinds: Record<string, KindPlan | false> = { ...out.kinds };
-      for (const [name, k] of Object.entries(layer.kinds)) kinds[name] = k && kinds[name] ? { ...(kinds[name] as KindPlan), ...k } : k;
+      for (const [name, k] of Object.entries(layer.kinds)) kinds[name] = k && { ...(kinds[name] === false ? { weight: 0 } : kinds[name]), ...k };
       out.kinds = kinds;
     }
+    if (layer.whole !== undefined) out.whole = layer.whole;
     if (layer.rerank !== undefined) out.rerank = layer.rerank;
     if (layer.here !== undefined) out.here = layer.here;
   }

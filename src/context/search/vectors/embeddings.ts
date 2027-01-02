@@ -17,12 +17,9 @@ import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.t
 import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
-import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { chunkSkip, type SkipRule } from "../context-off.ts";
-import { embedFindings, pendingFindings } from "./finding-vectors.ts";
 import { embedRows } from "../rows/embed.ts";
-import { searchKinds } from "../rows/kinds.ts";
-import { embedUses, pendingUses } from "../uses/uses.ts";
+import { rowKinds } from "../rows/kinds.ts";
 import { chatsToRecut } from "../../sources/chunk-index.ts";
 import { untilAbort } from "../../../core/util.ts";
 
@@ -214,19 +211,16 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
 }
 
 /** The rows pages, memories and the rest are found by (rows/), one kind after the other; each has a queue of its own (rows/kinds.ts). */
-export async function embedPendingRows(app: App, batch = 32, kinds: readonly string[] = searchKinds().map((k) => k.kind)): Promise<number> {
+export async function embedPendingRows(app: App, batch = 32, kinds: readonly string[] = rowKinds().map((k) => k.kind)): Promise<number> {
   let n = 0;
-  for (const kind of kinds) n += await embedWith(app, batch, kind, (...args) => embedRows(kind, ...args));
+  for (const kind of kinds) n += await embedKind(app, kind, batch);
   return n;
 }
-/** Past questions (uses/uses.ts) and reading results (finding-vectors.ts), with the same provider and model gate. About `batch` of them. */
-export const embedPendingUses = (app: App, batch = 32) => embedWith(app, batch, "uses", embedUses);
-export const embedPendingFindings = (app: App, batch = 32) => embedWith(app, batch, "findings", embedFindings);
-async function embedWith(app: App, batch: number, queue: string, step: (app: App, spaces: readonly string[] | undefined, size: number, refused: Refused, encode: Encode) => Promise<number>): Promise<number> {
-  const e = await writer(app, queue);
+async function embedKind(app: App, kind: string, batch: number): Promise<number> {
+  const e = await writer(app, kind);
   if (!e) return 0;
   const size = Math.max(1, Math.min(app.config.embeddings.batch, e.maxBatch ?? Infinity));
-  return step(app, e.spaces, batch, e.refused, async (texts) => {
+  return embedRows(kind, app, e.spaces, batch, e.refused, async (texts) => {
     const out: (Float32Array | Error)[] = [];
     for (let i = 0; i < texts.length; i += size) {
       const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, EMBED_CHARS)), "passage", true);
@@ -435,10 +429,6 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
 
 // The rest register theirs with the kind (rows/kinds.ts).
 // `left` is looked up when it is called: its file and this one import each other, and loading may have begun there, with nothing in it defined yet.
-encodeInTurn(
-  { id: "chunks", label: "材料片段", step: embedPending, left: (app, spaces) => pendingChunks(app, spaces) },
-  { id: "findings", label: "整理结果", step: embedPendingFindings, left: (app, spaces) => pendingFindings(app, spaces) },
-  { id: "uses", label: "以往用过", step: embedPendingUses, left: (app, spaces) => pendingUses(app, spaces) },
-);
+encodeInTurn({ id: "chunks", label: "材料片段", step: embedPending, left: (app, spaces) => pendingChunks(app, spaces) });
 // Taken from here, so that whoever runs them has the queues as well.
 export { encodeAll, startEncoding } from "./encode-turns.ts";

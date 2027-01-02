@@ -4,7 +4,7 @@
 
 ## 存在哪，怎么合
 
-一层写一份 `PlanPatch`（[plan.ts](../../../../src/context/search/plan/plan.ts)），只写和上一层不同的。四层按全局、空间、栏目、这一次的顺序逐项盖，由 `planFor`（[layers.ts](../../../../src/context/search/plan/layers.ts)）合成一份。一次查几个空间，也只按发起的那个空间算。
+一层写一份 `PlanPatch`（[plan.ts](../../../../src/context/search/plan/plan.ts)），只写和上一层不同的。四层按全局、空间、栏目、这一次的顺序逐项盖，由 `planFor`（[layers.ts](../../../../src/context/search/plan/layers.ts)）合成一份。一次查几个空间，也只按发起的那个空间算。上一层说了不查的种类，下一层写明份数才重新查，只写最多几条、只要几天的还是不查。
 
 | 层 | 放在哪 |
 | --- | --- |
@@ -27,6 +27,7 @@
 | 助手的 `search` | 点名查一个空间时用那个空间的，不点名或查全部时用对话所在的空间 |
 | 网页搜索 `/api/search` | 选了一个空间就用它的，没选用本人的个人空间 |
 | 聊天里的 `/search`、命令行 `omem search`、设备检查里的搜索预览 | 会话所在或参数给的空间 |
+| 对话和任务开头列的材料（[opening.ts](../../../../src/context/search/opening/opening.ts)） | 运行所在的空间，指定了栏目时用那一栏的。开头自己的一份盖在最后，但不会把关掉的种类和找法重新打开 |
 
 下面这些不看，要么得查全，要么前后两次要能比：
 

@@ -7,12 +7,14 @@ import { all, one, run, tx } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
+import { recordFinding } from "../../../src/context/sources/findings.ts";
 import { addSourceNote } from "../../../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { confirm, erasure, eraseNow, goOn, preview, undo } from "../../../src/context/erasure/service.ts";
 import { findByWords } from "../../../src/context/search/rows/words.ts";
 import { textIndex } from "../../../src/context/search/text-index.ts";
 import { terms } from "../../../src/context/search/tokenize.ts";
+import { recordUses } from "../../../src/context/search/uses/uses.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { liftBlock, listBlocks } from "../../../src/kernel/identity/capture/blocks.ts";
 import { storedFileReadable } from "../../../src/kernel/identity/stored-files.ts";
@@ -81,9 +83,10 @@ describe("主动删除", () => {
     await writePage(app, space, "move", { meta: { title: "搬仓库" }, body: `# 搬仓库\n\n周六上午搬。[安排](src:${plan}#L1)\n\n先去前台第二个抽屉拿钥匙。[聊天](src:${chat}#L1)` });
     const item = await upsertItem(app, undefined, { title: "拿仓库钥匙", spaceId: space, sourceRefs: [`src:${chat}#L1`], userId: "mei" });
     await run(app.db, "insert into notifications(id, at, title, body, user_id, context) values('n1',?,'小王','仓库的钥匙放在前台第二个抽屉里','mei','{}')", now());
-    // The rows search finds them by repeat what they say, and a past search says what was asked.
-    expect(await tablesWith(app, "第二个抽屉")).toContain("search_rows.text");
-    await run(app.db, "insert into search_uses(run_id, user_id, at, text, cited) values(?,'mei',?,'仓库的钥匙放在前台第二个抽屉里吗',?)", read, now(), JSON.stringify([chat]));
+    // What was noted of it and what was asked say it too, and the rows search finds all of them by repeat what they say.
+    await recordFinding(app, { kind: "result", topic: "仓库钥匙", summary: "钥匙放在前台第二个抽屉", refs: [`src:${chat}#L1`] }, { userId: "mei", runId: null, by: "ingest" });
+    await recordUses(app, { runId: read, userId: "mei", conversationId: null, texts: ["仓库的钥匙放在前台第二个抽屉里吗"], cited: [chat], opened: [] });
+    expect((await all<{ kind: string }>(app.db, "select distinct kind from search_rows where text like '%第二个抽屉%' order by kind")).map((r) => r.kind)).toEqual(["findings", "memory", "pages", "uses"]);
     // Everything but what a change always touches (the time it was changed, and the indexes rebuilt from the rest).
     const TIMES = /^(updated_at|sync_updated_at|checked_at)$/, REBUILT = ["chunks", "change_log", "vector_log", "erasures", "erasure_items", "erasure_held", "audit_events", "page_writes"];
     const snapshot = async () => Object.fromEntries(await seqMap((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%fts%' order by name"))

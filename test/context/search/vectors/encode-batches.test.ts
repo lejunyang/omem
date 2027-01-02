@@ -4,11 +4,12 @@ import { all, one, run } from "../../../../src/core/db.ts";
 import { seqEach } from "../../../../src/core/seq.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { remember, updateMemoryText } from "../../../../src/context/memory/store.ts";
+import { reindexFindings } from "../../../../src/context/sources/rows/findings.ts";
 import { recordFinding } from "../../../../src/context/sources/findings.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import {
-  EMBEDDING_TEST_TEXT, embeddingHealth, embeddingStatus, embedPending, embedPendingFindings, embedPendingRows, resetEmbedder, resumeEmbedding, setEmbedderForTests,
+  EMBEDDING_TEST_TEXT, embeddingHealth, embeddingStatus, embedPending, embedPendingRows, resetEmbedder, resumeEmbedding, setEmbedderForTests,
 } from "../../../../src/context/search/vectors/embeddings.ts";
 import { asFloats, isPacked, toFloats } from "../../../../src/context/search/vectors/vector-codec.ts";
 import { testApp } from "../../../helpers.ts";
@@ -116,12 +117,12 @@ describe("算的过程中内容变了，这次的结果不要", () => {
 
   it("整理结果连它的主题一起核对", async () => {
     const { id } = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "log", title: "记录", text: "回滚就好了。" });
-    await recordFinding(app, { kind: "result", summary: "回滚后恢复。", topic: "旧网关", refs: [`src:${id}#L1`] }, { userId: "owner", runId: null, by: "ingest" });
-    meanwhile = () => run(app.db, "update source_findings set topic = '网关'");
-    await embedPendingFindings(app);
-    expect(await waiting(app, "source_findings")).toBe(1);
-    await embedPendingFindings(app);
-    expect(await vectorOf("select embedding from source_findings")).toEqual([0, 1]);
+    const finding = await recordFinding(app, { kind: "result", summary: "回滚后恢复。", topic: "旧网关", refs: [`src:${id}#L1`] }, { userId: "owner", runId: null, by: "ingest" });
+    meanwhile = async () => { await run(app.db, "update source_findings set topic = '网关'"); await reindexFindings(app, finding); };
+    await embedPendingRows(app);
+    expect(await waiting(app, "search_rows")).toBe(1);
+    await embedPendingRows(app);
+    expect(await vectorOf("select embedding from search_rows")).toEqual([0, 1]);
   });
 });
 

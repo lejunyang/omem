@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import "../../../../src/main.ts";
 import { run } from "../../../../src/core/db.ts";
+import { seqMap } from "../../../../src/core/seq.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { openingLeads } from "../../../../src/context/search/opening/opening.ts";
@@ -57,6 +58,17 @@ it("指定了栏目，开头先列它的页面，最多占一半；没指定时�
   expect((await open({ section: "shop/refund" })).every(ref => ref.startsWith("page:"))).toBe(true);
   await change({ search: null });
   expect(await open({ limit: 3, section: "shop/gone" })).toEqual(plain);
+});
+
+it("栏目在别的空间时，先列那边这一栏的页面，别的还是本空间的在前", async () => {
+  const text = "退款三天到账，这边照同一条办。";
+  await writePage(app, "pay", "ledger/a", { meta: { title: "对账", section: "ledger", summary: "先看流水。" }, body: "先看流水。" }, { commit: false, userId: "owner" });
+  const [there, here] = await seqMap(["pay", space], spaceId => upsertSource(app, { spaceId, kind: "doc", uri: `docs/${spaceId}`, title: "说明", text: `${text}（${spaceId}）` }));
+  while (await embedPending(app) + await embedPendingRows(app)) { /* 直到都有向量 */ }
+  const leads = await open({ section: "pay/ledger", limit: 40 }), at = (id: string) => leads.indexOf(`src:${id}`);
+  expect(leads[0]).toBe("page:pay/ledger/a");
+  expect(at(here.id)).toBeGreaterThan(0);
+  expect(at(here.id)).toBeLessThan(at(there.id));
 });
 
 it("群里用 /section 指定，之后这个群的对话都先看它", async () => {

@@ -2,6 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
 import { json, newId, now } from "../../../core/util.ts";
 import { indexItems } from "../../search/rows/store.ts";
+import { reindexFindings } from "../rows/findings.ts";
 import { parseLineRef } from "../findings.ts";
 
 /** An exception to append-only chat citations: mark affected ranges, never retract an entire page
@@ -32,7 +33,8 @@ export async function invalidateRecalledLines(app: App, id: string, space: strin
     "select page_id,line_start,line_end from page_cites where source_id=? and line_start is not null", id)) {
     if (hit(p.line_start, p.line_end ?? p.line_start)) await mark("page:" + p.page_id, p.line_start, p.line_end ?? p.line_start);
   }
-  const needle = `%src:${id.replace(/[!_%]/g, "!$&")}#L%`, staleFacts: string[] = [];
+  const needle = `%src:${id.replace(/[!_%]/g, "!$&")}#L%`;
+  const retired: string[] = [], staleFacts: string[] = [];
   for (const r of await all<{ id: string; refs: string; prefix: string }>(app.db, `
     select id, refs, 'sf:' prefix from source_findings where retracted=0 and superseded_at is null and cast(refs as text) like ? escape '!'
     union all select id, refs, 'pf:' prefix from profile_facts where retracted=0 and superseded_at is null and cast(refs as text) like ? escape '!'`, needle, needle)) {
@@ -52,8 +54,10 @@ export async function invalidateRecalledLines(app: App, id: string, space: strin
         select ?,source_id,chat_id,thread_id,kind,item_id,topic,?,refs,'[]','host:source-recall',?,1,id,?,? from source_findings where id=?`,
         next, why, why, at, at, r.id);
       await run(app.db, "update source_findings set superseded_at=?, superseded_by=?, updated_at=? where id=?", at, next, at, r.id);
+      retired.push(r.id);
     }
   }
+  await reindexFindings(app, ...retired);
   // A memory written only from withdrawn messages is retracted (its version stays, as for findings);
   // one that also rests on other lines keeps standing, with its anchors marked above.
   const withdrawnMemories: string[] = [];
