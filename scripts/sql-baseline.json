@@ -101,7 +101,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 864,
+      "count": 865,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -203,6 +203,7 @@
         "src/context/search/read-process.ts": 2,
         "src/context/search/read-worker.ts": 5,
         "src/context/search/rows/embed.ts": 3,
+        "src/context/search/rows/held.ts": 1,
         "src/context/search/rows/names.ts": 1,
         "src/context/search/rows/near.ts": 3,
         "src/context/search/rows/store.ts": 6,
@@ -787,7 +788,7 @@
       }
     },
     "json_each": {
-      "count": 358,
+      "count": 359,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -839,6 +840,7 @@
         "src/context/search/context-off.ts": 1,
         "src/context/search/opening/opening.ts": 1,
         "src/context/search/rows/embed.ts": 1,
+        "src/context/search/rows/held.ts": 1,
         "src/context/search/rows/names.ts": 1,
         "src/context/search/rows/near.ts": 1,
         "src/context/search/rows/store.ts": 1,
@@ -1734,8 +1736,10 @@
       }
     },
     "create trigger": {
-      "count": 0,
-      "files": {}
+      "count": 1,
+      "files": {
+        "src/kernel/db/migrations/0347-0371/0348.ts": 1
+      }
     },
     "create view": {
       "count": 0,
@@ -1754,17 +1758,19 @@
       }
     },
     "indexed by": {
-      "count": 65,
+      "count": 67,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/metrics/omem-usage.ts": 1,
         "src/context/search/browser/browser-context-query.ts": 3,
         "src/context/search/rows/embed.ts": 1,
+        "src/context/search/rows/held.ts": 1,
         "src/context/search/rows/near.ts": 2,
         "src/context/search/rows/store.ts": 1,
         "src/context/search/vectors/chunk-backlog.ts": 3,
         "src/context/search/vectors/embedding-index.ts": 4,
         "src/context/sources/chunk-index.ts": 1,
+        "src/context/sources/rows/profiles.ts": 1,
         "src/context/sources/store.ts": 1,
         "src/context/wiki/distill.ts": 1,
         "src/context/wiki/distill/nominations.ts": 1,

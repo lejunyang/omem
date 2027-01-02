@@ -9,10 +9,14 @@ import { personName, spaceProfileRecords, STALE_AFTER_DAYS } from "../profiles.t
 const DAY = 86_400_000;
 /** 第一处依据是哪份材料。一条事实的依据不都在同一个空间时谁也不给（spaceProfileRecords），所以看一处就知道它归哪个空间。 */
 const FIRST = "substr(json_extract(f.refs, '$[0]'), 5, instr(json_extract(f.refs, '$[0]') || '#', '#') - 5)";
-/** 过期的不收：聊过的话题一直在攒，不去掉会把还有效的挤出候选。按天算，当天过期的读回时再挡。 */
+/**
+ * 过期的不收：聊过的话题一直在攒，不去掉会把还有效的挤出候选。按天算，当天过期的读回时再挡。
+ * 材料删没删、给谁看排在正文后面，从表里取要翻过整篇正文，几千条就是一秒；`o` 走的索引带着这几列，正文不用碰。
+ */
 const facts = () => {
   const old = Object.entries(STALE_AFTER_DAYS).map(([aspect, days]) => `f.aspect = '${aspect}' and f.updated_at < '${new Date(Date.now() - days * DAY).toISOString().slice(0, 10)}'`);
-  return `profile_facts f join sources s on s.id = ${FIRST} and s.deleted_at is null and s.visibility = 'space'
+  return `profile_facts f join sources s on s.id = ${FIRST}
+      join sources o indexed by sources_space_visibility on o.space_id = s.space_id and o.deleted_at is null and o.kind = s.kind and o.visibility = 'space' and o.id = s.id
     where f.superseded_at is null and f.retracted = 0 and f.stale_at is null and not ${erasing("profile", "f.id")} and not (${old.join(" or ")})
       and (f.item_id is null or exists (select 1 from items i where i.id = f.item_id and i.status not in ('done', 'cancelled', 'expired')))`;
 };

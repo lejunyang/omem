@@ -37,6 +37,9 @@ async function vectorEngine() {
   }
   return vectors;
 }
+/** The vectors of the rows other things are found by (rows/held.ts). Kept beside the matrices. */
+let held: import("./rows/held.ts").HeldRows | undefined;
+const heldRows = async () => held ??= new (await import("./rows/held.ts")).HeldRows();
 /**
  * Large spaces are searched through a graph when usearch loads here (search/vector-graph.ts). Each
  * generation is built by a child process at low priority; it keeps going if this process exits idle
@@ -95,8 +98,8 @@ process.on("disconnect", () => process.exit(0));
 process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: string; change?: VectorChange; on?: boolean }) => {
   const deadline = message.left === undefined ? undefined : Date.now() + message.left;
   if (message.op === "invalidate") {
-    // Chunk changes reach the matrices through vector_log; only a clear (model change) is sent.
-    if (message.change?.op === "clear") vectors?.vectorIndex().clear();
+    // Changes reach the vectors kept here through vector_log; only a clear (model change) is sent.
+    if (message.change?.op === "clear") { vectors?.vectorIndex().clear(); held?.clear(); }
     return;
   }
   if (message.op === "keep") {
@@ -140,7 +143,8 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
       else if (job.op === "near-rows") {
         const { scanRows } = await import("./rows/near.ts"), { idleMemories } = await import("../../kernel/agent/run/idle-memories.ts");
         const { idleAt } = job, idle = idleAt ? async (ids: string[]) => (await idleMemories(db, ids.map(id => ({ id })), idleAt)).map(m => m.id) : undefined;
-        result = await measure("near-rows", () => scanRows(db, job.vector, job.query, idle));
+        const rows = await heldRows();
+        result = await measure("near-rows", () => scanRows(db, job.vector, job.query, idle, rows));
       }
       else if (job.op === "near-passages") {
         const { scanPassages } = await import("./vectors/near-passages.ts");
@@ -157,6 +161,7 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
         result = await watchRunSourceSpaces({ db }, job.runId, job.granted);
       } else if (job.op === "prepare") {
         const { vectorIndex } = await vectorEngine();
+        await (await heldRows()).warm(db);
         result = await measure("vector.load", () => vectorIndex().prepare({ db } as App, job.spaces));
       }
       else if (job.op === "rerank-load") {
@@ -182,19 +187,18 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
           else {
             const { vectorIndex } = await vectorEngine();
             await measure("vector.load", () => vectorIndex().prepare(app, job.spaces));
-            // Looked up only for rows good enough for the top.
-            const skip = job.skip?.length ? (await import("./context-off.ts")).chunkSkip(db, job.skip) : undefined;
-            result = await measure("vector.scan", async () => await vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals, skip));
+            result = await measure("vector.scan", async () => await vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals, job.skip));
           }
         }
       }
-      process.send?.({ id, result, phases, stats: vectors?.vectorIndex().stats() ?? { spaces: 0, vectors: 0, bytes: 0 } });
+      const passages = vectors?.vectorIndex().stats(), rows = held?.stats();
+      process.send?.({ id, result, phases, stats: { spaces: passages?.spaces ?? 0, vectors: passages?.vectors ?? 0, rows: rows?.rows ?? 0, bytes: (passages?.bytes ?? 0) + (rows?.bytes ?? 0) } });
     } catch (e) {
       // statement_timeout: the job ran out of its budget (the service may not have noticed yet).
       const timeout = (e as { sqlState?: string }).sqlState === "57014" || (e as { errno?: number }).errno === 3024;
       process.send?.({ id: message.id, error: `${message.job.op === "peer-sql" ? "查询失败" : "检索查询失败"}：${(e as Error).message.slice(0, 300)}`, timeout });
     }
-    finally { running--; armIdle(); }
+    finally { running--; mysqlDeadline = undefined; armIdle(); }
   }));
 });
 armIdle();

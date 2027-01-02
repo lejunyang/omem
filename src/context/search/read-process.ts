@@ -31,7 +31,9 @@ export type ReadJob =
   | { op: "embed"; texts: string[]; kind: "query" | "passage"; config: Pick<Config, "embeddings"> }
   | { op: "rerank"; query: string; passages: string[]; config: Pick<Config, "rerank">; timeoutMs: number; partial?: boolean }
   | { op: "rerank-load"; config: Pick<Config, "rerank"> };
-type VectorStats = { spaces: number; vectors: number; bytes: number };
+/** What the process keeps in memory: passages (vectors/vectors.ts), the rows other things are found by (rows/held.ts), and what both take. */
+type VectorStats = { spaces: number; vectors: number; rows: number; bytes: number };
+const NOTHING_KEPT: VectorStats = { spaces: 0, vectors: 0, rows: 0, bytes: 0 };
 type Reply = { id: number; ready?: boolean; result?: unknown; error?: string; timeout?: boolean; phases?: Parameters<typeof searchPhases>[0]; stats?: VectorStats };
 export class SearchTimeout extends Error {
   constructor() { super("检索通道超时"); this.name = "SearchTimeout"; }
@@ -57,7 +59,7 @@ export class ReadProcess {
   private queue = { waiting: 0 };
   private active: { id: number; since: number; reject: (e: Error) => void } | null = null;
   private unlisten: (() => void) | null = null;
-  stats = { spaces: 0, vectors: 0, bytes: 0 };
+  stats = NOTHING_KEPT;
   /** Reranking: the model loaded in the process now (rerankKey). */
   model: string | null = null;
   private kept = false;
@@ -117,7 +119,7 @@ export class ReadProcess {
       this.up = false;
       this.model = null;
       this.unlisten?.(); this.unlisten = null;
-      this.stats = { spaces: 0, vectors: 0, bytes: 0 };
+      this.stats = NOTHING_KEPT;
     });
     child.unref(); child.channel?.unref();
     if (this.kept) child.send({ op: "keep", on: true }, () => {});
@@ -201,7 +203,7 @@ export class ReadProcess {
       if (queue !== this.queue) throw new SearchTimeout();
       if (left() <= 0) throw new SearchTimeout();
       const child = this.start();
-      if (job.op === "vector" || job.op === "prepare") this.listenForVectorChanges(child);
+      if (job.op === "vector" || job.op === "near-rows" || job.op === "prepare") this.listenForVectorChanges(child);
       return new Promise<Reply>((resolve, reject) => {
         // What is left of the time in whole milliseconds, not when it ends: the process counts from when the message arrives.
         const send = () => child.send({ id, job, left: Math.round(left()) }, (e) => { if (e) finish(new ReadProcessGone("检索进程通信失败")); });
@@ -245,7 +247,7 @@ export class ReadProcess {
     this.up = false;
     this.model = null;
     this.unlisten?.(); this.unlisten = null;
-    this.stats = { spaces: 0, vectors: 0, bytes: 0 };
+    this.stats = NOTHING_KEPT;
   }
 }
 
@@ -357,12 +359,13 @@ class ReadPool {
   get pids() { return this.workers.flatMap(w => w.pid ?? []); }
 
   get stats() {
-    const total: VectorStats = { spaces: 0, vectors: 0, bytes: 0 };
+    const total = { ...NOTHING_KEPT };
     for (const worker of this.workers) {
       if (worker.pid === null) continue;
       const { stats } = worker;
       total.spaces += stats.spaces;
       total.vectors += stats.vectors;
+      total.rows += stats.rows;
       total.bytes += stats.bytes;
     }
     return total;

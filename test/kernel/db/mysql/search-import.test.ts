@@ -212,8 +212,9 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     const script = (name: string) => readFileSync(join(schemaDir("mysql"), "migrations", name), "utf8");
     mkdirSync(dir);
     for (const [name] of versions) write(name, script(name));
+    write("348-name-rows.sql", script("348-name-rows.sql"));
     // 这以后的版本，新装的库里已经有了。
-    for (let version = 348; version <= requiredVersion(); version++) write(`${version}-later.sql`, "select 1;");
+    for (let version = 349; version <= requiredVersion(); version++) write(`${version}-later.sql`, "select 1;");
     for (const [name, made, next] of versions) {
       write(name, script(name).slice(0, script(name).indexOf(next)) + "select 1 from absent;");
       await expect(migrateMysql(driver, server.dir)).rejects.toMatchObject({ errno: 1146 });

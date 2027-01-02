@@ -408,6 +408,21 @@ describe("graph spaces", () => {
       await idx.prepare(app, both);
       expect(idx.stats().vectors).toBe(900 - 2 + 1);
       for (const q of [spread(9001), spread(20), spread(30), spread(40), spread(9002), spread(7)]) expect(await idx.search(app, q, both, 10)).toEqual(await fresh(app, q, both));
+
+      // Of a kind there is little of, the graph proposes next to nothing: that is found in its file. So is what came since.
+      const talk = (await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:a", title: "群", text: "x" })).id;
+      await run(app.db, "update chunks set source_id = ? where id in (?, ?, ?)", talk, p[5], p[300], p[700]);
+      await run(app.db, "update chunks set embedding = ? where source_id = ? and embedding is null", blob(spread(9003)), talk);
+      await idx.prepare(app, both);
+      const limited = async (kind: string, limit = 10) => {
+        const skip = [{ kind }], scan = new MemoryIndex();
+        await scan.prepare(app, ["personal"]);
+        for (const q of [spread(5), spread(9003), spread(77)]) expect(await idx.search(app, q, ["personal"], limit, undefined, skip)).toEqual(await scan.search(app, q, ["personal"], limit, undefined, skip));
+        return (await idx.search(app, spread(5), ["personal"], limit, undefined, skip)).map((h) => h.chunkId);
+      };
+      expect(await limited("note", 60)).toEqual(expect.arrayContaining([p[5], p[300], p[700]]));
+      expect(await limited("note", 60)).toHaveLength(4);
+      expect(await limited("chat")).not.toContain(p[5]);
       expect((await idx.search(app, spread(9001), ["personal"], 1))[0].chunkId).toBe(p[10]);
       expect((await idx.search(app, spread(20), ["project-a"], 1))[0].chunkId).toBe(p[20]);
 

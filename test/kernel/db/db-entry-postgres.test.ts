@@ -299,7 +299,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
       await driver.nativeScript(readFileSync(join(schemaDir(), "text-index-bm25.sql"), "utf8"));
       const shape = async () => (await driver.native(postgresShape)).map(row => row.x), installed = await shape();
       await driver.nativeScript([...postgresBefore, ...oldLibrary("'\\x0000803f00000000'"), "update omem_schema_version set version = 345"].join(";\n"));
-      expect((await migrateSchema(driver, { required: 347 })).applied).toEqual([346, 347]);
+      expect((await migrateSchema(driver, { required: 348 })).applied).toEqual([346, 347, 348]);
       expect(await shape()).toEqual(installed);
       expect(await driver.native("select active, building, kind, cursor from text_index_state")).toEqual([{ active: "ts_rank", building: "bm25", kind: "row", cursor: "" }]);
       await driver.native(`update omem_schema_version set version = ${SCHEMA_VERSION}`);

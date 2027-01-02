@@ -1,4 +1,4 @@
-import type { ChunkSkip } from "../context-off.ts";
+import { type SkipRule, skips } from "../context-off.ts";
 import type { App } from "../../../core/app.ts";
 import type { Db } from "../../../core/db.ts";
 import { all, dbBackend, iterate, one, run } from "../../../core/db.ts";
@@ -6,6 +6,8 @@ import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { Nearness } from "./dot.ts";
+import { type Drops, Materials, materialsById } from "./materials.ts";
 import { dimsOf, unpackInto } from "./vector-codec.ts";
 import { GRAPH_CANDIDATES, GraphRows, buildRunning, removeOtherGenerations } from "./vector-graph.ts";
 
@@ -30,7 +32,7 @@ export type VectorChange = { op: "clear" };
  * the file and replays the log since then. A million 1024-dim vectors took 20+ seconds to read
  * from SQLite (4 GB of float32 blobs) every time the search process had been idle and exited.
  *
- * Small spaces are scanned exactly (brute force): a million rows take about a second. A space with
+ * Small spaces are scanned exactly (dot.ts): a million rows take about a quarter of a second. A space with
  * at least `graph.min` rows instead gets a graph (search/vector-graph.ts), built in its own process
  * while the space is still scanned in memory; once it is there the space's rows leave memory, the
  * graph proposes candidates and they are scored the same way. Changes since the graph was built are
@@ -46,10 +48,10 @@ export interface VectorIndex {
   /**
    * Loaded spaces only; call `prepare` first. `entryOriginals`: sources a share entry lets this search
    * read (search.ts), whose chunks compete for the same `limit` even when their space is not searched;
-   * nothing else of that space does. `skip`: chunks left out before they take a place (a closed subclass,
-   * search/context-off.ts), asked only of rows that would enter the top.
+   * nothing else of that space does. `skip`: what is left out before it takes a place (search/context-off.ts).
+   * That may go by what a material was a while ago: the caller checks again what it gets.
    */
-  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: ChunkSkip): { chunkId: number; score: number }[] | Promise<{ chunkId: number; score: number }[]>;
+  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: readonly SkipRule[]): { chunkId: number; score: number }[] | Promise<{ chunkId: number; score: number }[]>;
   clear(): void;
   evict(spaceIds: string[]): void;
   stats(): { spaces: number; vectors: number; bytes: number };
@@ -77,12 +79,7 @@ class Top {
   floor = -Infinity;
   private limit: number;
   constructor(limit: number) { this.limit = limit; }
-  consider(chunkId: number, score: number, skip?: ChunkSkip) {
-    const excluded = skip?.(chunkId);
-    if (excluded instanceof Promise) return excluded.then(no => { if (!no) this.push(chunkId, score); });
-    if (!excluded) this.push(chunkId, score);
-  }
-  private push(chunkId: number, score: number) {
+  push(chunkId: number, score: number) {
     const top = this.items;
     let j = top.length;
     while (j > 0 && top[j - 1].score < score) j--;
@@ -93,6 +90,8 @@ class Top {
 }
 
 const PAGE = 4000;
+/** Rows scored at once (dot.ts), and read at once from a graph's file. */
+const TOGETHER = 64;
 /** Changes to one space past which reading it again is cheaper than patching it. */
 const PATCH_MAX = (n: number) => Math.max(5000, Math.floor(n * 0.2));
 const LOG_PAGE = 20_000;
@@ -110,6 +109,8 @@ let tmpSeq = 0;
 
 export class MemoryIndex implements VectorIndex {
   private spaces = new Map<string, Entry>();
+  /** Whose the passages of a loaded space are, for the searches that leave some out. */
+  private materials = new Map<string, Materials>();
   /** Log position the loaded spaces reflect; -1 before the first look. */
   private seq = -1;
   private model: string | null = null;
@@ -165,6 +166,7 @@ export class MemoryIndex implements VectorIndex {
     this.graphBuilt.clear();
     this.graphElsewhere.clear();
     this.spaces.clear();
+    this.materials.clear();
     this.dirty.clear();
     this.seq = -1;
     this.model = null;
@@ -178,6 +180,7 @@ export class MemoryIndex implements VectorIndex {
       // First look, or the model changed (every vector was cleared and is being made again).
       for (const e of this.spaces.values()) if (isGraph(e)) e.graph.close();
       this.spaces.clear();
+      this.materials.clear();
       this.model = model;
       this.seq = await logEnd(db);
       return;
@@ -187,7 +190,7 @@ export class MemoryIndex implements VectorIndex {
       const rows = await all<{ seq: number; space_id: string; chunk_id: number }>(db, "select seq, space_id, chunk_id from vector_log where seq > ? order by seq limit ?", this.seq, LOG_PAGE);
       if (!rows.length) break;
       for (const r of rows) {
-        if (!this.spaces.has(r.space_id)) continue;
+        if (!this.spaces.has(r.space_id)) { this.materials.delete(r.space_id); continue; }
         let set = changed.get(r.space_id);
         if (!set) changed.set(r.space_id, (set = new Set()));
         set.add(r.chunk_id);
@@ -195,7 +198,10 @@ export class MemoryIndex implements VectorIndex {
       this.seq = rows[rows.length - 1].seq;
       if (rows.length < LOG_PAGE) break;
     }
-    for (const [sp, ids] of changed) await this.patch(db, sp, ids);
+    for (const [sp, ids] of changed) {
+      await this.patch(db, sp, ids);
+      if (!this.spaces.has(sp) || !await this.materials.get(sp)?.follow(db, ids)) this.materials.delete(sp);
+    }
   }
 
   /** Drop these ids from a loaded space and read back the ones that still have a vector there. */
@@ -425,19 +431,26 @@ export class MemoryIndex implements VectorIndex {
   forget() {}
   evict() {}
 
-  async search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: ChunkSkip) {
+  async search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip: readonly SkipRule[] = []) {
     const ids = spaces ?? [...this.spaces.keys()];
     const top = new Top(limit);
     for (const sp of ids) {
+      const drops = skip.length && this.spaces.get(sp) ? await (await this.materialsOf(app.db, sp)).drops(app.db, skip) : undefined;
       const m = this.spaces.get(sp);
       if (!m) continue;
       if (isGraph(m)) {
-        await searchGraph(m, q, limit, top, skip);
-        if (m.delta) await scan(m.delta, q, top, skip);
-      } else await scan(m, q, top, skip);
+        searchGraph(m, q, limit, top, drops);
+        if (m.delta) scan(m.delta, q, top, drops);
+      } else scan(m, q, top, drops);
     }
     if (entryOriginals?.length) await scanOriginals(app.db, entryOriginals, new Set(ids), q, top, skip);
     return top.items;
+  }
+
+  private async materialsOf(db: Db, sp: string) {
+    const m = this.materials.get(sp) ?? await Materials.read(db, sp);
+    if (this.db === db) this.materials.set(sp, m);
+    return m;
   }
 
   clear() {
@@ -470,26 +483,35 @@ const snapshotSeq = new WeakMap<SpaceMatrix, number>();
 /** A space's file name stem in the snapshot directory. */
 const fileKey = (sp: string) => createHash("sha256").update(sp).digest("hex").slice(0, 24);
 
-/** Score every row of a matrix into `top`. */
-async function scan(m: SpaceMatrix, q: Float32Array, top: Top, skip?: ChunkSkip) {
-  if (m.dims !== q.length) return;
-  const dims = m.dims;
-  for (const g of m.segs) {
-    const { codes, scales } = g;
-    for (let i = 0; i < g.n; i++) {
-      let s = 0;
-      const off = i * dims;
-      for (let k = 0; k < dims; k++) s += codes[off + k] * q[k];
-      s *= scales[i];
-      if (s > top.floor) {
-        const pending = top.consider(g.ids[i], s, skip);
-        if (pending) await pending;
-      }
+/** Rows lying one after the other, in memory or in a graph's file. */
+type Rows = { n: number; ids: Int32Array; scales: Float32Array; codes: (from: number, to: number) => Int8Array };
+/** Score them into `top`, but for those that are `out`. */
+function score(near: Nearness, { n, ids, scales, codes }: Rows, top: Top, out?: (row: number) => boolean) {
+  for (let at = 0; at < n; at += TOGETHER) {
+    let from = at, to = Math.min(n, at + TOGETHER);
+    if (out) {
+      while (from < to && out(from)) from++;
+      while (from < to && out(to - 1)) to--;
+      if (from === to) continue;
+    }
+    const some = codes(from, to), by = scales.subarray(from, to), most = near.atMost(some, by, 0, to - from);
+    for (let i = 0; i < to - from; i++) {
+      if (most[i] <= top.floor || out?.(from + i)) continue;
+      const exact = near.exact(some, by, i);
+      if (exact > top.floor) top.push(ids[from + i], exact);
     }
   }
 }
 
-type OriginalChunk = { id: number; space_id: string; embedding: Uint8Array };
+/** Score every row of a matrix into `top`. */
+function scan(m: SpaceMatrix, q: Float32Array, top: Top, drops?: Drops) {
+  if (m.dims !== q.length) return;
+  const near = new Nearness(q);
+  for (const { n, ids, scales, codes } of m.segs)
+    score(near, { n, ids, scales, codes: (from, to) => codes.subarray(from * m.dims, to * m.dims) }, top, drops && ((row) => drops(ids[row])));
+}
+
+type OriginalChunk = { id: number; space_id: string; source_id: string; at: string | null; embedding: Uint8Array };
 
 /**
  * The chunks of these sources outside the spaces already scanned, scored like a matrix row: a share
@@ -498,42 +520,50 @@ type OriginalChunk = { id: number; space_id: string; embedding: Uint8Array };
  * rows are streamed, not held. PostgreSQL reads the array with json_array_elements_text, as the text
  * path does: through the translated json_each its planner scans all chunks instead.
  */
-async function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top, skip?: ChunkSkip) {
-  const codes = new Int8Array(q.length);
+async function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top, skip: readonly SkipRule[]) {
+  const codes = new Int8Array(q.length), out = skips(skip);
+  const from = new Map((skip.length ? await materialsById(db, originals) : []).map((m) => [m.id, m]));
   const ids = JSON.stringify(originals);
   const rows = dbBackend(db) === "postgres"
-    ? iterate<OriginalChunk>(db, "select id, space_id, embedding from chunks where source_id in (select value from json_array_elements_text(cast(? as json)) as ids(value)) and embedding is not null", ids)
-    : iterate<OriginalChunk>(db, "select id, space_id, embedding from chunks where source_id in (select value from json_each(?)) and embedding is not null", ids);
+    ? iterate<OriginalChunk>(db, "select id, space_id, source_id, at, embedding from chunks where source_id in (select value from json_array_elements_text(cast(? as json)) as ids(value)) and embedding is not null", ids)
+    : iterate<OriginalChunk>(db, "select id, space_id, source_id, at, embedding from chunks where source_id in (select value from json_each(?)) and embedding is not null", ids);
   for await (const r of rows) {
     if (scanned.has(r.space_id) || dimsOf(r.embedding) !== q.length) continue;
     const scale = unpackInto(r.embedding, codes, 0);
     let s = 0;
     for (let k = 0; k < q.length; k++) s += codes[k] * q[k];
     s *= scale;
-    if (s > top.floor) {
-      const pending = top.consider(r.id, s, skip);
-      if (pending) await pending;
-    }
+    if (s <= top.floor) continue;
+    const m = from.get(r.source_id);
+    if (!m || !out(r.at ? { ...m, at: r.at } : m)) top.push(r.id, s);
   }
 }
 
-/** Candidates from the graph, read back and scored like a matrix row. */
-async function searchGraph(e: GraphSpace, q: Float32Array, limit: number, top: Top, skip?: ChunkSkip) {
-  const g = e.graph;
+/**
+ * Candidates from the graph, read back and scored like a matrix row. It proposes what is near, whatever that is, so a
+ * search that leaves some out asks it for more. Of a kind there is little of it would have to propose most of the
+ * space: what there is of that is read from the file and scored row by row, which takes less time and misses none.
+ */
+function searchGraph({ graph: g, masked }: GraphSpace, q: Float32Array, limit: number, top: Top, drops?: Drops) {
   if (g.dims !== q.length) return;
-  const k = Math.max(GRAPH_CANDIDATES, limit * 2) + Math.min(e.masked.size, GRAPH_CANDIDATES);
+  const near = new Nearness(q), out = (row: number) => masked.has(row) || !!drops?.(g.ids[row]);
+  const kept = drops ? share(g.ids, drops) : 1, k = Math.ceil((Math.max(GRAPH_CANDIDATES, limit * 2) + Math.min(masked.size, GRAPH_CANDIDATES)) / kept);
+  // A candidate costs about as much as four rows of the file.
+  const rows = !drops || k * 4 < g.n * kept ? g.candidates(q, k).filter((row) => !out(row)) : [];
+  if (drops && rows.length < limit) return score(near, { n: g.n, ids: g.ids, scales: g.scales, codes: (from, to) => g.codes(from, to) }, top, out);
   // In file order, so neighbouring rows share pages.
-  for (const row of g.candidates(q, k).sort((a, b) => a - b)) {
-    if (e.masked.has(row)) continue;
-    const codes = g.codes(row);
-    let s = 0;
-    for (let d = 0; d < g.dims; d++) s += codes[d] * q[d];
-    s *= g.scales[row];
-    if (s > top.floor) {
-      const pending = top.consider(g.ids[row], s, skip);
-      if (pending) await pending;
-    }
+  for (const row of rows.sort((a, b) => a - b)) {
+    const exact = near.exact(g.codes(row, row + 1), g.scales.subarray(row, row + 1), 0);
+    if (exact > top.floor) top.push(g.ids[row], exact);
   }
+}
+
+/** About how much of a space a search keeps, by a thousand of its passages. */
+function share(ids: Int32Array, drops: Drops) {
+  const step = Math.ceil(ids.length / 1000);
+  let asked = 0, kept = 0;
+  for (let i = 0; i < ids.length; i += step, asked++) if (!drops(ids[i])) kept++;
+  return kept / asked;
 }
 
 /** Put these ids' current vectors in a space in the place of the ones in `m` (made when there is none yet); at once, so a search meanwhile sees either. */

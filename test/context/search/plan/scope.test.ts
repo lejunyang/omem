@@ -3,7 +3,7 @@ import type { App } from "../../../../src/core/app.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
-import { chunkSkip } from "../../../../src/context/search/context-off.ts";
+import { Materials } from "../../../../src/context/search/vectors/materials.ts";
 import { DEFAULT_ROUTES, mergePlans, routeWeights } from "../../../../src/context/search/plan/plan.ts";
 import { searchScope } from "../../../../src/context/search/plan/scope.ts";
 import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
@@ -103,11 +103,11 @@ describe("检索方式", () => {
 
     it("向量扫描里问一个片段时用同一套条件", async () => {
       const chunk = async (uri: string) => (await one<{ id: number }>(app.db, "select c.id from chunks c join sources s on s.id = c.source_id where s.uri = ?", uri))!.id;
-      const skip = chunkSkip(app.db, searchScope({ only: ["cases", "doc"], kinds: { doc: { days: 30 } } }).skip)!;
-      const skipped = async (uri: string) => await skip(await chunk(uri));
+      const drops = await (await Materials.read(app.db, "personal")).drops(app.db, searchScope({ only: ["cases", "doc"], kinds: { doc: { days: 30 } } }).skip);
+      const skipped = async (uri: string) => drops(await chunk(uri));
       expect([await skipped("new.md"), await skipped("old.md"), await skipped("chat:1"), await skipped("work/关注/案例.md"), await skipped("work/周报.md")])
         .toEqual([false, true, true, false, true]);
-      expect(chunkSkip(app.db, searchScope({}).skip)).toBeUndefined();
+      expect(searchScope({}).skip).toEqual([]);
     });
   });
 });

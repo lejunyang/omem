@@ -108,7 +108,7 @@ MySQL 9.7.4 在 `longtext` 表达式默认值生效前计算 JSON 索引，空�
 
 ### 触发器和级联删除
 
-80 个 SQLite 触发器对应 80 个 MySQL 触发器，另有 4 个辅助触发器。同表同一时机按 SQLite 的创建逆序写 `follows`。SQLite 关闭 `recursive_triggers` 时，当前触发器执行期间仍可触发别的触发器。MySQL 的补列操作直接改 `NEW`，跨表写入照常触发。
+77 个 SQLite 触发器对应 77 个 MySQL 触发器，另有 4 个辅助触发器。同表同一时机按 SQLite 的创建逆序写 `follows`。SQLite 关闭 `recursive_triggers` 时，当前触发器执行期间仍可触发别的触发器。MySQL 的补列操作直接改 `NEW`，跨表写入照常触发。
 
 | 父表 | 显式删除的子表 | 子表触发器维护的记录 |
 | --- | --- | --- |
