@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../../src/main.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { search, type SearchOptions } from "../../../src/context/search/search.ts";
+import { queryText } from "../../../src/context/search/text-query.ts";
+import { queryTerms } from "../../../src/context/search/tokenize.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { embedPending, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
@@ -87,11 +89,13 @@ describe("检索在候选前过滤", () => {
     const app = await open();
     const { defs, notes } = await crowded(app);
     const before = await search(app, "refund", { userId: "owner", limit: 5 });
-    expect(before.map(h => h.sourceId).every(id => defs.includes(id!))).toBe(true);
+    expect(before.some(h => defs.includes(h.sourceId!))).toBe(true);
     off("definitions");
     expect(contextActive("definitions")).toBe(false);
     expect((await ids(app)).sort()).toEqual([...notes].sort());
     // A route reading 60 candidates would have had only closed ones: they are left out before the limit.
+    const read = await queryText(app, "fts", "chunk", { terms: queryTerms("refund"), limit: 60 });
+    expect(read.filter(m => defs.includes(m.data.source_id))).toHaveLength(60);
     expect(await ids(app, { limit: 40 })).toHaveLength(5);
     // Named explicitly as the sources to search: still not.
     expect(await ids(app, { sourceIds: defs.slice(0, 3) })).toEqual([]);

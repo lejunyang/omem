@@ -41,7 +41,7 @@ it("asks for the passages by their words while it asks for the rest, one after t
     expect(plain.map((h) => h.type)).toEqual(["chunk", "memory"]);
     const { first, asked, hits } = await held(ask, app);
     expect(first).toEqual(["fts", "symbol"]);
-    expect(asked).toEqual(["fts", "symbol", "rows", "memories.open"]);
+    expect(asked).toEqual(["fts", "symbol", "rows", "rows", "memories.open", "names"]);
     expect(hits).toEqual(plain);
     // A failure other than a timeout still reaches the caller, whichever of them it is in.
     await expect(held(ask, app, "fts")).rejects.toThrow("broken");

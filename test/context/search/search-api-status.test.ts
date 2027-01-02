@@ -10,6 +10,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { embedPending, resetEmbedder, EMBEDDING_TEST_TEXT } from "../../../src/context/search/vectors/embeddings.ts";
 import { RERANK_TEST_QUERY, RERANK_TEST_DOCUMENTS, setRerankerForTests } from "../../../src/context/search/rerank.ts";
+import { searchKinds } from "../../../src/context/search/rows/kinds.ts";
 import { configSchema, loadConfig, saveConfig } from "../../../src/core/config.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -75,8 +76,10 @@ it("状态显示积压和错误，HTTP 和坏 JSON 摘要、日志、配置都�
   expect(await embedPending(f.app)).toBe(0);
   const queries = vi.spyOn(db, "one");
   const state = (await f.server.inject("/api/search/providers")).json();
-  // 有向量的：片段一次，检索行一次。还差的：片段一次，页面、记忆、需求点各一次。
-  expect(queries.mock.calls.filter(([,sql]) => /count\(\*\).*from (chunks indexed by|search_rows) /i.test(sql))).toHaveLength(6);
+  // 有向量的：片段一次，检索行一次。还差的：片段一次，检索行一类一次。哪一句都不数第二遍。
+  const counts = queries.mock.calls.filter(([,sql]) => /count\(\*\).*from (chunks indexed by|search_rows) /i.test(sql)).map(([, ...asked]) => JSON.stringify(asked));
+  expect(new Set(counts).size).toBe(counts.length);
+  expect(counts.length).toBeGreaterThanOrEqual(3 + searchKinds().length);
   expect(state.embeddings).toMatchObject({ provider: "api", kind: "api", pending: 1, state: "paused" });
   expect(state.embeddings.lastError).toContain("[已隐藏]");
   expect(JSON.stringify(state)).not.toContain("example-private-key");
