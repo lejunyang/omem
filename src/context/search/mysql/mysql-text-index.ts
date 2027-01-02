@@ -1,10 +1,11 @@
-import { mysqlRead, mysqlRows, withinTx, type Db } from "../../../core/db.ts";
+import { all, mysqlRead, mysqlRows, withinTx, type Db } from "../../../core/db.ts";
 import { native } from "../../../kernel/db/sql-dialect/mysql/json.ts";
 import { mysqlTextTables } from "../../../kernel/db/sql-driver/mysql-text.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextIndexBackend } from "../text-index.ts";
 import { textEmpty, textMatches, textOwners, textRead } from "../sql/text-read.ts";
 
-const ID_SET = `(select v from ${native.json_table}(?, '$[*]' columns(v varchar(191) path '$')) ids)`;
+const IDS = `select v from ${native.json_table}(?, '$[*]' columns(v varchar(191) path '$')) ids`;
+const ID_SET = `(${IDS})`;
 
 // MySQL 每展开一行都重新解析整串 JSON。先筛选检索记录，每种相同的列表只展开一次。
 // results 存对象列表，opened、cited 存字符串列表。引用由前缀和至多 191 字符的 id 组成。
@@ -109,6 +110,12 @@ export class MysqlTextIndex implements TextIndexBackend {
 
   async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     if (textEmpty(kind, args, ID_SET)) return [];
+    const among = args.visibility?.among;
+    if (among) {
+      // 下面的语句不经翻译，限定条目的这一句是按 SQLite 写的：先查出编号，当一份列表带进去。
+      const ids = (await all<{ id: string }>(this.db, among.sql, ...among.params)).map(r => r.id);
+      args = { ...args, visibility: { ...args.visibility, among: { sql: IDS, params: [JSON.stringify(ids)] } } };
+    }
     const { columns, filter, params, weights } = textRead(kind, args, ID_SET);
     const join = kind === "chunk" ? "join chunks c on c.id=f.id join sources s on s.id=c.source_id" : "join search_rows r on r.id=f.id";
     const table = mysqlTextTables[kind], words = [...new Set(args.terms.map(token))], q = words.join(" ");
