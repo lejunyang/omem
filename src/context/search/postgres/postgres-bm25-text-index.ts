@@ -1,8 +1,13 @@
+import type { SQLInputValue } from "node:sqlite";
 import type { Db } from "../../../core/db.ts";
 import { bm25Ddl, bm25Tables, bm25Shard, bm25Term } from "./postgres-bm25-schema.ts";
-import { all, one, run, exec, withinTx } from "../../../core/db.ts";
-import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches } from "./postgres-text-read.ts";
+import { all, run, exec, withinTx } from "../../../core/db.ts";
+import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches, TEXT_SET } from "./postgres-text-read.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextIndexBackend } from "../text-index.ts";
+
+/** Records written together. */
+const BATCH = 200;
+const ID_SET = `(select cast(value as bigint) from ${TEXT_SET} ids)`;
 
 /** Pure SQL BM25; each shard commits postings and statistics in the same transaction. */
 export class PostgresBm25TextIndex implements TextIndexBackend {
@@ -11,56 +16,75 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
   constructor(db: Db, statistics: "maintained" | "computed" = "maintained") { this.db = db; this.statistics = statistics; }
   async create(kind: TextKind) { await exec(this.db, bm25Ddl(kind)); }
   async put(kind: TextKind, records: TextRecord[]) {
-    if (!records.length) return;
+    const last = new Map(records.map(record => [record.id, record]));
+    await this.replace(kind, [...last.keys()], last);
+  }
+  async remove(kind: TextKind, ids: string[]) { await this.replace(kind, ids, new Map()); }
+  /**
+   * What these ids had goes, and their records come in. What a batch changes in the counts is added up and written
+   * once: updated again in the same transaction, a row takes its update through every earlier version of itself,
+   * and one chat can have ten thousand segments.
+   */
+  private async replace(kind: TextKind, ids: string[], records: Map<string, TextRecord>) {
+    if (!ids.length) return;
     const t = bm25Tables[kind];
     await withinTx(this.db, async () => {
-      await this.lock(kind, records.map(record => record.id));
-      for (const record of records) {
-        await this.erase(kind, record.id);
-        const id = Number(record.id), shard = bm25Shard(String(id));
-        const frequencies = new Map<string, [number, number]>();
-        [record.titleTerms, record.bodyTerms].forEach((field, column) => {
-          for (const word of field) {
-            const term = bm25Term(word), tf = frequencies.get(term) ?? [0, 0];
-            tf[column]++; frequencies.set(term, tf);
-          }
-        });
-        await run(this.db, `insert into ${t}(id,space_id,title_length,body_length) values(?,?,?,?)`, id, record.spaceId, record.titleTerms.length, record.bodyTerms.length);
-        if (frequencies.size) {
-          const rows = [...frequencies].map(([term, tf]) => [term, id, ...tf]);
-          // Bound protocol parameters and the number of cached INSERT shapes for long pages.
-          for (let offset = 0; offset < rows.length; offset += 500) {
-            const batch = rows.slice(offset, offset + 500);
-            await run(this.db, `insert into ${t}_terms(term,id,title_tf,body_tf) values ${batch.map(() => "(?,?,?,?)").join(",")}`, ...batch.flat());
-          }
-          await run(this.db, `insert into ${t}_df(term,shard,documents) select term,?,1 from ${t}_terms where id=?
-            on conflict(term,shard) do update set documents=${t}_df.documents+1`, shard, id);
+      await this.lock(kind, ids);
+      for (let from = 0; from < ids.length; from += BATCH) {
+        const batch = ids.slice(from, from + BATCH), keys = JSON.stringify(batch.map(Number));
+        const changes = new Map<number, { documents: number; words: number; terms: Map<string, number> }>();
+        const count = (id: number, sign: number, words: number, terms: Iterable<string>) => {
+          const shard = bm25Shard(String(id)), at = changes.get(shard) ?? { documents: 0, words: 0, terms: new Map<string, number>() };
+          changes.set(shard, at);
+          at.documents += sign; at.words += sign * words;
+          for (const term of terms) at.terms.set(term, (at.terms.get(term) ?? 0) + sign);
+        };
+        const had = new Map((await all<{ id: number; words: number }>(this.db, `select id,title_length+body_length words from ${t} where id in ${ID_SET}`, keys))
+          .map(({ id, words }) => [id, { words, terms: [] as string[] }]));
+        if (had.size) {
+          for (const { id, term } of await all<{ id: number; term: string }>(this.db, `select id,term from ${t}_terms where id in ${ID_SET}`, keys)) had.get(id)!.terms.push(term);
+          for (const [id, { words, terms }] of had) count(id, -1, words, terms);
+          await run(this.db, `delete from ${t}_terms where id in ${ID_SET}`, keys);
+          await run(this.db, `delete from ${t} where id in ${ID_SET}`, keys);
         }
-        await run(this.db, `update ${t}_stats set documents=documents+1,total_length=total_length+? where shard=?`, record.titleTerms.length + record.bodyTerms.length, shard);
+        const rows: SQLInputValue[][] = [], postings: SQLInputValue[][] = [];
+        for (const key of batch) {
+          const record = records.get(key), id = Number(key);
+          if (!record) continue;
+          const frequencies = new Map<string, [number, number]>();
+          [record.titleTerms, record.bodyTerms].forEach((field, column) => {
+            for (const word of field) {
+              const term = bm25Term(word), tf = frequencies.get(term) ?? [0, 0];
+              tf[column]++; frequencies.set(term, tf);
+            }
+          });
+          rows.push([id, record.spaceId, record.titleTerms.length, record.bodyTerms.length]);
+          for (const [term, tf] of frequencies) postings.push([term, id, ...tf]);
+          count(id, 1, record.titleTerms.length + record.bodyTerms.length, frequencies.keys());
+        }
+        await this.insert(`${t}(id,space_id,title_length,body_length)`, rows);
+        await this.insert(`${t}_terms(term,id,title_tf,body_tf)`, postings);
+        await this.insert(`${t}_df(term,shard,documents)`, [...changes].flatMap(([shard, { terms }]) => [...terms].filter(([, n]) => n).map(([term, n]) => [term, shard, n])),
+          ` on conflict(term,shard) do update set documents=${t}_df.documents+excluded.documents`);
+        for (const [shard, { documents, words, terms }] of changes) {
+          const fewer = [...terms].filter(([, n]) => n < 0).map(([term]) => term);
+          if (fewer.length) await run(this.db, `delete from ${t}_df where shard=? and documents=0 and term in ${TEXT_SET}`, shard, JSON.stringify(fewer));
+          if (documents || words) await run(this.db, `update ${t}_stats set documents=documents+?,total_length=total_length+? where shard=?`, documents, words, shard);
+        }
       }
     });
+  }
+  private async insert(into: string, rows: SQLInputValue[][], rest = "") {
+    // Bound protocol parameters and the number of cached INSERT shapes for long pages.
+    for (let from = 0; from < rows.length; from += 500) {
+      const some = rows.slice(from, from + 500), marks = `(${some[0].map(() => "?").join(",")})`;
+      await run(this.db, `insert into ${into} values ${some.map(() => marks).join(",")}${rest}`, ...some.flat());
+    }
   }
   private async lock(kind: TextKind, ids: string[]) {
     const shards = [...new Set(ids.map(id => bm25Shard(String(Number(id)))))].sort((a,b)=>a-b);
     // A stable lock order also handles batches spanning several shards without deadlocks.
     await all(this.db, `select shard from ${bm25Tables[kind]}_stats where shard in (${shards.map(() => "?").join(",")}) order by shard for update`, ...shards);
-  }
-  private async erase(kind: TextKind, key: string) {
-    const t = bm25Tables[kind], id = Number(key), shard = bm25Shard(String(id));
-    const old = await one<{ title_length: number; body_length: number }>(this.db, `select title_length,body_length from ${t} where id=?`, id);
-    if (!old) return;
-    await run(this.db, `update ${t}_df set documents=documents-1 where shard=? and term in (select term from ${t}_terms where id=?)`, shard, id);
-    await run(this.db, `delete from ${t}_df where shard=? and documents=0 and term in (select term from ${t}_terms where id=?)`, shard, id);
-    await run(this.db, `delete from ${t}_terms where id=?`, id);
-    await run(this.db, `delete from ${t} where id=?`, id);
-    await run(this.db, `update ${t}_stats set documents=documents-1,total_length=total_length-? where shard=?`, old.title_length + old.body_length, shard);
-  }
-  async remove(kind: TextKind, ids: string[]) {
-    if (!ids.length) return;
-    await withinTx(this.db, async () => {
-      await this.lock(kind, ids);
-      for (const id of ids) await this.erase(kind, id);
-    });
   }
   owners(kind: TextKind, after: string, limit: number) { return postgresTextOwners(this.db, kind, after, limit); }
   async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
