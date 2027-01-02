@@ -35,8 +35,8 @@ export type SandboxStatus = {
   warning?: string;
   /** Whether this machine can give runs a copy-on-write HOME (src/kernel/agent/sandbox/sandbox-home.ts); when not, HOME is read-only. */
   overlay?: { ok: boolean; reason?: string };
-  /** Each identity's HOME layer (`owner` or a member's id) and its size; cleared with `DELETE /api/security/sandbox/layers/:identity`. */
-  layers?: { identity: string; bytes: number }[];
+  /** What each person's sessions (`owner` or a member's id) keep in HOME; cleared with `DELETE /api/security/sandbox/layers/:identity`. */
+  layers?: { identity: string; sessions: number; bytes: number }[];
   /** How many mount grants are active (the list: `GET /api/security/sandbox/grants`). */
   grants?: number;
   /** The conformance matrix's last result (src/kernel/agent/sandbox/sandbox-conformance.ts); null: it has not run yet. */
@@ -162,10 +162,10 @@ export function fmtBytes(n: number): string {
   return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
 
-/** The HOME layers, largest first, each named for the person it belongs to (the owner as 你). */
-export function layerRows(layers: SandboxStatus["layers"], names: Record<string, string>): { identity: string; name: string; size: string }[] {
+/** The HOME layers by person, largest first (the owner as 你). */
+export function layerRows(layers: SandboxStatus["layers"], names: Record<string, string>): { identity: string; name: string; sessions: string; size: string }[] {
   return [...(layers ?? [])].sort((a, b) => b.bytes - a.bytes).map((l) => ({
-    identity: l.identity, name: l.identity === "owner" ? "你" : names[l.identity] ?? l.identity, size: fmtBytes(l.bytes),
+    identity: l.identity, name: l.identity === "owner" ? "你" : names[l.identity] ?? l.identity, sessions: `${l.sessions} 个会话`, size: fmtBytes(l.bytes),
   }));
 }
 

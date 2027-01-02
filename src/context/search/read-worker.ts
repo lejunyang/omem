@@ -129,7 +129,7 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
       }
       else if (job.op === "sandbox-assets") {
         const { readSandboxAssets } = await import("../../kernel/agent/sandbox/sandbox-assets.ts");
-        result = await readSandboxAssets(db, home, job.scope);
+        result = await readSandboxAssets(db, home, job.scope, job.folder);
       }
       else if (job.op === "scan-lines") {
         const { scanLines } = await import("./scan-lines.ts");

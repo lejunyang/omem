@@ -123,7 +123,6 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
     let boxed;
     if (opts.ownSandbox) {
       const box = opts.ownSandbox;
-      if (box.dataView && "load" in box.dataView) throw new SandboxStartError("沙箱的只读视图还没有准备好");
       const cwd = canonical(opts.cwd);
       const plan = box.plan;
       for (const dir of [box.runDir, ...box.state]) {
@@ -205,7 +204,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       const saveHome = layer?.close;
       if (saveHome) child.once("close", () => {
         try {
-          if (saveHome(opts.sandboxProbe)) opts.ownSandbox?.onSandboxStatus?.("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。");
+          if (saveHome(opts.sandboxProbe)) opts.ownSandbox?.onSandboxStatus?.("同一会话有并发 HOME 修改，重叠路径采用后结束运行的改动。");
         } catch (error) { opts.ownSandbox?.onSandboxStatus?.("保存 HOME 层失败：" + (error as Error).message); }
       });
       feed(child);

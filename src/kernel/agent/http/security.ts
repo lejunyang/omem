@@ -42,9 +42,8 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
   });
   server.delete("/api/security/sandbox/layers/:identity", async req => {
     const { identity } = req.params as { identity: string };
-    const { homeStore, clearHomeLayer } = await import("../sandbox/sandbox-home.ts");
-    const { canonical } = await import("../sandbox/own-sandbox.ts");
-    clearHomeLayer(homeStore(canonical(app.home), canonical(homedir()), identity));
+    const { clearHomeLayers, layerStore } = await import("../sandbox/sandbox-home.ts");
+    await clearHomeLayers(layerStore(app.home), { user: identity });
     await audit(app, who(req), "sandbox.layer.clear", identity);
     return { ok: true };
   });

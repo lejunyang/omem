@@ -1,6 +1,6 @@
 import { seqFilter, seqFlatMap } from "../../../core/seq.ts";
 import { requirePerm } from "../../identity/permissions.ts";
-import { logCleanupError, pruneSandboxTmp } from "../sandbox/sandbox-tmp.ts";
+import { pruneSessionFiles } from "../sandbox/sandbox-tmp.ts";
 import { labelDecisions } from "../../asks/decision-log.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../asks/notify-outcome.ts";
 import { activeUser, listUsers, nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
@@ -214,7 +214,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   if (consumerActive("item-deadline-check")) await queueDeadlineCheck(app, at);
   // Expired working files go too.
   await expireWorkFiles(app);
-  await pruneSandboxTmp(app.home).catch(logCleanupError);
+  await pruneSessionFiles(app.home);
   await expireTemporaryRules(app);
   await (await import("../../../loops/intake/listen.ts")).expireContexts(app);
   // Groups rules handed to a 关注 (`adopt`) whose problems are closed and that went quiet go back.

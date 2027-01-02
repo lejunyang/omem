@@ -10,11 +10,12 @@ import { ownRun } from "../../../../src/kernel/agent/run/own-run.ts";
 import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
-import { run } from "../../../../src/core/db.ts";
+import { run as dbRun } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
-import { testApp } from "../../../helpers.ts";
+import { readProcess, SearchTimeout } from "../../../../src/context/search/read-process.ts";
+import { testApp, until } from "../../../helpers.ts";
 
 const support = sandboxSupport();
 it.skipIf(!support.ok)("只读视图按空间提供代码、知识和已收取产物 " + (support.reason ?? ""), async () => {
@@ -45,7 +46,7 @@ it.skipIf(!support.ok)("只读视图按空间提供代码、知识和已收取�
     file(join(app.home, "secrets", "login"));
     file(join(app.runsDir, "old", "context.json"));
     file(join(app.runsDir, "old", "patches", "example.patch"));
-    await run(app.db, "insert into run_artifacts(id,key,run_id,space_id,name,kind,entry,source,created_at) values('published','test','old','two','example.txt','text','example.txt','check','0')");
+    await dbRun(app.db, "insert into run_artifacts(id,key,run_id,space_id,name,kind,entry,source,created_at) values('published','test','old','two','example.txt','text','example.txt','check','0')");
     await createUser(app, { id: "reader", name: "reader" });
     await addMember(app, "one", "reader", "reader");
     await addMember(app, "pulled-one", "reader", "reader");
@@ -74,7 +75,7 @@ it.skipIf(!support.ok)("只读视图按空间提供代码、知识和已收取�
   } finally { vi.unstubAllEnvs(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-it.skipIf(!support.ok)("重复收取的报告只对本人和获准成员可读 " + (support.reason ?? ""), async () => {
+it.skipIf(!support.ok)("打开时才核对：重复收取的报告只对本人和获准成员可读，运行中新收的和重新收的也读得到，附件按材料权限，查不成不当成没有 " + (support.reason ?? ""), async () => {
   const home = mkdtempSync(join(tmpdir(), "artifact-view-"));
   vi.stubEnv("HOME", home);
   const app = await testApp(join(home, ".omem"));
@@ -106,8 +107,42 @@ it.skipIf(!support.ok)("重复收取的报告只对本人和获准成员可读 "
     writeFileSync(join(page, "index.html"), "report");
     linkSync(report, join(page, "log.txt"));
     expect((await submit(page)).skipped[0]).toContain("log.txt");
+    await createSpace(app, { id: "closed", name: "别的空间" });
+    const attachment = async (name: string, space: string) => {
+      writeFileSync(join(app.filesDir, name), name);
+      await dbRun(app.db, `insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,'note',?,'示例','hash','','0','0')`, name, space, name);
+      await dbRun(app.db, "insert into stored_file_refs(origin,ref,name,target) values('sources',?,?,?)", name, name, name);
+      return join(app.filesDir, name);
+    };
+    const open = await attachment("00000000000000aa.txt", "reports"), closed = await attachment("00000000000000bb.txt", "closed");
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     app.config.agents.ownSandbox.mode = "require";
+
+    // One that goes on while things change.
+    const { box } = await ownRun(app, profile, cwd, false, undefined, { userId: "reader" });
+    const child = await launchRun(profile, { ownSandbox: box }, (_, ownSandbox) => launch("/bin/sh", ["-ec", `
+      test "$(ls "$5")" = "$(basename "$3")"; cat "$3" >/dev/null; test ! -e "$4"; test "$(ls "$6" | wc -l)" = 2
+      test "$(cat "$1")" = "same report"
+      echo ready; read again
+      sleep 1.1; test "$(cat "$1")" = "same report"; test "$(cat "$again")" = "same report"
+      echo more; read line
+      sleep 11; if ls "$5" 2>err; then exit 3; fi; grep -qi "input/output error" err; cat "$3" >/dev/null
+    `, "sh", ...paths, open, closed, app.filesDir, join(app.home, "artifacts")], { cwd, ownSandbox }));
+    let said = "", failed = ""; child.stdout.on("data", b => said += b); child.stderr.on("data", b => failed += b);
+    const over = once(child, "close");
+    await until(() => said.includes("ready") || child.exitCode !== null, 20_000);
+    // The first one's own file has other links by now: the same report from another folder.
+    const copy = join(cwd, "copy", "report.txt");
+    mkdirSync(dirname(copy));
+    writeFileSync(copy, "same report");
+    const third = await submit(copy);
+    expect(statSync(paths[0]).nlink).toBe(3);
+    child.stdin.write(artifactPath(app, third.made[0]) + "\n");
+    await until(() => said.includes("more") || child.exitCode !== null, 20_000);
+    const stuck = vi.spyOn(readProcess(app, "sandbox"), "request").mockRejectedValue(new SearchTimeout());
+    child.stdin.end("\n");
+    expect((await over)[0], said + failed).toBe(0);
+    stuck.mockRestore();
     for (const userId of ["owner", "reader", "visitor"]) {
       const { box } = await ownRun(app, profile, cwd, false, undefined, { userId });
       const check = userId === "visitor"

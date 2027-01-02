@@ -4,7 +4,7 @@ import { readProcess } from "../../src/context/search/read-process.ts";
 import { upsertSource } from "../../src/context/sources/store.ts";
 import * as db from "../../src/core/db.ts";
 import { addRunEvent, createRun } from "../../src/kernel/agent/run/runs.ts";
-import { readSandboxAssets } from "../../src/kernel/agent/sandbox/sandbox-assets.ts";
+import { mayReadArtifact, mayReadFile, readSandboxAssets } from "../../src/kernel/agent/sandbox/sandbox-assets.ts";
 import { diag, toolLatency } from "../../src/kernel/peers/peer-exec.ts";
 import { existingChatSpace } from "../../src/kernel/identity/capture-space.ts";
 import { postgresPlan, queryPlan, sqlitePlan } from "../db-backends.ts";
@@ -21,7 +21,7 @@ async function openApp(create = testApp) {
 }
 
 it("沙箱主线程不枚举附件和产物，批量 SQL 按空间和材料定位，运行增多不会多发查询", async () => {
-  const { app, source, artifact, view } = await sandboxAssetsFixture(await openApp());
+  const { app, source, artifact, list } = await sandboxAssetsFixture(await openApp());
   await source("sample");
   await db.tx(app.db, async () => {
     for (let i = 0; i < 100; i++) {
@@ -32,21 +32,27 @@ it("沙箱主线程不枚举附件和产物，批量 SQL 按空间和材料定�
   });
   const requests = vi.spyOn(readProcess(app, "sandbox"), "request");
   const all = vi.spyOn(db, "all"), one = vi.spyOn(db, "one");
-  expect((await view()).artifacts).toHaveLength(100);
+  expect((await list("artifacts")).names).toHaveLength(100);
+  expect((await list("files")).names).toEqual(["sample.png"]);
   const main = [...all.mock.calls, ...one.mock.calls].map(([, sql]) => sql);
-  expect(main.filter(sql => /\b(?:stored_file_refs|run_artifacts|runs)\b/.test(sql) && !sql.includes("limit 1"))).toEqual([]);
-  expect(requests).toHaveBeenCalledTimes(1);
+  expect(main.filter(sql => /\b(?:stored_file_refs|run_artifacts|runs)\b/.test(sql))).toEqual([]);
+  expect(requests).toHaveBeenCalledTimes(2);
   const [job] = requests.mock.calls[0];
   if (job.op !== "sandbox-assets") throw new Error("缺少沙箱查询");
   all.mockClear();
   one.mockClear();
-  await readSandboxAssets(app.db, app.home, job.scope);
+  for (const folder of ["artifacts", "files"] as const) await readSandboxAssets(app.db, app.home, job.scope, folder);
   const statements = all.mock.calls.slice();
   expect(statements).toHaveLength(3);
   expect(one).not.toHaveBeenCalled();
+  // Opening one starts from its name, however many the space has.
+  expect(await mayReadFile(app.db, job.scope, "sample.png")).toBe(true);
+  expect(await mayReadArtifact(app.db, app.home, job.scope, "run-1")).toMatchObject({ allowed: true });
+  const opened = one.mock.calls.slice();
+  expect(opened).toHaveLength(2);
   vi.restoreAllMocks();
-  const plan = async (table: string, indexes: string[]) => {
-    const [, sql, ...params] = statements.find(([, sql]) => sql.includes(table))!;
+  const plan = async (table: string, indexes: string[], from: typeof statements = statements) => {
+    const [, sql, ...params] = from.find(([, sql]) => sql.includes(table))!;
     return { sqlite: (await sqlitePlan(app.db, sql, ...params))?.join("\n"), postgres: await postgresPlan(app.db, sql, params, indexes) };
   };
   const files = await plan("stored_file_refs", ["sources_space_visibility", "stored_files_by_target"]);
@@ -61,6 +67,13 @@ it("沙箱主线程不枚举附件和产物，批量 SQL 按空间和材料定�
   const artifacts = await plan("run_artifacts a", ["run_artifacts_space_run"]);
   if (artifacts.sqlite) expect(artifacts.sqlite).toMatch(/SEARCH a USING COVERING INDEX run_artifacts_space_run \(space_id=\?\)/);
   else expect(artifacts.postgres).toMatch(/Index Cond: \(+space_id = /);
+  const file = await plan("stored_file_refs", ["stored_files_by_name"], opened);
+  if (file.sqlite) {
+    expect(file.sqlite).toMatch(/SEARCH f USING (?:COVERING )?INDEX stored_files_by_name \(name=\? AND origin=\?\)/);
+    expect(file.sqlite).toMatch(/SEARCH sources USING INDEX \w+ \(id=\?\)/);
+  } else expect(file.postgres).toMatch(/Index Cond: \(+name = /);
+  const one_ = await plan("run_artifacts a", [], opened);
+  if (one_.sqlite) expect(one_.sqlite).toMatch(/SEARCH a USING INDEX \w+ \(id=\?\)/);
 });
 
 it("从已有副本查会话归属只做一次定位，不读聊天正文所在的页", async () => {

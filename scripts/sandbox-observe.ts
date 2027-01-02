@@ -31,7 +31,7 @@ function selection(event: Record<string, unknown>, runKind: string): Selection |
   // The query already selected status events. Older judges omit the redundant type in data.
   if ((event.type !== undefined && event.type !== "status") || typeof t !== "string") return;
   const prior = { kind: kindOf(runKind), backend: "legacy", access: "unknown" };
-  if (/^HOME (?:里写的东西本轮结束即丢。|的修改保存在本身份层。|只读：)/.test(t) && t.includes("在 omem 沙箱里。可写："))
+  if (/^HOME (?:里写的东西(?:本轮结束即丢|只留在[^。]+)。|的修改保存在本身份层。|只读：)/.test(t) && t.includes("在 omem 沙箱里。可写："))
     return { ...prior, scope: "own" };
   if (/^(本轮未列入本人沙箱的运行类型|按运行类型排除本人沙箱)：/.test(t)) return { ...prior, scope: "host", excluded: true };
   if (t.startsWith("这台机器不能隔离本次运行：")) return { ...prior, scope: "host", degraded: true };

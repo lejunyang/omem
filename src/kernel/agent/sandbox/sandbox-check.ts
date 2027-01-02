@@ -42,7 +42,6 @@ export async function checkSandboxTarget(app: App, target: SandboxTarget, runId?
     const env = agentToolEnv(app.home, "", "", commandGateDir(app, true), backendEnv(profile.env));
     const ownSandbox = owner ? (await ownRun(app, profile, cwd, true, null, { userId, spaceId, kind: null, env })).box : undefined;
     if (!sandbox && !ownSandbox) return "skipped";
-    if (ownSandbox?.dataView && "load" in ownSandbox.dataView) ownSandbox.dataView = await ownSandbox.dataView.load();
     const grants = sandbox && await applyGrants(app, { userId, spaceId, home: sandbox.home, masked: sandbox.masked });
     tmp = await acquireSandboxTmp(app, null, userId, false);
     const workspace: WorkspaceMounts = ownSandbox?.plan ?? { ...workspaceMountPlan({ ro: [], rw: cwd === "/tmp" ? [] : [cwd] }, grants), grants: grants?.grants };

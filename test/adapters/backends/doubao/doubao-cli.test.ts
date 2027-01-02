@@ -149,8 +149,8 @@ describe("doubao cli", () => {
       vi.stubEnv("XDG_DATA_HOME", join(cwd, "data"));
       const cleanup = { ...profile, env: { ...profile.env, CLEANUP: "1", OMEM_TOKEN: "fixture" } };
       await deleteDoubaoCliSession(cleanup, "opaque-42", cwd, undefined, { app, ownSandbox: box });
-      const dataView = { data: app.home, spaces: [], repos: {}, async load() { throw new Error("沙箱准备失败"); } };
-      await expect(deleteDoubaoCliSession(cleanup, "42", cwd, undefined, { app, ownSandbox: { ...box!, dataView } })).rejects.toThrow("沙箱准备失败");
+      const broken = Object.defineProperty({ ...box! }, "dataView", { enumerable: true, get() { throw new Error("沙箱准备失败"); } });
+      await expect(deleteDoubaoCliSession(cleanup, "42", cwd, undefined, { app, ownSandbox: broken })).rejects.toThrow("沙箱准备失败");
       expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
         "initialize", "session/list", "session/list", "session/list", "session/list", "session/resume", "session/prompt",
         "initialize", "session/list", "--list", "delete 42 --yes",

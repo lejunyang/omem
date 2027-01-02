@@ -5,7 +5,7 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { ruleVisible, ruleSummary } from "../../../src/loops/rules/visibility.ts";
 import { ruleInputSchema } from "../../../src/loops/rules/types.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -620,8 +620,14 @@ describe("roles and permissions", async () => {
     expect(((await json("ann", "/api/notifications")) as { notifications: { title: string }[] }).notifications.map((n) => n.title)).toEqual(["给安的"]);
     const conv = await sqlRun(app.db, "insert into conversations(id,space_id,channel,title,created_at,updated_at,user_id) values('c_bob','team','web','x',?,?,'bob')", new Date().toISOString(), new Date().toISOString());
     expect(conv.changes).toBe(1);
+    // What its runs kept in their sandbox goes with it.
+    const kept = join(app.home, "sandbox", "tmp", "sample");
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, "scope"), JSON.stringify(["bob", "thread", "c_bob"]));
     expect((await as("ann", "/api/conversations/c_bob", { method: "DELETE" })).status).toBe(404);
+    expect(existsSync(kept)).toBe(true);
     expect((await as("bob", "/api/conversations/c_bob", { method: "DELETE" })).status).toBe(200);
+    expect(existsSync(kept)).toBe(false);
   });
 
   it("leaves out tools the run's person may not use", async () => {

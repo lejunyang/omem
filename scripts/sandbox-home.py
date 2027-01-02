@@ -1,4 +1,9 @@
-"""Host-side overlay snapshots. All paths below the store are private to omem."""
+"""Host-side overlay snapshots. All paths below the store are private to omem.
+
+A folder keeps what one session wrote in HOME: a chat, a delegation, an item, or a single run, each for one person
+(sandbox-tmp.ts keptFor). Its `identity` is the JSON list [person, kind, id]; folders from before it was kept by
+session have a person's id alone. The folder goes with its session, or when nobody used it for a while (prune)."""
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -10,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 
@@ -144,7 +150,7 @@ def split_home(req, run, base):
                 if inside(child, covered):
                     stub(entry, dest)
                     continue
-                # The identity already replaced it (a file, link, whiteout or opaque folder): nothing below shows.
+                # The session already replaced it (a file, link, whiteout or opaque folder): nothing below shows.
                 if base and os.path.lexists(base / child) and not plain_dir(base / child):
                     continue
                 # Only the directory entry's own type: a mount point is not looked into.
@@ -219,6 +225,90 @@ def collect(folder, head):
             discard(gen)
 
 
+# Renamed out of the way while locked, deleted once the answer is out: a large layer takes seconds.
+doomed = []
+
+
+def retire(folder):
+    trash = folder.with_name("trash-" + uuid.uuid4().hex)
+    folder.rename(trash)
+    doomed.append(trash)
+
+
+@contextlib.contextmanager
+def locked(folder, wait=True):
+    """The folder's lock. Whoever waited for it may find the folder gone, and starts over with a new one."""
+    while True:
+        private(folder)
+        try:
+            lock = (folder / "lock").open("a")
+        except FileNotFoundError:
+            continue
+        with lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            try:
+                current = os.path.samestat(os.stat(folder / "lock"), os.fstat(lock.fileno()))
+            except FileNotFoundError:
+                current = False
+            if current:
+                yield
+                return
+
+
+def sessions(root):
+    """Every kept folder with whom and what it is for."""
+    for folder in root.iterdir():
+        if not re.fullmatch(r"[0-9a-f]{64}", folder.name):
+            continue
+        try:
+            identity = (folder / "identity").read_text()
+        except FileNotFoundError:
+            continue
+        try:
+            scope = json.loads(identity)
+        except ValueError:
+            scope = None
+        yield folder, scope if isinstance(scope, list) else [identity]
+
+
+def size(folder):
+    """A generation never changes once it is there: measured once, without holding up who begins meanwhile."""
+    try:
+        head = (folder / "head").read_text()
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            known, count = (folder / "size").read_text().split()
+            if known == head:
+                return int(count)
+        count = int(subprocess.run(["/usr/bin/du", "-s", "-B1", "--", folder / head], check=True, capture_output=True).stdout.split()[0])
+        publish(folder / "size", f"{head} {count}")
+        return count
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return 0  # Nothing saved yet, or replaced by a run that ended meanwhile.
+
+
+def prune(root, age, room):
+    """Drops what nobody used for `age` seconds, then the least recently used beyond `room` bytes. Never one in use."""
+    doomed.extend(root.glob("trash-*"))
+    kept = []
+    for folder, _ in sessions(root):
+        with contextlib.suppress(BlockingIOError, FileNotFoundError), locked(folder, wait=False):
+            used = (folder / "identity").stat().st_mtime
+            collect(folder, folder / "head")
+            live = any(folder.glob("run-*"))
+            if not live and (time.time() - used > age or not (folder / "head").exists()):
+                retire(folder)
+            else:
+                kept.append((live, used, folder))
+    for live, used, folder in sorted(kept, key=lambda k: (not k[0], -k[1])):
+        count = size(folder)
+        if live or count <= room:
+            room -= count
+            continue
+        with contextlib.suppress(BlockingIOError, FileNotFoundError), locked(folder, wait=False):
+            if (folder / "identity").stat().st_mtime == used and not any(folder.glob("run-*")):
+                retire(folder)
+
+
 def main():
     req = json.load(sys.stdin)
     root = Path(req["root"])
@@ -251,31 +341,34 @@ def main():
             except subprocess.TimeoutExpired:
                 return {"privateWork": True}
     if action == "list":
-        result = []
-        for folder in root.iterdir():
-            if not (folder / "identity").is_file():
-                continue
-            with (folder / "lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_SH)
-                head = folder / "head"
-                size = 0
-                if head.exists():
-                    size = int(subprocess.check_output(["/usr/bin/du", "-s", "-B1", "--", folder / head.read_text()]).split()[0])
-                result.append(dict(identity=(folder / "identity").read_text(), bytes=size))
-        return result
+        return [dict(scope=scope, bytes=size(folder)) for folder, scope in sessions(root) if (folder / "head").exists()]
+    if action == "prune":
+        prune(root, req["age"], req["room"])
+        # Nothing is kept there: what an omem that was killed left behind.
+        if (root / "throwaway").is_dir():
+            prune(root / "throwaway", 0, 0)
+        return True
+    if action == "clear":
+        # A person's sessions, or a session whoever took part. A run going on there writes nothing back (epoch).
+        for folder, scope in sessions(root):
+            if scope[0] == req["user"] if "user" in req else scope[1:] == req["session"]:
+                with locked(folder):
+                    publish(folder / "epoch", uuid.uuid4().hex)
+                    (folder / "head").unlink(missing_ok=True)
+                    collect(folder, folder / "head")
+                    if not any(folder.glob("run-*")):
+                        retire(folder)
+        return True
     folder = root / hashlib.sha256(req["identity"].encode()).hexdigest()
-    private(folder)
-    with (folder / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked(folder):
+        # Its time is when the session was last used (prune).
         (folder / "identity").write_text(req["identity"])
         head = folder / "head"
         current = head.read_text() if head.exists() else ""
         epoch = folder / "epoch"
-        if not epoch.exists() or action == "clear":
+        if not epoch.exists():
             publish(epoch, uuid.uuid4().hex)
-        if action == "clear":
-            head.unlink(missing_ok=True)
-        elif action == "begin":
+        if action == "begin":
             collect(folder, head)
             run = Path(tempfile.mkdtemp(prefix="run-", dir=folder))
             for name in ("upper", "work", "mask"):
@@ -332,11 +425,18 @@ def main():
                 publish(head, new)
             discard(run)
         collect(folder, head)
+        # Most runs write nothing in HOME.
+        if not head.exists() and not any(folder.glob("run-*")):
+            retire(folder)
         return concurrent if action == "finish" else True
 
 
 try:
-    print(json.dumps(main()))
+    print(json.dumps(main()), flush=True)
+    for path in doomed:
+        # The answer stands. What is left of it goes with the next prune.
+        with contextlib.suppress(OSError):
+            discard(path)
 except Exception as exc:
     print(str(exc), file=sys.stderr)
     sys.exit(1)

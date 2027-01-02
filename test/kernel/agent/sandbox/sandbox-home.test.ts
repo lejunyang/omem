@@ -1,20 +1,70 @@
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, readdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { ownRun } from "../../../../src/kernel/agent/run/own-run.ts";
-import { clearHomeLayer, homeLayers, homeStore, homeSubmounts, layersWork, overlaySupport } from "../../../../src/kernel/agent/sandbox/sandbox-home.ts";
+import { clearHomeLayers, homeLayers, homeStore, homeSubmounts, layersWork, layerStore, openHomeLayer, overlaySupport, pruneHomeLayers } from "../../../../src/kernel/agent/sandbox/sandbox-home.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { bwrapArgs } from "../../../../src/kernel/agent/sandbox/mount-plan.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { openDataView } from "../../../../src/kernel/agent/sandbox/sandbox-view.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
+import { forgetConversationFiles } from "../../../../src/kernel/agent/sandbox/sandbox-tmp.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { sha256 } from "../../../../src/core/util.ts";
 import { testApp } from "../../../helpers.ts";
 
 const support = sandboxSupport();
+/** A turn of a chat: what it writes in HOME is there for the chat's next turn. */
+const turn = async (app: Awaited<ReturnType<typeof testApp>>, userId = "owner", conversationId = "chat") =>
+  (await createRun(app, { userId, title: "示例", kind: "ask", input: { conversationId } })).id;
+
+it.skipIf(process.platform !== "linux")("HOME 的层按会话保留：空的不留，删会话、按人清空和过期清理各清各的，在用的不动也不写回", async () => {
+  const app = await testApp(), home = realpathSync(mkdtempSync(join(tmpdir(), "layers-")));
+  vi.stubEnv("HOME", home);
+  const all = layerStore(app.home);
+  const of = (...scope: string[]) => ({ ...all, identity: JSON.stringify(scope) });
+  const open = (scope: string[], name: string) => {
+    const layer = openHomeLayer(of(...scope), [], []);
+    writeFileSync(join(layer.overlay.upper, name), name);
+    return layer;
+  };
+  const sessions = async () => Object.fromEntries((await homeLayers(all)).map(l => [l.identity, l.sessions]));
+  try {
+    openHomeLayer(of("owner", "run", "quiet"), [], []).close();
+    expect(readdirSync(all.root)).toEqual([]);
+    for (const scope of [["owner", "thread", "chat"], ["owner", "thread", "other"], ["member", "thread", "chat"], ["member", "code", "chat"]]) open(scope, "kept").close();
+    // From before it was kept by session: the person's id alone.
+    const first = openHomeLayer({ ...all, identity: "owner" }, [], []);
+    writeFileSync(join(first.overlay.upper, "old"), "old");
+    first.close();
+    expect(await sessions()).toEqual({ owner: 3, member: 2 });
+    expect((await homeLayers(all)).every(l => l.bytes > 0)).toBe(true);
+    const going = open(["owner", "thread", "chat"], "late");
+    await forgetConversationFiles(app.home, "chat");
+    expect(await sessions()).toEqual({ owner: 2, member: 1 });
+    going.close();
+    expect(await sessions()).toEqual({ owner: 2, member: 1 });
+    await clearHomeLayers(all, { user: "member" });
+    expect(await sessions()).toEqual({ owner: 2 });
+    const week = new Date(Date.now() - 8 * 86400_000);
+    utimesSync(join(all.root, sha256("owner"), "identity"), week, week);
+    await pruneHomeLayers(all);
+    expect(await sessions()).toEqual({ owner: 1 });
+    const busy = open(["owner", "thread", "other"], "more");
+    await pruneHomeLayers(all, 0, 0);
+    busy.close();
+    expect(await sessions()).toEqual({ owner: 1 });
+    await pruneHomeLayers(all, 0);
+    expect(readdirSync(all.root)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs(); app.db.close();
+    for (const dir of [all.root, home, app.home]) rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it.skipIf(process.platform !== "linux")("只读视图的路径检查或启动失败，保留原始错误，不留下挂载目录", () => {
   const data = mkdtempSync(join(tmpdir(), "view-test-"));
@@ -97,7 +147,7 @@ it.skipIf(!support.ok)("受限运行的 HOME 和只读工作目录各有一层�
     expect(existsSync(join(home, ".npm"))).toBe(false);
     const again = (await ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true })).box;
     expect(await inside('test -e "$HOME/.npm" && echo kept || echo gone', again)).toBe("gone");
-    // Nor does the owner's own layer get it.
+    // Nor does the owner's own run get it.
     const own = (await ownRun(app, profile, cwd, true, undefined, { userId: "owner" })).box;
     expect(await inside('test -e "$HOME/.npm" && echo kept || echo gone', own)).toBe("gone");
     expect(readFileSync(join(cwd, "note"), "utf8")).toBe("host");
@@ -106,7 +156,7 @@ it.skipIf(!support.ok)("受限运行的 HOME 和只读工作目录各有一层�
   } finally { vi.unstubAllEnvs(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
 });
 
-it.skipIf(!support.ok)("HOME 有身份层时，只读的工作目录照样挂一层用完即丢的（工作目录在层上仍是只读绑定） " + (support.reason ?? ""), async ctx => {
+it.skipIf(!support.ok)("HOME 有会话的层时，只读的工作目录照样挂一层用完即丢的（工作目录在层上仍是只读绑定） " + (support.reason ?? ""), async ctx => {
   const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "work-layer-overlay-"));
   const cwd = join(home, "project");
@@ -118,8 +168,8 @@ it.skipIf(!support.ok)("HOME 有身份层时，只读的工作目录照样挂一
     writeFileSync(join(cwd, "note"), "host");
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
-    // A member's run on the owner's login: not restricted, so HOME gets its layer; the workspace is read-only.
-    const { box } = await ownRun(app, profile, cwd, true, undefined, { userId: "owner" });
+    // A turn of a chat: not restricted, so HOME gets its layer; the workspace is read-only.
+    const { box } = await ownRun(app, profile, cwd, true, await turn(app), { userId: "owner" });
     expect(box!.homeStore).toBeDefined();
     expect(box!.workLayer).toBe(realpathSync(cwd));
     const prior = join(cwd, "prior");
@@ -159,8 +209,8 @@ it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持�
     writeFileSync(join(home, ".netrc"), "fixture");
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
-    const shell = async (script: string, userId = "owner") => {
-      const { box } = await ownRun(app, profile, cwd, false, undefined, { userId });
+    const shell = async (script: string, userId = "owner", chat: string | null = "chat") => {
+      const { box } = await ownRun(app, profile, cwd, false, chat && await turn(app, userId, chat), { userId });
       const child = launch("/bin/sh", ["-ec", script], { cwd, ownSandbox: box });
       let stderr = "";
       child.stderr.on("data", data => stderr += data);
@@ -176,6 +226,9 @@ it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持�
     expect(existsSync(join(home, "first"))).toBe(false);
     await (await shell('cd "$HOME"; test "$(cat program)" = last; test -f first; test -f second; test ! -e folder/old; test -f folder/new')).done;
     await (await shell('cd "$HOME"; test "$(cat program)" = host; test ! -e first', "member")).done;
+    // Another chat of the same person starts from the real HOME, and a call that is no run leaves nothing.
+    await (await shell('cd "$HOME"; test "$(cat program)" = host; test ! -e first; echo other > program', "owner", "other")).done;
+    await (await shell('cd "$HOME"; test "$(cat program)" = host; echo x > program', "owner", null)).done;
     const socket = createServer();
     await new Promise<void>(ok => socket.listen(join(home, "service.sock"), ok));
     try {
@@ -184,8 +237,8 @@ it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持�
     } finally { await new Promise<void>(ok => socket.close(() => ok())); }
     app.config.security.egress.mode = "strict-only";
     await (await shell('test -r "$HOME/new-file"')).done;
-    expect(homeLayers(store).find(row => row.identity === "owner")?.bytes).toBeGreaterThan(0);
-    clearHomeLayer(store);
+    expect(await homeLayers(store)).toEqual([{ identity: "owner", sessions: 2, bytes: expect.any(Number) }]);
+    await clearHomeLayers(store, { user: "owner" });
     await (await shell('cd "$HOME"; test "$(cat program)" = host; test -f folder/old; test ! -e second')).done;
   } finally {
     vi.unstubAllEnvs(); app.db.close();
@@ -195,7 +248,7 @@ it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持�
   }
 }, 30000);
 
-it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身份层分开挂：挂载点只读，其余照样写进同一身份层，旧版本照用 " + (support.reason ?? ""), async ctx => {
+it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时会话的层分开挂：挂载点只读，其余照样写进同一会话的层，旧版本照用 " + (support.reason ?? ""), async ctx => {
   const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "split-home-"));
   const home = join(root, "home"), cwd = join(home, "project"), remote = join(root, "remote");
@@ -216,7 +269,7 @@ it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身�
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     const shell = async (script: string) => {
-      const { box, note } = await ownRun(app, profile, cwd, false, undefined, { userId: "owner" });
+      const { box, note } = await ownRun(app, profile, cwd, false, await turn(app), { userId: "owner" });
       const notes: string[] = [];
       box!.onSandboxStatus = text => notes.push(text);
       const child = launch("/bin/sh", ["-ec", script], { cwd, ownSandbox: box });
@@ -247,7 +300,7 @@ it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身�
     for (const path of [".config/osdk/x", ".cache/x", ".npm", ".config/old", ".config/through", ".cache/deep/new"]) expect(existsSync(join(home, path)), path).toBe(false);
     expect(readFileSync(join(home, ".bashrc"), "utf8")).toBe("host\n");
     expect(existsSync(join(home, ".cache", "deep", "kept"))).toBe(true);
-    // The next run of the same identity, still split.
+    // The next turn of the same chat, still split.
     await shell(`cd "$HOME"; test -f .config/osdk/x; test -f .cache/x; test -f .npm/x; test -f .config/through; test -f .cache/deep/new
       test "$(cat .bashrc)" = "$(printf 'host\\nmore')"; test ! -e .cache/deep/kept`);
     // Behind the egress proxy HOME's sockets stay out of the split layer too.

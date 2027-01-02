@@ -19,7 +19,7 @@ def release(folder, orphan=False):
             if result.returncode:
                 raise RuntimeError(result.stderr.strip())
             if not orphan and json.loads(result.stdout):
-                messages.append("同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。")
+                messages.append("同一会话有并发 HOME 修改，重叠路径采用后结束运行的改动。")
             layer.unlink()
         except Exception as exc:
             messages.append(f"保存 HOME 层失败：{exc}")

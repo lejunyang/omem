@@ -1,4 +1,5 @@
-"""Read-only projection of published omem data. This process never opens the database."""
+"""Read-only projection of published omem data. This process never opens the database.
+Who may open an attachment or an artifact it asks omem, when one comes up (src/kernel/agent/sandbox/asset-access.ts)."""
 import errno
 import functools
 import json
@@ -7,10 +8,12 @@ from pathlib import PurePosixPath
 import re
 import select
 import signal
+import socket
 import threading
 import stat
 import subprocess
 import sys
+import time
 
 import fuse
 
@@ -28,9 +31,7 @@ owner = not home and policy["spaces"] is None
 spaces = set(policy.get("spaces") or [])
 repos = {tuple(path.split("/")): allowed for path, allowed in policy.get("repos", {}).items()}
 repo_dirs = {root[:depth] for root, allowed in repos.items() if allowed for depth in range(1, len(root) + 1)}
-artifacts = set(policy.get("artifacts", []))
-artifact_links = policy.get("artifactLinks", {})
-files = set(policy.get("files", []))
+access_point = policy.get("access")
 nodes = {"/": "dir"}
 links = dict(policy["links"])
 for path, kind in [*policy["mounts"], *((path, "link") for path in links)]:
@@ -79,6 +80,95 @@ def tracked(repo):
         os.close(fd)
 
 
+# Seconds. An answer holds this long; one asked again and again for a file it may not see waits a little too.
+KEEP, REFUSED, LISTED = 60, 3, 10
+# How long a question waits for an omem that is not there (a restart), and for one that is busy.
+AWAY, SINGLE, WHOLE = 15, 20, 40
+FOLDERS = {"file": "files", "artifact": "artifacts"}
+answers = {}
+artifact_links = {}
+listings = {}
+away_since = None
+
+
+class Unknown(Exception):
+    """omem could not say. Never told as "no such file": the reader would take it for an answer."""
+
+
+def exchange(question, seconds):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(seconds)
+        s.connect(access_point["socket"])
+        s.sendall(json.dumps(dict(question, user=access_point["user"])).encode())
+        s.shutdown(socket.SHUT_WR)
+        data = bytearray()
+        while chunk := s.recv(1 << 16):
+            data += chunk
+    if not data:
+        raise ConnectionResetError
+    return json.loads(data)
+
+
+def ask(question, seconds, patient=True):
+    """None when omem is not there and nobody wants to wait for it. Who waited once does not wait again until it is back."""
+    global away_since
+    if not access_point:
+        raise Unknown
+    while True:
+        try:
+            reply = exchange(question, seconds)
+            away_since = None
+            break
+        except socket.timeout as exc:
+            raise Unknown from exc
+        except (OSError, ValueError) as exc:
+            away_since = away_since or time.monotonic()
+            if not patient:
+                return None
+            if time.monotonic() - away_since > AWAY:
+                raise Unknown from exc
+            time.sleep(0.25)
+    if "error" in reply:
+        raise Unknown
+    return reply
+
+
+def allowed(kind, name, again=False):
+    os.stat(FOLDERS[kind] + "/" + name, dir_fd=root, follow_symlinks=False)
+    at, known = answers.get((kind, name), (None, False))
+    if at is not None and time.monotonic() - at < (1 if again else KEEP if known else REFUSED):
+        return known
+    # What it could open before the restart it still can.
+    reply = ask({kind: name}, SINGLE, patient=not known or again)
+    if reply is None:
+        return known
+    answers[kind, name] = (time.monotonic(), reply["allowed"])
+    if kind == "artifact":
+        for path in [p for p in artifact_links if p.startswith("/artifacts/" + name + "/")]:
+            del artifact_links[path]
+        artifact_links.update(reply["links"])
+    return reply["allowed"]
+
+
+def listing(kind):
+    """All it may see of a folder, in one question: a folder can hold more files than can be asked for one by one."""
+    at, names = listings.get(kind, (None, None))
+    if at is not None and time.monotonic() - at < LISTED:
+        return names
+    reply = ask({"list": FOLDERS[kind]}, WHOLE, patient=names is None)
+    if reply is None:
+        return names
+    now, names = time.monotonic(), set(reply["names"])
+    for key in [k for k in answers if k[0] == kind and k[1] not in names]:
+        del answers[key]
+    answers.update(((kind, name), (now, True)) for name in names)
+    if kind == "artifact":
+        artifact_links.clear()
+        artifact_links.update(reply["links"])
+    listings[kind] = (now, names)
+    return names
+
+
 def visible(path):
     if home:
         return True
@@ -92,11 +182,11 @@ def visible(path):
         return False
     area, *rest = parts
     if area == "files":
-        return not rest or len(rest) == 1 and re.fullmatch(r"[a-f0-9]{16}\.[a-z0-9]+", rest[0]) and (owner or rest[0] in files)
+        return not rest or len(rest) == 1 and re.fullmatch(r"[a-f0-9]{16}\.[a-z0-9]+", rest[0]) and (owner or allowed("file", rest[0]))
     if area == "library":
         return not rest or (owner or rest[0] in spaces)
     if area == "artifacts":
-        return not rest or rest[0] in artifacts
+        return not rest or allowed("artifact", rest[0])
     if area == "runs":
         if not owner:
             return False
@@ -136,10 +226,22 @@ def visible(path):
     return len(parts) <= count or "/".join(parts[count:]) in tracked("/".join(parts[:count]))
 
 
+def there(path):
+    try:
+        return visible(path)
+    except FileNotFoundError:  # Removed since the folder was read.
+        return False
+
+
 def readable_file(path, info):
     if not stat.S_ISREG(info.st_mode):
         return False
-    return home or info.st_nlink == 1 or artifact_links.get(path) == f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}"
+    stamp = f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}"
+    if home or info.st_nlink == 1 or artifact_links.get(path) == stamp:
+        return True
+    # Handed in once more since it was asked: another link to the same file.
+    parts = path.split("/")
+    return parts[1] == "artifacts" and allowed("artifact", parts[2], again=True) and artifact_links.get(path) == stamp
 
 
 def workspace_link(path):
@@ -162,6 +264,8 @@ def access(fn):
     def guarded(self, path, *args):
         try:
             return fn(self, path, *args)
+        except Unknown:
+            return -errno.EIO
         except (OSError, subprocess.SubprocessError):
             return -errno.ENOENT
     return guarded
@@ -203,9 +307,11 @@ class View(fuse.Fuse):
             return -errno.ENOENT
         names = {os.path.basename(p) for p in nodes if os.path.dirname(p) == path and p != "/"}
         if visible(path):
+            kind = {"/artifacts": "artifact", "/files": None if owner else "file"}.get(path) if not home else None
+            shown = listing(kind) if kind else None
             fd = open_at(path, os.O_DIRECTORY)
             try:
-                names.update(n for n in os.listdir(fd) if visible(os.path.join(path, n)))
+                names.update(n for n in os.listdir(fd) if (shown is None or n in shown) and there(os.path.join(path, n)))
             finally:
                 os.close(fd)
         return [fuse.Direntry(n) for n in [".", "..", *names]]

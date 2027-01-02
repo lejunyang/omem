@@ -79,15 +79,20 @@ function lifecycleCommand(action: string, dir: string) {
  * the data directory is inside HOME they go to a private directory under /tmp, one per data directory.
  */
 export function hostedSandboxRoot(home: string) {
-  const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
   const data = real(home), user = real(homedir());
-  if (process.platform === "win32" || (data !== user && !data.startsWith(user + "/"))) return hostDir(home);
+  return process.platform === "win32" || (data !== user && !data.startsWith(user + "/")) ? hostDir(home) : privateHostRoot(home);
+}
+
+const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+
+/** A folder of this data directory's own under /tmp, for this account alone. Short enough for a socket's path. */
+export function privateHostRoot(home: string) {
   const uid = process.getuid!();
   const base = join("/tmp", `omem-hosts-${uid}`);
   mkdirSync(base, { mode: 0o700, recursive: true });
   const st = lstatSync(base);
   if (!st.isDirectory() || st.uid !== uid || (st.mode & 0o077)) throw new Error("托管沙箱的目录不是本账号私有的：" + base);
-  const dir = join(base, createHash("sha256").update(data).digest("hex").slice(0, 16));
+  const dir = join(base, sha(real(home)).slice(0, 16));
   mkdirSync(dir, { mode: 0o700, recursive: true });
   return dir;
 }

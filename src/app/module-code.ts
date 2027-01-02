@@ -110,9 +110,9 @@ extend("sources", "peerRebuildText", async app => {
   await reconcileRows(app);
 });
 
-extend("agent", "sandboxAssets", async (app, scope) => {
+extend("agent", "sandboxAssets", async (app, scope, folder) => {
   const { readProcess } = await import("../context/search/read-process.ts");
-  return readProcess(app, "sandbox").request({ op: "sandbox-assets", scope }, 30_000);
+  return readProcess(app, "sandbox").request({ op: "sandbox-assets", scope, folder }, 30_000);
 });
 
 extend("lines", "groupAnswers", {

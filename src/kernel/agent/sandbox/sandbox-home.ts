@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { execFileAsync } from "../../runs/spawner.ts";
 import { omemInstallDir, sandboxSupport, type WorkspaceMounts } from "./sandbox.ts";
-import type { OwnSandbox } from "./own-sandbox.ts";
+import { canonical, type OwnSandbox } from "./own-sandbox.ts";
 
-/** `discard`: what the run writes is dropped when it ends, whatever ends it. */
+/** `identity`: whose layer and for which session (sandbox-tmp.ts keptFor). `discard`: what the run writes is dropped when it ends, whatever ends it. */
 export type HomeStore = { root: string; identity: string; home: string; discard?: boolean; privateWork?: boolean };
 /**
  * HOME's layer. With a mount point below HOME, `sources` starts with a stub of HOME's entries instead of
@@ -22,8 +24,12 @@ export function homeStore(data: string, home: string, identity: string): HomeSto
   return { root: join(base, createHash("sha256").update(data).digest("hex")), identity, home };
 }
 
+/** The store of this installation, for what concerns all its layers. */
+export const layerStore = (home: string) => homeStore(canonical(home), canonical(homedir()), "");
+
+const script = () => ["-I", join(omemInstallDir(), "scripts/sandbox-home.py")];
 function call<T>(root: string, action: string, input: object = {}): T {
-  const r = spawnSync("/usr/bin/python3", ["-I", join(omemInstallDir(), "scripts/sandbox-home.py")], {
+  const r = spawnSync("/usr/bin/python3", script(), {
     input: JSON.stringify({ root, action, ...input }), encoding: "utf8", timeout: action === "probe" ? 8000 : undefined,
   });
   if (r.status !== 0) throw new Error(r.error?.message ?? (r.stderr.trim() || "身份层操作失败"));
@@ -89,7 +95,7 @@ export function overlaySupport(store: HomeStore): OverlaySupport {
 /** The same probe: a read-only workspace gets a throwaway layer whenever layers work, with or without HOME's (own-run.ts). */
 export const layersWork = (store: HomeStore) => overlaySupport(store).ok;
 
-/** The store of runs that may write HOME and keep nothing of it (a lent command, a guest's turn): apart from every identity's own layer. */
+/** The store of runs that may write HOME and keep nothing of it (a lent command, a guest's turn): apart from every session's own layer. */
 export const throwawayStore = (store: HomeStore): HomeStore => ({ ...store, root: join(store.root, "throwaway"), discard: true });
 
 /**
@@ -107,17 +113,35 @@ export function backendWriteDirs(box?: OwnSandbox, workspace?: WorkspaceMounts, 
   return [...rw, runDirs?.runDir, runDirs?.artifactDir, ...layeredCaches(box)];
 }
 
-export function homeLayers(store: HomeStore) {
-  return existsSync(store.root) ? call<{ identity: string; bytes: number }[]>(store.root, "list") : [];
+/** What goes over all layers measures and deletes folders: not in the service's own process. */
+async function overAll<T>(store: HomeStore, action: string, input: object, none: T): Promise<T> {
+  if (!existsSync(store.root)) return none;
+  const { stdout } = await execFileAsync("/usr/bin/python3", script(), { input: JSON.stringify({ root: store.root, action, ...input }) });
+  return JSON.parse(stdout) as T;
 }
-export function clearHomeLayer(store: HomeStore) {
-  if (existsSync(store.root)) call(store.root, "clear", { identity: store.identity });
+
+/** What each person's sessions keep in HOME, added up. */
+export async function homeLayers(store: HomeStore) {
+  const people = new Map<string, { identity: string; sessions: number; bytes: number }>();
+  for (const { scope, bytes } of await overAll<{ scope: string[]; bytes: number }[]>(store, "list", {}, [])) {
+    const sum = people.get(scope[0]) ?? { identity: scope[0], sessions: 0, bytes: 0 };
+    people.set(scope[0], { ...sum, sessions: sum.sessions + 1, bytes: sum.bytes + bytes });
+  }
+  return [...people.values()];
 }
+
+/** A person's layers, or those of one session whoever took part in it. A run going on there writes nothing back. */
+export const clearHomeLayers = (store: HomeStore, which: { user: string } | { session: [kind: string, id: string] }) =>
+  overAll(store, "clear", which, true);
+
+/** As the sessions' private /tmp (sandbox-tmp.ts), with more room: package managers keep their downloads here. */
+export const pruneHomeLayers = (store: HomeStore, room = 10 * 1024 ** 3, ageMs = 7 * 86400_000) =>
+  overAll(store, "prune", { room, age: ageMs / 1000 }, true);
 
 /**
  * Opens one run's layer over HOME. `view` replaces the real HOME as the lowest layer (a view without sockets).
  * With mount points below HOME the layer is split (scripts/sandbox-home.py split_home): everything hidden
- * or mounted by the plan is left to the plan, the rest of HOME is writable into the same identity layer.
+ * or mounted by the plan is left to the plan, the rest of HOME is writable into the same session's layer.
  */
 export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string[], ownerDir?: string, view?: string) {
   const inside = (p: string) => p.startsWith(store.home + "/");
