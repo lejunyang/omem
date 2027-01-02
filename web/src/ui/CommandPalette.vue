@@ -29,7 +29,7 @@ const input = ref<HTMLInputElement>();
 const resultList = ref<HTMLElement>();
 const scopeAll = ref(true);
 const searching = ref(false);
-const failure = ref("");
+const failure = ref(""), gaps = ref("");
 const retry = ref(0);
 let opener: Element | null = null;
 
@@ -55,7 +55,7 @@ watch([q, scopeAll, kind, () => state.space, () => state.palette, retry], (_, __
   hits.value = [];
   idHits.value = [];
   active.value = 0;
-  failure.value = "";
+  failure.value = gaps.value = "";
   searching.value = state.palette && !!query;
   if (!searching.value) return;
   const id = idQuery(query);
@@ -67,8 +67,10 @@ watch([q, scopeAll, kind, () => state.space, () => state.palette, retry], (_, __
     if (stale) return;
     if (ids) idHits.value = ids;
     const only = kind.value === "all" ? "" : `&kinds=${kind.value}`;
-    const found = await searchHits<Hit>(`/api/search?q=${encodeURIComponent(id ?? query)}&limit=14${space}${only}`);
+    const data = await get<{ hits: Hit[]; /** 按检索方式没查的。 */ gaps?: string }>(`/api/search?q=${encodeURIComponent(id ?? query)}&limit=14${space}${only}`).catch(() => null);
+    const found = Array.isArray(data?.hits) ? data.hits : null;
     if (stale) return;
+    gaps.value = data?.gaps ?? "";
     if (found) hits.value = found.filter(h => h.type === "requirement" ? pageOn("/code/reqs") : h.type !== "item" || pageOn("/items"));
     if (!found) failure.value = id && ids ? "正文搜索失败。" : "搜索失败。";
     else if (!ids) failure.value = "按编号查找失败。";
@@ -239,6 +241,7 @@ const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ??
         </div>
         <div v-else-if="q.trim() && picking && !rows.length" class="muted small pad">没有可勾选的材料。</div>
         <div v-else-if="q.trim() && !hits.length && !idHits.length" class="muted small pad">没有直接命中。按回车让助理调查。</div>
+        <div v-if="gaps && !searching" class="muted small pad">{{ gaps }}。</div>
       </div>
       <div class="foot muted small">
         <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> {{ picking ? "勾选" : "打开" }} · <kbd>Esc</kbd> {{ picking ? "不勾了" : "关闭" }}</span>

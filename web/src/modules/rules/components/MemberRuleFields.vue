@@ -8,6 +8,7 @@ import CronEditor from "../../runs/components/CronEditor.vue";
 import RuleConditions from "./RuleConditions.vue";
 import type { Action, Rule } from "../lib/rule-model";
 import ItemActionFields from "./ItemActionFields.vue";
+import SectionPick from "../../wiki/components/outline/SectionPick.vue";
 import { state } from "../../../store";
 import { actions, events, fields, metricOps, newAction, newTrigger, ops, triggers } from "../lib/space-rule";
 import { choices, newOwnAction, newOwnTrigger, ownActions, ownConditions, ownTriggers, type OwnOptions } from "../lib/own-rule";
@@ -104,6 +105,7 @@ const docLinks = (text: string) => text.split(/\s+/).filter(Boolean);
           </template>
           <div v-if="own.spaces.length > 1" class="row small"><span class="nowrap">放在</span><UiSelect :model-value="a.space ?? own.spaces[0].id" size="sm" :options="choices(own.spaces)" aria-label="放在哪个空间" @change="v => a.space = v === own!.spaces[0].id ? undefined : v" /></div>
         </template>
+        <SectionPick :model-value="a.section" of="这条规则" @update:model-value="v => a.section = v || undefined" />
       </template>
       <UiSelect v-else-if="a.type === 'context'" v-model="a.context" size="sm" :options="choices(own?.contexts ?? [])" aria-label="哪个关注" />
       <ItemActionFields v-else-if="a.type === 'create-item' || a.type === 'start-flow'" :model-value="a" :space="form.spaceId" />

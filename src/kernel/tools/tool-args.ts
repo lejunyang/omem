@@ -125,15 +125,24 @@ export function parseArgs<S extends z.ZodType>(schema: S, args: unknown): z.ZodS
   return again;
 }
 
+/** A union only says that nothing fit: what is wrong is in the branch that got past its outside. */
+function closest(i: z.core.$ZodIssue): z.core.$ZodIssue[] {
+  const near = i.code === "invalid_union" ? i.errors.find((b) => b.some((x) => x.path.length || x.code === "unrecognized_keys")) : undefined;
+  return near ? near.flatMap((x) => closest({ ...x, path: [...i.path, ...x.path] })) : [i];
+}
+
+const TYPES: Record<string, string> = { number: "数字", int: "整数", string: "文字", boolean: " true 或 false", array: "一个列表", object: "一组名字和值", record: "一组名字和值" };
+
 /** zod's issues in Chinese where zod's own wording was left (a tool's own message stays as written). */
 export function issuesText(issues: z.core.$ZodIssue[]) {
-  return issues.map((i) => {
+  return issues.flatMap(closest).map((i) => {
     const at = i.path.join(".") || "参数";
-    const own = !/^(Invalid input|Too big|Too small|Invalid option|Unrecognized key)/.test(i.message);
+    const own = !/^(Invalid input|Invalid key|Too big|Too small|Invalid option|Unrecognized key)/.test(i.message);
     if (own) return `${at}: ${i.message}`;
-    const x = i as z.core.$ZodIssue & { input?: unknown; origin?: string; maximum?: number | bigint; minimum?: number | bigint; expected?: string; values?: unknown[] };
-    if (i.code === "invalid_type" && x.input === undefined) return `缺少必填参数 ${at}`;
-    if (i.code === "invalid_type") return `${at} 的类型不对：要 ${x.expected}`;
+    const x = i as z.core.$ZodIssue & { origin?: string; maximum?: number | bigint; minimum?: number | bigint; expected?: string; values?: unknown[] };
+    // The value itself is not in the issue, only what it was.
+    if (i.code === "invalid_type" && i.message.endsWith("received undefined")) return `缺少必填参数 ${at}`;
+    if (i.code === "invalid_type") return `${at} 的类型不对：要${TYPES[x.expected ?? ""] ?? ` ${x.expected}`}`;
     if (i.code === "too_big" && x.origin === "string") return `${at} 太长：最多 ${x.maximum} 个字，请缩短后重交`;
     if (i.code === "too_big" && x.origin === "array") return `${at} 太多：最多 ${x.maximum} 项`;
     if (i.code === "too_big") return `${at} 太大：最大 ${x.maximum}`;
@@ -141,6 +150,11 @@ export function issuesText(issues: z.core.$ZodIssue[]) {
     if (i.code === "too_small" && x.origin === "array") return `${at} 至少要 ${x.minimum} 项`;
     if (i.code === "too_small") return `${at} 太小：最小 ${x.minimum}`;
     if (i.code === "invalid_value" && x.values) return `${at} 只能是 ${x.values.map((v) => JSON.stringify(v)).join(" / ")}`;
+    if (i.code === "invalid_key") {
+      const names = i.issues.flatMap((n) => (n.code === "invalid_value" ? n.values : []));
+      return `${i.path.slice(0, -1).join(".") || "参数"} 里没有 ${String(i.path.at(-1))} 这一项${names.length ? `，只能是 ${names.join(" / ")}` : ""}`;
+    }
+    if (i.code === "unrecognized_keys") return `${at} 不认识 ${i.keys.join("、")}`;
     return `${at}: ${i.message}`;
   }).join("; ");
 }

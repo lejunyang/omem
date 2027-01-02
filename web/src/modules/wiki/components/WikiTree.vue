@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { navAncestors, defaultOpen, flattenNav, type NavNode, type NavRow } from "../lib/wikiTree";
+import { navAncestors, defaultOpen, flattenNav, navTarget, type NavNode, type NavRow } from "../lib/wikiTree";
 import VirtualList from "../../../ui/VirtualList.vue";
 import WikiTreeRow from "./WikiTreeRow.vue";
 
@@ -82,16 +82,17 @@ const key = (r: NavRow) => r.key;
 // Bring the page being read into view (a long folder keeps it far down the list).
 const list = ref<{ scrollToIndex: (index: number, align?: "start" | "center") => Promise<void> } | null>(null);
 const root = ref<HTMLElement>();
+const isCurrent = (r: NavRow) => r.node.slug === props.current || navTarget(r.node) === props.current;
 async function showCurrent() {
   await nextTick();
-  const i = rows.value.findIndex((r) => r.node.slug === props.current);
+  const i = rows.value.findIndex(isCurrent);
   if (i < 0) return;
   if (rows.value.length > 150) list.value?.scrollToIndex(i, "center");
   else root.value?.querySelector<HTMLElement>(".node.on")?.scrollIntoView({ block: "nearest" });
 }
 onMounted(showCurrent);
 watch(() => props.current, showCurrent);
-watch(() => rows.value.findIndex(r => r.node.slug === props.current), (i, before) => {
+watch(() => rows.value.findIndex(isCurrent), (i, before) => {
   if (i >= 0 && before < 0 && !props.filter) void showCurrent();
 });
 </script>

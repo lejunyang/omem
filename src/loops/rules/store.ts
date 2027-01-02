@@ -23,6 +23,7 @@ export { checkFollowUpTrigger, maySetFollowUp, requireRuleSlot } from "./members
 import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { moveRuleWorkFiles } from "../../context/sources/work.ts";
+import { pickedSection } from "../../context/wiki/outline/asked.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 import { extend, extensions } from "../../kernel/modules/extension-points.ts";
 import { getContext } from "../intake/listen.ts";
@@ -278,6 +279,9 @@ export async function persistRule(app: App, input: RuleSaveInput, by: "user" | "
     if (a.type === "guest") requireGuestSpec(app, a.spec);
     if (a.type === "agent") for (const field of ["template", "docTemplate"] as const)
       requireTemplate(app, a[field], field, existing?.actions.flatMap(x => x.type === "agent" ? x[field] ?? [] : []).find(id => id === a[field]));
+    // One set before stays, even if the section is gone since: the rule then starts as if none were set.
+    if (a.type === "agent" && a.section && !existing?.actions.some(x => x.type === "agent" && x.section === a.section))
+      a.section = (await pickedSection(app, opts.forUser ?? actor ?? (await hostAccount(app)).userId, a.section, a.space ?? r.spaceId)).ref;
     if (a.type === "agent" || a.type === "watch") {
       if (a.type === "agent" && a.space) await getSpace(app, a.space);
       // The backend must exist and offer the model and effort (checked against its last detection).

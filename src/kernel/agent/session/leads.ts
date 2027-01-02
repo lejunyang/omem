@@ -29,6 +29,8 @@ export type TurnLeadsInput = About & {
   exclude: ReadonlySet<string>;
   conversationId: string | null;
   limit: number;
+  /** The Wiki outline section to look in first, `<space>/<section id>`: set on the group, the rule or the flow. */
+  section?: string;
 };
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
@@ -48,7 +50,7 @@ export function refsIn(text: string): Set<string> {
 }
 
 /** Never for a guest, nor for a run that can open nothing. What was listed is kept with the run (`runId`), to be held against what it went on to use. */
-async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "tools" | "recall" | "contextBase">, wait: keyof typeof WAIT_MS, turn: Pick<TurnLeadsInput, keyof About | "continuing" | "exclude" | "conversationId" | "limit">): Promise<TurnLead[]> {
+async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "tools" | "recall" | "contextBase">, wait: keyof typeof WAIT_MS, turn: Pick<TurnLeadsInput, keyof About | "continuing" | "exclude" | "conversationId" | "limit" | "section">): Promise<TurnLead[]> {
   const materials = prep.tools.has("read_source"), pages = prep.tools.has("read_page");
   if (!app.config.search.opening.enabled || !turn.limit || !prep.recall || !turn.about || !(materials || pages)) return [];
   const input: TurnLeadsInput = { ...turn, runId, spaceId: prep.recall.sourceSpace, readable: prep.contextBase.readable, userId: prep.recall.userId, materials, pages };
@@ -68,7 +70,7 @@ async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "too
 }
 
 /** `told`: what the message puts before the agent anyway. `continuing`: the agent session goes on, its earlier turns were given some. */
-type Turn = About & { told: string; continuing: boolean };
+type Turn = About & { told: string; continuing: boolean; section?: string };
 
 export async function leadsForTurn(app: App, runId: string, threadId: string, prep: PreparedRun, { told, ...turn }: Turn): Promise<TurnLead[]> {
   const { first, later } = app.config.search.opening;

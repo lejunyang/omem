@@ -77,6 +77,8 @@ export type Hit = {
   matchedAsk?: string;
   /** The heading of the part of a page its snippet is from ("" before the first). */
   section?: string;
+  /** Filed in the outline section this was asked in. */
+  filed?: true;
   /** A share entry's hit whose Feishu access is not known yet: title and hint only, no text (entry-hits.ts). */
   access?: "check";
   /** What kind of thing it is, for one found by its rows (rows/kinds.ts): a page that is a case says so. */
@@ -87,6 +89,8 @@ export type Hit = {
 
 export type SearchOptions = PlanPatch & ScopeInput & {
   userId: string;
+  /** Asked in this outline section of `home` (wiki/outline): what is filed there goes first, and comes back marked (`filed`). */
+  section?: string;
   /** A delegated tool call must satisfy both readers before deduplication, reranking and truncation. */
   readers?: readonly string[];
   /** Additional sharing rules for sending candidates to a plugin (federation). */
@@ -525,6 +529,11 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const visibleHits = opts.shared ? poolHits.filter(await opts.shared.filter(poolHits)) : poolHits;
   const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces, opts.readers);
   const unopened = await unopenedWikiPages(app, Date.now(), { hits: weighed, query });
+  if (opts.section && opts.home) {
+    const filed = new Set((await searchRows<{ item: string }>(app, "section",
+      "select distinct item from search_rows where space_id = ? and section = ?", opts.home, opts.section)).map(r => r.item));
+    for (const h of weighed) if (filed.has(h.id)) h.filed = true;
+  }
   const lean = (h: Hit) => scope.lean(h) * (h.type === "page" && unopened.has(h.id) ? UNOPENED_PAGE_WEIGHT : 1);
   for (const h of weighed) h.score *= lean(h);
   weighed.sort((a, b) => b.score - a.score);

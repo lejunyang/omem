@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { HttpError, json, truncate } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
@@ -7,9 +8,13 @@ import { closedClassOf } from "../../../kernel/modules/context-classes.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { space } from "../../../kernel/tools/scope.ts";
+import { visibleRefText } from "../../sources/tools/resolve.ts";
+import { sectionNamed } from "../outline/asked.ts";
+import { contentsText, openContents } from "../outline/contents.ts";
 import { sectionPages } from "../outline/pages.ts";
-import { sectionIdSchema } from "../outline/schema.ts";
+import type { Section } from "../outline/schema.ts";
 import { listSections } from "../outline/sections.ts";
+import { fieldFilters, fieldsText, filterPages, pageFields } from "../outline/values.ts";
 import { buildNav, folderOf, type NavNode } from "../store.ts";
 import { listPages, pagesWrittenAfter, type PageSummary } from "./storage.ts";
 
@@ -19,7 +24,8 @@ export const pageListQuery = z.object({
   direct: z.boolean().optional().describe("只列目录直属页面，不填 folder 时只列顶层"),
   detail: z.enum(["compact", "brief", "full"]).optional().describe("compact 只列路径和标题，brief 带 30 字摘要，full 默认带 100 字摘要。三档都保留状态提示"),
   query: z.string().trim().min(1).max(200).optional().describe("按路径、标题、摘要或用户问法筛选。可不指定目录或栏目，直接找深层页面"),
-  section: sectionIdSchema.optional().describe("只列归入这个栏目 id 的页面，旧页可能还没有归栏"),
+  section: z.string().min(1).max(200).optional().describe("只列归入这个栏目的页面，写栏目名或 id，旧页可能还没有归栏"),
+  fields: fieldFilters.optional().describe("按栏目写的字段筛，和 section 一起传，几条都要满足。例如 [{name: '生效日期', from: '2026-12-01'}]。按日期或数字筛时从小到大排"),
   limit: z.number().int().min(1).max(300).optional().describe("每批最多列几页，默认 150，大库概况里的顶层页默认 20"),
   offset: z.number().int().min(0).optional().describe("跳过几页，续查时保留其他条件"),
   folder_offset: z.number().int().min(0).optional().describe("只看全库的目录概况，跳过几个目录。与页面筛选、翻页参数分开使用"),
@@ -54,7 +60,7 @@ function overview(pages: PageSummary[], sections: ReturnType<typeof listSections
   return lines.join("\n");
 }
 
-function rows(pages: PageSummary[], q: Query, asOf?: string, top = false) {
+function rows(pages: PageSummary[], q: Query, asOf?: string, top = false, said?: (slug: string) => string) {
   if (!pages.length) return "（无）";
   const names = new Map<string, number>();
   for (const p of pages) {
@@ -69,6 +75,7 @@ function rows(pages: PageSummary[], q: Query, asOf?: string, top = false) {
       `- ${p.slug}`, p.title ? `「${singleLine(p.title)}」` : "",
       summary && p.summary ? "：" + truncate(singleLine(p.summary), summary) : "",
       same > 1 && p.title ? `（同名 ${same} 页，按路径区分）` : "",
+      said?.(p.slug) ?? "",
       p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : "",
       asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : "",
     ].join("");
@@ -79,11 +86,24 @@ function rows(pages: PageSummary[], q: Query, asOf?: string, top = false) {
   return shown.join("\n");
 }
 
+/** 正在清除内容的页面，标题和正文都不再给人看。 */
+export const maskedPages = async (app: App, space: string) => (await all<{ ref: string }>(app.db,
+  `select e.ref from erasure_items e join pages p on p.id=e.ref
+     where p.space_id=? and e.kind='page' and e.state in ('rewrite','masked')`, space)).map(r => r.ref);
+
+/** 打开一栏时跟在页面后面的现查内容，翻页和筛选时不再重复。没有 contents 的栏目是空的。 */
+async function opened(ctx: ToolContext, id: string, q: Query, section?: Section) {
+  if (!section?.contents || q.offset || q.query || q.fields) return "";
+  const text = contentsText(ctx.app, await openContents({ app: ctx.app, readers: readersFor(ctx), spaces: ctx.spaces, tools: ctx.tools }, id, section));
+  return text && `\n\n这一栏另外现查出来的：\n\n${await visibleRefText(ctx, text)}`;
+}
+
 export async function listWikiPages(ctx: ToolContext, q: Query) {
   if (ctx.view?.noPages) return "（这次不看 Wiki 页面）";
   const id = await space(ctx, q.space);
   if (ctx.view && (q.section || q.query)) throw new HttpError(400, "回放中不能按当前栏目或问法筛选，请用 folder 查目录");
   if (q.section && !moduleEnabled("wiki")) throw new HttpError(400, "Wiki 栏目未启用");
+  if (q.fields && !q.section) throw new HttpError(400, "字段是栏目自己起的，按字段筛要同时给 section");
   const scoped = q.folder !== undefined || q.direct || q.section || q.query;
   if (q.folder_offset !== undefined && (scoped || q.limit !== undefined || q.offset !== undefined))
     throw new HttpError(400, "folder_offset 单独翻阅目录。要列页面时请去掉它，改用 offset 翻页");
@@ -94,15 +114,12 @@ export async function listWikiPages(ctx: ToolContext, q: Query) {
   const shared = readersFor(ctx).length > 1 || ctx.role === "guest" || ctx.role === "gatekeeper";
   const listed = (await listPages(app, id, ctx.userId)).filter(p => !closedClassOf("pages", p) && !(shared && p.visibility === "private"));
   const hidden = await pagesWrittenAfter(app, asOf, listed.map(p => `${id}/${p.slug}`));
-  const masked = await all<{ ref: string }>(app.db,
-    `select e.ref from erasure_items e join pages p on p.id=e.ref
-       where p.space_id=? and e.kind='page' and e.state in ('rewrite','masked')`, id);
-  for (const row of masked) hidden.add(row.ref);
+  for (const ref of await maskedPages(app, id)) hidden.add(ref);
   const pages = listed.filter(p => !hidden.has(`${id}/${p.slug}`)).map(p =>
     asOf && p.updatedAt > asOf ? { ...p, title: "", summary: "", staleSources: 0 } : p);
-  if (!pages.length) return "（这个空间还没有页面）";
+  const sections = () => ctx.view ? [] : listSections(app, id), section = q.section ? sectionNamed(sections(), q.section) : undefined;
+  if (!pages.length) return "（这个空间还没有页面）" + await opened(ctx, id, q, section);
 
-  const sections = () => ctx.view ? [] : listSections(app, id);
   if (q.folder_offset !== undefined) return overview(pages, sections(), q.folder_offset);
   if (!scoped && pages.length > 80) {
     const top = pages.filter(p => !p.slug.includes("/"));
@@ -110,10 +127,17 @@ export async function listWikiPages(ctx: ToolContext, q: Query) {
   }
   const folder = q.folder?.replace(/^\/+|\/+$/g, "");
   let list = pages.filter(p => q.direct ? folderOf(p.slug) === (folder ?? "") : !folder || p.slug.startsWith(folder + "/"));
+  let said: ((slug: string) => string) | undefined, unsaid = 0;
   if (q.section) {
-    const slugs = new Set((await sectionPages(app, id, !list.some(p => p.visibility === "private")))
-      .filter(p => p.section === q.section).map(p => p.slug));
-    list = list.filter(p => slugs.has(p.slug));
+    const inside = new Map((await sectionPages(app, id, !list.some(p => p.visibility === "private")))
+      .filter(p => p.section === (section?.id ?? q.section)).map(p => [p.slug, p]));
+    list = list.filter(p => inside.has(p.slug));
+    if (q.fields && !section) throw new HttpError(404, `没有栏目 ${q.section}`);
+    if (section?.fields || q.fields) {
+      const values = await pageFields(app, id, section!, list.map(p => inside.get(p.slug)!));
+      if (q.fields) ({ pages: list, unsaid } = filterPages(section!, list, values, q.fields));
+      said = slug => { const text = fieldsText(values.get(slug) ?? []); return text && `（${text}）`; };
+    }
   }
   if (q.query) {
     const raw = normalize(singleLine(q.query));
@@ -127,10 +151,11 @@ export async function listWikiPages(ctx: ToolContext, q: Query) {
         .some(text => typeof text === "string" && normalize(singleLine(text)).includes(query));
     });
   }
+  const rest = (unsaid ? `\n另有 ${unsaid} 页没写好这几项，没法按它筛，给这一项传 missing: true 可以列出来。` : "") + await opened(ctx, id, q, section);
   if (!list.length) {
-    if (q.query || q.section) return "没有匹配的页面。" + (q.section ? "旧页可能还未归栏，可去掉 section 再查。" : "");
+    if (q.query || q.section) return "没有匹配的页面。" + (q.section ? "旧页可能还未归栏，可去掉 section 再查。" : "") + rest;
     return `${folder ? `目录 ${folder}` : "这里"}没有页面。\n${overview(pages, sections())}`;
   }
   const head = !scoped && pages.length > 20 ? `目录概况：\n${overview(pages, sections())}\n\n` : "";
-  return head + rows(list, q, asOf);
+  return head + rows(list, q, asOf, false, said) + rest;
 }

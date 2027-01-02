@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { get, post } from "../../../../api";
 import { confirmDialog } from "../../../../lib/dialog";
 import { openCitation, toast } from "../../../../store";
@@ -10,7 +10,8 @@ import { fieldKinds, type Section } from "../../lib/outline";
 
 type Row = { title: string; slug: string; example: boolean; orphan: boolean; revision?: string };
 type Inventory = { total: number; pending: number; orphans: number; base: string; rows: Row[]; after?: string; matches: number };
-const props = defineProps<{ space: string; sections: Section[]; editable: boolean }>();
+/** `expanded`：进来就是为了归栏，直接展开。 */
+const props = defineProps<{ space: string; sections: Section[]; editable: boolean; expanded?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 const open = ref(false);
 const query = ref("");
@@ -51,6 +52,7 @@ function first() {
   void load();
 }
 watch([open, () => props.sections.map(s => s.base).join(",")], first);
+onMounted(() => { open.value = !!props.expanded; });
 onBeforeUnmount(() => { ++seq; });
 
 async function file() {
@@ -77,7 +79,7 @@ async function file() {
 </script>
 
 <template>
-  <details class="filing" @toggle="open = ($event.target as HTMLDetailsElement).open">
+  <details class="filing" :open="open" @toggle="open = ($event.target as HTMLDetailsElement).open">
     <summary>检查旧页归属</summary>
     <div class="content">
       <p class="small muted">只看本空间可归栏的普通知识页和案例。可按标题或路径筛选，点击标题核对原文。</p>

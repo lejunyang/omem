@@ -9,6 +9,7 @@ import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
+import SectionPick from "../../wiki/components/outline/SectionPick.vue";
 
 export type Policy = "ingest" | "involved" | "store" | "skip";
 /** One chat from `GET /api/lark/captured` (src/adapters/channels/lark/lark-personal.ts `capturedChats`). */
@@ -26,7 +27,7 @@ export type CapturedChat = {
   spaceId: string;
   backfilling: boolean;
   /** What the chat's own commands set for the bot's answers there; only what differs from the default. */
-  answering?: { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string; guestSpec?: string } | null;
+  answering?: { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string; guestSpec?: string; section?: string } | null;
 };
 
 /**
@@ -90,6 +91,7 @@ function guestOptions(c: CapturedChat) {
   const list = guestSpecs.value.map((s) => ({ value: s.name, label: s.name, hint: s.description }));
   return [{ value: "", label: "不用" }, ...list, ...(bound && !list.some((o) => o.value === bound) ? [{ value: bound, label: bound, hint: "档案已不可用" }] : [])];
 }
+const setSection = (c: CapturedChat, section: string) => call(c, "policy", { section: section || null }, section ? "之后这个群的对话先看这一栏" : "不再先看哪一栏");
 const setGuest = (c: CapturedChat, spec: string) => call(c, "policy", { guestSpec: spec || null }, spec ? `访客提问由 ${spec} 回答` : "已清除访客档案");
 </script>
 
@@ -124,6 +126,7 @@ const setGuest = (c: CapturedChat, spec: string) => call(c, "policy", { guestSpe
                 <span class="muted">访客档案</span>
                 <UiSelect :model-value="c.answering?.guestSpec ?? ''" variant="inline" size="sm" :aria-label="`${oneLine(c.name)} 的访客档案`" :options="guestOptions(c)" @change="(v) => setGuest(c, v as string)" />
               </div>
+              <SectionPick v-if="isGroup(c)" :model-value="c.answering?.section" variant="inline" :of="oneLine(c.name)" @update:model-value="v => setSection(c, v)" />
               <div class="meta muted small">
                 <span>{{ kindLabel[c.kind] ?? c.kind }}</span>
                 <span v-if="c.muted">免打扰</span>

@@ -6,6 +6,8 @@ import type { Hit } from "../search.ts";
 import type { KindPlan, PlanPatch } from "./plan.ts";
 
 const DAY = 86_400_000;
+/** 在一个栏目里查时，归在这一栏的乘几：一路里排在最后的，也和别处排第一的差不多。 */
+const FILED = 2;
 
 /** 一条内容叫什么，从小类到大类。材料按它的种类叫（doc、chat、code…），其余按 context 种类叫，`sources` 是全部材料。 */
 const materialNames = (kind: string, uri?: string) => [...classify("sources", { kind, uri }), kind, "sources"];
@@ -24,6 +26,8 @@ export type ScopeInput = Pick<PlanPatch, "kinds" | "here"> & {
   only?: readonly string[];
   /** 只要这之后说的、改过的。 */
   since?: string;
+  /** 这一次读不开的，写行里的种类。不写进检索方式，免得哪一层设了什么又把它放开。 */
+  closed?: readonly string[];
   /** 发起的空间。 */
   home?: string;
 };
@@ -64,7 +68,7 @@ export function searchScope(o: ScopeInput, at = Date.now()) {
       for (const p of apart) if (o.kinds?.[p.names[0]] !== undefined) skip.push(...(wanted(p.names) ? aged(p.names, { ...p.rule, kind }) : [{ ...p.rule, kind }]));
     }
   }
-  const rows = (def: SearchKind) => openKinds(def.kind).filter(k => wanted(rowNames(k)));
+  const rows = (def: SearchKind) => openKinds(def.kind).filter(k => !o.closed?.includes(k) && wanted(rowNames(k)));
   return {
     /** 有没有哪种材料要查。 */
     materials: materials.size > 0,
@@ -78,7 +82,7 @@ export function searchScope(o: ScopeInput, at = Date.now()) {
     lean(h: Hit): number {
       const { weight = 1, halfLife } = plan(namesOf(h));
       const age = halfLife && h.at ? Math.max(0, at - Date.parse(h.at)) / DAY : 0;
-      return weight * (halfLife ? 0.5 + 0.5 * 0.5 ** (age / halfLife) : 1) * (o.home && h.spaceId === o.home ? o.here ?? 1 : 1);
+      return weight * (halfLife ? 0.5 + 0.5 * 0.5 ** (age / halfLife) : 1) * (o.home && h.spaceId === o.home ? o.here ?? 1 : 1) * (h.filed ? FILED : 1);
     },
     /** 每类最多几条，问一条算一条。点名要查的不受限。`spread`：先多留几倍，最后再收紧。平常的条数按小类各算各的，另设的按设的那一类算。 */
     room(spread = 1) {

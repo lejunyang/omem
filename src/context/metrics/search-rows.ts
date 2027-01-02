@@ -6,7 +6,7 @@ import { type IndexRow, type OpenHit, registerSearchKind, type RowPlace } from "
 import { asksSaid } from "../search/rows/words.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { pointable } from "../sources/products/links.ts";
-import { acceptsDefinitions } from "../wiki/outline/records.ts";
+import { acceptsDefinitions } from "./accepts.ts";
 import { pageSections } from "../wiki/pages/search-rows.ts";
 import { publishedDefinition } from "../wiki/records/indexed.ts";
 import { DEF_DIR, type DefinitionHead, parseDefinition } from "./definitions.ts";

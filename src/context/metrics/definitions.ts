@@ -6,7 +6,7 @@ import { readableSourceIds } from "../../kernel/identity/visibility.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { clashes, keysFor, matching, mention, nameIssues, tableName, tableOf, verifyIdentity, type Subject } from "./identity.ts";
 import { citeCounts } from "../sources/links/cites.ts";
-import { acceptsDefinitions } from "../wiki/outline/records.ts";
+import { acceptsDefinitions } from "./accepts.ts";
 import { publishedDefinition } from "../wiki/records/indexed.ts";
 
 export { definitionKey } from "./identity.ts";

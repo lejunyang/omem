@@ -16,6 +16,7 @@ import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { state, toast } from "../../../store";
+import SectionPick from "../../wiki/components/outline/SectionPick.vue";
 
 /**
  * Flows (docs/v2/loops/flows.md) are made by talking: the owner says how a kind of work goes, the assistant
@@ -74,7 +75,7 @@ const home = computed(() => (spaces.value.find((s) => s.id === state.space) ?? s
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 const homeName = computed(() => spaceName(home.value));
 type Step = { id: string; tiers?: string[]; name: string; carrier: string; gate: string; done: string; when: string; needs: string[]; ai?: string; time?: string; budget?: string };
-type Reading = { ok: boolean; id?: string; name?: string; description?: string; problem?: string; stages?: Step[]; repeatDescription?: string; unavailableReferences?: UnavailableReference[]; unavailableChecks?: UnavailableCheck[]; /** Reads well, but is not theirs to save: why. */ refused?: string | null; space?: string | null; hints?: string[]; levels?: { id: string; label: string }[] };
+type Reading = { ok: boolean; id?: string; name?: string; description?: string; problem?: string; stages?: Step[]; repeatDescription?: string; unavailableReferences?: UnavailableReference[]; unavailableChecks?: UnavailableCheck[]; /** Reads well, but is not theirs to save: why. */ refused?: string | null; space?: string | null; section?: string | null; hints?: string[]; levels?: { id: string; label: string }[] };
 const template = `# id 用小写字母、数字和连字符；保存后保持不变。
 id: my-flow
 name: 我的流程
@@ -343,6 +344,7 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
           <span class="muted small">{{ shown?.space ? `${spaceName(shown.space)}里有“改流程”权限的人能改，只用于这个空间和下属仓库` : "各空间都能用，需要“改通用流程”权限才能改" }}</span>
         </div>
         <p v-else-if="!editable" class="muted small">{{ current?.definition?.space ? `这份流程归「${spaceName(current.definition.space)}」，需要该空间的“改流程”权限。` : `这是通用流程，需要“改通用流程”权限。${spaces.length ? "想按自己团队的做法改，复制一份。" : ""}` }}</p>
+        <SectionPick v-if="!reading?.problem && (editable || shown?.section)" :model-value="shown?.section" of="这份流程" :disabled="busy || !editable" @update:model-value="v => (raw = setFlowKey(raw, 'section', v || undefined))" />
         <FlowSource v-if="selected && current?.definition?.from" :id="selected" />
         <ul v-if="shown?.hints?.length" class="hints small"><li v-for="h in shown.hints" :key="h">{{ h }}。</li></ul>
         <p v-if="shown?.description" class="muted desc">{{ shown.description }}</p>
@@ -415,6 +417,8 @@ onBeforeUnmount(() => { ++validationSeq; ++listSeq; clearTimeout(timer); window.
                 <dd><code>true</code> 是必须有的一段：在事项上改步骤时，只有空间的管理者能去掉它、改它的关卡，它也不会变成直接开始。</dd>
                 <dt><code>space</code></dt>
                 <dd>写在最外层：归哪个空间，那里的管理者能改，只能用在它和它下面的仓库。</dd>
+                <dt><code>section</code></dt>
+                <dd>写在最外层：每一段开头列的材料，先从 Wiki 的哪一栏里挑，写成 <code>空间/栏目 id</code>，在上面“先看栏目”里选就行。</dd>
                 <dt><code>ai</code></dt>
                 <dd>这一段的运行用哪一档模型：<code>strong</code> 好的、<code>standard</code> 中档、<code>cheap</code> 省的（各用哪个模型在 设置 → 后端与模型 → 默认 AI 与档位 里配）。加 <code>escalate: { to: strong, max: 2 }</code>，交不出结果或拿不准时换那一档重做，每轮最多 2 次。</dd>
                 <dt><code>at</code>、<code>window</code></dt>

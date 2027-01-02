@@ -14,7 +14,7 @@ import { bindSourceAddress, sourceAddress } from "../../shared/addresses/source.
 import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
 import type { Source } from "../../sources/store.ts";
 import { evidenceText } from "../pages/links.ts";
-import { acceptsDefinitions } from "../outline/records.ts";
+import { acceptsDefinitions } from "../../metrics/accepts.ts";
 import { definitionBinding, definitionSnapshot, definitionMatches, storeDefinition, type Files } from "./files.ts";
 
 type Contact = { id: string; address: Address };

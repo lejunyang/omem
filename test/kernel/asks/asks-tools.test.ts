@@ -48,7 +48,8 @@ describe("question writing tools", () => {
     expect(await all(ctx.app.db, "select id from memories")).toHaveLength(1);
     const after = await getMemory(ctx.app, m.id);
     expect({ ...after, asks: before.asks, updatedAt: before.updatedAt }).toEqual(before);
-    expect(await all(ctx.app.db, "select part,hex(embedding) vector from search_rows where item=? order by id", m.id)).toEqual([{ part: "body", vector: "0102" }, { part: "ask", vector: "" }]);
+    const rows = await all<{ part: string; embedding: Uint8Array | null }>(ctx.app.db, "select part,embedding from search_rows where item=? order by id", m.id);
+    expect(rows.map(r => [r.part, r.embedding && [...r.embedding]])).toEqual([["body", [1, 2]], ["ask", null]]);
     expect((await readPage(ctx.app, "personal", p.slug)).body).toBe(p.body);
     expect((await readPage(ctx.app, "personal", p.slug)).meta.aliases).toEqual(["old"]);
     expect(await all(ctx.app.db, "select * from run_events where run_id=? and type='tool-write'", ctx.runId!)).toHaveLength(2);

@@ -14,6 +14,7 @@ import RuleConditions from "../components/RuleConditions.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import AiDefaults from "../../agent/components/AiDefaults.vue";
 import TemplateSelect from "../../agent/components/answer/TemplateSelect.vue";
+import SectionPick from "../../wiki/components/outline/SectionPick.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -300,6 +301,7 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
                 <span>文档模板</span>
                 <TemplateSelect use="document" :model-value="a.docTemplate" :spec="a.spec" size="sm" @update:model-value="(v) => ((a.docTemplate = v || undefined), touch())" />
               </div>
+              <SectionPick :model-value="a.section" of="这条规则" @update:model-value="(v) => ((a.section = v || undefined), touch())" />
               <div v-if="isOwner && options.categories?.length" class="field">
                 <span>任务类别</span>
                 <UiSelect :model-value="a.category ?? ''" :options="categoryOptions(a.spec)" size="sm" aria-label="任务类别" @update:model-value="v => { a.category = v || undefined; touch(); }" />

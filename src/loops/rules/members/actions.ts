@@ -80,7 +80,7 @@ export async function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEven
     kind: "agent", spaceId, userId, lane: "lane" in slot ? slot.lane ?? null : null,
     title: truncate(`规则「${rule.name}」：${m?.text.replace(/\s+/g, " ") ?? e.doc?.title ?? e.object?.title ?? e.omem?.title ?? "定时"}`, 80),
     input: {
-      spec: "assistant", task, lark, hideThinking: true,
+      spec: "assistant", task, lark, hideThinking: true, section: a.section,
       assistantScope: { spaces: null, userId, denyTools: unattendedDenied(), lark },
       ...(reply === "auto" ? { replyAt: { ...at!, inThread: a.ownTopic || !!m!.topicId } } : {}),
       ...(reply === "none" ? {} : { ownReply: at }),

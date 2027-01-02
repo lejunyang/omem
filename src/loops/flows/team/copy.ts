@@ -10,7 +10,7 @@ import { requireFlowEdit } from "./access.ts";
 
 /** 存一份流程。带插件执行动作的先发卡给实例主人，批准了才存。 */
 export async function submitFlow(app: App, id: string, raw: string, userId: string) {
-  const f = await parseFlowForSave(app, raw);
+  const f = await parseFlowForSave(app, raw, userId);
   if (f.id !== id) throw new HttpError(400, "路径 id 必须与流程定义 id 相同");
   await requireFlowEdit(app, userId, id, f);
   if (hasRunner(f) && !await runnerApproved(app, f)) return { askId: (await proposeFlow(app, raw, { actor: "owner", userId })).id };

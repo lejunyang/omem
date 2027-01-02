@@ -7,9 +7,12 @@ import { z } from "zod";
 import { indexBranch } from "../../loops/coding/branch/worktree-index.ts";
 import type { App } from "../../core/app.ts";
 import { knowledgeFamily } from "../../core/spaces.ts";
+import { personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { hitFilter, visibleHits } from "../../kernel/identity/visibility.ts";
 import { browserContext, browserContextSchema } from "../../context/search/browser/browser-context.ts";
+import { planGaps } from "../../context/search/plan/change.ts";
+import { planFor } from "../../context/search/plan/layers.ts";
 import { search } from "../../context/search/search.ts";
 import { entryResolver } from "../../context/sources/shared/access.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -51,7 +54,12 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
     // Share entries the signed-in person may read (docs/v2/restructure/proposals.md §2.5): search works them out for them,
     // nothing in the request turns them on or names them; their hits are checked through the entry's space.
     const entryOf = entryResolver(app);
-    const found = await visibleHits(app, who(req), await search(app, o.q, { userId: who(req), spaces, only: o.kinds?.split(","), limit: o.limit ?? 30, perSource: 2, visible: await hitFilter(app, who(req), entryOf), entries: true }), entryOf);
-    return { hits: await presentHits(app, found, o.q), branch };
+    // 选了一个空间就按那个空间的检索方式，没选或选了几个按本人个人空间的，和在私聊里问助手一样。
+    const from = o.space && o.space !== "*" && !o.space.includes(",") ? o.space : personalSpaceId(who(req));
+    const only = o.kinds?.split(","), plan = await planFor(app, { spaceId: from, asked: only });
+    const found = await visibleHits(app, who(req), await search(app, o.q, { ...plan, userId: who(req), spaces, only, limit: o.limit ?? 30, perSource: 2, visible: await hitFilter(app, who(req), entryOf), entries: true }), entryOf);
+    // 看不到的空间怎么设的不说。
+    const gaps = !permitted || permitted.includes(from) ? planGaps(plan, only) : "";
+    return { hits: await presentHits(app, found, o.q), branch, ...(gaps && { gaps }) };
   }));
 }

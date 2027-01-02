@@ -8,7 +8,7 @@ import { spaceDir } from "../../../src/core/spaces.ts";
 import { moveWorkFile, writeWorkFile } from "../../../src/context/sources/work.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { pageBase, buildNav, folderOverview, listPages, movePages, organizeNeeds, pageContext, readPage, restoreAliases, rewriteLinks, serializePage, staleDetail, syncWiki, writePage } from "../../../src/context/wiki/store.ts";
-import { ancestors, defaultOpen, flattenNav, navAncestors, withRecordFolders } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
+import { ancestors, defaultOpen, flattenNav, navAncestors, navTarget, withRecordFolders } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
 import { testApp } from "../../helpers.ts";
 
 const page = (app: Awaited<ReturnType<typeof testApp>>, slug: string, title: string, body = "正文", extra: Record<string, unknown> = {}) =>
@@ -37,15 +37,15 @@ describe("wiki folder tree", () => {
     const nav = buildNav(["foo", "zz/index", "zz/guide", "bugs/one", "bugs/sub/index", "analysis/report", "other/a"]
       .map(slug => ({ slug, title: slug, staleSources: 0 })), [
       { id: "intro", name: "业务与产品", folder: "zz" },
-      { id: "data", name: "分析", folder: "analysis", definitions: true, views: ["lines"] },
-      { id: "cases", name: "排查", folder: "bugs", definitions: true },
+      { id: "data", name: "分析", folder: "analysis", contents: [{ kind: "definitions" }, { kind: "lines" }] },
+      { id: "cases", name: "排查", folder: "bugs", contents: [{ kind: "definitions" }] },
       { id: "support", name: "支持", folder: "bugs/sub" },
       { id: "absent", name: "无可见内容", folder: "absent" },
     ]);
     expect(nav.map(n => n.title)).toEqual(["业务与产品", "分析", "排查", "foo", "other"]);
     expect(nav[0].slug).toBe("zz/index");
     expect(nav[2].children[0]).toMatchObject({ slug: "bugs/sub/index", title: "支持" });
-    expect(nav[2].views).toBeUndefined();
+    expect(nav[2].records).toBeUndefined();
     const current = "~definitions/事件/提交";
     const full = withRecordFolders(nav, [
       { title: "数据口径", folder: "~definitions", count: 1, children: [{ title: "事件", folder: "~definitions/事件",
@@ -81,13 +81,28 @@ describe("wiki folder tree", () => {
   });
 
   it("只配置了口径的子栏目也按提纲定位，可见记录为空时不展示父目录", () => {
-    const rule = { id: "usage", folder: "book/data", name: "指标定义", definitions: true };
+    const rule = { id: "usage", folder: "book/data", name: "指标定义", contents: [{ kind: "definitions" }] };
     const slots = buildNav([], [rule], true);
     expect(withRecordFolders(slots, [])).toEqual([]);
     const full = withRecordFolders(slots, [{ folder: "~definitions", slug: "~definitions", title: "数据口径", count: 2, children: [] }]);
     expect(full[0].children[0]).toMatchObject({ title: "指标定义", count: 2 });
     expect(navAncestors(full, "~definitions")).toEqual(["book", "book/data"]);
     expect(organizeNeeds([{ slug: "book/data/pay", title: "到账明细" }], [rule]).unnamed.map(x => x.folder)).not.toContain("book/data");
+  });
+
+  it("写了字段或者带条件的内容，还没有页面也在目录里，点开是这一栏自己的一页", () => {
+    const fields = [{ name: "生效日期", type: "date" as const, check: "hint" as const }];
+    const slots = buildNav([{ slug: "rules/a", title: "规则", staleSources: 0 }], [
+      { id: "rules", folder: "rules", name: "规则" }, { id: "refund", folder: "refund", name: "退款", fields },
+      { id: "doing", folder: "doing", name: "在做的事", contents: [{ kind: "lines", where: { title: "退款" } }] },
+      { id: "usage", folder: "data", name: "指标定义", contents: [{ kind: "definitions" }] },
+      { id: "late", folder: "refund/late", name: "逾期退款", fields },
+    ], true);
+    const shown = withRecordFolders(slots, [{ folder: "~lines", slug: "~lines", title: "工作线", count: 1, children: [] }]);
+    expect(shown.map(n => [n.title, n.opens])).toEqual([["规则", undefined], ["退款", true], ["在做的事", true], ["工作线", undefined]]);
+    expect(shown.map(navTarget)).toEqual([undefined, "~sections/refund", "~sections/doing", "~lines"]);
+    expect(navAncestors(shown, "~sections/late")).toEqual(["refund"]);
+    expect(navAncestors(shown, "~sections/gone")).toEqual([]);
   });
 
   it("子目录优先显示栏目名，其次看目录首页标题，保留原路径", () => {

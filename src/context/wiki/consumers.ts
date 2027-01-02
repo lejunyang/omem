@@ -9,13 +9,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [{ kind: "search", required: false }],
   },
   {
-    id: "wiki.directory", roles: [], runs: [], files: ["outline/directory.ts", "outline/filing.ts"],
+    id: "wiki.directory", roles: [], runs: [], files: ["outline/open.ts", "outline/contents.ts", "outline/filing.ts"],
     reads: [
       { kind: "pages", required: true }, { kind: "cases", required: false }, { kind: "sources", required: false },
       { kind: "definitions", required: false }, { kind: "people", required: false }, { kind: "chats", required: false },
-      { kind: "items", required: false }, { kind: "lines", required: false },
+      { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false },
     ],
-    writes: [{ kind: "pages", required: true }, { kind: "cases", required: false }],
+    writes: [{ kind: "pages", required: true }, { kind: "cases", required: false }, { kind: "search", required: false }],
   },
   // jobs/pages.ts：规划、读画像及整理结果，write_page / move_page。
   {

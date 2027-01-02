@@ -16,6 +16,7 @@ import { HttpError, now } from "../../core/util.ts";
 import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, shelvedFile, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 import { hiddenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { audit, can } from "../../kernel/identity/permissions.ts";
+import { contentLists } from "../../kernel/modules/content-lists.ts";
 import { editableOutline, listSections, sectionsToFollow } from "./outline/sections.ts";
 import type { Section } from "./outline/schema.ts";
 
@@ -28,9 +29,14 @@ export type NavNode = {
   title: string;
   /** Set on folders: the path. */
   folder?: string;
-  /** 可见目录对应的提纲栏目。实时记录仍由各模块按当前用户取。 */
+  /** 可见目录对应的提纲栏目。 */
   section?: string;
-  views?: ("definitions" | "profiles" | "lines")[];
+  /** 放在这个目录下面的几类记录，条目仍由各模块按当前用户取。 */
+  records?: { folder: string; title?: string }[];
+  /** 栏目写了字段或现查的内容，能打开成一页看。 */
+  opens?: true;
+  /** 里面有字段或者不在目录里列的内容，还没有页面也留着。 */
+  keep?: true;
   /** Pages in the folder and below (folder index pages not counted). */
   count?: number;
   /** Of those, pages whose cited originals changed. */
@@ -42,10 +48,13 @@ export const folderOf = (slug: string) => (slug.includes("/") ? slug.slice(0, sl
 
 /** Top-level folders omem's own roles and code write to by a fixed path: what they are called for a reader. */
 export const FOLDER_NAMES: Record<string, string> = { cases: "案例", people: "人物", state: "现状" };
-type NavSection = Pick<Section, "id" | "name" | "folder" | "definitions" | "views">;
+type NavSection = Pick<Section, "id" | "name" | "folder" | "contents" | "fields">;
+
+/** 整类都列的才放进目录，带条件的只在打开这一栏时列。 */
+const branch = ({ kind, where }: NonNullable<NavSection["contents"]>[number]) => where ? undefined : contentLists().get(kind)?.tree;
 
 /** 先按可见页面建树。目录提纲决定栏目名和顺序，目录首页仍按原路径打开。无提纲的目录沿用原名和路径顺序。 */
-export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSources">[], sections: readonly NavSection[] = [], includeViews = false): NavNode[] {
+export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSources">[], sections: readonly NavSection[] = [], includeContents = false): NavNode[] {
   const root: NavNode = { title: "", children: [] };
   const folders = new Map<string, NavNode>([["", root]]);
   const folder = (path: string): NavNode => {
@@ -74,9 +83,9 @@ export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSourc
   }
   // 当前层没有独立栏目时，用第一个子栏目的顺序。重叠的栏目和实时记录各只显示一次。
   const rank = new Map<string, number>(), used = new Set<string>();
-  if (includeViews) for (const s of sections) {
-    // 只有实时记录的栏目也要有位置。前端拿到按人核权的内容后，略去空目录。
-    if (s.definitions || s.views?.length) folder(s.folder.replace(/^\/+|\/+$/g, ""));
+  if (includeContents) for (const s of sections) {
+    // 还没有页面的栏目也要有位置。前端拿到按人核权的内容后，略去空目录。
+    if (s.contents || s.fields) folder(s.folder.replace(/^\/+|\/+$/g, ""));
   }
   for (const [i, s] of sections.entries()) {
     const path = s.folder.replace(/^\/+|\/+$/g, ""), node = folders.get(path);
@@ -85,12 +94,15 @@ export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSourc
       node.section = s.id;
       node.title = s.name;
       rank.set(path, i);
+      if (includeContents && (s.fields || s.contents)) node.opens = true;
+      if (includeContents && (s.fields || s.contents?.some(c => !branch(c)))) node.keep = true;
     }
     for (let p = folderOf(path); p; p = folderOf(p)) if (!rank.has(p)) rank.set(p, i);
-    for (const view of [...(s.definitions ? ["definitions" as const] : []), ...s.views ?? []]) {
-      if (used.has(view)) continue;
-      (node.views ??= []).push(view);
-      used.add(view);
+    for (const c of s.contents ?? []) {
+      const at = branch(c);
+      if (!at || used.has(at.folder)) continue;
+      (node.records ??= []).push(at);
+      used.add(at.folder);
     }
   }
   const priority = (node: NavNode) => rank.get(node.folder ?? "") ?? sections.length;
@@ -303,7 +315,6 @@ export async function movePages(app: App, spaceId: string, input: PageMove[], op
           throw new HttpError(409, "移动目录导读必须保留原来的导读类型");
       } else if (placement && meta.section !== placement.section) {
         meta.section = placement.section;
-        delete meta.mappingRevision;
       }
       if (from !== to) {
         const owned = active.get(from);

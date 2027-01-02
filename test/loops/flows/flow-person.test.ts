@@ -61,19 +61,19 @@ describe("定义里的人", () => {
   it("保存时认人：id、唯一的名字、owner、item-owner；不存在、停用和观察者都被拒", async () => {
     const { app } = await setup();
     await createUser(app, { id: "obs", name: "旁观者", role: "observer" });
-    const ok = await parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "小王" } }, { id: "b", name: "上线", by: { person: "item-owner" }, gate: { person: "xl" } }, { id: "c", name: "验收", by: { person: "owner" } }]));
+    const ok = await parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "小王" } }, { id: "b", name: "上线", by: { person: "item-owner" }, gate: { person: "xl" } }, { id: "c", name: "验收", by: { person: "owner" } }]), "owner");
     expect(ok.stages.map((s) => [s.by, s.gate])).toEqual([[{ person: "小王" }, "auto"], [{ person: "item-owner" }, { person: "xl" }], [{ person: "owner" }, "auto"]]);
-    await expect(() => parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "小赵" } }]))).rejects.toThrow("没有这个人：小赵");
+    await expect(() => parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "小赵" } }]), "owner")).rejects.toThrow("没有这个人：小赵");
     await run(app.db, "update users set disabled_at=? where id='xw'", new Date().toISOString());
-    await expect(() => parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "小王" } }]))).rejects.toThrow("现在不能用 omem");
-    await expect(() => parseFlowForSave(app, flow([{ id: "a", name: "联调", by: "wait", gate: { person: "旁观者" } }]))).rejects.toThrow("观察者");
+    await expect(() => parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "小王" } }]), "owner")).rejects.toThrow("现在不能用 omem");
+    await expect(() => parseFlowForSave(app, flow([{ id: "a", name: "联调", by: "wait", gate: { person: "旁观者" } }]), "owner")).rejects.toThrow("观察者");
     // The schema alone (no app) takes the shape; only saving checks who it names.
     expect(() => parseFlow(flow([{ id: "a", name: "联调", by: { person: "" } }]))).toThrow("person 不能为空");
     expect(() => parseFlow(flow([{ id: "a", name: "联调", by: "wait", gate: { someone: "x" } }]))).toThrow("关卡只能是");
   });
   it("说法里写出是谁做、谁确认开始", async () => {
     const { app } = await setup();
-    const f = await parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "xw" }, gate: { person: "小林" } }, { id: "b", name: "上线", by: { person: "item-owner" } }]));
+    const f = await parseFlowForSave(app, flow([{ id: "a", name: "联调", by: { person: "xw" }, gate: { person: "小林" } }, { id: "b", name: "上线", by: { person: "item-owner" } }]), "owner");
     const a = await describeStage(f.stages[0], personLabel(app)), b = await describeStage(f.stages[1], personLabel(app));
     expect(a.carrier).toBe("小王来做");
     expect(a.gate).toContain("小林");

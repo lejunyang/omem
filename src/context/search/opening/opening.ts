@@ -7,6 +7,7 @@ import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
 import { extend } from "../../../kernel/modules/extension-points.ts";
 import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
 import { SOURCE_KINDS } from "../../sources/store.ts";
+import { planFor } from "../plan/layers.ts";
 import { plainText } from "../present.ts";
 import { type Hit, search } from "../search.ts";
 import { noteTurnWords, recordCandidates } from "../search-log.ts";
@@ -47,10 +48,12 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   // Each ranked by itself and joined by rank. One search over all of them gives out its places by the passage: the pages,
   // the ones among them this person may not open, and a long document's many passages leave a handful of materials.
   const before = past ? null : usedBefore(o);
+  // In a section it is looked up as a search there is.
+  const [home, section] = o.section?.split("/") ?? [], within = section ? { kinds: (await planFor(app, { spaceId: home, section })).kinds, home, section } : {};
   const ranked = async (type: "chunk" | "page", weight: number, by: "vector" | "findings" | { origin: string; near: number } = "vector", kinds: readonly string[] = KINDS) => {
     const from = typeof by === "string" ? undefined : by;
     const hits = await visibleHits(app, o.userId, await search(app, o.about, {
-      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), only: type === "page" ? ["pages"] : kinds,
+      ...within, userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), only: type === "page" ? ["pages"] : kinds,
       routes: { fts: false, text: false, symbol: false, plugins: false, vector: by === "vector", asks: by === "vector", findings: by === "findings", uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
     }));
     return { weight, hits: past ? (await past.hits(hits)).slice(0, POOL) : hits };
@@ -82,6 +85,9 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
       return !r || h.access === "check" || gone?.has(h.sourceId ?? "") || o.exclude.has(ref) || (h.type === "page" && o.exclude.has(`[[${h.path}]]`)) ? [] : [{ ref, h, r, lanes, worth: worth(score, r) }];
     })
     .sort((a, b) => b.worth - a.worth);
+  // What is filed in the section goes first, up to half of the lines.
+  const filed = new Set(leads.filter((l) => l.h.filed).slice(0, Math.ceil(o.limit / 2)));
+  if (filed.size) leads.splice(0, leads.length, ...filed, ...leads.filter((l) => !filed.has(l)));
   if (!past) await recordCandidates(app, "opening", o.limit, leads.map((l) => ({ ref: l.ref, line: l.h.lineStart, score: l.worth, lanes: l.lanes })), o.runId);
   return leads.slice(0, o.limit)
     .map(({ ref, h, r }) => ({ ref, text: h.type === "page" ? pageLine(h, r) : materialLine(h, r) }));

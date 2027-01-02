@@ -9,10 +9,13 @@ import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.ts";
 import { type SearchOptions, search } from "../../context/search/search.ts";
+import { checkKinds, planGaps } from "../../context/search/plan/change.ts";
+import { planForTool } from "../../context/search/plan/layers.ts";
 import { isMaterial } from "../../context/search/plan/scope.ts";
 import { hitLabel } from "../../context/search/present.ts";
-import { KINDS, recordScope } from "./search-kinds.ts";
+import { askedKinds, recordScope } from "./search-kinds.ts";
 import { ITEM_STATUS, type ItemStatus } from "../../context/items/store.ts";
+import { askedSection } from "../../context/wiki/outline/asked.ts";
 import { snippet } from "../../context/search/snippet.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
@@ -120,15 +123,17 @@ export function registerSourceSearchTools() {
     schema: z.object({
       query: z.string().describe("自然语言问题或关键词，中英文均可"),
       space: z.string().optional().describe("空间 id；'*' 表示所有可访问空间；默认当前空间加上它的相关空间"),
-      kinds: z.array(z.enum(KINDS)).min(1).optional().describe("只查这几类，不给就都查。全部材料 sources，其中有文档 doc、代码 code、聊天 chat、笔记 note、网页 web、会议和妙记 meeting、工作文件 work、口径 definitions；Wiki 页面 pages，其中有案例 cases；人物与群聊 people，画像和人物页都算，按职责、用途、话题找人和群；记忆 memory；需求点 requirements；事项 items，其中有工作线 lines。事项、工作线和画像不点名时每样最多给一条"),
+      kinds: askedKinds,
       since: z.string().refine(s => !Number.isNaN(Date.parse(s)), "since 填日期，例如 2026-09-01").optional().describe("只要这一天以后说的、改过的，例如 2026-09-01"),
       limit: z.number().int().min(1).max(40).optional(),
       branch: z.string().optional().describe("查代码仓库某个分支上的代码（space 填仓库空间）：分支改过的文件按分支上的版本，其余按仓库；第一次查时建索引"),
       under: z.string().optional().describe("只查某个目录节点下面的材料（list_sources 看节点 key，如 wiki:<知识库>、chat:<会话id>）；节点属于 space（默认当前空间）"),
+      section: z.string().min(1).max(200).optional().describe("在 Wiki 的哪个栏目里查，写栏目名。问题对得上运行里列的栏目和“什么时候看”就传：按那一栏设好的查法查，它的页面排在前面，别处的照样有。栏目属于 space（默认当前空间）"),
     }),
     handler: async (ctx, a) => {
       // 地址直接打开：不拿它去外面搜，也不用相近的文字顶替打不开的那一份。
       if (/^\s*omem:/.test(a.query)) throw new HttpError(400, "这是一个地址，直接打开它：材料和口径用 read_source，Wiki 用 read_page，事项和工作线用 read_item，画像用 read_profile");
+      if (a.kinds) checkKinds(a.kinds);
       const records = await recordScope(ctx, a.kinds), materials = a.kinds?.filter(isMaterial);
       const since = a.since ? new Date(a.since).toISOString() : undefined, limit = a.limit ?? 12;
       const onBranch = a.branch ? await branchSpaces(ctx, a.space, a.branch) : null;
@@ -142,7 +147,12 @@ export function registerSourceSearchTools() {
       });
       let partial = false;
       const observe = (trace: { partial: boolean }) => { if (trace.partial) partial = true; };
+      // 回放不看现在的栏目，和存着的检索方式一样。
+      const section = a.section && !ctx.view ? await askedSection(ctx, underSpace ?? (a.space === "*" ? undefined : a.space), a.section) : undefined;
+      const plan = await planForTool(ctx, { space: underSpace ?? a.space, section: section?.id, asked: a.kinds, since });
       const hits = await viewSearch(ctx, a.query, {
+        ...plan,
+        section: section?.id,
         observe,
         sourceSpaces: await querySourceSpaces(ctx),
         spaces: searchedSpaces,
@@ -162,7 +172,7 @@ export function registerSourceSearchTools() {
         unlisted = !extra.complete;
         if (extra.ids.length) {
           if (searchedSpaces) searchedSpaces = [...new Set([...searchedSpaces, ...extra.spaces])];
-          const more = await seqFlatMap(await search(ctx.app, a.query, { observe, spaces: extra.spaces, sourceIds: extra.ids, only: materials ?? ["sources"], since, routes: { symbol: false }, limit, userId: reader }), async (h) => {
+          const more = await seqFlatMap(await search(ctx.app, a.query, { ...plan, observe, spaces: extra.spaces, sourceIds: extra.ids, only: materials ?? ["sources"], since, routes: { ...plan.routes, symbol: false }, limit, userId: reader }), async (h) => {
               const access = h.sourceId ? await readerAccess(ctx.app, reader, h.sourceId) : null;
               if (!access) return [];
               if (access.kind === "doc" && access.allowed === "check") return [{ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）" }];
@@ -183,7 +193,8 @@ export function registerSourceSearchTools() {
         }
       }
       const scopeNote = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
-      const head = scopeNote + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
+      const gaps = planGaps(plan, a.kinds);
+      const head = scopeNote + (gaps ? `（${gaps}。不等于没有：要用就点名种类、给起始日期再查。）\n\n` : "") + (partial ? "（部分检索通道未完成。结果可能不全，请换用目录或其他查法核实，不能据此判断资料不存在。）\n\n" : "");
       await recordSearch(ctx.app, a.query, searchedSpaces, hits);
       if (!hits.length && remote) return head + remote;
       if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;

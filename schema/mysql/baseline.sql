@@ -2989,6 +2989,7 @@ create table "pages" (
   "asks" longtext not null default ('[]'),
   "visibility" varchar(64) not null default ('space'),
   "visibility_by" longtext,
+  "section" longtext,
   "rowid" bigint not null auto_increment unique,
   key "pages_space_slug" ("space_id","slug"),
   key "pages_hash" ("id","hash"),

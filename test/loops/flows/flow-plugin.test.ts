@@ -104,7 +104,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", async mode 
       expect(response.json()).toMatchObject({ok:true,unavailableChecks:[{id:"stagekit:word",reason:"检查已停用"}],unavailableReferences:[
         {kind:"signal",stage:"mark",id:"stagekit:mark"}, {kind:"runner",stage:"job",id:"stagekit:job"}
       ]});
-      expect((await parseFlowForSave(app,JSON.stringify(changed))).stages[0].name).toBe("改过名称");
+      expect((await parseFlowForSave(app,JSON.stringify(changed), "owner")).stages[0].name).toBe("改过名称");
       await saveFlow(app,JSON.stringify(changed),"owner",true);
       expect(await saveGateChecks(app,"inspect",[{id:"stagekit:word",mandatory:true}])).toHaveLength(1);
       expect((await gateSettingsForFlow(app,"inspect")).unavailableChecks).toEqual([{id:"stagekit:word",reason:"检查已停用"}]);
@@ -122,7 +122,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", async mode 
       }
     } finally { await server.close(); await setPluginEnabled(app,"stagekit",true); await saveGateChecks(app,"inspect",[]); }
     const invalid = JSON.parse(initial); invalid.stages[0].done.with.fail="错";
-    await expect(() => parseFlowForSave(app,JSON.stringify(invalid))).rejects.toThrow("with");
+    await expect(() => parseFlowForSave(app,JSON.stringify(invalid), "owner")).rejects.toThrow("with");
   });
   it("校验参数，将信号和可打开的证据落到当前阶段", async () => {
     expect(() => parseFlow(raw([signalStage("错")]))).toThrow("with");

@@ -3,7 +3,8 @@
  * 工具登记时就要用到它们，所以这里只引入常量和 zod：从哪个文件开始加载都已经就绪。
  */
 import { z } from "zod";
-import { pageFields, type PageField } from "./field-list.ts";
+import { only, planPatch } from "../../search/plan/patch.ts";
+import { fieldTypes, type FieldType } from "./field-list.ts";
 export const sectionIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "栏目 id 只能用小写字母、数字和连字符");
 const text = (max: number) => z.string().trim().max(max);
 const fields = {
@@ -18,22 +19,50 @@ const fields = {
   body: z.string().trim().min(1).max(8000).describe("这一类页面的模板：分哪几节、每节写什么"),
   order: z.int().describe("排第几"),
 };
-const mapping = z.strictObject({
-  field: z.enum(Object.keys(pageFields) as [PageField, ...PageField[]]),
-  heading: text(80).min(1).regex(/^[^#\n\r]+$/, "只写小节名，去掉前面的井号"),
-  mode: z.enum(["hint", "required", "evidence"]).default("hint").describe("缺项提示、要求填写、要求填写并带材料行号"),
+/** read_page(pick) 里另有含义的名字。 */
+const taken = ["title", "question", "field"];
+const sectionField = only({
+  name: text(40).min(1).regex(/^[^#\n\r]+$/, "字段名不写井号和换行").refine(s => !taken.includes(s), `不能叫 ${taken.join("、")}`).describe("字段名，如“生效日期”"),
+  type: z.enum(Object.keys(fieldTypes) as [FieldType, ...FieldType[]]).default("text").describe("text 文字，date 日期，number 数字，choice 选项"),
+  options: z.array(text(40).min(1)).min(1).max(30).optional().describe("type=choice 时写有哪些选项"),
+  check: z.enum(["hint", "required", "evidence"]).default("hint").describe("hint 缺了只提示，required 必须写，evidence 必须写并引用原文行段"),
+  heading: text(80).min(1).regex(/^[^#\n\r]+$/, "只写小节名，去掉前面的井号").optional().describe("写在页面的哪个小节，不填就是同名小节"),
+}).superRefine((f, ctx) => {
+  const wrong = (message: string) => ctx.addIssue({ code: "custom", path: ["options"], message });
+  if (f.type !== "choice" && f.options) wrong("只有选项字段（type: choice）才写 options");
+  if (f.type === "choice" && !f.options) wrong("选项字段要写有哪些选项");
+  if (f.options && new Set(f.options.map(o => o.normalize("NFKC"))).size !== f.options.length) wrong("选项有重复");
 });
-const mappings = z.array(mapping).min(1).max(Object.keys(pageFields).length).refine(rows =>
-  new Set(rows.map(r => r.field)).size === rows.length && new Set(rows.map(r => r.heading.normalize("NFKC"))).size === rows.length,
-  "一个字段只对应一个小节，同一小节不能对应不同字段");
-export type Mapping = z.output<typeof mapping>;
+export type SectionField = z.output<typeof sectionField>;
+/** 字段写在哪个小节。 */
+export const headingOf = (f: Pick<SectionField, "name" | "heading">) => (f.heading ?? f.name).normalize("NFKC");
+const sectionFields = z.array(sectionField).min(1).max(20).superRefine((rows, ctx) => {
+  for (const [what, key] of [["字段名", (f: SectionField) => f.name.normalize("NFKC")], ["小节", headingOf]] as const) {
+    const seen = new Set<string>();
+    for (const [i, f] of rows.entries()) {
+      if (seen.has(key(f))) ctx.addIssue({ code: "custom", path: [i], message: `${what}「${key(f)}」写了两次` });
+      seen.add(key(f));
+    }
+  }
+});
+
+/** 有哪些类别、各能按什么条件挑，由登记的各类说（contents.ts 的 contentProblem），这里只管形状。 */
+const sectionContent = only({
+  kind: text(40).min(1).describe("哪一类"),
+  where: only({
+    title: z.union([text(60).min(1), z.array(text(60).min(1)).min(1).max(10)]).optional().describe("标题含哪些字，给几个时有一个就列"),
+    status: text(20).min(1).optional().describe("什么状态，如“进行中”。不写就是没结束的"),
+    days: z.int().min(1).max(3650).optional().describe("多少天内改过"),
+    under: text(300).min(1).optional().describe("在哪个目录下，按目录挑的那几类才写"),
+  }).optional(),
+});
+export type SectionContent = z.output<typeof sectionContent>;
 
 /** 可以不写的规定。 */
 const rules = {
-  definitions: z.boolean().describe("本栏目收录数据口径。空间至少有一个栏目启用时才可写入口径，关闭后保留已有正文和引用"),
-  views: z.array(z.enum(["profiles", "lines"])).max(2).refine(v => new Set(v).size === v.length, "同一类记录只列一次")
-    .describe("本栏下展示的本空间实时记录。profiles 人物与群聊画像，lines 进行中的工作线。只影响目录位置"),
-  mappings,
+  contents: z.array(sectionContent).min(1).max(12).describe("打开这一栏时现查出来的内容，和页面列在一起"),
+  fields: sectionFields.describe("这一栏的页面要写明什么：每项是页面里的一个小节。写了才能按它的值筛页面"),
+  search: planPatch.describe("在这一栏里查时和平时不一样的地方，如 {kinds: {definitions: {weight: 2}, chat: {days: 30}}} 是口径算两份、聊天只看最近 30 天。写法同检索方式"),
   recheck: z.int().min(1).max(3650).describe("多少天没核对就复查"),
   limits: z.object({ chars: z.int().min(200).optional() }).describe("篇幅上限（字，不计链接地址），比全局的上限更严时才起作用"),
   sample: text(300).min(1).describe("照着写的那一页的路径"),
@@ -45,10 +74,10 @@ export const sectionSchema = z.object({
 });
 /** 改一个栏目时给的字段：没给的保持原样，可以不写的规定填 null 就是去掉。 */
 export const sectionPatch = z.object({
-  ...fields, definitions: rules.definitions.nullable(), views: rules.views.nullable(),
-  mappings: mappings.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
+  ...fields, contents: rules.contents.nullable(),
+  fields: sectionFields.nullable().describe("整组替换，没改的也要带上"), search: rules.search.nullable(), recheck: rules.recheck.nullable(), limits: rules.limits.nullable(), sample: rules.sample.nullable(),
 }).partial();
-export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改小节映射、数据口径或实时记录设置时必填") });
+export const sectionEdit = sectionPatch.extend({ base: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional().describe("已有栏目的栏目修订，修改 fields、contents 或 search 时必填") });
 export type SectionPatch = z.output<typeof sectionPatch>;
 export type Section = z.output<typeof sectionSchema> & { id: string };
 

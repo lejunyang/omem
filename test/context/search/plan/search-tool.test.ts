@@ -113,6 +113,33 @@ describe("search 工具按种类查", () => {
     expect((await kinds({}, { tools: only })).filter(k => records.includes(k))).toEqual(["画像"]);
   });
 
+  it("空间的检索方式放不开这一轮打不开的，也管得住打得开的", async () => {
+    const { ctx, kinds, text } = await setup();
+    const records = ["事项", "工作线", "画像"], of = async (patch: Partial<ToolContext> = {}) => [...new Set((await kinds({ limit: 40 }, patch)).filter(k => records.includes(k)))].sort();
+    const save = async (plan: object) => { const r = await callTool({ ...ctx, tools: null, role: "assistant" }, "save_search_plan", { space: "team", kinds: plan, reason: "先看事项" }); expect(r.isError, r.text).toBe(false); };
+    await save({ items: { weight: 2, max: 5 }, lines: { weight: 2, max: 5 }, people: { weight: 2, max: 5 } });
+    expect(await of()).toEqual(["事项", "工作线", "画像"].sort());
+    for (const patch of [{ tools: new Set(["search"]) }, { sourceSpaces: ["team"] }, { view: {} }] as Partial<ToolContext>[]) expect(await of(patch)).toEqual([]);
+    for (const patch of [{ role: "guest" }, { commandHomeUser: null }] as Partial<ToolContext>[]) {
+      expect(await of(patch)).toEqual(["工作线", "画像"].sort());
+      expect(await text({ kinds: ["items"], limit: 40 }, patch)).not.toMatch(/核对退款金额|补退款/);
+    }
+    await save({ items: null, lines: false, people: false });
+    expect(await of()).toEqual(["事项"]);
+    expect(await of({ role: "guest" })).toEqual([]);
+    expect(await kinds({ kinds: ["lines"] }, { role: "guest" })).toEqual(["工作线"]);
+  });
+
+  it("没有这一类就说清能写哪些，不当成没有结果", async () => {
+    const { ask } = await setup();
+    for (const kind of ["口径", "profiles"]) {
+      const r = await ask({ kinds: [kind] });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain(`没有「${kind}」这一类`);
+      expect(r.text).toContain("definitions 口径");
+    }
+  });
+
   it("访客只搜得到共享空间里的工作线和画像，别的事项和个人空间里的都没有", async () => {
     const { item, kinds, text, line } = await setup();
     await item("line", "退款的私事", { spaceId: "personal" });

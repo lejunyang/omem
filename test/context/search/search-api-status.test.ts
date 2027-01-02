@@ -100,23 +100,23 @@ it("向量状态统计已有分块和有效记忆，停用仍显示，计数走�
   const queries = vi.spyOn(db, "one");
   const state=(await server.inject("/api/search/providers")).json().embeddings;
   expect(state).toMatchObject({state:"off",embedded:{chunks:1,rows:1,total:2},pending:0});
-  const plans = queries.mock.calls.map(([,sql]) => sql).filter(sql => /count\(\*\).*from (chunks|search_rows)/i.test(sql));
+  const plans = queries.mock.calls.map(([, sql, ...params]) => ({ sql, params })).filter(({ sql }) => /count\(\*\).*from (chunks|search_rows)/i.test(sql));
   queries.mockRestore();
   const indexes = ["chunks_vector_space", "search_rows_embedded"];
   if (pgMode) {
     // No count reads a table whole; each of these partial indexes serves one of the counts.
-    const pg = (await seqMap(plans, async sql => (await postgresPlan(app.db, sql, [], indexes, { dropOthers: false }))!)).join("\n");
+    const pg = (await seqMap(plans, async ({ sql, params }) => (await postgresPlan(app.db, sql, params, indexes, { dropOthers: false }))!)).join("\n");
     expect(pg, pg).not.toMatch(/Seq Scan on (chunks|search_rows)\b/);
-    for (const index of indexes) expect(await seqSome(plans, async sql => (await postgresPlan(app.db, sql, [], [index]))!.includes(index)), index).toBe(true);
+    for (const index of indexes) expect(await seqSome(plans, async ({ sql, params }) => (await postgresPlan(app.db, sql, params, [index]))!.includes(index)), index).toBe(true);
     return;
   }
   if (db.dbBackend(app.db) === "mysql") {
-    const steps = (await seqMap(plans, async sql => (await mysqlPlan(app.db, sql))!.rows)).flat();
+    const steps = (await seqMap(plans, async ({ sql, params }) => (await mysqlPlan(app.db, sql, params))!.rows)).flat();
     expect(steps.filter(step => step.type === "ALL")).toEqual([]);
     for (const index of indexes) expect(steps.map(step => step.key)).toContain(index);
     return;
   }
-  const details = (await seqMap(plans, async sql => (await sqlitePlan(app.db, sql))!)).flat();
+  const details = (await seqMap(plans, async ({ sql, params }) => (await sqlitePlan(app.db, sql, ...params))!)).flat();
   expect(details.filter(p=>/^SCAN (chunks|search_rows)\b/.test(p) && !p.includes("INDEX"))).toEqual([]);
   for(const index of indexes) expect(details.some(p=>p.includes(index))).toBe(true);
 });

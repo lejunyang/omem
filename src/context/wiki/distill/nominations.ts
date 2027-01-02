@@ -14,7 +14,7 @@ import { tableName } from "../../metrics/identity.ts";
 import { findDefinition, readableDefinitions } from "../../metrics/definitions.ts";
 import { readShelved, SLUG_RULE, validSlug } from "../pages/storage.ts";
 import { pageExists } from "../store.ts";
-import { acceptsDefinitions } from "../outline/records.ts";
+import { acceptsDefinitions } from "../../metrics/accepts.ts";
 import { routeData } from "./data-route.ts";
 import { DATA_REVIEW, FROM_EVIDENCE, dataWritable, privateChat, sharedEvidence } from "./data.ts";
 import { evidenceIn } from "./move.ts";

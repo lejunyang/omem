@@ -8,6 +8,7 @@ import type { App } from "../../core/app.ts";
 import { createSpace, findSpace, getSpace, kindLabel, listSpaces, knowledgeFamily, relatedSpacesOfAll, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { initRepository } from "../../kernel/base/repositories.ts";
 import { hitLabel } from "../../context/search/present.ts";
+import { planFor } from "../../context/search/plan/layers.ts";
 import { search } from "../../context/search/search.ts";
 import { importDirectory, importFile, bringText, importUrl, syncDirectorySpace } from "../../context/sources/import.ts";
 import type { CliRuntime } from "./runtime.ts";
@@ -157,7 +158,8 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         console.log(`\x1b[2m分支 ${idx.branch}（${idx.commit.slice(0, 8)}）相对 ${idx.baseRef} 改了 ${idx.files} 个文件、删了 ${idx.deleted} 个\x1b[0m\n`);
         spaces = [o.space, idx.space];
       }
-      const hits = await search(app, query.join(" "), { userId: (await hostAccount(app)).userId, spaces, limit: o.limit });
+      const host = await hostAccount(app);
+      const hits = await search(app, query.join(" "), { ...await planFor(app, { spaceId: o.space ?? host.spaceId }), userId: host.userId, spaces, limit: o.limit });
       for (const h of hits) {
         const where = h.type === "page" ? `[页面] ${h.spaceId}/${h.path}` : h.sourceId ? `[${h.sourceKind}] ${h.spaceId}:${h.uri}:${h.lineStart}` : `[${hitLabel(h)}] ${h.type === "profile" ? h.title : h.id}`;
         console.log(`\x1b[1m${where}\x1b[0m ${h.path && h.type !== "page" ? h.path : ""} \x1b[2m${h.via.join("+")}\x1b[0m\n  ${h.snippet.replace(/\n/g, "\n  ").slice(0, 300)}\n`);

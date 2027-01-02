@@ -287,7 +287,7 @@ describe("the snapshot a pull takes", async () => {
 
     const copy = await testApp();
     try {
-      expect(await pull(copy, true)).toContain("凭据类型 1、判断方案的改动 1、评测题 1");
+      expect(await pull(copy, true)).toContain("凭据类型 1、判断方案和检索方式的改动 1、评测题 1");
       expect([await ids(copy, "decision_plan_layers"), await ids(copy, "eval_cases"), readdirSync(join(copy.home, "evals"))]).toEqual([["server-1"], ["ec-1"], ["ec-1"]]);
       expect(await knowledge(copy)).toEqual([["exp-1"], ["set-1"], ["result-1"]]);
       // Changed, added and deleted there since: the copy is the same as the device again.

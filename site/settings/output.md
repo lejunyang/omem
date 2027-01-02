@@ -319,13 +319,32 @@ order: 1
 
 `recheck` 是多少天没核对就复查，取 1 到 3650。`order` 是排第几，`sample` 写样张路径。文件名就是栏目编号，用小写字母、数字和连字符。
 
-| 栏目文件头 | 生效范围 |
-| --- | --- |
-| `definitions: true` | 本空间可以新建或更新数据口径。没有任何栏目勾选时，保留已发布的口径供阅读 |
-| `views: [profiles]` | 在该栏目下显示本空间的人物与群聊画像 |
-| `views: [lines]` | 在该栏目下显示进行中的工作线。也可以写 `views: [profiles, lines]` 同时显示两类 |
+文件头还能写三段，都可以省略。平时在网页上改或者对助手说就行，用不着手写：
 
-这些设置只在当前空间生效。画像和工作线由本空间的事实和事项生成，调整显示位置不会扩大可见范围。
+```yaml
+fields:            # 每页要写明什么
+  - { name: 生效日期, type: date, check: evidence }
+  - { name: 适用渠道, type: choice, options: [门店, 网店] }
+contents:          # 打开这一栏时另外列出
+  - kind: definitions
+  - kind: items
+    where: { title: 退款, status: 进行中 }
+search:            # 在这一栏里怎么查
+  kinds: { definitions: { weight: 2 }, chat: { days: 30 } }
+```
+
+| 写法 | 说明 |
+| --- | --- |
+| `fields` 的 `type` | `text` 文字、`date` 日期、`number` 数字、`choice` 选项（选项写在 `options`） |
+| `fields` 的 `check` | `hint` 缺了提示、`required` 必须写、`evidence` 必须写并引用原文。不写就是 `hint` |
+| `fields` 的 `heading` | 写在别的小节时写小节名 |
+| `contents` 的 `kind` | `definitions` 口径、`items` 事项、`lines` 工作线、`people` 人物和群聊、`requirements` 需求点、`sources` 材料 |
+| `contents` 的 `where` | `title` 标题里含的字、`status` 状态、`days` 最近几天动过的、`under` 材料在哪个目录下 |
+| `search` | 只写和平时不一样的。`weight` 算几份，`days` 只看最近几天，`max` 最多几条，`halfLife` 旧的往后排，写 `false` 是不查这一类 |
+
+列了 `definitions` 的空间才能新建或更新数据口径，一个都没列时，已发布的口径留着供阅读。这些设置只在当前空间生效，列出来的内容仍按每个人的权限查，不会扩大可见范围。用法和截图见[一个栏目里放什么](../features/wiki#一个栏目里放什么)。
+
+以前写的 `definitions: true`、`views` 和 `mappings`，升级后第一次启动时自动换成上面的写法。
 
 ### 配置文件里的键
 

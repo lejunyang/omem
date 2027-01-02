@@ -25,12 +25,22 @@ import { pageReader } from "../context/wiki/outline/inspection.ts";
 import { definitionReader } from "../context/metrics/object.ts";
 import { itemReader } from "../context/items/object.ts";
 import { flowReader } from "../loops/flows/context/object.ts";
+// Wiki 栏目打开时现查的几类。
+import { registerItemContents } from "../context/items/content-lists.ts";
+import { registerDefinitionContents } from "../context/metrics/content-lists.ts";
+import { registerSourceContents } from "../context/sources/content-lists.ts";
+import { registerSectionPlan } from "../context/search/plan/layers.ts";
+import { sectionPlan } from "../context/wiki/outline/asked.ts";
 import { registerObjectReader, sealContextBindings } from "../kernel/modules/context-registry.ts";
 
 registerObjectReader("wiki", "pages", pageReader);
 registerObjectReader("sources", "definitions", definitionReader);
 registerObjectReader("items", "items", itemReader);
 registerObjectReader("flows", "flows", flowReader);
+registerDefinitionContents();
+registerItemContents();
+registerSourceContents();
+registerSectionPlan(sectionPlan);
 bindMemoryInjections();
 bindSkillInjections();
 bindOpeningInjection();

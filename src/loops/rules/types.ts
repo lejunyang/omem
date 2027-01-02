@@ -176,6 +176,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     template: z.string().trim().max(48).transform(v => v || undefined).optional(),
     /** 写文档时按哪一份文档模板；不填按档案的，再没有就是不指定。 */
     docTemplate: z.string().trim().max(48).transform(v => v || undefined).optional(),
+    /** 开头列的材料先从哪个 Wiki 栏目里挑，写成“空间/栏目 id”；不填和平时一样。 */
+    section: z.string().trim().max(200).transform(v => v || undefined).optional(),
     ownTopic: z.boolean().default(false),
     reply: agentReply.optional(),
     handover: z.union([z.literal(true), z.object({ thread: z.enum(["new", "continue"]).default("new") })]).optional(),

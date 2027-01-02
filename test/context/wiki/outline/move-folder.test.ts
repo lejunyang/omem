@@ -204,17 +204,17 @@ it("按提纲归栏时样张随页面走，原栏目目录不动，跨空间只�
   expect(await one(app.db, "select to_id from page_links where from_id='personal/指引'")).toEqual({ to_id: "shop/rules/failed" });
 });
 
-it("原地归栏只换栏目并清除旧映射修订，保留正文、问法和标签", async () => {
+it("原地归栏只换栏目，保留正文、问法和标签", async () => {
   const slug = "rules/late";
   await page(slug, "晚到的退款", { asks: ["退款晚了怎么办"], tags: ["退款"], aliases: ["旧稿"] }, "第一行\n\n第二行");
   const file = join(app.libraryDir, "shop", "wiki", slug + ".md");
-  writeFileSync(file, readFileSync(file, "utf8").replace("---\n", "---\nmappingRevision: old\n") + "\n");
+  writeFileSync(file, readFileSync(file, "utf8") + "\n");
   await syncWiki(app, "shop");
   const prior = await readPage(app, "shop", slug);
   const placements = new Map([[slug, { section: "rules", revision: await receipt(slug) }]]);
   await movePages(app, "shop", [{ from: slug, to: slug }], { placements });
   const saved = await readPage(app, "shop", "旧稿");
-  expect(saved.meta).toEqual({ ...prior.meta, section: "rules", mappingRevision: undefined });
+  expect(saved.meta).toEqual({ ...prior.meta, section: "rules" });
   expect(saved.body).toBe(prior.body);
   expect(saved.revision).not.toBe(prior.revision);
   expect(await receipt(slug)).not.toBe(placements.get(slug)!.revision);

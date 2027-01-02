@@ -260,7 +260,7 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
       const batch = "run" in d.by && d.together === "push" ? await pushKey(app, item) : null;
       const entry: StageItem = { itemId: item.id, title: item.title, spaceId: item.spaceId, flowStartedAt: f.startedAt, round: f.round, task };
       const r = (batch ? await joinBatch(app, f, d, item.userId, batch, entry) : null) ?? await createRun(app, { kind: "flow-stage", spaceId: item.spaceId, title: `${item.title} · ${d.name}`, userId: item.userId,
-        input: { itemId: item.id, flowId: f.id, flowStartedAt: f.startedAt, round: f.round, stageId: d.id, stageTools: d.tools ?? [], execution: ai.execution, ownAI: !!d.ai && !ai.execution, agent: name, skill: "run" in d.by ? d.by.run.skill : undefined, ...made, task, spaces: await itemFlowSpaces(app, item), ...(batch ? { batchKey: batch, items: [entry] } : {}) },
+        input: { itemId: item.id, flowId: f.id, flowStartedAt: f.startedAt, round: f.round, stageId: d.id, stageTools: d.tools ?? [], execution: ai.execution, ownAI: !!d.ai && !ai.execution, agent: name, skill: "run" in d.by ? d.by.run.skill : undefined, section: f.definition.section, ...made, task, spaces: await itemFlowSpaces(app, item), ...(batch ? { batchKey: batch, items: [entry] } : {}) },
         // Items pushed together reach this stage within moments of each other: wait a little for the rest.
         ...(batch ? { notBefore: new Date(current.getTime() + BATCH_WAIT_MS).toISOString() } : {}),
         trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name }, by: await userBy(app, item.userId), where: d.name } });

@@ -7,8 +7,8 @@ import { App } from "../../../../src/core/app.ts";
 import { exec, one } from "../../../../src/core/db.ts";
 import { git } from "../../../../src/core/git.ts";
 import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
-import { confirm, goOn } from "../../../../src/context/erasure/service.ts";
-import { deleteSource, sourceText, upsertSource } from "../../../../src/context/sources/store.ts";
+import { confirm, goOn, undo } from "../../../../src/context/erasure/service.ts";
+import { deleteSource, getSource, sourceText, upsertSource } from "../../../../src/context/sources/store.ts";
 import { workBase, writeWorkFile } from "../../../../src/context/sources/work.ts";
 import { wikiDocument, wikiRecords } from "../../../../src/context/wiki/records/catalog.ts";
 import { definitionBinding } from "../../../../src/context/wiki/records/files.ts";
@@ -16,6 +16,7 @@ import { migrateDefinitions } from "../../../../src/context/wiki/records/migrate
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { cleanupFetched, mergeLibrary, overwriteLocal, PULL_PARTS } from "../../../../src/kernel/peers/pull.ts";
 import { enableDefinitions, sqliteOnly } from "../../../helpers.ts";
+import { sqliteBefore } from "../../../context/search/rows/old-tables.ts";
 import { encryptedFixture } from "../secure/fixture.ts";
 import { pair, snapshot } from "./fixtures.ts";
 
@@ -129,7 +130,7 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("拉取和恢复
     const text = (dir: string) => `${intro}\n\n取数脚本在 ${join(dir, "settle.sql")}`;
     const { id } = await write(remote, text(root)), dropped = "退款状态";
     const other = await writeWorkFile(remote, { spaceId: "shop", path: `数据/口径/结算/${dropped}.md`, text: intro.replace("到账日期", dropped).replace("transfers", "refunds"), readers: ["owner"] });
-    await exec(remote.db, "drop table definition_files; pragma user_version = 342");
+    await exec(remote.db, [...sqliteBefore, "drop table definition_files", "pragma user_version = 344"].join(";\n"));
     await pull();
     await erase(local, other.id);
     expect(await check(local)).toMatchObject(inOrder);
@@ -162,5 +163,24 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("拉取和恢复
     await goOn(local);
     expect(existsSync(file(local))).toBe(false);
     expect(await one(local.db, "select 1 from definition_files where source_id=?", id)).toBeUndefined();
+  });
+
+  it("对方彻底删掉时，本机没同步的手改一起收起来，不拦住拉取，对方反悔以后两边都原样回来", async () => {
+    const { id } = await write(remote, intro), edited = intro + "\n\n手改";
+    await pull();
+    writeFileSync(file(local), edited);
+    const gone = await confirm(remote, "owner", { scope: { kind: "sources", sources: [{ id }] }, reason: "写错了" });
+    await goOn(remote);
+    await pull();
+    expect((await getSource(local, id)).deletedAt).toBeTruthy();
+    expect(existsSync(file(local))).toBe(false);
+
+    later();
+    await undo(remote, "owner", gone.id);
+    expect(await open(remote)).toMatchObject({ id, body: intro, editable: true });
+    const { log } = await pull();
+    expect(read(local)).toBe(edited);
+    expect((await check(local)).issues).toEqual([{ path, reason: "changed" }]);
+    expect(log.join("\n")).toContain("omem wiki definitions shop");
   });
 });
