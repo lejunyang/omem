@@ -324,7 +324,7 @@ order: 1
 ```yaml
 fields:            # 每页要写明什么
   - { name: 生效日期, type: date, check: evidence }
-  - { name: 适用渠道, type: choice, options: [小店, 商城] }
+  - { name: 适用渠道, type: choice, options: [门店, 网店] }
 contents:          # 打开这一栏时另外列出
   - kind: definitions
   - kind: items

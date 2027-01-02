@@ -24,7 +24,7 @@ sample: refund/七天无理由
 order: 1
 fields:
   - { name: 生效日期, type: date, check: evidence }
-  - { name: 适用渠道, type: choice, options: [小店, 商城], check: required }
+  - { name: 适用渠道, type: choice, options: [门店, 网店], check: required }
 contents:
   - kind: definitions
   - kind: items
