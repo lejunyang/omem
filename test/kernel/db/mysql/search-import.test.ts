@@ -162,6 +162,12 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     expect(hits.map(h => h.data.item)).toEqual([memory]);
     expect(await index.query("row", { terms: ["报销"], spaces: ["other"], limit: 300 })).toHaveLength(202);
   });
+  it("一类材料都不要时，点名留下的那几份照样找得到", async () => {
+    const { source_id: source } = (await one<{ source_id: string }>(app.db, "select source_id from chunks where id=?", chunk))!;
+    const left = (keep: string[]) => index.query("chunk", { terms: ["步骤"], limit: 1, visibility: { skip: [{ kind: "note", keep }] } });
+    expect(await left([source])).toHaveLength(1);
+    expect(await left(["另一份"])).toHaveLength(0);
+  });
   it("一个空间的积压先算新写的，另留一份给最旧的", async () => {
     await driver.native(`insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text)
       with recursive seq(n) as (select 1 union all select n+1 from seq where n<200)

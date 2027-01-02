@@ -8,15 +8,18 @@ import { type ClassColumns, classExclusion, type ClassRecord, type ClassRule, ma
 /** 不进候选的一条规则：属于它的都不要。`before`：其中早于那时的才不要；`unless`：其中属于这些的照要；`keep`：这几份材料照要。 */
 export type SkipRule = ClassRule & { before?: string; unless?: readonly ClassRule[]; keep?: readonly string[] };
 
-/** ` and not (…)` 接在已有条件后面；没有要去掉的时是空串。`at` 是这一行的时间在哪一列，`id` 是材料编号在哪一列。 */
-export function andNot(rules: readonly SkipRule[], columns: ClassColumns & { at?: string; id?: string }): { sql: string; params: string[] } {
+/**
+ * ` and not (…)` 接在已有条件后面；没有要去掉的时是空串。`at` 是这一行的时间在哪一列，`id` 是材料编号在哪一列。
+ * `idSet` 从一个 JSON 数组参数读出编号。接在不经翻译的语句后面时，要给那种数据库自己的写法。
+ */
+export function andNot(rules: readonly SkipRule[], columns: ClassColumns & { at?: string; id?: string }, idSet = "(select value from json_each(?))"): { sql: string; params: string[] } {
   const plain = (r: SkipRule) => !r.before && !r.unless && !r.keep;
   const closed = classExclusion(rules.filter(plain), columns);
   let sql = closed ? ` and ${closed.sql}` : "";
   const params = [...(closed?.params ?? [])];
   for (const { before, unless, keep, ...rule } of rules.filter(r => !plain(r))) {
     const other = classExclusion([rule], columns)!, kept = unless && classExclusion(unless, columns);
-    sql += ` and (${[other.sql, ...(kept ? [`not (${kept.sql})`] : []), ...(before ? [`${columns.at} >= ?`] : []), ...(keep ? [`${columns.id} in (select value from json_each(?))`] : [])].join(" or ")})`;
+    sql += ` and (${[other.sql, ...(kept ? [`not (${kept.sql})`] : []), ...(before ? [`${columns.at} >= ?`] : []), ...(keep ? [`${columns.id} in ${idSet}`] : [])].join(" or ")})`;
     params.push(...other.params, ...(kept?.params ?? []), ...(before ? [before] : []), ...(keep ? [JSON.stringify(keep)] : []));
   }
   return { sql, params };
