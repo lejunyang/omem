@@ -47,3 +47,12 @@ it("does the same for a definition asked for by its name", async () => {
   await ready(app);
   expect((await search(app, "「退单量」", { userId: "owner" }))[0]).toMatchObject({ sourceId: own.id, via: expect.arrayContaining(["按原名"]) });
 });
+
+it("does the same for what is titled exactly that, a page as well as a document", async () => {
+  const app = await mentioned("退款规则");
+  const page = await writePage(app, "personal", "refund", { meta: { title: "退款规则" }, body: "按实付金额退。" }, { commit: false });
+  const doc = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "doc:refund", title: "退款规则", text: "部分发货时只退没发的几件。" });
+  await ready(app);
+  const hits = await search(app, "《退款规则》", { userId: "owner" });
+  expect(hits.slice(0, 2).map((h) => h.type === "page" ? h.id : h.sourceId).sort()).toEqual([page.id, doc.id].sort());
+});

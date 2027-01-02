@@ -38,17 +38,17 @@ node scripts/eval-longmemeval.ts .scratch/bench/locomo/locomo_lme.json --recall
 | 全文（FTS5，中文双字 + 标识符拆分，BM25） | 69.01 | 67.47 | 78.17 | 79.78 | 41 ms |
 | 向量（bge-small-zh-v1.5 q8，暴力余弦） | 87.25 | 85.42 | 94.95 | 94.65 | 66 ms |
 | 全文 + 向量，等权 RRF | 84.90 | 83.35 | 94.53 | 92.89 | 110 ms |
-| 全文 + 向量，全文权重 0.5（默认） | 86.76 | 85.62 | **95.57** | 93.96 | 109 ms |
+| 全文 + 向量，全文权重 0.5（当时的默认） | 86.76 | 85.62 | **95.57** | 93.96 | 109 ms |
 | 全文 + 向量，全文权重 0.3 | 87.30 | 85.84 | 95.42 | 94.19 | 110 ms |
 
-结论：自然语言问题上向量明显强于全文；等权融合会被较弱的全文拖低。默认取 0.5：Recall@50（交给 Agent 的候选覆盖）最好，nDCG 与纯向量接近，同时保留全文对精确名称、罕见词和代码标识符的作用（T2 不考这些，所以没有继续往下调）。符号路线始终全权重。
+结论：自然语言问题上向量明显强于全文；等权融合会被较弱的全文拖低。当时默认取 0.5：Recall@50（交给 Agent 的候选覆盖）最好，nDCG 与纯向量接近，同时保留全文对精确名称、罕见词和代码标识符的作用（T2 不考这些，所以没有继续往下调）。符号路线始终全权重。2027-01-02 拿真实问题量过以后，全文权重改成了 1，见下面“并成一份索引，按词算几份”。
 
 复现：
 
 ```bash
 node scripts/bench/fetch.ts t2retrieval    # 生成 .scratch/bench/t2retrieval/corpus.jsonl / queries.jsonl
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2            # 全文
-node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector   # 融合
+node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector --fts-weight 0.5   # 融合
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector-only
 node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/bench/t2retrieval/queries.jsonl --home .scratch/eval-t2 --vector --fts-weight 0.3
 ```
@@ -56,7 +56,7 @@ node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/
 `--home` 用独立的评测目录。复用时会核对文档 ID、标题和正文。换语料或向量模型要换空目录，旧库不会清空。向量没算完就停止，模型可用后用原命令继续。脚本只用本机向量和重排，不调用召回插件。
 
 - `--limit` 先截取问题，再排除没有正例的题。`queries` 是参与计分的题数，`withoutEvidence` 是排除的题数。问题集为空或全无正例时报错，有正例但没找到的题按零分算。
-- `--limit`、`--rerank-top`、`--rerank-tokens` 只接受正整数。融合时的全文权重 `--fts-weight` 可以是 0 或正的有限数，默认 0.5。参数缺值或数值不合法时，在打开评测库前报错。
+- `--limit`、`--rerank-top`、`--rerank-tokens` 只接受正整数。融合时的全文权重 `--fts-weight` 可以是 0 或正的有限数，默认 1。参数缺值或数值不合法时，在打开评测库前报错。
 - `avgMs`、`p95Ms` 统计每问调用 `search` 的耗时，含首次启动读进程，不含建库和补向量。
 - `partialQueries` 统计检索记录中有通道超时或报错的题数。开向量时看 `vectorQueries`（向量返回过候选），开重排时看 `rerankedQueries`（结果里至少一条有重排分）。这些题仍按实际返回的顺序计分。
 
