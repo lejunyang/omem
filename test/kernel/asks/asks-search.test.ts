@@ -44,14 +44,15 @@ describe("question vectors", () => {
     app.db.close();
   });
 
-  it("gives questions a list of their own at half weight, added to what the text itself brings", async () => {
+  it("counts a page once by its meaning: by its text, or at half weight by a question of its, whichever does better", async () => {
     const app = await setup();
     const asked = await writePage(app, "personal", "asked", { meta: { title: "服务声明", asks: [ask] }, body: "核对协议版本" }, { commit: false });
     const said = await writePage(app, "personal", "said", { meta: { title: "按钮手册" }, body: "按钮的接线" }, { commit: false });
     await embedAll(app);
     const find = async (routes = {}) => (await search(app, "点击没动静", { userId: "owner", only: ["pages"], routes })).map(h => [h.id, h.score, h.via]);
-    // By meaning, the one that says it is first and the other second; by questions there is only the one that has one.
-    expect(await find()).toEqual([[asked.id, 1 / 62 + 0.5 / 61, ["页面语义", "问法语义"]], [said.id, 1 / 61, ["页面语义"]]]);
+    // By its text the one that says it is first and the other second; by questions there is only the one that has one.
+    expect(await find()).toEqual([[said.id, 1 / 61, ["页面语义"]], [asked.id, 1 / 62, ["页面语义", "问法语义"]]]);
+    expect(await find({ asks: 2 })).toEqual([[asked.id, 2 / 61, ["页面语义", "问法语义"]], [said.id, 1 / 61, ["页面语义"]]]);
     expect(await find({ asks: 0 })).toEqual([[said.id, 1 / 61, ["页面语义"]], [asked.id, 1 / 62, ["页面语义"]]]);
     expect(await find({ vector: false })).toEqual([[asked.id, 0.5 / 61, ["问法语义"]]]);
     app.db.close();
