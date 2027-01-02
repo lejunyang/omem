@@ -1,6 +1,6 @@
 # 统一检索
 
-**方案，2027-01-02。第 1 步和短编号已经做完，第 2 到 4 步正在做，进度见[第 8 节](#8-顺序)。** 替换本页原来的设计稿，保留其中的轮流补算和版本核对。
+**2027-01-02 定下，第 1 到 4 步已经做完，接 Milvus 以后再做，进度见[第 8 节](#8-顺序)。** 现在的做法以 [recall.md](recall.md)、[knowledge-retrieval.md](knowledge-retrieval.md)、[search/plan.md](search/plan.md) 和 [wiki-outline.md](wiki-outline.md) 为准，这里写为什么这么做、以后怎么接。
 
 材料、Wiki、记忆、口径、画像、工作线、事项放进同一份索引，从同一个入口查。每个空间、每个栏目可以有自己的检索方式，用一句话就能改，改之前先拿真实问题试。索引先放本地，以后换成 Milvus。
 
@@ -46,7 +46,7 @@
 | 以往用过 | 以前的提问，最后用上了它 | 退款几天内有效 |
 
 - **每行带的字段**：空间、种类、栏目、状态、时间、内容版本、检索词、向量。引用只留显示文字，地址不进索引。
-- **种类自己声明**：每个种类在 `context.ts` 里写清有哪些行、怎么打开。现在的 `read.search` 没有代码读它，由这份声明取代。插件照同样的声明加新种类。
+- **种类自己登记**：每个种类在自己的模块里用 `registerSearchKind`（`src/context/search/rows/kinds.ts`）写清有哪些行、怎么打开、平时最多几条。插件照同样的写法加新种类。
 - **存在哪**：片段表本来就是一段一行，不搬。其余几处合成一张表，不到十万行。
 
 ### 3.2 怎么更新
@@ -101,18 +101,17 @@
 [目录提纲](wiki-outline.md)现在管怎么写，也能把旧页搬进栏目的目录。再加三样，一类内容从收、写到查就都由栏目管：
 
 ```yaml
-# sections/refund.md 开头的一段，字段名为示意
+# sections/refund.md 开头的一段
 name: 退款
 when: 有人问退款规则、金额或进度
-fields:            # 这一栏的页面要写明什么，取代固定的九个字段
+fields:            # 这一栏的页面要写明什么，名字自己起
   - { name: 生效日期, type: date, check: evidence }
-contents:          # 打开这一栏时现查出来的内容，取代 views 和 definitions
+contents:          # 打开这一栏时现查出来的内容
   - kind: definitions
   - kind: items
     where: { title: 退款, status: 进行中 }
-search:            # 在这一栏里怎么查
-  first: [definitions, wiki]
-  chat: { days: 30 }
+search:            # 在这一栏里怎么查，写法和空间的检索方式一样
+  kinds: { definitions: { weight: 2 }, chat: { days: 30 } }
 ```
 
 三样都像现在改栏目那样对助手说。群、规则和流程可以指定栏目，指定后对话开头列的材料先从这一栏里挑。
@@ -125,7 +124,7 @@ search:            # 在这一栏里怎么查
 | 自己定义字段的记录，如家电的保修日期 | 一条记录一页，字段写在 `fields` 里，能搜也能导出 |
 | 定时看有没有变化 | 用现有的关注 |
 
-按条件读各类字段的代码还在，给 `contents` 用。这一步等旧页在真实空间里按提纲搬过一遍再做，那时栏目和目录才对得上。
+能列哪几类由各模块登记（`src/kernel/modules/content-lists.ts`）。还在目录下、没归到栏目里的旧页，打开这一栏时会说有几页，点一下去归。
 
 ## 6. 以后接 Milvus
 

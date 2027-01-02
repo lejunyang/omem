@@ -22,7 +22,7 @@ updated: 2027-01-02
 - **谁能改**：全局归主人，空间归能管它的人。没权定的成员能试，存的时候变成提议。
 - 精读、写 Wiki、核对、回放和评测不看这些设置。
 
-没有迁移，存在判断方案那张分层改动的表里。做法见 [knowledge-retrieval.md](../../../docs/v2/context/knowledge-retrieval.md)。
+没有迁移，存在判断方案那张分层改动的表里。做法见 [search/plan.md](../../../docs/v2/context/search/plan.md)。
 
 ## 2027-01-02　统一检索第 2 步：所有内容进一份索引
 
