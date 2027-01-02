@@ -139,10 +139,12 @@ describe("检索方式分层", () => {
   });
 
   it("空间合并后检索方式跟着走，两边都改过时留目标空间的", async () => {
-    await createSpace(app, { id: "from", name: "项目乙", kind: "project" });
-    await save("from", { here: 2 });
-    await mergeSpace(app, "from", { into: "old" }, "owner", false);
-    expect(await planFor(app, { spaceId: "old" })).toEqual({ here: 2, home: "old" });
+    for (const [id, here] of [["from", 2], ["later", 3]] as const) {
+      await createSpace(app, { id, name: `项目 ${id}`, kind: "project" });
+      await save(id, { here });
+      await mergeSpace(app, id, { into: "old", dryRun: false }, "owner", false);
+      expect(await planFor(app, { spaceId: "old" })).toEqual({ here: 2, home: "old" });
+    }
   });
 
   it("改动并进原来那份，null 去掉，说重新查就盖过大类的不查", () => {

@@ -3815,7 +3815,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   }, prepare: async (p) => {
     await p.getByRole("button", { name: /^改.*的检索方式$/ }).click();
     const sheet = p.getByRole("dialog", { name: /的检索方式$/ });
-    for (const [label, option] of [["文档：算几份", "2 份"], ["聊天：只看最近", "90 天"], ["代码：算几份", "不查"]]) {
+    for (const [label, option] of [["工作文件：算几份", "0.5 份"], ["代码：算几份", "不查"]]) {
       await sheet.getByRole("combobox", { name: label, exact: true }).click();
       await p.getByRole("option", { name: option }).first().click();
     }

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { findUser } from "../../../core/users.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 import { planKinds, planLines } from "../plan/change.ts";
 import type { PlanPlace } from "../plan/layers.ts";
@@ -16,7 +16,7 @@ export function registerSearchPlanRoutes(server: FastifyInstance, app: App) {
   async function view(place: PlanPlace) {
     const plan = await readSearchPlan(app, place);
     const ids = [...new Set(plan.history.flatMap(v => v.state === "reverted" && v.reverted_by ? [v.by_user, v.reverted_by] : [v.by_user]))];
-    const people = ids.length ? await all<{ id: string; name: string }>(app.db, `select id, name from users where id in (${ids.map(() => "?").join(",")})`, ...ids) : [];
+    const people = (await Promise.all(ids.map(id => findUser(app, id)))).filter(p => !!p);
     return {
       ...plan, lines: planLines(plan.patch), people: Object.fromEntries(people.map(p => [p.id, p.name])), kinds: planKinds(),
       routes: (Object.keys(ROUTES) as Route[]).map(name => ({ name, label: ROUTES[name], usual: DEFAULT_ROUTES[name] })),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedCount, changeOf, draftOf, inherited, levels, type PlanPatch, type PlanView, withField } from "../../web/src/modules/search/lib/plan.ts";
+import { changedCount, changeOf, draftOf, inForce, inherited, levels, type PlanPatch, type PlanView, withField } from "../../web/src/modules/search/lib/plan.ts";
 
 const view = (patch: PlanPatch = {}, above: PlanPatch = {}) => ({
   patch, above,
@@ -36,6 +36,17 @@ describe("检索方式在页面上怎么读", () => {
   });
 });
 
+describe("下拉打开时停在哪一档", () => {
+  it("停在实际在用的那一档，没写过的也是，不会停在“不查”上", () => {
+    const v = view({ kinds: { sources: { days: 90 } } }, { kinds: { chat: { weight: 1.3 }, pages: false } }), draft = draftOf(v);
+    const at = (name: string, field: "weight" | "max" | "days") => { const now = inForce(v, draft, name, field); return levels(field, now).find((o) => o.value === now)?.label; };
+    expect(at("memory", "weight")).toBe("1 份");
+    expect(at("chat", "weight")).toBe("1.3 份");
+    expect(at("people", "weight")).toBe("不查");
+    expect([at("chat", "days"), at("memory", "days"), at("memory", "max")]).toEqual(["90 天", "不限", "3 条"]);
+  });
+});
+
 describe("改了哪几处", () => {
   it("没动是空的，动过的只写不一样的，去掉的写 null", () => {
     const v = view({ kinds: { chat: { weight: 2, days: 30 }, pages: false }, routes: { fts: 1 }, rerank: 40, here: 1.5 }), draft = draftOf(v);
@@ -59,6 +70,6 @@ describe("改了哪几处", () => {
 
   it("档位里没有的值也列得出来", () => {
     expect(levels("days", 45).map((o) => o.label)).toEqual(["不限", "7 天", "14 天", "30 天", "45 天", "90 天", "半年", "一年"]);
-    expect(levels("weight").map((o) => o.label)).toEqual(["不查", "0.5 份", "1 份", "1.5 份", "2 份", "3 份", "5 份"]);
+    expect(levels("weight").map((o) => o.label)).toEqual(["不查", "0.5 份", "0.8 份", "0.9 份", "1 份", "1.1 份", "1.2 份", "1.5 份", "2 份", "3 份"]);
   });
 });

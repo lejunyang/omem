@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, one } from "../../../core/db.ts";
 import { knowledgeFamily, relatedIds } from "../../../core/spaces.ts";
 import { scopeFor } from "../../../core/users.ts";
 import { json } from "../../../core/util.ts";
@@ -35,12 +35,11 @@ const LOOKED_AT = 1000;
  * `everyone`：能定这一处的人看所有人的，别人只看自己问过的。
  */
 export async function pastQuestions(caller: PlanCaller, place: PlanPlace, everyone: boolean, limit: number): Promise<PastQuestion[]> {
-  const { app, userId } = caller, space = place.scope === "space" ? place.scope_id : null;
+  const { app, userId } = caller, space = place.scope_id, mine = everyone ? "" : userId;
   const rows = await all<Row>(app.db, `select l.query, l.run_id, l.user_id, l.results, l.opened, l.cited, r.space_id
     from search_log l join runs r on r.id = l.run_id
-    where l.purpose = 'answer' and (l.opened <> '[]' or l.cited <> '[]')${everyone ? "" : " and l.user_id = ?"}${space ? " and (r.space_id = ? or l.results like ?)" : ""}
-    order by l.at desc limit ?`,
-  ...(everyone ? [] : [userId]), ...(space ? [space, `%${JSON.stringify({ space }).slice(1, -1)}%`] : []), LOOKED_AT);
+    where l.purpose = 'answer' and (l.opened <> '[]' or l.cited <> '[]') and (? = '' or l.user_id = ?) and (? = '' or r.space_id = ? or l.results like ?)
+    order by l.at desc limit ?`, mine, mine, space, space, `%${JSON.stringify({ space }).slice(1, -1)}%`, LOOKED_AT);
   const family = space ? new Set(await knowledgeFamily(app, space)) : null, reach = await reachOf(caller);
   const near = new Map<string, string[]>(), texts = await textsFor(app, userId);
   const nearOf = async (id: string) => near.get(id) ?? near.set(id, [id, ...await relatedIds(app, id)]).get(id)!;
@@ -81,13 +80,15 @@ async function reachOf({ app, userId, spaces }: PlanCaller) {
 const TYPES = { src: "chunk", page: "page", mem: "memory" } as const;
 async function readable({ app, userId }: PlanCaller, refs: string[], spaces: string[] | undefined): Promise<string[]> {
   const named = refs.flatMap(ref => { const at = ref.indexOf(":"), type = ref.slice(0, at); return type in TYPES ? [{ ref, type: type as keyof typeof TYPES, id: ref.slice(at + 1) }] : []; });
-  const where = new Map<string, string>(), entryOf = entryResolver(app);
-  for (const [type, sql] of [["src", "select id, space_id from sources where deleted_at is null and id"], ["page", "select id, space_id from pages where id"], ["mem", "select id, space_id from memories where status = 'active' and id"]] as const) {
-    const ids = named.filter(n => n.type === type).map(n => n.id);
-    if (ids.length) for (const r of await all<{ id: string; space_id: string }>(app.db, `${sql} in (select value from json_each(?))`, JSON.stringify(ids))) where.set(`${type}:${r.id}`, r.space_id);
-  }
-  // 分享进来的材料按条目认，不在材料表里。
-  for (const n of named) if (n.type === "src" && !where.has(n.ref)) { const entry = await entryOf(n.id); if (entry) where.set(n.ref, entry.entrySpaceId); }
-  const there = named.flatMap(n => { const spaceId = where.get(n.ref); return spaceId && (!spaces || spaces.includes(spaceId)) ? [{ ...n, type: TYPES[n.type], snippet: "", spaceId, ...(n.type === "src" ? { sourceId: n.id } : {}) }] : []; });
+  const entryOf = entryResolver(app);
+  const spaceOf = async ({ type, id }: (typeof named)[number]) => {
+    const row = await (type === "src" ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ? and deleted_at is null", id)
+      : type === "page" ? one<{ space_id: string }>(app.db, "select space_id from pages where id = ?", id)
+      : one<{ space_id: string }>(app.db, "select space_id from memories where id = ? and status = 'active'", id));
+    // 分享进来的材料按条目认，不在材料表里。
+    return row?.space_id ?? (type === "src" ? (await entryOf(id))?.entrySpaceId : undefined);
+  };
+  const homes = await Promise.all(named.map(spaceOf));
+  const there = named.flatMap((n, i) => { const spaceId = homes[i]; return spaceId && (!spaces || spaces.includes(spaceId)) ? [{ ...n, type: TYPES[n.type], snippet: "", spaceId, ...(n.type === "src" ? { sourceId: n.id } : {}) }] : []; });
   return (await visibleHits(app, userId, there, entryOf, true)).map(h => h.ref);
 }

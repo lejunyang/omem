@@ -94,14 +94,16 @@ describe("存之前拿真实问题试", () => {
 
   it("空间的管理者看得到数，看不到别人问了什么；别人只用自己问过的；读不到的材料不算", async () => {
     for (const t of TOPICS) await ask(t, both(t), { user: "wang" });
-    await ask("退款约定", [`src:${hidden}`], { user: "owner" });
+    // 受限的材料管理者看得到、普通成员看不到；另一个空间的材料管理者也看不到。
+    await ask("退款约定", [`src:${hidden}`], { user: "wang" });
+    await ask("到账时间", [`src:${ids.get("pay.md")}`], { user: "owner", from: ["shop", "pay"] });
     const lin = await tried(placeOf("shop"), { kinds: { chat: false } }, "lin");
-    expect(lin.result!.questions).toBe(12);
+    expect(lin.result!.questions).toBe(13);
     expect(lin.result!.order!.moves.map(m => m.question)).toEqual(lin.result!.order!.moves.map(() => null));
-    expect(JSON.stringify(lin.result)).not.toContain("内部约定");
+    expect(JSON.stringify(lin.result)).not.toContain("退款到账");
     expect(trialText(lin, true)).toContain("成员的一个问题");
     const owner = await tried(placeOf("shop"), { kinds: { chat: false } });
-    expect(owner.result!.questions).toBe(13);
+    expect(owner.result!.questions).toBe(14);
     expect(TOPICS).toContain(owner.result!.order!.moves[0].question);
     const wang = await tried(placeOf("shop"), { kinds: { chat: false } }, "wang");
     expect(wang.everyone).toBe(false);
@@ -129,9 +131,11 @@ describe("存之前拿真实问题试", () => {
     expect((await tried(placeOf("shop"), { rerank: false })).result).toEqual({ questions: 12, enough: true, rerankOff: true });
     app.config.rerank.enabled = true;
     setRerankerForTests((_q, passages) => passages.map(p => (p.includes("小周") ? 0.9 : 0.1)));
-    const trial = await tried(placeOf("shop"), { kinds: { chat: { weight: 0.1 } } });
-    expect(trial.result!.order!.questions).toBe(12);
-    expect(trial.result!.rerank).toMatchObject({ questions: 5, worse: 0 });
+    // 份数在重排以后还要再乘一次：减半时重排仍把聊天排在前面，减到一成就压下去了。
+    const half = await tried(placeOf("shop"), { kinds: { chat: { weight: 0.5 } } });
+    expect(half.result!.order).toMatchObject({ questions: 12, worse: 12 });
+    expect(half.result!.rerank).toMatchObject({ questions: 5, better: 0, worse: 0 });
+    expect((await tried(placeOf("shop"), { kinds: { chat: { weight: 0.1 } } })).result!.rerank).toMatchObject({ questions: 5, worse: 5 });
     const only = await tried(placeOf("shop"), { rerank: false });
     expect(only.result!.order).toBeUndefined();
     expect(only.result!.rerank!.questions).toBe(10);

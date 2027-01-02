@@ -86,11 +86,17 @@ const age = (n: number) => LONG[n] ?? `${n} 天`;
 export const FREE: Record<Exclude<Field, "weight">, { label: string; value: number }> = {
   max: { label: "不限", value: 50 }, days: { label: "不限", value: 3650 }, halfLife: { label: "不管新旧", value: 3650 },
 };
-export const fieldText = (field: Field, n: number | undefined): string =>
+const fieldText = (field: Field, n: number | undefined): string =>
   field === "weight" ? shares(n ?? 1) : n === undefined || n >= FREE[field].value ? FREE[field].label : field === "max" ? `${n} 条` : age(n);
+/** 实际在用的那一档：这里写的，没写就是跟着别处的。下拉打开时停在它上面。 */
+export function inForce(view: Pick<PlanView, "above" | "kinds">, draft: Draft, name: string, field: Field): number {
+  const n = draft.kinds[name]?.[field] ?? inherited(view, draft, name, field).value;
+  return field === "weight" ? n ?? 1 : Math.min(n ?? FREE[field].value, FREE[field].value);
+}
 
-const LEVELS: Record<Field, number[]> = { weight: [0, 0.5, 1, 1.5, 2, 3, 5], max: [1, 2, 3, 5, 10, 20], days: [7, 14, 30, 90, 180, 365], halfLife: [7, 30, 90, 180, 365] };
-const WEIGHT_HINT: Record<number, string> = { 0.5: "靠后一些", 1: "照常", 2: "更靠前", 5: "几乎总在最前" };
+/** 每一路按名次算分，第 1 名和第 30 名只差三分之一，所以份数在 1 附近要细：1.2 份就能挪十来名。 */
+const LEVELS: Record<Field, number[]> = { weight: [0, 0.5, 0.8, 0.9, 1, 1.1, 1.2, 1.5, 2, 3], max: [1, 2, 3, 5, 10, 20], days: [7, 14, 30, 90, 180, 365], halfLife: [7, 30, 90, 180, 365] };
+const WEIGHT_HINT: Record<number, string> = { 0.5: "基本都在后面", 0.8: "靠后十来名", 0.9: "靠后几名", 1: "照常", 1.1: "靠前几名", 1.2: "靠前十来名", 1.5: "基本都在前面" };
 /** 下拉里的各档；现在的值不在档位上（助手设的）也列上。 */
 export function levels(field: Field, now?: number) {
   const list = now === undefined || LEVELS[field].includes(now) || (field !== "weight" && now >= FREE[field].value) ? LEVELS[field] : [...LEVELS[field], now].sort((a, b) => a - b);
@@ -113,9 +119,9 @@ export const ROUTE_HINT: Record<string, string> = {
   uses: "以前有人问得相近，那次回答用上的。", plugins: "插件指出来的。装了带召回能力的插件才有。",
 };
 const withNow = (list: number[], now?: number) => (now === undefined || list.includes(now) ? list : [...list, now].sort((a, b) => a - b));
-export const routeText = (w: number) => (w ? `${w} 份` : "不用");
+const routeText = (w: number) => (w ? `${w} 份` : "不用");
 export const routeLevels = (now?: number) => withNow([0, 0.25, 0.5, 1, 1.5, 2, 3], now).map((value) => ({ value, label: routeText(value) }));
-export const rerankText = (n: number) => (n ? `读前 ${n} 条` : "不重排");
+const rerankText = (n: number) => (n ? `读前 ${n} 条` : "不重排");
 export const rerankLevels = (now?: number) => withNow([0, 10, 20, 30, 40, 60, 100], now).map((value) => ({ value, label: rerankText(value) }));
-export const hereText = (n: number) => (n === 1 ? "照常" : n ? `乘 ${n}` : "不出现");
-export const hereLevels = (now?: number) => withNow([0.5, 1, 1.2, 1.5, 2, 3], now).map((value) => ({ value, label: hereText(value) }));
+const hereText = (n: number) => (n === 1 ? "照常" : n ? `乘 ${n}` : "不出现");
+export const hereLevels = (now?: number) => withNow([0.5, 0.8, 1, 1.1, 1.2, 1.5, 2], now).map((value) => ({ value, label: hereText(value) }));
