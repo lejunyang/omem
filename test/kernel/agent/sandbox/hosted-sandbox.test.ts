@@ -12,7 +12,8 @@ import { openHomeLayer } from "../../../../src/kernel/agent/sandbox/sandbox-home
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
-import { all } from "../../../../src/core/db.ts";
+import { all, run as dbRun } from "../../../../src/core/db.ts";
+import { keepAccessSocket } from "../../../../src/kernel/agent/sandbox/asset-access.ts";
 import { testApp } from "../../../helpers.ts";
 
 const wait = (check: () => unknown) => vi.waitFor(check, { interval: 30, timeout: 10000 });
@@ -50,6 +51,11 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
     mkdirSync(join(first.home, "files"), { recursive: true });
     const source = join(first.home, "files", filename);
     writeFileSync(source, "来自数据视图");
+    // Asked for after the restart, and answered by the omem that came back.
+    const report = join(first.home, "artifacts", "report", "sample.txt");
+    mkdirSync(join(report, ".."), { recursive: true });
+    writeFileSync(report, "报告");
+    await dbRun(first.db, "insert into run_artifacts(id,key,run_id,space_id,name,kind,entry,source,created_at) values('report','test',?,'personal','sample.txt','text','sample.txt','check','0')", run.id);
     let child: HostedChild | undefined;
     let attached: HostedChild | undefined;
     try {
@@ -60,10 +66,11 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
         touch ready
         while test ! -f go; do sleep 0.05; done
         cat "$1" > "$HOME/copied"
+        cat "$2" > report
         touch wrote
         while test ! -f end; do sleep 0.05; done
         echo '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}'
-      `, "sh", source], { cwd, ownSandbox: box, host }) as unknown as HostedChild;
+      `, "sh", source, report], { cwd, ownSandbox: box, host }) as unknown as HostedChild;
       await child.ready;
       await recordHost(first, child, slot, { profileId: profile.id, token: previous, cwd, sessionId: "fixture", agent: "sh", caps: {}, system: false, resumed: false });
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: "fixture" } }) + "\n");
@@ -83,12 +90,14 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
       writeFileSync(join(other.overlay.upper, "sibling"), "另一个运行");
       other.close();
       second = await testApp(first.home);
+      await keepAccessSocket(second);
       await sweepAgentHosts(second);
       expect(existsSync(layer)).toBe(true);
       expect(mounted(view)).toBe(true);
       writeFileSync(join(cwd, "go"), "");
       await wait(() => expect(existsSync(join(cwd, "wrote"))).toBe(true));
       expect(readFileSync(join(layer, "upper", "copied"), "utf8")).toBe("来自数据视图");
+      expect(readFileSync(join(cwd, "report"), "utf8")).toBe("报告");
 
       if (ending === "宿主被强杀") {
         process.kill(child.hostPid!, "SIGKILL");
@@ -126,7 +135,7 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
       expect((await once(next, "close"))[0]).toBe(0);
       if (ending !== "宿主被强杀") {
         await wait(async () => expect(await all(second!.db, "select data from run_events where run_id = ? and type = 'status'", run.id))
-          .toContainEqual({ data: JSON.stringify({ text: "同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。" }) }));
+          .toContainEqual({ data: JSON.stringify({ text: "同一会话有并发 HOME 修改，重叠路径采用后结束运行的改动。" }) }));
       }
     } finally {
       if (current) await revokeToolToken(current);

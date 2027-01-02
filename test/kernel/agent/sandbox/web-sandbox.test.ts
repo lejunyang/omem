@@ -80,8 +80,8 @@ describe("the owner's sandbox (web/src/lib/sandbox.ts)", () => {
     expect(fmtBytes(512)).toBe("512 B");
     expect(fmtBytes(1536)).toBe("1.5 KB");
     expect(fmtBytes(250 * 1024 * 1024)).toBe("250 MB");
-    expect(layerRows([{ identity: "owner", bytes: 2048 }, { identity: "u1", bytes: 4 * 1024 * 1024 }, { identity: "u9", bytes: 10 }], { u1: "小王" }))
-      .toEqual([{ identity: "u1", name: "小王", size: "4.0 MB" }, { identity: "owner", name: "你", size: "2.0 KB" }, { identity: "u9", name: "u9", size: "10 B" }]);
+    expect(layerRows([{ identity: "owner", sessions: 3, bytes: 2048 }, { identity: "u1", sessions: 1, bytes: 4 * 1024 * 1024 }, { identity: "u9", sessions: 1, bytes: 10 }], { u1: "小王" }))
+      .toEqual([{ identity: "u1", name: "小王", sessions: "1 个会话", size: "4.0 MB" }, { identity: "owner", name: "你", sessions: "3 个会话", size: "2.0 KB" }, { identity: "u9", name: "u9", sessions: "1 个会话", size: "10 B" }]);
     expect(layerRows(undefined, {})).toEqual([]);
   });
 });

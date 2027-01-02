@@ -46,6 +46,7 @@ export function registerConversationRoutes(server: FastifyInstance, app: App) {
     await run(app.db, "delete from conversations where id = ?", id);
     // Its people's agent sessions are no longer referenced: the sweep retires them (session-cleanup.ts).
     await run(app.db, "delete from conversation_sessions where conversation_id = ?", id);
+    await (await import("../../../kernel/agent/sandbox/sandbox-tmp.ts")).forgetConversationFiles(app.home, id);
     return { ok: true };
   });
 }

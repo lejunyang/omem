@@ -17,7 +17,7 @@ import type { BrowserContextJob } from "./browser/browser-context-worker.ts";
 
 export type ReadJob =
   | { op: "tool-latency" }
-  | { op: "sandbox-assets"; scope: import("../../kernel/agent/sandbox/sandbox-assets.ts").SandboxScope }
+  | { op: "sandbox-assets"; scope: import("../../kernel/agent/sandbox/sandbox-assets.ts").SandboxScope; folder: import("../../kernel/agent/sandbox/sandbox-assets.ts").AssetFolder }
   | { op: "text-query"; kind: import("./text-index.ts").TextKind; args: import("./text-index.ts").TextQuery; stage: string }
   | { op: "near-rows"; vector: Float32Array; query: import("./rows/near.ts").NearQuery; idleAt?: string }
   | { op: "near-passages"; vector: Float32Array; sources: readonly string[] }

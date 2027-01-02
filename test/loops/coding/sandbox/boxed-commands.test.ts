@@ -260,7 +260,6 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
     try {
       const box = prep.isolation.box!;
       expect(box).toBeDefined();
-      if (box.dataView && "load" in box.dataView) box.dataView = await box.dataView.load();
       const child = launch("/bin/sh", ["-c", `cat "${api}/a.txt" "${api}/.env" "${web}/.env" ~/.ssh/config "${app.home}/omem.db"; echo ok > from-agent && git add from-agent && git commit -q -m "Agent 的提交" && echo committed`],
         { cwd: wt.slot!, ownSandbox: box, env: prep.mcp.env });
       let output = "";

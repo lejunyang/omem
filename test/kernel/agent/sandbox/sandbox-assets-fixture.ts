@@ -2,7 +2,8 @@ import type { App } from "../../../../src/core/app.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
-import { sandboxData } from "../../../../src/kernel/agent/sandbox/sandbox-data.ts";
+import { answerAccess } from "../../../../src/kernel/agent/sandbox/asset-access.ts";
+import type { AssetFolder, SandboxAssets } from "../../../../src/kernel/agent/sandbox/sandbox-assets.ts";
 
 export async function sandboxAssetsFixture(app: App) {
   await createUser(app, { id: "reader", name: "小林" });
@@ -19,10 +20,16 @@ export async function sandboxAssetsFixture(app: App) {
     await run(app.db, `insert into run_artifacts(id,key,run_id,space_id,name,kind,entry,source,created_at)
       values(?,'test',?,?,'sample.txt','text','sample.txt','check','0')`, id, id, space);
   }
-  const view = async (user = "reader") => {
-    const plan = await sandboxData(app, user);
-    if (!("load" in plan)) throw new Error("应通过只读进程准备沙箱");
-    return plan.load();
+  /** What `ls` of the folder gets, and what opening each of `names` gets. */
+  const list = async (list: AssetFolder, user = "reader") => await answerAccess(app, { user, list }) as SandboxAssets;
+  const opens = async (kind: "file" | "artifact", names: string[], user = "reader") => {
+    const open: string[] = [], links: Record<string, string> = {};
+    for (const name of names) {
+      const answer = await answerAccess(app, kind === "file" ? { user, file: name } : { user, artifact: name });
+      if ("allowed" in answer && answer.allowed) open.push(name);
+      Object.assign(links, "links" in answer ? answer.links : {});
+    }
+    return { open, links };
   };
-  return { app, source, artifact, view };
+  return { app, source, artifact, list, opens };
 }

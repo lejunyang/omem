@@ -6,14 +6,14 @@ import { ensureAccountHome, localAccount } from "../../../../src/kernel/agent/ac
 import { receive } from "../../../../src/kernel/agent/session/inbox.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { acquireSandboxTmp, pruneSandboxTmp } from "../../../../src/kernel/agent/sandbox/sandbox-tmp.ts";
+import { acquireSandboxTmp, forgetConversationFiles, pruneSandboxTmp } from "../../../../src/kernel/agent/sandbox/sandbox-tmp.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { takeSteering } from "../../../../src/loops/chat/steer.ts";
 import { revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 import { run as dbRun } from "../../../../src/core/db.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -54,6 +54,21 @@ it("同名同事按发送者 ID 隔离，访客、本人、不同会话和运行
   expect(await retained(await job("ask", { conversationId: "other" }), "owner", true, "guest-a")).not.toBe(guest);
   const standalone = () => job("guest", { senderId: "guest-a", chatId: "group" });
   expect(await retained(await standalone(), "owner", true)).toBe(await retained(await standalone(), "owner", true));
+});
+
+it("删掉会话时，这个会话里各人和访客的临时目录一起丢，在用的等这一轮结束", async () => {
+  const turn = (conversationId: string) => job("ask", { conversationId });
+  const own = await retained(await turn("chat"));
+  const member = await retained(await turn("chat"), "member");
+  const guest = await retained(await turn("chat"), "owner", true, "guest-a");
+  const other = await retained(await turn("other"));
+  const code = await retained(await job("code", { conversationId: "chat" }));
+  const busy = await acquireSandboxTmp(app, await turn("chat"), "busy", false);
+  await forgetConversationFiles(app.home, "chat");
+  expect([own, member, guest, other, code, busy.path].map(p => existsSync(p))).toEqual([false, false, false, true, true, true]);
+  busy.release();
+  await until(() => !existsSync(busy.path));
+  expect(existsSync(busy.path)).toBe(false);
 });
 
 it("同事的消息只并入自己正在使用临时目录的会话轮次", async () => {

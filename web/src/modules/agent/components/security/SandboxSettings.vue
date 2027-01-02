@@ -51,10 +51,10 @@ onMounted(() => {
   get<{ id: string; name: string }[]>("/api/users").then((u) => { names.value = Object.fromEntries(u.map((x) => [x.id, x.name])); }).catch(() => {});
 });
 
-/** Throws away one identity's HOME changes: its next run starts from the real home directory again. */
+/** Throws away what one person's sessions changed in HOME: their next turns start from the real home directory again. */
 async function clearLayer(identity: string, name: string) {
   if (!(await confirmDialog(`清空${name === "你" ? "你" : ` ${name} `}的主目录改动？`, {
-    message: "沙箱里运行写进主目录的东西（工具缓存、配置、下载的文件）都会丢掉，下一轮从真实的主目录重新开始。真实主目录不受影响；正在跑的运行结束时写回的改动会留下。",
+    message: "沙箱里运行写进主目录的东西（工具缓存、配置、下载的文件）都会丢掉，包括正在跑的运行写的；下一轮从真实的主目录重新开始。真实主目录不受影响。",
     okText: "清空", danger: true,
   }))) return;
   clearing.value = identity;
@@ -143,12 +143,12 @@ const spaceNames = computed(() => Object.fromEntries(state.spaces.map((s) => [s.
       <SetRow label="这些不进" hint="选中的类型照常在沙箱外运行，两边都选时以这里为准" block :off="off">
         <UiSelect :model-value="selection.excludeKinds ?? []" multiple size="sm" width="100%" aria-label="这些运行不进沙箱" placeholder="没有" :options="kinds" @change="(v) => save({ excludeKinds: v as string[] }, (v as string[]).length ? `这些不进：${kindNames(v as string[])}` : '不再排除哪一类')" />
       </SetRow>
-      <SetRow label="主目录的改动" :hint="status.overlay?.ok === false ? '这台机器做不了写时复制，主目录在沙箱里只读' : '每人一层，跨轮保留；清空后下一轮从真实主目录开始'" block :off="off">
+      <SetRow label="主目录的改动" :hint="status.overlay?.ok === false ? '这台机器做不了写时复制，主目录在沙箱里只读' : '每个会话、交办或事项各留一份，各轮接着用；会话删掉或七天没用过就清掉'" block :off="off">
         <p v-if="status.overlay?.ok === false" class="small warn-text">{{ status.overlay.reason }}</p>
         <ul v-else-if="layers.length" class="sbx-list" aria-label="主目录的改动">
           <li v-for="l in layers" :key="l.identity" class="sbx-line sbx-layer">
             <span class="sbx-named">{{ l.name }}</span>
-            <span class="sbx-aside">{{ l.size }}</span>
+            <span class="sbx-aside">{{ l.sessions }} · {{ l.size }}</span>
             <button type="button" class="btn ghost sm" :disabled="clearing === l.identity" @click="clearLayer(l.identity, l.name)">{{ clearing === l.identity ? "清空中…" : "清空" }}</button>
           </li>
         </ul>

@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { withAgentPath } from "../../../core/tools.ts";
 import { keyedHome } from "../ai/ai-keys.ts";
 import type { App } from "../../../core/app.ts";
-import { all, dbLater } from "../../../core/db.ts";
+import { all, dbLater, one } from "../../../core/db.ts";
 import { listAgentSpecs } from "../prompt/specs.ts";
 import { personalSkillsDir } from "../../../context/skills/personal-skills.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
@@ -23,6 +23,7 @@ import { resolveCommand } from "../host/spawn.ts";
 import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { sandboxData } from "../sandbox/sandbox-data.ts";
 import { homeStore, homeLayers, homeSubmounts, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
+import { keptFor } from "../sandbox/sandbox-tmp.ts";
 import { registeredRunKinds } from "./run-kinds.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, sandboxExclusion, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
@@ -75,6 +76,8 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
 type MountContext = { observationOnly?: boolean; userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
   /** Read-only installations of the host-selected script interpreter. */
   scriptRoots?: string[];
+  /** A replay starts from the real HOME, not from what the session it repeats left there. */
+  keepNothing?: boolean;
   /** A cleanup process still follows the run's isolation policy, without reopening scratch or artifacts. */
   sessionCleanup?: boolean;
   /** A repository script has a worktree but no Agent login, skill folders or data view. */
@@ -105,6 +108,9 @@ export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
   return { ...work, ro: [...work.ro], rw: [...work.rw], grants: box.grants };
 }
 
+/** What a run's HOME is kept with, in its opening note. */
+const keptLabel: Record<string, string> = { thread: "本会话", code: "这次交办", item: "这件事项" };
+
 export async function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): Promise<{ box?: OwnSandbox; note?: string; reason?: "excluded" | "unavailable" }> {
   const settings = app.config.agents.ownSandbox;
   const local = isLocalBackend(profile);
@@ -126,14 +132,16 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
     return { note, reason: "unavailable" };
   }
   const box = await planRun(app, profile, cwd, readOnly, runId, context, settings, state);
-  const store = homeStore(box.data, box.home, context.userId ?? await runUser(app, runId ?? null));
-  const overlay = overlaySupport(store);
-  // A lent login, a guest's turn, a shadow: programs write caches and logs into HOME all the same, and fail
-  // on a read-only one. They get a layer like everyone, dropped at the end instead of kept with the identity.
+  const user = context.userId ?? await runUser(app, runId ?? null);
+  // A lent login, a guest's turn, a shadow, a call that is no run: programs write caches and logs into HOME all the
+  // same, and fail on a read-only one. They get a layer like everyone, dropped at the end instead of kept with the session.
   const passing = !!(context.credentialState || context.restricted);
+  const kept = !passing && !context.keepNothing && runId && await one(app.db, "select 1 from runs where id=?", runId) ? await keptFor(app, runId, user) : undefined;
+  const store = homeStore(box.data, box.home, JSON.stringify(kept ?? [user]));
+  const overlay = overlaySupport(store);
   box.onSandboxStatus = text => dbLater(async () => { if (runId) await addRunEvent(app, runId, "status", { text }); else console.warn(text); });
-  if (!passing && !context.repositoryCommand) box.dataView = await sandboxData(app, store.identity);
-  if (overlay.ok) box.homeStore = passing ? throwawayStore(store) : store;
+  if (!passing && !context.repositoryCommand) box.dataView = await sandboxData(app, user);
+  if (overlay.ok) box.homeStore = kept ? store : throwawayStore(store);
   // A read-only workspace is bound read-only over HOME's layer too (openHomeLayer leaves out what the plan
   // mounts), and a backend with a sandbox of its own (Codex-based ones) then fails every command creating
   // its mount points there (.git, .codex): a throwaway layer on the workspace alone, with or without HOME's.
@@ -146,7 +154,7 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
     if (overlay.privateWork && box.homeStore && !under(canonical(box.homeStore.root), dir)) box.homeStore.privateWork = true;
   }
   const split = overlay.ok && splitHomeNote(box.home, [...box.plan.hide, ...(box.masked ?? [])]);
-  return { box, note: (overlay.ok ? (passing ? "HOME 里写的东西本轮结束即丢。" : "HOME 的修改保存在本身份层。") + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
+  return { box, note: (overlay.ok ? (kept ? `HOME 里写的东西只留在${keptLabel[kept[1]] ?? "本次运行"}，清理后丢弃。` : "HOME 里写的东西本轮结束即丢。") + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
     + (layered ? "工作目录只读：临时改动不写回原目录，结束后丢弃。" : "")
     + (box.grantMissing?.length ? `本轮跳过这台机器上不存在的授权路径。${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
 }
@@ -268,7 +276,7 @@ export async function sandboxStatus(app: App, config = app.config) {
       where instr(json(actions), '"fullAccess":true') > 0 order by id`),
   };
   const store = homeStore(data, home, "owner");
-  return { ...config.agents.ownSandbox, runKinds: [...registeredRunKinds()], home, overlay: overlaySupport(store), layers: homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
+  return { ...config.agents.ownSandbox, runKinds: [...registeredRunKinds()], home, overlay: overlaySupport(store), layers: await homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
     grants: await grantCount(app),
     defaults: { exampleBackend: example?.id, writable, hidden: [data, ...await credentialStatePaths(app)], loginPaths: defaultLoginPaths },
     visibility: "默认遮住常用登录文件和凭据插件的状态目录，其他 HOME 文件的写入由本机写时复制能力决定，额外隐藏目录可加到 hidden。成员自有账号另行隔离，云端和其他设备不在这台的沙箱里。",

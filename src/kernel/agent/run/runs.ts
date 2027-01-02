@@ -370,6 +370,7 @@ export async function startWorker(app: App) {
   const sweepHosts = () => void import("../host/hosted.ts").then(m => dbAfter(() => m.sweepAgentHosts(app))).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
   sweepHosts();
   setInterval(() => { if (!stopping) sweepHosts(); }, 60_000).unref();
+  void import("../sandbox/asset-access.ts").then(m => m.keepAccessSocket(app));
   setInterval(oneAtATime(() => timed("定时：运行队列", async () => { if (!stopping) await maintainBoards(app); await kick(app); })), 2000).unref();
   setInterval(() => {
     if (!stopping) void import("../session/inbox.ts").then(m => dbAfter(() => m.flushRecoveredReplies(app))).catch(e => console.warn(`[omem] 恢复会话回复失败：${(e as Error).message}`));

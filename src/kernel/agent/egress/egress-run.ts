@@ -92,11 +92,6 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     const extra = { ...(guarded && { guarded }), ...(network && { network }) };
     const member = account && { ...account, ...extra }, own = req.ownSandbox && { ...req.ownSandbox, ...extra };
     // Executors have their own minimal mounts. The Agent's preflight and real launch use one view.
-    if (!req.source && own?.dataView && "load" in own.dataView) {
-      req.signal?.throwIfAborted();
-      own.dataView = await own.dataView.load();
-      req.signal?.throwIfAborted();
-    }
     if (!req.source && req.workspace && (member || own)) {
       await verifySandboxLaunch(profile, req, member, own);
       req.signal?.throwIfAborted();

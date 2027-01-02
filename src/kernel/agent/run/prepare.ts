@@ -408,7 +408,7 @@ export async function prepareRun(
   };
   const kind = sandboxKind(input), sandboxReadOnly = guestTurn || !allowWrites || !!input.shadow;
   const isolation = await ownRun(app, profile, cwd, sandboxReadOnly, input.runId,
-    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app), servicePath) });
+    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, keepNothing: !!input.replay, kind: userId === OWNER && !guestTurn && !input.shadow ? kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app), servicePath) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
   // Someone else's browser opens only in a desktop executor, which mounts that person's own profiles and nothing
   // else (desktop-executor.ts). A member's run outside any sandbox runs here as omem's own system user, where a

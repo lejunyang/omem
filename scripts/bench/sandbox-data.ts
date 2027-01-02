@@ -7,7 +7,7 @@ import { App } from "../../src/core/app.ts";
 import { stmt, tx } from "../../src/core/db.ts";
 import { createSpace, ensurePersonalSpace } from "../../src/core/spaces.ts";
 import { addMember, createUser } from "../../src/core/users.ts";
-import { sandboxData } from "../../src/kernel/agent/sandbox/sandbox-data.ts";
+import { answerAccess } from "../../src/kernel/agent/sandbox/asset-access.ts";
 
 function countArg(name: string, fallback: number, min: number) {
   const at = process.argv.indexOf(name);
@@ -16,7 +16,7 @@ function countArg(name: string, fallback: number, min: number) {
   return n;
 }
 
-/** Vary unrelated attachments and visible runs independently. Include scheduling and IPC, exclude FUSE. */
+/** Listing both folders, and opening one file. Vary unrelated attachments and visible runs independently. Include scheduling and IPC, exclude FUSE. */
 export async function benchSandboxData() {
   const visible = 150, count = countArg("--count", 100_000, visible), rounds = countArg("--rounds", 20, 1);
   const home = mkdtempSync(join(tmpdir(), "omem-bench-sandbox-"));
@@ -51,7 +51,7 @@ export async function benchSandboxData() {
           artifacts.push(id);
         }
       });
-      const times: number[] = [];
+      const times: number[] = [], single: number[] = [];
       let last = performance.now(), gap = 0;
       const timer = setInterval(() => {
         const now = performance.now();
@@ -63,18 +63,21 @@ export async function benchSandboxData() {
         for (let i = 0; i <= rounds; i++) {
           await sleep(10);
           const start = performance.now();
-          const plan = await sandboxData(app, "reader");
-          const view = "load" in plan ? await plan.load() : plan;
+          const names = async (list: "files" | "artifacts") => ((await answerAccess(app, { user: "reader", list })) as { names: string[] }).names.sort();
+          const files = await names("files"), artifacts = await names("artifacts");
           times.push(performance.now() - start);
-          deepStrictEqual(view.files.sort(), expectedFiles);
-          deepStrictEqual(view.artifacts.sort(), expectedArtifacts);
+          deepStrictEqual(files, expectedFiles);
+          deepStrictEqual(artifacts, expectedArtifacts);
+          const one = performance.now();
+          await answerAccess(app, { user: "reader", file: expectedFiles[i % expectedFiles.length] });
+          if (i) single.push(performance.now() - one);
         }
         await sleep(10);
       } finally { clearInterval(timer); }
       const firstMs = ms(times.shift()!);
       times.sort((a, b) => a - b);
       const percentile = (q: number) => ms(times[Math.ceil(q * rounds) - 1]);
-      console.log(JSON.stringify({ refs, visible, runs, rounds, firstMs, p50Ms: percentile(0.5), p95Ms: percentile(0.95), maxEventLoopGapMs: ms(gap) }));
+      console.log(JSON.stringify({ refs, visible, runs, rounds, firstMs, p50Ms: percentile(0.5), p95Ms: percentile(0.95), openedMs: ms(single.sort((a, b) => a - b)[Math.ceil(rounds / 2) - 1]), maxEventLoopGapMs: ms(gap) }));
     }
     await measure(visible, 100);
     await measure(count, 100);

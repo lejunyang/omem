@@ -87,7 +87,7 @@ export async function runSandboxedScript<T>(scope: CommandScope, script: {
  * A repository's own command (preparing its dependencies, its checks) for an isolated delegation
  * or an owner requiring sandboxed coding: omem's sandbox as that person's coding agent gets it (own-run.ts),
  * less what only an agent needs. The data directory is hidden as a whole, every AI login is masked, and the
- * environment starts from the service's without anything private. HOME is the person's own layer, so what a package
+ * environment starts from the service's without anything private. HOME is the delegation's own layer, so what a package
  * manager caches there reaches neither the owner nor another member. A protected command still asks the gate, and
  * runs on the person's own login. `started` gets the process as soon as there is one.
  */

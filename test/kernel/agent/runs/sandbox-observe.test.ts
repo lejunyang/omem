@@ -34,6 +34,7 @@ it("按本人运行去重，按执行计划区分评审、切换和降级，不�
     const c = await task(owner);
     // Older judge runs stored the event type only in the column.
     await addRunEvent(app, c, "status", { text: "HOME 的修改保存在本身份层。在 omem 沙箱里。可写：" + secret });
+    await addRunEvent(app, c, "status", { text: "HOME 里写的东西只留在本会话，清理后丢弃。在 omem 沙箱里。可写：" + secret });
     const d = await task(owner);
     await plan(d, { backend: secret, kind: secret });
     await plan(d, { scope: { toString: secret } });
