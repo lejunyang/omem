@@ -48,7 +48,7 @@ export const mediaType = (name: string): MediaType => MEDIA.find(([, re]) => re.
 export function dbModule(table: string): DbModule {
   if (/_fts(_|$)/.test(table)) return "fts";
   if (/^(sources|source_\w+|sqlite_\w+)$/.test(table)) return table.startsWith("sqlite_") ? "other" : "sources";
-  if (table === "chunks") return "chunks";
+  if (/^(chunks|search_rows)$/.test(table)) return "chunks";
   if (/^(symbols|code_refs)$/.test(table)) return "code";
   if (/^(lark_\w+|handled_messages|card_\w+|cards|chat_settings|identities)$/.test(table)) return "lark";
   if (/^(runs|run_events|shadow_writes|reviews|review_findings|asks|digest_\w+|rule_\w+|profile_proposals)$/.test(table)) return "runs";

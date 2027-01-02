@@ -8,7 +8,7 @@ import { readRecording, recordedEntry } from "./sql-record-check.ts";
 
 // Tables that grow with the library, chat history, or each run. A full index walk also counts.
 export const tables = new Set([
-  "sources", "chunks", "source_locations", "source_viewers", "source_access", "source_reads",
+  "sources", "chunks", "search_rows", "source_locations", "source_viewers", "source_access", "source_reads",
   "lark_doc_links", "stored_file_refs", "file_variants", "lark_messages", "lark_message_lines",
   "messages", "run_artifacts", "runs", "run_events", "search_log",
 ]);
