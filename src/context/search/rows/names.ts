@@ -38,7 +38,8 @@ export function nameProbes(query: string): string[] {
       }
     }
   }
-  return [...out].filter(name => name.length > 1);
+  // `src:` 打头的行记的是它引用了哪份材料（sources/links/cited-by.ts），不是名字。
+  return [...out].filter(name => name.length > 1 && !name.startsWith("src:"));
 }
 
 export type NamedRow = { kind: string; item: string; part: "name"; at: string; text: string; place: RowPlace };

@@ -14,6 +14,8 @@ describe("按原名找", () => {
     expect(some("ｏｒｄｅｒ_ｉｄ 是什么")).toContain("order_id");
     expect(some("查 orders_archive")).not.toContain("orders");
     expect([...some("单")]).toEqual([]);
+    // `name` 行里还记着口径引用了哪几份材料，拿编号来问时不当成名字。
+    expect(some("src:s0abc")).not.toContain("src:s0abc");
   });
 
   it("问题再长，要试的名字也就几千个，长问题末尾的标识符照样认得", () => {

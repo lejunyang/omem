@@ -51,6 +51,11 @@ function closest(text: string, { from = 1, to }: RowPlace, words: readonly strin
   return best;
 }
 
+/** 引用的每份材料也记成一行 `name`，查“谁引用了这几行”用（sources/links/cited-by.ts），按原名找时不算。 */
+export const citedName = (source: string) => "src:" + source;
+const cited = (text: string): IndexRow[] => [...new Map([...text.matchAll(/\bsrc:([\w-]+)#L(\d+)(?:-L?(\d+))?/g)]
+  .map(([ref, id, from, to = from]) => [ref, { part: "name" as const, text: citedName(id), place: { from: Number(from), to: Number(to) } }])).values()];
+
 /** 其中能当口径给的：已发布的，或者所在的空间收口径，又没有疑点。 */
 export async function properDefinitions(app: App, files: readonly { id: string; space_id: string; meta: string; visibility: string; published: number }[]): Promise<Set<string>> {
   const sound = await pointable(app, files), homes = new Map<string, boolean>();
@@ -96,6 +101,7 @@ registerSearchKind({
       ...pageSections(s.text).map(({ text, ...place }): IndexRow => ({ part: "body", text, place })),
       ...[...asks].map((text): IndexRow => ({ part: "ask", text })),
       ...names(head, s.uri, fields),
+      ...cited(s.text),
     ];
     return { id: s.id, kind: "definitions", spaceId: s.space_id, at: s.updated_at, title: head.object, rows: warn ? rows.map(r => ({ ...r, place: { ...r.place, warn: UNSETTLED } })) : rows };
   }),

@@ -44,6 +44,7 @@ import { terms } from "../../context/search/tokenize.ts";
 import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
 import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
+import { citingThese } from "../../context/sources/links/cited-by.ts";
 import { inlinePrefix } from "../../context/sources/links/inline.ts";
 import { LEVEL_LABELS, type Level, notesOf, notesOn, sourceNotes, noteText, LEVELS } from "../../context/sources/intake/attention.ts";
 import { levelSql } from "../../context/sources/intake/level-sql.ts";
@@ -214,6 +215,13 @@ export function registerSourceSearchTools() {
       // Feishu access is not known yet, its title and the hint only.
       const entryOf = ctx.view ? null : entryResolver(ctx.app);
       const entryHit = async (h: (typeof hits)[number]) => !!entryOf && h.type === "chunk" && !!h.sourceId && !!await entryOf(h.sourceId);
+      // 回放时说不准当时有哪些页面引用着它。没查成就不写，不连累这次搜索。
+      const passages = ctx.view ? [] : hits.filter(h => h.sourceId && h.lineStart !== undefined && h.access !== "check");
+      const citing = new Map((await citingThese(ctx.app, readersFor(ctx), ctx.spaces, passages.map(h => ({ source: h.sourceId!, kind: h.sourceKind!, from: h.lineStart!, to: h.lineEnd! }))).catch(() => [])).map((c, i) => [passages[i], c]));
+      const citedLine = (h: (typeof hits)[number]) => {
+        const by = (citing.get(h) ?? []).filter(c => !ctx.tools || ctx.tools.has(c.type === "page" ? "read_page" : "read_source"));
+        return by.length ? `\n   （引用了这几行：${by.map(c => `${c.type === "page" ? `页面 ${c.id}` : `口径 src:${c.id}`}「${c.title}」`).join("、")}）` : "";
+      };
       const more = a.kinds ? hits.length >= limit && limit < 40 ? "\n\n（到了条数上限，可能还有。可以加大 limit，或用 space、since 收窄。）" : ""
         : hits.some(h => h.type === "item" || h.type === "profile") ? "\n\n（事项、工作线、画像每样只列了最贴近的一条，要看更多就在 kinds 里点名。）" : "";
       const text = head + await codeVersionHead(ctx, hits) + (await seqMap(hits, async (h, i) => {
@@ -238,7 +246,7 @@ export function registerSourceSearchTools() {
           const twins = h.sameAs?.length ? `\n   （另有 ${h.sameAs.length} 份相同内容：${h.sameAs.slice(0, 5).map((s) => s.sourceId).join("、")}${h.sameAs.length > 5 ? "…" : ""}）` : "";
           const copies = h.elsewhere?.length ? `\n   （同一个聊天或文档另有 ${h.elsewhere.length} 处：${h.elsewhere.slice(0, 5).map((s) => `${s.sourceId}〔${s.spaceId}〕`).join("、")}）` : "";
           const later = h.later ? "（提问之后改过，只有最新版，可能泄题）" : "";
-          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${asked}${twins}${copies}\n${(await snippetOf(h)).replace(/^/gm, "   ")}`;
+          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${asked}${twins}${copies}${citedLine(h)}\n${(await snippetOf(h)).replace(/^/gm, "   ")}`;
         }))
         .join("\n\n") + (marked.size ? citedFooter([...marked].join("\" 或 \"")) : "") + more;
       const local = await visibleRefText(ctx, text);
