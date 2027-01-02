@@ -296,15 +296,15 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
 if (serveOnly || !only || only.some(name => ["wiki-section", "wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
-    body: "## 什么时候用\n\n说明适用范围。\n\n## 生效日期\n\n写到日。\n\n## 适用渠道\n\n小店、商城或者都算。\n\n## 注意事项\n\n哪些情况要另算。" };
+    body: "## 什么时候用\n\n说明适用范围。\n\n## 生效日期\n\n写到日。\n\n## 适用渠道\n\n门店、网店或者都算。\n\n## 注意事项\n\n哪些情况要另算。" };
   const section = "rules";
   for (const [slug, title, summary, body] of [
     ["receipts", "退款到账日期", "对账按实际到账日，不按申请日", "## 什么时候用\n\n对账按实际到账日统计。\n\n## 生效日期\n\n2026-10-08\n\n## 适用渠道\n\n都算\n\n## 注意事项\n\n原路退回可能晚一天到账。"],
-    ["parts", "部分发货退款", "还没发货的几件先退，已发的等退货", "## 什么时候用\n\n部分发货时只退未发的部分。\n\n## 生效日期\n\n2026-12-01\n\n## 适用渠道\n\n商城"],
-    ["cost", "退回运费", "已发货的包裹单独算运费", "## 适用渠道\n\n小店\n\n## 注意事项\n\n已发货的包裹单独算运费。"],
+    ["parts", "部分发货退款", "还没发货的几件先退，已发的等退货", "## 什么时候用\n\n部分发货时只退未发的部分。\n\n## 生效日期\n\n2026-12-01\n\n## 适用渠道\n\n网店"],
+    ["cost", "退回运费", "已发货的包裹单独算运费", "## 适用渠道\n\n门店\n\n## 注意事项\n\n已发货的包裹单独算运费。"],
   ]) await writePage(app, "shop", "refund/" + slug, { meta: { title, summary, kind: "guide", section }, body }, { actor: "user" });
   await saveSection(app, "shop", section, { ...opt, fields: [
-    { name: "生效日期", type: "date", check: "required" }, { name: "适用渠道", type: "choice", options: ["小店", "商城", "都算"], check: "hint" },
+    { name: "生效日期", type: "date", check: "required" }, { name: "适用渠道", type: "choice", options: ["门店", "网店", "都算"], check: "hint" },
     { name: "适用场景", type: "text", check: "required", heading: "什么时候用" },
   ], contents: [{ kind: "items", where: { title: ["退款"], status: "进行中" } }, { kind: "definitions", where: { title: ["退款"] } }],
   search: { kinds: { definitions: { weight: 2 }, chat: { days: 30 } } } }, "owner");

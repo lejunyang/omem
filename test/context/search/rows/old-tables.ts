@@ -9,24 +9,11 @@ import { waiting } from "../vectors/backlog.ts";
 
 /**
  * 第 346、347 版以前，页面、记忆、需求点各有自己的全文表，问法、页面、记忆、整理结果、旧问题各存各的向量。SQLite 停在那一版就是它；
- * 另两种数据库没有旧版的建库文件，SQLite 里已经用现在的程序写过内容的也停不回去，从现在的结构改回去，
- * 只写升级会碰到的那些。升级以后三种数据库应当一样。
+ * 另两种数据库没有旧版的建库文件，从新装的库改回去，只写升级会碰到的那些。升级以后三种数据库应当一样。
  */
 const worded = ["pages", "memories", "reqs"], numbered = ["page_vectors", "page_rowids", "memory_rowids", "req_rowids"];
 const triggers = ["pages", "memories"].flatMap(table => ["insert", "update", "delete"].map(event =>
   ({ name: `asks_${table}_${event}`, when: `after ${event} on ${table} for each row` })));
-
-export const sqliteBefore = [
-  "drop table search_rows", "drop table rows_fts",
-  "create table ask_vectors(target_type text, target_id text, space_id text, ask text, embedding blob)",
-  ...[...numbered, ...worded.map(t => `${t}_fts`)].map(table => `create table ${table}(id text)`),
-  "alter table memories add column embedding blob",
-  "create index memories_embedded on memories(embedding)", "create index memories_unembedded on memories(embedding)",
-  "alter table source_findings add column embedding blob", "alter table search_uses add column embedding blob",
-  "create index source_findings_embedded on source_findings(embedding)", "create index source_findings_unembedded on source_findings(embedding)",
-  "create index search_uses_embedded on search_uses(embedding)", "create index search_uses_pending on search_uses(embedding)",
-  ...triggers.map(({ name, when }) => `create trigger ${name} ${when} begin select 1; end`),
-];
 
 /** 全文正从 ts_rank 换到 bm25，建到记忆那一种。 */
 export const postgresBefore = [

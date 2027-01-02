@@ -112,7 +112,8 @@ it("向量状态统计已有分块和有效记忆，停用仍显示，计数走�
   }
   if (db.dbBackend(app.db) === "mysql") {
     const steps = (await seqMap(plans, async ({ sql, params }) => (await mysqlPlan(app.db, sql, params))!.rows)).flat();
-    expect(steps.filter(step => step.type === "ALL")).toEqual([]);
+    // The lists of kinds and spaces are read whole, as derived tables of a few values. The two large tables never are.
+    expect(steps.filter(step => step.type === "ALL" && ["chunks", "search_rows"].includes(step.table))).toEqual([]);
     for (const index of indexes) expect(steps.map(step => step.key)).toContain(index);
     return;
   }
