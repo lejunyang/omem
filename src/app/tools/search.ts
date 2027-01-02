@@ -234,10 +234,11 @@ export function registerSourceSearchTools() {
           const elsewhere = h.spaceId !== ctx.spaceId && h.type !== "page" && h.type !== "profile" ? `〔空间 ${h.spaceId}〕` : "";
           const level = h.attention ? `〔${LEVEL_LABELS[h.attention as Level] ?? h.attention}〕` : "";
           const notes = h.notes?.length ? `\n   ${h.notes.join(" ")}` : "";
+          const asked = h.type === "chunk" && h.matchedAsk && !h.snippet.includes(h.matchedAsk) ? `\n   （按问法命中：${h.matchedAsk}）` : "";
           const twins = h.sameAs?.length ? `\n   （另有 ${h.sameAs.length} 份相同内容：${h.sameAs.slice(0, 5).map((s) => s.sourceId).join("、")}${h.sameAs.length > 5 ? "…" : ""}）` : "";
           const copies = h.elsewhere?.length ? `\n   （同一个聊天或文档另有 ${h.elsewhere.length} 处：${h.elsewhere.slice(0, 5).map((s) => `${s.sourceId}〔${s.spaceId}〕`).join("、")}）` : "";
           const later = h.later ? "（提问之后改过，只有最新版，可能泄题）" : "";
-          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${(await snippetOf(h)).replace(/^/gm, "   ")}`;
+          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${asked}${twins}${copies}\n${(await snippetOf(h)).replace(/^/gm, "   ")}`;
         }))
         .join("\n\n") + (marked.size ? citedFooter([...marked].join("\" 或 \"")) : "") + more;
       const local = await visibleRefText(ctx, text);

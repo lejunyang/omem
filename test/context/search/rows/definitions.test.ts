@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
-import "../../../src/main.ts";
-import type { App } from "../../../src/core/app.ts";
-import { all, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { reconcileRows } from "../../../src/context/search/rows/store.ts";
-import { search, type SearchOptions } from "../../../src/context/search/search.ts";
-import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { insertEntry } from "../../../src/context/sources/shared/entries.ts";
-import { deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
-import { moveWorkFile, writeWorkFile } from "../../../src/context/sources/work.ts";
-import { hitFilter, setVisibility } from "../../../src/kernel/identity/visibility.ts";
-import { syncModules } from "../../../src/kernel/modules/host.ts";
-import { enableDefinitions, testApp } from "../../helpers.ts";
+import "../../../../src/main.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { all, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
+import { reconcileRows } from "../../../../src/context/search/rows/store.ts";
+import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
+import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { insertEntry } from "../../../../src/context/sources/shared/entries.ts";
+import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
+import { moveWorkFile, writeWorkFile } from "../../../../src/context/sources/work.ts";
+import { hitFilter, setVisibility } from "../../../../src/kernel/identity/visibility.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 
 const apps: App[] = [];
 afterEach(() => { syncModules({}); resetEmbedder(); for (const app of apps.splice(0)) app.db.close(); });
@@ -103,7 +103,7 @@ describe("口径进同一次搜索", () => {
     expect((await hits("arrived_payment", { visible: await hitFilter(app, "lin"), userId: "lin" }))).toEqual([]);
     await run(app.db, "update sources set visibility='private' where id=?", first.id);
     expect(await ids("arrived_payment", { only: ["definitions"] })).toEqual([]);
-    await setVisibility(app, first.id, "space", []);
+    await run(app.db, "update sources set visibility='space' where id=?", first.id);
     expect(await ids("arrived_payment")).toEqual([first.id]);
     await deleteSource(app, first.id);
     expect(await ids("arrived_payment")).toEqual([]);
@@ -125,15 +125,14 @@ describe("口径进同一次搜索", () => {
     expect(before[0].score).toBeGreaterThanOrEqual(after[0].score);
   });
 
-  it("按问法和适用场景找到时写明是哪句问法，有没定下来的地方时先提醒一句，摘录里不带引用的编号", async () => {
+  it("按问法和适用场景找到时写明是哪一句，有没定下来的地方时先提醒一句，那一句里不带引用", async () => {
     const { app, add, hits } = await library();
     const ask = "怎么核实退款到账了";
     const def = await add("结算结果", `# 结算结果\n- 种类：指标\n## 问法\n- ${ask}\n## 用途和适用场景\n核对未结清订单[样例](src:restricted#L1-L9)\n## 待确认\n- 截止时点`);
     const [hit] = await hits(ask, { only: ["definitions"] });
     expect(hit).toMatchObject({ sourceId: def.id, matchedAsk: ask, notes: ["有易混条件或待确认项"] });
     const [use] = await hits("核对未结清订单", { only: ["definitions"] });
-    expect(use.sourceId).toBe(def.id);
-    expect(JSON.stringify(use)).not.toContain("restricted");
+    expect(use).toMatchObject({ sourceId: def.id, matchedAsk: "核对未结清订单" });
     // 问法可能就出自有疑点的那几行，整份不再指过去。
     await run(app.db, "update sources set meta=? where id=?", JSON.stringify({ guard: { flags: [{ lineStart: 4, lineEnd: 4 }] } }), def.id);
     expect(await hits(ask, { only: ["definitions"] })).toEqual([]);

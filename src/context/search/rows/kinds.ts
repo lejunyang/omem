@@ -64,6 +64,8 @@ export type SearchKind = {
    * 切法变了就改其中的规则号，旧行会自己重建。条件里带日期的写成函数，日期只到天，免得每次都是一条新语句。
    */
   versions: string | (() => string);
+  /** 条目写着依据时，哪些条目的依据在这份材料上：材料换了空间，它们跟着重新看一遍。 */
+  restingOn?(app: App, source: string): Promise<string[]>;
   /**
    * 搜索结果里的类型。结果的来路按关键词找到时写 `label`，按意思找到时写 `meaning`，是问法对上的另写。
    * `chunk` 是材料里的一段，条目编号就是材料编号；`kind` 又是材料的子类时，这一类的文件不再按片段找一遍（rows/materials.ts）。

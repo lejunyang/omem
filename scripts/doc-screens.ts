@@ -2764,7 +2764,7 @@ let demoEval = "", knowledgeCandidate = "";
     }
     const group = await saveCohort(app, "owner", { base: null, name: "退款金额和分摊规则", purpose: "debug", revisions });
     await runKnowledge(app, "owner", { cohort: group.id, arm: "text" });
-    await runKnowledge(app, "owner", { cohort: group.id, arm: "usage" });
+    await runKnowledge(app, "owner", { cohort: group.id, arm: "index" });
   }
   // An older answer: its outside lookup is only in the run's events, cut short, so it cannot be answered again.
   const c5 = await collectCase(app, await asked("测试群上周对回放结果是怎么说的？", "测试群里说回放脚本在测试环境跑通了，差额订单还有两笔没对上。", async (id) => {

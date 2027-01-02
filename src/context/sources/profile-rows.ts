@@ -1,8 +1,9 @@
-import { all } from "../../core/db.ts";
+import { all, one } from "../../core/db.ts";
 import { type OpenHit, registerSearchKind } from "../search/rows/kinds.ts";
 import { snippet } from "../search/snippet.ts";
 import { recordHref, recordLabel, recordTag } from "../shared/addresses/record.ts";
 import { erasing } from "../shared/erased.ts";
+import { APPEND_ONLY } from "./links/anchor.ts";
 import { personName, spaceProfileRecords, STALE_AFTER_DAYS } from "./profiles.ts";
 
 const DAY = 86_400_000;
@@ -23,7 +24,7 @@ const said = (f: { topic: string | null; text: string }) => [f.topic, f.text].fl
 
 /**
  * 一条事实一个条目，不按人或群合成一条：能不能看要按每条事实的依据分别判，合在一起时，最贴的那条这个读者看不到，
- * 他能看的那条也跟着没了。结果按人或群合（\`id\`）。
+ * 他能看的那条也跟着没了。结果按人或群合（`id`）。
  */
 registerSearchKind({
   kind: "profiles", names: ["profiles", "people"], needs: ["people", "sources"],
@@ -41,6 +42,13 @@ registerSearchKind({
       id: f.id, kind: "profiles", spaceId: f.space_id, at: f.updated_at, title: recordLabel(names.get(f.subject) ?? ""),
       rows: [{ part: "body" as const, text: said(f) }],
     }));
+  },
+  restingOn: async (app, source) => {
+    const s = await one<{ kind: string }>(app.db, "select kind from sources where id = ?", source);
+    // 聊天这类只增不改的材料不留锚，从依据里找。
+    return s && APPEND_ONLY.has(s.kind)
+      ? (await all<{ id: string }>(app.db, "select id from profile_facts where superseded_at is null and retracted = 0 and instr(refs, ?) > 0", `src:${source}#`)).map(f => f.id)
+      : (await all<{ holder: string }>(app.db, "select distinct holder from cite_anchors where source_id = ? and holder like 'pf:%'", source)).map(a => a.holder.slice(3));
   },
   open: async (app, found, { query, keepWholeRefs, readers }) => new Map((await spaceProfileRecords(app, readers, null, { facts: [...found.keys()] }))
     .flatMap(p => p.facts.map((f): [string, OpenHit] => [f.id, {

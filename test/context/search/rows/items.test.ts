@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
-import "../../../src/main.ts";
-import type { App } from "../../../src/core/app.ts";
-import { all, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { addItemEvent, type ItemInput, upsertItem } from "../../../src/context/items/store.ts";
-import { remember } from "../../../src/context/memory/store.ts";
-import { reconcileRows } from "../../../src/context/search/rows/store.ts";
-import { search, type SearchOptions } from "../../../src/context/search/search.ts";
-import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { setRange } from "../../../src/context/shared/range.ts";
-import { visibleHits } from "../../../src/kernel/identity/visibility.ts";
-import { syncModules } from "../../../src/kernel/modules/host.ts";
-import { testApp } from "../../helpers.ts";
+import "../../../../src/main.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { all, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
+import { addItemEvent, type ItemInput, upsertItem } from "../../../../src/context/items/store.ts";
+import { remember } from "../../../../src/context/memory/store.ts";
+import { reconcileRows } from "../../../../src/context/search/rows/store.ts";
+import { search, type SearchOptions } from "../../../../src/context/search/search.ts";
+import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { setRange } from "../../../../src/context/shared/range.ts";
+import { visibleHits } from "../../../../src/kernel/identity/visibility.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
+import { testApp } from "../../../helpers.ts";
 
 const apps: App[] = [];
 afterEach(() => { syncModules({}); resetEmbedder(); for (const app of apps.splice(0)) app.db.close(); });
@@ -36,7 +36,7 @@ describe("事项和工作线进同一次搜索", () => {
   it("普通搜索里各最多一条，写明是哪一类；点名要查的不限", async () => {
     const { app, add, found } = await setup();
     const todo = await add("核对退款金额", { detail: "先看上周的差额", waitingOn: "财务" });
-    await add("补退款对账的用例");
+    const linked = await add("补退款对账的用例", { detail: "[用例表](src:abc#L2)" });
     const line = await add("退款流程改造", { kind: "line", detail: "三期：先改审批 [隐去](src:abc#L1)" });
     await add("退款报表", { kind: "line" });
     const hits = (await search(app, "退款", { userId: "owner" })).filter(h => h.type === "item");
@@ -47,6 +47,7 @@ describe("事项和工作线进同一次搜索", () => {
     const [shown] = await search(app, "先改审批", { userId: "owner", only: ["lines"] });
     expect(shown).toMatchObject({ id: line.id, title: "退款流程改造", status: "open", spaceId: "team", uri: expect.stringMatching(/^omem:\/\/spaces\/team\/lines\//) });
     expect(shown.snippet).not.toMatch(/隐去|src:/);
+    expect((await search(app, "对账的用例", { userId: "owner" })).find(h => h.id === linked.id)?.snippet).toBe("");
   });
 
   it("改名、收尾、换空间、设成仅私下以后搜不到旧的", async () => {

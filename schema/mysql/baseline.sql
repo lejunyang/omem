@@ -4013,7 +4013,7 @@ create table "search_rows" (
   "embedding" longblob,
   primary key ("id"),
   key "search_rows_pending" ((embedding is null),"kind","id"),
-  key "search_rows_name" ("part"(8),"text"(64)),
+  key "search_rows_name" ("part"(8),"text"(191)),
   key "search_rows_embedded" ((embedding is not null),"space_id"),
   key "search_rows_space" ("space_id","kind"),
   key "search_rows_item" ("kind","item")

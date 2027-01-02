@@ -126,7 +126,7 @@ function indexes(table: CheckTable, defs: string[], lengths: Record<string, numb
       if (!digest) continue;
     }
     // 只有名字那些行按原文找。MySQL 的普通索引包含全表，正文的行也在里面，所以先按哪一种行分开，文字只留短前缀。
-    if (index.name === "search_rows_name") { defs.push(`key ${q(index.name)} ("part"(8),"text"(64))`); continue; }
+    if (index.name === "search_rows_name") { defs.push(`key ${q(index.name)} ("part"(8),"text"(191))`); continue; }
     // 普通索引保留能放下的连续左侧列，只有无界文本用前缀。
     // MySQL 的普通索引包含全表。找还没有向量的行、统计有多少，都先按有无向量取行，再按空间、状态等原来的键筛选。
     const vector = ["chunks", "search_rows"].includes(table.name)

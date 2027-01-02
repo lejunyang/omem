@@ -100,12 +100,12 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
     "outlet_deliveries.ref", "owner_choices.target", "pair_notes.ref", "peer_grants.name",
     "platform_watches.target", "plugin_hook_deliveries.key", "plugin_hook_deliveries.name", "plugin_records.id",
     "plugin_records.key", "pulled_repositories.checkout", "rules.name",
-    "sandbox_grants.path", "script_checks.args", "search_uses.text", "source_locations.uri",
+    "sandbox_grants.path", "script_checks.args", "search_rows.text", "search_uses.text", "source_locations.uri",
     "source_reads.origin_key", "sources.origin_key", "sources.title", "sources.uri", "stored_file_refs.name",
     "stored_file_uploads.name", "symbols.name", "symbols.qname", "uidesign_briefs.title",
     "uidesign_checks.target", "uidesign_pairs.page", "uidesign_pairs.root",
   ];
-  expect(prefixes.sort()).toEqual([...allowed.map(k => k + "\t191"), "pages.asks\t2", "memories.asks\t2"].sort());
+  expect(prefixes.sort()).toEqual([...allowed.map(k => k + "\t191"), "pages.asks\t2", "memories.asks\t2", "search_rows.part\t8"].sort());
   for (const t of tables) {
     const meta = catalogue.find(m => m.name === t.name)!;
     expect(Object.keys(meta.maxLengths), t.name).toEqual(t.columns);

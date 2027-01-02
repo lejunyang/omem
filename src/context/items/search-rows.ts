@@ -11,7 +11,8 @@ import { isClosed, type Item, listItems } from "./store.ts";
 const INDEXED = `status <> 'candidate' and visibility <> 'private' and not ${erasing("item", "items.id")}`;
 
 type ItemRow = { id: string; space_id: string; kind: string; title: string; detail: string; waiting_on: string | null; status: string; updated_at: string };
-const about = (i: { detail: string; waitingOn: string | null }) => [i.detail, i.waitingOn].flatMap(t => t ? [recordLabel(t)] : []).join("\n");
+/** 说明只贴了一个链接时，去掉链接只剩一个“…”，当作没写。 */
+const about = (i: { detail: string; waitingOn: string | null }) => [i.detail, i.waitingOn].map(t => recordLabel(t ?? "")).filter(t => /[^…\s]/.test(t)).join("\n");
 
 /** 说明里常带着别处的链接，链接的文字和地址这个读者不一定看得到，收和显示都先去掉（recordLabel）。 */
 registerSearchKind({

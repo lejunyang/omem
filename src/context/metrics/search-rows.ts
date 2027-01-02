@@ -1,4 +1,6 @@
+import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
+import { plainText } from "../search/present.ts";
 import { searchRows } from "../search/read-process.ts";
 import { type IndexRow, type OpenHit, registerSearchKind, type RowPlace } from "../search/rows/kinds.ts";
 import { asksSaid } from "../search/rows/words.ts";
@@ -18,6 +20,8 @@ const NAME = 120, ASK = 300;
 const UNSETTLED = "有易混条件或待确认项";
 
 type Field = ReturnType<typeof definitionFields>[number];
+/** 问法和适用场景里的引用不是问的内容。 */
+const asked = (text: string) => plainText(text.replace(/\[[^\]]*\]\((?:src|mem|msg|omem):[^)]*\)/g, ""));
 const lineOf = (f?: Field) => Number(/#L(\d+)/.exec(f?.evidence ?? "")?.[1]) || undefined;
 
 /** 完整表名、标题、文件名是它正式的名字，短表名、别名、字段名是次要的叫法。 */
@@ -47,6 +51,13 @@ function closest(text: string, { from = 1, to }: RowPlace, words: readonly strin
   return best;
 }
 
+/** 其中能当口径给的：已发布的，或者所在的空间收口径，又没有疑点。 */
+export async function properDefinitions(app: App, files: readonly { id: string; space_id: string; meta: string; visibility: string; published: number }[]): Promise<Set<string>> {
+  const sound = await pointable(app, files), homes = new Map<string, boolean>();
+  const home = (space: string) => { if (!homes.has(space)) homes.set(space, acceptsDefinitions(app, space)); return homes.get(space)!; };
+  return new Set(files.filter(f => sound.has(f.id) && (!!f.published || home(f.space_id))).map(f => f.id));
+}
+
 type File = { id: string; space_id: string; uri: string; text: string; meta: string; visibility: string; published: number };
 registerSearchKind({
   kind: "definitions", names: ["definitions", "work", "sources"], needs: ["sources"],
@@ -55,8 +66,7 @@ registerSearchKind({
   // 没发布、又不在收口径的空间里的是一份普通的工作文件：正文照样搜得到，不按名字和问法指过去，也不当作口径给。
   open: async (app, found, ctx) => {
     const files = await searchRows<File>(app, "definitions.open", `select id,space_id,uri,text,meta,visibility,${publishedDefinition} published from sources where id ${inJson} and ${FILES}`, JSON.stringify([...found.keys()]));
-    const sound = await pointable(app, files), words = queryTerms(ctx.query), lines = new Map<string, number>(), out = new Map<string, OpenHit>();
-    const proper = new Map(files.flatMap(f => sound.has(f.id) && (!!f.published || acceptsDefinitions(app, f.space_id)) ? [[f.id, found.get(f.id)] as const] : []));
+    const proper = await properDefinitions(app, files), words = queryTerms(ctx.query), lines = new Map<string, number>(), out = new Map<string, OpenHit>();
     for (const f of files) {
       const at = found.get(f.id);
       // 问法也写在正文里，按关键词对上它的那几行不算指过去。按意思对上时带着那一句（text）。
@@ -73,14 +83,14 @@ registerSearchKind({
       const hit = passages.get(chunk), warn = found.get(id)?.place.warn;
       if (hit) out.set(id, warn ? { ...hit, notes: [warn] } : hit);
     }
-    for (const [id, said] of await asksSaid(app, "definitions", proper, ctx.query)) if (out.has(id)) out.set(id, { ...out.get(id)!, matchedAsk: said });
+    for (const [id, said] of await asksSaid(app, "definitions", new Map([...proper].map(id => [id, found.get(id)])), ctx.query)) if (out.has(id)) out.set(id, { ...out.get(id)!, matchedAsk: said });
     return out;
   },
   items: async (app, ids) => (await all<{ id: string; space_id: string; uri: string; title: string; text: string; updated_at: string }>(app.db,
     `select id,space_id,uri,title,text,updated_at from sources where id ${inJson} and ${FILES}`, JSON.stringify(ids))).map(s => {
     const head = parseDefinition(s.uri, s.text), fields = definitionFields(s.id, s.uri, s.text, true);
     const warn = fields.some(f => f.state === "conflict");
-    const asks = new Set(fields.flatMap(f => ["question", "usage"].includes(f.field) && typeof f.value === "string" && f.value.length <= ASK ? [f.value] : []));
+    const asks = new Set(fields.flatMap(f => ["question", "usage"].includes(f.field) && typeof f.value === "string" ? [asked(f.value)] : []).filter(text => text && text.length <= ASK));
     const rows: IndexRow[] = [
       { part: "title", text: "", also: [s.title, s.uri, head.system, head.kind, ...head.aliases].join(" ") },
       ...pageSections(s.text).map(({ text, ...place }): IndexRow => ({ part: "body", text, place })),

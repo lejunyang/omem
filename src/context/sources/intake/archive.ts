@@ -15,8 +15,6 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { conditionHolds, OPS } from "../../../kernel/base/conditions.ts";
 import { getSource, originKeyOf, purgeSource, sourceText, type UpsertInput } from "../store.ts";
 import { reindexSourceRows } from "../../search/rows/materials.ts";
-import { APPEND_ONLY } from "../links/anchor.ts";
-import { indexItems } from "../../search/rows/store.ts";
 import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { kbHomeFor, pinned } from "./kb-home.ts";
 import { judgedForTeam, memberOfSpace } from "./member-homing.ts";
@@ -406,10 +404,6 @@ export async function movable(app: App, id: string, target: string, expectedHash
   if (there) await purgeSource(app, there.id);
   return { ...s, past: null };
 }
-/** 依据写在这份材料上的画像。聊天这类只增不改的不留锚，从依据里找。 */
-const factsOn = async (app: App, { id, kind }: { id: string; kind: string }) => APPEND_ONLY.has(kind)
-  ? (await all<{ id: string }>(app.db, "select id from profile_facts where superseded_at is null and retracted = 0 and instr(refs, ?) > 0", `src:${id}#`)).map(f => f.id)
-  : (await all<{ holder: string }>(app.db, "select distinct holder from cite_anchors where source_id = ? and holder like 'pf:%'", id)).map(a => a.holder.slice(3));
 /** Keep IDs, chunk IDs, embeddings, message positions and citations stable. */
 export async function moveSource(app: App, id: string, target: string, reason: string, mode: Route["mode"] = "manual", ruleId?: string, expectedHash?: string, detail?: Record<string, unknown>) {
   const s = await movable(app, id, target, expectedHash);
@@ -430,7 +424,6 @@ export async function moveSource(app: App, id: string, target: string, reason: s
     await run(app.db, "insert into source_moves(source_id,from_space,to_space,reason,at,mode,detail) values(?,?,?,?,?,?,?)", id, s.spaceId, target, reason, now(), mode, JSON.stringify(detail ?? {}));
     await run(app.db, "delete from archive_recheck where source_id=?", id);
     await reindexSourceRows(app, id);
-    await indexItems(app, "profiles", await factsOn(app, s));
   });
   vectorIndex().evict([s.spaceId, target]);
   await app.emit({ type: "changed", entity: "source", id, spaceId: target });
