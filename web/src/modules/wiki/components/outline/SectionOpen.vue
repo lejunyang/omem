@@ -107,8 +107,8 @@ const live = ref<HTMLElement>();
           <UiSelect :model-value="by" width="160px" aria-label="按哪一项筛" :options="[{ value: '', label: '全部页面' }, ...opened.section.fields.map(f => ({ value: f.name, label: `按${f.name}筛`, hint: fieldText(f) }))]" @update:model-value="pick" />
           <template v-if="rule">
             <template v-if="rule.type === 'date'">
-              <UiDateTime class="day" date-only :model-value="isoOf(text('from'))" placeholder="从哪天起" :aria-label="`${rule.name}从哪天起`" @update:model-value="v => narrow({ from: v ? dayKey(v) : '' })" />
-              <UiDateTime class="day" date-only :model-value="isoOf(text('to'))" placeholder="到哪天为止" :aria-label="`${rule.name}到哪天为止`" @update:model-value="v => narrow({ to: v ? dayKey(v) : '' })" />
+              <div class="day"><UiDateTime date-only :model-value="isoOf(text('from'))" placeholder="从哪天起" :aria-label="`${rule.name}从哪天起`" @update:model-value="v => narrow({ from: v ? dayKey(v) : '' })" /></div>
+              <div class="day"><UiDateTime date-only :model-value="isoOf(text('to'))" placeholder="到哪天为止" :aria-label="`${rule.name}到哪天为止`" @update:model-value="v => narrow({ to: v ? dayKey(v) : '' })" /></div>
             </template>
             <template v-else-if="rule.type === 'number'">
               <input class="input num" type="number" :value="text('from')" placeholder="不小于" :aria-label="`${rule.name}不小于`" @change="narrow({ from: ($event.target as HTMLInputElement).value })" />
@@ -176,7 +176,7 @@ h1 { font: 700 32px/1.35 var(--serif); letter-spacing: -.01em; margin: 0 0 10px;
 /* 旁边摆得下时不用跳。 */
 .jump { display: none; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; }
-.filters .day { width: 150px; }
+.day { width: 150px; }
 .num { width: 110px; }
 .words { flex: 1 1 160px; max-width: 240px; min-width: 0; }
 .filters button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }

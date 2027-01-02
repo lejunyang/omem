@@ -101,7 +101,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 859,
+      "count": 855,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -192,8 +192,6 @@
         "src/context/search/asks/asks-backfill.ts": 2,
         "src/context/search/browser/browser-context-query.ts": 3,
         "src/context/search/context-off.ts": 1,
-        "src/context/search/http/plan.ts": 1,
-        "src/context/search/plan/questions.ts": 2,
         "src/context/search/postgres/postgres-bm25-text-index.ts": 13,
         "src/context/search/postgres/postgres-pg-textsearch-index.ts": 4,
         "src/context/search/postgres/postgres-text-index.ts": 4,
@@ -276,7 +274,6 @@
         "src/kernel/asks/decision-log.ts": 1,
         "src/kernel/asks/notify.ts": 6,
         "src/kernel/asks/owner-notification-knowledge.ts": 1,
-        "src/kernel/asks/plans/versions.ts": 1,
         "src/kernel/base/diagnostics/health.ts": 2,
         "src/kernel/base/diagnostics/incidents.ts": 1,
         "src/kernel/base/diagnostics/policy-health.ts": 1,
@@ -781,7 +778,7 @@
       }
     },
     "json_each": {
-      "count": 333,
+      "count": 332,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -828,7 +825,6 @@
         "src/context/search/browser/browser-context-query.ts": 2,
         "src/context/search/candidates.ts": 2,
         "src/context/search/opening/opening.ts": 2,
-        "src/context/search/plan/questions.ts": 1,
         "src/context/search/rows/embed.ts": 1,
         "src/context/search/rows/near.ts": 1,
         "src/context/search/rows/store.ts": 1,
