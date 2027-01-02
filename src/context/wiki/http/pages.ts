@@ -2,6 +2,9 @@ import { visibleAddresses } from "../../shared/addresses/visibility.ts";
 import { evidenceText } from "../pages/links.ts";
 import { citeIssues } from "../checks.ts";
 import { generateWiki } from "../generate.ts";
+import { planningReview, selectionSchema, writeSelection } from "../planning/preview.ts";
+import { planningBranches } from "../planning/branches.ts";
+import { branchId, branchSelection } from "../planning/domains.ts";
 import { coverageFor, runCoverage } from "../coverage.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -175,8 +178,22 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/wiki/:space/plan", async (req) => {
     const space = (req.params as { space: string }).space;
-    const b = q(z.object({ focus: z.string().optional(), autoWrite: z.boolean().default(true) }), req.body);
+    const b = q(z.object({ focus: z.string().optional(), autoWrite: z.boolean().default(true), branches: branchSelection.optional() }), req.body);
     return generateWiki(app, { spaceId: space, ...b, userId: who(req) });
+  });
+  server.get("/api/wiki/:space/planning", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const { run } = q(z.object({ run: z.string().min(1).optional() }), req.query);
+    return planningReview(app, who(req), space, run);
+  });
+  server.get("/api/wiki/:space/planning/branches", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const query = q(z.object({ under: branchId.optional(), after: z.string().min(1).max(80).optional() }), req.query);
+    return planningBranches(app, who(req), space, space, query);
+  });
+  server.post("/api/wiki/:space/planning/write", async (req) => {
+    const space = (req.params as { space: string }).space;
+    return writeSelection(app, who(req), space, q(selectionSchema, req.body));
   });
   server.post("/api/wiki/:space/write", async (req) => {
     const space = (req.params as { space: string }).space;

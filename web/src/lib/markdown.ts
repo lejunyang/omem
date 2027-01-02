@@ -142,7 +142,9 @@ function loadMermaid() {
   mermaidLoader ??= import("mermaid")
     .then((m) => {
       const dark = matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme !== "light";
-      m.default.initialize({ startOnLoad: false, theme: dark || document.documentElement.dataset.theme === "dark" ? "dark" : "neutral", securityLevel: "strict", fontFamily: "inherit" });
+      // SVG labels keep their line breaks and background after the diagram is sanitized.
+      m.default.initialize({ startOnLoad: false, theme: dark || document.documentElement.dataset.theme === "dark" ? "dark" : "neutral",
+        securityLevel: "strict", fontFamily: "inherit", htmlLabels: false });
       return m.default;
     })
     .catch((e) => {
@@ -162,7 +164,7 @@ function mermaidSource(box: HTMLElement) {
 }
 
 /** A diagram that did not draw: says so, shows its source left-aligned, and offers another try. */
-function showFailed(box: HTMLElement, reason: string) {
+function showFailed(box: HTMLElement, reason: string, signal: AbortSignal) {
   box.dataset.done = "1";
   box.classList.add("failed");
   box.replaceChildren();
@@ -175,9 +177,10 @@ function showFailed(box: HTMLElement, reason: string) {
   retry.className = "btn ghost sm";
   retry.textContent = "重试";
   retry.addEventListener("click", () => {
+    retry.disabled = true;
     delete box.dataset.done;
     box.classList.remove("failed");
-    void renderMermaid(box.parentElement ?? box, [box]);
+    void drawDiagrams([box], signal);
   });
   head.append(text, retry);
   const pre = document.createElement("pre");
@@ -187,28 +190,87 @@ function showFailed(box: HTMLElement, reason: string) {
   box.append(head, pre);
 }
 
-export async function renderMermaid(root: HTMLElement, only?: HTMLElement[]) {
-  const boxes = (only ?? [...root.querySelectorAll<HTMLElement>(".mermaid-box[data-mermaid]")]).filter((b) => !b.dataset.done);
+/** Keep the controls outside the scroller so they stay in reach at either end of a long diagram. */
+function sizeDiagram(box: HTMLElement, signal: AbortSignal) {
+  const svg = box.querySelector("svg");
+  const width = svg?.viewBox.baseVal.width;
+  if (!svg || !width || !Number.isFinite(width)) return;
+  const panel = document.createElement("div");
+  panel.className = "mermaid-view";
+  panel.append(svg);
+  const tools = document.createElement("div");
+  tools.className = "mermaid-tools small muted";
+  const hint = document.createElement("span");
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "btn sm ghost";
+  tools.append(hint, toggle);
+  box.replaceChildren(tools, panel);
+
+  let fit = false, position = 0;
+  const refresh = () => {
+    // Mermaid's default 16px labels stay at least 14px when the page fits the diagram.
+    const wide = panel.clientWidth < width * 14 / 16;
+    const scroll = wide && !fit;
+    tools.hidden = !wide;
+    svg.style.minWidth = scroll ? width + "px" : "";
+    if (scroll) {
+      panel.tabIndex = 0;
+      panel.setAttribute("role", "region");
+      panel.setAttribute("aria-label", "图表，可左右滚动");
+    } else {
+      panel.removeAttribute("tabindex");
+      panel.removeAttribute("role");
+      panel.removeAttribute("aria-label");
+    }
+    hint.textContent = fit ? "已显示全图" : "可左右滚动";
+    toggle.textContent = fit ? "按原尺寸查看" : "看全图";
+  };
+  toggle.addEventListener("click", () => {
+    if (!fit) position = panel.scrollLeft;
+    fit = !fit;
+    refresh();
+    panel.scrollLeft = fit ? 0 : position;
+  });
+  const observer = new ResizeObserver(refresh);
+  observer.observe(panel);
+  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+  refresh();
+}
+
+export function renderMermaid(root: HTMLElement) {
+  const boxes = [...root.querySelectorAll<HTMLElement>(".mermaid-box[data-mermaid]")];
   if (!boxes.length) return;
+  const controller = new AbortController();
+  void drawDiagrams(boxes, controller.signal);
+  return () => controller.abort();
+}
+
+async function drawDiagrams(boxes: HTMLElement[], signal: AbortSignal) {
   let mermaid: Awaited<ReturnType<typeof loadMermaid>>;
   try {
     mermaid = await loadMermaid();
   } catch {
-    for (const box of boxes) showFailed(box, "画图组件没有加载成功（服务更新过的话，刷新页面后再试）。下面是这张图的源码。");
+    if (signal.aborted) return;
+    for (const box of boxes) showFailed(box, "画图组件没有加载成功（服务更新过的话，刷新页面后再试）。下面是这张图的源码。", signal);
     return;
   }
   for (const box of boxes) {
+    if (signal.aborted) return;
     box.dataset.done = "1";
     const id = `m${Math.random().toString(36).slice(2)}`;
     try {
       const { svg } = await mermaid.render(id, mermaidSource(box));
+      if (signal.aborted) return;
       box.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, ADD_TAGS: ["foreignObject"] });
+      sizeDiagram(box, signal);
     } catch (e) {
       // mermaid leaves its scratch element behind when a diagram fails.
       document.getElementById(`d${id}`)?.remove();
       document.getElementById(id)?.remove();
+      if (signal.aborted) return;
       const why = String((e as Error)?.message ?? "").split("\n")[0].replace(/[:：]\s*$/, "").slice(0, 160);
-      showFailed(box, `这张图没画出来${why ? `：${why}` : ""}。下面是它的源码。`);
+      showFailed(box, `这张图没画出来${why ? `：${why}` : ""}。下面是它的源码。`, signal);
     }
   }
 }

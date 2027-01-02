@@ -12,9 +12,10 @@ import { listVisibleProposals, readProposalDetail } from "../../../kernel/propos
 import type { Level, Proposal, ProposalKind } from "../../../kernel/proposals/types.ts";
 import { refsVisible } from "../../sources/findings.ts";
 import { checkSlug, pageExists } from "../store.ts";
-import { editedOutline, OUTLINE_KIND, outlineSchema, type OutlineChange, type OutlineInput } from "./schema.ts";
+import { editedOutline, OUTLINE_KIND, outlineSchema, sectionDefaults, type OutlineChange, type OutlineInput } from "./schema.ts";
 import { planRevision, revisionRows, sectionText } from "./revisions.ts";
 import { checkedSection, editableOutline, issuesText, writeSections } from "./sections.ts";
+import { resolveWriting } from "./writing.ts";
 import { isNewWiki, requireNoOpenOutline } from "./state.ts";
 
 /** 栏目和打算写的页对不对得上这个空间；一次列全，免得一处一处退。`readable`：一页的依据能不能用。 */
@@ -44,7 +45,10 @@ const titleOf = async (app: App, change: OutlineChange) => {
   const title = change.revision ? revisionRows(change).map(r => r.label) : change.sections.map(s => s.name);
   return `「${(await getSpace(app, change.spaceId)).name}」的目录提纲：${title.join("、")}`;
 };
-const checkedSections = (spaceId: string, sections: OutlineChange["sections"]) => sections.map(s => ({ ...s, ...checkedSection(spaceId, s) }));
+function checkedSections(spaceId: string, sections: NonNullable<OutlineInput["sections"]>) {
+  const planned = sections.map(({ id, pages, ...s }) => ({ ...sectionDefaults(id, s), pages }));
+  return resolveWriting(planned).map(s => ({ ...s, ...checkedSection(spaceId, s) }));
+}
 
 export const wikiOutlineProposalKind: ProposalKind = {
   id: OUTLINE_KIND, label: "Wiki 目录提纲", store: "proposals", schema: outlineSchema,
@@ -79,7 +83,7 @@ export const wikiOutlineProposalKind: ProposalKind = {
     return [
       ...(questions.length ? [{ label: "要你定的", before: null, after: questions.map(q => `- ${q}`).join("\n") }] : []),
       ...(changeOf(p).revision ? revisionRows(changeOf(p)).map(({ id: _, ...r }) => r)
-        : sections.map(({ pages, ...s }) => ({ label: `栏目：${s.name}`, before: null, after: [sectionText(spaceId, s),
+        : sections.map(({ pages, ...s }) => ({ label: `栏目：${s.name}`, before: null, after: [sectionText(spaceId, s, sections),
         pages.length ? `打算写的页（第一页先写成样张）\n${pages.map(x => `- ${x.title}（${x.slug}）：${x.who}${x.sources.length ? `\n  依据：${x.sources.join("、")}` : ""}`).join("\n")}` : ""].filter(Boolean).join("\n\n") }))),
     ];
   },

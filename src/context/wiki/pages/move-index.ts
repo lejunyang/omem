@@ -87,7 +87,8 @@ export async function moveIndex(app: App, space: string, edits: EditedPage[], un
     // 原地换栏目和修链接不是重写知识。保留原先的复查时间。
     const saved = edit.from === edit.to
       ? await run(app.db, "update pages set body=?,hash=?,section=? where id=? and hash=?", body, hash, sectionIn(meta), id, edit.hash)
-      : await run(app.db, "update pages set body=?,hash=?,section=?,updated_at=? where id=? and hash=?", body, hash, sectionIn(meta), now(), id, edit.hash);
+      : await run(app.db, "update pages set body=?,hash=?,section=?,kind=coalesce(?,kind),updated_at=? where id=? and hash=?",
+        body, hash, sectionIn(meta), meta.kind ?? null, now(), id, edit.hash);
     if (!saved.changes) throw pageConflict();
     if (edit.from !== edit.to) {
       for (const alias of aliasesOf(meta))

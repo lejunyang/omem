@@ -342,6 +342,8 @@ search:            # 在这一栏里怎么查
 | `contents` 的 `where` | `title` 标题里含的字、`status` 状态、`days` 最近几天动过的、`under` 材料在哪个目录下 |
 | `search` | 只写和平时不一样的。`weight` 算几份，`days` 只看最近几天，`max` 最多几条，`halfLife` 旧的往后排，写 `false` 是不查这一类 |
 
+几栏写法一样时，写一份就够：别的栏目在文件头写 `templateFrom: <那一栏的编号>`，不再写 `kind`、`limits`、`fields` 和正文。来源改了，它们跟着变。名称、目录、收录范围、`contents` 和 `search` 仍各写各的。
+
 列了 `definitions` 的空间才能新建或更新数据口径，一个都没列时，已发布的口径留着供阅读。这些设置只在当前空间生效，列出来的内容仍按每个人的权限查，不会扩大可见范围。用法和截图见[一个栏目里放什么](../features/wiki#一个栏目里放什么)。
 
 以前写的 `definitions: true`、`views` 和 `mappings`，升级后第一次启动时自动换成上面的写法。

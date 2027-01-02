@@ -4,6 +4,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { build } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { checkWikiPlanning } from "./wiki-planning.ts";
 import { sdkAlias } from "../../../web/vite-plugin-pages.ts";
 
 const executable = process.env.CHROMIUM || chromium.executablePath();
@@ -279,6 +280,17 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
     expect(posts).toEqual([{ base: "v1", focus: "按原因分目录" }, { base: "v2", focus: "按原因分目录" }]);
     await update({ me: { wiki: [] } });
     await check.waitFor({ state: "detached" });
+    await done();
+  });
+
+  it("Wiki 先规划后选页，过期重看，继续调查只传所选业务范围", async () => {
+    const { page, update, done } = await open("/wiki/a", { wiki: ["a"], spaceCaps: { "wiki.view": ["a"], "sources.view": ["a"] } });
+    await page.getByText("「项目 A」还没有 Wiki").waitFor();
+    await checkWikiPlanning(page, base);
+    await update({ me: { spaceCaps: { "wiki.view": ["a"] } } });
+    await page.getByRole("button", { name: "选择材料分支" }).waitFor({ state: "detached" });
+    await update({ me: { wiki: [] } });
+    await page.locator(".planning").waitFor({ state: "detached" });
     await done();
   });
 

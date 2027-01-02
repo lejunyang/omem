@@ -19,8 +19,9 @@ import { installPage, requireRevision, snapshot, type Snapshot } from "../pages/
 import { checkSlug, pageExists } from "../pages/storage.ts";
 import { contentProblem } from "./contents.ts";
 import { fieldKinds } from "./field-list.ts";
-import { sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
+import { sectionDefaults, sectionIdSchema, sectionSchema, type Section, type SectionPatch } from "./schema.ts";
 import { searchProblem } from "./search.ts";
+import { afterChanges, changedFollowers, resolveWriting, writingKeys } from "./writing.ts";
 
 const sectionsDir = (app: App, spaceId: string) => join(spaceDir(app, spaceId), "sections");
 
@@ -38,15 +39,25 @@ export function parseSection(id: string, raw: string): Section {
   const front: Record<string, unknown> = (m && YAML.parse(m[1])) ?? {}, old = Object.keys(renamed).filter(k => k in front);
   // 当成不认识的项跳过，原来的规定会悄悄失效，下次保存还会把它抹掉。
   if (old.length) throw new Error(`${old.map(k => `${k} 现在写成 ${renamed[k]}`).join("，")}。空间里的栏目重启 omem 时会自动改好，插件带的要改插件里的文件`);
-  const parsed = sectionSchema.safeParse({ ...front, body: raw.slice(m?.[0].length ?? 0) });
+  const parsed = sectionSchema.safeParse({ ...front, body: raw.slice(m?.[0].length ?? 0).trim() || undefined });
   if (!parsed.success) throw new Error(issuesText(parsed.error));
-  return { id, ...parsed.data };
+  return sectionDefaults(id, parsed.data);
 }
 
-export function serializeSection({ id: _id, body, ...meta }: Section) {
+export function serializeSection({ id: _id, body, ...meta }: Partial<Section>) {
   const kept = Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined && v !== "" && !(typeof v === "object" && !Object.keys(v).length)));
-  return `---\n${YAML.stringify(kept).trim()}\n---\n\n${body.trim()}\n`;
+  return `---\n${YAML.stringify(kept).trim()}\n---\n\n${body?.trim() ?? ""}\n`;
 }
+
+/** 只留本栏自己的项。沿用写法的栏目读出来带着来源的正文和字段，写回文件时只留引用。 */
+function localFields(section: Partial<Section>) {
+  if (!section.templateFrom) return section;
+  const local = { ...section };
+  for (const key of writingKeys) delete local[key];
+  return local;
+}
+/** 存进文件的样子。工具和预览给的是生效的写法，用 serializeSection。 */
+export const sectionFileText = (section: Section) => serializeSection(localFields(section)).trimEnd() + "\n";
 
 const byOrder = (a: Section, b: Section) => (a.order ?? 99) - (b.order ?? 99) || (a.id < b.id ? -1 : 1);
 
@@ -57,7 +68,7 @@ export function readSectionFiles(files: { id: string; raw: string }[]): { sectio
     try { sections.push(parseSection(sectionId(id), raw)); }
     catch (e) { problems.push({ id, message: (e as Error).message }); }
   }
-  return { sections: sections.sort(byOrder), problems };
+  return { sections: resolveWriting(sections.sort(byOrder), problems), problems };
 }
 
 const sectionFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")) : [])
@@ -101,12 +112,19 @@ export function checkedSection(spaceId: string, s: Section): Section {
 /** 一次只改点名的栏目。先检查整批，文件写失败时恢复原文。 */
 export async function writeSections(app: App, spaceId: string, sections: Section[], userId: string, why: string, removed: string[] = []) {
   const dir = sectionsDir(app, spaceId);
+  const wanted = new Set(sections.map(s => s.id));
+  const next = afterChanges(listSections(app, spaceId), sections, removed).filter(s => wanted.has(s.id));
+  // 提议、回放和批量导入也走文件校验，避免写进一份下次打开时读不出的提纲。
+  for (const s of next) {
+    const parsed = sectionSchema.safeParse(localFields(s));
+    if (!parsed.success) throw new HttpError(400, `栏目 ${s.id} 无法保存：${issuesText(parsed.error)}`);
+  }
   const writes = [
-    ...sections.map(s => ({ id: sectionId(s.id), raw: serializeSection(checkedSection(spaceId, s)) })),
+    ...next.map(s => ({ id: sectionId(s.id), raw: sectionFileText(checkedSection(spaceId, s)) })),
     ...removed.map(id => ({ id: sectionId(id), raw: null })),
   ];
   const ids = writes.map(s => s.id);
-  if (new Set(ids).size !== ids.length) throw new HttpError(400, "同一栏目不能改两次");
+  if (next.length !== sections.length || new Set(ids).size !== ids.length) throw new HttpError(400, "同一栏目不能改两次");
   mkdirSync(dir, { recursive: true });
   const files = writes.map(({ id, raw }) => {
     const file = join(dir, `${id}.md`);
@@ -175,10 +193,10 @@ export async function sectionsToFollow(app: App, spaceId: string, moves: Moves, 
       ? aliases.find(a => a.alias === samplePath)?.slug : samplePath;
     const sample = source && now.has(source) ? now.get(source) : s.sample;
     if (to === from && sample === s.sample) return [];
-    const parsed = sectionSchema.safeParse({ ...s, folder: to, sample });
+    const parsed = sectionSchema.safeParse({ ...localFields(s), folder: to, sample });
     if (!parsed.success) throw new HttpError(400, `没有移动：栏目「${s.name}」的目录或样张改动不合法，${issuesText(parsed.error)}`);
     const file = join(sectionsDir(app, spaceId), `${s.id}.md`), before = snapshot(file, file);
-    if (!before || serializeSection(parseSection(s.id, before.text)) !== serializeSection(s)) throw new HttpError(409, "目录提纲已变化，请重新查看");
+    if (!before || sectionFileText(parseSection(s.id, before.text)) !== sectionFileText(s)) throw new HttpError(409, "目录提纲已变化，请重新查看");
     const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(before.text);
     if (!front) throw new HttpError(409, "栏目文件缺少头部，请先修复");
     const doc = YAML.parseDocument(front[1]);
@@ -200,19 +218,36 @@ export function editableOutline(app: App, spaceId: string, expected?: string) {
   return { sections, base };
 }
 
-export function planSection(app: App, spaceId: string, id: string, patch: SectionPatch, all = listSections(app, spaceId)) {
+/** 批量调整时先按本栏自己的字段合并，最后统一解析（来源可以在后面新增）。 */
+export function patchSection(app: App, spaceId: string, id: string, patch: SectionPatch, all: Section[]) {
   const before = all.find(s => s.id === id);
+  const ref = patch.templateFrom === undefined ? before?.templateFrom : patch.templateFrom;
+  if (ref && writingKeys.some(key => patch[key] !== undefined))
+    throw new HttpError(400, "此栏沿用其他栏目的文章写法。请改来源栏目，或先解除引用再单独调整。");
+  if (patch.templateBase !== undefined && (!ref || sectionBase(all.find(s => s.id === ref)) !== patch.templateBase))
+    throw new HttpError(409, "写法来源已变化，请重读来源栏目");
   const merged = { order: Math.max(0, ...all.map(s => s.order ?? 0)) + 1, ...before, ...patch };
-  const parsed = sectionSchema.safeParse(Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== null)));
+  const parsed = sectionSchema.safeParse(localFields(Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== null))));
   if (!parsed.success) throw new HttpError(400, `栏目没有保存：${issuesText(parsed.error)}`);
-  const next = checkedSection(spaceId, { ...parsed.data, id: sectionId(id) });
+  const next = sectionDefaults(sectionId(id), parsed.data);
   if (next.sample && next.sample !== before?.sample && !pageExists(app, spaceId, next.sample)) throw new HttpError(400, `样张页面不存在：${next.sample}`);
   return { before, next };
 }
 
+export function planSection(app: App, spaceId: string, id: string, patch: SectionPatch) {
+  const { sections: all, problems } = readOutline(app, spaceId);
+  const problem = problems.find(p => p.id === id);
+  if (problem) throw new HttpError(409, `栏目 ${id} 无法读取，请先修复文件：${problem.message}`);
+  const { before, next: local } = patchSection(app, spaceId, id, patch, all);
+  const resolved = afterChanges(all, [local]);
+  const next = checkedSection(spaceId, resolved.find(s => s.id === id)!);
+  const affected = changedFollowers(all, resolved, new Set([id]));
+  return { before, next, affected, templateBase: next.templateFrom ? sectionBase(all.find(s => s.id === next.templateFrom)) : null };
+}
+
 export async function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string, base?: string | null): Promise<Section> {
   const { before, next } = planSection(app, spaceId, id, patch);
-  const rules = patch.fields !== undefined || patch.contents !== undefined || patch.search !== undefined;
+  const rules = [patch.templateFrom, patch.fields, patch.contents, patch.search].some(v => v !== undefined);
   if ((base !== undefined || before && rules) && base !== sectionBase(before))
     throw new HttpError(409, "栏目已经变化或还没有核对修订。先看最新栏目，确认差异后再改。");
   await writeSections(app, spaceId, [next], userId, `${before ? "改" : "加"}栏目 ${id}`);
@@ -229,6 +264,8 @@ function sectionId(id: string) {
 export async function deleteSection(app: App, spaceId: string, id: string, userId: string) {
   const file = join(sectionsDir(app, spaceId), `${sectionId(id)}.md`);
   if (!existsSync(file)) throw new HttpError(404, `没有栏目 ${id}`);
+  const used = listSections(app, spaceId).find(s => s.templateFrom === id);
+  if (used) throw new HttpError(409, `「${used.name}」（${used.folder}）仍在沿用这个栏目的写法，请先解除引用或更换来源`);
   rmSync(file);
   await settle(app, spaceId, userId, `删栏目 ${id}`, [id]);
 }

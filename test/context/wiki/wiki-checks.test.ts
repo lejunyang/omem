@@ -8,7 +8,7 @@ import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace, relateSpaces, updateSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
+import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { checkPageWrite, citeIssues, codeRefIssues, lostEntries, HARD_LENGTH, mermaidIssues, staleCodeIndexes, textLength } from "../../../src/context/wiki/checks.ts";
 import { pageBase, readPage, writePage } from "../../../src/context/wiki/store.ts";
@@ -48,6 +48,31 @@ describe("entries a rewritten home or folder page loses", async () => {
     expect(lost.map((l) => l.slug)).toEqual(["flows/ship"]);
     // A page that is not a home or folder page may drop links.
     expect(await lostEntries(app, "biz", "flows/refund", "guide", before, "")).toEqual([]);
+  });
+
+  it("共享目录只提醒、补回本次范围内全员仍能打开的页面，每次提交都重新判断", async () => {
+    await createSpace(app, { id: "hub", name: "产品目录", kind: "project" });
+    await createUser(app, { id: "reader-a", name: "小禾" });
+    await addMember(app, "hub", "reader-a");
+    await addMember(app, "biz2", "reader-a");
+    await page("hub", "start", "从这里开始");
+    await page("biz2", "terms", "术语");
+    await page("personal", "notes/day", "私人笔记");
+    await page("secret", "prep", "准备中的资料");
+    const old = "[[start]]\n[术语](omem://spaces/biz2/wiki/terms.md)\n[[personal:notes/day]]\n[[secret:prep]]";
+    const input = { spaceId: "hub", slug: "index", kind: "index", title: "导览", before: old, body: "从产品流程开始。", readable: null, restoreLost: false };
+    const first = await checkPageWrite(app, input);
+    expect(first.errors).toHaveLength(1);
+    expect(first.errors[0].text).toContain("biz2");
+    expect(first.errors[0].text).not.toMatch(/notes\/day|secret|prep/);
+    const limited = await checkPageWrite(app, { ...input, readable: ["hub"], restoreLost: true });
+    expect(limited.body).toContain("start");
+    expect(limited.body).not.toMatch(/terms|notes\/day|prep/);
+    await removeMember(app, "biz2", "reader-a");
+    const second = await checkPageWrite(app, { ...input, restoreLost: true });
+    expect(second.body).toEqual(limited.body);
+    expect(second.notes.join(" ")).not.toMatch(/terms|notes\/day|prep/);
+    expect((await lostEntries(app, "personal", "index", "index", "[[notes/day]]", "")).map(p => p.slug)).toEqual(["notes/day"]);
   });
 
   it("write_page refuses the first time in a run, puts them back the second time, and at once outside a run", async () => {

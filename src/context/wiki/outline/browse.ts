@@ -31,7 +31,7 @@ const cursor = (r: ListedSection) => r.template ? `${r.template.key}/${r.section
 
 export function sectionResults(items: ListedSection[], args: { query?: string; after?: string }, counts: Map<string, number>) {
   const matches = items.filter(({ section, template }) => sectionMatches(section, args.query ?? "",
-    [...template ? [template.name, template.key] : [], ...contentWords(section)]));
+    [...template ? [template.name, template.key] : [], ...contentWords(section), section.templateFrom ?? ""]));
   const start = args.after ? matches.findIndex(entry => cursor(entry) === args.after) + 1 : 0;
   if (args.after && !start) throw new HttpError(409, "栏目或查询条件已变化，请从头列出");
   const lines: string[] = [];
@@ -39,7 +39,7 @@ export function sectionResults(items: ListedSection[], args: { query?: string; a
   for (let i = start; i < matches.length; i++) {
     const { section: s, template: t } = matches[i];
     const where = t ? `模板 ${t.name}（template=${JSON.stringify(t.key)}）` : `${counts.get(s.id) ?? 0} 页`;
-    const text = `- ${s.id}「${s.name}」（${s.folder}/，${where}${contentsNote(s)}）\n  什么时候看：${s.when}\n  回答：${s.answers}${s.collect ? `\n  收：${s.collect}` : ""}${s.skip ? `\n  不收：${s.skip}` : ""}`;
+    const text = `- ${s.id}「${s.name}」（${s.folder}/，${where}${contentsNote(s)}${s.templateFrom ? `，沿用写法 ${s.templateFrom}` : ""}）\n  什么时候看：${s.when}\n  回答：${s.answers}${s.collect ? `\n  收：${s.collect}` : ""}${s.skip ? `\n  不收：${s.skip}` : ""}`;
     if (lines.length && (size + text.length > 7600 || lines.length >= 30)) {
       lines.push(`匹配 ${matches.length} 栏，已列至第 ${i} 栏。保持查询条件，传 after=${JSON.stringify(cursor(matches[i - 1]))} 看下一批。`);
       break;

@@ -97,7 +97,7 @@
 | 按什么查 | 证据在哪里 | 如何解读 |
 | --- | --- | --- |
 | [表和字段](../../../src/context/metrics/object.ts)用 `read_source(source: "table:sales.orders", pick: {key: "paid_at"})`，读原条目也可用 `src:<id>` 和 `pick` | [Markdown 解析](../../../src/context/metrics/fields.ts)只认头部与对应小节。字段表头决定名称、含义、取值和用途，也支持“字段名：说明”。事件或指标按原引用读取。场景表同一行的字段、问法、筛选和限制共享行号。证据回到原行，按路径得出的表名只指向原件 | 短名仅列候选。代码示例、被排除或标错的行不提供字段值。旧稿缺描述、字段有多种解释、条目待确认分别保留。版次同时考虑标注变化 |
-| [普通知识页](../../../src/context/wiki/outline/inspection.ts)用 `read_page(page: "rules/refund", pick: {fields: ["usage", "warning"]})` | 标题和问法取原页，按栏目映射的小节给正文行号 | 未按当前模板写入、同名冲突或原文失效都不返回该字段的值。小节内容只算原页陈述 |
+| [普通知识页](../../../src/context/wiki/outline/inspection.ts)用 `read_page(page: "rules/refund", pick: {fields: ["生效日期"]})` | 标题和问法取原页，栏目写的字段取对应小节，给正文行号 | 未按当前模板写入、同名冲突或原文失效都不返回该字段的值。小节内容只算原页陈述 |
 | [事项](../../../src/context/items/object.ts)用 `read_item(item_id, pick: {kind: "items"})` | 取标题、状态、所属用户和正式截止。个人视图可按变化编号另查成员承诺、复查时刻和状态，仅对事项本人开放。证据回到事项或变化，保留当前修订 | 没有设截止时间可以确定为空。工作线子类停用时不从事项入口返回 |
 | [阶段](../../../src/loops/flows/context/object.ts)用 `read_item(item_id, pick: {kind: "flows", key: "review"})` | 按开始时间、轮次和阶段编号回到本次流程。另验所有用户的流程查看权 | 只认本轮仍生效的阶段指派。没有这项记录时保持未知，不从通用角色或历史参与者推断 |
 

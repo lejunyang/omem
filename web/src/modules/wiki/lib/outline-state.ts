@@ -65,6 +65,17 @@ export function useWikiOutline(page: { space: () => string; canRead: () => boole
   });
 }
 
+/** 规划和选页写作的面板，也开在地址里：`?planning=1` 看最近一份，别的值是哪一次规划。`allowed`：现在能不能打开。 */
+export function useWikiPlanning(allowed: () => boolean) {
+  const route = useRoute(), router = useRouter();
+  const at = (planning?: string) => ({ query: { ...route.query, planning }, hash: route.hash });
+  return reactive({
+    sheet: computed(() => allowed() && typeof route.query.planning === "string" ? route.query.planning : ""),
+    open: () => void router.push(at("1")),
+    show: (run?: string) => void router.replace(at(run)),
+  });
+}
+
 /** 栏目里能列哪些现查的内容。`under`：要不要选目录，不能按目录挑的没有这一项。 */
 export type ContentKind = { kind: string; label: string; statuses?: string[]; under?: boolean; hint?: string; off?: true };
 /** 各类的名字和条件，整站取一次。 */

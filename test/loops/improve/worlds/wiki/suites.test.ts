@@ -32,7 +32,7 @@ async function library(fill: (app: App, source: string) => unknown = () => {}) {
   await createSpace(app, { id: "project", name: "项目 A", kind: "project" });
   await importText(app, "project", { uri: "README.md", text: RULES });
   const source = (await one<{ id: string }>(app.db, "select id from sources"))!.id;
-  await writeSections(app, "project", ["cases", "rules", "steps"].map((id, i) => ({ id, name: `栏目 ${id}`, answers: `${id} 怎么查`, collect: "", skip: "", readers: [], when: id, kind: "guide", folder: id, sample: `${id}/first`, order: i, body: "" })), "owner", "测试");
+  await writeSections(app, "project", ["cases", "rules", "steps"].map((id, i) => ({ id, name: `栏目 ${id}`, answers: `${id} 怎么查`, collect: "", skip: "", readers: [], when: id, kind: "guide", folder: id, sample: `${id}/first`, order: i, body: "写清退款时限、适用条件和例外。" })), "owner", "测试");
   const page = (slug: string, title: string, body: string) => writePage(app, "project", slug, { meta: { title, kind: "guide", summary: title }, body: `${body}[退款说明](src:${source}#L1-L1)` });
   await page("cases/first", "买家自己退款", "签收后 7 天内可以自己提退款申请。");
   await page("steps/first", "提交申请的步骤", "打开订单，选申请退款，写明原因后提交。");

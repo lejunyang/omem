@@ -15,7 +15,7 @@ import { upkeepRoles } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { recordSearchOpen } from "../../search/search-log.ts";
 import { markCarried } from "../../../kernel/base/diagnostics/injection-uses.ts";
-import { ownProfile, wikiSpace } from "../../../kernel/tools/turn.ts";
+import { materialReadScope, ownProfile, wikiSpace } from "../../../kernel/tools/turn.ts";
 import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { isRestricted } from "../../../kernel/identity/visibility.ts";
 import { knownKind, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
@@ -29,6 +29,8 @@ import { beneficiaryFor, readersFor } from "../../../kernel/identity/run-subject
 import { executionSchema } from "../../../kernel/agent/execution.ts";
 import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { generateWiki } from "../generate.ts";
+import { branchSelection } from "../planning/domains.ts";
+import { planningReview, writeSelection } from "../planning/preview.ts";
 import { checkOnUse } from "../upkeep.ts";
 import { nearPages, matchesShelved } from "../pages/near.ts";
 import { listShelved, openWikiPage, requireEditable } from "../pages/shelved.ts";
@@ -38,7 +40,8 @@ import { listWikiPages, pageListQuery } from "../pages/navigation.ts";
 import { addressOf, hrefFor } from "../../shared/addresses/address.ts";
 import { shownText } from "../../shared/addresses/visibility.ts";
 import { resolveAddress } from "../../shared/addresses/resolve.ts";
-import { evidenceText } from "../pages/links.ts";
+import { oldLinks, showExistingPage, showOldDraft, showOldEvidence } from "../planning/old-evidence.ts";
+import { checkNewPageLinks, evidenceText } from "../pages/links.ts";
 import { pageSent } from "../local-edit.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
@@ -48,6 +51,14 @@ import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 // The wiki module's tools (src/context/wiki/module.ts): in the registry only while it is on. add_asks is the search's (its
 // asks are also written for memories and by asks-backfill), so it stays a core tool.
 const def = moduleDef("wiki");
+
+// 只有任务指定的这一页会进入该轮草稿、核对和生成报告。拆出的页需要独立选题。
+function requireAssignedPage(job: Awaited<ReturnType<typeof getRun>> | null, spaceId: string, slug: string) {
+  if (job?.kind !== "wiki-write") return;
+  const target = (job.input.brief as { slug?: string } | undefined)?.slug;
+  if (job.status !== "running" || job.spaceId !== spaceId || target !== slug)
+    throw new HttpError(403, "本次只写任务指定的页面。需要另写的主题留给下一次规划，本页保留必要说明和已核实的依据。");
+}
 
 export function registerPageReadTools() {
   def({
@@ -95,7 +106,13 @@ export function registerPageReadTools() {
       // The page this writing run is drafting: its draft (wiki/verify.ts).
       const wv = await import("../verify.ts");
       const draft = await wv.draftTarget(ctx.app, ctx.runId, id, checkSlug(slug)) ? await wv.draftOf(ctx.app, ctx.runId!) : null;
-      if (draft) return `页面 ${id}/${draft.slug} 的草稿（还没发布，你这次提交的版本）·${draft.kind}\n---\n# ${draft.title}\n> ${draft.summary}\n\n${draft.body}`;
+      const wikiJob = !!ctx.runId && !ctx.view && !ctx.plugin && !ctx.sourceSpaces &&
+        (ctx.role === "wiki-planner" || ctx.role === "wiki-writer" || ctx.role === "wiki-checker");
+      if (draft) {
+        const { shown, notes } = wikiJob ? await showOldDraft(ctx.app, ctx.runId!, ctx.userId, id, draft, readersFor(ctx), ctx.spaces)
+          : { shown: draft.body, notes: "" };
+        return [`页面 ${id}/${draft.slug} 的草稿（还没发布，你这次提交的版本）·${draft.kind}\n---\n# ${draft.title}\n> ${draft.summary}\n\n${shown}`, notes].filter(Boolean).join("\n");
+      }
       let p: Awaited<ReturnType<typeof openWikiPage>>, instead = "";
       try { p = await (ctx.view ? openPage : openWikiPage)(ctx.app, ctx.userId, id, slug); }
       catch (e) {
@@ -119,7 +136,8 @@ export function registerPageReadTools() {
       if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${(await shownText(ctx.app, then.body, readers, ctx.spaces)).text}`;
       if (p.shelved) return `这页在 ${p.shelved.at.slice(0, 10)} 收起了，不再更新。\n页面 ${p.id}\n---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${(await shownText(ctx.app, p.body, readers, ctx.spaces)).text}`;
       const c = await pageContext(ctx.app, id, p.slug, { viewer: ctx.userId, scope: ctx.spaces, readers });
-      const shown = await shownText(ctx.app, p.body, readers, ctx.spaces, { holder: `page:${id}/${p.slug}` });
+      const { shown, notes: evidenceNotes, whole } = await showExistingPage(ctx.app, p, readers, ctx.spaces,
+        wikiJob ? { runId: ctx.runId!, userId: ctx.userId } : undefined);
       // 先看这次打开之前的使用记录，巡检自己读页面时不再排巡检。
       const reading = !ctx.view && !upkeepRoles.has(ownProfile(ctx) ?? "");
       const notice = reading && !ctx.shadow && c.sources.some(s => s.stale) ? await checkOnUse(ctx.app, p) : undefined;
@@ -139,12 +157,13 @@ export function registerPageReadTools() {
       return [
         `页面 ${id}/${p.slug}${instead || (p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : "")} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
         !ctx.view ? `页链 ${hrefFor({ space: id, kind: "wiki", path: p.slug, fragment: address?.fragment })}` : "",
-        !ctx.view && shown.whole && canWrite && p.revision && may("write_page") ? `页面修订 ${p.revision}。整页改写时传给 write_page 的 base。` : "",
+        !ctx.view && whole && canWrite && p.revision && may("write_page") ? `页面修订 ${p.revision}。整页改写时传给 write_page 的 base。` : "",
         asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
         notice,
         stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => (s.entry ? `src:${s.sourceId}` : s.uri)).join(", ")}` : "",
         closed.length ? `注意：这些引用读不到了：${closed.map((s) => `src:${s.sourceId}（${s.note}）`).join("、")}` : "",
-        `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${shown.text}`,
+        `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${shown}`,
+        evidenceNotes,
         c.backlinks.length ? `---\n被这些页面链接：${c.backlinks.map((b) => b.slug).join(", ")}` : "",
         unsettled,
       ]
@@ -248,13 +267,20 @@ export function registerPageWriteTools() {
     handler: async (ctx, sent) => {
       const id = await wikiSpace(ctx, sent.space);
       const slug = checkSlug(sent.page);
+      const job = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
+      requireAssignedPage(job, id, slug);
       const existed = pageExists(ctx.app, id, slug);
       const previous = existed ? await openPage(ctx.app, ctx.userId, id, slug) : null;
-      const audience = { readers: readersFor(ctx), spaces: ctx.spaces };
+      const readers = readersFor(ctx);
+      const old = previous && !ctx.view && !ctx.plugin && !ctx.sourceSpaces && ctx.role === "wiki-writer"
+        ? await oldLinks(ctx.app, ctx.runId, ctx.userId, previous, readers, ctx.spaces) : undefined;
+      const audience = { readers, spaces: ctx.spaces, old };
       const submitted = await pageSent(ctx.app, ctx.runId, slug, () => previous
         ? { title: previous.meta.title, summary: previous.meta.summary ?? "", body: previous.body } : null, sent,
-        async body => (await shownText(ctx.app, body, audience.readers, ctx.spaces, { holder: `page:${id}/${slug}` })).changes);
+        async body => (await showOldEvidence(ctx.app, body, readers, ctx.spaces, old, !!old, `page:${id}/${slug}`)).changes);
       const a = { ...submitted, body: await evidenceText(ctx.app, submitted.body, audience) };
+      if (job?.kind === "wiki-write")
+        await checkNewPageLinks(ctx.app, { space: id, slug }, a.body, previous?.body, ctx.userId, ctx.spaces);
       const refuse = async (codes: string[], message: string, status = 400) => {
         // A write_page row records the submitting role and slug, without copying the draft.
         await logRejection(ctx.app, id, { tool: "write_page", kind: ctx.role ?? ctx.spec ?? "agent", content: a.page }, codes.map(code => ({ code })), provenance(ctx));
@@ -272,10 +298,8 @@ export function registerPageWriteTools() {
       const wc = await import("../checks.ts");
       const wv = await import("../verify.ts");
       const draft = await wv.draftTarget(ctx.app, ctx.runId, id, slug);
-      const job = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const prior = draft ? await wv.draftOf(ctx.app, ctx.runId!) : null;
-      const started = job?.kind === "wiki-write" && job.spaceId === id && (job.input.brief as { slug?: string })?.slug === slug
-        ? job.output.wikiPageBase : undefined;
+      const started = job?.kind === "wiki-write" ? job.output.wikiPageBase : undefined;
       const before = previous ? await evidenceText(ctx.app, previous.body) : null;
       // A page whose evidence was deleted in part: only its covered paragraphs are taken.
       const only = await (await import("../../erasure/rewrite.ts")).coveredOnly(ctx.app, ctx.runId, previous, submitted, audience);
@@ -292,7 +316,7 @@ export function registerPageWriteTools() {
       if (!existed && !forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
         await refuse(["nomination-required"], "后台运行里只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
       const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, beforeKind: previous?.meta.kind, existed, run: job });
-      const check = async (body: string) => wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body, before, readable: ctx.spaces, restoreLost: await wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
+      const check = async (body: string) => wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body, before, readable: ctx.spaces, restoreLost: await wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces, old, strictScope: job?.kind === "wiki-write" || job?.kind === "wiki-plan" } });
       const checked = await check(a.edited ? a.body : a.body.replace(/^#\s+.+\n+/, ""));
       if (!existed && forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && matchesShelved(await listShelved(ctx.app, ctx.userId, id), slug, a.title))
         checked.notes.push("有一页收起了，恢复它可能更快");
@@ -361,6 +385,7 @@ export function registerPageWriteTools() {
       const q = await qs.getQuestion(ctx.app, a.id);
       if (!q) throw new HttpError(404, `没有未决问题 ${a.id}`);
       await wikiSpace(ctx, q.spaceId);
+      if (ctx.runId) requireAssignedPage(await getRun(ctx.app, ctx.runId), q.spaceId, q.page);
       if (q.status === "resolved" || q.status === "dropped") return `问题 ${a.id} 已经是 ${q.status}，不用再处理。`;
       await qs.updateQuestion(ctx.app, a.id, { status: a.outcome, note: a.note, ...(a.importance ? { importance: a.importance } : {}) });
       return a.outcome === "resolved" ? `已关掉 ${a.id}。` : `已记为材料里查不到（重要度 ${a.importance ?? q.importance}）：${a.id}，留在这页的未决问题里。`;
@@ -433,6 +458,7 @@ export function registerAddAsksTool() {
     schema: z.object({ target: z.string().describe("page:<space>/<slug> 或 mem:<id>"), asks: z.array(z.string()), reason: z.string().optional(), lead: z.string().optional().describe("miss-scout 必填：本批这条线索 id") }),
     handler: async (ctx, a) => {
       const job = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
+      if (job?.kind === "wiki-write") throw new HttpError(403, "单页写作用 write_page 的 asks 一起交稿，避免直接改动已发布的页面。");
       if (job?.kind === "asks-backfill" && !(job.input.targets as string[]).includes(a.target)) throw new HttpError(403, "只能补写本批列出的对象");
       if (a.target.startsWith("mem:")) {
         const old = await getMemory(ctx.app, a.target.slice(4));
@@ -468,22 +494,36 @@ export function registerGenerateWikiTool() {
       space: z.string().optional().describe("Wiki 写入空间；不填为当前空间"),
       focus: z.string().optional().describe("完整要求：用户、范围、资料优先级、图文要求、已有草稿和材料线索；会传给规划和每页写作"),
       source_spaces: z.array(z.string()).optional().describe("额外只读材料空间，如前端、后端和文档空间；不填使用目标的相关空间"),
-      auto_write: z.boolean().optional().describe("默认 true；本人只要目录规划时设 false"),
+      auto_write: z.boolean().optional().describe("只调查和规划时设 false，不写首页、不移页、不提交提纲。默认 true"),
+      branches: branchSelection.optional().describe("本次重点调查的材料分支，用 list_wiki_sections 在本空间查 under，最多 12 个"),
+      plan_id: z.string().min(1).optional().describe("本人已做的只规划运行，单给编号查看计划。要写其中几页，再给 revision 和 selected"),
+      revision: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("刚查看的规划修订"),
+      selected: z.array(z.string().min(1)).min(1).max(100).optional().describe("本人明确选定要写的计划内页面路径，和 plan_id、revision 一起传"),
       pages: z.array(z.string()).max(30).optional().describe("只修改这些已有页面（slug）：不规划，每页直接交给写作，focus 写清改什么。要改一两页已有内容时用它，不要为此重新规划整个空间"),
       execution: executionSchema.optional().describe("规划和每页写作用的 AI 的临时选择；已经在跑的 Wiki 要换 AI 用 switch_run_ai"),
     }),
     handler: async (ctx, a) => {
       const userId = beneficiaryFor(ctx);
       const space = await wikiSpace(ctx, a.space), isNew = await isNewWiki(ctx.app, space), sampling = await needsSamples(ctx.app, space) && a.auto_write !== false;
+      const readable = materialReadScope(ctx);
+      if (a.plan_id || a.revision || a.selected) {
+        if (!a.plan_id || !!a.revision !== !!a.selected || a.pages || a.branches || a.focus || a.source_spaces || a.execution || a.auto_write !== undefined)
+          throw new HttpError(400, "单传 plan_id 查看预览。写选中页请同时传 plan_id、revision 和 selected，沿用原计划的范围和 AI");
+        if (userId !== ctx.userId || ctx.shadow || ctx.view) throw new HttpError(403, "只能查看和继续自己发起的规划");
+        if (!a.selected) return JSON.stringify((await planningReview(ctx.app, userId, space, a.plan_id, readable)).plan);
+        const result = await writeSelection(ctx.app, userId, space, { runId: a.plan_id, revision: a.revision!, slugs: a.selected }, readable);
+        return `已排入写作 ${result.writes} 页，批次 ${result.generation}，沿用本空间的核对设置。`;
+      }
       const r = await generateWiki(ctx.app, {
-        spaceId: space, focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, ai: await toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "wiki-write")), pages: a.pages,
-        userId, parentId: ctx.runId, readable: ctx.spaces, writable: ctx.writable ?? ctx.spaces,
+        spaceId: space, focus: a.focus, autoWrite: a.auto_write, sourceSpaces: a.source_spaces, branches: a.branches, ai: await toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "wiki-write")), pages: a.pages,
+        userId, parentId: ctx.runId, readable, writable: ctx.writable ?? ctx.spaces,
       });
       const writes = (r as { writeRuns?: string[] }).writeRuns;
+      if (a.auto_write === false) return `已安排只规划，运行 ${r.id}。用 generate_wiki(space="${space}", plan_id="${r.id}") 查看计划。不会安排写作或改动首页。`;
       if (writes) return `已安排修改 ${writes.length} 页，写作运行 ${writes.join("、")}，写入空间 ${r.spaceId}。用 read_run 查看；目前尚未完成。`;
       if (isNew) return `空间 ${r.spaceId} 还没有页面，也没有目录提纲：已安排先起草一份提纲提议，运行 ${r.id}，状态 ${r.status}。有权管理这个空间的人采纳后，每个栏目先写一页样张；看过样张再写其余的页。`;
       if (sampling) return `空间 ${r.spaceId} 有目录提纲、还没有页面：已安排规划，运行 ${r.id}，状态 ${r.status}，这次每个栏目只先写一页样张。样张写好后会问要不要照这样继续，选了继续再写其余的页。`;
-      return `已安排 Wiki ${a.auto_write === false ? "目录规划" : "规划与逐页写作"}，运行 ${r.id}，状态 ${r.status}，写入空间 ${r.spaceId}。用 read_run 查看计划和写作子运行；目前尚未生成完成。`;
+      return `已安排 Wiki 规划与逐页写作，运行 ${r.id}，状态 ${r.status}，写入空间 ${r.spaceId}。用 read_run 查看计划和写作子运行；目前尚未生成完成。`;
     },
   });
 }

@@ -13,7 +13,7 @@ import { listPlugins } from "../../../kernel/modules/plugins/registry.ts";
 import type { Section } from "./schema.ts";
 import { templateSlots } from "./field-list.ts";
 import { requireNoOpenOutline } from "./state.ts";
-import { checkedSection, editableOutline, listSections, readSectionDir, readSectionFiles, sectionBase, serializeSection, writeSections } from "./sections.ts";
+import { checkedSection, editableOutline, listSections, readSectionDir, readSectionFiles, sectionBase, sectionFileText, writeSections } from "./sections.ts";
 
 const TEMPLATES = fileURLToPath(new URL("./templates/", import.meta.url));
 
@@ -41,7 +41,7 @@ export function outlineSets(): OutlineSet[] {
 // 场景包的预览和导出（内核经扩展点调用）。样张是本空间的页面，不带走。
 extend("wiki", "packOutlines", {
   check: set => readPackSet(set).errors,
-  export: (app, spaceId) => listSections(app, spaceId).map(s => ({ id: s.id, raw: serializeSection({ ...s, sample: undefined }) })),
+  export: (app, spaceId) => listSections(app, spaceId).map(s => ({ id: s.id, raw: sectionFileText({ ...s, sample: undefined }) })),
 });
 
 /** 按名称整套使用的旧入口：只给还没有提纲的空间。 */
@@ -63,7 +63,10 @@ export async function addTemplateSections(app: App, spaceId: string, picks: Temp
   for (const { key, id, base } of picks) {
     const template = catalog.get(key)?.sections.find(s => s.id === id);
     if (!template || sectionBase(template) !== base) throw new HttpError(409, "模板已经变化或不再可用，请重新选择");
-    const next = checkedSection(spaceId, { ...template, sample: undefined, order: ++order });
+    // 单独挑栏目时不能按同名 id 误连到已有栏目或别的模板套装。只复制当前有效的写法。
+    const linked = template.templateFrom && picks.some(p => p.key === key && p.id === template.templateFrom);
+    const next = checkedSection(spaceId, { ...template, ...(!linked && template.templateFrom ? { templateFrom: undefined } : {}),
+      sample: undefined, order: ++order });
     const problem = slots.conflict(next);
     if (problem) throw new HttpError(409, `「${next.name}」${problem}，请重新选择`);
     slots.add(next);

@@ -1,19 +1,9 @@
 /**
- * Writing a Wiki page with a second pair of eyes, and accounting for a whole generation.
- *
- *  - A writing run's page is a draft until it is checked: write_page keeps it in the run (draftTarget),
- *    the wiki-checker role reads it with the lines it cites and the code, and hands in what does not
- *    hold (submit_page_check). The writer gets that back and revises; a few rounds at most. Then the
- *    page is saved, with what was found and what is left recorded on it (pageChecks).
- *  - A generation (a plan's pages, or pages named to revise) is settled when its last writing run ends:
- *    a page that was not written is tried once more, and then one record of it is kept in the web's
- *    notifications — what was written and how much was fixed on the way. It is routine and pushes
- *    nothing; only a sentence the checker and the writer could not agree on over two rounds is told
- *    to the owner, with the day's other non-urgent things. What nobody could find out waits on its
- *    page as an open question (questions.ts): nobody is asked.
- *
- * The host's own checks on every write are in checks.ts. docs/v2/context/wiki-verify.md.
+ * 每次写作只交指定页的草稿。核对角色按材料复核，写作者按意见修订，最后记录解决了哪些问题。
+ * 一批写作完成后汇总结果，失败的页面最多再试一次。未决问题留在原页，遇到相关任务再问。
+ * 宿主的写入校验见 checks.ts，流程见 docs/v2/context/wiki-verify.md。
  */
+import { showExistingPage, showOldDraft } from "./planning/old-evidence.ts";
 import { seqFilter, seqFlatMap, seqMap } from "../../core/seq.ts";
 import { cleanAsks } from "../search/asks.ts";
 import { RunSetupError } from "../../kernel/runs/run-setup.ts";
@@ -273,12 +263,13 @@ async function checkerTask(ctx: RunContext, userId: string, spaceId: string, bri
   const { app } = ctx;
   const related = (await relatedIds(app, spaceId)).filter((id) => readSpaces.includes(id));
   const relatedPages = (await seqMap(related, async (id) => {
-      const pages = await listPages(app, id);
+      const pages = await listPages(app, id, userId);
       if (!pages.length) return "";
       return `空间 ${id}（${(await findSpace(app, id))?.name ?? id}）：\n${pages.length > 60 ? `${folderOverview(pages)}\n页面多，用 list_pages(space="${id}", folder=…) 或 search 找同主题的` : pages.map((p) => `- [[${id}:${p.slug}]] ${p.title}`).join("\n")}`;
     }))
     .filter(Boolean);
   const same = await sameTopicElsewhere(app, spaceId, draft.title, readSpaces);
+  const view = ctx.run.input.oldEvidence ? await showOldDraft(app, ctx.run.id, userId, spaceId, draft, [userId], readSpaces) : null;
   const len = textLength(draft.body);
   return [
     published
@@ -287,8 +278,8 @@ async function checkerTask(ctx: RunContext, userId: string, spaceId: string, bri
     `这页要回答：${brief.question}`,
     await reviewSection(app, spaceId, brief, draft),
     await correctionLessons(app, spaceId),
-    `## 草稿全文\n\n${draft.body}`,
-    `## 草稿引用的材料行（宿主按引用摘出）\n\n${await citedExcerpts(app, draft.body, userId, readSpaces, undefined, ctx.run.id) || "（草稿没有可读的引用材料）"}`,
+    `## 草稿全文\n\n${view?.shown ?? draft.body}`,
+    `## 草稿引用的材料行（宿主按引用摘出）\n\n${[await citedExcerpts(app, draft.body, userId, readSpaces, undefined, ctx.run.id), view?.notes].filter(Boolean).join("\n\n") || "（草稿没有可读的引用材料）"}`,
     `## 可以查的代码空间\n\n${(await codeSpaces(app, spaceId, readSpaces)).join("、")}`,
     relatedPages.length ? `## 相关空间已有的页面\n\n${relatedPages.join("\n\n")}` : "相关空间还没有页面。",
     same.length ? `标题相近的页面（先读它们，看是不是同一主题）：${same.map((p) => `${p.space}:${p.slug}「${p.title}」`).join("、")}` : "",
@@ -317,7 +308,7 @@ export async function writeAndVerify(ctx: RunContext) {
   const exists = pageExists(app, spaceId, brief.slug);
   if (ctx.run.output.wikiPageBase === undefined && !input.draftFrom && !ctx.run.output.draft)
     await setRunOutput(app, ctx.run.id, { wikiPageBase: pageBase(app, spaceId, brief.slug) });
-  const pagesNow = await listPages(app, spaceId);
+  const pagesNow = await listPages(app, spaceId, userId);
   const same = await sameTopicElsewhere(app, spaceId, brief.title, readSpaces);
   const pageQuestions = await listQuestions(app, { spaceId, page: brief.slug, status: ["open", "needs-owner", "answered"], limit: RESOLVE_LIMIT });
   // Chats this page is to be written from (the plan's entry points, the owner's words) or already cites:
@@ -343,7 +334,7 @@ export async function writeAndVerify(ctx: RunContext) {
     pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、材料；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
     verify ? "提交后页面先作为草稿，由核对角色逐条对照材料和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
     verify && await examines(ctx, brief.slug, brief.kind) ? EXAM_NOTICE : "",
-    "其他已有/计划中的页面（需要时链接它们，不要重复讲）：\n" +
+    "只改本次指定的页面。相关主题先读已有页面，能打开再链接。其他页面：\n" +
       (pagesNow.length > 80 ? `${folderOverview(pagesNow)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看相关目录。` : pagesNow.map((p) => `- [[${p.slug}]] ${p.title}`).join("\n")),
   ]
     .filter(Boolean)
@@ -357,7 +348,7 @@ export async function writeAndVerify(ctx: RunContext) {
       const result = await role(ctx, "wiki-writer", spaceId, t, {
         spaces: [spaceId], readSpaces, reuse: true, hostSlot: stage,
         addTools: input.distillEvidence ? ["read_run", "stay_quiet"] : ["stay_quiet"],
-        denyTools: input.distillEvidence ? ["list_skills", "save_skill"] : undefined,
+        denyTools: input.distillEvidence ? ["add_asks", "list_skills", "save_skill"] : ["add_asks"],
       });
       return { result, draft: await draftOf(app, ctx.run.id) };
     });
@@ -366,7 +357,13 @@ export async function writeAndVerify(ctx: RunContext) {
     return { text: saved.result.text, skipped: missing ? { quiet: true, published: false, summary: missing } : null };
   };
   if (input.draftFrom && !await draftOf(app, ctx.run.id)) await setRunOutput(app, ctx.run.id, { draft: await draftOf(app, input.draftFrom) });
-  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(kept ? editTask({ slug: kept.slug, kind: brief.kind, title: kept.meta.title, summary: kept.meta.summary ?? "", body: (await shownText(app, kept.body, [userId], readSpaces, { holder: `page:${kept.id}` })).text }, instructions ?? "") : task, "wiki/initial");
+  const initial = async () => {
+    if (!kept) return task;
+    const view = await showExistingPage(app, kept, [userId], readSpaces, { runId: ctx.run.id, userId });
+    return [editTask({ slug: kept.slug, kind: brief.kind, title: kept.meta.title, summary: kept.meta.summary ?? "", body: view.shown },
+      instructions ?? ""), view.notes].filter(Boolean).join("\n\n");
+  };
+  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(await initial(), "wiki/initial");
   if (verify && !reply.skipped && !await draftOf(app, ctx.run.id)) reply = await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit");
   if (reply.skipped) return reply.skipped;
   if (!verify) {
@@ -389,7 +386,7 @@ export async function writeAndVerify(ctx: RunContext) {
   const fromChecker = new Map<string, QuestionInput>();
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = (await draftOf(app, ctx.run.id))!;
-    const checkScope = await runReadScope(app, ctx.run.id, [...new Set([...readSpaces, ...await relatedIds(app, spaceId)])]);
+    const checkScope = await runReadScope(app, ctx.run.id, input.readSpaces ? readSpaces : [spaceId, ...await relatedIds(app, spaceId)]);
     /** A page of which only the paragraphs whose evidence was deleted were written (context/erasure/rewrite.ts): what to look at. */
     const checkOnly = (await getRun(app, ctx.run.id)).output.checkOnly as string | undefined;
     const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, await checkerTask(ctx, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply.text : "", [...(((await getRun(app, ctx.run.id)).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]) + (checkOnly ? `\n\n${checkOnly}` : ""), checkScope, `wiki/check/${round}`));
@@ -403,7 +400,7 @@ export async function writeAndVerify(ctx: RunContext) {
     // Length is not the checker's call: over the limit, the host says so itself every round.
     const len = textLength(draft.body);
     const longPage = !checkOnly && !/(^|\/)index$/.test(draft.slug) && draft.kind !== "index" && len > SOFT_LENGTH;
-    if (longPage && !got.findings.some((f) => f.kind === "length")) got.findings.push({ quote: "（整页）", kind: "length", problem: `正文约 ${len} 字，超过 ${SOFT_LENGTH}，一页只回答一个问题`, basis: "宿主按正文字数统计（不计链接地址）", fix: "按用户的问题拆成几页，流水记录提炼成结论或移出，这页留结论和链接" });
+    if (longPage && !got.findings.some((f) => f.kind === "length")) got.findings.push({ quote: "（整页）", kind: "length", problem: `正文约 ${len} 字，超过 ${SOFT_LENGTH}，一页只回答一个问题`, basis: "宿主按正文字数统计（不计链接地址）", fix: "收窄到本页的问题，保留必要步骤、例外和依据。只链接已发布的页面，其他选题在回复中提出" });
     for (const f of got.findings) if (f.kind === "unsure") fromChecker.set((f.question ?? f.problem).trim(), { question: (f.question ?? f.problem).trim(), why: f.problem, refs: refsIn(`${f.basis} ${f.quote}`) });
     history.push({ round, findings: got.findings, summary: got.summary });
     ctx.event("status", { text: got.findings.length ? `核对第 ${round} 轮：${got.findings.length} 个问题` : `核对第 ${round} 轮：没有问题` });
@@ -417,7 +414,8 @@ export async function writeAndVerify(ctx: RunContext) {
       break;
     }
     raised += got.findings.length;
-    reply = await writer(reviseTask(draft, got.findings, round, !!kept), `wiki/revise/${round}`);
+    const view = ctx.run.input.oldEvidence ? await showOldDraft(app, ctx.run.id, userId, spaceId, draft, [userId], checkScope) : null;
+    reply = await writer(reviseTask(view ? { ...draft, body: view.shown } : draft, got.findings, round, !!kept), `wiki/revise/${round}`);
     if (reply.skipped) return reply.skipped;
   }
   // Raised before a revision and no longer there afterwards (roughly: an open one may be an old one still standing).

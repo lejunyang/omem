@@ -79,6 +79,7 @@ import { addSourceNote, setAttention, setNodeLevel } from "../src/context/source
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { readPage, writePage } from "../src/context/wiki/store.ts";
 import { changeShelf } from "../src/context/wiki/pages/shelved.ts";
+import { demoWikiPlanning, planningDemoPath } from "./doc-screens-wiki.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedPairRewrite } from "./doc-screens-rewrite.ts";
@@ -293,7 +294,7 @@ await addSourceNote(app, { sourceId: kbOld, lineStart: 3, lineEnd: 3, kind: "out
   await failed(2, "unsupported", "飞书 CLI：api unknown 3380002 Unsupported document type 'doc'. Only docx is supported.");
 }
 
-if (serveOnly || !only || only.some(name => ["wiki-section", "wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
+if (serveOnly || !only || only.some(name => ["wiki-diagram", "wiki-planning", "wiki-planning-domains", "wiki-outline-writing", "wiki-section", "wiki-section-fields", "wiki-outline", "wiki-templates", "wiki-filing", "wiki-questions", "wiki-directory", "wiki-tree", "wiki-tree-mobile", "insights-table-names"].includes(name))) {
   const { saveSection } = await import("../src/context/wiki/outline/sections.ts");
   const opt = { name: "退款规则", kind: "guide", answers: "退款按哪一天、哪笔金额算", when: "退款、到账、优惠分摊", folder: "refund",
     body: "## 什么时候用\n\n说明适用范围。\n\n## 生效日期\n\n写到日。\n\n## 适用渠道\n\n门店、网店或者都算。\n\n## 注意事项\n\n哪些情况要另算。" };
@@ -308,6 +309,12 @@ if (serveOnly || !only || only.some(name => ["wiki-section", "wiki-section-field
     { name: "适用场景", type: "text", check: "required", heading: "什么时候用" },
   ], contents: [{ kind: "items", where: { title: ["退款"], status: "进行中" } }, { kind: "definitions", where: { title: ["退款"] } }],
   search: { kinds: { definitions: { weight: 2 }, chat: { days: 30 } } } }, "owner");
+  if (serveOnly || !only || only.includes("wiki-outline-writing")) {
+    await saveSection(app, "shop", "exchange", {
+      name: "换货规则", folder: "exchange", templateFrom: section, answers: "商品签收后几天内可以换货，运费由谁承担",
+      when: "换货、尺码不合适、换货运费", collect: "申请期限、商品状态和寄回方式", skip: "只退款不换货的申请", readers: ["客服", "运营"],
+    }, "owner");
+  }
   await saveSection(app, "shop", "refund-cases", {
     name: "案例", folder: "refund/cases", kind: "case", answers: "退款金额异常时怎么核对原因", when: "多退、金额不符、优惠分摊为负",
     body: "## 现象和范围\n\n说明哪些订单受影响。\n\n## 检查步骤\n\n写明核对方法和处理结果。",
@@ -349,6 +356,22 @@ await writePage(app, "shop", "refund/amount", {
   ].join("\n"),
 }, { actor: "wiki-writer", userId: "owner" });
 await writePage(app, "shop", "refund/release", { meta: { title: "退款改造上线步骤", kind: "howto" }, body: "上线前回放上月部分发货退款，对比新旧结果（[技术方案](src:" + tech + "#L6-L6)）。\n" }, { actor: "wiki-writer" });
+
+if (serveOnly || !only || only.includes("wiki-diagram")) {
+  await writePage(app, "shop", "refund/progress", {
+    meta: { title: "退款申请通过后，钱到哪了", summary: "按申请单、退款流水和银行回执确认每一步的进度。", kind: "guide" },
+    body: [
+      "申请通过后，先用申请单号查退款流水。渠道已经受理时，再用流水号查银行回执。",
+      "",
+      "```mermaid", "flowchart LR",
+      "A[提交申请] --> B[商家审核] --> C[创建退款流水] --> D[渠道受理] --> E[银行回执] --> F[确认到账]",
+      "B -->|凭证不全| G[补交凭证] --> B", "D -->|未受理| H[核对失败原因]", "```",
+      "",
+      "## 怎么判断是否到账", "",
+      "申请单记录商家的审核结果。退款流水显示渠道是否受理。确认到账时，还要看银行回执上的结果和日期。",
+    ].join("\n"),
+  }, { actor: "user" });
+}
 
 // A nested folder tree (refund/cases/…), a folder with its own index page, a home page, and a page
 // whose cited document changed after it was written (the "originals changed" notice).
@@ -3459,6 +3482,24 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(1200);
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
+  { name: "wiki-diagram", path: "/wiki/shop/refund/progress", prepare: async p => {
+    await p.getByRole("button", { name: "看全图" }).waitFor();
+  } },
+  { name: "wiki-planning", path: planningDemoPath, before: demoWikiPlanning, prepare: async p => {
+    for (const name of ["退款申请流程", "退款金额怎么算"]) await p.getByRole("checkbox", { name, exact: true }).click();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-planning-domains", path: planningDemoPath, before: demoWikiPlanning, prepare: async p => {
+    await p.getByRole("radio", { name: /^业务/ }).click();
+    await p.getByText("待调查", { exact: true }).waitFor();
+    await p.mouse.move(4, 4);
+  } },
+  { name: "wiki-outline-writing", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
+    await p.locator("article.sec").filter({ hasText: "换货规则" }).getByRole("button", { name: "改", exact: true }).click();
+    await p.getByLabel("文章写法").waitFor();
+    await p.locator(".editing").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.mouse.move(4, 4);
+  } },
   { name: "wiki-outline", path: "/wiki/shop/refund/amount?outline=1", prepare: async p => {
     await p.getByLabel("让助理调整栏目").fill("把“案例”改叫“退款排查”，原来页面的链接不变。补上修复后怎么验证、哪些旧做法已经不再适用。");
     await p.mouse.move(4, 4);
@@ -3496,7 +3537,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.mouse.move(4, 4);
   } },
   { name: "wiki-section-fields", path: "/wiki/shop/refund/receipts?outline=1", space: "shop", prepare: async p => {
-    await p.locator(".sec").filter({ hasText: "退款规则" }).getByRole("button", { name: "改", exact: true }).click();
+    await p.locator(".sec").filter({ has: p.getByRole("heading", { name: "退款规则", exact: true }) }).getByRole("button", { name: "改", exact: true }).click();
     await p.getByRole("button", { name: "按现有页面预览" }).click();
     await p.getByText(/本批 3 页/).waitFor();
     await p.locator(".fields").evaluate(el => el.scrollIntoView({ block: "center" }));
@@ -3885,6 +3926,20 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("option", { name: /退款前端/ }).waitFor();
     await p.waitForTimeout(250);
   } },
+  { name: "settings-wiki-writing", path: "/settings?tab=spaces&space=refund-web", space: "refund-web",
+    init: { "omem.settings.spaces.open": '["refund"]' }, before: async p => {
+      await deviceSettings(p);
+      await p.route("**/api/spaces", async route => {
+        const rows = await (await route.fetch()).json();
+        await route.fulfill({ json: rows.map((s: { id: string; settings: object }) => s.id === "refund-web"
+          ? { ...s, settings: { ...s.settings, wikiAutoWrite: false, autoOrganize: false, tour: "manual" } } : s) });
+      });
+    }, prepare: async p => {
+      const heading = p.getByRole("heading", { name: "自动整理", exact: true });
+      await heading.waitFor();
+      await heading.evaluate(el => el.scrollIntoView({ block: "start" }));
+      await p.mouse.move(4, 4);
+    } },
   { name: "settings-peer-space", path: "/settings?tab=spaces&space=billing-rules", before: async p => {
     await deviceSettings(p);
     const subscription = { id: "billing-rules", name: "订单结算规则（billing）", kind: "topic", description: "在线引用 billing 的「订单结算规则」，打开时核对权限。", rootPath: null,

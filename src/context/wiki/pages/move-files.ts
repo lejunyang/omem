@@ -33,10 +33,11 @@ export function moveText(page: ReturnType<typeof checkedPage>, meta: PageMeta, b
   const raw = page.before.text;
   const front = /^---\r?\n([\s\S]*?)\r?\n(?=---\r?\n?)/.exec(raw);
   const text = raw.slice(0, raw.length - page.body.length) + body;
-  if (meta.section === page.meta.section && meta.aliases === page.meta.aliases) return text;
+  if (meta.section === page.meta.section && meta.aliases === page.meta.aliases && meta.kind === page.meta.kind) return text;
   if (!front) return serializePage(meta, "").trimEnd() + "\n\n" + text;
   const doc = YAML.parseDocument(front[1]);
   if (doc.errors.length || !YAML.isMap(doc.contents)) throw new HttpError(409, "页面头部格式有误，请先修复");
+  if (meta.kind !== page.meta.kind) doc.set("kind", meta.kind);
   if (meta.section !== page.meta.section) doc.set("section", meta.section);
   if (meta.aliases !== page.meta.aliases) {
     if (meta.aliases?.length) doc.set("aliases", meta.aliases);

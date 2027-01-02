@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { linkifyPaths, renderCharts, renderMarkdown, renderMermaid } from "../lib/markdown";
 import { layoutCallouts, sizeTables } from "../lib/doc-layout";
@@ -52,9 +52,13 @@ function showSection() {
   else toast("未找到唯一匹配的小节，已打开整页。");
 }
 
+let stopDiagrams: (() => void) | undefined;
+onBeforeUnmount(() => stopDiagrams?.());
+
 async function enhance() {
   await nextTick();
   if (!root.value) return;
+  stopDiagrams?.();
   if (props.linkify) linkifyPaths(root.value);
   layoutCallouts(root.value);
   sizeTables(root.value);
@@ -62,7 +66,7 @@ async function enhance() {
   root.value.querySelectorAll<HTMLElement>("h2, h3").forEach((h, i) => (h.id ||= `s-${i + 1}`));
   emit("rendered", root.value);
   showSection();
-  void renderMermaid(root.value);
+  stopDiagrams = renderMermaid(root.value);
   void renderCharts(root.value);
 }
 onMounted(enhance);
