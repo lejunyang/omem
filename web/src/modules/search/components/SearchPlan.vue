@@ -10,7 +10,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import SearchPlanHistory from "./SearchPlanHistory.vue";
 import SearchPlanTrial from "./SearchPlanTrial.vue";
 import {
-  changedCount, changeOf, draftOf, FIELDS, fieldText, hereLevels, hereText, inherited, levels, rerankLevels, rerankText, ROUTE_HINT, routeLevels, routeText, withField,
+  changedCount, changeOf, draftOf, FIELDS, hereLevels, inForce, inherited, levels, rerankLevels, ROUTE_HINT, routeLevels, withField,
   type Draft, type Field, type PlanKind, type PlanView, type Trial,
 } from "../lib/plan";
 
@@ -58,11 +58,11 @@ const HELP: Record<Field, string> = {
 const own = (name: string, field: Field) => draft.value.kinds[name]?.[field];
 /** 往里缩几层：只属于一类的缩在那一类下面。 */
 const depth = (k: PlanKind): number => { const up = k.in.length === 1 && view.value!.kinds.find((x) => x.name === k.in[0]); return up ? 1 + depth(up) : 0; };
-const unset = (name: string, field: Field) => inherited(view.value!, draft.value, name, field);
-const off = (name: string) => (own(name, "weight") ?? unset(name, "weight").value) === 0;
-const from = (k: PlanKind, field: Field) => { const at = unset(k.name, field).from; return own(k.name, field) !== undefined ? undefined : at === "默认" ? "没改过，照默认" : `没在这里改，跟“${at}”`; };
-function set(name: string, field: Field, value: number | null) {
-  if (value !== null) draft.value = withField(view.value!, draft.value, name, field, value);
+const now = (name: string, field: Field) => inForce(view.value!, draft.value, name, field);
+const off = (name: string) => now(name, "weight") === 0;
+const from = (k: PlanKind, field: Field) => { const at = inherited(view.value!, draft.value, k.name, field).from; return own(k.name, field) !== undefined ? undefined : at === "默认" ? "没改过，照默认" : `没在这里改，跟“${at}”`; };
+function set(name: string, field: Field, value: number) {
+  draft.value = withField(view.value!, draft.value, name, field, value);
 }
 function restore(name: string) {
   const { [name]: _, ...kinds } = draft.value.kinds;
@@ -83,15 +83,15 @@ const others = computed(() => {
     ...v.routes.map((r) => {
       const usual = up.routes[r.name] ?? r.usual;
       return {
-        key: r.name, label: r.label, hint: ROUTE_HINT[r.name], now: d.routes[r.name], usual: routeText(usual), options: routeLevels(d.routes[r.name]),
+        key: r.name, label: r.label, hint: ROUTE_HINT[r.name], own: d.routes[r.name] !== undefined, now: d.routes[r.name] ?? usual, options: routeLevels(d.routes[r.name] ?? usual),
         set(value: number | null) {
           const { [r.name]: _, ...routes } = d.routes;
           draft.value = { ...d, routes: value === null || value === usual ? routes : { ...routes, [r.name]: value } };
         },
       };
     }),
-    { key: "rerank", label: "重排", hint: v.rerank === null ? "重排没打开，在“设置 → 检索与记忆”里打开以后这里才管用。" : "让重排模型重新排前几条：准一些，也慢一些。", now: d.rerank, usual: rerank === undefined ? "没打开" : rerankText(rerank), options: rerankLevels(d.rerank), set: put("rerank", rerank) },
-    { key: "here", label: props.space ? "这个空间自己的内容" : "发起搜索的空间自己的内容", hint: "一起查别的空间时，要不要先照顾自己的。", now: d.here, usual: hereText(up.here ?? 1), options: hereLevels(d.here), set: put("here", up.here ?? 1) },
+    { key: "rerank", label: "重排", hint: v.rerank === null ? "重排没打开，在“设置 → 检索与记忆”里打开以后这里才管用。" : "让重排模型重新排前几条：准一些，也慢一些。", own: d.rerank !== undefined, now: d.rerank ?? rerank ?? null, options: rerankLevels(d.rerank ?? rerank), set: put("rerank", rerank) },
+    { key: "here", label: props.space ? "这个空间自己的内容" : "发起搜索的空间自己的内容", hint: "一起查别的空间时，要不要先照顾自己的。", own: d.here !== undefined, now: d.here ?? up.here ?? 1, options: hereLevels(d.here ?? up.here), set: put("here", up.here ?? 1) },
   ];
 });
 
@@ -163,10 +163,10 @@ async function revert() {
       </div>
       <div v-for="k in view.kinds" :key="k.name" class="plan-row" :class="{ changed: !!draft.kinds[k.name], off: off(k.name) }" :style="{ '--depth': depth(k) }" role="group" :aria-label="k.label">
         <span class="name">{{ k.label }}</span>
-        <div v-for="f in FIELDS" :key="f" class="cell" :title="from(k, f)">
+        <div v-for="f in FIELDS" :key="f" class="cell" :class="{ own: own(k.name, f) !== undefined }" :title="from(k, f)">
           <UiSelect
-            v-if="f === 'weight' || !off(k.name)" variant="inline" :model-value="own(k.name, f) ?? null" :options="levels(f, own(k.name, f))"
-            :placeholder="fieldText(f, unset(k.name, f).value)" :aria-label="`${k.label}：${CAPS[f]}`" @change="(v) => set(k.name, f, v)"
+            v-if="f === 'weight' || !off(k.name)" variant="inline" :model-value="now(k.name, f)" :options="levels(f, now(k.name, f))"
+            :aria-label="`${k.label}：${CAPS[f]}`" @change="(v) => set(k.name, f, v)"
           />
           <span v-else class="none" aria-hidden="true">—</span>
         </div>
@@ -179,10 +179,10 @@ async function revert() {
       <button type="button" class="btn ghost sm" :aria-expanded="more" @click="more = !more"><Icon :name="more ? 'down' : 'right'" :size="13" />几种找法、重排和{{ space ? "本空间" : "发起空间" }}的内容</button>
     </div>
     <template v-if="more">
-      <div v-for="o in others" :key="o.key" class="plan-row short" :class="{ changed: o.now !== undefined }" role="group" :aria-label="o.label">
+      <div v-for="o in others" :key="o.key" class="plan-row short" :class="{ changed: o.own }" role="group" :aria-label="o.label">
         <span class="name">{{ o.label }}<span v-if="o.hint" class="hint">{{ o.hint }}</span></span>
-        <div class="cell"><UiSelect variant="inline" :model-value="o.now ?? null" :options="o.options" :placeholder="o.usual" :aria-label="o.label" @change="o.set" /></div>
-        <button v-if="o.now !== undefined" type="button" class="btn ghost sm undo" :aria-label="`${o.label}恢复`" @click="o.set(null)">恢复</button>
+        <div class="cell" :class="{ own: o.own }"><UiSelect variant="inline" :model-value="o.now" :options="o.options" placeholder="没打开" :aria-label="o.label" @change="o.set" /></div>
+        <button v-if="o.own" type="button" class="btn ghost sm undo" :aria-label="`${o.label}恢复`" @click="o.set(null)">恢复</button>
         <span v-else class="undo" />
       </div>
     </template>
@@ -225,7 +225,7 @@ async function revert() {
 .cell { min-width: 0; font-size: 13px; }
 /* 一屏七十来个下拉：不画框，改过的自然跳出来；上下留够手指点的地方。 */
 .cell :deep(.ui-select.inline) { margin-left: -4px; padding-block: 4px; }
-.cell :deep(.ui-select.inline.empty) { color: var(--muted); }
+.cell:not(.own) :deep(.ui-select.inline) { color: var(--muted); }
 .none { color: var(--muted); }
 .undo { justify-self: end; }
 .plan-more { padding: 6px 0; border-top: 1px solid var(--line); }

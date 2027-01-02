@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedCount, changeOf, draftOf, inherited, levels, type PlanPatch, type PlanView, withField } from "../../web/src/modules/search/lib/plan.ts";
+import { changedCount, changeOf, draftOf, inForce, inherited, levels, type PlanPatch, type PlanView, withField } from "../../web/src/modules/search/lib/plan.ts";
 
 const view = (patch: PlanPatch = {}, above: PlanPatch = {}) => ({
   patch, above,
@@ -33,6 +33,17 @@ describe("检索方式在页面上怎么读", () => {
   it("大类最多几条不算到小类头上", () => {
     const v = view({ kinds: { sources: { max: 5 } } });
     expect(inherited(v, draftOf(v), "chat", "max")).toEqual({ from: "默认" });
+  });
+});
+
+describe("下拉打开时停在哪一档", () => {
+  it("停在实际在用的那一档，没写过的也是，不会停在“不查”上", () => {
+    const v = view({ kinds: { sources: { days: 90 } } }, { kinds: { chat: { weight: 1.3 }, pages: false } }), draft = draftOf(v);
+    const at = (name: string, field: "weight" | "max" | "days") => { const now = inForce(v, draft, name, field); return levels(field, now).find((o) => o.value === now)?.label; };
+    expect(at("memory", "weight")).toBe("1 份");
+    expect(at("chat", "weight")).toBe("1.3 份");
+    expect(at("people", "weight")).toBe("不查");
+    expect([at("chat", "days"), at("memory", "days"), at("memory", "max")]).toEqual(["90 天", "不限", "3 条"]);
   });
 });
 
