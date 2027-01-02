@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 347；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 349；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts

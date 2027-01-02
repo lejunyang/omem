@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql。
--- SQLite 最终结构版本 347；MySQL 8.0.31+。
+-- SQLite 最终结构版本 349；MySQL 8.0.31+。
 -- 模块结构版本 actions=0,skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0
 
 
@@ -4013,9 +4013,9 @@ create table "search_rows" (
   "place" longtext,
   "embedding" longblob,
   primary key ("id"),
-  key "search_rows_embedded" ((embedding is not null),"kind","space_id"),
   key "search_rows_pending" ((embedding is null),"kind","id"),
   key "search_rows_name" ("part"(8),"text"(191)),
+  key "search_rows_embedded" ((embedding is not null),"kind","space_id"),
   key "search_rows_space" ("space_id","kind"),
   key "search_rows_item" ("kind","item")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;

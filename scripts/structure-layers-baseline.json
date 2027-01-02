@@ -111,7 +111,7 @@
     "kernel:peers>app:app": 1,
     "kernel:peers>context:items": 3,
     "kernel:peers>context:memory": 3,
-    "kernel:peers>context:search": 5,
+    "kernel:peers>context:search": 6,
     "kernel:peers>context:sources": 9,
     "kernel:peers>context:wiki": 2,
     "kernel:peers>context:work": 2,
