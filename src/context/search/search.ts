@@ -678,7 +678,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     out = whole.sort((a, b) => b.score - a.score).filter(some).slice(0, want);
   }
   if (readOver) {
-    await rerankHits(app, query, out, opts, readOver, lean);
+    const called = new Set(lists.flatMap((l) => l.items.flatMap((i) => (i.named ? [i.key] : []))));
+    await rerankHits(app, query, out, opts, readOver, lean, (h) => called.has(`${h.type}:${h.id}`));
     const few = scope.room();
     out.splice(0, out.length, ...out.filter(few));
   }
@@ -700,8 +701,9 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
  * Reorder the first `top` hits by the reranker's relevance, each as much as it counts for (in place). A chunk is read
  * whole, as the agent would read it; other hits by title and snippet. Without scores (off,
  * timed out, failed) the fused order stays; with too much waiting only the first of them are scored, and go before the rest.
+ * What is `called` exactly what was asked for stays in front: its text need not say what it is called.
  */
-async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions, top: number, lean: (h: Hit) => number) {
+async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions, top: number, lean: (h: Hit) => number, called: (h: Hit) => boolean) {
   const head = hits.slice(0, top);
   if (head.length < 2) return;
   const chunkIds = head.filter((h) => h.type === "chunk").map((h) => Number(h.id));
@@ -723,6 +725,6 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
     const score = h.rerank!;
     return score < 0 ? score / lean(h) : score * lean(h);
   };
-  head.sort((a, b) => relevance(b) - relevance(a));
+  head.sort((a, b) => Number(called(b)) - Number(called(a)) || relevance(b) - relevance(a));
   hits.splice(0, head.length, ...head);
 }

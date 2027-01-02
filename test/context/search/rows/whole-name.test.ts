@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import "../../../../src/app/module-code.ts";
 import type { App } from "../../../../src/core/app.ts";
+import { setRerankerForTests } from "../../../../src/context/search/rerank.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -8,7 +9,7 @@ import { writePage } from "../../../../src/context/wiki/store.ts";
 import { enableDefinitions, testApp } from "../../../helpers.ts";
 
 const apps: App[] = [];
-afterEach(() => { resetEmbedder(); for (const app of apps.splice(0)) app.db.close(); });
+afterEach(() => { resetEmbedder(); setRerankerForTests(null); for (const app of apps.splice(0)) app.db.close(); });
 
 /** Twenty pages that only mention `word`, found by their words as well as by their meaning. */
 async function mentioned(word: string) {
@@ -55,4 +56,15 @@ it("does the same for what is titled exactly that, a page as well as a document"
   await ready(app);
   const hits = await search(app, "《退款规则》", { userId: "owner" });
   expect(hits.slice(0, 2).map((h) => h.type === "page" ? h.id : h.sourceId).sort()).toEqual([page.id, doc.id].sort());
+});
+
+it("keeps it in front when a reranker reads what was found, whose text need not say what it is called", async () => {
+  const app = await mentioned("值班群");
+  const chat = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:duty", title: "值班群", text: "昨晚的告警已经恢复，原因是连接数满了。" });
+  await ready(app);
+  app.config.rerank.enabled = true;
+  setRerankerForTests((_query, passages) => passages.map((p) => (p.includes("告警") ? 0.1 : 0.9)));
+  const order = async (q: string) => (await search(app, q, { userId: "owner" })).map((h) => h.sourceId ?? h.id);
+  expect((await order("值班群"))[0]).toBe(chat.id);
+  expect((await order("值班群 告警"))[0]).not.toBe(chat.id);
 });
