@@ -59,7 +59,7 @@ describe("检索方式分层", () => {
     expect(plain.length).toBeGreaterThan(5);
     expect(await search(app, "退款", { userId: "owner", limit: 20, ...await planFor(app, { spaceId: "shop" }) })).toEqual(plain);
     const before = await ask("shop");
-    await save("shop", { kinds: { memory: { weight: 5 } } });
+    await save("shop", { kinds: { memory: { weight: 0.1 } } });
     expect(await ask("shop")).not.toBe(before);
     await revertSearchPlan(app, placeOf("shop"), "不要了", "owner");
     expect(await ask("shop")).toBe(before);

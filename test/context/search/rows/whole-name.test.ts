@@ -1,11 +1,11 @@
 import { afterEach, expect, it } from "vitest";
-import "../../../src/app/module-code.ts";
-import type { App } from "../../../src/core/app.ts";
-import { search } from "../../../src/context/search/search.ts";
-import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { upsertSource } from "../../../src/context/sources/store.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
-import { enableDefinitions, testApp } from "../../helpers.ts";
+import "../../../../src/app/module-code.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { search } from "../../../../src/context/search/search.ts";
+import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
+import { enableDefinitions, testApp } from "../../../helpers.ts";
 
 const apps: App[] = [];
 afterEach(() => { resetEmbedder(); for (const app of apps.splice(0)) app.db.close(); });
