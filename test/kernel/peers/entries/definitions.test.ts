@@ -16,6 +16,7 @@ import { migrateDefinitions } from "../../../../src/context/wiki/records/migrate
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { cleanupFetched, mergeLibrary, overwriteLocal, PULL_PARTS } from "../../../../src/kernel/peers/pull.ts";
 import { enableDefinitions, sqliteOnly } from "../../../helpers.ts";
+import { sqliteBefore } from "../../../context/search/rows/old-tables.ts";
 import { encryptedFixture } from "../secure/fixture.ts";
 import { pair, snapshot } from "./fixtures.ts";
 
@@ -129,7 +130,7 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("拉取和恢复
     const text = (dir: string) => `${intro}\n\n取数脚本在 ${join(dir, "settle.sql")}`;
     const { id } = await write(remote, text(root)), dropped = "退款状态";
     const other = await writeWorkFile(remote, { spaceId: "shop", path: `数据/口径/结算/${dropped}.md`, text: intro.replace("到账日期", dropped).replace("transfers", "refunds"), readers: ["owner"] });
-    await exec(remote.db, "drop table definition_files; pragma user_version = 344");
+    await exec(remote.db, [...sqliteBefore, "drop table definition_files", "pragma user_version = 344"].join(";\n"));
     await pull();
     await erase(local, other.id);
     expect(await check(local)).toMatchObject(inOrder);
