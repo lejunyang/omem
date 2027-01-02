@@ -4,10 +4,11 @@ import { all } from "../../../../src/core/db.ts";
 import { reconcileRows } from "../../../../src/context/search/rows/store.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { reindexSource } from "../../../../src/context/sources/store.ts";
 import { waiting } from "../vectors/backlog.ts";
 
 /**
- * 第 346 版以前，页面、记忆、需求点各有自己的全文表，问法、页面、记忆各存各的向量。SQLite 停在那一版就是它；
+ * 第 346、347 版以前，页面、记忆、需求点各有自己的全文表，问法、页面、记忆、整理结果、旧问题各存各的向量。SQLite 停在那一版就是它；
  * 另两种数据库没有旧版的建库文件，SQLite 里已经用现在的程序写过内容的也停不回去，从现在的结构改回去，
  * 只写升级会碰到的那些。升级以后三种数据库应当一样。
  */
@@ -21,6 +22,9 @@ export const sqliteBefore = [
   ...[...numbered, ...worded.map(t => `${t}_fts`)].map(table => `create table ${table}(id text)`),
   "alter table memories add column embedding blob",
   "create index memories_embedded on memories(embedding)", "create index memories_unembedded on memories(embedding)",
+  "alter table source_findings add column embedding blob", "alter table search_uses add column embedding blob",
+  "create index source_findings_embedded on source_findings(embedding)", "create index source_findings_unembedded on source_findings(embedding)",
+  "create index search_uses_embedded on search_uses(embedding)", "create index search_uses_pending on search_uses(embedding)",
   ...triggers.map(({ name, when }) => `create trigger ${name} ${when} begin select 1; end`),
 ];
 
@@ -34,6 +38,12 @@ export const postgresBefore = [
   "alter table memories add column embedding bytea",
   "create index memories_embedded on memories(status, space_id) where embedding is not null",
   "create index memories_unembedded on memories(space_id) where status = 'active' and embedding is null",
+  "alter table source_findings add column embedding bytea",
+  "create index source_findings_embedded on source_findings(created_at) where embedding is not null and superseded_at is null and retracted = 0",
+  "create index source_findings_unembedded on source_findings(created_at) where embedding is null and superseded_at is null and retracted = 0",
+  "alter table search_uses add column embedding bytea",
+  "create index search_uses_embedded on search_uses(at) where embedding is not null",
+  "create index search_uses_pending on search_uses(id) where embedding is null",
   ...triggers.flatMap(({ name, when }) => [`create function omem_compat.${name}() returns trigger language plpgsql as $$ begin return null; end $$`,
     `create trigger ${name} ${when} execute function omem_compat.${name}()`]),
   "alter table text_index_state drop constraint text_index_state_kind_check, add constraint text_index_state_kind_check check(kind in ('chunk','page','memory','requirement'))",
@@ -56,11 +66,15 @@ export const mysqlBefore = [
   ...[...numbered, ...worded.map(t => `${t}_text`)].map(table => `create table ${table}(id varchar(191))`),
   `alter table memories add column embedding longblob after tags,
     add index memories_embedded ((embedding is not null),status,space_id), add index memories_unembedded ((embedding is null),space_id)`,
+  "alter table source_findings add column embedding longblob, add index source_findings_embedded (created_at), add index source_findings_unembedded (created_at)",
+  "alter table search_uses add column embedding longblob after opened, add index search_uses_embedded (at), add index search_uses_pending (id)",
   ...triggers.map(({ name, when }) => `create trigger ${name} ${when} set @asked = 1`),
 ];
 
 const at = "2026-12-01T00:00:00.000Z";
-/** 一个页面、三条记忆、一个需求点。`vector` 是 [1, 0] 按浮点数原样存的八个字节，各家写法不同。 */
+/** 整理结果只看最近三个月的，要按现在算。 */
+const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString(), recent = ago(1);
+/** 一个页面、三条记忆、一个需求点、五条整理结果、同一轮问过的两句。`vector` 是 [1, 0] 按浮点数原样存的八个字节，各家写法不同。 */
 export const oldLibrary = (vector: string) => [
   `insert into spaces(id,name,kind,created_at,updated_at) select 'personal','个人','personal','${at}','${at}' where not exists (select 1 from spaces where id = 'personal')`,
   `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks)
@@ -73,18 +87,33 @@ export const oldLibrary = (vector: string) => [
   `insert into ask_vectors(target_type,target_id,space_id,ask,embedding) values
     ('page','personal/people/wang','personal','网关归谁管',${vector}),('memory','m1','personal','时钟不准怎么办',${vector})`,
   `insert into req_nodes(id,space_id,kind,title,body,created_at,updated_at) values('r','personal','feature','换证书','到期前提醒','${at}','${at}')`,
+  `insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,deleted_at) values
+    ('old-chat','personal','chat','old-chat','值班群','h1','小王：又挂了
+小林：回滚就好了','${recent}','${recent}',null),
+    ('old-gone','personal','chat','old-gone','解散的群','h2','','${recent}','${recent}','${recent}'),
+    ('old-runbook','personal','doc','old-runbook','网关手册','h3','先看日志。','${recent}','${recent}',null)`,
+  `insert into source_findings(id,source_id,kind,topic,summary,refs,"by",retracted,created_at,updated_at,embedding) values
+    ('f1','old-chat','result','网关','回滚以后恢复','["src:old-chat#L2"]','ingest',0,'${recent}','${recent}',${vector}),
+    ('f2','old-chat','result',null,'还没有向量的一条','["src:old-chat#L1"]','ingest',0,'${recent}','${recent}',null),
+    ('f3','old-chat','result',null,'标成误判的一条','["src:old-chat#L1"]','ingest',1,'${recent}','${recent}',${vector}),
+    ('f4','old-chat','result',null,'太久以前的一条','["src:old-chat#L1"]','ingest',0,'${ago(120)}','${ago(120)}',${vector}),
+    ('f5','old-gone','result',null,'材料删掉了的一条','["src:old-gone#L1"]','ingest',0,'${recent}','${recent}',${vector})`,
+  `insert into search_uses(run_id,user_id,at,text,cited,embedding) values
+    ('turn','owner','${recent}','网关连不上','["old-runbook"]',${vector}),('turn','owner','${recent}','网关重启','["old-runbook"]',null)`,
 ];
 
-/** 记忆和问法接着用原来的向量，其余由第一次对账补齐，页面和需求点等着算向量。 */
+/** 原来有的向量都接着用，其余由第一次对账补齐，没有的等着算。 */
 export async function checkUpgraded(app: App) {
   const sent: string[] = [], kept = "0000803f00000000";
   app.config.embeddings.provider = "local";
   app.config.rerank.enabled = false;
   setEmbedderForTests({ id: "test:rows", embed: async texts => { sent.push(...texts); return texts.map(() => new Float32Array([1, 0])); } });
   try {
-    expect(await reconcileRows(app)).toBe(5);
+    expect(await reconcileRows(app)).toBe(9);
     const rows = await all<{ embedding: Uint8Array | null }>(app.db, "select item,part,kind,live,title,also,text,embedding from search_rows order by item,part,id");
     expect(rows.map(({ embedding, ...row }) => ({ ...row, vector: embedding && Buffer.from(embedding).toString("hex") }))).toEqual([
+      { item: "f1", part: "note", kind: "findings", live: 1, title: "网关", also: "", text: "回滚以后恢复", vector: kept },
+      { item: "f2", part: "note", kind: "findings", live: 1, title: "", also: "", text: "还没有向量的一条", vector: null },
       { item: "m1", part: "ask", kind: "memory", live: 1, title: "网关", also: "", text: "时钟不准怎么办", vector: kept },
       { item: "m1", part: "body", kind: "memory", live: 1, title: "网关", also: "运维", text: "证书过期那次是时钟不准", vector: kept },
       { item: "m2", part: "body", kind: "memory", live: 0, title: "网关", also: "", text: "证书过期要人工换", vector: kept },
@@ -93,15 +122,21 @@ export async function checkUpgraded(app: App) {
       { item: "personal/people/wang", part: "body", kind: "people", live: 1, title: "小王", also: "", text: "证书过期找他。", vector: null },
       { item: "personal/people/wang", part: "title", kind: "people", live: 1, title: "小王", also: "people/wang", text: "管网关。", vector: null },
       { item: "r", part: "body", kind: "requirements", live: 1, title: "换证书", also: "", text: "到期前提醒", vector: null },
+      { item: "turn", part: "used", kind: "uses", live: 1, title: "", also: "", text: "网关连不上", vector: kept },
+      { item: "turn", part: "used", kind: "uses", live: 1, title: "", also: "", text: "网关重启", vector: null },
     ]);
     expect(await reconcileRows(app)).toBe(0);
-    expect(await waiting(app, "search_rows")).toBe(4);
+    expect(await waiting(app, "search_rows")).toBe(6);
     const ids = async (q: string, only: string[]) => (await search(app, q, { userId: "owner", only })).map(h => h.id).sort();
     expect(await ids("证书过期", ["pages", "memory", "requirements"])).toEqual(["m1", "personal/people/wang", "r"]);
     expect(await ids("运维", ["memory"])).toEqual(["m1"]);
     // 换个说法也找得到，只给问题算了向量。
     const [hit] = await search(app, "表慢了", { userId: "owner", only: ["memory"] });
     expect(hit).toMatchObject({ id: "m1", via: ["记忆语义", "问法语义"] });
-    expect(sent.filter(t => t.includes("时钟"))).toEqual([]);
+    // 整理结果引用的那几行、旧问题用过的材料也都找得回来。
+    for (const id of ["old-chat", "old-runbook"]) await reindexSource(app, id);
+    const found = (await search(app, "打不开", { userId: "owner", only: ["sources"] })).filter(h => h.sourceId?.startsWith("old-"));
+    expect(Object.fromEntries(found.map(h => [h.sourceId, h.via]))).toEqual({ "old-chat": ["整理结果"], "old-runbook": ["以往用过"] });
+    expect(sent.filter(t => /时钟|回滚|连不上/.test(t))).toEqual([]);
   } finally { resetEmbedder(); }
 }

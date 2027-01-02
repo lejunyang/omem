@@ -7179,6 +7179,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-21 | 攒两三周后跑 `node scripts/learn-ranking.ts <omem.db> --kind search` | 前四分之三的轮次学权重，后四分之一比较，给出差多少和 95% 的范围；次数不够时直说 | 测试覆盖（`test/context/search/uses/learn-ranking.test.ts`），真实数据等上线后看 |
 | cr-22 | 同一条规则第二次触发，第一次打开过一个代码文件；同一个群里两个相近的问题，前一个打开过代码 | 规则第二次的开头列出那个文件，只写路径；群里的不列代码 | 测试覆盖（`test/context/search/opening.test.ts`） |
 | cr-23 | 重排开着、正批量写页面时，在对话里问一个要查资料的问题；再看 设置 → 检索与记忆 里重排那一行 | 检索几秒内回来，不会等满 10 秒；那一行写“N 次忙不过来、少排了几条”，超时次数基本不涨 | 测试覆盖（`test/context/search/read-pool.test.ts`、`rerank.test.ts`）；线上待看 |
+| cr-24 | 从旧库升到第 347 版，再搜一件群里聊完、精读过的事，和一件以前有人问过的事 | 两件都还找得到，命中方式分别写着“整理结果”“以往用过”；这两样原来的向量接着用，不用重算 | 测试覆盖（三种数据库，`test/context/search/rows/rows-upgrade.test.ts`），真实库待验 |
 
 ## 成员自己的规则（2026-12-25，docs/v2/loops/own-rules.md）
 

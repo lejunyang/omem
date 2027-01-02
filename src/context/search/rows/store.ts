@@ -3,7 +3,7 @@ import { all, one, run, stmt, withinTx } from "../../../core/db.ts";
 import { seqEach } from "../../../core/seq.ts";
 import { terms } from "../tokenize.ts";
 import { textIndex, type TextRecord } from "../text-index.ts";
-import { type IndexItem, type IndexRow, type SearchKind, searchKind, searchKinds, versionsOf, wordedPart, writtenKinds } from "./kinds.ts";
+import { type IndexItem, type IndexRow, type RowKind, rowKind, rowKinds, wordedPart, writtenKinds } from "./kinds.ts";
 
 /** 一行最多这么多字。算向量时标题也算在内。 */
 export const ROW_CHARS = 2000;
@@ -24,7 +24,7 @@ export const meaningOf = (r: Pick<Stored, "part" | "title" | "text">) =>
 const sameRow = (part: string, title: string, text: string) => JSON.stringify(titled(part) ? [part, title, text] : [part, text]);
 
 const inJson = "in (select value from json_each(?))";
-const rowsOf = (app: App, def: SearchKind, ids: readonly string[]) => all<Stored>(app.db,
+const rowsOf = (app: App, def: RowKind, ids: readonly string[]) => all<Stored>(app.db,
   `select id,item,kind,part,space_id,section,live,at,version,title,also,text,place from search_rows where kind ${inJson} and item ${inJson} order by id`,
   JSON.stringify(writtenKinds(def)), JSON.stringify(ids));
 
@@ -33,15 +33,15 @@ const rowsOf = (app: App, def: SearchKind, ids: readonly string[]) => all<Stored
  * 向量由后台补（rows/embed.ts）。来源没有了的，行跟着删掉。
  */
 export async function indexItems(app: App, kind: string, ids: readonly string[]) {
-  const def = searchKind(kind), unique = [...new Set(ids)];
+  const def = rowKind(kind), unique = [...new Set(ids)];
   for (let i = 0; i < unique.length; i += BATCH) await indexBatch(app, def, unique.slice(i, i + BATCH));
 }
 
-async function indexBatch(app: App, def: SearchKind, ids: string[]) {
+async function indexBatch(app: App, def: RowKind, ids: string[]) {
   if (!ids.length) return;
   await withinTx(app.db, async () => {
     const wanted = new Map((await def.items(app, ids)).map(i => [i.id, i]));
-    const versions = new Map((await all<{ id: string; version: string }>(app.db, `select v.id, v.version from (${versionsOf(def)}) v where v.id ${inJson}`, JSON.stringify(ids))).map(r => [r.id, r.version]));
+    const versions = new Map((await all<{ id: string; version: string }>(app.db, `select v.id, v.version from (${def.versions}) v where v.id ${inJson}`, JSON.stringify(ids))).map(r => [r.id, r.version]));
     const had = new Map<string, Stored[]>();
     for (const r of await rowsOf(app, def, ids)) had.set(r.item, [...(had.get(r.item) ?? []), r]);
     const gone: number[] = [], worded: Worded[] = [];
@@ -98,13 +98,13 @@ async function dropRows(app: App, ids: number[]) {
 
 /** 来源已经删掉的条目。 */
 export async function dropItems(app: App, kind: string, ids: readonly string[]) {
-  const def = searchKind(kind);
+  const def = rowKind(kind);
   await withinTx(app.db, async () => dropRows(app, (await rowsOf(app, def, ids)).map(r => r.id)));
 }
 
 /** 条目换了编号（页面换目录、合并空间）：行和向量跟着走。目标编号上留下的旧行先清掉。 */
 export async function renameItem(app: App, kind: string, from: string, to: string) {
-  const def = searchKind(kind);
+  const def = rowKind(kind);
   await withinTx(app.db, async () => {
     await dropRows(app, (await rowsOf(app, def, [to])).map(r => r.id));
     await run(app.db, `update search_rows set item=? where item=? and kind ${inJson}`, to, from, JSON.stringify(writtenKinds(def)));
@@ -113,16 +113,16 @@ export async function renameItem(app: App, kind: string, from: string, to: strin
 
 /**
  * 拿来源和索引对一遍：版本对不上的重建，来源没了的删掉。写入时漏登记、整库导入、恢复备份、切法改了，都由它补上。
- * 返回动了几条。`until`：到点就停，剩下的下次接着对。
+ * 返回动了几条。`until`：到点就停，剩下的下次接着对。`kinds`：只对这几类。
  */
-export async function reconcileRows(app: App, until = Infinity): Promise<number> {
+export async function reconcileRows(app: App, until = Infinity, kinds: readonly RowKind[] = rowKinds()): Promise<number> {
   let touched = 0;
-  for (const def of searchKinds()) {
-    const mine = JSON.stringify(writtenKinds(def)), versions = versionsOf(def);
+  for (const def of kinds) {
+    const mine = JSON.stringify(writtenKinds(def));
     for (const stale of [
-      `select v.id from (${versions}) v left join (select item, min(version) lo, max(version) hi from search_rows where kind ${inJson} group by item) r
+      `select distinct v.id from (${def.versions}) v left join (select item, min(version) lo, max(version) hi from search_rows where kind ${inJson} group by item) r
         on r.item = v.id where r.item is null or r.lo <> v.version or r.hi <> v.version order by v.id desc`,
-      `select distinct r.item id from search_rows r where r.kind ${inJson} and not exists (select 1 from (${versions}) v where v.id = r.item)`,
+      `select distinct r.item id from search_rows r where r.kind ${inJson} and not exists (select 1 from (${def.versions}) v where v.id = r.item)`,
     ]) {
       const ids = (await all<{ id: string }>(app.db, stale, mine)).map(r => r.id);
       for (let i = 0; i < ids.length; i += BATCH) {
@@ -137,4 +137,4 @@ export async function reconcileRows(app: App, until = Infinity): Promise<number>
 
 /** 有没有任何一行，给“库是空的就别算查询向量”用。 */
 export const anyRows = async (app: App, kinds: readonly string[], parts: readonly string[]) => !!await one(app.db,
-  `select 1 from search_rows where embedding is not null and kind ${inJson} and part ${inJson} limit 1`, JSON.stringify(kinds), JSON.stringify(parts));
+  `select 1 from search_rows indexed by search_rows_embedded where embedding is not null and kind ${inJson} and part ${inJson} limit 1`, JSON.stringify(kinds), JSON.stringify(parts));

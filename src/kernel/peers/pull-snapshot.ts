@@ -66,8 +66,8 @@ async function writeRows(db: Db, out: RecordWriter, name: string, sql: string, s
   let batch: unknown[][] = [], bytes = 0;
   for await (const row of iterate(db, sql, ...since ? [since] : [])) {
     if (!keys) {
-      // These vector columns are rebuilt on this device even for a full restore.
-      keys = Object.keys(row).filter(k => k !== "embedding" || !["chunks", "source_findings"].includes(name));
+      // Vectors are made again on this device even for a full restore.
+      keys = Object.keys(row).filter(k => k !== "embedding" || name !== "chunks");
       await out.record("table", name, keys);
     }
     batch.push(keys.map(k => {

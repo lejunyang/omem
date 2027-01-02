@@ -1,12 +1,15 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run, tx } from "../../../../src/core/db.ts";
+import * as db from "../../../../src/core/db.ts";
 import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember, retract, supersede, updateMemoryText } from "../../../../src/context/memory/store.ts";
-import { reconcileRows, ROW_CHARS } from "../../../../src/context/search/rows/store.ts";
+import { type NearQuery, scanRows } from "../../../../src/context/search/rows/near.ts";
+import { anyRows, reconcileRows, ROW_CHARS } from "../../../../src/context/search/rows/store.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { deletePage, movePages, pageBase, writePage } from "../../../../src/context/wiki/store.ts";
+import { queryPlan } from "../../../db-backends.ts";
 import { testApp } from "../../../helpers.ts";
 import { waiting } from "../vectors/backlog.ts";
 
@@ -119,6 +122,34 @@ describe("一份索引：内容的行", () => {
     expect(await ids(app, "证书过期")).toEqual([]);
     expect(await ids(app, "连不上网关")).toEqual([]);
     app.db.close();
+  });
+
+  it("按意思找、问有没有，都只碰这几类、这几个空间的行，别的种类再多也不拖慢", async () => {
+    const app = await setup();
+    const memory = await remember(app, { spaceId: "personal", kind: "fact", content: "证书过期那次是时钟不准", createdBy: "user" });
+    await embedAll(app);
+    const lanes = [{ kinds: ["memory"], parts: ["body"] as const, limit: 3 }], sent: [string, unknown[]][] = [];
+    for (const name of ["iterate", "one"] as const) {
+      const real = db[name] as (...args: unknown[]) => never;
+      vi.spyOn(db, name).mockImplementation(((on: unknown, sql: string, ...params: unknown[]) => { sent.push([sql, params]); return real(on, sql, ...params); }) as never);
+    }
+    const plan = async (go: () => Promise<unknown>, index: string) => {
+      sent.length = 0;
+      await go();
+      const [sql, params] = sent[0], { sqlite } = await queryPlan(app.db, sql, params as never, [index]);
+      return sqlite?.split("\n").filter((step) => step.includes("search_rows"));
+    };
+    const near = (o: Partial<NearQuery> = {}) => async () => expect((await scanRows(app.db, new Float32Array([1, 0]), { lanes, ...o }))[0].map((h) => h.item)).toEqual([memory.id]);
+    const byId = "SEARCH search_rows USING INTEGER PRIMARY KEY (rowid=?)", embedded = "SEARCH search_rows USING INDEX search_rows_embedded";
+    try {
+      const all = await plan(near(), "search_rows_embedded"), here = await plan(near({ spaces: ["personal"] }), "search_rows_embedded");
+      const named = await plan(near({ among: { sql: "select id from memories", params: [] } }), "search_rows_item");
+      const any = await plan(async () => expect(await anyRows(app, ["memory"], ["body"])).toBe(true), "search_rows_embedded");
+      if (all) expect({ all, here, named, any }).toEqual({
+        all: [byId, `${embedded} (kind=?)`], here: [byId, `${embedded} (kind=? AND space_id=?)`],
+        named: ["SEARCH search_rows USING INDEX search_rows_item (kind=? AND item=?)"], any: [`${embedded} (kind=?)`],
+      });
+    } finally { vi.restoreAllMocks(); }
   });
 
   it("没经过登记的改动由对账补上", async () => {

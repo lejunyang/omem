@@ -10,7 +10,7 @@ import { classify } from "../../kernel/modules/context-classes.ts";
 import { ITEM_STATUS, type ItemStatus } from "../items/store.ts";
 import type { Hit, HitType } from "./search.ts";
 import { terms } from "./tokenize.ts";
-import { NOTED } from "./vectors/finding-vectors.ts";
+import { NOTED } from "../sources/rows/findings.ts";
 
 const LABELS: Record<HitType, string> = { chunk: "材料", symbol: "材料", page: "页面", memory: "记忆", requirement: "需求点", item: "事项", profile: "画像" };
 type Named = Pick<Hit, "type" | "kind" | "sourceKind" | "uri">;

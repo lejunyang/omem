@@ -121,14 +121,16 @@ const taken = async (app: App, id: string, uri: string) => !!await one(app.db, "
 /** Put here again by hand meanwhile (the same file uploaded): what it is now stays. */
 const standing = async (app: App, id: string) => !!await one(app.db, "select 1 from sources where id = ? and deleted_at is null", id);
 
-type GivenBack = { sources: Set<string>; memories: Set<string>; pages: HeldPage[]; definitions: Map<string, HeldDefinition>; lines: Map<string, [number, string, string][]> };
+type GivenBack = { sources: Set<string>; memories: Set<string>; findings: Set<string>; uses: Set<string>; pages: HeldPage[]; definitions: Map<string, HeldDefinition>; lines: Map<string, [number, string, string][]> };
+/** Tables whose rows are found by an index: which of the sets above collects what was put back there. */
+const INDEXED = { sources: "sources", memories: "memories", source_findings: "findings", search_uses: "uses" } as const;
 
 /**
  * Puts back what is held, newest change first, inside the caller's transaction. A row's `updated_at` is now, so that
  * another device takes this version. Texts and pages are returned: their indexes are the caller's to rebuild.
  */
 export async function giveBack(app: App, erasureId: string): Promise<GivenBack> {
-  const out: GivenBack = { sources: new Set(), memories: new Set(), pages: [], definitions: new Map(), lines: new Map() };
+  const out: GivenBack = { sources: new Set(), memories: new Set(), findings: new Set(), uses: new Set(), pages: [], definitions: new Map(), lines: new Map() };
   const at = now();
   for (let below = Number.MAX_SAFE_INTEGER; ;) {
     const h = await one<{ seq: number; op: string; tbl: string; data: string }>(app.db, "select seq, op, tbl, data from erasure_held where erasure_id = ? and seq < ? order by seq desc limit 1", erasureId, below);
@@ -156,8 +158,8 @@ export async function giveBack(app: App, erasureId: string): Promise<GivenBack> 
       ? stmt(app.db, `insert into ${h.tbl}(${p.columns.map(quoted).join(",")}) values(${p.columns.map(() => "?").join(",")})`)
       : stmt(app.db, `update ${h.tbl} set ${p.columns.map((c) => `${quoted(c)} = ?`).join(",")} where ${p.keys.map((k) => `${quoted(k)} = ?`).join(" and ")}`);
     for (const row of p.rows) if (!(h.op === "patch" && h.tbl === "sources" && p.columns.includes("deleted_at") && await standing(app, String(row[0])))) await write.run(...await values(row), ...(h.op === "remove" ? [] : row.slice(0, p.keys.length)));
-    if (h.op === "patch" && h.tbl === "sources") for (const row of p.rows) out.sources.add(String(row[0]));
-    if (h.op === "patch" && h.tbl === "memories") for (const row of p.rows) out.memories.add(String(row[0]));
+    const indexed = h.op === "patch" && h.tbl in INDEXED && out[INDEXED[h.tbl as keyof typeof INDEXED]];
+    if (indexed) for (const row of p.rows) indexed.add(String(row[0]));
   }
   return out;
 }

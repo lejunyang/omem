@@ -20,8 +20,7 @@ export type ReadJob =
   | { op: "sandbox-assets"; scope: import("../../kernel/agent/sandbox/sandbox-assets.ts").SandboxScope }
   | { op: "text-query"; kind: import("./text-index.ts").TextKind; args: import("./text-index.ts").TextQuery; stage: string }
   | { op: "near-rows"; vector: Float32Array; query: import("./rows/near.ts").NearQuery; idleAt?: string }
-  | { op: "search-uses"; vector: Float32Array; options: import("./uses/uses.ts").UseOptions }
-  | { op: "finding-vectors"; vector: Float32Array; options: import("./vectors/finding-vectors.ts").FindingOptions }
+  | { op: "near-passages"; vector: Float32Array; sources: readonly string[] }
   | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
   | { op: "peer-sql"; sql: string; limit: number }
@@ -56,7 +55,7 @@ export class ReadProcess {
   private seq = 0;
   // Replaced on stop so queued work for the killed child cannot start its replacement.
   private queue = { waiting: 0 };
-  private active: { id: number; reject: (e: Error) => void } | null = null;
+  private active: { id: number; since: number; reject: (e: Error) => void } | null = null;
   private unlisten: (() => void) | null = null;
   stats = { spaces: 0, vectors: 0, bytes: 0 };
   /** Reranking: the model loaded in the process now (rerankKey). */
@@ -149,6 +148,8 @@ export class ReadProcess {
   }
 
   get pending() { return this.queue.waiting + (this.active ? 1 : 0); }
+  /** When it began what it is doing now. */
+  get busySince() { return this.active?.since ?? Infinity; }
 
   /** Starts the process ahead of the first question. */
   warm() { this.start(); }
@@ -215,7 +216,7 @@ export class ReadProcess {
           if (m.stats) this.stats = m.stats;
           finish(m.timeout ? new SearchTimeout() : m.error ? new Error(m.error) : undefined, m);
         };
-        this.active = { id, reject: (e) => finish(e) };
+        this.active = { id, since: performance.now(), reject: (e) => finish(e) };
         child.on("message", message);
         // Sent once it is up, so that a request given up meanwhile is not run.
         if (this.up) send(); else this.onUp.add(send);
@@ -281,7 +282,8 @@ class ReadPool {
     const free = this.workers.filter(w => w.pending === 0);
     let worker = free.find(w => w.model !== null) ?? free.find(w => w.ready) ?? free.find(w => w.pid !== null) ?? free[0];
     if (!worker && this.workers.length < size) worker = this.add();
-    worker ??= this.workers.reduce((shortest, next) => next.pending < shortest.pending ? next : shortest);
+    // As many wait for either: behind the one that began last. One at it for long is likely to stay at it until its deadline.
+    worker ??= this.workers.reduce((a, b) => b.pending < a.pending || b.pending === a.pending && b.busySince > a.busySince ? b : a);
     const result = await worker.request<T>(job, budgetMs);
     // Scored: the model is in there now, whether or not this pool loaded it ahead.
     if (job.op === "rerank" && result) worker.model = rerankKey(job.config.rerank);

@@ -60,6 +60,7 @@ import { v343 } from "../kernel/db/migrations/0322-0346/0343.ts";
 import { v344 } from "../kernel/db/migrations/0322-0346/0344.ts";
 import { v345 } from "../kernel/db/migrations/0322-0346/0345.ts";
 import { v346 } from "../kernel/db/migrations/0322-0346/0346.ts";
+import { v347 } from "../kernel/db/migrations/0347-0371/0347.ts";
 import { v348 } from "../kernel/db/migrations/0347-0371/0348.ts";
 import { v349 } from "../kernel/db/migrations/0347-0371/0349.ts";
 
@@ -70,7 +71,7 @@ export { apart, dbAfter, dbBegun, dbEvent, dbLater, dbRead, dbStart, dbTurn, dbT
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
-export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302, ...v303, ...v304, ...v305, ...v306, ...v307, ...v308, ...v309, ...v310, ...v311, ...v312, ...v313, ...v314, ...v315, ...v316, ...v317, ...v318, ...v319, ...v320, ...v321, ...v322, ...v323, ...v324, ...v325, ...v326, ...v327, ...v328, ...v329, ...v330, ...v331, ...v332, ...v333, ...v334, ...v335, ...v336, ...v337, ...v338, ...v339, ...v340, ...v341, ...v342, ...v343, ...v344, ...v345, ...v346, ...v348, ...v349];
+export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302, ...v303, ...v304, ...v305, ...v306, ...v307, ...v308, ...v309, ...v310, ...v311, ...v312, ...v313, ...v314, ...v315, ...v316, ...v317, ...v318, ...v319, ...v320, ...v321, ...v322, ...v323, ...v324, ...v325, ...v326, ...v327, ...v328, ...v329, ...v330, ...v331, ...v332, ...v333, ...v334, ...v335, ...v336, ...v337, ...v338, ...v339, ...v340, ...v341, ...v342, ...v343, ...v344, ...v345, ...v346, ...v347, ...v348, ...v349];
 export const SCHEMA_VERSION = BASELINE_VERSION + migrations.length;
 
 export function sqliteUpgradeMessage(version: number): string {

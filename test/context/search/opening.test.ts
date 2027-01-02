@@ -6,8 +6,11 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
-import { openingLeads } from "../../../src/context/search/opening/opening.ts";
-import { embedPending, embedPendingRows, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { openingLeads, openingPlan } from "../../../src/context/search/opening/opening.ts";
+import { planChange } from "../../../src/context/search/plan/change.ts";
+import { placeOf } from "../../../src/context/search/plan/layers.ts";
+import { writeSearchPlan } from "../../../src/context/search/plan/manage.ts";
+import { embedPending, embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-inputs.ts";
 import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
 import { unpackCandidates } from "../../../src/context/search/candidates.ts";
@@ -40,7 +43,7 @@ async function setup() {
   return { app, add };
 }
 const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingRows(app)) {} };
-const ask = (app: App, over: Partial<TurnLeadsInput> = {}) => openingLeads(app, { runId: null, about: "为什么连不上网关", problem: "为什么连不上网关", origin: null, continuing: false, spaceId: "team", readable: null, userId: "owner", materials: true, pages: true, exclude: new Set(), conversationId: null, limit: 8, ...over });
+const ask = (app: App, over: Partial<TurnLeadsInput> = {}, past?: Parameters<typeof openingLeads>[2]) => openingLeads(app, { runId: null, about: "为什么连不上网关", problem: "为什么连不上网关", origin: null, continuing: false, spaceId: "team", readable: null, userId: "owner", materials: true, pages: true, exclude: new Set(), conversationId: null, limit: 8, ...over }, past);
 afterEach(resetEmbedder);
 
 describe("what a turn opens with", () => {
@@ -69,6 +72,43 @@ describe("what a turn opens with", () => {
     await ready(app);
     expect((await ask(app)).map((l) => l.ref)).toEqual([here, elsewhere, old].map((id) => `src:${id}`));
     expect((await ask(app, { limit: 1 })).map((l) => l.ref)).toEqual([`src:${here}`]);
+    app.db.close();
+  });
+
+  // The numbers were measured together on real conversations (docs/v2/context/recall.md §4): one that changes alone makes worse openings without failing anything else.
+  it("looks by its own plan where nothing is set", async () => {
+    const { app } = await setup();
+    const own = (routes: object, code: object | false = { routes: ["uses"] }, whole = 40) => ({
+      whole, here: 1.3, rerank: false, routes: { fts: false, text: false, names: false, symbol: false, plugins: false, vector: true, asks: true, findings: 0.5, uses: false, ...routes },
+      kinds: { sources: { halfLife: 7, added: true }, pages: { halfLife: 7 }, code },
+    });
+    const plan = (o: { origin?: string; continuing?: boolean }, past = false) => openingPlan(app, { spaceId: "team", origin: null, continuing: false, ...o }, past);
+    expect(await plan({})).toEqual(own({}));
+    for (const origin of ["rule:r1", "item:i1"]) {
+      expect(await plan({ origin })).toEqual(own({ uses: 2 }));
+      expect(await plan({ origin, continuing: true })).toEqual(own({}));
+    }
+    for (const continuing of [false, true]) expect(await plan({ origin: "chat:oc_team", continuing })).toEqual(own({ uses: 1 }, false));
+    expect(await plan({ origin: "rule:r1" }, true)).toEqual(own({ findings: false }, undefined, 80));
+    app.db.close();
+  });
+
+  it("looks as it is set for the space: what is switched off stays off, but for a question answered again", async () => {
+    const { app, add } = await setup();
+    const cert = await add("team", "docs/cert", "证书手册", "网关证书过期时先换证书。"), chat = await add("team", "chat:ops", "值班群", "证书过期了，连不上网关。", { kind: "chat" });
+    await writePage(app, "team", "gateway", { meta: { title: "网关手册" }, body: "网关证书过期时先换证书。" }, { commit: false });
+    await ready(app);
+    const refs = async (...o: Parameters<typeof ask> extends [App, ...infer Rest] ? Rest : never) => (await ask(app, ...o)).map((l) => l.ref).sort();
+    const set = (space: string, change: object) => writeSearchPlan(app, placeOf(space), planChange.parse(change), "试试", "user", "owner");
+    const every = ["page:team/gateway", `src:${cert}`, `src:${chat}`].sort();
+    expect(await refs()).toEqual(every);
+    await set("team", { kinds: { chat: false, pages: { weight: 0 } } });
+    expect(await refs()).toEqual([`src:${cert}`]);
+    expect(await refs({}, { at: new Date().toISOString(), hits: (hits) => hits })).toEqual(every);
+    // Only the space it runs in has a say.
+    expect(await refs({ spaceId: "closed" })).toEqual(every);
+    await set("closed", { routes: { vector: false, asks: false } });
+    expect(await refs({ spaceId: "closed" })).toEqual([]);
     app.db.close();
   });
 
@@ -185,7 +225,7 @@ describe("what a turn opens with", () => {
       await searchRun.run(r.id, () => recordSearch(app, "它自己搜的", undefined, []));
       for (const id of [runbook, code]) await recordSearchOpen(app, r.id, `src:${id}`);
       await finishSearchLog(app, r.id);
-      while (await embedPendingUses(app)) {}
+      while (await embedPendingRows(app)) {}
       return leads.map((l) => l.ref);
     };
     await ready(app);
@@ -211,8 +251,7 @@ describe("what a turn opens with", () => {
     await work("agent", { task: "查一下为什么连不上网关" });
     expect((await all(app.db, "select 1 from search_uses")).length).toBe(kept);
     // A group: what was asked much like it there, by whoever; not what was unlike it, nor in another group.
-    await run(app.db, "update search_uses set origin = 'chat:oc_team', text = '连不上网关', embedding = null where id = (select min(id) from search_uses)");
-    while (await embedPendingUses(app)) {}
+    await run(app.db, "update search_uses set origin = 'chat:oc_team' where id = (select min(id) from search_uses)");
     const asked = async (over: Partial<TurnLeadsInput>) => (await ask(app, { origin: "chat:oc_team", pages: false, limit: 1, ...over })).map((l) => l.ref);
     expect(await asked({})).toEqual([`src:${runbook}`]);
     expect(await asked({ about: "网关怎么了" })).toEqual([`src:${runbook}`]);

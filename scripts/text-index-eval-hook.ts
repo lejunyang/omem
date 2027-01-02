@@ -13,7 +13,7 @@ export const hooks = registerHooks({ load(url, context, nextLoad) {
     if (!source.includes(marker)) throw new Error("全文查询入口已变化，更新评测适配");
     source = source.replace(marker, "async function queryTextFallback<") + "\nexport async function queryText(...args: Parameters<typeof queryTextFallback>) { return globalThis.textIndexExperimentQuery(...args); }\n";
   } else {
-    const marker = "const pool = Math.max(60, limit * 4);";
+    const marker = "const pool = Math.max(60, each * 4);";
     if (!source.includes(marker)) throw new Error("候选预算入口已变化，更新评测适配");
     source = source.replace(marker, "const pool = globalThis.textIndexExperimentBudget();");
   }

@@ -152,7 +152,7 @@ export function registerSourceSearchTools() {
       const plan = await planForTool(ctx, { space: underSpace ?? a.space, section: section?.id, asked: a.kinds, since });
       const hits = await viewSearch(ctx, a.query, {
         ...plan,
-        section: section?.id,
+        section: section && plan.home ? { space: plan.home, id: section.id } : undefined,
         observe,
         sourceSpaces: await querySourceSpaces(ctx),
         spaces: searchedSpaces,
@@ -181,7 +181,7 @@ export function registerSourceSearchTools() {
                 // A piece that also holds earlier talk: shown by the lines they may see only.
                 const shown = (await sourceText(ctx.app, h.sourceId!)).split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => x.n >= h.lineStart! && x.n <= (h.lineEnd ?? h.lineStart!) && visible.has(x.n));
                 const visibleText = shown.map((x) => x.l).join("\n");
-                // With earlier lines left out, or found only by a sentence that may be about some (vectors/finding-vectors.ts), the hit stays
+                // With earlier lines left out, or found only by a sentence that may be about some (context/sources/rows/findings.ts), the hit stays
                 // only if what they may see matches too: that the hidden part matched is not theirs to learn.
                 const whole = shown.length === (h.lineEnd ?? h.lineStart) - h.lineStart + 1 && h.via.some((v) => v !== "整理结果");
                 const seen = new Set(terms(visibleText));

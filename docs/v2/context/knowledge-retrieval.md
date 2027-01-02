@@ -17,7 +17,7 @@
 | 口径 | 正文、字段说明、问法和适用场景。完整表名、指标名、别名和字段名按原名对 | [metrics/search-rows.ts](../../../src/context/metrics/search-rows.ts) |
 | 产出文件 | 正文之外，还凭清单里写明的问题和统计范围。批次、运行号和引用的文件不算 | [products/search-rows.ts](../../../src/context/sources/products/search-rows.ts) |
 | 事项、工作线 | 标题、说明和在等谁 | [items/search-rows.ts](../../../src/context/items/search-rows.ts) |
-| 画像 | 人或群的名字，每条职责、用途、话题各算一行 | [sources/profile-rows.ts](../../../src/context/sources/profile-rows.ts) |
+| 画像 | 人或群的名字，每条职责、用途、话题各算一行 | [sources/rows/profiles.ts](../../../src/context/sources/rows/profiles.ts) |
 
 - **点名和限时间。** `kinds` 只查点名的几类，大类和小类都能写：`people` 同时指画像和 Wiki 里的人物页，`items` 连工作线一起。`since` 只要那天以后说的、改过的。
 - **平时限条数。** 事项、工作线和画像不点名时每样最多一条，免得挤掉原文，点了名就不限。

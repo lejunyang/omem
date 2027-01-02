@@ -4,7 +4,7 @@ import { all, run } from "../../../core/db.ts";
 import { seqMap } from "../../../core/seq.ts";
 import { json } from "../../../core/util.ts";
 import { classify, closedClassOf, contextClassPorts } from "../../../kernel/modules/context-classes.ts";
-import { type IndexRow, type RowPlace, registerSearchKind } from "../../search/rows/kinds.ts";
+import { type IndexRow, registerSearchKind } from "../../search/rows/kinds.ts";
 import { matchedAsk } from "../../search/asks.ts";
 import { searchRows } from "../../search/read-process.ts";
 import { snippet } from "../../search/snippet.ts";
@@ -24,9 +24,10 @@ const plain = (text: string) => excerptText(text)
   .replace(/[ \t]+/g, " ")
   .trim();
 
+type Section = { heading: string; from: number; to: number; text: string };
 /** 正文按标题和长度切成几段，带着小节名和行号（从 1 开始）。整篇一个向量，等于什么都没讲。 */
-export function pageSections(body: string) {
-  const out: (Required<Omit<RowPlace, "warn">> & { text: string })[] = [], lines = body.split("\n");
+export function pageSections(body: string): Section[] {
+  const out: Section[] = [], lines = body.split("\n");
   let from = 0, size = 0, heading = "", fence = false;
   const close = (end: number) => {
     const text = plain(lines.slice(from, end).join("\n"));

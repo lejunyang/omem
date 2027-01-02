@@ -1,10 +1,10 @@
-import { all, one } from "../../core/db.ts";
-import { type OpenHit, registerSearchKind } from "../search/rows/kinds.ts";
-import { snippet } from "../search/snippet.ts";
-import { recordHref, recordLabel, recordTag } from "../shared/addresses/record.ts";
-import { erasing } from "../shared/erased.ts";
-import { APPEND_ONLY } from "./links/anchor.ts";
-import { personName, spaceProfileRecords, STALE_AFTER_DAYS } from "./profiles.ts";
+import { all, one } from "../../../core/db.ts";
+import { type OpenHit, registerSearchKind } from "../../search/rows/kinds.ts";
+import { snippet } from "../../search/snippet.ts";
+import { recordHref, recordLabel, recordTag } from "../../shared/addresses/record.ts";
+import { erasing } from "../../shared/erased.ts";
+import { APPEND_ONLY } from "../links/anchor.ts";
+import { personName, spaceProfileRecords, STALE_AFTER_DAYS } from "../profiles.ts";
 
 const DAY = 86_400_000;
 /** 第一处依据是哪份材料。一条事实的依据不都在同一个空间时谁也不给（spaceProfileRecords），所以看一处就知道它归哪个空间。 */
@@ -28,7 +28,9 @@ const said = (f: { topic: string | null; text: string }) => [f.topic, f.text].fl
  */
 registerSearchKind({
   kind: "profiles", names: ["profiles", "people"], needs: ["people", "sources"],
-  versions: () => `select f.id, '1:' || f.updated_at || ':' || s.space_id || ':' || case when ${CHAT} then s.title else '' end version from ${facts()}`,
+  get versions() {
+    return `select f.id, '1:' || f.updated_at || ':' || s.space_id || ':' || case when ${CHAT} then s.title else '' end version from ${facts()}`;
+  },
   type: "profile", label: "画像", meaning: "画像语义", usual: { max: 1 },
   items: async (app, ids) => {
     const rows = await all<FactRow>(app.db, `select f.id,f.subject,f.topic,f.text,f.updated_at,s.space_id,s.title,s.uri from ${facts()} and f.id in (select value from json_each(?))`, JSON.stringify(ids));
