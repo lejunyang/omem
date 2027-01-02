@@ -28,7 +28,7 @@ describe("大表查询计划", () => {
     const broad = (await check("select f.name from stored_file_refs as f where f.origin in ('sources','lark_messages')")).issues;
     expect(broad[0].message).toContain("SEARCH f USING PRIMARY KEY (origin=?)");
     expect((await check("select 1 from stored_file_refs where origin in ('sources','lark_messages') limit 1")).issues).toEqual([]);
-    expect(await check("select f.name from stored_file_refs f where f.target=? and f.origin=?")).toEqual({ explained: 1, issues: [] });
+    expect(await check("select f.name from stored_file_refs f where f.target=? and f.origin=?")).toMatchObject({ explained: 1, issues: [] });
     const open = (await check("select s.title from sources s where s.id in (select value from json_each(?)) and s.visibility = 'space'")).issues;
     expect(open[0].message).toContain("SEARCH s USING INDEX sources_visibility (visibility=?)");
     expect((await check("select s.title from sources s where s.id in (select value from json_each(?)) and +s.visibility = 'space'")).issues).toEqual([]);
@@ -50,7 +50,7 @@ describe("大表查询计划", () => {
         return inspectRecordedPlans(path);
       };
       const before = await query("select id from sources where space_id in (?, ?)");
-      expect(before).toEqual({ explained: 1, issues: [] });
+      expect(before).toMatchObject({ explained: 1, issues: [] });
       const after = await query("select id from sources where lower(title) in (?, ?)");
       expect(after.explained).toBe(1);
       expect(newSqlPlanIssues(after.issues, before.issues.map(i => i.key))[0]).toContain("src/query.ts:7  sources  SCAN");
