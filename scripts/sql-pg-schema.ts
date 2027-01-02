@@ -22,7 +22,7 @@ export async function inspectSchema(db: Db): Promise<CheckSchema> {
   notes.push("主键、NOT NULL、默认值、CHECK 和外键来自最终结构；SQLite 文本主键允许 NULL 与 PostgreSQL 的差别需迁移前审计。");
   notes.push("普通表隐含 rowid→同名 bigint identity 加唯一索引；INTEGER PRIMARY KEY 的 rowid 读别名由翻译层改写，WITHOUT ROWID 不补列。导入保留原 rowid 并校准 identity 序列。");
   notes.push("索引使用最终 sqlite_schema 定义，表达式/条件索引和视图走翻译；安装失败逐项保留，绝不补占位视图掩盖缺失。");
-  notes.push("FTS5 虚拟表和影子表不建；80 个 AFTER 行级触发器由 triggers.sql 安装，完整来源与状态列入 deferred.json。检查不创建占位 FTS 表。");
+  notes.push(`FTS5 虚拟表和影子表不建；${schema.triggers.length} 个 AFTER 行级触发器由 triggers.sql 安装，完整来源与状态列入 deferred.json。检查不创建占位 FTS 表。`);
   return schema;
 }
 /** Indexes with other columns than on SQLite. There each ends with the row number, which taking a space's latest passages relies on (context/search/vectors/chunk-backlog.ts). */
@@ -111,6 +111,7 @@ function deferredPurpose(name: string, table: string): { module: string; purpose
   if (name.includes("_sync_")) return { module: "core/pull-data（设备同步）", purpose: name.endsWith("_insert") ? "插入时补 sync_key 和 sync_updated_at" : "调用者未改同步键和同步时间时，更新 sync_updated_at（不保证严格递增）" };
   if (name.startsWith("file_refs_")) return { module: "core/file-refs（附件引用）", purpose: name.endsWith("_delete") ? "删除原记录时清除 stored_file_refs" : "按附件视图重建原记录的 stored_file_refs" };
   if (name.startsWith("change_")) return { module: "core/federation（跨服务同步）", purpose: name.endsWith("_delete") ? "追加删除变更到 change_log" : table === "sources" ? "按墓碑状态追加更新/删除；跨空间更新时同时记旧空间删除" : "追加更新到 change_log" };
+  if (name.startsWith("vector_log_row_")) return { module: "search/rows（检索行的向量）", purpose: name.endsWith("_update") ? "带向量的行换了向量、种类、条目、空间、是否失效或时间时，追加到 vector_log" : "插入/删除带向量的行时追加到 vector_log" };
   if (name.startsWith("vector_log_")) return { module: "search/embedding-index（向量更新）", purpose: name.endsWith("_update") ? "追加向量变化；跨空间通知两边，纯量化格式转换跳过" : "插入/删除非空向量时追加 vector_log 增量" };
   const purposes: Record<string, [string, string]> = {
     chunks_fts: ["search/search", "材料片段标题与正文全文检索；id 对应 chunks.id"],

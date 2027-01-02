@@ -118,7 +118,7 @@ it.skipIf(skip)('13 组契约同输入双库执行：主表、派生表、返回
     for (const file of ['compat', 'baseline', 'triggers']) await pg.psql(readFileSync(`schema/postgres/${file}.sql`, 'utf8'), true);
     const fresh = openDb(':memory:'); const schema = await inspectSchema(fresh); fresh.close();
     const cases = triggerCases(schema);
-    expect(new Set(cases.map(c => c.group)).size).toBe(12);
+    expect(new Set(cases.map(c => c.group)).size).toBe(13);
     for (const [index, c] of cases.entries()) {
       if (!index || cases[index-1].group !== c.group) console.log('开始契约组：' + c.group);
       const db = openDb(':memory:');

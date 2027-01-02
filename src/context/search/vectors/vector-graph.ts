@@ -91,7 +91,7 @@ export class GraphRows {
   readonly scales: Float32Array;
   private fd: number;
   private index: GraphIndex;
-  private row: Int8Array;
+  private read = new Int8Array(0);
 
   private constructor(fd: number, index: GraphIndex, head: { n: number; dims: number; seq: number; gen: number }, ids: Int32Array, scales: Float32Array) {
     this.fd = fd;
@@ -102,7 +102,6 @@ export class GraphRows {
     this.gen = head.gen;
     this.ids = ids;
     this.scales = scales;
-    this.row = new Int8Array(head.dims);
   }
 
   /** The current generation of a space if its files are whole and belong to this model. */
@@ -144,10 +143,12 @@ export class GraphRows {
     return -1;
   }
 
-  /** The codes of a row, read from the file into a buffer that the next call reuses. */
-  codes(row: number) {
-    readSync(this.fd, this.row, 0, this.dims, GRAPH_HEADER + row * this.dims);
-    return this.row;
+  /** The codes of the rows `from` to `to`, read from the file into a buffer that the next call reuses. */
+  codes(from: number, to = from + 1) {
+    const { dims } = this, bytes = (to - from) * dims;
+    if (this.read.length < bytes) this.read = new Int8Array(bytes);
+    readSync(this.fd, this.read, 0, bytes, GRAPH_HEADER + from * dims);
+    return this.read;
   }
 
   /** Rows the graph proposes for a query, nearest first. */

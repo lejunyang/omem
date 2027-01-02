@@ -163,5 +163,15 @@ export function triggerCases(schema: CheckSchema): TriggerCase[] {
     ['纯量化头转换跳过与再次更新', [chunk, "update chunks set embedding=x'01020304' where id=1", "update chunks set embedding=x'4F56380101020304' where id=1", "update chunks set embedding=x'4F56380105060708' where id=1"]],
     ['级联删除与回滚', [chunk, "update chunks set embedding=x'01020304' where id=1", 'begin', "delete from sources where id='source-a'", 'rollback']],
   ] as Array<[string, string[]]>) add('向量日志', name, writes, ['chunks', 'vector_log']);
+  const line = (more: Record<string, SqlValue> = {}) => row('search_rows', { id: 1, kind: 'memory', item: 'memory-a', part: 'body', space_id: 'space-a', live: 1, at: AT, ...more });
+  const packed = { embedding: { blob: '4F56380101020304' } }, set = (change: string) => `update search_rows set ${change} where id=1`;
+  // 建索引时每次把这几列原样重写一遍。
+  const same = set(`kind='memory',item='memory-a',space_id='space-a',live=1,at='${AT}'`);
+  for (const [name, writes] of [
+    ['没有向量时不记，补上、换掉、清空都记', [line(), set("kind='people'"), set("embedding=x'01020304'"), set("embedding=x'05060708'"), set('embedding=null'), 'delete from search_rows where id=1']],
+    ['带着向量插入和删除，原样重写不记', [line(packed), same, set("title='标题二'"), 'delete from search_rows where id=1']],
+    ['换种类、条目、空间，失效，改时间，各记一条', [line(packed), set("kind='people'"), set("item='memory-b'"), set("space_id='space-b'"), set('live=0'), set("at='2026-02-01T00:00:00.000Z'")]],
+    ['回滚', [line(packed), 'begin', set('live=0'), 'rollback']],
+  ] as Array<[string, string[]]>) add('检索行的向量日志', name, writes, ['search_rows', 'vector_log']);
   return cases;
 }

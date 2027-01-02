@@ -118,18 +118,15 @@ export async function renameItem(app: App, kind: string, from: string, to: strin
 export async function reconcileRows(app: App, until = Infinity, kinds: readonly RowKind[] = rowKinds()): Promise<number> {
   let touched = 0;
   for (const def of kinds) {
-    const mine = JSON.stringify(writtenKinds(def));
-    for (const stale of [
-      `select distinct v.id from (${def.versions}) v left join (select item, min(version) lo, max(version) hi from search_rows where kind ${inJson} group by item) r
-        on r.item = v.id where r.item is null or r.lo <> v.version or r.hi <> v.version order by v.id desc`,
-      `select distinct r.item id from search_rows r where r.kind ${inJson} and not exists (select 1 from (${def.versions}) v where v.id = r.item)`,
-    ]) {
-      const ids = (await all<{ id: string }>(app.db, stale, mine)).map(r => r.id);
-      for (let i = 0; i < ids.length; i += BATCH) {
-        if (Date.now() > until) return touched;
-        await indexItems(app, def.kind, ids.slice(i, i + BATCH));
-        touched += Math.min(BATCH, ids.length - i);
-      }
+    // 来源的版本要连好几张表，两头对都用这一份，只读一遍。
+    const ids = (await all<{ id: string }>(app.db, `with v as materialized (${def.versions}),
+        r as materialized (select item, min(version) lo, max(version) hi from search_rows where kind ${inJson} group by item)
+      select v.id, 0 gone from v left join r on r.item = v.id where r.item is null or r.lo <> v.version or r.hi <> v.version
+      union select r.item, 1 from r where r.item not in (select id from v) order by 2, 1 desc`, JSON.stringify(writtenKinds(def)))).map(r => r.id);
+    for (let i = 0; i < ids.length; i += BATCH) {
+      if (Date.now() > until) return touched;
+      await indexItems(app, def.kind, ids.slice(i, i + BATCH));
+      touched += Math.min(BATCH, ids.length - i);
     }
   }
   return touched;

@@ -274,6 +274,34 @@ begin
   return null;
 end $$;
 
+-- vector_log_row_delete
+create function omem_compat.vector_log_row_delete() returns trigger language plpgsql as $$
+begin
+  if old.embedding is not null then
+  insert into vector_log(space_id, chunk_id) values ('#rows', old.id);
+  end if;
+  return null;
+end $$;
+
+-- vector_log_row_insert
+create function omem_compat.vector_log_row_insert() returns trigger language plpgsql as $$
+begin
+  if new.embedding is not null then
+  insert into vector_log(space_id, chunk_id) values ('#rows', new.id);
+  end if;
+  return null;
+end $$;
+
+-- vector_log_row_update
+create function omem_compat.vector_log_row_update() returns trigger language plpgsql as $$
+begin
+  if (old.embedding is not null or new.embedding is not null)
+      and (old.embedding, old.kind, old.item, old.space_id, old.live, old.at) is distinct from (new.embedding, new.kind, new.item, new.space_id, new.live, new.at) then
+  insert into vector_log(space_id, chunk_id) values ('#rows', new.id);
+  end if;
+  return null;
+end $$;
+
 -- vector_log_update
 create function omem_compat.vector_log_update() returns trigger language plpgsql as $$
 begin

@@ -91,7 +91,7 @@ export function searchScope(o: ScopeInput, at = Date.now()) {
       return lanes.get(route)!;
     },
     /** 行里太旧不要的；不查的种类由 `rows` 去掉。 */
-    rowSkip: searchKinds().flatMap(total.rows).flatMap(kind => aged(rowNames(kind), { kind })),
+    rowSkip: searchKinds().flatMap(total.rows).flatMap(kind => { const cut = before(rowNames(kind)); return cut ? [{ kind, before: cut }] : []; }),
     /** 这一条乘几。 */
     lean(h: Hit): number {
       const { weight = 1, halfLife, added } = plan(namesOf(h)), from = (added && h.added) || h.at;

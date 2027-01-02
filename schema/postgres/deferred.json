@@ -675,6 +675,33 @@
       "postgres": "triggers.sql"
     },
     {
+      "name": "vector_log_row_delete",
+      "table": "search_rows",
+      "sql": "CREATE TRIGGER vector_log_row_delete after delete on search_rows when old.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values ('#rows', old.id);\n  end",
+      "module": "search/rows（检索行的向量）",
+      "purpose": "插入/删除带向量的行时追加到 vector_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
+    },
+    {
+      "name": "vector_log_row_insert",
+      "table": "search_rows",
+      "sql": "CREATE TRIGGER vector_log_row_insert after insert on search_rows when new.embedding is not null begin\n    insert into vector_log(space_id, chunk_id) values ('#rows', new.id);\n  end",
+      "module": "search/rows（检索行的向量）",
+      "purpose": "插入/删除带向量的行时追加到 vector_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
+    },
+    {
+      "name": "vector_log_row_update",
+      "table": "search_rows",
+      "sql": "CREATE TRIGGER vector_log_row_update after update of embedding, kind, item, space_id, live, at on search_rows\n    when (old.embedding is not null or new.embedding is not null)\n      and (old.embedding is not new.embedding or old.kind is not new.kind or old.item is not new.item\n        or old.space_id is not new.space_id or old.live is not new.live or old.at is not new.at) begin\n    insert into vector_log(space_id, chunk_id) values ('#rows', new.id);\n  end",
+      "module": "search/rows（检索行的向量）",
+      "purpose": "带向量的行换了向量、种类、条目、空间、是否失效或时间时，追加到 vector_log",
+      "status": "implemented",
+      "postgres": "triggers.sql"
+    },
+    {
       "name": "vector_log_update",
       "table": "chunks",
       "sql": "CREATE TRIGGER vector_log_update after update of embedding, space_id on chunks\n     when (old.embedding is not null or new.embedding is not null)\n      and not (old.embedding is not null and new.embedding is not null and old.space_id = new.space_id\n               and substr(old.embedding, 1, 4) != x'4F563801' and substr(new.embedding, 1, 4) = x'4F563801') begin\n     insert into vector_log(space_id, chunk_id) values (old.space_id, old.id);\n     insert into vector_log(space_id, chunk_id) select new.space_id, new.id where new.space_id != old.space_id;\n   end",

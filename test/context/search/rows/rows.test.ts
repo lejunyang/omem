@@ -4,12 +4,13 @@ import { all, one, run, tx } from "../../../../src/core/db.ts";
 import * as db from "../../../../src/core/db.ts";
 import { saveReqs } from "../../../../src/context/items/work/requirements.ts";
 import { remember, retract, supersede, updateMemoryText } from "../../../../src/context/memory/store.ts";
+import { rowKind } from "../../../../src/context/search/rows/kinds.ts";
 import { type NearQuery, scanRows } from "../../../../src/context/search/rows/near.ts";
 import { anyRows, reconcileRows, ROW_CHARS } from "../../../../src/context/search/rows/store.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { embedPendingRows, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { deletePage, movePages, pageBase, writePage } from "../../../../src/context/wiki/store.ts";
-import { queryPlan } from "../../../db-backends.ts";
+import { queryPlan, sqlitePlan } from "../../../db-backends.ts";
 import { testApp } from "../../../helpers.ts";
 import { waiting } from "../vectors/backlog.ts";
 
@@ -167,6 +168,13 @@ describe("一份索引：内容的行", () => {
     expect(await ids(app, "五天")).toEqual([a.id]);
     expect(await ids(app, "证书")).toEqual([p.id]);
     expect(await reconcileRows(app)).toBe(0);
+    app.db.close();
+  });
+
+  it("对账时画像不翻材料的正文，产出的问法从产出连过去，不把材料挨份过一遍", async () => {
+    const app = await setup(), plan = async (kind: string) => (await sqlitePlan(app.db, rowKind(kind).versions))?.filter(step => /\b[psfo]\b/.test(step));
+    const [profiles, products] = [await plan("profiles"), await plan("sources")];
+    if (profiles) expect([profiles.at(-1), products![0]]).toEqual([expect.stringContaining("SEARCH o USING COVERING INDEX sources_space_visibility (space_id=? AND deleted_at=? AND kind=? AND visibility=? AND id=?)"), "SCAN p"]);
     app.db.close();
   });
 

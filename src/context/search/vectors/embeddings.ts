@@ -17,7 +17,7 @@ import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.t
 import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
-import { chunkSkip, type SkipRule } from "../context-off.ts";
+import type { SkipRule } from "../context-off.ts";
 import { embedRows } from "../rows/embed.ts";
 import { rowKinds } from "../rows/kinds.ts";
 import { chatsToRecut } from "../../sources/chunk-index.ts";
@@ -424,7 +424,7 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
   const q = await embedQuery(app, query, "query", spaces, sourceSpaces);
   if (!q) return [];
   await vectorIndex().prepare(app, spaces);
-  return await vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, chunkSkip(app.db, skip));
+  return await vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, skip);
 }
 
 // The rest register theirs with the kind (rows/kinds.ts).
