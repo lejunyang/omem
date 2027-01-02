@@ -292,7 +292,8 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   }, 120000);
 
   it("并成一份索引的那两版：原来有的向量都搬过来，换到一半的全文接着建", async () => {
-    const dir = home(pg.createDatabase("rows")), driver = postgresDriver(dir, loadConfig(dir));
+    // 开库后在后台按“有没有向量”挑排法，和下面装上假的向量服务不分先后，所以写明用哪种。
+    const dir = home(pg.createDatabase("rows"), { textRanking: "bm25" }), driver = postgresDriver(dir, loadConfig(dir));
     try {
       await initSchema(driver, "ts_rank");
       await driver.nativeScript(readFileSync(join(schemaDir(), "text-index-bm25.sql"), "utf8"));

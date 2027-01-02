@@ -1942,7 +1942,7 @@ CREATE INDEX search_log_at on search_log(at);
 CREATE INDEX search_log_run on search_log(run_id);
 
 -- index: search_rows_embedded
-CREATE INDEX search_rows_embedded on search_rows(space_id) where embedding is not null;
+CREATE INDEX search_rows_embedded on search_rows(kind, space_id) where embedding is not null;
 
 -- index: search_rows_pending
 CREATE INDEX search_rows_pending on search_rows(kind, id) where embedding is null and live = 1;

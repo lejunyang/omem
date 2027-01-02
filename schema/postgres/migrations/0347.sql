@@ -14,6 +14,8 @@ drop index if exists "search_uses_embedded";
 drop index if exists "search_uses_pending";
 drop index if exists "source_findings_embedded";
 drop index if exists "source_findings_unembedded";
+drop index if exists "search_rows_embedded";
+CREATE INDEX search_rows_embedded on search_rows(kind, space_id) where embedding is not null;
 
 -- 删掉的列
 alter table "source_findings" drop column "embedding";

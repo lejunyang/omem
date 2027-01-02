@@ -137,4 +137,4 @@ export async function reconcileRows(app: App, until = Infinity, kinds: readonly 
 
 /** 有没有任何一行，给“库是空的就别算查询向量”用。 */
 export const anyRows = async (app: App, kinds: readonly string[], parts: readonly string[]) => !!await one(app.db,
-  `select 1 from search_rows where embedding is not null and kind ${inJson} and part ${inJson} limit 1`, JSON.stringify(kinds), JSON.stringify(parts));
+  `select 1 from search_rows indexed by search_rows_embedded where embedding is not null and kind ${inJson} and part ${inJson} limit 1`, JSON.stringify(kinds), JSON.stringify(parts));

@@ -16,7 +16,7 @@ const open = (kind: string) => JSON.stringify(openKinds(kind));
 export const pendingRows = async (app: App, kind: string, spaces?: readonly string[]) =>
   (await one<{ n: number }>(app.db, `select count(*) n from search_rows where ${PENDING} and kind ${inJson}${scope(spaces)}`, open(kind), ...scoped(spaces)))!.n;
 export const embeddedRows = async (app: App, spaces?: readonly string[]) =>
-  (await one<{ n: number }>(app.db, `select count(*) n from search_rows where embedding is not null${scope(spaces)}`, ...scoped(spaces)))!.n;
+  (await one<{ n: number }>(app.db, `select count(*) n from search_rows indexed by search_rows_embedded where embedding is not null${scope(spaces)}`, ...scoped(spaces)))!.n;
 
 type Waiting = { id: number; part: string; title: string; text: string };
 /** 给一个种类里最近写的 `limit` 行算向量（vectors/embeddings.ts 带着提供者和模型来调）。返回处理了几行。 */

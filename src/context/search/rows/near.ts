@@ -46,15 +46,14 @@ const inJson = "in (select value from json_each(?))";
  */
 export async function scanRows(db: Db, q: Float32Array, o: NearQuery, drop?: (items: string[]) => Promise<Iterable<string>>): Promise<RowHit[][]> {
   if (o.spaces?.length === 0) return o.lanes.map(() => []);
-  const where = ["embedding is not null", `kind ${inJson}`, `part ${inJson}`];
-  const params: SQLInputValue[] = [[...new Set(o.lanes.flatMap(l => l.kinds))], [...new Set(o.lanes.flatMap(l => l.parts))]].map(l => JSON.stringify(l));
-  if (!o.history) where.push("live = 1");
-  if (o.spaces) { where.push(`space_id ${inJson}`); params.push(JSON.stringify(o.spaces)); }
-  if (o.among) { where.push(`item in (${o.among.sql})`); params.push(...o.among.params); }
-  const skip = andNot(o.skip ?? [], { kind: "kind", at: "at" });
-  params.push(...skip.params);
+  const [kinds, parts] = [o.lanes.flatMap(l => l.kinds), o.lanes.flatMap(l => l.parts)].map(l => JSON.stringify([...new Set(l)]));
+  const where = `embedding is not null and kind ${inJson}${o.spaces ? ` and space_id ${inJson}` : ""}`, skip = andNot(o.skip ?? [], { kind: "kind", at: "at" });
+  // 整张表走一遍，别的种类也要一行行跳过；照索引的先后取，行又散在各处。所以先从索引里列编号，再按编号顺着取。
+  const from = o.among ? `search_rows indexed by search_rows_item where ${where} and item in (${o.among.sql})`
+    : `search_rows where id in (select id from search_rows indexed by search_rows_embedded where ${where})`;
+  const params: SQLInputValue[] = [kinds, ...(o.spaces ? [JSON.stringify(o.spaces)] : []), ...(o.among?.params ?? []), parts, ...skip.params];
   const lanes = o.lanes.map(l => ({ kinds: new Set(l.kinds), parts: new Set<string>(l.parts), limit: l.limit, best: new Map<string, { id: number; item: string; score: number }>() }));
-  for await (const r of iterate<Scored>(db, `select id,kind,item,part,space_id,at,embedding from search_rows where ${where.join(" and ")}${skip.sql}`, ...params)) {
+  for await (const r of iterate<Scored>(db, `select id,kind,item,part,space_id,at,embedding from ${from} and part ${inJson}${o.history ? "" : " and live = 1"}${skip.sql}`, ...params)) {
     let score = storedScore(q, r.embedding);
     if (score === -Infinity) continue;
     if (o.prefer) score -= farther(r, o.prefer);

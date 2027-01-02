@@ -17,5 +17,6 @@ export async function scanPassages(db: Db, q: Float32Array, sources: readonly st
   return [...best].map(([sourceId, { chunkId }]) => ({ sourceId, chunkId }));
 }
 
+/** 几份材料，很快就好：不去扫向量的那个进程里排队。 */
 export const nearPassages = (app: App, vector: Float32Array, sources: readonly string[]) =>
-  readProcess(app, "vector").request<NearPassage[]>({ op: "near-passages", vector, sources }, 30_000);
+  readProcess(app).request<NearPassage[]>({ op: "near-passages", vector, sources });

@@ -9,6 +9,8 @@ insert into "search_rows" ("kind","item","part","space_id","at","version","text"
 select 'uses',"run_id",'used','',"at",'',"text","embedding"
 from "search_uses" where "embedding" is not null and not exists (select 1 from "search_rows" where "kind"='uses') order by "at","id";
 
+alter table "search_rows" drop index "search_rows_embedded",add index "search_rows_embedded" ((embedding is not null),"kind","space_id");
+
 alter table "source_findings" drop index "source_findings_embedded",drop index "source_findings_unembedded",drop column "embedding";
 
 alter table "search_uses" drop index "search_uses_embedded",drop index "search_uses_pending",drop column "embedding";

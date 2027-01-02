@@ -76,15 +76,15 @@ export type UseOptions = {
 
 /** Materials used before, each by the passage of it nearest the question now, the most used first. */
 export async function useMatches(app: App, q: Float32Array, o: UseOptions): Promise<number[]> {
-  const { from, past } = o, at = past?.at ?? now();
-  const where: string[] = [], params: string[] = [];
-  const only = (sql: string, ...values: string[]) => { where.push(sql); params.push(...values); };
-  if (from) only("origin = ?", from.origin);
-  if (past) only("user_id = ? and at < ? and conversation_id is not null and conversation_id != ''", past.reader, past.at);
-  if (o.conversationId) only("conversation_id is not ?", o.conversationId);
+  const { from, past } = o, at = past?.at ?? now(), most: string[] = [], params: string[] = [];
+  const keep = (sql: string, ...values: string[]) => { most.push(sql); params.push(...values); };
+  if (past) keep("user_id = ? and at < ? and conversation_id is not null and conversation_id != ''", past.reader, past.at);
+  if (o.conversationId) keep("conversation_id is not ?", o.conversationId);
+  // One place's turns are few and looked up; the others let nearly all through, so only the nearest are asked about.
   const [near] = await nearRows(app, q, {
     lanes: [{ kinds: ["uses"], parts: ["used"], limit: NEIGHBOURS }], floor: from?.near ?? NEAR,
-    among: where.length ? { sql: `select run_id id from search_uses where ${where.join(" and ")}`, params } : undefined,
+    among: from && { sql: "select run_id from search_uses where origin = ?", params: [from.origin] },
+    keep: most.length ? { sql: `select run_id id from search_uses where run_id in (select value from json_each(?)) and ${most.join(" and ")}`, params } : undefined,
   });
   // Nothing much like it was asked before: what the less alike ones used would be a guess.
   if (!near.length || (!from && near[0].score < NEAREST)) return [];

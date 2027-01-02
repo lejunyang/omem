@@ -4012,7 +4012,7 @@ create table "search_rows" (
   "place" longtext,
   "embedding" longblob,
   primary key ("id"),
-  key "search_rows_embedded" ((embedding is not null),"space_id"),
+  key "search_rows_embedded" ((embedding is not null),"kind","space_id"),
   key "search_rows_pending" ((embedding is null),"kind","id"),
   key "search_rows_space" ("space_id","kind"),
   key "search_rows_item" ("kind","item")
