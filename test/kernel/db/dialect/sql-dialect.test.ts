@@ -206,6 +206,11 @@ describe("词法 SQL 方言", () => {
     expect(translate("select json_array(json(label)) j from things", "postgres").sql).toBe(`select omem_compat.json_minify(jsonb_build_array(coalesce(to_jsonb((label)::jsonb),'null'::jsonb))) "j" from things`);
     expect(translate("select instr(json(label), 'x') from things", "postgres").sql).toContain("omem_compat.instr(omem_compat.json(label), 'x')");
   });
+  it("一元加号跟在 and、or、where、on 后面也去掉，两个值相加的不动", () => {
+    expect(translate("select s.id from sources s join spaces p on +p.id=s.space_id where +s.visibility='space' and s.id=? and +s.space_id=? or not +s.kind='chat'", "postgres").sql)
+      .toBe("select s.id from sources s join spaces p on p.id=s.space_id where s.visibility='space' and s.id=$1 and s.space_id=$2 or not s.kind='chat'");
+    expect(translate("select id from things where count + 1 > ? and count+2 < ?", "postgres").sql).toBe("select id from things where count + 1 > $1 and count+2 < $2");
+  });
   it("MySQL 保留位置占位符", () => expect(translate("select ?", "mysql")).toMatchObject({
     sql: 'select ? as "?"', mysql: { slots: [1] }, unsupported: [],
   }));

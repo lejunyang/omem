@@ -13,6 +13,9 @@ export { type Dialect, type TableShape, REPLACE_MARKER, type TranslationContext,
 
 export { tokenize } from "./lexer.ts";
 
+/** Words a value comes after: a plus sign right behind one of them has nothing in front of it to be added to. */
+const BEFORE_VALUE = new Set(["and", "or", "not", "where", "on", "having", "when", "then", "else", "by", "select"]);
+
 /** Pure translation; unsupported syntax is data, never an exception. */
 export function translate(sql: string, dialect: Dialect, context: TranslationContext = {}): Translation {
   const baselineColumns = (dialect === "mysql" ? mysqlColumns : postgresColumns) as unknown as TableShape[];
@@ -91,7 +94,7 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     if (word(parts[i]) === "begin" && word(parts[i + 1]) === "immediate") parts[i + 1].text = "";
   }
   for (let i = 0; i < parts.length; i++) {
-    if (parts[i].text === "+" && (i === 0 || ["(", ",", "=", "!=", "<>", "<", ">", "<=", ">="].includes(parts[i - 1].text))) {
+    if (parts[i].text === "+" && (i === 0 || ["(", ",", "=", "!=", "<>", "<", ">", "<=", ">="].includes(parts[i - 1].text) || BEFORE_VALUE.has(word(parts[i - 1])))) {
       use("unary-plus"); parts[i].text = "";
     }
   }
